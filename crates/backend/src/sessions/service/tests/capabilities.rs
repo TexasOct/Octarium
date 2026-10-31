@@ -1,5 +1,5 @@
 //! Static capabilities constrain every session-intent transport entrance.
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, Capability, PromptDelivery,
     SessionIntent,
 };
@@ -34,13 +34,13 @@ fn unsupported_intents_never_reach_transport_or_allocate_receipts() {
     for (intent, capability) in [
         (
             SessionIntent::SetModel {
-                model: minipi_agent::ModelIdentity::new("p", "m"),
+                model: minipi_agent_protocol::ModelIdentity::new("p", "m"),
             },
             Capability::ModelSwitch,
         ),
         (
             SessionIntent::SetThinking {
-                level: minipi_agent::ThinkingLevel::High,
+                level: minipi_agent_protocol::ThinkingLevel::High,
             },
             Capability::ThinkingLevels,
         ),

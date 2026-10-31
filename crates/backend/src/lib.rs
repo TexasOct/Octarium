@@ -3,6 +3,7 @@ use minipi_domain as domain;
 #[cfg(test)]
 use minipi_pi as pi;
 
+pub mod agents;
 pub mod app;
 pub mod backend;
 pub mod files;

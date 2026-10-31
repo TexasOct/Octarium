@@ -28,7 +28,7 @@ fn request(p: &Probe, kind: &str) -> String {
     super::pump_backend(p);
     p.owner.runtime.lock().unwrap().request_id_for(kind)
 }
-fn route(p: &Probe, event: crate::pi::runtime::RuntimeEvent, cx: &mut VisualTestContext) {
+fn route(p: &Probe, event: crate::pi::process::RuntimeEvent, cx: &mut VisualTestContext) {
     p.controller.borrow_mut().route_event(event, cx);
 }
 fn reply(p: &Probe, id: &SessionId, kind: &str, data: Option<Value>, cx: &mut VisualTestContext) {
@@ -249,7 +249,7 @@ fn unsent_startup_busy_delivery_timeout_exit_and_idle_protection(cx: &mut TestAp
     );
     route(&p, pi_event(&id, live, PiEvent::AgentSettled), cx);
     p.owner.runtime.lock().unwrap().send_error =
-        Some(crate::pi::runtime::RuntimeCommandError::Disconnected {
+        Some(crate::pi::process::RuntimeCommandError::Disconnected {
             session_id: id.clone(),
         });
     p.controller.borrow_mut().settings_intent(

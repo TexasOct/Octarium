@@ -225,7 +225,7 @@ done
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(serde_json::json!({"type":"abort"}))
+            crate::pi::agent::commands::intent_from_command(serde_json::json!({"type":"abort"}))
                 .unwrap(),
         )
         .unwrap();
@@ -250,7 +250,7 @@ done
             .lock()
             .unwrap()
             .stop(&key.session, Duration::from_secs(1)),
-        crate::pi::runtime::RuntimeStopOutcome::Stopped { .. }
+        crate::pi::process::RuntimeStopOutcome::Stopped { .. }
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());

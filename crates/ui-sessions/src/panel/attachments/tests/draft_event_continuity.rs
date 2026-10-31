@@ -9,8 +9,8 @@ use crate::{
         tests::{activate, focus_composer, paint, setup_source},
     },
     pi::{
+        process::{RuntimeEvent, RuntimeEventKind},
         protocol::decode_record,
-        runtime::{RuntimeEvent, RuntimeEventKind},
     },
     sessions::RoutedEvent,
 };
@@ -34,7 +34,7 @@ fn background_message_interleaving_keeps_pending_image_job_and_exact_payload_own
     let (id, release) = held_import(&panel, DraftSlot::Prompt, cx);
     for kind in ["message_start", "message_end"] {
         assert_eq!(presentation_source.resource.route_runtime_event((RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: SessionId::new("session-probe"), generation: 1,
             kind: RuntimeEventKind::Record(decode_record(json!({
                 "type":kind,"message":{"role":"custom","customType":"subagent","content":"done"}

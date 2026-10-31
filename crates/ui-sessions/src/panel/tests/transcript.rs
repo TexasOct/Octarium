@@ -886,7 +886,7 @@ fn inactive_panel_suspends_row_projection_but_keeps_model_state(cx: &mut TestApp
         assert_eq!(
             presentation_source.resource.route_runtime_event(
                 (RuntimeEvent {
-                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
                     session_id,
                     generation: 1,
                     kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(
@@ -958,7 +958,7 @@ fn tool_only_stream_replaces_thinking_placeholder_when_action_arrives(cx: &mut T
     assert!(cx.update(|w, _| w.try_find("session-thinking-placeholder").is_some()));
     presentation_source.resource.apply_session_event(
         (PiEvent::MessageUpdate {
-            delta: crate::pi::protocol::MessageDelta::ToolStart {
+            delta: minipi_domain::session::message::MessageDelta::ToolStart {
                 index: 7,
                 id: "a".into(),
                 name: "read".into(),
@@ -2032,7 +2032,7 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
             ] {
                 presentation_source.resource.apply_session_event(
                     (PiEvent::MessageUpdate {
-                        delta: crate::pi::protocol::MessageDelta::ThinkingEnd {
+                        delta: minipi_domain::session::message::MessageDelta::ThinkingEnd {
                             index: 7,
                             content: text.into(),
                         },
@@ -2247,7 +2247,7 @@ fn mixed_stream_rows_have_compact_rendered_gaps(cx: &mut TestAppContext) {
             call("a", json!({})),
             TimelineItem::Notification {
                 message: "notice".into(),
-                level: crate::pi::protocol::ExtensionNotificationLevel::Warning,
+                level: minipi_domain::session::message::ExtensionNotificationLevel::Warning,
             },
             diagnostic("error", DiagnosticOrigin::Unspecified),
         ],
@@ -2637,10 +2637,10 @@ fn short_panel_keeps_single_frame_composer_visible_below_shrinking_transcript(
 fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mut TestAppContext) {
     let (mut presentation_source, r, p, cx) = setup_source(cx, 0);
     let mut items: Vec<_> = [
-        crate::pi::protocol::ExtensionNotificationLevel::Info,
-        crate::pi::protocol::ExtensionNotificationLevel::Warning,
-        crate::pi::protocol::ExtensionNotificationLevel::Error,
-        crate::pi::protocol::ExtensionNotificationLevel::Unknown("custom".into()),
+        minipi_domain::session::message::ExtensionNotificationLevel::Info,
+        minipi_domain::session::message::ExtensionNotificationLevel::Warning,
+        minipi_domain::session::message::ExtensionNotificationLevel::Error,
+        minipi_domain::session::message::ExtensionNotificationLevel::Unknown("custom".into()),
     ]
     .into_iter()
     .enumerate()
@@ -3313,14 +3313,14 @@ fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppCont
         (
             TimelineItem::Notification {
                 message: "Auto-compacted context during team run".into(),
-                level: crate::pi::protocol::ExtensionNotificationLevel::Info,
+                level: minipi_domain::session::message::ExtensionNotificationLevel::Info,
             },
             false,
         ),
         (
             TimelineItem::Notification {
                 message: "Auto-compacted context during team run，保留完整信息。".repeat(12),
-                level: crate::pi::protocol::ExtensionNotificationLevel::Info,
+                level: minipi_domain::session::message::ExtensionNotificationLevel::Info,
             },
             false,
         ),
@@ -3341,7 +3341,7 @@ fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppCont
         (
             TimelineItem::Notification {
                 message: "complete warning detail ".repeat(12),
-                level: crate::pi::protocol::ExtensionNotificationLevel::Warning,
+                level: minipi_domain::session::message::ExtensionNotificationLevel::Warning,
             },
             false,
         ),
@@ -4392,7 +4392,7 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     activate(&p, false, cx);
     presentation_source.resource.apply_session_event(
         (PiEvent::MessageUpdate {
-            delta: crate::pi::protocol::MessageDelta::Thinking {
+            delta: minipi_domain::session::message::MessageDelta::Thinking {
                 index: 0,
                 delta: "\n  complete".into(),
             },

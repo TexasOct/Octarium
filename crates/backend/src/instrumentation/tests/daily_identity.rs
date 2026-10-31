@@ -1,5 +1,5 @@
+use minipi_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
 use minipi_logging::{IdentityKind, LogContext};
-use minipi_pi::instrumentation::{ObservationProducer, ObservationSource};
 
 use super::*;
 
@@ -34,7 +34,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
         .with_generation(42);
     assert_eq!(decorated.session_identity(), canonical);
     let producer = ObservationProducer::default().with_session_identity(&decorated);
-    let old = producer.observe(ObservationSource::Stdout);
+    let old = producer.observe(ObservationOrigin::Stdout);
     let original = old.context(&logger, session, 7);
     let second = ObservationProducer::default().with_session_identity(&canonical);
     let first = serde_json::to_value(producer.context(&logger, session, 7)).unwrap();
@@ -73,7 +73,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
         let replacement = producer
             .clone()
             .with_session_identity(&replacement)
-            .observe(ObservationSource::Stdout);
+            .observe(ObservationOrigin::Stdout);
         let current = serde_json::to_value(replacement.context(&logger, session, 8)).unwrap();
         let original_json = serde_json::to_value(&original).unwrap();
         assert_ne!(current["session_ref"], original_json["session_ref"]);

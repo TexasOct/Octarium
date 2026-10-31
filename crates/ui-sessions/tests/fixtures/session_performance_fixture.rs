@@ -9,8 +9,9 @@ fn percentile(samples: &[Duration], percentile: usize) -> Duration {
 
 #[gpui_kit::test]
 fn session_performance_fixture(cx: &mut TestAppContext) {
+    use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+
     use crate::panel::SessionPanel;
-    use crate::pi::protocol::{ContentBlock, MessageRole, NormalizedMessage};
 
     let (probe, cx) = probe(cx);
     let backgrounds = [

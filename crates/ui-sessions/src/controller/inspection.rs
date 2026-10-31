@@ -85,7 +85,7 @@ impl SessionController {
         let request = self
             .typed_backend_handle()
             .ok_or(CommandFeedback::Disconnected)?
-            .new_subagent_inspection(target.clone(), lines)
+            .new_subagent_inspection_for(&self.backend_key(id)?, target.clone(), lines)
             .map_err(|_| CommandFeedback::InvalidCommand)?;
         if self.inspections.len() >= 256
             && let Some(key) = self

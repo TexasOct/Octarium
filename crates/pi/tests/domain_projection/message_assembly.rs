@@ -1,10 +1,10 @@
 use minipi_domain::session::{
     activity::ActivityState,
     conversation::ConversationPhase,
-    message::{ContentBlock, MessageRole, NormalizedMessage},
+    message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
     projection::*,
 };
-use minipi_pi::protocol::{MessageDelta, PiEvent};
+use minipi_pi::protocol::PiEvent;
 use serde_json::json;
 
 #[test]

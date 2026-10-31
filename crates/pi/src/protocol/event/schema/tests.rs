@@ -1,7 +1,8 @@
+use minipi_domain::session::message::{MessageDelta, MessageVisibility};
 use serde_json::json;
 
 use super::*;
-use crate::protocol::{DecodedRecord, MessageDelta, MessageVisibility, decode_record};
+use crate::protocol::{DecodedRecord, decode_record};
 
 fn event(raw: Value) -> PiEvent {
     let DecodedRecord::Event(event) = decode_record(raw) else {

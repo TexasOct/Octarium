@@ -1,5 +1,8 @@
 use std::sync::{Arc, Mutex};
 
+use minipi_agent_protocol::{
+    ModelCapabilities, ModelCatalog, ModelCatalogReader, ModelIdentity, ThinkingLevel,
+};
 use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
 use serde_json::json;
 
@@ -7,16 +10,10 @@ use super::{
     Probe, SessionId, TestAppContext, VisualTestContext, WorkerCell, attach, generation, open,
     probe, probe_with_reader, resource_entity, response_event, run_jobs, run_next_job, summary,
 };
-use crate::{
-    domain::{DiagnosticOrigin, TimelineItem},
-    pi::{
-        offline::{OfflineReader, OfflineSettings},
-        protocol::{ModelIdentity, ThinkingLevel, decode_model},
-    },
-};
+use crate::domain::{DiagnosticOrigin, TimelineItem};
 
 /// Deterministic catalog reader for the whole fixture lifetime.
-fn catalog_reader(settings: OfflineSettings) -> OfflineReader {
+fn catalog_reader(settings: ModelCatalog) -> ModelCatalogReader {
     Arc::new(move |_| Ok(settings.clone()))
 }
 
@@ -71,7 +68,7 @@ fn close_tab_keeping_jobs(p: &Probe, cx: &mut VisualTestContext, id: &SessionId)
 }
 
 /// First read yields `first`, every later read yields `then`.
-fn sequenced_reader(first: OfflineSettings, then: OfflineSettings) -> OfflineReader {
+fn sequenced_reader(first: ModelCatalog, then: ModelCatalog) -> ModelCatalogReader {
     let calls = Arc::new(Mutex::new(0usize));
     Arc::new(move |_| {
         let mut calls = calls.lock().expect("catalog call count");
@@ -95,7 +92,7 @@ fn level_choice(level: &ThinkingLevel) -> ThinkingChoice {
     ThinkingChoice(level.as_str().to_owned())
 }
 
-fn catalog(default: &str) -> OfflineSettings {
+fn catalog(default: &str) -> ModelCatalog {
     serde_json::from_value(json!({
         "models":[
             {"provider":"p","id":"a","name":"Model A","reasoning":true},
@@ -422,9 +419,7 @@ fn dormant_tabs_select_independently_and_first_prompt_captures_parameters_once(
     let b = SessionId::new("b");
     super::settle_opening(&p, &a, cx);
     super::settle_opening(&p, &b, cx);
-    let identity = decode_model(json!({"provider":"p","id":"a","name":"A","reasoning":true}))
-        .unwrap()
-        .identity();
+    let identity = ModelIdentity::new("p", "a");
     p.controller.borrow_mut().settings_intent(
         &a,
         SettingsIntent::Model(model_choice(&identity)),
@@ -895,19 +890,18 @@ fn delayed_saved_virtual_selection_resolves_in_both_worker_orders_before_one_pro
                 let mut data = catalog("b");
                 if registered {
                     data.models.push(
-                        decode_model(json!({
+                        serde_json::from_value::<minipi_agent_protocol::AvailableModel>(json!({
                             "provider":"router","id":"auto","name":"Router","reasoning":true
                         }))
                         .unwrap(),
                     );
-                    data.capabilities
-                        .push(crate::pi::offline::ModelCapabilities {
-                            model: data.models.last().unwrap().identity(),
-                            levels: vec![ThinkingLevel::Low, ThinkingLevel::High],
-                            default_thinking: ThinkingLevel::High,
-                            continuation_thinking: ThinkingLevel::Low,
-                            is_virtual: true,
-                        });
+                    data.capabilities.push(ModelCapabilities {
+                        model: data.models.last().unwrap().identity(),
+                        levels: vec![ThinkingLevel::Low, ThinkingLevel::High],
+                        default_thinking: ThinkingLevel::High,
+                        continuation_thinking: ThinkingLevel::Low,
+                        virtual_model: true,
+                    });
                 }
                 data
             };

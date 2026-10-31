@@ -24,39 +24,39 @@ struct Trace {
 }
 pub struct Runtime(Arc<Mutex<Trace>>);
 impl RuntimeAdapter for Runtime {
-    fn status(&self, _: &SessionId) -> minipi_agent::AgentStatus {
-        minipi_agent::AgentStatus::NotRunning
+    fn status(&self, _: &SessionId) -> minipi_agent_protocol::AgentStatus {
+        minipi_agent_protocol::AgentStatus::NotRunning
     }
     fn start(
         &mut self,
-        _request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        _request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         self.0.lock().unwrap().starts += 1;
         panic!("opening a fresh retained view must not start a runtime")
     }
     fn send(
         &mut self,
         _: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
         self.0
             .lock()
             .unwrap()
             .commands
-            .push(minipi_pi::agent::runtime::encode_intent(command)?);
+            .push(minipi_pi::agent::commands::encode_intent(command)?);
         panic!("no-prompt retained view must not dispatch transport commands")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
-    ) -> Result<(), minipi_agent::AgentCommandError> {
+        _: minipi_agent_protocol::ExtensionReply,
+    ) -> Result<(), minipi_agent_protocol::AgentCommandError> {
         panic!("no extension request was issued")
     }
-    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent::AgentStopOutcome {
+    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent_protocol::AgentStopOutcome {
         panic!("no runtime was attached")
     }
-    fn poll(&mut self) -> Vec<minipi_agent::AgentEnvelope> {
+    fn poll(&mut self) -> Vec<minipi_agent_protocol::AgentEnvelope> {
         vec![]
     }
 }

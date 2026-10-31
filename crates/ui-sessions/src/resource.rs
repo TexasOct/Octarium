@@ -191,7 +191,8 @@ impl SessionResource {
         self.runtime_generation().is_some()
     }
 
-    pub(crate) fn transition_prepared(&self) -> bool {
+    /// Observed close/release preparation; callers still revalidate mutations.
+    pub fn transition_prepared(&self) -> bool {
         self.snapshot()
             .is_some_and(|snapshot| snapshot.transition_prepared)
     }

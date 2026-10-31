@@ -306,6 +306,103 @@ impl NativeSelectedDescriptor {
     }
 }
 impl minipi_ui_app::client::SessionRegistration for NativeStartupResources {
+    fn adopt_registered_session(
+        &mut self,
+        workspace: &minipi_api::WorkspaceKey,
+        summary: &minipi_domain::SessionSummary,
+    ) -> Result<(), String> {
+        let scope = self
+            .0
+            .selected
+            .as_ref()
+            .ok_or("No selected workspace acquisition")?;
+        if &scope.workspace != workspace || scope.workspace_root != summary.workspace_root {
+            return Err("Session admission scope changed".into());
+        }
+        let mut candidate = self.0.writer.metadata.clone();
+        match candidate.session_owner(&summary.id) {
+            Some(owner) if owner != &workspace.workspace => {
+                return Err("Session belongs to another workspace".into());
+            }
+            Some(_) => {}
+            None => candidate
+                .assign_session(&workspace.workspace, summary.id.clone())
+                .map_err(|error| error.to_string())?,
+        }
+        candidate.validate().map_err(|error| error.to_string())?;
+        self.0.writer.legacy.0.schedule(candidate.clone())?;
+        self.0.writer.metadata = candidate;
+        Ok(())
+    }
+    fn begin_register_new_session(
+        &mut self,
+        workspace: &minipi_api::WorkspaceKey,
+        _occupied: &[minipi_domain::SessionId],
+        initial: Option<minipi_api::commands::SessionInitialState>,
+    ) -> Result<minipi_ui_app::client::SessionRegistrationRead, String> {
+        let scope = self
+            .0
+            .selected
+            .as_ref()
+            .ok_or("No selected workspace acquisition")?;
+        if &scope.workspace != workspace {
+            return Err("workspace acquisition is no longer current".into());
+        }
+        let owner = self
+            .0
+            .owner
+            .as_ref()
+            .ok_or("Backend owner is unavailable")?;
+        let backend = owner
+            .0
+            .workspace_handle(workspace)
+            .map_err(|error| error.to_string())?;
+        let workspace = workspace.clone();
+        let service = backend.identity();
+        let command = minipi_api::Command::CreateSessionInitialized {
+            workspace: workspace.clone(),
+            initial: initial.unwrap_or_default(),
+        };
+        Ok(Box::pin(async move {
+            let handle = backend
+                .command(command)
+                .map_err(|error| error.to_string())?;
+            if handle.id().service != service {
+                return Err("Session registration receipt belongs to another service".into());
+            }
+            let minipi_api::RequestPoll::Ready(result) = handle
+                .wait_timeout(std::time::Duration::from_secs(30))
+                .map_err(|error| error.to_string())?
+            else {
+                return Err("Session registration outcome is uncertain; no tab was opened".into());
+            };
+            let minipi_api::CommandResult::SessionCreated(session) =
+                result.map_err(|error| error.to_string())?
+            else {
+                return Err("Unexpected session registration receipt".into());
+            };
+            if session.workspace != workspace {
+                return Err("Session registration belongs to another workspace".into());
+            }
+            let query = backend
+                .query(minipi_api::Query::Session {
+                    session: session.clone(),
+                })
+                .map_err(|error| error.to_string())?;
+            let minipi_api::RequestPoll::Ready(result) = query
+                .wait_timeout(std::time::Duration::from_secs(30))
+                .map_err(|error| error.to_string())?
+            else {
+                return Err("Session summary read timed out".into());
+            };
+            match result.map_err(|error| error.to_string())? {
+                minipi_api::QueryResult::Session(snapshot) if snapshot.key == session => {
+                    Ok(snapshot.summary)
+                }
+                _ => Err("Unexpected session summary receipt".into()),
+            }
+        }))
+    }
     fn register_new_session(
         &mut self,
         workspace: &minipi_api::WorkspaceKey,

@@ -5,7 +5,7 @@
 //! a capability — argv, JSONL, session directories, the SDK probe — stays in the
 //! rest of this crate.
 
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentAvailability, AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, AgentUnavailable,
     AgentVersion, Capability, ToolCategory, ToolDisplayProfile, UnavailableReason,
 };
@@ -150,14 +150,14 @@ pub mod subagents;
 mod values;
 
 /// Lazy per-session construction; registration never resolves Node or an SDK.
-impl minipi_agent::AgentFactory for PiAgent {
-    fn host(&self) -> Box<dyn minipi_agent::AgentRuntimeHost> {
+impl minipi_agent_protocol::AgentFactory for PiAgent {
+    fn host(&self) -> Box<dyn minipi_agent_protocol::AgentRuntimeHost> {
         Box::new(crate::process::RuntimeSupervisor::with_shared_runtime())
     }
 }
 
-pub fn registration() -> minipi_agent::AgentRegistration {
+pub fn registration() -> minipi_agent_protocol::AgentRegistration {
     use std::sync::Arc;
-    minipi_agent::AgentRegistration::new(Arc::new(PiAgent), Arc::new(PiAgent))
+    minipi_agent_protocol::AgentRegistration::new(Arc::new(PiAgent), Arc::new(PiAgent))
         .with_catalog(Arc::new(catalog::PiCatalog::default()))
 }

@@ -92,10 +92,10 @@ fn preparation_observation_keeps_a_stale_close_until_actual_cancellation() {
         panic!("real close preparation");
     };
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Exited { code: None },
+        kind: crate::pi::process::RuntimeEventKind::Exited { code: None },
     });
     h.drain_runtime();
     assert!(preparation_view(&mut h, &key));
@@ -226,11 +226,11 @@ fn preparation_observation_failure_does_not_strand_an_unreturned_capture() {
 fn settings_observation_preserves_recorded_identity_and_resolved_virtual_display() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "presentation-recorded-model");
-    let physical = minipi_agent::ModelIdentity {
+    let physical = minipi_agent_protocol::ModelIdentity {
         provider: "physical".into(),
         id: "resolved".into(),
     };
-    let virtual_model = minipi_agent::ModelIdentity {
+    let virtual_model = minipi_agent_protocol::ModelIdentity {
         provider: "virtual".into(),
         id: "router".into(),
     };
@@ -246,11 +246,11 @@ fn settings_observation_preserves_recorded_identity_and_resolved_virtual_display
         preceding_model_change: Some(virtual_model.clone()),
         ..Default::default()
     });
-    settings.local_capabilities = vec![minipi_agent::ModelCapabilities {
+    settings.local_capabilities = vec![minipi_agent_protocol::ModelCapabilities {
         model: virtual_model.clone(),
-        levels: vec![minipi_agent::ThinkingLevel::Off],
-        default_thinking: minipi_agent::ThinkingLevel::Off,
-        continuation_thinking: minipi_agent::ThinkingLevel::Off,
+        levels: vec![minipi_agent_protocol::ThinkingLevel::Off],
+        default_thinking: minipi_agent_protocol::ThinkingLevel::Off,
+        continuation_thinking: minipi_agent_protocol::ThinkingLevel::Off,
         virtual_model: true,
     }];
     let query_settings = |h: &mut Harness| {

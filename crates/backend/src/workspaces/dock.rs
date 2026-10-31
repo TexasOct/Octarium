@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use minipi_agent::ThinkingLevel;
+use minipi_agent_protocol::ThinkingLevel;
 pub use minipi_domain::workspace::DOCK_STATE_VERSION;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

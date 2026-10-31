@@ -6,7 +6,7 @@ use minipi_api::{
 use super::{Backend, Command, RequestPoll, effective_state, harness};
 
 fn install_reasoning_catalog(h: &mut super::Harness) {
-    let catalog = serde_json::from_value::<minipi_agent::ModelCatalog>(serde_json::json!({
+    let catalog = serde_json::from_value::<minipi_agent_protocol::ModelCatalog>(serde_json::json!({
         "models":[{"provider":"p","id":"m","name":"Model","reasoning":true}],
         "capabilities":[{"model":{"provider":"p","modelId":"m"},"levels":["low","high"],"defaultThinking":"high","continuationThinking":"low","isVirtual":false}],
         "default":{"model":{"provider":"p","modelId":"m"},"thinking":"high"}

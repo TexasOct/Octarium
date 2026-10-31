@@ -5,6 +5,11 @@ use crate::{commands::ReleasePreparation, files::*, identity::*, snapshots::*};
 #[derive(Clone, Debug)]
 pub enum Query {
     Registry,
+    Agents,
+    ProjectAgentSettings {
+        project: minipi_domain::workspace::ProjectId,
+        agent: Option<String>,
+    },
     SessionCommandCatalog {
         session: SessionKey,
     },
@@ -62,6 +67,8 @@ pub enum Query {
 #[derive(Clone, Debug)]
 pub enum QueryResult {
     Registry(RegistrySnapshot),
+    Agents(Vec<AgentOption>),
+    ProjectAgentSettings(Box<ProjectAgentSettings>),
     SessionCommands(Vec<String>),
     SessionCommandCatalog(Vec<SessionCommand>),
     Sessions(Vec<SessionRecord>),

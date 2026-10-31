@@ -1,0 +1,10 @@
+[package]
+edition.workspace = true
+name              = "minipi-agent-protocol"
+version.workspace = true
+
+[dependencies]
+minipi-domain.workspace  = true
+minipi-logging.workspace = true
+serde.workspace          = true
+serde_json.workspace     = true

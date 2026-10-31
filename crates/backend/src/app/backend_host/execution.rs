@@ -62,7 +62,10 @@ struct State {
 }
 
 #[derive(Clone)]
-pub(super) struct ExecutionReservations(Arc<Mutex<State>>, Arc<dyn minipi_agent::AgentCatalog>);
+pub(super) struct ExecutionReservations(
+    Arc<Mutex<State>>,
+    Arc<dyn minipi_agent_protocol::AgentCatalog>,
+);
 #[cfg(test)]
 impl Default for ExecutionReservations {
     fn default() -> Self {
@@ -71,12 +74,15 @@ impl Default for ExecutionReservations {
 }
 
 impl ExecutionReservations {
-    pub(crate) fn with_policy(mut self, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+    pub(crate) fn with_policy(
+        mut self,
+        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    ) -> Self {
         self.1 = catalog;
         self
     }
 
-    pub(super) fn with_catalog(catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+    pub(super) fn with_catalog(catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>) -> Self {
         Self(Arc::new(Mutex::new(State::default())), catalog)
     }
     fn reserve(
@@ -191,8 +197,8 @@ fn execution_keys(
     session: &SessionId,
     workspace: &Path,
     root: Option<&Path>,
-    source: Option<&minipi_agent::catalog::ExecutionSource>,
-    catalog: &dyn minipi_agent::AgentCatalog,
+    source: Option<&minipi_agent_protocol::catalog::ExecutionSource>,
+    catalog: &dyn minipi_agent_protocol::AgentCatalog,
 ) -> Result<Vec<ExecutionKey>> {
     if session.0.is_empty() {
         bail!("empty session execution identity");
@@ -216,7 +222,8 @@ fn execution_keys(
             id: session.clone(),
         }]
     };
-    if let Some(minipi_agent::catalog::ExecutionSource::Opaque { namespace, key }) = source {
+    if let Some(minipi_agent_protocol::catalog::ExecutionSource::Opaque { namespace, key }) = source
+    {
         if namespace.is_empty() || key.is_empty() {
             bail!("empty native execution identity");
         }
@@ -225,7 +232,7 @@ fn execution_keys(
             key: key.clone(),
         });
     }
-    if let Some(minipi_agent::catalog::ExecutionSource::File(file)) = source {
+    if let Some(minipi_agent_protocol::catalog::ExecutionSource::File(file)) = source {
         let file = file
             .canonicalize()
             .context("saved session is unavailable")?;
@@ -241,7 +248,7 @@ fn execution_keys(
         if header.len() as u64 > MAX_HEADER_BYTES {
             bail!("saved session header exceeds its bound");
         }
-        let header = catalog.source_identity(header.as_bytes())?;
+        let header = catalog.source_identity_for(session, header.as_bytes())?;
         if header.session != *session {
             bail!("saved session header identity changed");
         }
@@ -317,11 +324,11 @@ impl RuntimeAdapter for ReservedRuntime {
     fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
         self.runtime.bind_session_identity(id, context);
     }
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
         self.runtime.subagents()?;
         Some(self)
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         // Availability belongs to the source; claim loss must not hide custody
         // already reserved for an older generation.
         self.runtime.queue_custody()?;
@@ -354,17 +361,19 @@ impl RuntimeAdapter for ReservedRuntime {
 
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> std::result::Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> std::result::Result<u64, minipi_agent_protocol::AgentStartError> {
         let source = self
             .reservations
             .1
             .execution_source(&request)
-            .map_err(|error| minipi_agent::AgentStartError::InvalidResume {
-                detail: error.to_string(),
-            })?;
+            .map_err(
+                |error| minipi_agent_protocol::AgentStartError::InvalidResume {
+                    detail: error.to_string(),
+                },
+            )?;
         if request.resume.is_some() && source.is_none() {
-            return Err(minipi_agent::AgentStartError::InvalidResume {
+            return Err(minipi_agent_protocol::AgentStartError::InvalidResume {
                 detail: "catalog did not authorize the requested native source".into(),
             });
         }
@@ -376,20 +385,22 @@ impl RuntimeAdapter for ReservedRuntime {
             source.as_ref(),
             self.reservations.1.as_ref(),
         )
-        .map_err(|error| minipi_agent::AgentStartError::InvalidResume {
-            detail: error.to_string(),
-        })?;
+        .map_err(
+            |error| minipi_agent_protocol::AgentStartError::InvalidResume {
+                detail: error.to_string(),
+            },
+        )?;
         self.release_drained();
         if let Some(claim) = self.claims.get(&session) {
             if claim.keys != keys || !self.reservations.owns(claim) {
-                return Err(minipi_agent::AgentStartError::InvalidResume {
+                return Err(minipi_agent_protocol::AgentStartError::InvalidResume {
                     detail: "session execution source changed".into(),
                 });
             }
             if !claim.ready
                 || !matches!(self.runtime.status(&session), RuntimeStatus::Running { generation } if Some(generation) == claim.generation)
             {
-                return Err(minipi_agent::AgentStartError::Stopping {
+                return Err(minipi_agent_protocol::AgentStartError::Stopping {
                     session_id: session,
                     generation: claim.generation.unwrap_or(0),
                 });
@@ -398,7 +409,7 @@ impl RuntimeAdapter for ReservedRuntime {
             let claim = self
                 .reservations
                 .reserve(&self.service, &session, keys)
-                .map_err(|e| minipi_agent::AgentStartError::InvalidResume {
+                .map_err(|e| minipi_agent_protocol::AgentStartError::InvalidResume {
                     detail: e.to_string(),
                 })?;
             self.claims.insert(session.clone(), claim);
@@ -423,8 +434,8 @@ impl RuntimeAdapter for ReservedRuntime {
     fn send(
         &mut self,
         session: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> std::result::Result<minipi_agent::Receipt, RuntimeCommandError> {
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> std::result::Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
                 session_id: session.clone(),
@@ -436,7 +447,7 @@ impl RuntimeAdapter for ReservedRuntime {
     fn extension_response_typed(
         &mut self,
         session: &SessionId,
-        response: minipi_agent::ExtensionReply,
+        response: minipi_agent_protocol::ExtensionReply,
     ) -> std::result::Result<(), RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
@@ -473,7 +484,7 @@ impl RuntimeAdapter for ReservedRuntime {
     }
 }
 
-impl minipi_agent::QueueCustody for ReservedRuntime {
+impl minipi_agent_protocol::QueueCustody for ReservedRuntime {
     fn reserve(&mut self, session: &SessionId, generation: u64) -> bool {
         self.can_deliver(session)
             && self
@@ -503,22 +514,23 @@ impl minipi_agent::QueueCustody for ReservedRuntime {
 #[cfg(test)]
 mod tests;
 
-impl minipi_agent::SubagentObserver for ReservedRuntime {
+impl minipi_agent_protocol::SubagentObserver for ReservedRuntime {
     fn validate(
         &mut self,
-        action: &minipi_agent::SubagentAction,
+        session: &SessionId,
+        action: &minipi_agent_protocol::SubagentAction,
     ) -> Result<(), RuntimeCommandError> {
         self.runtime
             .subagents()
             .ok_or(RuntimeCommandError::Unsupported {
-                capability: minipi_agent::Capability::SubagentControl,
+                capability: minipi_agent_protocol::Capability::SubagentControl,
             })?
-            .validate(action)
+            .validate(session, action)
     }
     fn discover(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
                 session_id: session.clone(),
@@ -527,14 +539,14 @@ impl minipi_agent::SubagentObserver for ReservedRuntime {
         self.runtime
             .subagents()
             .ok_or(RuntimeCommandError::Unsupported {
-                capability: minipi_agent::Capability::SubagentControl,
+                capability: minipi_agent_protocol::Capability::SubagentControl,
             })?
             .discover(session)
     }
     fn refresh(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
                 session_id: session.clone(),
@@ -543,7 +555,7 @@ impl minipi_agent::SubagentObserver for ReservedRuntime {
         self.runtime
             .subagents()
             .ok_or(RuntimeCommandError::Unsupported {
-                capability: minipi_agent::Capability::SubagentControl,
+                capability: minipi_agent_protocol::Capability::SubagentControl,
             })?
             .refresh(session)
     }
@@ -551,7 +563,7 @@ impl minipi_agent::SubagentObserver for ReservedRuntime {
         &mut self,
         session: &SessionId,
         request: minipi_domain::session::subagents::SubagentInspectionRequest,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
                 session_id: session.clone(),
@@ -560,7 +572,7 @@ impl minipi_agent::SubagentObserver for ReservedRuntime {
         self.runtime
             .subagents()
             .ok_or(RuntimeCommandError::Unsupported {
-                capability: minipi_agent::Capability::SubagentControl,
+                capability: minipi_agent_protocol::Capability::SubagentControl,
             })?
             .inspect(session, request)
     }
@@ -568,7 +580,7 @@ impl minipi_agent::SubagentObserver for ReservedRuntime {
         &mut self,
         session: &SessionId,
         request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         if !self.can_deliver(session) {
             return Err(RuntimeCommandError::NotRunning {
                 session_id: session.clone(),
@@ -577,7 +589,7 @@ impl minipi_agent::SubagentObserver for ReservedRuntime {
         self.runtime
             .subagents()
             .ok_or(RuntimeCommandError::Unsupported {
-                capability: minipi_agent::Capability::SubagentControl,
+                capability: minipi_agent_protocol::Capability::SubagentControl,
             })?
             .steer(session, request)
     }

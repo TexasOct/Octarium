@@ -32,6 +32,24 @@ pub trait Backend: Send + Sync {
             "steering request producer unavailable",
         ))
     }
+    /// Resolve encoding through the immutable agent of the owning session.
+    fn new_subagent_inspection_for(
+        &self,
+        _owner: &SessionKey,
+        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        lines: usize,
+    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+        self.new_subagent_inspection(target, lines)
+    }
+    fn new_subagent_steering_for(
+        &self,
+        _owner: &SessionKey,
+        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        text: String,
+    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    {
+        self.new_subagent_steering(target, text)
+    }
     fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError>;
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError>;
     /// One revision barrier covers snapshot capture and listener registration.

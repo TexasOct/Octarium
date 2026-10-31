@@ -14,12 +14,25 @@ pub struct SeedDiscovery {
 }
 pub use minipi_ui_app::client::DiscoveryReadback as SeedReadback;
 impl minipi_ui_app::client::SessionDiscovery for NativeStartupResources {
-    fn project_settings_reader(&self) -> Option<minipi_ui_app::client::ProjectSettingsReader> {
-        let reader = self.0.owner.as_ref()?.0.project_settings_reader();
-        Some(std::sync::Arc::new(move |project| {
-            let reader = reader.clone();
-            Box::pin(async move { reader(project.as_path()).map(project_settings_snapshot) })
+    fn project_agent_selection(&self) -> Option<minipi_ui_app::client::ProjectAgentSelection> {
+        let select = self.0.owner.as_ref()?.0.project_agent_selection();
+        Some(std::sync::Arc::new(move |project, agent| {
+            let select = select.clone();
+            Box::pin(async move { select(project, agent) })
         }))
+    }
+    fn project_agent_settings_reader(
+        &self,
+    ) -> Option<minipi_ui_app::client::ProjectAgentSettingsReader> {
+        let reader = self.0.owner.as_ref()?.0.project_agent_settings_reader();
+        Some(std::sync::Arc::new(move |project, agent| {
+            let reader = reader.clone();
+            Box::pin(async move { reader(project, agent).map(|result| result.settings) })
+        }))
+    }
+    fn project_settings_reader(&self) -> Option<minipi_ui_app::client::ProjectSettingsReader> {
+        let reader = self.project_agent_settings_reader()?;
+        Some(std::sync::Arc::new(move |project| reader(project, None)))
     }
     fn begin_discovery(
         &self,
@@ -156,62 +169,11 @@ impl Drop for SeedDiscovery {
 }
 
 /// Project defaults, not any previously selected session's local/history state.
+#[cfg(test)]
 fn project_settings_snapshot(
-    settings: minipi_agent::ModelCatalog,
+    settings: minipi_agent_protocol::ModelCatalog,
 ) -> minipi_api::snapshots::SettingsSnapshot {
-    use minipi_api::{
-        commands::{ModelChoice, ThinkingChoice},
-        snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot},
-    };
-    let identity = |m: &minipi_agent::ModelIdentity| ModelChoice {
-        provider: m.provider.clone(),
-        id: m.id.clone(),
-    };
-    let models: Vec<_> = settings
-        .models
-        .iter()
-        .map(|model| ModelOption {
-            identity: identity(&model.identity()),
-            name: model.name.clone(),
-            reasoning: model.reasoning,
-            context_window: model
-                .metadata
-                .get("contextWindow")
-                .and_then(|value| value.as_u64()),
-            levels: settings
-                .capabilities
-                .iter()
-                .find(|c| c.model == model.identity())
-                .into_iter()
-                .flat_map(|c| &c.levels)
-                .map(|l| ThinkingChoice(l.as_str().to_owned()))
-                .collect(),
-        })
-        .collect();
-    let selected = settings.default.model.as_ref().map(identity);
-    let metadata = models
-        .iter()
-        .find(|m| Some(&m.identity) == selected.as_ref());
-    SettingsSnapshot {
-        local: Some(Selection {
-            model: selected.clone(),
-            selected_model: metadata.map(|m| SelectedModel {
-                identity: m.identity.clone(),
-                name: m.name.clone(),
-                reasoning: m.reasoning,
-                context_window: m.context_window,
-            }),
-            thinking: settings
-                .default
-                .thinking
-                .map(|l| ThinkingChoice(l.as_str().to_owned())),
-        }),
-        levels_model: selected,
-        levels: metadata.map(|m| m.levels.clone()).unwrap_or_default(),
-        models,
-        catalog_loaded: true,
-        ..Default::default()
-    }
+    minipi_backend::agents::settings_snapshot(&settings)
 }
 
 #[cfg(test)]
@@ -251,10 +213,10 @@ mod project_settings_tests {
                 std::sync::Arc::new(move |root| {
                     assert_eq!(root, expected);
                     counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    Ok(minipi_agent::ModelCatalog {
+                    Ok(minipi_agent_protocol::ModelCatalog {
                         models: vec![],
                         capabilities: vec![],
-                        default: minipi_agent::ModelDefaults {
+                        default: minipi_agent_protocol::ModelDefaults {
                             model: None,
                             thinking: None,
                         },
@@ -293,7 +255,7 @@ mod project_settings_tests {
 
     #[test]
     fn project_catalog_projection_preserves_defaults_and_each_models_exact_levels() {
-        let settings: minipi_agent::ModelCatalog = serde_json::from_value(serde_json::json!({
+        let settings: minipi_agent_protocol::ModelCatalog = serde_json::from_value(serde_json::json!({
             "models": [
                 { "provider": "p", "id": "a", "name": "A", "reasoning": true, "contextWindow": 1000 },
                 { "provider": "p", "id": "b", "name": "B", "reasoning": true }

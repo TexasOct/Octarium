@@ -14,11 +14,11 @@ fn neutral_unknown_origin_survives_routing_without_decoding_native_type() {
     let mut resource = resource("neutral-origin");
     resource.attach_runtime(1).unwrap();
     let raw = json!({"type":"wrong-native-type","content":"preserved"});
-    let envelope = |generation| minipi_agent::AgentEnvelope {
+    let envelope = |generation| minipi_agent_protocol::AgentEnvelope {
         session_id: resource.session_id().clone(),
         generation,
-        observation: minipi_agent::AgentObservation::synthetic(),
-        kind: minipi_agent::AgentEvent::Unknown {
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        kind: minipi_agent_protocol::AgentEvent::Unknown {
             origin: "adapter-declared-origin".into(),
             raw: raw.clone(),
         },

@@ -1,16 +1,21 @@
-// Actual SDK + stock producer. No source transformer or private producer import.
+// Actual SDK + unchanged stock producer, isolated offline fixtures only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import { join, dirname } from "node:path";
-import { tmpdir, homedir } from "node:os";
-import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
-import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createHash, randomBytes } from "node:crypto";
+import { cleanup } from "../../support/ownership.mjs";
 
 const installed = process.env.PI_SUBAGENTS_CURRENT_ROOT ?? join(homedir(), ".pi/agent/npm/node_modules/pi-subagents");
 const sdk = process.env.MINIPI_PI_SDK_PATH ?? join(homedir(), ".pi/agent/install/releases/1.4.0/node_modules/@earendil-works/pi-coding-agent");
-const supported = fs.existsSync(join(installed, "package.json")) && fs.existsSync(join(sdk, "dist/index.js"));
+const prerequisites = [join(installed, "package.json"), join(installed, "bundle/index.js"), join(sdk, "dist/index.js")];
+const missing = prerequisites.filter(path => !fs.existsSync(path));
+const reason = process.platform !== "darwin" ? "identity-checked process cleanup currently requires macOS"
+  : missing.length ? `installed public observer prerequisites unavailable: ${missing.join(", ")}` : undefined;
+if (process.env.MINIPI_REQUIRE_PUBLIC_OBSERVER === "1") assert.equal(reason, undefined, reason);
 const digest = path => createHash("sha256").update(fs.readFileSync(path)).digest("hex");
 function inventory(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
@@ -19,111 +24,79 @@ function inventory(directory) {
     return entry.isDirectory() ? inventory(path) : entry.isFile() ? [[path, digest(path)]] : [];
   });
 }
-function assets(directory) {
-  for (const name of ["app-bridge.mjs", "liveness.mjs", "subagents_bridge.mjs", "subagents-registration.mjs", "observer-parent.mjs", "observer-child.mjs"])
-    fs.copyFileSync(new URL(`../../../assets/${name}`, import.meta.url), join(directory, name));
-}
-
-for (const asynchronous of [false, true]) test(`stock ${asynchronous ? "detached" : "foreground"} child loads independent observer through public SDK interfaces`, { skip: !supported }, () => {
-  const temp = fs.mkdtempSync(join(tmpdir(), "minipi-sdk-observer-")), privateDir = join(temp, "private assets");
-  fs.mkdirSync(privateDir); assets(privateDir);
-  const before = inventory(installed);
-  const ai = pathToFileURL(join(dirname(sdk), "pi-ai/dist/index.js")).href;
-  const provider = join(temp, "provider.mjs");
-  fs.writeFileSync(provider, `import { createAssistantMessageEventStream } from ${JSON.stringify(ai)};
-    export default pi => pi.registerProvider("observer-fixture", {
-      api: "observer-fixture", baseUrl: "http://unused.invalid", apiKey: "fixture-only",
-      models: ["parent", "child"].map(id => ({ id, name:id, reasoning:false, input:["text"],
-        cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:32000,maxTokens:4096 })),
-      streamSimple(model, context) {
-        const stream = createAssistantMessageEventStream();
-        const message = { role:"assistant",api:model.api,provider:model.provider,model:model.id,timestamp:Date.now(),
-          content:[],stopReason:"pending",usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,
-            cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}} };
-        queueMicrotask(() => {
-          stream.push({type:"start",partial:message});
-          if (model.id === "parent" && !context.messages.some(m => m.role === "toolResult" && m.toolCallId === "delegate")) {
-            const toolCall = {type:"toolCall",id:"delegate",name:"subagent",arguments:{agent:"observer-fixture",task:"Child observation fixture",async:${asynchronous}}};
-            message.content.push(toolCall); stream.push({type:"toolcall_start",contentIndex:0,partial:message});
-            stream.push({type:"toolcall_delta",contentIndex:0,delta:JSON.stringify(toolCall.arguments),partial:message});
-            stream.push({type:"toolcall_end",contentIndex:0,toolCall,partial:message});message.stopReason="toolUse";
-          } else {
-            message.content.push({type:"text",text:""});stream.push({type:"text_start",contentIndex:0,partial:message});
-            message.content[0].text = model.id === "child" ? "Observed child fixture response" : "Parent fixture done";
-            stream.push({type:"text_delta",contentIndex:0,delta:message.content[0].text,partial:message});
-            stream.push({type:"text_end",contentIndex:0,content:message.content[0].text,partial:message});message.stopReason="stop";
-          }
-          stream.push({type:"done",reason:message.stopReason,message});stream.end();
-        });
-        return stream;
-      }
-    });`);
-  const agentDir = join(temp, "agents"); fs.mkdirSync(agentDir, { recursive: true });
-  fs.writeFileSync(join(agentDir, "observer-fixture.md"), `---\nname: observer-fixture\ndescription: Offline observer test\nmodel: observer-fixture/child\ntools:\nextensions:\n  - ${JSON.stringify(provider)}\nacceptance: { level: none, reason: offline observer fixture }\n---\nReply once.\n`);
-  const script = `
-    import assert from "node:assert/strict";
-    import {createEventBus,createAgentSession,DefaultResourceLoader,SettingsManager,SessionManager,ModelRuntime} from ${JSON.stringify(pathToFileURL(join(sdk, "dist/index.js")).href)};
-    import {AuthStorage} from ${JSON.stringify(pathToFileURL(join(sdk, "dist/core/auth-storage.js")).href)};
-    import {createRequire} from "node:module";import {pathToFileURL} from "node:url";
-    const settingsManager=SettingsManager.inMemory(),eventBus=createEventBus(),widgets=[],terminals=[];
-    eventBus.on("subagent:process-terminal",proof=>terminals.push(proof));
-    const runtime=await ModelRuntime.create({credentials:AuthStorage.inMemory(),modelsPath:null,refreshOnCreate:false,allowModelNetwork:false});
-    const resourceLoader=new DefaultResourceLoader({cwd:${JSON.stringify(temp)},agentDir:${JSON.stringify(temp)},settingsManager,eventBus,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,
-      additionalExtensionPaths:[${JSON.stringify(join(installed, "bundle/index.js"))},${JSON.stringify(join(privateDir, "app-bridge.mjs"))},${JSON.stringify(provider)}]});
-    await resourceLoader.reload();
-    const {session,extensionsResult}=await createAgentSession({cwd:${JSON.stringify(temp)},agentDir:${JSON.stringify(temp)},settingsManager,modelRuntime:runtime,resourceLoader,sessionManager:SessionManager.inMemory(${JSON.stringify(temp)})});
-    assert.deepEqual(extensionsResult.errors,[]);
-    const uiContext = {setWidget:(key,lines)=>widgets.push({key,lines}),notify:()=>{},setStatus:()=>{},
-      setToolsExpanded:()=>{},getToolsExpanded:()=>false,setWorkingMessage:()=>{},setWorkingVisible:()=>{},setWorkingIndicator:()=>{},
-      setHiddenThinkingLabel:()=>{},setFooter:()=>{},setHeader:()=>{},setTitle:()=>{},getEditorText:()=>""};
-    const errors=[];
-    try {
-      await session.bindExtensions({mode:"rpc",uiContext,onError:error=>errors.push(error)});
-      const require=createRequire(${JSON.stringify(join(installed, "bundle/index.js"))});
-      const {registerRequiredChildExtensions}=await import(pathToFileURL(require.resolve("pi-subagents/required-child-extensions")).href);
-      assert.throws(()=>registerRequiredChildExtensions({sessionId:session.sessionManager.getSessionId(),extensions:[{id:"duplicate",path:${JSON.stringify(provider)}}]}),/already|registered|one /i,"MiniPi uses the real public registry");
-      assert.equal(globalThis[Symbol.for("minipi.subagents.preload.v1")],undefined);
-      const model=runtime.getModel("observer-fixture","parent");assert.ok(model);await session.setModel(model,{persist:false});
-      await session.prompt("Delegate once",{expandPromptTemplates:false});
-      const until=Date.now()+5000;let snapshot;
-      while(Date.now()<until){
-        snapshot=widgets.filter(w=>w.key==="minipi-subagents"&&w.lines).map(w=>JSON.parse(w.lines[0].slice("MINIPI_SUBAGENTS_JSON:".length))).at(-1);
-        if(snapshot?.roots?.length)break;
-        await new Promise(resolve=>setTimeout(resolve,20));
-      }
-      assert.ok(snapshot?.roots?.length,"child observer captured through stock required extension API: "+JSON.stringify({errors,results:session.messages.filter(m=>m.role==="toolResult")}));
-      const target={...snapshot.roots[0].identity,epoch:snapshot.epoch};
-      const command=session.extensionRunner.getCommand("minipi-subagents-inspect");assert.ok(command);
-      await session.prompt("/minipi-subagents-inspect "+Buffer.from(JSON.stringify({requestId:"actual-sdk",target})).toString("base64url"));
-      let detail=widgets.filter(w=>w.key==="minipi-subagents-inspect"&&w.lines).map(w=>JSON.parse(w.lines[0].slice("MINIPI_SUBAGENTS_INSPECT_JSON:".length))).at(-1);
-      const detailUntil=Date.now()+3000;
-      while(!detail?.history.entries.some(e=>JSON.stringify(e).includes("Observed child fixture response"))&&Date.now()<detailUntil){
-        await new Promise(resolve=>setTimeout(resolve,20));
-        await session.prompt("/minipi-subagents-inspect "+Buffer.from(JSON.stringify({requestId:"actual-sdk",target})).toString("base64url"));
-        detail=widgets.filter(w=>w.key==="minipi-subagents-inspect"&&w.lines).map(w=>JSON.parse(w.lines[0].slice("MINIPI_SUBAGENTS_INSPECT_JSON:".length))).at(-1);
-      }
-      assert.ok(detail.history.entries.some(e=>JSON.stringify(e).includes("Observed child fixture response")),JSON.stringify(detail));
-      assert.equal(detail.target.providerId,"pi-session-observer");assert.equal(detail.history.executionLeafId,undefined);
-      if (${asynchronous}) {
-        const result=session.messages.find(m=>m.role==="toolResult"&&m.toolCallId==="delegate");
-        const runId=result?.details?.runId;assert.ok(runId,"async result supplies public run identity");
-        const until=Date.now()+10000;
-        const terminal=()=>terminals.find(proof=>proof.version===1&&proof.runId===runId&&proof.state==="observed"&&Number.isFinite(proof.observedAt)&&
-          proof.instances?.some(instance=>instance.kind==="runner"&&instance.processInstanceId===proof.runnerProcessInstanceId&&Number.isFinite(instance.closeObservedAt)&&instance.exitCode===0&&instance.signal===null));
-        while(!terminal()&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,20));
-        assert.ok(terminal(),"exact fixture runner must be observed closed before teardown: "+JSON.stringify(terminals));
-      }
-      assert.deepEqual(errors,[]);
-      console.log("MINIPI_PUBLIC_OBSERVER:ok");
-    } finally {await session.extensionRunner.emit({type:"session_shutdown",reason:"quit"});session.dispose();}
-  `;
-  try {
-    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-      cwd: temp, env: { ...process.env, HOME: temp, PI_CODING_AGENT_DIR: temp, MINIPI_PI_SDK_PATH: sdk,
-        PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT: sdk }, encoding: "utf8", timeout: 30000, maxBuffer: 2 * 1024 * 1024,
+const support = name => fileURLToPath(new URL(`../../support/${name}`, import.meta.url));
+async function runFixture(runner, options, deadline, timedOut) {
+  const child = spawn(process.execPath, [runner], options);
+  let stdout = "", stderr = "", failure, timeoutCleanup;
+  child.stdout.on("data", bytes => { if (stdout.length < 1024 * 1024) stdout += bytes.toString(); else failure ??= new Error("fixture stdout exceeded bound"); });
+  child.stderr.on("data", bytes => { if (stderr.length < 1024 * 1024) stderr += bytes.toString(); else failure ??= new Error("fixture stderr exceeded bound"); });
+  return new Promise(resolve => {
+    const timeout = setTimeout(() => {
+      failure ??= new Error("fixture safety deadline");
+      timeoutCleanup = Promise.resolve().then(() => timedOut(child.pid)).catch(error => { failure = new AggregateError([failure, error], "fixture deadline cleanup failed"); });
+      timeoutCleanup.then(() => resolve({ pid: child.pid, error: failure, stdout, stderr }));
+    }, Math.max(1, deadline - Date.now()));
+    child.once("error", error => { clearTimeout(timeout); resolve({ pid: child.pid, error, stdout, stderr }); });
+    child.once("close", (status, signal) => {
+      clearTimeout(timeout);
+      Promise.resolve(timeoutCleanup).then(() => resolve({ pid: child.pid, status, signal, error: failure, stdout, stderr }));
     });
-    assert.equal(result.status, 0, result.stderr + result.stdout);
-    assert.match(result.stdout, /MINIPI_PUBLIC_OBSERVER:ok/);
-    assert.deepEqual(inventory(installed), before, "global package bytes unchanged");
-  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
-});
+  });
+}
+const assetNames = ["app-bridge.mjs", "liveness.mjs", "subagents_bridge.mjs", "subagents-registration.mjs", "observer-parent.mjs", "observer-child.mjs"];
+
+for (const scenario of ["foreground", "detached", "nested"]) {
+  test(`public observer accepts real stock ${scenario} sessions without inferred execution authority`, { skip: reason, timeout: 45000 }, async () => {
+    // Short private Unix-socket paths. Never use the caller's HOME, credentials,
+    // settings, Node options or ambient package/extension discovery.
+    const root = fs.realpathSync(fs.mkdtempSync("/tmp/minipi-public-"));
+    const processes = join(root, "processes"), privateDir = join(root, "assets");
+    for (const directory of [processes, privateDir, join(root, "tmp"), join(root, "agents")]) fs.mkdirSync(directory, { mode: 0o700 });
+    for (const name of assetNames) fs.copyFileSync(new URL(`../../../assets/${name}`, import.meta.url), join(privateDir, name));
+    const provider = support("public-observer-provider.mjs"), runner = support("public-observer-session.mjs");
+    const sources = [...assetNames.map(name => join(privateDir, name)), provider, runner,
+      support("ownership.mjs"), support("network-guard.mjs"), support("lifecycle.mjs")].map(path => [path, digest(path)]);
+    const before = inventory(installed);
+    const report = join(root, "acceptance.json"), configPath = join(root, "config.json");
+    const deadline = Date.now() + 25000, cleanupDeadline = deadline + 10000;
+    fs.writeFileSync(configPath, JSON.stringify({ sdk, installed, root, provider, bridge: join(privateDir, "app-bridge.mjs"), scenario, deadline, report }), { mode: 0o600 });
+    const extensions = [provider, join(installed, "bundle/index.js")];
+    for (const [name, model, tools, paths] of [
+      ["observer-child", "child", scenario === "nested" ? "subagent" : "", scenario === "nested" ? extensions : [provider]],
+      ["observer-grandchild", "grandchild", "", [provider]],
+    ]) {
+      fs.writeFileSync(join(root, "agents", `${name}.md`), `---\nname: ${name}\ndescription: Offline public observer fixture\nmodel: observer-fixture/${model}\ntools: ${tools}\nextensions:\n${paths.map(path => `  - ${JSON.stringify(path)}`).join("\n")}\nacceptance: { level: none, reason: offline observer fixture }\n---\nUse only the deterministic fixture provider.\n`, { mode: 0o600 });
+    }
+    const secret = randomBytes(32).toString("hex");
+    let result, failure;
+    try {
+      result = await runFixture(runner, { cwd: root, stdio: ["ignore", "pipe", "pipe"],
+        env: { PATH: process.env.PATH, HOME: root, TMPDIR: join(root, "tmp"), TMP: join(root, "tmp"), TEMP: join(root, "tmp"),
+          PI_CODING_AGENT_DIR: root, MINIPI_PI_SDK_PATH: sdk, PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT: sdk,
+          MINIPI_OBSERVER_FIXTURE_CONFIG: configPath, MINIPI_FIXTURE_ROOT: root, MINIPI_OWNERSHIP_DIR: processes,
+          MINIPI_OWNERSHIP_SECRET: secret, MINIPI_CAPTURE_DEADLINE: String(cleanupDeadline),
+          NODE_OPTIONS: `--import=${support("network-guard.mjs")}` } }, deadline,
+          rootPid => cleanup({ directory: processes, secret, rootPid, deadline: cleanupDeadline, receipt: join(root, "timeout-cleanup.json") }));
+      assert.equal(result.error, undefined, `${result.error}\n${result.stderr}`);
+      assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stderr}\n${result.stdout}`);
+      assert.match(result.stdout, new RegExp(`MINIPI_PUBLIC_OBSERVER:${scenario}:ok`));
+      assert.equal(JSON.parse(fs.readFileSync(report)).passed, true);
+    } catch (error) { failure = error; }
+    // Independent bounded cleanup, including timeout/failure. Authenticated
+    // ancestry + birth/cwd/argv/executable checks never degrade to PID-only kill.
+    const released = await cleanup({ directory: processes, secret, rootPid: result?.pid,
+      deadline: cleanupDeadline, receipt: join(root, "cleanup.json") });
+    try {
+      assert.deepEqual(released.errors, [], "no unknown or unowned process cleanup");
+      assert.deepEqual(released.live, []);
+      assert.deepEqual(released.unknown, []);
+      for (const [path, hash] of sources) assert.equal(digest(path), hash, "executed fixture/asset bytes unchanged");
+      assert.deepEqual(inventory(installed), before, "global stock package bytes unchanged");
+    } catch (error) { failure ??= error; }
+    if (failure) {
+      console.error(`Public observer failure artifacts retained: ${root}`);
+      throw failure;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+}

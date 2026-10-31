@@ -8,8 +8,8 @@ use crate::{
         },
     },
     pi::{
+        process::{RuntimeEvent, RuntimeEventKind},
         protocol::{DecodedRecord, PiEvent},
-        runtime::{RuntimeEvent, RuntimeEventKind},
     },
     sessions::resource::{BlockIdentity, EventRejection, RoutedEvent, SessionResource},
 };
@@ -63,7 +63,7 @@ fn live_titles_follow_sdk_fixtures_and_metadata_preserves_provenance() {
             assert!(matches!(
                 r.route_runtime_event(
                     (RuntimeEvent {
-                        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
                         session_id: r.session_id().clone(),
                         generation: 1,
                         kind: RuntimeEventKind::Record(record)
@@ -97,7 +97,7 @@ fn stale_and_foreign_name_events_cannot_mutate_metadata() {
         assert!(matches!(
             r.route_runtime_event(
                 (RuntimeEvent {
-                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
                     session_id,
                     generation,
                     kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -356,7 +356,7 @@ fn rejection_and_runtime_generation_do_not_steal_retained_partial_stream() {
         assert_eq!(
             r.route_runtime_event(
                 (RuntimeEvent {
-                    observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
                     session_id: session,
                     generation,
                     kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(

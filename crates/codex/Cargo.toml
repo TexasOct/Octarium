@@ -1,0 +1,17 @@
+[package]
+edition.workspace = true
+name              = "minipi-codex"
+version.workspace = true
+
+[dependencies]
+libc.workspace                  = true
+minipi-agent-protocol.workspace = true
+minipi-domain.workspace         = true
+minipi-logging.workspace        = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+
+[dev-dependencies]
+minipi-api.workspace     = true
+minipi-backend.workspace = true
+tempfile.workspace       = true

@@ -92,11 +92,11 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             serde_json::json!({"type":"message_end","message":{"role":"user","content":"complete hidden source bytes"}}),
         );
         trace.lock().unwrap().events.extend([
-            crate::pi::runtime::RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            crate::pi::process::RuntimeEvent {
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.session.clone(),
                 generation: 41,
-                kind: crate::pi::runtime::RuntimeEventKind::Record(record),
+                kind: crate::pi::process::RuntimeEventKind::Record(record),
             },
             event(&session.session, 41, PiEvent::AgentSettled),
         ]);
@@ -387,11 +387,11 @@ fn public_host_settled_five_seconds_schedules_then_exactly_drains_without_losing
             .lock()
             .unwrap()
             .events
-            .push_back(crate::pi::runtime::RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            .push_back(crate::pi::process::RuntimeEvent {
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.session.clone(),
                 generation: 41,
-                kind: crate::pi::runtime::RuntimeEventKind::Record(history_event),
+                kind: crate::pi::process::RuntimeEventKind::Record(history_event),
             });
         trace
             .lock()

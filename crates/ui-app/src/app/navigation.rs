@@ -293,12 +293,18 @@ where
         // Project extensions may change available models. Carry only catalogs
         // actually observed in each destination project.
         let projects = creation::CreationProjects {
+            select_agent: self
+                .startup
+                .as_ref()
+                .and_then(|s| s.resources())
+                .and_then(|s| s.resources.as_ref())
+                .and_then(|resources| resources.project_agent_selection()),
             reader: self
                 .startup
                 .as_ref()
                 .and_then(|s| s.resources())
                 .and_then(|s| s.resources.as_ref())
-                .and_then(|resources| resources.project_settings_reader()),
+                .and_then(|resources| resources.project_agent_settings_reader()),
             selected: project,
             choices: self
                 .navigator
@@ -352,6 +358,7 @@ where
             previous_workspace,
             page: page.clone(),
             payload: None,
+            admission: None,
             workspace: None,
         });
         self.hydrate_center(page.into(), None, cx);
@@ -362,6 +369,10 @@ where
     pub(super) fn cancel_workspace_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.switching || self.pending_creation.is_none() {
             return;
+        }
+        if let Some(pending) = self.pending_creation.as_mut() {
+            pending.admission = None;
+            pending.payload = None;
         }
         let previous = self
             .pending_creation
@@ -389,7 +400,7 @@ where
         let Some(pending) = self.pending_creation.as_ref() else {
             return;
         };
-        if pending.payload.is_some() {
+        if pending.payload.is_some() || pending.admission.is_some() {
             return;
         }
         let project = payload.project.clone();
@@ -443,34 +454,61 @@ where
         if pending.workspace.is_none() {
             pending.workspace = self.selected_workspace_id();
         }
-        let session = match self.create_session_id_at(target, payload.initial, window, cx) {
-            Ok(id) => id,
-            Err(error) => {
-                // There is no session surface yet; the page keeps the draft and
-                // a retry only re-attempts the session.
+        let token = std::rc::Rc::new(());
+        pending.admission = Some(token.clone());
+        self.pending_creation = Some(pending);
+        let callback_token = token.clone();
+        let result = self.create_session_id_at(
+            target,
+            payload.initial,
+            super::SessionCreationOrigin::Page(token),
+            Box::new(move |root, result, window, cx| {
+                if !root
+                    .pending_creation
+                    .as_ref()
+                    .and_then(|pending| pending.admission.as_ref())
+                    .is_some_and(|token| std::rc::Rc::ptr_eq(token, &callback_token))
+                {
+                    return;
+                }
+                let pending = root.pending_creation.take().expect("current creation");
+                let session = match result {
+                    Ok(session) => session,
+                    Err(error) => {
+                        if !root.closing && !root.switching {
+                            root.keep_workspace_page(pending, window, cx);
+                            root.navigation_error(error, cx);
+                        }
+                        return;
+                    }
+                };
+                let Some(sessions) = root
+                    .selected
+                    .as_ref()
+                    .map(|features| features.sessions.clone())
+                else {
+                    return;
+                };
+                let submitted = sessions.submit_first_prompt(
+                    &session,
+                    payload.prompt,
+                    payload.images,
+                    window,
+                    cx,
+                );
+                root.restore_navigation_center(cx);
+                if !submitted {
+                    root.navigation_error("Session composer unavailable".into(), cx);
+                }
+            }),
+            window,
+            cx,
+        );
+        if let Err(error) = result {
+            if let Some(pending) = self.pending_creation.take() {
                 self.keep_workspace_page(pending, window, cx);
-                self.navigation_error(error, cx);
-                return;
             }
-        };
-        let Some(sessions) = self
-            .selected
-            .as_ref()
-            .map(|features| features.sessions.clone())
-        else {
-            self.keep_workspace_page(pending, window, cx);
-            self.navigation_error("Session creation owner unavailable".into(), cx);
-            return;
-        };
-        // From here on the first prompt is an ordinary composer submission: the
-        // panel owns admission, refusal copy, queueing and draft restoration.
-        let submitted =
-            sessions.submit_first_prompt(&session, payload.prompt, payload.images, window, cx);
-        // The session now owns the first prompt; the page's center slot is
-        // replaced by the dock that hosts it.
-        self.restore_navigation_center(cx);
-        if !submitted {
-            self.navigation_error("Session composer unavailable".into(), cx);
+            self.navigation_error(error, cx);
         }
     }
     fn keep_workspace_page(
@@ -480,6 +518,7 @@ where
         cx: &mut Context<Self>,
     ) {
         pending.payload = None;
+        pending.admission = None;
         let page = pending.page.clone();
         page.update(cx, |page, cx| {
             page.set_busy(false, cx);
@@ -603,6 +642,9 @@ where
             || matches!(&operation, NavigationOperation::Select(id) if
                 self.pending_creation.as_ref().is_some_and(|p|
                     p.payload.is_some() && p.workspace.as_ref() == Some(id)));
+        if !is_creation && let Some(pending) = self.pending_creation.as_mut() {
+            pending.admission = None;
+        }
         self.navigation_serial = self.navigation_serial.wrapping_add(1);
         let capture = self.selected_capture(cx);
         let previous = capture.as_ref().map(|c| c.layout.workspace.clone());

@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use minipi_agent::{ModelCatalogReader as OfflineReader, RecordedSelection};
+use minipi_agent_protocol::{ModelCatalogReader as OfflineReader, RecordedSelection};
 use minipi_api::{BackendError, ErrorCode};
 
 use super::execution::{ExecutionReservations as ScopedExecutionReservations, ReservedRuntime};
@@ -19,9 +19,10 @@ use crate::{
 #[derive(Clone)]
 pub struct RuntimeDependencies {
     logger: Option<minipi_logging::Logger>,
-    profile: Option<Arc<dyn minipi_agent::AgentProfile>>,
+    profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
+    agents: Option<crate::agents::AgentDirectory>,
     runtime_factory: Arc<dyn Fn() -> Box<dyn RuntimeAdapter> + Send + Sync>,
-    catalog: Arc<dyn minipi_agent::AgentCatalog>,
+    catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
     execution_reservations: ExecutionReservations,
     reservations: Option<ScopedExecutionReservations>,
     opening_executor: Option<crate::sessions::WorkerSpawner>,
@@ -30,33 +31,69 @@ pub struct RuntimeDependencies {
 }
 
 impl RuntimeDependencies {
+    /// Desktop supplies all implementations; Backend owns lookup and dispatch.
+    pub fn from_registry(
+        registry: minipi_agent_protocol::AgentRegistry,
+        legacy: minipi_agent_protocol::AgentKey,
+    ) -> Result<Self, minipi_agent_protocol::RegistryError> {
+        let directory = crate::agents::AgentDirectory::new(registry, legacy)?;
+        let factory = directory.clone();
+        let mut dependencies =
+            Self::from_catalog(move || factory.host(), directory.composite_catalog());
+        dependencies.agents = Some(directory);
+        Ok(dependencies)
+    }
+    pub fn agent_directory(&self) -> Option<crate::agents::AgentDirectory> {
+        self.agents.clone()
+    }
+    pub(super) fn scope_agents(
+        mut self,
+        registry: crate::workspaces::api::WorkspaceRegistryAdapter,
+        workspace: minipi_api::WorkspaceKey,
+        storage_override: Option<std::path::PathBuf>,
+    ) -> Self {
+        if let Some(directory) = &self.agents {
+            let directory = directory
+                .scoped(registry, workspace)
+                .with_storage_override(storage_override);
+            let factory = directory.clone();
+            self.runtime_factory = Arc::new(move || factory.host());
+            self = self.with_catalog(directory.composite_catalog());
+            self.agents = Some(directory);
+        }
+        self
+    }
     /// Capture the three matching parts of one registered implementation.
     pub fn from_registration(
-        registration: minipi_agent::AgentRegistration,
-    ) -> Result<Self, minipi_agent::RegistryError> {
+        registration: minipi_agent_protocol::AgentRegistration,
+    ) -> Result<Self, minipi_agent_protocol::RegistryError> {
         let catalog = registration.catalog.ok_or_else(|| {
-            minipi_agent::RegistryError::NoCatalog(registration.profile.identity().key)
+            minipi_agent_protocol::RegistryError::NoCatalog(registration.profile.identity().key)
         })?;
         let factory = registration.factory;
         Ok(Self::from_catalog(move || factory.host(), catalog).with_profile(registration.profile))
     }
 
-    pub fn with_profile(mut self, profile: Arc<dyn minipi_agent::AgentProfile>) -> Self {
+    pub fn with_profile(mut self, profile: Arc<dyn minipi_agent_protocol::AgentProfile>) -> Self {
         self.profile = Some(profile);
         self
     }
-    pub fn profile(&self) -> Option<Arc<dyn minipi_agent::AgentProfile>> {
+    pub fn profile(&self) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
         self.profile.clone()
     }
 
     /// Canonical composition: one catalog owns saved sources, storage and models.
-    pub fn from_catalog<F>(runtime_factory: F, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self
+    pub fn from_catalog<F>(
+        runtime_factory: F,
+        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    ) -> Self
     where
         F: Fn() -> Box<dyn RuntimeAdapter> + Send + Sync + 'static,
     {
         Self {
             logger: None,
             profile: None,
+            agents: None,
             runtime_factory: Arc::new(runtime_factory),
             catalog: catalog.clone(),
             execution_reservations: ExecutionReservations::with_catalog(catalog),
@@ -67,7 +104,7 @@ impl RuntimeDependencies {
         }
     }
 
-    pub fn with_catalog(mut self, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+    pub fn with_catalog(mut self, catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>) -> Self {
         self.execution_reservations = self.execution_reservations.with_policy(catalog.clone());
         self.reservations = self
             .reservations
@@ -75,13 +112,13 @@ impl RuntimeDependencies {
         self.catalog = catalog;
         self
     }
-    pub fn catalog(&self) -> Arc<dyn minipi_agent::AgentCatalog> {
+    pub fn catalog(&self) -> Arc<dyn minipi_agent_protocol::AgentCatalog> {
         self.catalog.clone()
     }
     pub fn storage_root(
         &self,
         workspace: &Path,
-    ) -> Result<std::path::PathBuf, minipi_agent::AgentCatalogError> {
+    ) -> Result<std::path::PathBuf, minipi_agent_protocol::AgentCatalogError> {
         self.catalog.storage_root(workspace)
     }
 
@@ -165,11 +202,11 @@ impl RuntimeDependencies {
                     }
                     let mut runtime = self.make_runtime();
                     let generation = runtime
-                        .start(minipi_agent::AgentLaunchRequest {
+                        .start(minipi_agent_protocol::AgentLaunchRequest {
                             session: owner.session().clone(),
                             workspace: project.to_path_buf(),
                             storage_root: Some(root.to_path_buf()),
-                            resume: file.map(minipi_agent::NativeSessionRef::file),
+                            resume: file.map(minipi_agent_protocol::NativeSessionRef::file),
                             selection: selection.clone(),
                         })
                         .map_err(|error| {
@@ -211,12 +248,13 @@ impl RuntimeDependencies {
                     ));
                 }
                 runtime
-                    .start(minipi_agent::AgentLaunchRequest {
+                    .start(minipi_agent_protocol::AgentLaunchRequest {
                         session: owner.session().clone(),
                         workspace: project.to_path_buf(),
                         storage_root: Some(root.to_path_buf()),
-                        resume: file
-                            .map(|file| minipi_agent::NativeSessionRef::file(file.to_path_buf())),
+                        resume: file.map(|file| {
+                            minipi_agent_protocol::NativeSessionRef::file(file.to_path_buf())
+                        }),
                         selection: selection.clone(),
                     })
                     .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))
@@ -265,10 +303,10 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
         self.0.bind_session_identity(id, context);
     }
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
         self.0.subagents()
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         self.0.queue_custody()
     }
 
@@ -282,23 +320,23 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
 
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         self.0.start(request)
     }
 
     fn send(
         &mut self,
         session_id: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         self.0.send(session_id, command)
     }
 
     fn extension_response_typed(
         &mut self,
         session_id: &SessionId,
-        response: minipi_agent::ExtensionReply,
+        response: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         self.0.extension_response_typed(session_id, response)
     }

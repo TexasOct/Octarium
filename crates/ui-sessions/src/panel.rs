@@ -50,6 +50,8 @@ use crate::{
 /// command.
 pub type NewSessionCompletion = Box<dyn FnOnce(Result<(), String>, &mut Window, &mut App)>;
 pub type NewSessionSink = Rc<dyn Fn(NewSessionCompletion, &mut Window, &mut App)>;
+/// Opens a distinct session; the source session retains its original agent.
+pub type NewAgentSessionSink = Rc<dyn Fn(String, NewSessionCompletion, &mut Window, &mut App)>;
 
 pub(crate) type SubmitSink = Rc<dyn Fn(&SessionId, String, &mut App) -> bool>;
 pub(crate) type ImageSubmitSink =
@@ -132,6 +134,9 @@ pub struct SessionPanel {
     resource: Entity<SessionResource>,
     fallback_title: std::cell::RefCell<Option<FallbackTitle>>,
     new_session_sink: Option<NewSessionSink>,
+    new_agent_session_sink: Option<NewAgentSessionSink>,
+    agent_picker: Entity<minipi_component::picker::Picker<String>>,
+    agent_change_pending: bool,
     pub(crate) completion_backend: Option<(minipi_api::BackendHandle, minipi_api::SessionKey)>,
     model_picker: Entity<minipi_component::picker::Picker<minipi_api::commands::ModelChoice>>,
     thinking_picker: Entity<minipi_component::picker::Picker<minipi_api::commands::ThinkingChoice>>,
@@ -391,6 +396,9 @@ impl SessionPanel {
             resource,
             fallback_title: Default::default(),
             new_session_sink: None,
+            new_agent_session_sink: None,
+            agent_picker: settings::create_agent_picker(window, cx),
+            agent_change_pending: false,
             completion_backend: None,
             model_picker,
             thinking_picker,

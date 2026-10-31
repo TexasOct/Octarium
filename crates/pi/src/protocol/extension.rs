@@ -1,7 +1,10 @@
+use minipi_domain::session::message::{
+    ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-use super::{ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, PiEvent, codec};
+use super::{PiEvent, codec};
 
 /// Open extension methods retain their entire original payload.
 #[derive(Clone, Debug, PartialEq, Serialize)]

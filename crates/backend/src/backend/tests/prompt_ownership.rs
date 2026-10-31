@@ -2,7 +2,9 @@
 use minipi_api::CommandResult;
 
 use super::*;
-use crate::pi::runtime::RuntimeEventKind;
+use crate::pi::process::RuntimeEventKind;
+
+mod empty_bootstrap;
 
 #[test]
 fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_delivery() {
@@ -26,7 +28,7 @@ fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_del
                 })))
             };
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: record,
@@ -135,7 +137,7 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
                 runtime
                     .lock()
                     .unwrap()
-                    .start(minipi_agent::AgentLaunchRequest {
+                    .start(minipi_agent_protocol::AgentLaunchRequest {
                         session: key.session.clone(),
                         workspace: h.project_root.to_path_buf(),
                         storage_root: Some(h._dir.path().join("sessions").to_path_buf()),
@@ -249,7 +251,7 @@ fn correlated_foreign_identity_quarantine_cannot_deliver_or_replay_unsent_prompt
     let read = h.issued("get_state");
     let before = h.command_count("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
@@ -308,7 +310,7 @@ fn preprojection_flush_bypass_is_a_sendable_negative_control_for_the_pump_fence(
         h.reply(&key, lease.generation, &setter, true, None);
         let read = h.issued("get_state");
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
@@ -452,7 +454,7 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(
+            crate::pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_entries"}),
             )
             .unwrap(),
@@ -463,7 +465,7 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
         serde_json::json!({"type":"response","id":state,"success":false,"error":"overlapping Sync"}),
     ] {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -496,7 +498,7 @@ fn real_unknown_outcome_survives_pending_and_failed_catalog_recovery() {
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let _setter = h.thinking_setter(&key);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: RuntimeEventKind::Exited { code: Some(1) },

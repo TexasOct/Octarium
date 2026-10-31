@@ -20,6 +20,7 @@ fn known_thinking_label(level: &ThinkingChoice) -> Option<&'static str> {
     minipi_ui_composer::composer::thinking_label(&level.0)
 }
 
+mod agent;
 /// Compact token counts for the context tooltip: `999`, `81.6K`, `801K`,
 /// `1.2M`. Larger counts keep three significant digits so a window and its
 /// usage stay comparable at a glance.
@@ -28,6 +29,7 @@ mod model;
 mod picker;
 mod thinking;
 
+pub(super) use agent::create_agent_picker;
 pub(super) use picker::{create_model_picker, create_thinking_picker};
 
 impl SessionPanel {

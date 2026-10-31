@@ -29,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent::{HistoryAnchor, PromptDelivery, RecordedSelection, SessionIntent};
+use minipi_agent_protocol::{HistoryAnchor, PromptDelivery, RecordedSelection, SessionIntent};
 use minipi_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
@@ -55,7 +55,9 @@ pub use adapter::{RuntimeAdapter, WorkerJob, WorkerSpawner};
 
 /// Captured-byte decoder policy. Construction never invokes this callback.
 pub type HistoryPreviewReader = Arc<
-    dyn Fn(&Path, &SessionId, &[u8]) -> Result<minipi_agent::SavedHistory, String> + Send + Sync,
+    dyn Fn(&Path, &SessionId, &[u8]) -> Result<minipi_agent_protocol::SavedHistory, String>
+        + Send
+        + Sync,
 >;
 
 #[derive(Clone)]
@@ -120,7 +122,7 @@ pub enum ExecutionFeedback {
     Disconnected,
     /// The captured implementation does not support this operation.
     Unsupported {
-        capability: minipi_agent::Capability,
+        capability: minipi_agent_protocol::Capability,
     },
     /// The process could not be started.
     StartFailed(String),
@@ -229,7 +231,7 @@ pub enum RoutedExecutionEvent {
     Delivered(Box<RuntimeEvent>),
     /// The runtime exited; ownership for this generation is released.
     Released {
-        observation: minipi_agent::AgentObservation,
+        observation: minipi_agent_protocol::AgentObservation,
         code: Option<i32>,
         session_id: SessionId,
         generation: u64,
@@ -253,7 +255,7 @@ struct OwnedSession {
     /// Workspace root captured at open time for the start argv.
     workspace_root: PathBuf,
     /// Captured implementation handle, forwarded unchanged at launch.
-    native: Option<minipi_agent::NativeSessionRef>,
+    native: Option<minipi_agent_protocol::NativeSessionRef>,
     /// Whether the conversation reducer currently reports active work.
     has_active_work: bool,
     /// False once a close decision or release removed the tab.
@@ -424,8 +426,9 @@ pub struct RuntimeService<A> {
     workers: WorkerSpawner,
     opening_executor: WorkerSpawner,
     history_preview_policy: HistoryPreviewPolicy,
-    agent_catalog: Arc<dyn minipi_agent::AgentCatalog>,
-    agent_profile: Option<Arc<dyn minipi_agent::AgentProfile>>,
+    agent_catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    agent_profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
+    agents: Option<crate::agents::AgentDirectory>,
     discovery_executor: Option<WorkerSpawner>,
     worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     event_ready_wake: Arc<Mutex<Option<EventReadyWake>>>,
@@ -438,15 +441,15 @@ pub struct RuntimeService<A> {
 pub(crate) enum InspectionTransport {
     Session(SessionIntent),
     DiscoverSubagents,
-    Subagent(minipi_agent::SubagentAction),
+    Subagent(minipi_agent_protocol::SubagentAction),
 }
 impl From<SessionIntent> for InspectionTransport {
     fn from(intent: SessionIntent) -> Self {
         Self::Session(intent)
     }
 }
-impl From<minipi_agent::SubagentAction> for InspectionTransport {
-    fn from(action: minipi_agent::SubagentAction) -> Self {
+impl From<minipi_agent_protocol::SubagentAction> for InspectionTransport {
+    fn from(action: minipi_agent_protocol::SubagentAction) -> Self {
         Self::Subagent(action)
     }
 }
@@ -751,7 +754,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         runtime: A,
         workers: WorkerSpawner,
         session_root: PathBuf,
-        catalog: Arc<dyn minipi_agent::AgentCatalog>,
+        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
     ) -> Self {
         let (poll_tx, poll_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
@@ -798,6 +801,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             history_preview_policy: HistoryPreviewPolicy::default(),
             agent_catalog: catalog,
             agent_profile: None,
+            agents: None,
             discovery_executor: None,
             workers,
             worker_wake: None,
@@ -811,13 +815,97 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn with_agent_profile(
         mut self,
-        profile: Option<Arc<dyn minipi_agent::AgentProfile>>,
+        profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
     ) -> Self {
         self.agent_profile = profile;
         self
     }
-    pub fn agent_profile(&self) -> Option<Arc<dyn minipi_agent::AgentProfile>> {
+    pub fn agent_profile(&self) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
         self.agent_profile.clone()
+    }
+    pub fn with_agent_directory(mut self, agents: Option<crate::agents::AgentDirectory>) -> Self {
+        self.agents = agents;
+        self
+    }
+    pub(crate) fn agent_directory(&self) -> Option<crate::agents::AgentDirectory> {
+        self.agents.clone()
+    }
+    pub(crate) fn session_profile(
+        &self,
+        id: &SessionId,
+    ) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
+        match &self.agents {
+            Some(agents) => agents.profile(id),
+            None => self.agent_profile.clone(),
+        }
+    }
+    pub(crate) fn session_storage_root(
+        &self,
+        id: &SessionId,
+        workspace: &Path,
+    ) -> Result<PathBuf, minipi_agent_protocol::AgentCatalogError> {
+        match &self.agents {
+            Some(agents) => agents.session_root(id, workspace),
+            None => Ok(self.session_root.clone()),
+        }
+    }
+    pub(crate) fn session_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<
+        Arc<dyn minipi_agent_protocol::AgentCatalog>,
+        minipi_agent_protocol::AgentCatalogError,
+    > {
+        match &self.agents {
+            Some(agents) => agents.catalog(id),
+            None => Ok(self.agent_catalog.clone()),
+        }
+    }
+    pub(crate) fn opening_catalog(
+        &self,
+        id: &SessionId,
+        agent: Option<&str>,
+    ) -> Result<(Option<String>, Arc<dyn minipi_agent_protocol::AgentCatalog>), BackendError> {
+        if let Some(agents) = &self.agents {
+            let key = agents.candidate_key(id, agent)?;
+            Ok((
+                Some(key.as_str().to_owned()),
+                agents.candidate_catalog(id, Some(key.as_str()))?,
+            ))
+        } else {
+            if let Some(agent) = agent
+                && self
+                    .agent_profile
+                    .as_ref()
+                    .is_none_or(|profile| profile.identity().key.as_str() != agent)
+            {
+                return Err(BackendError::new(
+                    ErrorCode::Unsupported,
+                    "Agent is not registered",
+                ));
+            }
+            Ok((agent.map(str::to_owned), self.agent_catalog.clone()))
+        }
+    }
+    pub(crate) fn bind_selected_agent(
+        &self,
+        id: &SessionId,
+        agent: Option<&str>,
+    ) -> Result<(), BackendError> {
+        if let Some(agents) = &self.agents {
+            agents.bind_selected(id, agent)?;
+        } else if let Some(agent) = agent
+            && self
+                .agent_profile
+                .as_ref()
+                .is_none_or(|profile| profile.identity().key.as_str() != agent)
+        {
+            return Err(BackendError::new(
+                ErrorCode::Unsupported,
+                "Agent is not registered",
+            ));
+        }
+        Ok(())
     }
 
     /// Installs a coalescing wake for completed workers and newly enqueued
@@ -898,7 +986,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     ) -> Result<(), BackendError> {
         let native = match summary.session_file.as_ref() {
             Some(path) => Some(
-                self.agent_catalog
+                self.session_catalog(&summary.id)
+                    .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?
                     .native_ref(&summary.workspace_root, path)
                     .ok_or_else(|| {
                         BackendError::new(
@@ -917,7 +1006,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         workspace: WorkspaceKey,
         summary: SessionSummary,
-        native: Option<minipi_agent::NativeSessionRef>,
+        native: Option<minipi_agent_protocol::NativeSessionRef>,
     ) {
         let id = summary.id.clone();
         if self
@@ -944,16 +1033,57 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         });
     }
 
+    /// Adopt an adapter-confirmed locator only for the current live owner.
+    /// A later settings read cannot silently replace an existing native source.
+    pub(crate) fn confirm_native_source(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        path: &Path,
+    ) -> Result<(), String> {
+        let catalog = self
+            .session_catalog(id)
+            .map_err(|error| error.to_string())?;
+        let owned = self.sessions.get_mut(id).ok_or("session is not retained")?;
+        if !owned.close_open
+            || owned.generation != Some(generation)
+            || owned.host.quarantined == Some(generation)
+        {
+            return Err("native source confirmation is stale".into());
+        }
+        let native = catalog
+            .native_ref(&owned.workspace_root, path)
+            .ok_or("adapter cannot interpret the confirmed native locator")?;
+        if let Some(current) = &owned.native {
+            if current == &native {
+                return Ok(());
+            }
+            if let (Some(current), Some(reported)) = (current.as_file(), native.as_file())
+                && let (Ok(current), Ok(reported)) =
+                    (current.canonicalize(), reported.canonicalize())
+                && current == reported
+            {
+                return Ok(());
+            }
+            return Err("adapter changed the retained native session source".into());
+        }
+        owned.native = Some(native);
+        Ok(())
+    }
+
     /// Service identity this runtime is scoped to.
     pub fn service_id(&self) -> &ServiceId {
         &self.service
     }
 
-    pub fn with_agent_catalog(mut self, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+    pub fn with_agent_catalog(
+        mut self,
+        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    ) -> Self {
         self.agent_catalog = catalog;
         self
     }
-    pub(crate) fn agent_catalog(&self) -> Arc<dyn minipi_agent::AgentCatalog> {
+    pub(crate) fn agent_catalog(&self) -> Arc<dyn minipi_agent_protocol::AgentCatalog> {
         self.agent_catalog.clone()
     }
 
@@ -1330,19 +1460,21 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// absence is not advertised as support to clients.
     pub(crate) fn validate_intent(
         &self,
+        id: &SessionId,
         intent: &SessionIntent,
     ) -> Result<(), RuntimeCommandError> {
         match intent.required_capability() {
-            Some(capability) => self.validate_capability(capability),
+            Some(capability) => self.validate_capability(id, capability),
             None => Ok(()),
         }
     }
 
     fn validate_capability(
         &self,
-        capability: minipi_agent::Capability,
+        id: &SessionId,
+        capability: minipi_agent_protocol::Capability,
     ) -> Result<(), RuntimeCommandError> {
-        if let Some(profile) = &self.agent_profile
+        if let Some(profile) = self.session_profile(id)
             && !profile.capabilities().supports(capability)
         {
             return Err(RuntimeCommandError::Unsupported { capability });
@@ -1386,7 +1518,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if !self.sessions.contains_key(id) {
             return Err(ExecutionFeedback::NotOpen);
         }
-        self.validate_intent(&command)
+        self.validate_intent(id, &command)
             .map_err(ExecutionFeedback::from)?;
         let mut command = command;
         if let SessionIntent::Prompt { text, .. } = &mut command {
@@ -1453,7 +1585,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub(crate) fn validate_subagent_action(
         &self,
-        action: &minipi_agent::SubagentAction,
+        id: &SessionId,
+        action: &minipi_agent_protocol::SubagentAction,
     ) -> Result<(), BackendError> {
         let mut runtime = self.runtime.try_lock().map_err(|_| {
             BackendError::new(ErrorCode::Busy, "inspection runtime lock unavailable")
@@ -1466,7 +1599,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     "active subagent transport unavailable",
                 )
             })?
-            .validate(action)
+            .validate(id, action)
             .map_err(|error| {
                 BackendError::new(
                     if matches!(error, RuntimeCommandError::Unsupported { .. }) {
@@ -1548,7 +1681,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         let command = command.into();
         if let InspectionTransport::Session(intent) = &command {
-            self.validate_intent(intent)
+            self.validate_intent(id, intent)
                 .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         }
         let kind = match &command {
@@ -1608,7 +1741,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     match command {
                         InspectionTransport::DiscoverSubagents => port.discover(id),
                         InspectionTransport::Subagent(action) => {
-                            port.validate(&action).map_err(|error| {
+                            port.validate(id, &action).map_err(|error| {
                                 InspectionAttemptError::Refused(BackendError::new(
                                     if matches!(error, RuntimeCommandError::Unsupported { .. }) {
                                         ErrorCode::Unsupported
@@ -1619,11 +1752,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 ))
                             })?;
                             match action {
-                                minipi_agent::SubagentAction::Refresh => port.refresh(id),
-                                minipi_agent::SubagentAction::Inspect(request) => {
+                                minipi_agent_protocol::SubagentAction::Refresh => port.refresh(id),
+                                minipi_agent_protocol::SubagentAction::Inspect(request) => {
                                     port.inspect(id, request)
                                 }
-                                minipi_agent::SubagentAction::Steer(request) => {
+                                minipi_agent_protocol::SubagentAction::Steer(request) => {
                                     port.steer(id, request)
                                 }
                             }
@@ -1675,7 +1808,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(crate) fn deliver_extension_response(
         &mut self,
         lease: &RuntimeLease,
-        response: minipi_agent::ExtensionReply,
+        response: minipi_agent_protocol::ExtensionReply,
         deadline: Option<Instant>,
     ) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
@@ -1741,7 +1874,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ));
             }
         }
-        self.validate_capability(minipi_agent::Capability::ExtensionUi)
+        self.validate_capability(id, minipi_agent_protocol::Capability::ExtensionUi)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(BackendError::new(
@@ -1853,7 +1986,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         } else {
             SessionIntent::ClearQueue
         };
-        self.validate_intent(&command)
+        self.validate_intent(id, &command)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         let kind = command.name();
         let request = {
@@ -2189,7 +2322,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: &minipi_agent::AgentResponse,
+        response: &minipi_agent_protocol::AgentResponse,
     ) -> Option<(minipi_api::RequestId, RuntimeLease, PendingCommand)> {
         let request = response.id.as_deref()?;
         let index = self.queue_physical.iter().position(|p| {
@@ -2225,7 +2358,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         operation: minipi_api::RequestId,
         lease: RuntimeLease,
         receipt: PendingCommand,
-        response: &minipi_agent::AgentResponse,
+        response: &minipi_agent_protocol::AgentResponse,
     ) {
         let request = response.id.clone().expect("actually correlated response");
         self.queue_physical.push(DetachedQueueReceipts {
@@ -2236,7 +2369,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         });
     }
 
-    fn captured_queue_proof(kind: &str, response: &minipi_agent::AgentResponse) -> Box<[u8]> {
+    fn captured_queue_proof(
+        kind: &str,
+        response: &minipi_agent_protocol::AgentResponse,
+    ) -> Box<[u8]> {
         let clear = if kind == "clear_queue" && response.success {
             let decoded = response.cleared();
             Some(serde_json::json!({"steering":decoded.steering,"followUp":decoded.follow_up}))
@@ -2253,7 +2389,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         operation: &minipi_api::RequestId,
         lease: &RuntimeLease,
-        response: &minipi_agent::AgentResponse,
+        response: &minipi_agent_protocol::AgentResponse,
     ) {
         let Some(request) = response.id.as_deref() else {
             return;
@@ -2390,7 +2526,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 PromptDelivery::FollowUp
             },
         };
-        self.validate_intent(&command)
+        self.validate_intent(id, &command)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         let request = {
             let mut runtime = self.runtime.try_lock().map_err(|_| {
@@ -2708,7 +2844,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.next_start_token = token;
         let workspace_root = PathBuf::from(&self.sessions[id].workspace_root);
         let native = self.sessions[id].native.clone();
-        let session_root = self.session_root.clone();
+        let session_root = self
+            .session_storage_root(id, &workspace_root)
+            .map_err(|error| ExecutionFeedback::StartFailed(error.to_string()))?;
         let runtime = Arc::clone(&self.runtime);
         let tx = self.start_tx.clone();
         let wake = self.worker_wake.clone();
@@ -2774,7 +2912,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             if let Some(context) = log_identity {
                                 runtime.bind_session_identity(&start_session_id, context);
                             }
-                            runtime.start(minipi_agent::AgentLaunchRequest {
+                            runtime.start(minipi_agent_protocol::AgentLaunchRequest {
                                 session: start_session_id.clone(),
                                 workspace: workspace_root.clone(),
                                 storage_root: Some(session_root.clone()),
@@ -2784,7 +2922,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         }
                         .map_err(|error| {
                             match &error {
-                                minipi_agent::AgentStartError::Transport {
+                                minipi_agent_protocol::AgentStartError::Transport {
                                     phase: actual_phase,
                                     reason: actual_reason,
                                     ..
@@ -2792,11 +2930,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                     phase = actual_phase;
                                     reason = actual_reason;
                                 }
-                                minipi_agent::AgentStartError::Stopping { .. } => {
+                                minipi_agent_protocol::AgentStartError::Stopping { .. } => {
                                     phase = "adoption";
                                     reason = "stopping";
                                 }
-                                minipi_agent::AgentStartError::Capacity { .. } => {
+                                minipi_agent_protocol::AgentStartError::Capacity { .. } => {
                                     phase = "adoption";
                                     reason = "capacity";
                                 }
@@ -2933,7 +3071,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .version;
         let generation = self.sessions[id].generation.expect("attached prompt");
         let result = self
-            .validate_intent(&command)
+            .validate_intent(id, &command)
             .map_err(|error| PromptFailure::Feedback(error.into()))
             .and_then(|()| match self.runtime.try_lock() {
                 Ok(mut runtime) => match runtime.status(id) {
@@ -3064,7 +3202,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub(crate) fn prompt_image_response(
         &mut self,
         id: &SessionId,
-        response: &minipi_agent::AgentResponse,
+        response: &minipi_agent_protocol::AgentResponse,
     ) -> Option<super::runtime::host::AcceptedPrompt> {
         if let Some(owned) = self.sessions.get_mut(id) {
             let queued = response.queued();

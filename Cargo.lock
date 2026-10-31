@@ -4408,7 +4408,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "minipi-agent"
+name = "minipi-agent-protocol"
 version = "0.1.0"
 dependencies = [
  "minipi-domain",
@@ -4433,7 +4433,7 @@ dependencies = [
  "anyhow",
  "errno",
  "libc",
- "minipi-agent",
+ "minipi-agent-protocol",
  "minipi-api",
  "minipi-domain",
  "minipi-logging",
@@ -4444,6 +4444,21 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sys-locale",
+ "tempfile",
+]
+
+[[package]]
+name = "minipi-codex"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "minipi-agent-protocol",
+ "minipi-api",
+ "minipi-backend",
+ "minipi-domain",
+ "minipi-logging",
+ "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -4462,9 +4477,10 @@ dependencies = [
  "alacritty_terminal",
  "gpui-kit",
  "markdown",
- "minipi-agent",
+ "minipi-agent-protocol",
  "minipi-api",
  "minipi-backend",
+ "minipi-codex",
  "minipi-domain",
  "minipi-i18n",
  "minipi-logging",
@@ -4528,7 +4544,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "libc",
- "minipi-agent",
+ "minipi-agent-protocol",
  "minipi-domain",
  "minipi-logging",
  "serde",
@@ -4541,7 +4557,7 @@ name = "minipi-test-support"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
- "minipi-agent",
+ "minipi-agent-protocol",
  "minipi-api",
  "minipi-backend",
  "minipi-component",
@@ -4556,7 +4572,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "gpui-kit",
- "minipi-agent",
+ "minipi-agent-protocol",
  "minipi-api",
  "minipi-backend",
  "minipi-component",
@@ -4648,7 +4664,7 @@ dependencies = [
  "base64 0.22.1",
  "gpui-kit",
  "image",
- "minipi-agent",
+ "minipi-agent-protocol",
  "minipi-api",
  "minipi-backend",
  "minipi-component",

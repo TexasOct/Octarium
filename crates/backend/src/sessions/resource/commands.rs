@@ -74,9 +74,34 @@ impl SessionResource {
         mode: HistoryApplyMode,
     ) -> Vec<HistoryEffect> {
         self.label_known_user_messages(&mut batch);
-        // Keep the existing history-source invalidation fence: a prompt prepared
-        // against older history must not be delivered after this projection.
-        self.conversation_mut().apply_history_batch(batch, mode)
+        // Bootstrap may confirm that an untouched, empty history is still
+        // empty after the first prompt captured its source. That confirmation
+        // is not a source mutation. Keep reducing it (settings/cursor semantics
+        // still belong to Domain), without retiring the unchanged source fence.
+        // Anything with prior history, a leaf, appended evidence or projected
+        // content remains conservative, including a full replay that clears it.
+        let empty_confirmation = batch.entries.is_empty()
+            && batch.leaf_id.is_none()
+            && self.conversation.timeline.is_empty()
+            && self.conversation.history_entries.is_empty()
+            && self.conversation.hidden_history_entries.is_empty()
+            && self.conversation.last_entry_id.is_none()
+            && self.conversation.leaf_id.is_none()
+            && self.conversation.current_provider.is_none()
+            && self.conversation.current_model.is_none()
+            && self.conversation.current_thinking_level.is_none()
+            && self.conversation.context_tokens.is_none()
+            && self.conversation.streaming.is_none()
+            && !self.conversation.streaming_hidden
+            && self.conversation.hidden_live_messages.is_empty()
+            && self.conversation.activities.is_empty();
+        // Appended observations always register history metadata first, so
+        // empty history_entries above also excludes pending appended evidence.
+        if empty_confirmation {
+            self.conversation.apply_history_batch(batch, mode)
+        } else {
+            self.conversation_mut().apply_history_batch(batch, mode)
+        }
     }
 
     /// Replayed history only restores labels this client already paired. A

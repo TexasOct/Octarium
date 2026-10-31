@@ -9,8 +9,8 @@ use std::{
 
 use super::*;
 use crate::pi::{
+    process::{RuntimeEvent, RuntimeEventKind},
     protocol::decode_record,
-    runtime::{RuntimeEvent, RuntimeEventKind},
 };
 
 #[derive(Default)]
@@ -28,7 +28,7 @@ struct Trace {
 }
 
 struct Recording(Arc<Mutex<Trace>>);
-impl minipi_agent::QueueCustody for Recording {
+impl minipi_agent_protocol::QueueCustody for Recording {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         let mut trace = self.0.lock().unwrap();
         trace.reservations.push((id.clone(), generation));
@@ -57,7 +57,7 @@ impl minipi_agent::QueueCustody for Recording {
 }
 
 impl RuntimeAdapter for Recording {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         Some(self)
     }
     fn status(&self, _: &SessionId) -> RuntimeStatus {
@@ -71,8 +71,8 @@ impl RuntimeAdapter for Recording {
     }
     fn start(
         &mut self,
-        _request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        _request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         let mut trace = self.0.lock().unwrap();
         trace.starts += 1;
         let generation = trace.starts;
@@ -82,9 +82,9 @@ impl RuntimeAdapter for Recording {
     fn send(
         &mut self,
         id: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        let command = crate::pi::agent::runtime::encode_intent(command)?;
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.0.lock().unwrap();
         let generation = trace.generation.expect("started recording source");
@@ -98,14 +98,14 @@ impl RuntimeAdapter for Recording {
         trace.issued += 1;
         let issued = format!("recorded-{}", trace.issued);
         trace.effects.push((id.clone(), generation, issued.clone()));
-        trace.frames.push_back(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        trace.frames.push_back(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":issued,"command":command["type"],"success":true,"data":{"steering":[],"followUp":[]}}))) });
-        Ok(minipi_agent::Receipt::new(issued))
+        Ok(minipi_agent_protocol::Receipt::new(issued))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         unreachable!("not an extension control")
     }
@@ -124,7 +124,7 @@ session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record
         }
     }
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::runtime::RuntimeEvent> =
+        let events: Vec<crate::pi::process::RuntimeEvent> =
             self.0.lock().unwrap().frames.drain(..).collect();
         events.into_iter().map(Into::into).collect()
     }
@@ -151,7 +151,7 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
         let directory = tempfile::tempdir().unwrap();
         let id = SessionId::new("owned-source");
         let original = runtime
-            .start(minipi_agent::AgentLaunchRequest {
+            .start(minipi_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -186,7 +186,7 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
         let request = runtime
             .send(
                 &id,
-                crate::pi::agent::runtime::intent_from_command(
+                crate::pi::agent::commands::intent_from_command(
                     serde_json::json!({"type":"clear_queue"}),
                 )
                 .unwrap(),
@@ -211,7 +211,7 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
                 runtime
                     .send(
                         &id,
-                        crate::pi::agent::runtime::intent_from_command(
+                        crate::pi::agent::commands::intent_from_command(
                             serde_json::json!({"type":"clear_queue"})
                         )
                         .unwrap()
@@ -235,7 +235,7 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
             .release(&id, original);
         assert_eq!(trace.lock().unwrap().pins[&(id.clone(), original)], 1);
         let replacement = runtime
-            .start(minipi_agent::AgentLaunchRequest {
+            .start(minipi_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -295,21 +295,21 @@ impl RuntimeAdapter for Unsupported {
     }
     fn start(
         &mut self,
-        _request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        _request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         unreachable!("no physical source")
     }
     fn send(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        _: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         unreachable!("custody must refuse before a send")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         unreachable!()
     }
@@ -369,7 +369,7 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut policy = RuntimeDependencies::new(
-            move || Box::new(crate::pi::runtime::RuntimeSupervisor::new(script.clone())),
+            move || Box::new(crate::pi::process::RuntimeSupervisor::new(script.clone())),
             Arc::new(|_| Err("unused offline reader".into())),
         );
         if reserved {
@@ -383,7 +383,7 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
         let mut runtime = policy.scoped_runtime(service);
         let id = SessionId::new("native-custody");
         let generation = runtime
-            .start(minipi_agent::AgentLaunchRequest {
+            .start(minipi_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -469,15 +469,15 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
 // its own opaque references and returns an adapter-owned receipt unchanged.
 #[derive(Default)]
 struct CanonicalTrace {
-    launches: Vec<minipi_agent::AgentLaunchRequest>,
-    intents: Vec<(SessionId, minipi_agent::SessionIntent)>,
-    replies: Vec<(SessionId, minipi_agent::ExtensionReply)>,
-    children: Vec<(SessionId, minipi_agent::SubagentAction)>,
+    launches: Vec<minipi_agent_protocol::AgentLaunchRequest>,
+    intents: Vec<(SessionId, minipi_agent_protocol::SessionIntent)>,
+    replies: Vec<(SessionId, minipi_agent_protocol::ExtensionReply)>,
+    children: Vec<(SessionId, minipi_agent_protocol::SubagentAction)>,
     child_discoveries: Vec<SessionId>,
 }
 struct CanonicalHost(Arc<Mutex<CanonicalTrace>>);
 impl RuntimeAdapter for CanonicalHost {
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
         Some(self)
     }
     fn status(&self, session: &SessionId) -> RuntimeStatus {
@@ -496,27 +496,29 @@ impl RuntimeAdapter for CanonicalHost {
     }
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         self.0.lock().unwrap().launches.push(request);
         Ok(91)
     }
     fn send(
         &mut self,
         session: &SessionId,
-        intent: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        intent: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         self.0
             .lock()
             .unwrap()
             .intents
             .push((session.clone(), intent));
-        Ok(minipi_agent::Receipt::new("memory:receipt/雪/opaque"))
+        Ok(minipi_agent_protocol::Receipt::new(
+            "memory:receipt/雪/opaque",
+        ))
     }
     fn extension_response_typed(
         &mut self,
         session: &SessionId,
-        reply: minipi_agent::ExtensionReply,
+        reply: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         self.0
             .lock()
@@ -537,7 +539,7 @@ impl RuntimeAdapter for CanonicalHost {
 
 #[test]
 fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() {
-    use minipi_agent::{
+    use minipi_agent_protocol::{
         AgentLaunchRequest, ExtensionReply, NativeSessionRef, Receipt, SessionIntent,
         intent::ExtensionAnswer,
     };
@@ -562,9 +564,16 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
             AgentLaunchRequest::new(SessionId::new("memory-session"), directory.path());
         request.resume = Some(NativeSessionRef::opaque("memory", "not/a/file:雪"));
         request.selection = RecordedSelection {
-            model: Some(minipi_agent::ModelIdentity::new("provider", "effective")),
-            preceding_model_change: Some(minipi_agent::ModelIdentity::new("router", "virtual")),
-            thinking: Some(minipi_agent::ThinkingLevel::Unknown("future".into())),
+            model: Some(minipi_agent_protocol::ModelIdentity::new(
+                "provider",
+                "effective",
+            )),
+            preceding_model_change: Some(minipi_agent_protocol::ModelIdentity::new(
+                "router", "virtual",
+            )),
+            thinking: Some(minipi_agent_protocol::ThinkingLevel::Unknown(
+                "future".into(),
+            )),
             has_messages: true,
         };
         if reserved {
@@ -572,7 +581,7 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
             // locators before the independent canonical host receives a launch.
             let error = host.start(request.clone()).unwrap_err();
             assert!(
-                matches!(error, minipi_agent::AgentStartError::InvalidResume { detail } if detail.contains("unsupported"))
+                matches!(error, minipi_agent_protocol::AgentStartError::InvalidResume { detail } if detail.contains("unsupported"))
             );
             assert!(trace.lock().unwrap().launches.is_empty());
             request.resume = None;
@@ -600,60 +609,70 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
     }
 }
 
-impl minipi_agent::SubagentObserver for CanonicalHost {
-    fn validate(&mut self, _: &minipi_agent::SubagentAction) -> Result<(), RuntimeCommandError> {
+impl minipi_agent_protocol::SubagentObserver for CanonicalHost {
+    fn validate(
+        &mut self,
+        _: &SessionId,
+        _: &minipi_agent_protocol::SubagentAction,
+    ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
     fn discover(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         self.0
             .lock()
             .unwrap()
             .child_discoveries
             .push(session.clone());
-        Ok(minipi_agent::Receipt::new("child:discovery"))
+        Ok(minipi_agent_protocol::Receipt::new("child:discovery"))
     }
     fn refresh(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        self.child_action(session, minipi_agent::SubagentAction::Refresh)
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        self.child_action(session, minipi_agent_protocol::SubagentAction::Refresh)
     }
     fn inspect(
         &mut self,
         session: &SessionId,
         request: minipi_domain::session::subagents::SubagentInspectionRequest,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        self.child_action(session, minipi_agent::SubagentAction::Inspect(request))
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        self.child_action(
+            session,
+            minipi_agent_protocol::SubagentAction::Inspect(request),
+        )
     }
     fn steer(
         &mut self,
         session: &SessionId,
         request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        self.child_action(session, minipi_agent::SubagentAction::Steer(request))
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        self.child_action(
+            session,
+            minipi_agent_protocol::SubagentAction::Steer(request),
+        )
     }
 }
 impl CanonicalHost {
     fn child_action(
         &mut self,
         session: &SessionId,
-        action: minipi_agent::SubagentAction,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        action: minipi_agent_protocol::SubagentAction,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         self.0
             .lock()
             .unwrap()
             .children
             .push((session.clone(), action));
-        Ok(minipi_agent::Receipt::new("child:exact-receipt"))
+        Ok(minipi_agent_protocol::Receipt::new("child:exact-receipt"))
     }
 }
 
 #[test]
 fn optional_child_port_composition_preserves_absence_claims_and_exact_requests() {
-    use minipi_agent::{AgentLaunchRequest, Receipt, SubagentAction};
+    use minipi_agent_protocol::{AgentLaunchRequest, Receipt, SubagentAction};
     use minipi_domain::session::subagents::{
         SubagentInspectRequest, SubagentInspectionRequest,
         observation::{

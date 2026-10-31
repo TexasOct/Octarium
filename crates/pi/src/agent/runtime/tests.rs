@@ -1,4 +1,4 @@
-use minipi_agent::{AgentLaunchRequest, ThinkingLevel};
+use minipi_agent_protocol::{AgentLaunchRequest, ThinkingLevel};
 use serde_json::json;
 
 use super::*;
@@ -14,7 +14,7 @@ fn event(kind: RuntimeEventKind) -> RuntimeEvent {
     RuntimeEvent {
         session_id: SessionId::new("owner"),
         generation: 9,
-        observation: crate::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         kind,
     }
 }
@@ -158,7 +158,7 @@ fn canonical_pi_start_refuses_foreign_native_reference_before_process_start() {
     let mut host = RuntimeSupervisor::new(directory.path().join("must-not-spawn"));
     let id = SessionId::new("opaque-owner");
     let request = AgentLaunchRequest::new(id.clone(), directory.path()).resuming(
-        minipi_agent::NativeSessionRef::opaque("memory", "thread:雪"),
+        minipi_agent_protocol::NativeSessionRef::opaque("memory", "thread:雪"),
     );
     let error = AgentRuntimeHost::start(&mut host, request).unwrap_err();
     assert!(

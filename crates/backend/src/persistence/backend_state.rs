@@ -29,6 +29,13 @@ pub struct BackendStateV1 {
     pub revision: u64,
     pub projects: HashMap<ProjectId, ProjectMetadata>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
+    /// Mutable project default. It never changes an existing session binding.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub project_agents: HashMap<ProjectId, String>,
+    /// Durable adapter ownership. Missing legacy entries resolve through the
+    /// explicitly injected legacy implementation, never today's project default.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_agents: HashMap<minipi_domain::SessionId, String>,
 }
 
 impl BackendStateV1 {
@@ -40,6 +47,8 @@ impl BackendStateV1 {
             revision: 0,
             projects: HashMap::new(),
             workspaces: HashMap::new(),
+            project_agents: HashMap::new(),
+            session_agents: HashMap::new(),
         }
     }
 
@@ -97,6 +106,24 @@ impl BackendStateV1 {
                 return Err(BackendStateError::DuplicateSessionOwner);
             }
         }
+        let valid_agent = |key: &String| {
+            !key.is_empty()
+                && key.len() <= 128
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        };
+        if self
+            .project_agents
+            .iter()
+            .any(|(project, key)| !self.projects.contains_key(project) || !valid_agent(key))
+            || self
+                .session_agents
+                .iter()
+                .any(|(session, key)| !owners.contains(session) || !valid_agent(key))
+        {
+            return Err(BackendStateError::InvalidSessionId);
+        }
         Ok(())
     }
 
@@ -114,6 +141,18 @@ impl BackendStateV1 {
             .ok_or(BackendStateError::RevisionExhausted)?;
         let mut candidate = self.clone();
         let result = change(&mut candidate)?;
+        // Whole-workspace updates/removals cannot leave detached agent bindings.
+        let sessions: HashSet<_> = candidate
+            .workspaces
+            .values()
+            .flat_map(|workspace| workspace.session_ids.iter().cloned())
+            .collect();
+        candidate
+            .session_agents
+            .retain(|session, _| sessions.contains(session));
+        candidate
+            .project_agents
+            .retain(|project, _| candidate.projects.contains_key(project));
         candidate.validate()?;
         candidate.revision = revision;
         *self = candidate;
@@ -217,7 +256,11 @@ impl BackendStateV1 {
             if workspace.session_ids.len() >= MAX_SESSIONS_PER_WORKSPACE {
                 return Err(BackendStateError::TooManySessions);
             }
-            workspace.session_ids.push(session);
+            let agent = candidate.project_agents.get(&workspace.project_id).cloned();
+            workspace.session_ids.push(session.clone());
+            if let Some(agent) = agent {
+                candidate.session_agents.insert(session, agent);
+            }
             Ok(())
         })
     }

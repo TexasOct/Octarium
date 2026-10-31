@@ -147,10 +147,10 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
             move || Box::new(runtime::MenuRuntime::new(factory_trace.clone())),
             std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::with_model_reader(
                 std::sync::Arc::new(|_| {
-                    Ok(minipi_agent::ModelCatalog {
+                    Ok(minipi_agent_protocol::ModelCatalog {
                         models: vec![],
                         capabilities: vec![],
-                        default: minipi_agent::ModelDefaults {
+                        default: minipi_agent_protocol::ModelDefaults {
                             model: None,
                             thinking: None,
                         },

@@ -61,12 +61,12 @@ fn synchronization_accounts_for_all_three_outcomes_and_exit_is_honest() {
 #[test]
 fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fields() {
     let s = SessionSettings {
-        recorded: Some(minipi_agent::RecordedSelection {
-            model: Some(minipi_agent::ModelIdentity {
+        recorded: Some(minipi_agent_protocol::RecordedSelection {
+            model: Some(minipi_agent_protocol::ModelIdentity {
                 provider: "removed".into(),
                 id: "old".into(),
             }),
-            thinking: Some(minipi_agent::ThinkingLevel::High),
+            thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
             ..Default::default()
         }),
         local: Some(
@@ -83,16 +83,16 @@ fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fi
 #[test]
 fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
     let mut s = SessionSettings {
-        recorded: Some(minipi_agent::RecordedSelection {
-            model: Some(minipi_agent::ModelIdentity {
+        recorded: Some(minipi_agent_protocol::RecordedSelection {
+            model: Some(minipi_agent_protocol::ModelIdentity {
                 provider: "physical".into(),
                 id: "answer".into(),
             }),
-            preceding_model_change: Some(minipi_agent::ModelIdentity {
+            preceding_model_change: Some(minipi_agent_protocol::ModelIdentity {
                 provider: "router".into(),
                 id: "auto".into(),
             }),
-            thinking: Some(minipi_agent::ThinkingLevel::High),
+            thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
             has_messages: true,
         }),
         catalog_error: Some("settings could not be read".into()),
@@ -107,5 +107,8 @@ fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
     })).unwrap());
     let selected = s.startup_selection();
     assert_eq!(selected.model.unwrap().id, "local");
-    assert_eq!(selected.thinking, Some(minipi_agent::ThinkingLevel::Max));
+    assert_eq!(
+        selected.thinking,
+        Some(minipi_agent_protocol::ThinkingLevel::Max)
+    );
 }

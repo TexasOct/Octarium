@@ -31,7 +31,7 @@ minipi-ui-theme.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-minipi-agent.workspace = true
+minipi-agent-protocol.workspace = true
 anyhow.workspace    = true
 gpui-kit            = { workspace = true, features = ["test-support"] }
 minipi-backend      = { workspace = true, features = ["test-support"] }

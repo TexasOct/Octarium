@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
+mod asynchronous;
+
 fn request() -> (RequestHandle<u8>, Completion<u8>) {
     let service = ServiceId {
         backend: crate::BackendId::parse("completion-wake").unwrap(),

@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent::AgentResponse as RpcResponse;
+use minipi_agent_protocol::AgentResponse as RpcResponse;
 use minipi_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueControlKind, QueueControlReceipt,
     QueuedText,

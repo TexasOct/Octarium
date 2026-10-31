@@ -27,7 +27,7 @@ fn idle_background_presentation_keeps_send_and_hides_stop(cx: &mut TestAppContex
     focus_composer(&panel, cx);
     cx.update(|window, cx| window.input("visible prompt \n\t", cx));
     let event = RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: SessionId::new("session-probe"),
         generation: 1,
         kind: RuntimeEventKind::Record(decode_record(json!({
@@ -104,7 +104,7 @@ fn normalized_background_messages_keep_dirty_editor_identity_focus_and_selection
                     let record = decode_record(json!({"type":"message_start","message":message.clone()}));
                     assert!(matches!(&record, DecodedRecord::Event(event) if matches!(event.as_ref(), PiEvent::MessageStart { .. })));
                     assert_eq!(presentation_source.resource.route_runtime_event((RuntimeEvent {
-                        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: SessionId::new("session-probe"), generation: 1,
                         kind: RuntimeEventKind::Record(record),
                     }).into()), RoutedEvent::Applied);
@@ -133,8 +133,7 @@ session_id: SessionId::new("session-probe"), generation: 1,
                 assert_eq!(
                     presentation_source.resource.route_runtime_event(
                         (RuntimeEvent {
-                            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(
-                            ),
+                            observation: minipi_agent_protocol::AgentObservation::synthetic(),
                             session_id: SessionId::new("session-probe"),
                             generation: 1,
                             kind: RuntimeEventKind::Record(record),

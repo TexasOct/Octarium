@@ -234,6 +234,7 @@ impl SubagentsOwner {
             let opened = self.sessions.open_retained(
                 seed.summary.clone(),
                 Some(minipi_api::commands::SessionInitialState {
+                    agent: None,
                     name: seed.summary.name.clone(),
                     model: seed
                         .displayed

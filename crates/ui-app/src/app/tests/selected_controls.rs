@@ -5,6 +5,7 @@ use gpui_kit::{AppContext, ParentElement, Styled, TestAppContext, div, test::Tes
 use minipi_api::{identity::ResourceKey, *};
 
 use crate::{app::*, client::*};
+mod agent_selection;
 mod diagnostic_capture;
 mod diagnostic_composition;
 mod dock_commands;
@@ -87,6 +88,7 @@ struct Spy {
     retired: usize,
     terminal_calls: usize,
     inputs: Vec<(WorkspaceKey, Vec<minipi_domain::SessionId>)>,
+    held_admission: Option<Arc<Mutex<PendingSessionRead>>>,
     fail: bool,
     fail_native_admission: bool,
     classified_retirement_failure: bool,
@@ -318,28 +320,8 @@ impl Render for ButtonPane {
                         window,
                         cx,
                     );
-                    let tree = area
-                        .read(cx)
-                        .layout(gpui_kit::component::dock::DockPlacement::Center)
-                        .unwrap();
-                    let group = tree
-                        .node_ids()
-                        .into_iter()
-                        .find(|node| {
-                            matches!(
-                                tree.find_node(*node).unwrap().kind(),
-                                gpui_kit::component::dock::PaneRef::Tabs { .. }
-                            )
-                        })
-                        .unwrap();
-                    match tree.find_node(group).unwrap().kind() {
-                        gpui_kit::component::dock::PaneRef::Tabs { panels, .. } => assert_eq!(
-                            panels.len(),
-                            2,
-                            "panel must occupy original captured tab group"
-                        ),
-                        _ => panic!("captured group changed kind"),
-                    }
+                    // Registration now completes asynchronously; assertions
+                    // belong after the original admission future is observed.
                 })),
         )
     }
@@ -383,7 +365,47 @@ impl StartupView for Resources {
             .filter(|restored| &restored.layout.workspace == workspace)
     }
 }
+#[derive(Default)]
+struct PendingSessionRead {
+    result: Option<Result<minipi_domain::SessionSummary, String>>,
+    waker: Option<std::task::Waker>,
+}
+impl PendingSessionRead {
+    fn complete(&mut self, result: Result<minipi_domain::SessionSummary, String>) {
+        self.result = Some(result);
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+}
 impl SessionRegistration for Resources {
+    fn begin_register_new_session(
+        &mut self,
+        key: &WorkspaceKey,
+        ids: &[minipi_domain::SessionId],
+        _: Option<minipi_api::commands::SessionInitialState>,
+    ) -> Result<SessionRegistrationRead, String> {
+        let held = self.spy.lock().unwrap().held_admission.clone();
+        if let Some(held) = held {
+            self.spy
+                .lock()
+                .unwrap()
+                .inputs
+                .push((key.clone(), ids.to_vec()));
+            Ok(Box::pin(std::future::poll_fn(move |cx| {
+                let mut pending = held.lock().unwrap();
+                if let Some(result) = pending.result.take() {
+                    std::task::Poll::Ready(result)
+                } else {
+                    pending.waker = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            })))
+        } else {
+            let result = self.register_new_session(key, ids);
+            Ok(Box::pin(async move { result }))
+        }
+    }
     fn register_new_session(
         &mut self,
         key: &WorkspaceKey,
@@ -551,6 +573,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         window.render_frame(cx);
         window.click("fixture-new-session", cx);
     });
+    cx.run_until_parked();
     assert_eq!(
         spy.lock().unwrap().inputs,
         vec![(key, vec![minipi_domain::SessionId::new("closed")])]
@@ -575,6 +598,15 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
             .ok()
             .unwrap();
         let area = navigator.read(cx).0.as_ref().unwrap().2.clone();
+        let captured_group = navigator.read(cx).0.as_ref().unwrap().1;
+        assert_eq!(
+            area.read(cx)
+                .layout(gpui_kit::component::dock::DockPlacement::Center)
+                .unwrap()
+                .find_panel_node(panel.entity_id().into()),
+            Some(captured_group),
+            "panel must occupy original captured tab group after asynchronous admission"
+        );
         let mounted = area.read(cx).panel(panel.entity_id().into()).unwrap();
         assert_eq!(
             mounted.view().entity_id(),
@@ -599,6 +631,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         window.render_frame(cx);
         window.click("fixture-new-session", cx);
     });
+    cx.run_until_parked();
     assert_eq!(
         spy.lock().unwrap().inputs.len(),
         2,
@@ -943,6 +976,7 @@ struct ClosingBackend {
     queue: minipi_api::requests::RequestQueue<Command, CommandResult>,
     receiver: Mutex<minipi_api::requests::RequestReceiver<Command, CommandResult>>,
     opens: std::sync::atomic::AtomicUsize,
+    initial_agents: Mutex<Vec<Option<String>>>,
     pending: Mutex<
         std::collections::VecDeque<minipi_api::requests::AdmittedRequest<Command, CommandResult>>,
     >,
@@ -1025,6 +1059,7 @@ impl ClosingBackend {
             queue,
             receiver: Mutex::new(receiver),
             opens: Default::default(),
+            initial_agents: Default::default(),
             pending: Default::default(),
         })
     }
@@ -1131,6 +1166,12 @@ impl Backend for ClosingBackend {
             | Command::OpenSessionAt { session, .. }
             | Command::OpenSessionInitialized { session, .. } => {
                 self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if let Command::OpenSessionInitialized { initial, .. } = &request.payload {
+                    self.initial_agents
+                        .lock()
+                        .unwrap()
+                        .push(initial.agent.clone());
+                }
                 request
                     .completion
                     .complete(Ok(CommandResult::SessionOpened(session.clone())))?;
@@ -1206,7 +1247,8 @@ impl Backend for ClosingBackend {
                     .completion
                     .complete(Ok(CommandResult::Applied { revision: 0 }))?;
             }
-            Command::PrepareSessionCloseAtBy { .. }
+            Command::SetProjectAgent { .. }
+            | Command::PrepareSessionCloseAtBy { .. }
             | Command::CancelSessionClose { .. }
             | Command::CommitSessionClose { .. }
             | Command::PromptWithImages { .. }

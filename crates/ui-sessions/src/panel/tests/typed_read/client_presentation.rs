@@ -262,7 +262,9 @@ fn client_presentation_preserves_sparse_stream_cache_and_completion_source_keys(
 
 #[test]
 fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits() {
-    let mut fixture = Fixture::new();
+    // Version/fence adoption does not exercise opening-worker contention.
+    // Keep its original requests ordered; held-reader tests stay threaded.
+    let mut fixture = Fixture::with_inline_jobs(true);
     fixture.open();
     attach(&mut fixture);
     let (cursor, snapshot) = observe(&mut fixture);
@@ -386,7 +388,7 @@ fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits(
         let mut trace = fixture.trace.lock().unwrap();
         trace.running = false;
         trace.events.push(super::RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: fixture.key.session.clone(),
             generation: 1,
             kind: super::RuntimeEventKind::Exited { code: None },

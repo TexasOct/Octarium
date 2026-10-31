@@ -119,7 +119,10 @@ impl SessionResource {
     }
 
     /// Apply a local product fact without entering runtime correlation custody.
-    pub fn apply_session_event(&mut self, event: SessionEvent) -> minipi_agent::AgentObservation {
+    pub fn apply_session_event(
+        &mut self,
+        event: SessionEvent,
+    ) -> minipi_agent_protocol::AgentObservation {
         self.apply_session_event_at(event, std::time::Instant::now())
     }
 
@@ -127,10 +130,10 @@ impl SessionResource {
         &mut self,
         event: SessionEvent,
         now: std::time::Instant,
-    ) -> minipi_agent::AgentObservation {
+    ) -> minipi_agent_protocol::AgentObservation {
         let observation = self
             .observation_producer
-            .observe(minipi_agent::ObservationOrigin::Synthetic);
+            .observe(minipi_agent_protocol::ObservationOrigin::Synthetic);
         observation.trace(
             self.logger.as_ref(),
             &self.summary.id.0,
@@ -146,7 +149,7 @@ impl SessionResource {
         &mut self,
         mut pi_event: SessionEvent,
         now: std::time::Instant,
-        observation: &minipi_agent::AgentObservation,
+        observation: &minipi_agent_protocol::AgentObservation,
     ) {
         if matches!(&pi_event, SessionEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
                 if event.owner().is_some_and(|owner| owner != self.summary.id.0))
@@ -240,7 +243,8 @@ impl SessionResource {
                     )
                 }) && let Some(state) = self.settings.confirmed.as_mut()
                 {
-                    state.thinking_level = Some(minipi_agent::ThinkingLevel::from(level.clone()));
+                    state.thinking_level =
+                        Some(minipi_agent_protocol::ThinkingLevel::from(level.clone()));
                 }
             }
             SessionEvent::MessageStart { message } => {
@@ -404,13 +408,13 @@ impl SessionResource {
     pub fn note_exit(&mut self, code: Option<i32>) {
         let observation = self
             .observation_producer
-            .observe(minipi_agent::ObservationOrigin::Synthetic);
+            .observe(minipi_agent_protocol::ObservationOrigin::Synthetic);
         self.note_observed_exit(code, &observation);
     }
     pub(crate) fn note_observed_exit(
         &mut self,
         code: Option<i32>,
-        observation: &minipi_agent::AgentObservation,
+        observation: &minipi_agent_protocol::AgentObservation,
     ) {
         let was_attached = self.runtime.attached;
         let before = crate::instrumentation::state(&self.summary.runtime_state);

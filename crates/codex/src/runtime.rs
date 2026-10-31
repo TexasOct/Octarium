@@ -1,0 +1,639 @@
+//! Bounded ownership, enqueue wake, nonblocking drain and physical stop.
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+use minipi_agent_protocol::{intent::ExtensionAnswer, *};
+use minipi_domain::SessionId;
+
+use crate::CodexConfig;
+
+#[cfg(unix)]
+mod worker;
+
+pub(crate) fn model_catalog(
+    mut config: CodexConfig,
+    workspace: &std::path::Path,
+) -> Result<ModelCatalog, String> {
+    config.catalog_only = true;
+    let timeout = config.startup_timeout;
+    let mut host = CodexHost::new(config);
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let id = SessionId::new("codex-model-catalog");
+    host.start(AgentLaunchRequest::new(id.clone(), workspace))
+        .map_err(|error| error.to_string())?;
+    let result = (|| {
+        let receipt = host
+            .send(&id, SessionIntent::ReadModels)
+            .map_err(|error| error.to_string())?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            for event in host.poll() {
+                if let AgentEvent::Response(response) = event.kind
+                    && response.id.as_deref() == Some(receipt.as_str())
+                {
+                    return match response.payload {
+                        ResponsePayload::Models(Ok(models)) => Ok(models),
+                        ResponsePayload::Models(Err(error)) => Err(error),
+                        _ => Err(response
+                            .error
+                            .unwrap_or("Codex model discovery failed".into())),
+                    };
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err("Codex model discovery timed out".into());
+            }
+            let _ = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        }
+    })();
+    let stop = host.stop(&id, Duration::from_secs(1));
+    if !stop.is_terminal() {
+        return Err("Codex model discovery shutdown is unresolved".into());
+    }
+    let models = result?;
+    let capabilities = models
+        .iter()
+        .filter_map(|model| {
+            let levels = model
+                .metadata
+                .get("supportedReasoningEfforts")?
+                .as_array()?
+                .iter()
+                .filter_map(|effort| effort["reasoningEffort"].as_str().map(ThinkingLevel::from))
+                .collect::<Vec<_>>();
+            let default = model
+                .metadata
+                .get("defaultReasoningEffort")?
+                .as_str()
+                .map(ThinkingLevel::from)?;
+            Some(ModelCapabilities {
+                model: model.identity(),
+                levels,
+                default_thinking: default.clone(),
+                continuation_thinking: default,
+                virtual_model: false,
+            })
+        })
+        .collect();
+    let default = models.iter().find(|model| {
+        model
+            .metadata
+            .get("isDefault")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    });
+    Ok(ModelCatalog {
+        default: ModelDefaults {
+            model: default.map(AvailableModel::identity),
+            thinking: default
+                .and_then(|model| model.metadata.get("defaultReasoningEffort"))
+                .and_then(serde_json::Value::as_str)
+                .map(Into::into),
+        },
+        models,
+        capabilities,
+    })
+}
+
+const EVENT_CAPACITY: usize = 256;
+const EVENT_BYTES: usize = 16 * 1024 * 1024;
+const COMMAND_CAPACITY: usize = 64;
+// Limits apply before channel admission/JSON allocation, not only at write time.
+const MAX_PROMPT_BYTES: usize = 64 * 1024;
+
+#[derive(Default)]
+struct Queue {
+    events: VecDeque<(AgentEnvelope, usize)>,
+    bytes: usize,
+    reserved: usize,
+}
+struct Sink {
+    queue: Mutex<Queue>,
+    wake: Mutex<Option<AgentWake>>,
+}
+impl Sink {
+    fn reserve(&self, count: usize) -> bool {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.events.len() + queue.reserved + count > EVENT_CAPACITY
+            || queue.bytes + (queue.reserved + count) * 4096 > EVENT_BYTES
+        {
+            return false;
+        }
+        queue.reserved += count;
+        true
+    }
+    fn release(&self, count: usize) {
+        self.queue.lock().unwrap().reserved -= count;
+    }
+    fn push(&self, mut envelope: AgentEnvelope, reserve: bool) -> bool {
+        // Bounded estimate includes raw protocol evidence. This work stays on
+        // the producer worker, never a render path.
+        let mut size = format!("{:?}", envelope.kind).len();
+        {
+            let mut queue = self.queue.lock().unwrap();
+            if reserve {
+                queue.reserved -= 1;
+                if queue.bytes + queue.reserved * 4096 + size > EVENT_BYTES
+                    && let AgentEvent::Response(response) = &mut envelope.kind
+                {
+                    response.success = false;
+                    response.error = Some("Codex response exceeds retained event capacity".into());
+                    response.payload = ResponsePayload::Other;
+                    size = format!("{:?}", envelope.kind).len();
+                }
+            } else if queue.events.len() + queue.reserved >= EVENT_CAPACITY
+                || queue.bytes.saturating_add(size) + queue.reserved * 4096 > EVENT_BYTES
+            {
+                return false;
+            }
+            queue.bytes = queue.bytes.saturating_add(size);
+            queue.events.push_back((envelope, size));
+        }
+        let wake = self.wake.lock().unwrap().clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+        true
+    }
+}
+#[derive(Clone)]
+struct Emitter {
+    sink: Arc<Sink>,
+    session: SessionId,
+    generation: Generation,
+    producer: observation::ObservationProducer,
+}
+impl Emitter {
+    fn event(&self, kind: AgentEvent) -> bool {
+        self.emit(kind, false)
+    }
+    fn emit(&self, kind: AgentEvent, reserve: bool) -> bool {
+        self.sink.push(
+            AgentEnvelope {
+                session_id: self.session.clone(),
+                generation: self.generation,
+                observation: self.producer.observe(ObservationOrigin::Output),
+                kind,
+            },
+            reserve,
+        )
+    }
+}
+struct Command {
+    completion: Completion,
+    intent: SessionIntent,
+}
+/// Each admitted intent reserves one terminal slot until success/refusal has
+/// actually been enqueued. Dropping work cannot silently drop its receipt.
+struct Completion {
+    emitter: Emitter,
+    receipt: Receipt,
+    operation: SessionOperation,
+    finished: bool,
+}
+impl Completion {
+    fn finish(mut self, result: Result<ResponsePayload, String>) {
+        let (success, payload, error) = match result {
+            Ok(payload) => (true, payload, None),
+            Err(error) => (false, ResponsePayload::Other, Some(error)),
+        };
+        self.emitter.emit(
+            AgentEvent::Response(Box::new(AgentResponse {
+                id: Some(self.receipt.0.clone()),
+                command: Some(self.operation.clone()),
+                success,
+                error,
+                payload,
+                selection_metadata: None,
+                output: None,
+            })),
+            true,
+        );
+        self.finished = true;
+    }
+}
+impl Drop for Completion {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.emitter.emit(AgentEvent::Response(Box::new(AgentResponse {
+                id: Some(self.receipt.0.clone()), command: Some(self.operation.clone()), success: false,
+                error: Some("Codex disconnected before the request completed; delivery may be uncertain".into()),
+                payload: ResponsePayload::Other, selection_metadata: None, output: None,
+            })), true);
+        }
+    }
+}
+#[derive(Default)]
+struct Physical {
+    report: Mutex<Option<(bool, Option<i32>)>>,
+    finished: Condvar,
+    stop: Mutex<Option<Instant>>,
+    running: AtomicBool,
+    admission: Mutex<bool>,
+    approval: Mutex<Option<String>>,
+}
+impl Physical {
+    fn finish(&self, forced: bool, code: Option<i32>) {
+        self.running.store(false, Ordering::Release);
+        *self.report.lock().unwrap() = Some((forced, code));
+        self.finished.notify_all();
+    }
+}
+struct Handle {
+    generation: Generation,
+    commands: mpsc::SyncSender<Command>,
+    replies: mpsc::SyncSender<ExtensionReply>,
+    physical: Arc<Physical>,
+    emitter: Emitter,
+    thread: Option<JoinHandle<()>>,
+    #[cfg(unix)]
+    wake: std::os::unix::net::UnixStream,
+}
+impl Handle {
+    fn signal(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::io::Write as _;
+            let _ = self.wake.write(&[1]);
+        }
+    }
+    fn stop(&mut self, timeout: Duration) -> Option<(bool, Option<i32>)> {
+        let deadline = Instant::now() + timeout;
+        {
+            let mut admission = self.physical.admission.lock().unwrap();
+            *admission = false;
+            let mut stop = self.physical.stop.lock().unwrap();
+            *stop = Some(stop.map_or(deadline, |old| old.min(deadline)));
+        }
+        self.signal();
+        let report = self.physical.report.lock().unwrap();
+        let (report, _) = self
+            .physical
+            .finished
+            .wait_timeout_while(report, timeout, |report| report.is_none())
+            .unwrap();
+        let outcome = *report;
+        drop(report);
+        if outcome.is_some()
+            && let Some(thread) = self.thread.take()
+        {
+            let _ = thread.join();
+        }
+        outcome
+    }
+}
+
+/// Native Codex host. Construction/identity reads perform no subprocess work.
+pub struct CodexHost {
+    config: CodexConfig,
+    handles: HashMap<SessionId, Handle>,
+    generations: HashMap<SessionId, Generation>,
+    started_sessions: HashSet<SessionId>,
+    sink: Arc<Sink>,
+    identities: HashMap<SessionId, minipi_logging::LogContext>,
+    receipt: u64,
+}
+impl CodexHost {
+    pub fn new(config: CodexConfig) -> Self {
+        Self {
+            config,
+            handles: HashMap::new(),
+            generations: HashMap::new(),
+            started_sessions: HashSet::new(),
+            sink: Arc::new(Sink {
+                queue: Default::default(),
+                wake: Mutex::new(None),
+            }),
+            identities: HashMap::new(),
+            receipt: 0,
+        }
+    }
+    fn reap(&mut self, session: &SessionId) {
+        if self
+            .handles
+            .get(session)
+            .is_some_and(|h| h.thread.as_ref().is_some_and(JoinHandle::is_finished))
+            && let Some(mut old) = self.handles.remove(session)
+            && let Some(thread) = old.thread.take()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+impl AgentRuntimeHost for CodexHost {
+    fn bind_session_identity(&mut self, session: &SessionId, context: minipi_logging::LogContext) {
+        self.identities.insert(session.clone(), context);
+    }
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
+        *self.sink.wake.lock().unwrap() = wake;
+    }
+    fn status(&self, session: &SessionId) -> AgentStatus {
+        match self.handles.get(session) {
+            Some(handle) if handle.physical.running.load(Ordering::Acquire) => {
+                if handle.physical.stop.lock().unwrap().is_some() {
+                    AgentStatus::Stopping {
+                        generation: handle.generation,
+                    }
+                } else {
+                    AgentStatus::Running {
+                        generation: handle.generation,
+                    }
+                }
+            }
+            _ => AgentStatus::NotRunning,
+        }
+    }
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<Generation, AgentStartError> {
+        for id in self.handles.keys().cloned().collect::<Vec<_>>() {
+            self.reap(&id);
+        }
+        if let Some(handle) = self.handles.get(&request.session) {
+            return Err(AgentStartError::Stopping {
+                session_id: request.session,
+                generation: handle.generation,
+            });
+        }
+        if self.started_sessions.contains(&request.session) && request.resume.is_none() {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Codex context already exists; an explicit native descriptor is required"
+                    .into(),
+            });
+        }
+        if self.handles.len() >= 16 {
+            return Err(AgentStartError::Capacity { capacity: 16 });
+        }
+        if request
+            .selection
+            .model
+            .as_ref()
+            .is_some_and(|m| m.provider != "codex")
+        {
+            return Err(AgentStartError::Unavailable {
+                reason: "Unsupported Codex startup selection".into(),
+                hint: None,
+            });
+        }
+        let session = request.session.clone();
+        let generation = self
+            .generations
+            .get(&session)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| AgentStartError::Unavailable {
+                reason: "Codex generation exhausted".into(),
+                hint: None,
+            })?;
+        self.generations.insert(session.clone(), generation);
+        let producer = self
+            .identities
+            .remove(&session)
+            .map(|context| {
+                observation::ObservationProducer::default().with_session_identity(&context)
+            })
+            .unwrap_or_default();
+        let emitter = Emitter {
+            sink: self.sink.clone(),
+            session: session.clone(),
+            generation,
+            producer,
+        };
+        #[cfg(not(unix))]
+        {
+            let _ = (emitter, request);
+            Err(AgentStartError::Unavailable {
+                reason: "Codex stdio adapter requires Unix in this implementation".into(),
+                hint: None,
+            })
+        }
+        #[cfg(unix)]
+        {
+            let (handle, startup) = worker::spawn(&self.config, request, emitter)?;
+            // Retain physical ownership before waiting for initialization. A
+            // failed start with unfinished cleanup still blocks replacement.
+            self.handles.insert(
+                session.clone(),
+                Handle {
+                    generation,
+                    ..handle
+                },
+            );
+            let initialized = match startup.recv_timeout(self.config.startup_timeout) {
+                Ok(result) => result,
+                Err(_) => Err(AgentStartError::Transport {
+                    detail: "Codex initialization timed out".into(),
+                    phase: "handshake",
+                    reason: "deadline",
+                }),
+            };
+            match initialized {
+                Ok(()) => {
+                    self.started_sessions.insert(session);
+                    Ok(generation)
+                }
+                Err(error) => {
+                    let terminal = self
+                        .handles
+                        .get_mut(&session)
+                        .expect("owned startup")
+                        .stop(Duration::from_millis(300))
+                        .is_some();
+                    if terminal {
+                        self.handles.remove(&session);
+                    }
+                    Err(error)
+                }
+            }
+        }
+    }
+    fn send(
+        &mut self,
+        session: &SessionId,
+        intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        match self.status(session) {
+            AgentStatus::NotRunning => {
+                return Err(AgentCommandError::NotRunning {
+                    session_id: session.clone(),
+                });
+            }
+            AgentStatus::Stopping { .. } => {
+                return Err(AgentCommandError::Stopping {
+                    session_id: session.clone(),
+                });
+            }
+            _ => {}
+        }
+        if let Some(capability) = intent.required_capability()
+            && !crate::capabilities().supports(capability)
+        {
+            return Err(AgentCommandError::Unsupported { capability });
+        }
+        if matches!(&intent, SessionIntent::Prompt { text, .. } if text.len() > MAX_PROMPT_BYTES) {
+            return Err(AgentCommandError::Rejected {
+                code: Some("input_too_large".into()),
+                message: "Codex prompt exceeds the 64 KiB input bound".into(),
+            });
+        }
+        if let SessionIntent::Prompt { images, .. } = &intent
+            && (images.len() > 8
+                || images.iter().any(|image| {
+                    !matches!(
+                        image.mime_type.as_str(),
+                        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                    ) || image.data.len() > 2 * 1024 * 1024
+                })
+                || images.iter().map(|image| image.data.len()).sum::<usize>() > 3 * 1024 * 1024)
+        {
+            return Err(AgentCommandError::Rejected {
+                code: Some("invalid_images".into()),
+                message: "Codex images exceed supported MIME/count/byte bounds".into(),
+            });
+        }
+        self.receipt = self
+            .receipt
+            .checked_add(1)
+            .ok_or(AgentCommandError::InvalidCommand)?;
+        let receipt = Receipt::new(format!("codex:{}", self.receipt));
+        if !self.sink.reserve(1) {
+            return Err(AgentCommandError::Backpressure {
+                session_id: session.clone(),
+                capacity: EVENT_CAPACITY,
+            });
+        }
+        let handle = self
+            .handles
+            .get_mut(session)
+            .expect("checked running handle");
+        let admission = handle.physical.admission.lock().unwrap();
+        if !*admission {
+            self.sink.release(1);
+            return Err(AgentCommandError::Disconnected {
+                session_id: session.clone(),
+            });
+        }
+        let completion = Completion {
+            emitter: handle.emitter.clone(),
+            receipt: receipt.clone(),
+            operation: intent.operation(),
+            finished: false,
+        };
+        if let Err(error) = handle.commands.try_send(Command { completion, intent }) {
+            let (mut command, full) = match error {
+                mpsc::TrySendError::Full(command) => (command, true),
+                mpsc::TrySendError::Disconnected(command) => (command, false),
+            };
+            // This call did not admit the intent, so no completion is owed.
+            command.completion.finished = true;
+            self.sink.release(1);
+            return Err(if full {
+                AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: COMMAND_CAPACITY,
+                }
+            } else {
+                AgentCommandError::Disconnected {
+                    session_id: session.clone(),
+                }
+            });
+        }
+        drop(admission);
+        handle.signal();
+        Ok(receipt)
+    }
+    fn extension_response_typed(
+        &mut self,
+        session: &SessionId,
+        reply: ExtensionReply,
+    ) -> Result<(), AgentCommandError> {
+        let handle =
+            self.handles
+                .get_mut(session)
+                .ok_or_else(|| AgentCommandError::NotRunning {
+                    session_id: session.clone(),
+                })?;
+        let admission = handle.physical.admission.lock().unwrap();
+        if !*admission {
+            return Err(AgentCommandError::Stopping {
+                session_id: session.clone(),
+            });
+        }
+        if reply.id.len() > 128
+            || !matches!(
+                reply.answer,
+                ExtensionAnswer::Confirmed(_) | ExtensionAnswer::Cancelled
+            )
+        {
+            return Err(AgentCommandError::InvalidCommand);
+        }
+        handle
+            .replies
+            .try_send(reply)
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: 16,
+                },
+                mpsc::TrySendError::Disconnected(_) => AgentCommandError::Disconnected {
+                    session_id: session.clone(),
+                },
+            })?;
+        drop(admission);
+        handle.signal();
+        Ok(())
+    }
+    fn stop(&mut self, session: &SessionId, timeout: Duration) -> AgentStopOutcome {
+        let Some(handle) = self.handles.get_mut(session) else {
+            return AgentStopOutcome::NotRunning {
+                session_id: session.clone(),
+            };
+        };
+        let generation = handle.generation;
+        match handle.stop(timeout) {
+            Some((forced, code)) => {
+                self.handles.remove(session);
+                if forced {
+                    AgentStopOutcome::Forced {
+                        session_id: session.clone(),
+                        generation,
+                        code,
+                    }
+                } else {
+                    AgentStopOutcome::Stopped {
+                        session_id: session.clone(),
+                        generation,
+                        code,
+                    }
+                }
+            }
+            None => AgentStopOutcome::TimedOut {
+                session_id: session.clone(),
+                generation,
+            },
+        }
+    }
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
+        let mut queue = self.sink.queue.lock().unwrap();
+        let events = queue.events.drain(..).map(|(event, _)| event).collect();
+        queue.bytes = 0;
+        events
+    }
+}
+impl Drop for CodexHost {
+    fn drop(&mut self) {
+        for handle in self.handles.values_mut() {
+            let _ = handle.stop(Duration::from_millis(250));
+        }
+    }
+}

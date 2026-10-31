@@ -13,6 +13,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     test::TestWindowExt as _,
 };
+use minipi_domain::session::message::{
+    ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage,
+};
 use minipi_ui_framework::encode_panel_state;
 use serde_json::{Value, json};
 
@@ -24,11 +27,8 @@ use crate::{
         workspace::{SESSION_PANEL_NAME, WorkspacePanelPayload},
     },
     pi::{
-        protocol::{
-            ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage,
-            PiEvent,
-        },
-        runtime::{RuntimeEvent, RuntimeEventKind},
+        process::{RuntimeEvent, RuntimeEventKind},
+        protocol::PiEvent,
     },
     resource::{CloseRequest, ComposerMode, SessionResource},
     sessions::RoutedEvent,
@@ -503,11 +503,13 @@ fn focus_extension_input(panel: &Entity<SessionPanel>, cx: &mut VisualTestContex
 
 mod typed_read;
 
-fn decode_agent_model(value: serde_json::Value) -> Result<minipi_agent::AvailableModel, String> {
+fn decode_agent_model(
+    value: serde_json::Value,
+) -> Result<minipi_agent_protocol::AvailableModel, String> {
     crate::pi::protocol::decode_model(value).map(Into::into)
 }
 fn decode_agent_selection(
     value: serde_json::Value,
-) -> Result<minipi_agent::SessionSelection, String> {
+) -> Result<minipi_agent_protocol::SessionSelection, String> {
     crate::pi::protocol::decode_selection(value).map(Into::into)
 }

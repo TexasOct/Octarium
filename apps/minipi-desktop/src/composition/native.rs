@@ -47,10 +47,7 @@ impl minipi_ui_app::RootStartupResources for NativeStartupResources {
         let context = observation.context();
         logger.emit(&crate::instrumentation::OWNER_SNAPSHOT, &context, |f| {
             f.boolean("owner_present", self.0.owner.is_some());
-            f.boolean(
-                "dependencies_known",
-                minipi_pi::runtime_resolution::resolution_known(),
-            );
+            f.boolean("dependencies_known", self.dependency_resolution_known());
             if let Some(scope) = &self.0.selected
                 && let Some(reference) = logger.reference(
                     minipi_logging::IdentityKind::Workspace,
@@ -73,7 +70,11 @@ impl minipi_ui_app::RootStartupResources for NativeStartupResources {
         }
     }
     fn dependency_resolution_known(&self) -> bool {
-        minipi_pi::runtime_resolution::resolution_known()
+        self.0.owner.as_ref().is_some_and(|owner| {
+            owner
+                .0
+                .dependency_resolution_known(self.0.selected.as_ref().map(|scope| &scope.workspace))
+        })
     }
     fn startup_owner_present(&self) -> bool {
         self.0.owner.is_some()

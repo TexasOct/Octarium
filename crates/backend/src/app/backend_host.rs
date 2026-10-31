@@ -299,6 +299,25 @@ impl LocalBackendHost {
         runtime_dependencies: RuntimeDependencies,
         registry: Option<WorkspaceRegistryAdapter>,
     ) -> Result<Self, HostError> {
+        let registry = match (runtime_dependencies.agent_directory(), registry) {
+            (Some(_), None) => Some(
+                WorkspaceRegistryAdapter::open_published(
+                    paths.clone(),
+                    adopted.generation.clone(),
+                    adopted.backend_id.clone(),
+                )
+                .map_err(|error| HostError::Backend(error.to_string()))?,
+            ),
+            (_, registry) => registry,
+        };
+        let runtime_dependencies = match (&registry, &workspace) {
+            (Some(registry), Some(workspace)) => runtime_dependencies.scope_agents(
+                registry.clone(),
+                workspace.clone(),
+                session_root_override.clone(),
+            ),
+            _ => runtime_dependencies,
+        };
         let runtime_root_override = session_root_override.clone();
         let runtime_policy = runtime_dependencies.clone();
         let mut host = Self::compose_with_registry(
@@ -320,7 +339,8 @@ impl LocalBackendHost {
                 );
                 let runtime = runtime
                     .with_logger(runtime_policy.logger().cloned())
-                    .with_agent_profile(runtime_policy.profile());
+                    .with_agent_profile(runtime_policy.profile())
+                    .with_agent_directory(runtime_policy.agent_directory());
                 let runtime =
                     runtime.with_history_preview_policy(runtime_policy.history_preview_policy());
                 let runtime = match runtime_policy.opening_executor() {
@@ -347,7 +367,7 @@ impl LocalBackendHost {
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
         runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> RuntimeService<A>,
-        offline_reader: minipi_agent::ModelCatalogReader,
+        offline_reader: minipi_agent_protocol::ModelCatalogReader,
     ) -> Result<Self, HostError> {
         Self::compose_with_registry(
             paths,
@@ -365,7 +385,7 @@ impl LocalBackendHost {
         adopted: AdoptedSplit,
         workspace: Option<minipi_api::WorkspaceKey>,
         runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> Result<RuntimeService<A>, HostError>,
-        offline_reader: minipi_agent::ModelCatalogReader,
+        offline_reader: minipi_agent_protocol::ModelCatalogReader,
         registry: Option<WorkspaceRegistryAdapter>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {

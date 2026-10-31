@@ -13,7 +13,7 @@ use super::{
     owner::{FixtureOwner, Runtime, WorkerCell},
     runtime::FakeRuntime,
 };
-use crate::pi::runtime::RuntimeEvent;
+use crate::pi::process::RuntimeEvent;
 
 pub(super) struct TestController {
     pub(super) inner: SessionController,

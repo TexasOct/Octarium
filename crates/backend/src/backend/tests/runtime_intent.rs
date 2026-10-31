@@ -397,11 +397,11 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     assert_eq!(
         h.worker.state.sessions[&key.session].settings.recorded,
         Some(RecordedSelection {
-            model: Some(minipi_agent::ModelIdentity {
+            model: Some(minipi_agent_protocol::ModelIdentity {
                 provider: "p".into(),
                 id: "a".into()
             }),
-            thinking: Some(minipi_agent::ThinkingLevel::High),
+            thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
             preceding_model_change: None,
             has_messages: true,
         })
@@ -448,11 +448,11 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     let starts = h.trace.lock().unwrap().starts.clone();
     let expected = RecordedSelection {
-        model: Some(minipi_agent::ModelIdentity {
+        model: Some(minipi_agent_protocol::ModelIdentity {
             provider: "p".into(),
             id: "a".into(),
         }),
-        thinking: Some(minipi_agent::ThinkingLevel::High),
+        thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
         preceding_model_change: None,
         has_messages: false,
     };

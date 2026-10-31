@@ -21,8 +21,8 @@ use crate::{
     },
     persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
     pi::{
+        process::{RuntimeEvent, RuntimeEventKind},
         protocol::{DecodedRecord, PiEvent, RpcResponse},
-        runtime::{RuntimeEvent, RuntimeEventKind},
     },
     runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
@@ -51,7 +51,7 @@ pub(crate) struct Runtime {
     pub(crate) stop_gate: Option<mpsc::Receiver<()>>,
 }
 
-impl minipi_agent::QueueCustody for Runtime {
+impl minipi_agent_protocol::QueueCustody for Runtime {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // events/held_history are owned queues, not projections of running;
         // stop does not erase them and poll drains original frames unchanged.
@@ -64,7 +64,7 @@ impl minipi_agent::QueueCustody for Runtime {
 }
 
 impl RuntimeAdapter for Runtime {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         Some(self)
     }
     fn status(&self, id: &SessionId) -> RuntimeStatus {
@@ -88,8 +88,8 @@ impl RuntimeAdapter for Runtime {
     }
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         let id = request.session;
         let root = request.workspace.as_path();
         let sessions = request
@@ -107,9 +107,9 @@ impl RuntimeAdapter for Runtime {
     fn send(
         &mut self,
         id: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        let command = crate::pi::agent::runtime::encode_intent(command)?;
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.trace.lock().unwrap();
         let request = format!("settled-{}", trace.commands.len() + 1);
@@ -131,7 +131,7 @@ impl RuntimeAdapter for Runtime {
             let generation = trace.running[id];
             let raw = serde_json::json!({"type":"response","id":request,"command":kind,"success":true,"data":data});
             let response = RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: id.clone(),
                 generation,
                 kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -154,12 +154,12 @@ impl RuntimeAdapter for Runtime {
                     .push_back(event(id, generation, PiEvent::AgentStart));
             }
         }
-        Ok(minipi_agent::Receipt::new(request))
+        Ok(minipi_agent_protocol::Receipt::new(request))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -199,7 +199,7 @@ impl RuntimeAdapter for Runtime {
         }
     }
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::runtime::RuntimeEvent> =
+        let events: Vec<crate::pi::process::RuntimeEvent> =
             self.trace.lock().unwrap().events.drain(..).collect();
         events.into_iter().map(Into::into).collect()
     }
@@ -207,14 +207,14 @@ impl RuntimeAdapter for Runtime {
 
 pub(crate) fn event(id: &SessionId, generation: u64, kind: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(kind))),
     }
 }
 
-pub(crate) fn reader() -> minipi_agent::ModelCatalogReader {
+pub(crate) fn reader() -> minipi_agent_protocol::ModelCatalogReader {
     Arc::new(|_| {
         serde_json::from_value(serde_json::json!({"models":[{"provider":"isolated","id":"model","name":"Injected","reasoning":false}],"capabilities":[],"default":{"model":{"provider":"isolated","modelId":"model"},"thinking":"off"}})).map_err(|error| error.to_string())
     })
@@ -293,12 +293,12 @@ pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
 /// Semantic settings fixtures; Pi decoding stays behind the implementation.
 pub(crate) fn decode_agent_model(
     value: serde_json::Value,
-) -> Result<minipi_agent::AvailableModel, String> {
+) -> Result<minipi_agent_protocol::AvailableModel, String> {
     crate::pi::protocol::decode_model(value).map(Into::into)
 }
 pub(crate) fn decode_agent_selection(
     value: serde_json::Value,
-) -> Result<minipi_agent::SessionSelection, String> {
+) -> Result<minipi_agent_protocol::SessionSelection, String> {
     crate::pi::protocol::decode_selection(value).map(Into::into)
 }
 
@@ -309,7 +309,7 @@ impl Default for crate::app::RuntimeDependencies {
     }
 }
 impl crate::app::RuntimeDependencies {
-    pub(crate) fn new<F>(factory: F, reader: minipi_agent::ModelCatalogReader) -> Self
+    pub(crate) fn new<F>(factory: F, reader: minipi_agent_protocol::ModelCatalogReader) -> Self
     where
         F: Fn() -> Box<dyn crate::sessions::RuntimeAdapter> + Send + Sync + 'static,
     {

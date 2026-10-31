@@ -1,5 +1,7 @@
 use super::*;
 
+mod late_admission;
+
 #[gpui_kit::test]
 fn creation_omits_workspace_chrome_and_drawer_then_restores_preferences(cx: &mut TestAppContext) {
     let (root, _, visual) = navigation_app(cx, true);

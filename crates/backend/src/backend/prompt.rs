@@ -131,17 +131,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ))
             } else {
                 let delivery = match mode {
-                    PromptMode::Prompt => minipi_agent::PromptDelivery::Now,
-                    PromptMode::Steer => minipi_agent::PromptDelivery::Steer,
-                    PromptMode::FollowUp => minipi_agent::PromptDelivery::FollowUp,
+                    PromptMode::Prompt => minipi_agent_protocol::PromptDelivery::Now,
+                    PromptMode::Steer => minipi_agent_protocol::PromptDelivery::Steer,
+                    PromptMode::FollowUp => minipi_agent_protocol::PromptDelivery::FollowUp,
                 };
                 self.state
                     .runtime
-                    .validate_intent(&minipi_agent::SessionIntent::Prompt {
-                        text: String::new(),
-                        images: Vec::new(),
-                        delivery,
-                    })
+                    .validate_intent(
+                        &key.session,
+                        &minipi_agent_protocol::SessionIntent::Prompt {
+                            text: String::new(),
+                            images: Vec::new(),
+                            delivery,
+                        },
+                    )
                     .map_err(|error| feedback_error(&key, error.into()))
             }
         });

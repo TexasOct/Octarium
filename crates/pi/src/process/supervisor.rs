@@ -14,7 +14,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     event_queue::{EventQueue, EventReceiver},
@@ -65,7 +65,7 @@ pub enum RuntimeEventKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeEvent {
-    pub observation: crate::instrumentation::RuntimeObservation,
+    pub observation: minipi_agent_protocol::AgentObservation,
     pub session_id: SessionId,
     pub generation: u64,
     pub kind: RuntimeEventKind,
@@ -82,7 +82,7 @@ pub(super) struct EventSender {
     wake: Arc<Mutex<Option<EventReadyWake>>>,
     queue_response_pins: Arc<Mutex<HashMap<(SessionId, u64), usize>>>,
     producer_owner_alive: Arc<AtomicBool>,
-    producer: crate::instrumentation::ObservationProducer,
+    producer: minipi_agent_protocol::observation::ObservationProducer,
     logger: Option<minipi_logging::Logger>,
     #[cfg(test)]
     emission_receipts: Option<Arc<EmissionReceipts>>,
@@ -883,7 +883,7 @@ impl RuntimeSupervisor {
                 if let Err(error) = result {
                     let observation = writer_events
                         .producer
-                        .observe(crate::instrumentation::ObservationSource::Synthetic);
+                        .observe(minipi_agent_protocol::ObservationOrigin::Synthetic);
                     observation.trace(
                         writer_events.logger.as_ref(),
                         &writer_session.0,
@@ -991,7 +991,7 @@ impl RuntimeSupervisor {
                                 RuntimeEvent {
                                     observation: stdout_events
                                         .producer
-                                        .observe(crate::instrumentation::ObservationSource::Stdout),
+                                        .observe(minipi_agent_protocol::ObservationOrigin::Stdout),
                                     session_id: stdout_session.clone(),
                                     generation,
                                     kind,
@@ -1019,7 +1019,7 @@ impl RuntimeSupervisor {
                             RuntimeEvent {
                                 observation: stdout_events
                                     .producer
-                                    .observe(crate::instrumentation::ObservationSource::Stdout),
+                                    .observe(minipi_agent_protocol::ObservationOrigin::Stdout),
                                 session_id: stdout_session.clone(),
                                 generation,
                                 kind: RuntimeEventKind::Stderr(format!(
@@ -1045,7 +1045,7 @@ impl RuntimeSupervisor {
                         RuntimeEvent {
                             observation: stdout_events
                                 .producer
-                                .observe(crate::instrumentation::ObservationSource::Stdout),
+                                .observe(minipi_agent_protocol::ObservationOrigin::Stdout),
                             session_id: stdout_session,
                             generation,
                             kind: RuntimeEventKind::Record(record),
@@ -1108,7 +1108,7 @@ impl RuntimeSupervisor {
                                     &stderr_reaped,
                                     RuntimeEvent {
                                         observation: stderr_events.producer.observe(
-                                            crate::instrumentation::ObservationSource::Synthetic,
+                                            minipi_agent_protocol::ObservationOrigin::Synthetic,
                                         ),
                                         session_id: stderr_session.clone(),
                                         generation,
@@ -1134,7 +1134,7 @@ impl RuntimeSupervisor {
                                     &stderr_reaped,
                                     RuntimeEvent {
                                         observation: stderr_events.producer.observe(
-                                            crate::instrumentation::ObservationSource::Synthetic,
+                                            minipi_agent_protocol::ObservationOrigin::Synthetic,
                                         ),
                                         session_id: stderr_session.clone(),
                                         generation,
@@ -1164,7 +1164,7 @@ impl RuntimeSupervisor {
                     RuntimeEvent {
                         observation: stderr_events
                             .producer
-                            .observe(crate::instrumentation::ObservationSource::Synthetic),
+                            .observe(minipi_agent_protocol::ObservationOrigin::Synthetic),
                         session_id: stderr_session,
                         generation,
                         kind: RuntimeEventKind::Stderr(
@@ -1230,24 +1230,6 @@ impl RuntimeSupervisor {
             },
         );
         Ok(generation)
-    }
-
-    /// Send one command with the standard anyhow error surface.
-    ///
-    /// The typed cause stays inspectable with `downcast_ref::<RuntimeCommandError>()`.
-    pub fn send(&mut self, session_id: &SessionId, command: Value) -> Result<String> {
-        self.send_command(session_id, command)
-            .map_err(anyhow::Error::from)
-    }
-
-    /// Serialize a typed request before using the standard delivery and pending path.
-    pub fn send_typed(
-        &mut self,
-        session_id: &SessionId,
-        request: impl Into<crate::protocol::PiRequest>,
-    ) -> Result<String> {
-        let command = serde_json::to_value(request.into())?;
-        self.send(session_id, command)
     }
 
     /// Send one command through the session's bounded queue without blocking.
@@ -1386,35 +1368,6 @@ impl RuntimeSupervisor {
         }
     }
 
-    pub fn prompt(
-        &mut self,
-        session_id: &SessionId,
-        message: &str,
-        behavior: Option<&str>,
-    ) -> Result<String> {
-        let mut command = json!({"type":"prompt", "message":message});
-        if let Some(behavior) = behavior {
-            command["streamingBehavior"] = Value::String(behavior.to_owned());
-        }
-        self.send(session_id, command)
-    }
-
-    pub fn extension_response(
-        &mut self,
-        session_id: &SessionId,
-        request_id: &str,
-        value: Value,
-    ) -> Result<()> {
-        let mut response = json!({"type":"extension_ui_response", "id":request_id});
-        if let Some(object) = value.as_object() {
-            for (key, value) in object {
-                response[key] = value.clone();
-            }
-        }
-        self.deliver(session_id, response)
-            .map_err(anyhow::Error::from)
-    }
-
     /// Deliver an extension reply without registering an ordinary pending request.
     pub fn extension_response_typed(
         &mut self,
@@ -1476,7 +1429,7 @@ impl RuntimeSupervisor {
                     && let Some(logger) = &handle.events.logger { logger.emit(&crate::instrumentation::OUTPUT_TRUNCATED, &handle.events.producer.context(logger, &session_id.0, handle.generation), |f| { f.unsigned("dropped_count", dropped as u64); f.label("phase", "reap"); }); }
                 if dropped > 0 && handle.deliver_exit {
                     completed.push(RuntimeEvent {
-                        observation: handle.events.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
+                        observation: handle.events.producer.observe(minipi_agent_protocol::ObservationOrigin::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Stderr(format!(
@@ -1488,7 +1441,7 @@ session_id: session_id.clone(),
                     && let Some(report) = report
                 {
                     completed.push(RuntimeEvent {
-                        observation: handle.events.producer.observe(crate::instrumentation::ObservationSource::Supervisor),
+                        observation: handle.events.producer.observe(minipi_agent_protocol::ObservationOrigin::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Exited {
@@ -1699,7 +1652,7 @@ session_id: session_id.clone(),
     }
 }
 
-impl minipi_agent::QueueCustody for RuntimeSupervisor {
+impl minipi_agent_protocol::QueueCustody for RuntimeSupervisor {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         let key = (id.clone(), generation);
         if self.queue_response_custody.contains_key(&key) {

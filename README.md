@@ -1,6 +1,6 @@
 # MiniPi
 
-MiniPi is a desktop UI for local Pi sessions. Run it from the workspace root:
+MiniPi is a desktop UI for local coding-agent sessions. Run it from the workspace root:
 
 ```sh
 cargo run --locked --bin minipi-ui
@@ -24,8 +24,9 @@ editor highlight adapter. UI architecture checks live in
 The other libraries own the capabilities used by the UI:
 
 - `minipi-domain`: session projections, workspace identities, and persisted appearance identities.
-- [`minipi-agent`](crates/agent/README.md): neutral profile, registry/factory, runtime, catalog and optional feature ports. Desktop registers Pi; Backend/UI production graphs do not depend on the implementation.
+- [`minipi-agent-protocol`](crates/agent-protocol/README.md): neutral profile, registry/factory, runtime, catalog and optional feature ports. Desktop injects Pi and Codex registrations; Backend owns project defaults, immutable session bindings and implementation dispatch. Backend/UI production graphs exclude concrete adapters.
 - `minipi-pi`: Pi protocol, subprocess I/O, saved history, and offline SDK discovery.
+- [`minipi-codex`](crates/codex/README.md): native App Server adapter, selectable through the project agent-first picker. Persistent descriptors/resume and fixture coverage exist; real-provider parity and native Desktop acceptance remain open.
 - `minipi-backend`: local file services, retained session state, persistence, workspace policy, and service construction.
 - `minipi-i18n`: typed messages and embedded Fluent catalogs.
 - [`minipi-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; injected into Desktop/Pi/Backend/UI owners. The [logging task is archived](.archive/unified-client-logging/archive-note.md) with logging-only acceptance and separate whole-product/native limits.
@@ -96,5 +97,9 @@ claimed. See the [public extension contract](docs/spec/sessions/subagent-observa
 The superseded source-transforming observers, patch installers/manifests and
 patch-only tests have been deleted, not retained as an alternate implementation.
 All project-owned JavaScript uses ESM `.mjs`. Pi runtime assets live in
-`crates/pi/assets/`, Node controls/support in `crates/pi/tests/`, and native
-capture tools in `crates/pi/tools/`; the Rust source tree contains no scripts.
+`crates/pi/assets/` and Node controls/support in `crates/pi/tests/`; the Rust
+source tree contains no scripts. Fork-bound native capture tools are deleted.
+The installed public-observer scenarios cover foreground, detached and nested
+sessions using an offline provider, not real-model or native Desktop acceptance.
+Use `MINIPI_REQUIRE_PUBLIC_OBSERVER=1` to fail rather than skip missing installed
+prerequisites.

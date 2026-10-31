@@ -26,7 +26,7 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | Package | Location | Responsibility |
 | --- | --- | --- |
 | `minipi-desktop` | `apps/minipi-desktop` | `minipi-ui` binary, GPUI initialization, window/native launch wiring |
-| `minipi-agent` | `crates/agent` | Neutral profile/registry/factory, catalog, runtime and optional ports |
+| `minipi-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
 | `minipi-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `minipi-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
 | `minipi-backend` | `crates/backend` | File I/O and resource policy, retained sessions/runtime receipts, persistence, workspaces, startup config/services |
@@ -62,9 +62,13 @@ not a cross-package API.
 ## 3. Dependency, module and resource contracts
 
 - Domain has no dependency on Pi, backend, i18n or UI. Pi and i18n consume
-  domain; backend consumes domain and agent; Desktop registers the Pi implementation
-  and launches UI. Backend/UI normal and build graphs must exclude Pi; explicit
-  Pi dev dependencies are permitted for adapter fixtures. Domain/Pi/backend/i18n must exclude GPUI from normal,
+  domain; backend consumes domain and agent-protocol; Desktop injects concrete registrations
+  and launches UI. Backend owns agent lookup and project/session routing.
+  Backend/UI normal and build graphs must exclude Pi and Codex; explicit
+  Pi dev dependencies are permitted for adapter fixtures. Shared message/history/
+  activity facts are imported from domain; model catalogs, recorded selections
+  and observation metadata from agent-protocol, including in UI tests. Concrete
+  adapters do not provide alternate re-export paths for these neutral values. Domain/Pi/backend/i18n must exclude GPUI from normal,
   build and dev dependency graphs.
 - Files, drafts, persistence and workspace validation remain together in
   backend. The retained GPUI editor/controller lives in
@@ -89,13 +93,14 @@ not a cross-package API.
   `crates/pi/tests/node/`; the Rust driver addresses
   `/tests/node/offline-settings.test.mjs` relative to that member's manifest.
   Installed/current producer controls live in `tests/node/installed/`, and
-  synthetic OS/process controls in `tests/node/native/`. Executable helpers live
-  in `tests/support/`, native capture tools in `tools/native-fixtures/`.
+  synthetic OS/process controls in `tests/node/process-safety.test.mjs`.
+  Executable helpers live in `tests/support/`. Fork-bound native capture tools
+  are deleted; installed scenarios certify only public-observer capabilities.
   Superseded source-transforming observer tools and their dedicated tests are
   deleted rather than retained as legacy alternatives. No scripts live under Rust
   `src/` or data-only `tests/fixtures/`. Pi loads `assets/app-bridge.mjs` by explicit
   path, not ambient extension discovery. `source-layout.test.mjs` guards these rules.
-  Shared agent intents/operations belong to `minipi-agent`; native command
+  Shared agent intents/operations belong to `minipi-agent-protocol`; native command
   names and image/prompt wire encoders belong to the implementing agent, not domain.
 - Pi/domain integration tests live in `crates/pi/tests/`, including
   the saved-entry and session-title fixtures. UI architecture checks live in

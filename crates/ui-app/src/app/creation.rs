@@ -8,6 +8,8 @@
 //! real place to grow project/worktree options before a workspace exists.
 use std::rc::Rc;
 
+mod agent;
+
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -62,6 +64,7 @@ pub(super) struct PendingCreation {
     /// Set once the page submitted; the retained page keeps its draft so a
     /// refused registration can return to editing.
     pub(super) payload: Option<CreationPayload>,
+    pub(super) admission: Option<Rc<()>>,
     /// Workspace already registered by an earlier attempt. A retry after a
     /// failed session start must not create a second workspace.
     pub(super) workspace: Option<minipi_domain::workspace::WorkspaceId>,
@@ -152,6 +155,7 @@ impl CreationPayload {
     ) -> Option<SessionInitialState> {
         let model = model?;
         Some(SessionInitialState {
+            agent: None,
             name: None,
             model: Some(InitialModel {
                 identity: model.clone(),
@@ -177,7 +181,8 @@ pub(super) struct CreationProject {
 }
 
 pub(super) struct CreationProjects {
-    pub(super) reader: Option<crate::client::ProjectSettingsReader>,
+    pub(super) select_agent: Option<crate::client::ProjectAgentSelection>,
+    pub(super) reader: Option<crate::client::ProjectAgentSettingsReader>,
     pub(super) selected: minipi_domain::workspace::ProjectId,
     pub(super) choices: Vec<CreationProject>,
 }
@@ -191,11 +196,14 @@ pub(super) struct NewWorkspacePage {
     locale: SupportedLocale,
     busy: bool,
     catalog: Option<CreationCatalog>,
-    reader: Option<crate::client::ProjectSettingsReader>,
+    reader: Option<crate::client::ProjectAgentSettingsReader>,
     catalog_request: Rc<()>,
     catalog_task: Option<gpui_kit::Task<()>>,
     catalog_loading: bool,
     catalog_error: Option<String>,
+    agent: Option<String>,
+    agents: Vec<minipi_api::snapshots::AgentOption>,
+    agent_picker: Option<Entity<Picker<String>>>,
     model: Option<ModelChoice>,
     model_name: Option<SharedString>,
     model_reasoning: bool,
@@ -261,6 +269,9 @@ impl NewWorkspacePage {
                 catalog_task: None,
                 catalog_loading: false,
                 catalog_error: None,
+                agent: None,
+                agents: Vec::new(),
+                agent_picker: None,
                 model,
                 model_name,
                 model_reasoning,
@@ -302,11 +313,62 @@ impl NewWorkspacePage {
         let catalog = project.catalog.clone();
         self.adopt_catalog(catalog);
         self.projects.selected = id;
+        self.agent = None;
+        self.agents.clear();
+        self.agent_picker = None;
         self.refresh_catalog(cx);
         cx.notify();
     }
 
     fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
+        self.read_agent_catalog(None, cx);
+    }
+
+    fn choose_agent(&mut self, agent: String, cx: &mut Context<Self>) {
+        if self.busy
+            || self.catalog_loading
+            || self.agent.as_ref() == Some(&agent)
+            || !self
+                .agents
+                .iter()
+                .any(|option| option.key == agent && option.available)
+        {
+            return;
+        }
+        let Some(select) = self.projects.select_agent.clone() else {
+            self.read_agent_catalog(Some(agent), cx);
+            return;
+        };
+        let project = self.projects.selected.clone();
+        let request = Rc::new(());
+        self.catalog_request = request.clone();
+        self.catalog_loading = true;
+        self.catalog_error = None;
+        self.adopt_catalog(None);
+        let job = cx
+            .background_executor()
+            .spawn(select(project.clone(), agent.clone()));
+        self.catalog_task = Some(cx.spawn(async move |weak, cx| {
+            let result = job.await;
+            let _ = weak.update(cx, |page, cx| {
+                if !Rc::ptr_eq(&page.catalog_request, &request)
+                    || page.projects.selected != project
+                    || page.busy
+                {
+                    return;
+                }
+                page.catalog_loading = false;
+                match result {
+                    Ok(()) => page.read_agent_catalog(Some(agent), cx),
+                    Err(error) => page.catalog_error = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn read_agent_catalog(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
         let Some(reader) = self.reader.clone() else {
             return;
         };
@@ -316,7 +378,7 @@ impl NewWorkspacePage {
         self.catalog_loading = true;
         self.catalog_error = None;
         self.adopt_catalog(None);
-        let read = reader(project.clone());
+        let read = reader(project.clone(), agent);
         let job = cx.background_executor().spawn(read);
         self.catalog_task = Some(cx.spawn(async move |weak, cx| {
             let result = job.await;
@@ -329,7 +391,12 @@ impl NewWorkspacePage {
                 }
                 page.catalog_loading = false;
                 match result {
-                    Ok(settings) => page.adopt_catalog(CreationCatalog::from_settings(&settings)),
+                    Ok(settings) => {
+                        page.agent = settings.agent.clone().or(settings.project_agent.clone());
+                        page.agents = settings.agents.clone();
+                        page.catalog_error = settings.catalog_error.clone();
+                        page.adopt_catalog(CreationCatalog::from_settings(&settings));
+                    }
                     Err(error) => page.catalog_error = Some(error),
                 }
                 cx.notify();
@@ -395,15 +462,19 @@ impl NewWorkspacePage {
         // this click and cannot be updated again from inside its command.
         self.busy = true;
         cx.notify();
+        let mut initial = CreationPayload::initial_state(
+            self.model.as_ref(),
+            self.model_name.as_deref(),
+            self.model_reasoning,
+            self.thinking.as_ref(),
+        );
+        if let Some(agent) = self.agent.clone() {
+            initial.get_or_insert_with(Default::default).agent = Some(agent);
+        }
         let payload = CreationPayload {
             project: self.projects.selected.clone(),
             prompt,
-            initial: CreationPayload::initial_state(
-                self.model.as_ref(),
-                self.model_name.as_deref(),
-                self.model_reasoning,
-                self.thinking.as_ref(),
-            ),
+            initial,
             images: self
                 .images
                 .iter()
@@ -578,9 +649,6 @@ impl NewWorkspacePage {
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
         (self.on_cancel)(window, cx);
     }
 }
@@ -1012,6 +1080,16 @@ impl Render for NewWorkspacePage {
         // Match the session toolbar: attach, model, thinking on the leading
         // edge, the round send action on the trailing edge.
         area = area.leading(attach);
+        let agent_control = self.render_agent_control(window, cx);
+        let model_control = Some(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(theme::spacing::XS)
+                .children(agent_control)
+                .children(model_control)
+                .into_any_element(),
+        );
         area = area.settings(
             model_control,
             thinking_control,
@@ -1129,6 +1207,7 @@ impl Render for NewWorkspacePage {
 
 #[cfg(test)]
 mod tests {
+    mod agent;
     use gpui_kit::TestAppContext;
 
     use super::*;
@@ -1139,6 +1218,7 @@ mod tests {
         ))
         .unwrap();
         CreationProjects {
+            select_agent: None,
             reader: None,
             selected: id.clone(),
             choices: vec![CreationProject {
@@ -1189,6 +1269,7 @@ mod tests {
             catalog_error: None,
             pending: false,
             failure: None,
+            ..Default::default()
         }
     }
 

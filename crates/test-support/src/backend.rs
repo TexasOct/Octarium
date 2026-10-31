@@ -19,7 +19,7 @@ pub fn compose<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: minipi_agent::AgentRegistration,
+    registration: minipi_agent_protocol::AgentRegistration,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     compose_with_spawner(
         config,
@@ -43,7 +43,7 @@ pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: minipi_agent::AgentRegistration,
+    registration: minipi_agent_protocol::AgentRegistration,
     initial: Option<minipi_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     let (backend, worker, _) = compose_with_spawner_and_runtime(
@@ -68,7 +68,7 @@ pub fn compose_with_spawner_and_runtime<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: minipi_agent::AgentRegistration,
+    registration: minipi_agent_protocol::AgentRegistration,
     initial: Option<minipi_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>, Arc<Mutex<R>>) {
     let mut service = RuntimeService::with_catalog_runtime(

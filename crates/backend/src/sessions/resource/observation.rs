@@ -1,5 +1,5 @@
 //! Presentation adoption after a client validates its Backend cursor and scope.
-use minipi_agent::{
+use minipi_agent_protocol::{
     AvailableModel, ModelIdentity, SessionSelection as SelectionSnapshot, ThinkingLevel,
 };
 use minipi_api::{
@@ -160,7 +160,7 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
         local_explicit: snapshot.local_explicit,
         recorded: snapshot
             .recorded
-            .map(|selection| minipi_agent::RecordedSelection {
+            .map(|selection| minipi_agent_protocol::RecordedSelection {
                 model: selection.model.map(model_identity),
                 thinking: selection
                     .thinking

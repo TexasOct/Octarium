@@ -1,9 +1,7 @@
+use minipi_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
 use serde_json::Value;
 
 use super::wire::{EntryFieldsWire, HistoryBatchWire, HistoryEntryWire, KnownHistoryEntryWire};
-pub use crate::domain::session::history::{
-    EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind,
-};
 use crate::pi::protocol::normalize_message;
 
 /// Child identity must survive the compatibility decoder unchanged. Validate

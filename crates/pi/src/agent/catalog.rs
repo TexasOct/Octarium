@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, ModelCatalogReader,
     NativeSessionRef, SavedHistory, SavedOpening, SavedSession,
 };
@@ -81,15 +81,16 @@ fn header(
 impl AgentCatalog for PiCatalog {
     fn execution_source(
         &self,
-        request: &minipi_agent::AgentLaunchRequest,
-    ) -> Result<Option<minipi_agent::catalog::ExecutionSource>, AgentCatalogError> {
+        request: &minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<Option<minipi_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
         // Never reinterpret a foreign handle as a fresh Pi session.
         request
             .resume
             .as_ref()
             .map(|native| {
-                file(native)
-                    .map(|path| minipi_agent::catalog::ExecutionSource::File(path.to_path_buf()))
+                file(native).map(|path| {
+                    minipi_agent_protocol::catalog::ExecutionSource::File(path.to_path_buf())
+                })
             })
             .transpose()
     }
@@ -158,7 +159,7 @@ impl AgentCatalog for PiCatalog {
     fn source_identity(
         &self,
         prefix: &[u8],
-    ) -> Result<minipi_agent::catalog::SavedSourceIdentity, AgentCatalogError> {
+    ) -> Result<minipi_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
         let raw: serde_json::Value = serde_json::from_slice(prefix).map_err(corrupt)?;
         if !raw.is_object() {
             return Err(corrupt("session header is not an object"));
@@ -177,7 +178,7 @@ impl AgentCatalog for PiCatalog {
             .map(PathBuf::from)
             .filter(|cwd| cwd.is_absolute())
             .ok_or_else(|| corrupt("missing absolute session cwd"))?;
-        Ok(minipi_agent::catalog::SavedSourceIdentity {
+        Ok(minipi_agent_protocol::catalog::SavedSourceIdentity {
             session: SessionId::new(id),
             workspace,
             format_version: header.version,
@@ -260,10 +261,10 @@ impl AgentCatalog for PiCatalog {
         expected: &SessionId,
         native: &NativeSessionRef,
         bytes: &[u8],
-    ) -> Result<minipi_agent::CapturedHistorySource, AgentCatalogError> {
+    ) -> Result<minipi_agent_protocol::CapturedHistorySource, AgentCatalogError> {
         file(native)?;
         let (recorded_workspace, format_version) = header(workspace, expected, bytes, true)?;
-        Ok(minipi_agent::CapturedHistorySource {
+        Ok(minipi_agent_protocol::CapturedHistorySource {
             recorded_workspace,
             format_version,
         })
@@ -320,7 +321,7 @@ impl From<crate::offline::OfflineSettings> for ModelCatalog {
             capabilities: value
                 .capabilities
                 .into_iter()
-                .map(|c| minipi_agent::ModelCapabilities {
+                .map(|c| minipi_agent_protocol::ModelCapabilities {
                     model: c.model.into(),
                     levels: c.levels.into_iter().map(Into::into).collect(),
                     default_thinking: c.default_thinking.into(),
@@ -328,7 +329,7 @@ impl From<crate::offline::OfflineSettings> for ModelCatalog {
                     virtual_model: c.is_virtual,
                 })
                 .collect(),
-            default: minipi_agent::ModelDefaults {
+            default: minipi_agent_protocol::ModelDefaults {
                 model: value.default.model.map(Into::into),
                 thinking: value.default.thinking.map(Into::into),
             },

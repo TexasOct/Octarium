@@ -1,0 +1,1258 @@
+//! One event-driven I/O owner per app-server process. Unix poll waits for actual
+//! pipe/command/exit readiness; no transport polling timer drives notifications.
+use std::{
+    collections::{HashMap, VecDeque},
+    io::{Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{net::UnixStream, process::CommandExt},
+    },
+    process::{ChildStderr, ChildStdin, ChildStdout, Command as ProcessCommand, Stdio},
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+use minipi_agent_protocol::{intent::ExtensionAnswer, *};
+use minipi_domain::session::event::SessionEvent;
+use serde_json::{Value, json};
+
+use super::{COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
+use crate::{
+    CodexConfig,
+    protocol::{self, Projection},
+    storage::{self, Descriptor},
+};
+
+const WRITE_BYTES: usize = 8 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn failure(detail: impl Into<String>, phase: &'static str) -> AgentStartError {
+    AgentStartError::Transport {
+        detail: detail.into(),
+        phase,
+        reason: "protocol",
+    }
+}
+fn nonblocking(fd: &impl AsRawFd) -> std::io::Result<()> {
+    // File descriptor remains owned by the passed pipe/stream throughout.
+    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0
+        || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+    {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+fn terminate(pid: u32) {
+    // The launched child owns its own process group; never target a global name.
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    }
+}
+
+struct TerminalReservation {
+    emitter: Emitter,
+    remaining: usize,
+}
+impl TerminalReservation {
+    fn emit(&mut self, event: AgentEvent) {
+        self.emitter.emit(event, true);
+        self.remaining -= 1;
+    }
+}
+impl Drop for TerminalReservation {
+    fn drop(&mut self) {
+        self.emitter.sink.release(self.remaining);
+    }
+}
+
+pub(super) type StartupReceiver = mpsc::Receiver<Result<(), AgentStartError>>;
+
+pub(super) fn spawn(
+    config: &CodexConfig,
+    request: AgentLaunchRequest,
+    emitter: Emitter,
+) -> Result<(Handle, StartupReceiver), AgentStartError> {
+    let mut descriptor_path = match &request.resume {
+        Some(NativeSessionRef::File { path }) => path.clone(),
+        Some(_) => {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Codex requires its owned session descriptor".into(),
+            });
+        }
+        None => storage::path(
+            request
+                .storage_root
+                .as_deref()
+                .unwrap_or(&request.workspace.join(".minipi/codex")),
+            &request.session,
+        )
+        .map_err(|detail| AgentStartError::InvalidResume { detail })?,
+    };
+    let catalog_only = config.catalog_only;
+    let descriptor_claim = if catalog_only {
+        None
+    } else {
+        let parent = descriptor_path
+            .parent()
+            .ok_or_else(|| failure("Codex descriptor has no parent", "storage"))?;
+        std::fs::create_dir_all(parent).map_err(|error| failure(error.to_string(), "storage"))?;
+        descriptor_path = std::fs::canonicalize(parent)
+            .map_err(|error| failure(error.to_string(), "storage"))?
+            .join(
+                descriptor_path
+                    .file_name()
+                    .ok_or_else(|| failure("invalid descriptor name", "storage"))?,
+            );
+        Some(
+            storage::Claim::acquire(descriptor_path.as_os_str().as_encoded_bytes())
+                .map_err(|detail| failure(detail, "ownership"))?,
+        )
+    };
+    let descriptor = if catalog_only {
+        None
+    } else if request.resume.is_some() {
+        Some(
+            storage::read(&descriptor_path, &request.workspace, &request.session).map_err(
+                |error| AgentStartError::InvalidResume {
+                    detail: error.to_string(),
+                },
+            )?,
+        )
+    } else {
+        if descriptor_path.exists() {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Existing Codex descriptor requires explicit resume".into(),
+            });
+        }
+        None
+    };
+    let native_claim = descriptor
+        .as_ref()
+        .map(|descriptor| {
+            storage::Claim::acquire(
+                serde_json::to_string(&json!([descriptor.home(), descriptor.thread()]))
+                    .unwrap()
+                    .as_bytes(),
+            )
+        })
+        .transpose()
+        .map_err(|detail| failure(detail, "ownership"))?;
+    if !emitter.sink.reserve(2) {
+        return Err(AgentStartError::Capacity { capacity: 256 });
+    }
+    let terminal = TerminalReservation {
+        emitter: emitter.clone(),
+        remaining: 2,
+    };
+    let handle_emitter = emitter.clone();
+    let mut command = ProcessCommand::new(&config.executable);
+    command
+        .args(["app-server", "--listen", "stdio://"])
+        .current_dir(&request.workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn().map_err(|e| AgentStartError::Unavailable {
+        reason: format!("Could not start Codex: {e}"),
+        hint: Some("Install Codex or set MINIPI_CODEX_PATH".into()),
+    })?;
+    let pid = child.id();
+    let stdin = child.stdin.take().expect("piped stdin");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (wake, wake_read) = match UnixStream::pair() {
+        Ok(pair) => pair,
+        Err(error) => {
+            terminate(pid);
+            let _ = child.wait();
+            return Err(failure(error.to_string(), "pipes"));
+        }
+    };
+    for result in [
+        nonblocking(&stdin),
+        nonblocking(&stdout),
+        nonblocking(&stderr),
+        nonblocking(&wake),
+        nonblocking(&wake_read),
+    ] {
+        if let Err(error) = result {
+            terminate(pid);
+            let _ = child.wait();
+            return Err(failure(error.to_string(), "pipes"));
+        }
+    }
+    let exit = Arc::new(Mutex::new(None));
+    let report = exit.clone();
+    let wait_failure = Arc::new(Mutex::new(None));
+    let reaper_failure = wait_failure.clone();
+    let mut exit_wake = match wake.try_clone() {
+        Ok(wake) => wake,
+        Err(error) => {
+            terminate(pid);
+            let _ = child.wait();
+            return Err(failure(error.to_string(), "pipes"));
+        }
+    };
+    let child_slot = Arc::new(Mutex::new(Some(child)));
+    let reaper_child = child_slot.clone();
+    let reaper = match thread::Builder::new()
+        .name("codex-reaper".into())
+        .spawn(move || {
+            let mut child = reaper_child.lock().unwrap().take().expect("owned child");
+            loop {
+                match child.wait() {
+                    Ok(status) => {
+                        *report.lock().unwrap() = Some(status.code());
+                        let _ = exit_wake.write(&[1]);
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        // A wait error is not an observed exit. Keep Child
+                        // ownership and retry only the failed reap operation.
+                        *reaper_failure.lock().unwrap() = Some(error.to_string());
+                        let _ = exit_wake.write(&[1]);
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                }
+            }
+        }) {
+        Ok(reaper) => reaper,
+        Err(error) => {
+            terminate(pid);
+            if let Some(mut child) = child_slot.lock().unwrap().take() {
+                let _ = child.wait();
+            }
+            return Err(failure(error.to_string(), "reaper"));
+        }
+    };
+    let reaper_slot = Arc::new(Mutex::new(Some(reaper)));
+    let worker_reaper = reaper_slot.clone();
+    let (commands, receive) = mpsc::sync_channel(COMMAND_CAPACITY);
+    let (replies, receive_replies) = mpsc::sync_channel(16);
+    let workspace_write = config.workspace_write;
+    let (started, startup) = mpsc::sync_channel(1);
+    let physical = Arc::new(Physical::default());
+    physical
+        .running
+        .store(true, std::sync::atomic::Ordering::Release);
+    *physical.admission.lock().unwrap() = true;
+    let worker_physical = physical.clone();
+    let timeout = config.startup_timeout;
+    let worker = thread::Builder::new()
+        .name("codex-stdio".into())
+        .spawn(move || {
+            let mut worker = Worker {
+                stdin: Some(stdin),
+                stdout,
+                stderr,
+                wake: wake_read,
+                commands: receive,
+                replies: receive_replies,
+                workspace_write,
+                approval: None,
+                emitter,
+                physical: worker_physical.clone(),
+                startup: Some(started),
+                startup_deadline: Instant::now() + timeout,
+                request,
+                pid,
+                exit,
+                wait_failure,
+                writes: VecDeque::new(),
+                write_offset: 0,
+                write_bytes: 0,
+                stdout_buffer: vec![],
+                stderr_buffer: vec![],
+                output_eof: false,
+                error_eof: false,
+                projection: None,
+                descriptor,
+                descriptor_path,
+                codex_home: None,
+                hydrate_seen: std::collections::HashSet::new(),
+                _descriptor_claim: descriptor_claim,
+                native_claim,
+                catalog_only,
+                hydration_notifications: VecDeque::new(),
+                hydration_bytes: 0,
+                initialized: false,
+                pending: HashMap::new(),
+                next: 2,
+                forced: false,
+                closing_at: None,
+                transport_closed: None,
+            };
+            let mut terminal = terminal;
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.drive()));
+            if let Err(error) =
+                outcome.unwrap_or_else(|_| Err("Codex protocol worker panicked".into()))
+            {
+                if let Some(startup) = worker.startup.take() {
+                    let _ = startup.send(Err(failure(error.clone(), "handshake")));
+                }
+                terminal.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                    code: "codex_transport".into(),
+                    detail: error,
+                }));
+            }
+            // Close admission before cleanup, even when an OS reap error may
+            // keep physical ownership unresolved beyond the caller's deadline.
+            *worker.physical.admission.lock().unwrap() = false;
+            worker
+                .physical
+                .stop
+                .lock()
+                .unwrap()
+                .get_or_insert(Instant::now());
+            worker.pending.clear();
+            while worker.commands.try_recv().is_ok() {}
+            // Any protocol failure abandons producers and physically reaps before
+            // reporting completion. The reaper is independent of inherited pipes.
+            if worker.exit.lock().unwrap().is_none() {
+                worker.forced = true;
+            }
+            // The owned group can retain descendants/inherited pipes after its
+            // leader exits. Release those producers as part of this generation.
+            terminate(pid);
+            if let Some(reaper) = worker_reaper.lock().unwrap().take() {
+                let _ = reaper.join();
+            }
+            let code = worker.exit.lock().unwrap().as_ref().copied().flatten();
+            if let Some(startup) = worker.startup.take() {
+                let _ = startup.send(Err(failure(
+                    "Codex exited during initialization",
+                    "handshake",
+                )));
+            }
+            worker_physical
+                .running
+                .store(false, std::sync::atomic::Ordering::Release);
+            terminal.emit(AgentEvent::Exited { code });
+            let forced = worker.forced;
+            drop(worker);
+            drop(terminal);
+            worker_physical.finish(forced, code);
+        })
+        .map_err(|e| {
+            terminate(pid);
+            if let Some(reaper) = reaper_slot.lock().unwrap().take() {
+                let _ = reaper.join();
+            }
+            failure(e.to_string(), "worker")
+        })?;
+    let handle = Handle {
+        generation: 0,
+        commands,
+        replies,
+        physical,
+        emitter: handle_emitter,
+        thread: Some(worker),
+        wake,
+    };
+    Ok((handle, startup))
+}
+struct Pending {
+    completion: Completion,
+    deadline: Instant,
+    requested: Option<SessionIntent>,
+}
+struct Approval {
+    token: String,
+    server_id: Value,
+    turn: String,
+    deadline: Instant,
+}
+struct Worker {
+    stdin: Option<ChildStdin>,
+    stdout: ChildStdout,
+    stderr: ChildStderr,
+    wake: UnixStream,
+    commands: mpsc::Receiver<Command>,
+    replies: mpsc::Receiver<ExtensionReply>,
+    workspace_write: bool,
+    approval: Option<Approval>,
+    emitter: Emitter,
+    physical: Arc<Physical>,
+    startup: Option<mpsc::SyncSender<Result<(), AgentStartError>>>,
+    startup_deadline: Instant,
+    request: AgentLaunchRequest,
+    pid: u32,
+    exit: Arc<Mutex<Option<Option<i32>>>>,
+    wait_failure: Arc<Mutex<Option<String>>>,
+    writes: VecDeque<Vec<u8>>,
+    write_offset: usize,
+    write_bytes: usize,
+    stdout_buffer: Vec<u8>,
+    stderr_buffer: Vec<u8>,
+    output_eof: bool,
+    error_eof: bool,
+    projection: Option<Projection>,
+    descriptor: Option<Descriptor>,
+    descriptor_path: std::path::PathBuf,
+    _descriptor_claim: Option<storage::Claim>,
+    native_claim: Option<storage::Claim>,
+    codex_home: Option<String>,
+    hydrate_seen: std::collections::HashSet<String>,
+    catalog_only: bool,
+    hydration_notifications: VecDeque<Value>,
+    hydration_bytes: usize,
+    initialized: bool,
+    pending: HashMap<String, Pending>,
+    next: u64,
+    forced: bool,
+    closing_at: Option<Instant>,
+    transport_closed: Option<Instant>,
+}
+impl Worker {
+    fn queue(&mut self, value: Value) -> Result<(), String> {
+        let mut bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+        bytes.push(b'\n');
+        if bytes.len() > protocol::MAX_FRAME
+            || self.write_bytes.saturating_add(bytes.len()) > WRITE_BYTES
+        {
+            return Err("Codex write capacity exceeded".into());
+        }
+        self.write_bytes += bytes.len();
+        self.writes.push_back(bytes);
+        Ok(())
+    }
+    fn response(&self, pending: Pending, result: Result<ResponsePayload, String>) -> bool {
+        pending.completion.finish(result);
+        true
+    }
+    fn session_events(&self, events: Vec<SessionEvent>) -> Result<(), String> {
+        for event in events {
+            if !self.emitter.event(AgentEvent::Session(event)) {
+                return Err("Codex event capacity exceeded".into());
+            }
+        }
+        Ok(())
+    }
+    fn drive(&mut self) -> Result<(), String> {
+        self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"minipi","title":"MiniPi","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}}}))?;
+        loop {
+            if let Some(error) = self.wait_failure.lock().unwrap().take() {
+                return Err(format!("Codex process exit could not be observed: {error}"));
+            }
+            let now = Instant::now();
+            let stop = *self.physical.stop.lock().unwrap();
+            if let Some(deadline) = stop {
+                if self.closing_at.is_none() && !self.forced {
+                    self.closing_at = Some(now + deadline.saturating_duration_since(now) / 2);
+                    self.stdin.take();
+                    self.writes.clear();
+                    self.write_bytes = 0;
+                }
+                if !self.forced
+                    && self
+                        .closing_at
+                        .is_some_and(|time| now >= time.min(deadline))
+                    && self.exit.lock().unwrap().is_none()
+                {
+                    terminate(self.pid);
+                    self.forced = true;
+                    self.closing_at = None;
+                }
+            }
+            if self.physical.stop.lock().unwrap().is_none() {
+                for _ in 0..16 {
+                    match self.replies.try_recv() {
+                        Ok(reply) => self.approval_reply(reply)?,
+                        Err(_) => break,
+                    }
+                }
+                if self
+                    .approval
+                    .as_ref()
+                    .is_some_and(|approval| Instant::now() >= approval.deadline)
+                {
+                    self.cancel_approval()?;
+                }
+            }
+            let exited = self.exit.lock().unwrap().is_some();
+            let mut commands_processed = 0;
+            for _ in 0..16 {
+                if self.physical.stop.lock().unwrap().is_some() || self.transport_closed.is_some() {
+                    break;
+                }
+                match self.commands.try_recv() {
+                    Ok(command) => {
+                        commands_processed += 1;
+                        self.command(command)?;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                }
+            }
+            let now = Instant::now();
+            if self
+                .transport_closed
+                .is_some_and(|deadline| now >= deadline)
+                && self.exit.lock().unwrap().is_none()
+            {
+                return Err("Codex closed its transport without exiting".into());
+            }
+            if self.startup.is_some() && now >= self.startup_deadline {
+                return Err("Codex handshake deadline exceeded".into());
+            }
+            if self.pending.values().any(|pending| now >= pending.deadline) {
+                return Err("Codex request deadline exceeded; delivery is uncertain".into());
+            }
+            let next = self
+                .pending
+                .values()
+                .map(|p| p.deadline)
+                .chain(self.startup.is_some().then_some(self.startup_deadline))
+                .chain(self.closing_at)
+                .chain(self.transport_closed)
+                .chain(self.approval.as_ref().map(|approval| approval.deadline))
+                .min();
+            let timeout = if exited || commands_processed == 16 {
+                0
+            } else {
+                next.map(|time| {
+                    time.saturating_duration_since(now)
+                        .as_millis()
+                        .saturating_add(1)
+                        .min(i32::MAX as u128) as i32
+                })
+                .unwrap_or(-1)
+            };
+            let mut fds = [
+                libc::pollfd {
+                    fd: self.wake.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: if self.output_eof {
+                        -1
+                    } else {
+                        self.stdout.as_raw_fd()
+                    },
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: if self.error_eof {
+                        -1
+                    } else {
+                        self.stderr.as_raw_fd()
+                    },
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: self.stdin.as_ref().map_or(-1, AsRawFd::as_raw_fd),
+                    events: if self.writes.is_empty() {
+                        0
+                    } else {
+                        libc::POLLOUT
+                    },
+                    revents: 0,
+                },
+            ];
+            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout) };
+            if ready < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err("Codex readiness wait failed".into());
+            }
+            if fds[0].revents != 0 {
+                let mut bytes = [0; 1024];
+                while self.wake.read(&mut bytes).is_ok_and(|n| n > 0) {}
+            }
+            if fds[1].revents != 0 {
+                self.read_stdout()?;
+            }
+            if fds[2].revents != 0 {
+                self.read_stderr()?;
+            }
+            if fds[3].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
+                || self.output_eof
+            {
+                self.stdin.take();
+                *self.physical.admission.lock().unwrap() = false;
+                self.transport_closed
+                    .get_or_insert(Instant::now() + Duration::from_millis(100));
+            } else if fds[3].revents & libc::POLLOUT != 0 {
+                self.write_ready()?;
+            }
+            let exited = self.exit.lock().unwrap().is_some();
+            // Process exit is observed by wait(), not inferred from stdout EOF.
+            // Drain immediately available bytes once, then abandon inherited pipes.
+            if exited {
+                // A finite final drain preserves immediately available terminal
+                // frames; inherited writers cannot keep this worker alive.
+                for _ in 0..8 {
+                    if self.output_eof {
+                        break;
+                    }
+                    self.read_stdout()?;
+                }
+                if !self.output_eof {
+                    self.emitter
+                        .event(AgentEvent::Diagnostic(AgentDiagnostic::TruncatedTail));
+                }
+                return Ok(());
+            }
+        }
+    }
+    fn write_ready(&mut self) -> Result<(), String> {
+        while let (Some(stdin), Some(bytes)) = (&mut self.stdin, self.writes.front()) {
+            match stdin.write(&bytes[self.write_offset..]) {
+                Ok(0) => return Err("Codex stdin closed".into()),
+                Ok(count) => {
+                    self.write_offset += count;
+                    self.write_bytes -= count;
+                    if self.write_offset == bytes.len() {
+                        self.writes.pop_front();
+                        self.write_offset = 0;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return Err("Codex stdin failed".into()),
+            }
+        }
+        Ok(())
+    }
+    fn read_stdout(&mut self) -> Result<(), String> {
+        let mut bytes = [0; 8192];
+        // Bound each readiness drain; a noisy producer cannot starve stop.
+        for _ in 0..128 {
+            match self.stdout.read(&mut bytes) {
+                Ok(0) => {
+                    self.output_eof = true;
+                    if !self.stdout_buffer.is_empty() {
+                        self.emitter
+                            .event(AgentEvent::Diagnostic(AgentDiagnostic::TruncatedTail));
+                    }
+                    break;
+                }
+                Ok(count) => self.stdout_buffer.extend_from_slice(&bytes[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return Err("Codex stdout failed".into()),
+            }
+            while let Some(index) = self.stdout_buffer.iter().position(|byte| *byte == b'\n') {
+                let bytes: Vec<_> = self.stdout_buffer.drain(..=index).collect();
+                if bytes.len() > protocol::MAX_FRAME {
+                    return Err("Codex frame exceeds bound".into());
+                }
+                let frame: Value =
+                    serde_json::from_slice(&bytes).map_err(|_| "Malformed Codex JSON frame")?;
+                self.frame(frame)?;
+            }
+            if self.stdout_buffer.len() > protocol::MAX_FRAME {
+                return Err("Codex incomplete frame exceeds bound".into());
+            }
+        }
+        Ok(())
+    }
+    fn read_stderr(&mut self) -> Result<(), String> {
+        let mut bytes = [0; 4096];
+        for _ in 0..16 {
+            match self.stderr.read(&mut bytes) {
+                Ok(0) => {
+                    self.error_eof = true;
+                    break;
+                }
+                Ok(count) => self.stderr_buffer.extend_from_slice(&bytes[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return Err("Codex stderr failed".into()),
+            }
+            if self.stderr_buffer.len() >= 4096 || self.stderr_buffer.contains(&b'\n') {
+                let text = String::from_utf8_lossy(&self.stderr_buffer).into_owned();
+                self.stderr_buffer.clear();
+                if !self.emitter.event(AgentEvent::Stderr(text)) {
+                    return Err("Codex stderr queue capacity exceeded".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    fn frame(&mut self, frame: Value) -> Result<(), String> {
+        if let Some(method) = frame["method"].as_str() {
+            if frame.get("id").is_some() {
+                if self.workspace_write
+                    && !self.catalog_only
+                    && self.startup.is_none()
+                    && matches!(
+                        method,
+                        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval"
+                    )
+                    && self.approval.is_none()
+                {
+                    let projection = self
+                        .projection
+                        .as_ref()
+                        .ok_or("approval without active thread")?;
+                    let params = &frame["params"];
+                    let turn = protocol::token(&params["turnId"])
+                        .ok_or("approval has no turn identity")?;
+                    if params["threadId"].as_str() != Some(&projection.thread)
+                        || projection.turn.as_deref() != Some(turn)
+                    {
+                        return Err(
+                            "Codex approval ownership does not match the active turn".into()
+                        );
+                    }
+                    let token = format!("codex-approval-{}", self.next);
+                    self.next += 1;
+                    let action = if method == "item/commandExecution/requestApproval" {
+                        params["command"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                "Command details unavailable; decline this request".into()
+                            })
+                    } else {
+                        format!(
+                            "File changes outside sandbox. Reason: {}",
+                            params["reason"].as_str().unwrap_or("not supplied")
+                        )
+                    };
+                    let summary = format!(
+                        "Codex approval\n{}\nWorking directory: {}\nReason: {}",
+                        action,
+                        params["cwd"].as_str().unwrap_or("not supplied"),
+                        params["reason"].as_str().unwrap_or("not supplied")
+                    );
+                    if summary.len() > 16 * 1024 {
+                        return Err("Codex approval display exceeds bound".into());
+                    }
+                    self.approval = Some(Approval {
+                        token: token.clone(),
+                        server_id: frame["id"].clone(),
+                        turn: turn.into(),
+                        deadline: Instant::now() + Duration::from_secs(120),
+                    });
+                    *self.physical.approval.lock().unwrap() = Some(token.clone());
+                    self.session_events(vec![SessionEvent::ExtensionRequest(
+                        minipi_domain::session::message::ExtensionRequest {
+                            id: token,
+                            method: minipi_domain::session::message::ExtensionMethod::Confirm,
+                            title: Some(summary),
+                            message: None,
+                            options: vec![],
+                            placeholder: None,
+                            prefill: None,
+                            timeout_ms: Some(120000),
+                            raw: frame.clone(),
+                        },
+                    )])?;
+                    return Ok(());
+                }
+                let result = match method {
+                    "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+                        Some(json!({"decision":"cancel"}))
+                    }
+                    "item/permissions/requestApproval" => {
+                        Some(json!({"permissions":{},"scope":"turn"}))
+                    }
+                    "mcpServer/elicitation/request" => Some(json!({"action":"cancel"})),
+                    "item/tool/call" => Some(json!({"success":false,"contentItems":[]})),
+                    _ => None,
+                };
+                self.queue(match result { Some(result) => json!({"id":frame["id"],"result":result}),
+                    None => json!({"id":frame["id"],"error":{"code":-32601,"message":"MiniPi does not support this server request"}}) })?;
+                if !self
+                    .emitter
+                    .event(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                        code: "codex_request_refused".into(),
+                        detail: format!("Unsupported Codex server request refused: {method}"),
+                    }))
+                {
+                    return Err("Codex event capacity exceeded".into());
+                }
+                return Ok(());
+            }
+            if method == "turn/completed" && self.approval.is_some() {
+                self.cancel_approval()?;
+            }
+            if self.startup.is_some() && self.projection.is_some() {
+                let size = serde_json::to_vec(&frame)
+                    .map_err(|error| error.to_string())?
+                    .len();
+                if self.hydration_notifications.len() >= 256
+                    || self.hydration_bytes + size > protocol::MAX_HISTORY
+                {
+                    return Err("Codex hydration notification capacity exceeded".into());
+                }
+                self.hydration_bytes += size;
+                self.hydration_notifications.push_back(frame);
+                return Ok(());
+            }
+            if let Some(projection) = &mut self.projection {
+                let events = projection.notification(method, &frame["params"])?;
+                if method == "item/completed"
+                    || method == "turn/completed"
+                    || method == "thread/name/updated"
+                {
+                    self.persist()?;
+                }
+                self.session_events(events)?;
+            } else if !self.emitter.event(AgentEvent::Unknown {
+                origin: format!("codex.startup:{method}"),
+                raw: frame.clone(),
+            }) {
+                return Err("Codex startup evidence capacity exceeded".into());
+            }
+            return Ok(());
+        }
+        let id = frame["id"]
+            .as_str()
+            .ok_or("Codex response has an unknown ID shape")?;
+        if id == "initialize" {
+            if self.projection.is_some() || self.initialized {
+                return Err("duplicate Codex initialization response".into());
+            }
+            self.initialized = true;
+            if frame.get("error").is_some() {
+                return Err("Codex initialization refused".into());
+            }
+            let home = frame["result"]["codexHome"]
+                .as_str()
+                .ok_or("Codex omitted its native authority")?
+                .to_owned();
+            if self
+                .descriptor
+                .as_ref()
+                .is_some_and(|descriptor| descriptor.home() != home)
+            {
+                return Err("Codex native authority changed".into());
+            }
+            self.codex_home = Some(home);
+            self.queue(json!({"method":"initialized"}))?;
+            if self.catalog_only {
+                if let Some(startup) = self.startup.take() {
+                    let _ = startup.send(Ok(()));
+                }
+                return Ok(());
+            }
+            let mut params = json!({"cwd":self.request.workspace,"sandbox":"read-only","approvalPolicy":"never"});
+            let method = if let Some(descriptor) = &self.descriptor {
+                params["threadId"] = json!(descriptor.thread());
+                params["excludeTurns"] = json!(true);
+                "thread/resume"
+            } else {
+                params["ephemeral"] = json!(false);
+                "thread/start"
+            };
+            if let Some(model) = &self.request.selection.model {
+                params["model"] = json!(model.id);
+            }
+            if let Some(effort) = &self.request.selection.thinking {
+                params["config"] = json!({"model_reasoning_effort":effort});
+            }
+            self.queue(json!({"id":"thread-start","method":method,"params":params}))?;
+            return Ok(());
+        }
+        if id == "thread-start" {
+            if self.projection.is_some() {
+                return Err("duplicate Codex startup response".into());
+            }
+            if frame.get("error").is_some() {
+                return Err("Codex thread creation refused".into());
+            }
+            let result = &frame["result"];
+            if result["approvalPolicy"] != "never"
+                || result["sandbox"]["type"] != "readOnly"
+                || result["thread"]["ephemeral"] != false
+            {
+                return Err(
+                    "Codex did not confirm the required read-only persistent policy".into(),
+                );
+            }
+            let cwd = result["cwd"]
+                .as_str()
+                .ok_or("Codex omitted effective cwd")?;
+            let expected = std::fs::canonicalize(&self.request.workspace)
+                .map_err(|_| "Codex launch workspace is unavailable")?;
+            if std::fs::canonicalize(cwd).as_ref().ok() != Some(&expected)
+                || result["thread"]["cwd"]
+                    .as_str()
+                    .and_then(|path| std::fs::canonicalize(path).ok())
+                    .as_ref()
+                    != Some(&expected)
+            {
+                return Err("Codex returned a foreign working directory".into());
+            }
+            let mut projection = Projection::new(&self.request.session.0, result)?;
+            if let Some(descriptor) = &self.descriptor {
+                if descriptor.thread() != projection.thread {
+                    return Err("Codex resumed a different thread".into());
+                }
+            } else {
+                self.native_claim = Some(storage::Claim::acquire(
+                    serde_json::to_string(&json!([
+                        self.codex_home
+                            .as_deref()
+                            .ok_or("missing native authority")?,
+                        projection.thread
+                    ]))
+                    .map_err(|error| error.to_string())?
+                    .as_bytes(),
+                )?);
+                self.descriptor = Some(storage::create(
+                    self.descriptor_path.clone(),
+                    &self.request.workspace,
+                    &self.request.session,
+                    &projection.thread,
+                    self.codex_home
+                        .as_deref()
+                        .ok_or("missing native authority")?,
+                )?);
+            }
+            projection.selection.session_file =
+                Some(self.descriptor_path.to_string_lossy().into_owned());
+            self.projection = Some(projection);
+            if self.request.resume.is_none() {
+                self.persist()?;
+                if let Some(startup) = self.startup.take() {
+                    let _ = startup.send(Ok(()));
+                }
+                return Ok(());
+            }
+            // Hydrate canonical items from the public store rather than assuming
+            // the local cache is complete after another host used the thread.
+            self.queue(json!({"id":"hydrate","method":"thread/items/list","params":{"threadId":self.projection.as_ref().unwrap().thread,"sortDirection":"asc","limit":100}}))?;
+            return Ok(());
+        }
+        if id == "hydrate" {
+            if let Some(error) = frame.get("error") {
+                return Err(format!(
+                    "Codex history hydration refused: {}",
+                    error["message"].as_str().unwrap_or("unknown error")
+                ));
+            }
+            let records = frame["result"]["data"]
+                .as_array()
+                .ok_or("invalid Codex history page")?;
+            if records.len() > 100 {
+                return Err("Codex history page exceeds bound".into());
+            }
+            let projection = self
+                .projection
+                .as_mut()
+                .ok_or("no thread for history hydration")?;
+            for record in records {
+                projection.commit(record)?;
+            }
+            let thread = projection.thread.clone();
+            if let Some(cursor) = frame["result"]["nextCursor"].as_str() {
+                if cursor.len() > 8192
+                    || self.hydrate_seen.len() >= 100
+                    || !self.hydrate_seen.insert(cursor.into())
+                {
+                    return Err("Codex history cursor exceeds bound or repeated".into());
+                }
+                self.queue(json!({"id":"hydrate","method":"thread/items/list","params":{"threadId":thread,"sortDirection":"asc","limit":100,"cursor":cursor}}))?;
+            } else {
+                self.persist()?;
+                let startup = self.startup.take();
+                while let Some(notification) = self.hydration_notifications.pop_front() {
+                    self.frame(notification)?;
+                }
+                self.hydration_bytes = 0;
+                if let Some(startup) = startup {
+                    let _ = startup.send(Ok(()));
+                }
+            }
+            return Ok(());
+        }
+        let Some(pending) = self.pending.remove(id) else {
+            return Err("Codex response ID is not pending".into());
+        };
+        let result = if let Some(error) = frame.get("error") {
+            Err(error["message"]
+                .as_str()
+                .unwrap_or("Codex request refused")
+                .to_owned())
+        } else {
+            match pending.completion.operation {
+                SessionOperation::Prompt => {
+                    let events = self
+                        .projection
+                        .as_mut()
+                        .ok_or("Codex is not initialized")?
+                        .accepted_turn(&frame["result"])?;
+                    self.session_events(events)?;
+                    Ok(ResponsePayload::Prompt { queued: false })
+                }
+                SessionOperation::Abort => Ok(ResponsePayload::Ack),
+                SessionOperation::SetModel | SessionOperation::SetThinking => {
+                    let returned = Projection::new(&self.request.session.0, &frame["result"])?;
+                    let current = self.projection.as_ref().ok_or("no active Codex thread")?;
+                    if returned.thread != current.thread
+                        || frame["result"]["approvalPolicy"] != "never"
+                        || frame["result"]["sandbox"]["type"] != "readOnly"
+                    {
+                        return Err(
+                            "Codex settings changed thread ownership or security policy".into()
+                        );
+                    }
+                    let matches = match pending.requested.as_ref() {
+                        Some(SessionIntent::SetModel { model }) => returned
+                            .selection
+                            .model
+                            .as_ref()
+                            .is_some_and(|actual| actual.identity() == *model),
+                        Some(SessionIntent::SetThinking { level }) => {
+                            returned.selection.thinking_level.as_ref() == Some(level)
+                        }
+                        _ => false,
+                    };
+                    if !matches {
+                        Err("Codex did not confirm the requested effective selection".into())
+                    } else {
+                        let projection = self.projection.as_mut().unwrap();
+                        projection.selection.model = returned.selection.model;
+                        projection.selection.thinking_level = returned.selection.thinking_level;
+                        let payload = if pending.completion.operation == SessionOperation::SetModel
+                        {
+                            ResponsePayload::Model(Ok(projection
+                                .selection
+                                .model
+                                .clone()
+                                .ok_or("missing effective model")?))
+                        } else {
+                            ResponsePayload::Ack
+                        };
+                        self.persist()?;
+                        Ok(payload)
+                    }
+                }
+                SessionOperation::RenameSession => {
+                    if let Some(SessionIntent::RenameSession { name }) = &pending.requested {
+                        self.projection
+                            .as_mut()
+                            .ok_or("no Codex thread")?
+                            .selection
+                            .session_name = name.clone();
+                        self.persist()?;
+                        self.session_events(vec![SessionEvent::SessionInfoChanged {
+                            name: name.clone(),
+                        }])?;
+                    }
+                    Ok(ResponsePayload::Ack)
+                }
+                SessionOperation::ReadThinkingLevels => {
+                    let data = frame["result"]["data"]
+                        .as_array()
+                        .ok_or("invalid Codex model list")?;
+                    let current = self
+                        .projection
+                        .as_ref()
+                        .and_then(|p| p.selection.model.as_ref())
+                        .ok_or("no effective model")?;
+                    let model = data
+                        .iter()
+                        .find(|model| model["model"].as_str() == Some(&current.id))
+                        .ok_or("effective model is absent from catalog")?;
+                    let efforts = model["supportedReasoningEfforts"]
+                        .as_array()
+                        .ok_or("model has no reasoning metadata")?;
+                    let levels = efforts
+                        .iter()
+                        .map(|effort| {
+                            effort["reasoningEffort"]
+                                .as_str()
+                                .map(ThinkingLevel::from)
+                                .ok_or("invalid reasoning level".to_owned())
+                        })
+                        .collect();
+                    Ok(ResponsePayload::ThinkingLevels(levels))
+                }
+                SessionOperation::ReadModels => {
+                    let data = frame["result"]["data"]
+                        .as_array()
+                        .ok_or("Codex model list is malformed")?;
+                    if data.len() > 512 || frame["result"]["nextCursor"].as_str().is_some() {
+                        Err("Codex model list exceeds this adapter's bounded first page".into())
+                    } else {
+                        Ok(ResponsePayload::Models(
+                            data.iter().map(protocol::model).collect::<Result<_, _>>(),
+                        ))
+                    }
+                }
+                _ => Err("unexpected Codex operation response".into()),
+            }
+        };
+        if !self.response(pending, result) {
+            return Err("Codex response queue capacity exceeded".into());
+        }
+        Ok(())
+    }
+    fn cancel_approval(&mut self) -> Result<(), String> {
+        if let Some(approval) = self.approval.take() {
+            *self.physical.approval.lock().unwrap() = None;
+            self.queue(json!({"id":approval.server_id,"result":{"decision":"cancel"}}))?;
+        }
+        Ok(())
+    }
+    fn approval_reply(&mut self, reply: ExtensionReply) -> Result<(), String> {
+        let Some(approval) = self.approval.as_ref() else {
+            return Ok(());
+        };
+        if approval.token != reply.id {
+            return Ok(());
+        }
+        let valid = self
+            .projection
+            .as_ref()
+            .is_some_and(|projection| projection.turn.as_deref() == Some(&approval.turn))
+            && Instant::now() < approval.deadline;
+        let decision = if valid {
+            match reply.answer {
+                ExtensionAnswer::Confirmed(true) => "accept",
+                ExtensionAnswer::Confirmed(false) => "decline",
+                _ => "cancel",
+            }
+        } else {
+            "cancel"
+        };
+        let approval = self.approval.take().unwrap();
+        *self.physical.approval.lock().unwrap() = None;
+        self.queue(json!({"id":approval.server_id,"result":{"decision":decision}}))
+    }
+    fn persist(&mut self) -> Result<(), String> {
+        if let (Some(descriptor), Some(projection)) = (&mut self.descriptor, &self.projection) {
+            descriptor.snapshot = projection.snapshot();
+            descriptor.write()?;
+        }
+        Ok(())
+    }
+    fn command(&mut self, command: Command) -> Result<(), String> {
+        if self.catalog_only {
+            let pending = Pending {
+                completion: command.completion,
+                deadline: Instant::now() + REQUEST_TIMEOUT,
+                requested: None,
+            };
+            if !matches!(command.intent, SessionIntent::ReadModels) {
+                pending
+                    .completion
+                    .finish(Err("Catalog connection accepts only model reads".into()));
+                return Ok(());
+            }
+            let id = format!("request-{}", self.next);
+            self.next += 1;
+            self.queue(
+                json!({"id":id,"method":"model/list","params":{"limit":512,"includeHidden":false}}),
+            )?;
+            self.pending.insert(id, pending);
+            return Ok(());
+        }
+        let projection = self.projection.as_ref().ok_or("Codex is not initialized")?;
+        let pending = Pending {
+            completion: command.completion,
+            deadline: Instant::now() + REQUEST_TIMEOUT,
+            requested: Some(command.intent.clone()),
+        };
+        let immediate = match &command.intent {
+            SessionIntent::SetModel { .. }
+            | SessionIntent::SetThinking { .. }
+            | SessionIntent::RenameSession { .. }
+                if projection.turn.is_some() =>
+            {
+                Some(Err("Codex settings require a settled turn".into()))
+            }
+            SessionIntent::ReadSelection => Some(Ok(ResponsePayload::Selection(Ok(projection
+                .selection
+                .clone())))),
+            SessionIntent::ReadHistory { anchor } => Some(
+                projection
+                    .history(match anchor {
+                        HistoryAnchor::Head => None,
+                        HistoryAnchor::After(id) => Some(id),
+                    })
+                    .map(|batch| ResponsePayload::History(Some(batch))),
+            ),
+            SessionIntent::DiscoverCommands => {
+                Some(Ok(ResponsePayload::Commands(Ok(Default::default()))))
+            }
+            SessionIntent::Abort
+                if projection.turn.is_none()
+                    && self
+                        .pending
+                        .values()
+                        .any(|p| p.completion.operation == SessionOperation::Prompt) =>
+            {
+                Some(Err(
+                    "Codex turn acceptance is still unresolved; interruption is not confirmed"
+                        .into(),
+                ))
+            }
+            SessionIntent::Abort if projection.turn.is_none() => Some(Ok(ResponsePayload::Ack)),
+            SessionIntent::Prompt { .. }
+                if projection.turn.is_some()
+                    || self
+                        .pending
+                        .values()
+                        .any(|p| p.completion.operation == SessionOperation::Prompt) =>
+            {
+                Some(Err("Codex turn is already active".into()))
+            }
+            _ => None,
+        };
+        if let Some(result) = immediate {
+            if !self.response(pending, result) {
+                return Err("Codex response queue capacity exceeded".into());
+            }
+            return Ok(());
+        }
+        if self.pending.len() >= COMMAND_CAPACITY {
+            if !self.response(pending, Err("Codex request capacity reached".into())) {
+                return Err("Codex response queue capacity exceeded".into());
+            }
+            return Ok(());
+        }
+        let (method, params) = match command.intent {
+            SessionIntent::Prompt { text, images, .. } => {
+                let mut input = vec![json!({"type":"text","text":text})];
+                input.extend(images.iter().map(|image|json!({"type":"image","url":format!("data:{};base64,{}",image.mime_type,image.data)})));
+                (
+                    "turn/start",
+                    json!({"threadId":projection.thread,"input":input}),
+                )
+            }
+            SessionIntent::Abort => (
+                "turn/interrupt",
+                json!({"threadId":projection.thread,"turnId":projection.turn}),
+            ),
+            SessionIntent::ReadModels | SessionIntent::ReadThinkingLevels => {
+                ("model/list", json!({"limit":512,"includeHidden":false}))
+            }
+            SessionIntent::SetModel { model } => (
+                "thread/resume",
+                json!({"threadId":projection.thread,"model":model.id,"excludeTurns":true,"cwd":self.request.workspace,"sandbox":"read-only","approvalPolicy":"never"}),
+            ),
+            SessionIntent::SetThinking { level } => (
+                "thread/resume",
+                json!({"threadId":projection.thread,"config":{"model_reasoning_effort":level},"excludeTurns":true,"cwd":self.request.workspace,"sandbox":"read-only","approvalPolicy":"never"}),
+            ),
+            SessionIntent::RenameSession { name } => (
+                "thread/name/set",
+                json!({"threadId":projection.thread,"name":name.unwrap_or_default()}),
+            ),
+            _ => {
+                self.response(pending, Err("Codex intent is unsupported".into()));
+                return Ok(());
+            }
+        };
+        let id = format!("request-{}", self.next);
+        self.next += 1;
+        self.queue(json!({"id":id,"method":method,"params":params}))?;
+        self.pending.insert(id, pending);
+        Ok(())
+    }
+}

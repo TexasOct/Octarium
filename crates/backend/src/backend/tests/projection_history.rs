@@ -5,8 +5,8 @@ use super::*;
 use crate::{
     domain::ActivityState,
     pi::{
+        process::RuntimeEventKind,
         protocol::{DecodedRecord, PiEvent},
-        runtime::RuntimeEventKind,
     },
 };
 
@@ -37,7 +37,7 @@ fn attached() -> (Harness, minipi_api::SessionKey, u64) {
 
 fn event(key: &minipi_api::SessionKey, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -74,7 +74,7 @@ fn response(
         raw["error"] = error.into();
     }
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -171,7 +171,7 @@ fn correlated_state_names_clear_explicit_title_and_keep_first_prompt() {
             .runtime
             .send_command(
                 &id,
-                crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"}))
+                crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"}))
                     .unwrap(),
             )
             .unwrap();
@@ -225,7 +225,7 @@ fn a_response_id_is_correlated_with_the_command_that_was_actually_sent() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
         )
         .expect("sent");
     // The payload claims `get_entries`, but this id belongs to `get_state`.
@@ -308,7 +308,7 @@ fn a_direct_bash_result_updates_its_activity() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
                 .unwrap(),
         )
         .expect("sent");
@@ -391,7 +391,7 @@ fn duplicate_bash_response_cannot_rewrite_the_completed_activity() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
                 .unwrap(),
         )
         .unwrap();
@@ -572,7 +572,7 @@ fn get_entries_projects_full_then_incremental_history_and_applies_the_session_na
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(
+            crate::pi::agent::commands::intent_from_command(
                 json!({"type":"get_entries","since":"e2"}),
             )
             .unwrap(),
@@ -630,7 +630,7 @@ fn non_cursor_get_entries_failure_keeps_history_without_replay() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap();
     deliver(

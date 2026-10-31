@@ -10,21 +10,22 @@ domain and user-facing policy in Backend/UI.
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `minipi-pi`; domain and headless protocol/process dependencies |
-| [src/lib.rs](src/lib.rs) | agent/activity/history/offline/process/protocol/runtime/runtime_resolution branches |
+| [src/lib.rs](src/lib.rs) | agent/activity/history/offline/process/protocol/runtime_resolution branches |
 | [Pi RPC GUI contract](../../docs/spec/architecture/pi-rpc-gui-contract.md) | Primary transport, session-history and ownership contract |
 
 ## Ownership for adding another agent
 
 - Shared command intent, operation identity, capability and receipt contracts live
-  in [minipi-agent](../agent/README.md). Backend owns product admission/scheduling;
+  in [minipi-agent-protocol](../agent-protocol/README.md). Backend owns product admission/scheduling;
   Domain retains neutral drafts, images and projections. None encodes Pi JSON.
 - This crate owns Pi protocol names, intent adaptation, native receipt correlation,
   subprocess semantics, saved formats and SDK/plugin compatibility.
 - Production JavaScript uses ESM `.mjs` and lives in [assets](assets/README.md), embedded through
   [one inventory](src/assets.rs). Root scripts are development/test entrypoints,
   not embedded runtime dependencies. Rust `src/` contains no executable JS/TS.
-  Node controls live in `tests/node/`, helper modules in `tests/support/`, and
-  reviewed native capture tooling in `tools/native-fixtures/`.
+  Node controls live in `tests/node/` and helper modules in `tests/support/`.
+  Installed public-observer acceptance uses the unchanged stock SDK/plugin;
+  superseded fork-bound native capture tooling is deleted.
 - A new agent implements the existing ports in its own crate and is registered by
   Desktop; do not reuse Pi's protocol or extensions through neutral crates.
 
@@ -41,14 +42,13 @@ domain and user-facing policy in Backend/UI.
 | [liveness](src/protocol/liveness.rs), [subagents](src/protocol/subagents.rs), [observation](src/protocol/subagents/observation.rs) | Dedicated widgets, observation validation and command encoding | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [activity](src/activity.rs), [activity/wire](src/activity/wire.rs) | Tool/custom-message adaptation into detached activity facts | [Activity boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [subagents](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [agent catalog](src/agent/catalog.rs) | `AgentCatalog`: storage defaults, discovery, workspace-validated saved hydration, captured-source decoding and complete semantic SDK catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
-| [agent commands](src/agent/commands.rs) | Shared intents/operations ↔ Pi typed wire commands; compatibility fixture ingress, no process state | [Agent contract](../agent/README.md), [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
+| [agent commands](src/agent/commands.rs) | Shared intents/operations ↔ Pi typed wire commands; compatibility fixture ingress, no process state | [Agent contract](../agent-protocol/README.md), [RPC vocabulary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [agent runtime](src/agent/runtime.rs), [value adaptation](src/agent/values.rs) | `AgentRuntimeHost`: native receipt correlation, response normalization, identity validation before domain conversion | [Settings](../../docs/spec/sessions/session-settings-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [active subagents](src/agent/subagents.rs), [child evidence](src/agent/child.rs) | Optional `SubagentObserver`: exact legacy/observed requests, fresh typed capabilities, refresh and steering/probes; bounded message/tool/slot normalization before product adoption | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [process facade](src/process.rs), [supervisor](src/process/supervisor.rs) | Per-session process ownership, bounded queues, generation events and command/stop coordination | [Process lifecycle](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [event_queue](src/process/event_queue.rs) | Bounded condition-variable backpressure; production consumers receive enqueue wake and drain without waiting; reaping releases producers | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `minipi.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
 | [liveness_bridge](src/process/liveness_bridge.rs), [embedded inventory](src/assets.rs), [Pi assets](assets/README.md) | Process-owned bridge lease and independent public Pi observer extensions; no producer source rewrite or loader preload | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
-| [runtime](src/runtime.rs) | Compatibility re-export of the process facade | Use the process owner above; this is not another process driver |
 | [history facade](src/history.rs), [wire](src/history/wire.rs), [entry](src/history/entry.rs) | Saved/get_entries wire records and conversion to neutral history entries | [History boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history/index](src/history/index.rs), [saved](src/history/saved.rs), [saved/observation](src/history/saved/observation.rs) | Session discovery, read-only hydration, append/ancestry distinction and bounded saved observer index | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [dormant observations](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [offline](src/offline.rs), [offline-settings.mjs](assets/offline-settings.mjs) | Session-free SDK catalog reader, model capabilities and recorded/default selection | [Read-only SDK settings](../../docs/spec/sessions/session-settings-contract.md#session-free-sdk-read-only-storage-contract) |
@@ -66,11 +66,13 @@ domain and user-facing policy in Backend/UI.
 | [liveness.test.mjs](tests/node/liveness.test.mjs), [subagents_bridge.test.mjs](tests/node/subagents_bridge.test.mjs), [observer-extension.test.mjs](tests/node/observer-extension.test.mjs) | Embedded public extensions, child persistence receipts, socket framing/backpressure and optional integration |
 | [get_entries fixture](tests/fixtures/pi_get_entries.json), [title fixture](tests/fixtures/pi-session-titles.json), [title oracle](tests/support/pi-session-titles-oracle.mjs) | Integration inputs and retained title-comparison helper |
 | [source layout controls](tests/node/source-layout.test.mjs), [installed controls](tests/node/installed/) | ESM/ownership/no-injection guards and explicit installed SDK/producer requirements |
-| [native fixture guide](tools/native-fixtures/README.md), [native evidence](tools/native-fixtures/native-evidence.mjs), [runner tests](tests/node/native/native-evidence.test.mjs), [fixture helper tests](tests/node/native/helpers.test.mjs) | Candidate capture tooling and its unit controls; native scenario execution has separate review/acceptance gates |
+| [installed public observer](tests/node/installed/subagents-startup.test.mjs), [SDK session fixture](tests/support/public-observer-session.mjs), [offline provider](tests/support/public-observer-provider.mjs) | Real foreground/detached/nested sessions, live-to-canonical receipts, parent settlement with child activity, independent capture identities and native runner close proof |
+| [process safety controls](tests/node/process-safety.test.mjs), [ownership](tests/support/ownership.mjs), [network guard](tests/support/network-guard.mjs), [lifecycle](tests/support/lifecycle.mjs) | Authenticated process cleanup and offline Node fixture defense-in-depth; not an OS sandbox |
 
-The native-fixture guide records an unexecuted repair candidate and preserved
-failed evidence. Read it before using capture tooling. The presence of runner
-tests or helper files does not mean native wire/control/outlive scenarios passed.
+The installed scenarios use an offline scripted provider, not credentials or a
+real model. They neither join captures to plugin executions nor certify steering,
+parent-process-exit streaming or native Desktop behavior. Removed fork-bound
+wire/control/outlive tests are not current acceptance requirements.
 
 The `entry_appended` adapter validates source identity and decodes the committed
 entry through the history owner, preserving unknown entries and malformed event
@@ -103,6 +105,14 @@ the new observer can manufacture execution facts unavailable through public
 interfaces; there is no source-patching fallback.
 
 ## Normalized fact ownership
+
+Consumers import shared message/history/activity facts from `minipi-domain`, and
+model catalogs, selections and observation metadata from `minipi-agent-protocol`.
+Pi does not re-export these types as another public route. The process API lives
+at `process`; command encoding lives at `agent::commands`. `agent::runtime` owns
+host adaptation, not command forwarding. Native Pi model/selection wire types
+remain separate and are converted at the adapter boundary. Concrete Pi dev
+fixtures remain permitted; they should use neutral owners for shared values.
 
 Pi alone interprets native content shape, saved wrapper tags, usage keys,
 retry scheduling numbers, unknown `contentIndex`, direct Bash IDs and unknown
@@ -143,10 +153,12 @@ formatting and combined gates.
 [Domain](../domain/README.md) owns normalized reducer values; [Backend](../backend/README.md) owns
 request custody, retained session admission and execution scheduling above the
 supervisor. Typed clients use [API](../api/README.md), rather than encoding Pi commands.
-The runtime re-export and retained legacy callers coexist with those typed seams.
+Backend/UI production graphs exclude concrete adapters; Pi-specific dev fixtures
+use the process and command owners directly, without compatibility forwarding.
 
 [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) records
-implemented local transport with runner/lifecycle/native acceptance still open.
+implemented local transport and offline installed public-observer controls;
+real-provider and native Desktop acceptance remain separate.
 [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md)
 has bounded historical evidence and separate production integration limits.
 Current source and test entrypoints are navigation evidence, not a fresh
@@ -155,7 +167,8 @@ installed-SDK, provider, native or whole-task acceptance claim.
 ## Safe process instrumentation
 
 `src/instrumentation.rs` owns the enumerable static inventory and independent
-`ObservationProducer` metadata. The same producer owner/source/sequence travels
+process event definitions. Neutral `ObservationProducer` metadata belongs to
+`minipi-agent-protocol`. The same producer owner/source/sequence travels
 from stdout (including valid EOF tail), synthetic diagnostics and supervisor
 completion into Backend. Allocation is independent of filters. Process spawn/exit,
 command admission vs physical stdin write, protocol advisories and dropped-output
@@ -181,13 +194,14 @@ with logging's single version-shape validator; absent/invalid values are omitted
 without new discovery. Supervisor tests exercise real isolated subprocesses with
 explicit/shared valid/invalid/absent cached launch facts, byte/count/lower-bound and
 reap-truncation fields. A private cfg(test) bounded receipt channel observes actual
-spawn/protocol emission outcomes outside lazy fields; integration uses at most three
-fresh complete suites only for attributable admission loss, not production replay
+spawn/protocol emission outcomes outside lazy fields; integration testing uses at most three
+fresh, complete suite runs only for attributable admission loss, not production replay
 or deterministic delivery. Captures/limits are documented in the r5 milestone-B report.
 
 The neutral host requires canonical launch requests and typed receipts. Pi alone
 adapts supported file resume references and rejects foreign opaque handles; its
-inherent native supervisor start/send APIs retain their original behavior.
+native supervisor start and `send_command` APIs retain their process semantics.
+Extension replies use the dedicated typed, receipt-less delivery method.
 Pi exposes its native response protection through the optional `QueueCustody`
 port. Reservations pin exact session/generation responses across stop and
 replacement; only producer join followed by poll drain supplies physical proof.

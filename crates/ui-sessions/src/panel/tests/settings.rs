@@ -1,5 +1,5 @@
 use gpui_kit::{Focusable as _, test::TestWindowExt as _};
-use minipi_agent::ThinkingLevel;
+use minipi_agent_protocol::ThinkingLevel;
 use serde_json::json;
 
 use super::decode_agent_model as decode_model;
@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{domain::ConversationPhase, resource::fixture::PresentationSource};
 
-fn model(provider: &str, id: &str, name: &str) -> minipi_agent::AvailableModel {
+fn model(provider: &str, id: &str, name: &str) -> minipi_agent_protocol::AvailableModel {
     decode_model(json!({"provider":provider,"id":id,"name":name,"reasoning":true})).unwrap()
 }
 

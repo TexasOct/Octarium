@@ -1,7 +1,8 @@
+use minipi_domain::session::message::MessageRole;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::{MessageRole, codec};
+use super::codec;
 
 /// Pi role names are open; unknown strings and malformed values remain available.
 #[derive(Clone, Debug, PartialEq, Serialize)]

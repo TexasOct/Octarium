@@ -1,5 +1,5 @@
 //! Pi active child transport and bounded command discovery normalization.
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentCommandError, AgentRuntimeHost, Receipt, SessionIntent, SubagentAction, SubagentObserver,
     response::{AgentCommand, CommandInventory},
 };
@@ -51,7 +51,11 @@ fn dispatch(
     Ok(Receipt(receipt))
 }
 impl SubagentObserver for RuntimeSupervisor {
-    fn validate(&mut self, action: &SubagentAction) -> Result<(), AgentCommandError> {
+    fn validate(
+        &mut self,
+        _session: &SessionId,
+        action: &SubagentAction,
+    ) -> Result<(), AgentCommandError> {
         encode_action(action).map(|_| ())
     }
     fn discover(&mut self, id: &SessionId) -> Result<Receipt, AgentCommandError> {
@@ -209,7 +213,8 @@ mod tests {
             })),
         );
         let id = SessionId::new("owner");
-        let mut launch = minipi_agent::AgentLaunchRequest::new(id.clone(), directory.path());
+        let mut launch =
+            minipi_agent_protocol::AgentLaunchRequest::new(id.clone(), directory.path());
         launch.storage_root = Some(directory.path().join("sessions"));
         AgentRuntimeHost::start(&mut host, launch).unwrap();
         let port =
@@ -256,7 +261,7 @@ mod tests {
         let mut commands = Vec::new();
         while commands.len() < 5 {
             for event in AgentRuntimeHost::poll(&mut host) {
-                if let minipi_agent::AgentEvent::Session(
+                if let minipi_agent_protocol::AgentEvent::Session(
                     minipi_domain::session::event::SessionEvent::Unknown { raw, .. },
                 ) = event.kind
                 {

@@ -3,6 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -20,10 +21,8 @@ use crate::{
         },
     },
     pi::{
-        protocol::{
-            ContentBlock, DecodedRecord, MessageRole, NormalizedMessage, PiEvent, RpcResponse,
-        },
-        runtime::{RuntimeEvent, RuntimeEventKind},
+        process::{RuntimeEvent, RuntimeEventKind},
+        protocol::{DecodedRecord, PiEvent, RpcResponse},
     },
     workspaces::registry::{OpenTabRegistry, OpenTabResult},
 };
@@ -48,7 +47,7 @@ fn resource(id: &str) -> SessionResource {
 
 fn event(session: &str, generation: u64, kind: RuntimeEventKind) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: SessionId::new(session),
         generation,
         kind,

@@ -7,12 +7,10 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
+use minipi_domain::session::history::{HistoryBatch, SessionEntryKind};
 use serde_json::Value;
 
-use super::{
-    HistoryBatchWire, SessionHeaderWire,
-    entry::{HistoryBatch, SessionEntryKind, decode_history_wire},
-};
+use super::{HistoryBatchWire, SessionHeaderWire, entry::decode_history_wire};
 use crate::{
     domain::SessionId,
     pi::protocol::{ModelIdentity, ThinkingLevel},
@@ -163,7 +161,7 @@ pub(crate) fn hydrate_records(
                 selection.thinking = Some(ThinkingLevel::from(level.clone()));
             }
             SessionEntryKind::Message(message)
-                if message.role == crate::pi::protocol::MessageRole::Assistant
+                if message.role == minipi_domain::session::message::MessageRole::Assistant
                     && message.raw["api"].as_str() != Some("pi-virtual") =>
             {
                 if let (Some(provider), Some(id)) = (

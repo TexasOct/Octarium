@@ -2,9 +2,10 @@
 
 [Session contracts](README.md) · [Spec index](../README.md)
 
-This records the locally implemented all-run observation boundary. Full runner,
-adverse lifecycle and native desktop acceptance remain open in
-[10-12-all-subagent-tracking](../../evidence/archive/2026-10/10-12-all-subagent-tracking/research/implementation-progress.md).
+This records the locally implemented observation boundary. The earlier
+`10-12-all-subagent-tracking` task did not close full runner, adverse lifecycle
+or native Desktop acceptance; its linked progress artifact is not present in
+this checkout. Current acceptance scope and limitations are described below.
 Current production uses independent MiniPi Pi extensions and documented producer
 interfaces. It does not transform plugin source or install module-loader hooks.
 The former 0.83.1/0.81.0 patch implementations and 0.77.0 fork remain historical
@@ -100,7 +101,7 @@ bytes stay unchanged. Local evidence currently uses Pi 1.4.0 / pi-subagents
 - The existing retained Subagents Entity renders the feed across Dock and sidebar
   placements. Display row keys are not command targets.
 
-Active transport crosses `minipi_agent::SubagentObserver`, independently of passive
+Active transport crosses `minipi_agent_protocol::SubagentObserver`, independently of passive
 `SubagentEvents`. Pi exposes the optional port and normalizes bounded discovery
 into typed capabilities; an absent port or missing discovered operation refuses
 active work without suppressing passive facts. Legacy run/child IDs, observed
@@ -388,9 +389,10 @@ again before adopting results. No runtime is started for history loading.
 The producer authorizes the path against its artifact roots; the native reader
 uses that exact path and never infers a filename from an agent label.
 
-Current observed attempts publish optional `history.executionLeafId`, captured
-from that child's SessionManager when its execution settles, including queued
-message commit reconciliation. This is distinct from the bounded wire tail's
+Legacy execution-owned observations may publish optional `history.executionLeafId`,
+captured from that child's SessionManager when its execution settles, including
+queued message commit reconciliation. Current independent public-extension
+captures supply neither this execution boundary nor `history.sessionFile`. This is distinct from the bounded wire tail's
 `leafId`. The native reader selects that declared final ancestry even if resume
 later appends to the same file. A not-yet-persisted declared leaf or incomplete
 ancestry is a read failure; the reader stays registered for the final commit.
@@ -443,15 +445,18 @@ reconciliation and explicit Refresh drive inspection. A dirty bit survives an
 in-flight request; own detail/history/resource publications do not repeat inspect.
 Existing request/control deadlines remain timeouts, not monitoring samplers.
 
-The updated 0.81.0 producer patch exposes the verified session path in both
-source and shipped bundle. Already-running Pi processes retain cached modules;
-new processes are required to adopt that producer change and the embedded bridge.
+The former 0.81.0 producer patch supplied verified session paths; that is
+historical compatibility evidence, not an installation or upgrade instruction.
+Production no longer patches a producer. Already-running Pi processes retain
+cached modules, so loading changed MiniPi extensions requires a fresh runtime.
 
-Required checks include source-pinned producer tests, actual native scripted
-children through public RPC, app-bridge frames through the Rust decoder, backend
-owner/generation routing, controller refusal/rechecks, retained GPUI pointer/Copy
-and dormant history tests. The native frame receipt test is explicitly ignored
-in ordinary runs and must be executed with its fixture/receipt for an acceptance claim.
+Current checks include ordinary Rust decoder compatibility, backend owner/
+generation routing, controller refusal/rechecks, retained GPUI pointer/Copy and
+dormant history tests. Actual SDK/stock-plugin public observation is tested by
+`crates/pi/tests/node/installed/subagents-startup.test.mjs`; its offline foreground,
+detached and nested scenarios do not certify execution-owned file/boundary
+hydration or steering. The fork-bound ignored native frame tests and their
+fixture harness were deleted, not converted into passing current acceptance.
 
 Virtual GPUI scenes and scripted native sessions do not establish desktop
 compositor/system-input acceptance. `coverage.complete` remains false until the
@@ -562,10 +567,15 @@ virtual bounds do not establish desktop compositor pixels.
 `all_conversations_hides_empty_groups_and_updates_when_runs_arrive` verifies empty
 group filtering, live appearance/removal, long and multiline title containment,
 preserved scope and zero runtime starts.
-Run `actual_native_child_control_frames_keep_exact_receipt_and_grant_no_liveness`
-explicitly with `MINIPI_NATIVE_CONTROL_EVIDENCE`; ordinary ignored tests are not
-native acceptance. Virtual-window and offline SDK receipts are separate from
-desktop acceptance.
+The fork-bound native child-control test and its evidence environment gate have
+been removed with the obsolete producer harness. Current independent captures
+do not implement execution-owned steering; synthetic receipt tests do not certify
+that capability. Run `tests/node/installed/subagents-startup.test.mjs` under the Pi
+crate with `MINIPI_REQUIRE_PUBLIC_OBSERVER=1` for actual SDK/stock-plugin public
+observation: foreground, detached and nested sessions, live/canonical receipts,
+parent settlement with child liveness and separate runner close proof. Those
+checks establish no capture-to-execution join or steering delivery. Virtual-window
+and offline SDK receipts remain separate from native Desktop acceptance.
 
 ### 7. Wrong vs correct
 

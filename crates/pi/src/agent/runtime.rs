@@ -2,16 +2,14 @@
 //! in `commands`; physical stop/drain custody stays in the process owner.
 use std::time::Duration;
 
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse, AgentRuntimeHost, AgentStartError,
     AgentStatus, AgentStopOutcome, ExtensionReply, ResponsePayload, SessionIntent,
     intent::ExtensionAnswer,
 };
 use minipi_domain::SessionId;
 
-use super::commands::operation_from_wire;
-// Retained fixture paths; canonical command ownership is `agent::commands`.
-pub use super::commands::{encode_intent, intent_from_command};
+use super::commands::{encode_intent, operation_from_wire};
 use crate::{
     process::{
         RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus, RuntimeStopOutcome,
@@ -113,8 +111,8 @@ pub fn normalize_response(
 ) -> AgentResponse {
     let data = response.data.clone().unwrap_or(serde_json::Value::Null);
     let operation = accepted.or(response.command.as_deref());
-    let selection_metadata =
-        (operation == Some("get_state")).then(|| minipi_agent::response::SelectionMetadata {
+    let selection_metadata = (operation == Some("get_state")).then(|| {
+        minipi_agent_protocol::response::SelectionMetadata {
             session_id: data
                 .get("sessionId")
                 .and_then(serde_json::Value::as_str)
@@ -128,7 +126,8 @@ pub fn normalize_response(
                 .get("sessionFile")
                 .and_then(serde_json::Value::as_str)
                 .map(Into::into),
-        });
+        }
+    });
     let payload = match operation {
         Some("get_commands") => {
             ResponsePayload::Commands(super::subagents::command_inventory(&data))
@@ -151,7 +150,7 @@ pub fn normalize_response(
         ),
         Some("clear_queue") => {
             let clear = protocol::decode_cleared_queue(data);
-            ResponsePayload::ClearedQueue(minipi_agent::ClearedQueue {
+            ResponsePayload::ClearedQueue(minipi_agent_protocol::ClearedQueue {
                 steering: clear.steering,
                 follow_up: clear.follow_up,
             })
@@ -228,17 +227,20 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
         RuntimeSupervisor::bind_session_identity(self, id, context);
     }
-    fn set_event_ready_wake(&mut self, wake: Option<minipi_agent::AgentWake>) {
+    fn set_event_ready_wake(&mut self, wake: Option<minipi_agent_protocol::AgentWake>) {
         RuntimeSupervisor::set_event_ready_wake(self, wake);
     }
     fn status(&self, id: &SessionId) -> AgentStatus {
         RuntimeSupervisor::status(self, id).into()
     }
-    fn start(&mut self, request: minipi_agent::AgentLaunchRequest) -> Result<u64, AgentStartError> {
+    fn start(
+        &mut self,
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, AgentStartError> {
         let file = request
             .resume
             .as_ref()
-            .and_then(minipi_agent::NativeSessionRef::as_file);
+            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
         let invalid = if request.resume.is_some() && file.is_none() {
             Some(AgentStartError::InvalidResume {
                 detail: "Pi requires a file-backed resume reference".into(),
@@ -303,7 +305,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         &mut self,
         id: &SessionId,
         intent: SessionIntent,
-    ) -> Result<minipi_agent::Receipt, AgentCommandError> {
+    ) -> Result<minipi_agent_protocol::Receipt, AgentCommandError> {
         let command = encode_intent(intent)?;
         let kind = command["type"]
             .as_str()
@@ -315,7 +317,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             self.agent_pending
                 .insert((id.clone(), generation, request.clone()), kind);
         }
-        Ok(minipi_agent::Receipt(request))
+        Ok(minipi_agent_protocol::Receipt(request))
     }
     fn extension_response_typed(
         &mut self,
@@ -376,10 +378,10 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             })
             .collect()
     }
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
         Some(self)
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         Some(self)
     }
 }

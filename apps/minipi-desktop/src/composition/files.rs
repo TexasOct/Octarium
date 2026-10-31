@@ -184,7 +184,7 @@ impl FilePolicyFactory for LocalFileFactory {
     ) -> Result<Box<dyn FilePolicy>, String> {
         let (send, receive) = mpsc::channel();
         Ok(Box::new(LocalFilePolicy {
-            log_owner: minipi_agent::observation::ObservationProducer::default(),
+            log_owner: minipi_agent_protocol::observation::ObservationProducer::default(),
             log_sequence: 0,
             log_context: Default::default(),
             admitted_io: 0,
@@ -225,7 +225,7 @@ impl FileJob for Job {
 type Retirement = (mpsc::Receiver<Result<(), String>>, u64, u64, bool);
 struct LocalFilePolicy {
     admitted_io: u64,
-    log_owner: minipi_agent::observation::ObservationProducer,
+    log_owner: minipi_agent_protocol::observation::ObservationProducer,
     log_sequence: u64,
     log_context: minipi_logging::LogContext,
     pending_draft_save: Option<(u64, u64)>,

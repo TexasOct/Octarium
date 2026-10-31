@@ -59,7 +59,10 @@ impl ExecutionClaim {
 }
 
 #[derive(Clone)]
-pub struct ExecutionReservations(Arc<Mutex<State>>, Arc<dyn minipi_agent::AgentCatalog>);
+pub struct ExecutionReservations(
+    Arc<Mutex<State>>,
+    Arc<dyn minipi_agent_protocol::AgentCatalog>,
+);
 impl std::fmt::Debug for ExecutionReservations {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecutionReservations")
@@ -111,7 +114,10 @@ impl Default for ExecutionReservations {
 }
 
 impl ExecutionReservations {
-    pub(crate) fn with_policy(mut self, catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+    pub(crate) fn with_policy(
+        mut self,
+        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    ) -> Self {
         self.1 = catalog;
         self
     }
@@ -123,12 +129,12 @@ impl ExecutionReservations {
             Arc::new(crate::pi::agent::catalog::PiCatalog::default()),
         )
     }
-    pub fn with_catalog(catalog: Arc<dyn minipi_agent::AgentCatalog>) -> Self {
+    pub fn with_catalog(catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>) -> Self {
         Self::new_with_catalog(NonZeroUsize::new(128).unwrap(), catalog)
     }
     pub fn new_with_catalog(
         capacity: NonZeroUsize,
-        catalog: Arc<dyn minipi_agent::AgentCatalog>,
+        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
     ) -> Self {
         Self(
             Arc::new(Mutex::new(State {
@@ -354,7 +360,7 @@ impl ExecutionReservations {
         }
         match fs::symlink_metadata(&input) {
             Ok(_) => {
-                let header = read_header(&input, self.1.as_ref())?;
+                let header = read_header(&input, owner.session(), self.1.as_ref())?;
                 validate_header(owner, &held.plan.project, &header)?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -378,7 +384,7 @@ impl Plan {
         project: &Path,
         root: &Path,
         file: Option<&Path>,
-        catalog: &dyn minipi_agent::AgentCatalog,
+        catalog: &dyn minipi_agent_protocol::AgentCatalog,
     ) -> Result<Self, BackendError> {
         if !project.is_absolute() {
             return Err(error(
@@ -417,9 +423,13 @@ impl Plan {
             .map_err(|cause| {
                 error(
                     match cause {
-                        minipi_agent::AgentCatalogError::Conflict { .. } => ErrorCode::Conflict,
-                        minipi_agent::AgentCatalogError::Io { .. }
-                        | minipi_agent::AgentCatalogError::Corrupt { .. } => ErrorCode::ReadFailed,
+                        minipi_agent_protocol::AgentCatalogError::Conflict { .. } => {
+                            ErrorCode::Conflict
+                        }
+                        minipi_agent_protocol::AgentCatalogError::Io { .. }
+                        | minipi_agent_protocol::AgentCatalogError::Corrupt { .. } => {
+                            ErrorCode::ReadFailed
+                        }
                         _ => ErrorCode::InvalidInput,
                     },
                     cause.to_string(),
@@ -428,7 +438,7 @@ impl Plan {
         let (candidate, header) = if let Some(file) = selected {
             let path = canonical_future(&file)?;
             let header = match fs::symlink_metadata(&file) {
-                Ok(_) => Some(read_header(&file, catalog)?),
+                Ok(_) => Some(read_header(&file, owner.session(), catalog)?),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(read_error(error)),
             };
@@ -461,7 +471,8 @@ impl Plan {
 
 fn read_header(
     path: &Path,
-    catalog: &dyn minipi_agent::AgentCatalog,
+    expected: &SessionId,
+    catalog: &dyn minipi_agent_protocol::AgentCatalog,
 ) -> Result<Header, BackendError> {
     if !fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(error(
@@ -481,7 +492,7 @@ fn read_header(
         ));
     }
     let header = catalog
-        .source_identity(line.as_bytes())
+        .source_identity_for(expected, line.as_bytes())
         .map_err(read_error)?;
     Ok(Header {
         session: header.session,

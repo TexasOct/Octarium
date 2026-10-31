@@ -3,8 +3,8 @@ use serde_json::json;
 use crate::{
     domain::RuntimeState,
     pi::{
+        process::RuntimeEventKind,
         protocol::{DecodedRecord, PiEvent, decode_record},
-        runtime::RuntimeEventKind,
     },
     sessions::resource::tests::{event, resource},
 };

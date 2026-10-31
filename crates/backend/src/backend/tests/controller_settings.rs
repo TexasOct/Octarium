@@ -1,5 +1,5 @@
 //! Complete authority cases from the former controller, driven by its real owner.
-use minipi_agent::ThinkingLevel;
+use minipi_agent_protocol::ThinkingLevel;
 use minipi_api::{
     SessionKey,
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::{Backend, Command, Harness, RequestPoll, RuntimeEvent, SessionId, harness};
 use crate::{
     pi::{
+        process::RuntimeEventKind,
         protocol::{DecodedRecord, PiEvent, RpcResponse},
-        runtime::RuntimeEventKind,
     },
     sessions::{SettingsFailureKind, SettingsStage},
     test_support::decode_agent_model as decode_model,
@@ -70,7 +70,7 @@ fn response_event(
     error: Option<&str>,
 ) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: generation(h, key),
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -261,7 +261,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .has_settings_read(&key.session, &request, context)
     );
     let exit = RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -274,7 +274,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .is_none()
     );
     let event = RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -387,7 +387,7 @@ fn settings_timeout_preserves_history_receipt_for_late_reply_and_retry() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap();
     assert!(
@@ -471,7 +471,7 @@ fn dormant_model_choice_does_not_mutate_a_detached_runtime_confirmation() {
             crate::test_support::decode_agent_selection(state(&key.session, "a", "high")).unwrap(),
         );
         resource.settings.models = vec![decode_model(model("a")).unwrap()];
-        resource.settings.local_capabilities = vec![minipi_agent::ModelCapabilities {
+        resource.settings.local_capabilities = vec![minipi_agent_protocol::ModelCapabilities {
             model: decode_model(model("a")).unwrap().identity(),
             levels: vec![ThinkingLevel::Off, ThinkingLevel::High],
             default_thinking: ThinkingLevel::High,
@@ -547,7 +547,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
     );
     let old_levels = h.issued("get_available_thinking_levels");
     let event = RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: a.session.clone(),
         generation: generation(&h, &a),
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -852,7 +852,7 @@ fn settings_history_is_serialized_recovers_once_and_preserves_leaf() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(
+            crate::pi::agent::commands::intent_from_command(
                 json!({"type":"get_entries","since":"t"}),
             )
             .unwrap(),
@@ -1038,7 +1038,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentStart))),
@@ -1047,7 +1047,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::MessageEnd {
@@ -1069,7 +1069,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentSettled))),

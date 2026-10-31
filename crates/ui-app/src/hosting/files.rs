@@ -9,6 +9,9 @@ use minipi_ui_framework::{CloseRequest, CloseResolution, PanelRegistration};
 use super::AppView;
 use crate::hosting::SelectedFeatures;
 
+type SessionCreationSink =
+    Rc<dyn Fn(Option<String>, minipi_ui_sessions::NewSessionCompletion, &mut Window, &mut App)>;
+
 pub(crate) struct FileHosting {
     identity: Arc<()>,
     bound: HashMap<SessionId, EntityId>,
@@ -137,12 +140,14 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             let new_id = captured.clone();
             panel.update(cx, |panel, cx| {
                 panel.set_file_image_loader(images);
-                panel.set_new_session_sink(Rc::new(move |done, window, cx| {
+                let create: SessionCreationSink = Rc::new(move |agent, done, window, cx| {
                     if window.window_handle() != host_window {
                         window.defer(cx, move |window,cx| done(Err("Session belongs to another window".into()),window,cx));
                         return;
                     }
                     let weak = new_weak.clone(); let owner = new_owner.clone(); let source = new_id.clone();
+                    let done = Rc::new(std::cell::RefCell::new(Some(done)));
+                    let completion = done.clone();
                     window.defer(cx, move |window, cx| {
                         let result = weak.update(cx, |root, cx| {
                             if root.closing || root.switching { return Err("Workspace is closing or switching; session was not created".into()); }
@@ -155,11 +160,14 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                             if !features.dock.is_mounted(registration,cx) { return Err("Source session is no longer mounted".into()); }
                             let area = features.dock.mount().downcast::<gpui_kit::component::dock::DockArea>().map_err(|_| "Session dock is unavailable")?;
                             let target = area.read(cx).layout(gpui_kit::component::dock::DockPlacement::Center).and_then(|tree| tree.find_panel_node(entity.into())).ok_or("Source session group is retired")?;
-                            root.native_create_at.ok_or("Session creation is unavailable")?(root,target,window,cx)
+                            root.native_create_at.ok_or("Session creation is unavailable")?(root,target,agent.map(|agent| minipi_api::commands::SessionInitialState { agent: Some(agent), ..Default::default() }),(source.clone(), entity),Box::new(move |result, window, cx| { if let Some(done) = completion.borrow_mut().take() { done(result, window, cx); } }),window,cx)
                         }).unwrap_or_else(|_| Err("Session window is unavailable".into()));
-                        done(result,window,cx);
+                        if let Err(error) = result && let Some(done) = done.borrow_mut().take() { done(Err(error),window,cx); }
                     });
-                }));
+                });
+                let ordinary = create.clone();
+                panel.set_new_session_sink(Rc::new(move |done, window, cx| ordinary(None, done, window, cx)));
+                panel.set_new_agent_session_sink(Rc::new(move |agent, done, window, cx| create(Some(agent), done, window, cx)));
                 panel.set_file_open_sink(Arc::new(move |target, window, cx| {
                     if window.window_handle() != host_window {
                         return false;

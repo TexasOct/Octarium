@@ -1,0 +1,112 @@
+use super::*;
+
+fn projection() -> Projection {
+    Projection::new(
+        "local",
+        &json!({"thread":{"id":"thread"},"model":"fixture-model"}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn exact_thread_turn_item_scope_and_history_cursors_are_preserved() {
+    let mut projection = projection();
+    let user = json!({"threadId":"thread","turnId":"turn","item":{"id":"same","type":"userMessage","content":[{"type":"text","text":"hello"}]}});
+    let events = projection.notification("item/completed", &user).unwrap();
+    assert!(matches!(
+        events.last(),
+        Some(SessionEvent::EntryAppended { .. })
+    ));
+    let cursor = projection.history(None).unwrap().leaf_id.unwrap();
+    let assistant = json!({"threadId":"thread","turnId":"turn","item":{"id":"reply","type":"agentMessage","text":""}});
+    assert!(
+        projection
+            .notification("item/started", &assistant)
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, SessionEvent::MessageStart { .. }))
+    );
+    let delta = json!({"threadId":"thread","turnId":"turn","itemId":"reply","delta":"answer"});
+    assert!(matches!(
+        projection
+            .notification("item/agentMessage/delta", &delta)
+            .unwrap()
+            .as_slice(),
+        [SessionEvent::MessageUpdate { .. }]
+    ));
+    let complete = json!({"threadId":"thread","turnId":"turn","item":{"id":"reply","type":"agentMessage","text":"answer"}});
+    assert!(
+        projection
+            .notification("item/completed", &complete)
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, SessionEvent::MessageEnd { .. }))
+    );
+    let history = projection.history(Some(&cursor)).unwrap();
+    assert_eq!(history.entries.len(), 1);
+    assert_eq!(
+        history.entries[0].meta.parent_id.as_deref(),
+        Some(cursor.as_str())
+    );
+    assert!(projection.history(Some("unknown-cursor")).is_err());
+    let foreign = json!({"threadId":"foreign","turnId":"turn","itemId":"reply","delta":"not ours"});
+    assert!(
+        projection
+            .notification("item/agentMessage/delta", &foreign)
+            .is_err()
+    );
+    projection
+        .notification(
+            "turn/completed",
+            &json!({"threadId":"thread","turn":{"id":"turn","status":"completed"}}),
+        )
+        .unwrap();
+    assert!(
+        projection
+            .notification("item/completed", &complete)
+            .is_err()
+    );
+    assert!(
+        projection
+            .accepted_turn(&json!({"turn":{"id":"turn"}}))
+            .unwrap()
+            .is_empty(),
+        "late start response cannot restart a completed turn"
+    );
+    // Native item IDs are scoped by turn, not assumed globally unique.
+    projection.notification("item/completed", &json!({"threadId":"thread","turnId":"turn-two","item":{"id":"same","type":"userMessage","content":[]}})).unwrap();
+    assert_eq!(projection.history(None).unwrap().entries.len(), 3);
+}
+
+#[test]
+fn failed_turn_remains_failed_after_settlement_even_without_an_active_message() {
+    let mut projection = projection();
+    let events = projection.notification("turn/completed", &json!({"threadId":"thread","turn":{"id":"failed","status":"failed","error":{"message":"fixture failure"}}})).unwrap();
+    assert!(events.iter().any(
+        |event| matches!(event, SessionEvent::MessageEnd { message } if message.was_failed())
+    ));
+    let mut conversation = minipi_domain::ConversationState::default();
+    for event in events {
+        conversation.apply(event);
+    }
+    assert_eq!(conversation.phase, minipi_domain::ConversationPhase::Failed);
+}
+
+#[test]
+fn concurrent_deltas_never_redirect_to_another_active_item() {
+    let mut projection = projection();
+    projection.notification("item/started", &json!({"threadId":"thread","turnId":"turn","item":{"id":"first","type":"agentMessage","text":""}})).unwrap();
+    let other = projection
+        .notification(
+            "item/agentMessage/delta",
+            &json!({"threadId":"thread","turnId":"turn","itemId":"other","delta":"not first"}),
+        )
+        .unwrap();
+    assert!(matches!(other.as_slice(), [SessionEvent::Unknown { .. }]));
+    let completed = projection.notification("item/completed", &json!({"threadId":"thread","turnId":"turn","item":{"id":"other","type":"reasoning","summary":["reason"]}})).unwrap();
+    assert!(
+        !completed
+            .iter()
+            .any(|event| matches!(event, SessionEvent::MessageEnd { .. }))
+    );
+}

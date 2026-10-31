@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent::RecordedSelection;
+use minipi_agent_protocol::RecordedSelection;
 use minipi_api::BackendId;
 
 use super::*;
@@ -80,8 +80,8 @@ impl RuntimeAdapter for Adapter {
     }
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         let id = request.session;
         let project = request.workspace.as_path();
         let root = request
@@ -91,7 +91,7 @@ impl RuntimeAdapter for Adapter {
         let file = request
             .resume
             .as_ref()
-            .and_then(minipi_agent::NativeSessionRef::as_file);
+            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
         (|| -> anyhow::Result<u64> {
             if let Some(file) = file {
                 let raw: serde_json::Value =
@@ -110,7 +110,7 @@ impl RuntimeAdapter for Adapter {
             ));
             Ok(73)
         })()
-        .map_err(|error| minipi_agent::AgentStartError::Transport {
+        .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",
             reason: "unknown",
@@ -119,17 +119,17 @@ impl RuntimeAdapter for Adapter {
     fn send(
         &mut self,
         _: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        let command = crate::pi::agent::runtime::encode_intent(command)?;
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::commands::encode_intent(command)?;
 
         self.trace.lock().unwrap().commands.push(command);
-        Ok(minipi_agent::Receipt::new("actual-owned-receipt"))
+        Ok(minipi_agent_protocol::Receipt::new("actual-owned-receipt"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -141,7 +141,7 @@ impl RuntimeAdapter for Adapter {
         }
     }
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::runtime::RuntimeEvent> = Vec::new();
+        let events: Vec<crate::pi::process::RuntimeEvent> = Vec::new();
         events.into_iter().map(Into::into).collect()
     }
 }
@@ -209,7 +209,7 @@ fn unique_unsaved_candidate_is_captured_through_the_existing_start_argument() {
         runtime
             .send(
                 &SessionId::new("s"),
-                crate::pi::agent::runtime::intent_from_command(
+                crate::pi::agent::commands::intent_from_command(
                     serde_json::json!({"type":"prompt","message":"original"})
                 )
                 .unwrap()
@@ -504,7 +504,7 @@ fn multiple_unsaved_barriers_narrow_atomically_and_do_not_suspend_existing_holde
         runtime
             .send(
                 &SessionId::new("live"),
-                crate::pi::agent::runtime::intent_from_command(
+                crate::pi::agent::commands::intent_from_command(
                     serde_json::json!({"type":"set_session_name","name":"kept"})
                 )
                 .unwrap()

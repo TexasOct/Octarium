@@ -1,7 +1,7 @@
 //! Backend scheduling compatibility name for the neutral live-session host.
 use std::{sync::Arc, thread};
 
-pub use minipi_agent::AgentRuntimeHost as RuntimeAdapter;
+pub use minipi_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
 
 /// A unit of background work. Production runs it on its own OS thread; tests
 /// inject a queue so the worker path is deterministic.

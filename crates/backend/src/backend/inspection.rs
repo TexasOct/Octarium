@@ -1,7 +1,7 @@
 //! Backend-owned discovery and hidden inspection transport. Replies remain snapshots.
 use std::time::{Duration, Instant};
 
-use minipi_agent::{AgentResponse as RpcResponse, SessionIntent};
+use minipi_agent_protocol::{AgentResponse as RpcResponse, SessionIntent};
 use minipi_api::{
     BackendError, CommandResult, ErrorCode,
     identity::RuntimeLease,
@@ -37,11 +37,15 @@ enum HiddenSubagentRequest {
     Steering(ObservationSteerRequest),
 }
 impl HiddenSubagentRequest {
-    fn action(&self) -> minipi_agent::SubagentAction {
+    fn action(&self) -> minipi_agent_protocol::SubagentAction {
         match self {
-            Self::Rediscovery(_) => minipi_agent::SubagentAction::Refresh,
-            Self::Inspection(request) => minipi_agent::SubagentAction::Inspect(request.clone()),
-            Self::Steering(request) => minipi_agent::SubagentAction::Steer(request.clone()),
+            Self::Rediscovery(_) => minipi_agent_protocol::SubagentAction::Refresh,
+            Self::Inspection(request) => {
+                minipi_agent_protocol::SubagentAction::Inspect(request.clone())
+            }
+            Self::Steering(request) => {
+                minipi_agent_protocol::SubagentAction::Steer(request.clone())
+            }
         }
     }
     fn request_id(&self) -> &str {
@@ -290,7 +294,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let result = self.validate_inspection(&lease, &request).and_then(|()| {
             self.state
                 .runtime
-                .validate_subagent_action(&request.action())?;
+                .validate_subagent_action(&lease.session.session, &request.action())?;
             if self.state.inspections.len() >= 256 {
                 return Err(BackendError::new(
                     ErrorCode::Backpressure,
@@ -375,7 +379,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .validate_inspection(&pending.lease, &pending.request)
             .and_then(|()| {
                 if !response.success || response.command.as_deref() != Some("get_commands")
-                    || !matches!(&response.payload, minipi_agent::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
+                    || !matches!(&response.payload, minipi_agent_protocol::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
                 {
                     return Err(BackendError::new(ErrorCode::Unsupported, "inspection extension command unavailable"));
                 }
@@ -578,7 +582,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // A successful catalog is also this session's prompt-template inventory;
         // only those commands persist a user message that can carry a label.
         let inventory = match &response.payload {
-            minipi_agent::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
+            minipi_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
             _ => None,
         };
         let prompt_commands = (pending.catalog && response.success)

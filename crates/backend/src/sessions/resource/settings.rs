@@ -1,7 +1,7 @@
 //! Confirmed runtime selection is independent of recorded history markers.
 use std::time::Instant;
 
-use minipi_agent::{
+use minipi_agent_protocol::{
     AvailableModel, ModelIdentity, RecordedSelection, SessionSelection as SelectionSnapshot,
     ThinkingLevel,
 };
@@ -55,8 +55,8 @@ pub struct SessionSettings {
     pub local: Option<SelectionSnapshot>,
     pub local_explicit: bool,
     pub recorded: Option<RecordedSelection>,
-    pub local_capabilities: Vec<minipi_agent::ModelCapabilities>,
-    pub local_default: Option<minipi_agent::ModelDefaults>,
+    pub local_capabilities: Vec<minipi_agent_protocol::ModelCapabilities>,
+    pub local_default: Option<minipi_agent_protocol::ModelDefaults>,
     pub models: Vec<AvailableModel>,
     pub levels: Vec<ThinkingLevel>,
     pub levels_model: Option<ModelIdentity>,
@@ -80,7 +80,7 @@ impl SessionSettings {
     }
 
     pub fn recorded_model(&self) -> Option<&ModelIdentity> {
-        minipi_agent::ModelCatalog::recorded_identity(
+        minipi_agent_protocol::ModelCatalog::recorded_identity(
             &self.local_capabilities,
             self.recorded.as_ref(),
         )

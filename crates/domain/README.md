@@ -111,7 +111,7 @@ Formatting and combined workspace gates stay in the root README.
 
 ## Related owners and status
 
-[Agent](../agent/README.md) owns shared session intents/operations and capabilities.
+[Agent](../agent-protocol/README.md) owns shared session intents/operations and capabilities.
 [Pi](../pi/README.md) owns native command classification and prompt/image wire
 encoding, and decodes wire records and saved history before domain projection.
 [Backend](../backend/README.md) applies runtime ownership checks and owns real effects;

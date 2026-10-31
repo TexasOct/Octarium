@@ -723,8 +723,8 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
             )
             .unwrap();
         h.worker.state.runtime.set_test_logger(logger.clone());
-        let observation = minipi_pi::instrumentation::ObservationProducer::default()
-            .observe(minipi_pi::instrumentation::ObservationSource::Stdout);
+        let observation = minipi_agent_protocol::observation::ObservationProducer::default()
+            .observe(minipi_agent_protocol::ObservationOrigin::Stdout);
         let context =
             serde_json::to_value(observation.context(&logger, &key.session.0, lease.generation))
                 .unwrap();
@@ -748,7 +748,7 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
                 observation,
                 session_id: key.session.clone(),
                 generation: lease.generation,
-                kind: crate::pi::runtime::RuntimeEventKind::Record(
+                kind: crate::pi::process::RuntimeEventKind::Record(
                     crate::pi::protocol::DecodedRecord::Response(response),
                 ),
             });

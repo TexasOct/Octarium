@@ -33,7 +33,7 @@ struct Trace {
 
 struct FakeRuntime(Arc<Mutex<Trace>>);
 
-impl minipi_agent::QueueCustody for FakeRuntime {
+impl minipi_agent_protocol::QueueCustody for FakeRuntime {
     fn reserve(&mut self, _: &SessionId, generation: u64) -> bool {
         // Trace owns all original events until mem::take in poll. This fixture
         // has one generation and never stops/replaces its event source.
@@ -46,21 +46,21 @@ impl minipi_agent::QueueCustody for FakeRuntime {
 }
 
 impl RuntimeAdapter for FakeRuntime {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         Some(self)
     }
-    fn status(&self, _: &SessionId) -> minipi_agent::AgentStatus {
+    fn status(&self, _: &SessionId) -> minipi_agent_protocol::AgentStatus {
         if self.0.lock().unwrap().running {
-            minipi_agent::AgentStatus::Running { generation: 1 }
+            minipi_agent_protocol::AgentStatus::Running { generation: 1 }
         } else {
-            minipi_agent::AgentStatus::NotRunning
+            minipi_agent_protocol::AgentStatus::NotRunning
         }
     }
 
     fn start(
         &mut self,
-        _request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        _request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         let mut trace = self.0.lock().unwrap();
         trace.running = true;
         trace.starts += 1;
@@ -70,13 +70,13 @@ impl RuntimeAdapter for FakeRuntime {
     fn send(
         &mut self,
         _: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, minipi_agent::AgentCommandError> {
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
         let mut trace = self.0.lock().unwrap();
         trace
             .commands
-            .push(minipi_pi::agent::runtime::encode_intent(command)?);
-        Ok(minipi_agent::Receipt::new(format!(
+            .push(minipi_pi::agent::commands::encode_intent(command)?);
+        Ok(minipi_agent_protocol::Receipt::new(format!(
             "fixture-{}",
             trace.commands.len()
         )))
@@ -85,22 +85,22 @@ impl RuntimeAdapter for FakeRuntime {
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
-    ) -> Result<(), minipi_agent::AgentCommandError> {
+        _: minipi_agent_protocol::ExtensionReply,
+    ) -> Result<(), minipi_agent_protocol::AgentCommandError> {
         panic!("reader never replies to extensions")
     }
 
-    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent::AgentStopOutcome {
+    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent_protocol::AgentStopOutcome {
         panic!("reader never schedules stop")
     }
 
-    fn poll(&mut self) -> Vec<minipi_agent::AgentEnvelope> {
+    fn poll(&mut self) -> Vec<minipi_agent_protocol::AgentEnvelope> {
         let mut trace = self.0.lock().unwrap();
         std::mem::take(&mut trace.events)
             .into_iter()
             .map(|event| {
                 let accepted = match &event.kind {
-                    minipi_pi::runtime::RuntimeEventKind::Record(
+                    minipi_pi::process::RuntimeEventKind::Record(
                         minipi_pi::protocol::DecodedRecord::Response(response),
                     ) => trace
                         .commands
@@ -372,7 +372,7 @@ impl Fixture {
 
     fn event(&mut self, event: PiEvent) {
         self.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: self.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(Box::new(
@@ -699,7 +699,7 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
         let mut trace = fixture.trace.lock().unwrap();
         trace.running = false;
         trace.events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: fixture.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Exited { code: None },

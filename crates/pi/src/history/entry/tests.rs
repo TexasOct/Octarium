@@ -1,7 +1,7 @@
+use minipi_domain::session::message::{MessageRole, MessageVisibility};
 use serde_json::json;
 
 use super::*;
-use crate::pi::protocol::{MessageRole, MessageVisibility};
 
 #[test]
 fn tolerant_history_fields_preserve_raw_and_session_info_policy() {

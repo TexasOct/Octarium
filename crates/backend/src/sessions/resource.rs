@@ -32,7 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent::AgentResponse as RpcResponse;
+use minipi_agent_protocol::AgentResponse as RpcResponse;
 use minipi_domain::session::event::SessionEvent;
 pub use minipi_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
@@ -336,7 +336,7 @@ impl RetainedOwner {
 #[derive(Debug)]
 pub struct SessionResource {
     logger: Option<minipi_logging::Logger>,
-    observation_producer: minipi_agent::observation::ObservationProducer,
+    observation_producer: minipi_agent_protocol::observation::ObservationProducer,
     retained_owner: RetainedOwner,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,

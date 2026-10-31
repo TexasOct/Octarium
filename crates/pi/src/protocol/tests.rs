@@ -1,3 +1,7 @@
+use minipi_domain::session::message::{
+    ContentBlock, ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, MessageDelta,
+    MessageRole, MessageVisibility,
+};
 use serde_json::{Value, json};
 
 use super::*;

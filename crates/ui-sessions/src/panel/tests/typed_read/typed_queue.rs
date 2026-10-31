@@ -14,7 +14,7 @@ impl Fixture {
 
     fn queue_record(&mut self, raw: Value) {
         self.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: self.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),

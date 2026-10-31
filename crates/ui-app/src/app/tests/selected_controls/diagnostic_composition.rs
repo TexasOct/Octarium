@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent as agent;
+use minipi_agent_protocol as agent;
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig},
     files::{
@@ -41,7 +41,7 @@ impl RuntimeAdapter for DiagnosticRuntime {
     }
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
+        request: minipi_agent_protocol::AgentLaunchRequest,
     ) -> Result<u64, agent::AgentStartError> {
         let id = request.session;
         self.running.insert(id, 1);
@@ -51,11 +51,14 @@ impl RuntimeAdapter for DiagnosticRuntime {
         &mut self,
         _: &minipi_domain::SessionId,
         _: agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, agent::AgentCommandError> {
+    ) -> Result<minipi_agent_protocol::Receipt, agent::AgentCommandError> {
         self.next += 1;
         self.admitted_commands
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(minipi_agent::Receipt::new(format!("fixture-{}", self.next)))
+        Ok(minipi_agent_protocol::Receipt::new(format!(
+            "fixture-{}",
+            self.next
+        )))
     }
     fn extension_response_typed(
         &mut self,
@@ -278,10 +281,10 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         workspace: workspace.clone(),
         capabilities: minipi_backend::app::desktop_capabilities(),
         offline_reader: Arc::new(|_| {
-            Ok(minipi_agent::ModelCatalog {
+            Ok(minipi_agent_protocol::ModelCatalog {
                 models: vec![],
                 capabilities: vec![],
-                default: minipi_agent::ModelDefaults {
+                default: minipi_agent_protocol::ModelDefaults {
                     model: None,
                     thinking: None,
                 },

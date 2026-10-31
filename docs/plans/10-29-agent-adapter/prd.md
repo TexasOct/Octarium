@@ -16,7 +16,7 @@ implementation behind it, without weakening what Pi can do.
 
 In scope:
 
-- one contract crate (`minipi-agent`) for identities, capabilities, intents,
+- one contract crate (`minipi-agent-protocol`) for identities, capabilities, intents,
   events, refusals and the three runtime ports;
 - Pi as the first implementation, capability-honest;
 - backend and UI consuming the contract, never an implementation crate;

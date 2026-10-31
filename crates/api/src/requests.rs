@@ -99,6 +99,51 @@ impl<T: Clone> RequestHandle<T> {
         notify_wakes(vec![wake]);
         Ok(())
     }
+    /// Await this original receipt without blocking an executor thread or
+    /// cancelling the operation when this observer is dropped. A single bounded
+    /// completion observer wakes the current task; no timer polls the request.
+    pub async fn completed(&self) -> Result<T, BackendError> {
+        let signal = Arc::new(Mutex::new(None::<std::task::Waker>));
+        let notified = Arc::downgrade(&signal);
+        let wake: Wake = Arc::new(move || {
+            let Some(notified) = notified.upgrade() else {
+                return;
+            };
+            let waker = notified
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        });
+        let mut registered = false;
+        std::future::poll_fn(move |cx| {
+            *signal
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cx.waker().clone());
+            if !registered {
+                match self.notify_when_complete(wake.clone()) {
+                    Ok(()) => registered = true,
+                    Err(error) if error.code == ErrorCode::Busy => {
+                        cx.waker().wake_by_ref();
+                        return std::task::Poll::Pending;
+                    }
+                    Err(error) => return std::task::Poll::Ready(Err(error)),
+                }
+            }
+            match self.try_poll() {
+                Ok(RequestPoll::Ready(result)) => std::task::Poll::Ready(result),
+                Ok(RequestPoll::Pending) => std::task::Poll::Pending,
+                Err(error) if error.code == ErrorCode::Busy => {
+                    cx.waker().wake_by_ref();
+                    std::task::Poll::Pending
+                }
+                Err(error) => std::task::Poll::Ready(Err(error)),
+            }
+        })
+        .await
+    }
     /// Bounded waiting for worker/headless callers, never GPUI callbacks.
     pub fn wait_timeout(&self, timeout: Duration) -> Result<RequestPoll<T>, BackendError> {
         let state = self.shared.state.lock().map_err(|_| failed())?;

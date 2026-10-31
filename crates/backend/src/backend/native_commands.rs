@@ -48,7 +48,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "Stop current work with /abort before compacting",
                 ));
             }
-            let command = minipi_agent::SessionIntent::Compact { instructions };
+            let command = minipi_agent_protocol::SessionIntent::Compact { instructions };
             self.state
                 .runtime
                 .try_send_inspection_command(&lease, command, deadline)
@@ -179,7 +179,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         receipt: &str,
-        response: &minipi_agent::AgentResponse,
+        response: &minipi_agent_protocol::AgentResponse,
     ) {
         if !self.state.native_commands.get(id).is_some_and(|p| {
             p.lease.generation == generation
@@ -217,7 +217,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // The matched producer response can end the observed operation even
             // after our request deadline. It never rewrites the original receipt.
             let summary = match &response.payload {
-                minipi_agent::ResponsePayload::Compaction(summary) => summary.clone(),
+                minipi_agent_protocol::ResponsePayload::Compaction(summary) => summary.clone(),
                 _ => None,
             };
             let resource = self.state.sessions.get_mut(id).expect("validated owner");

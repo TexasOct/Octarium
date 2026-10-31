@@ -1,7 +1,8 @@
+use minipi_domain::session::message::MessageDelta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{MessageDelta, codec, normalize_block};
+use super::{codec, normalize_block};
 
 /// Known Pi streaming deltas, retaining start/delta/end wire distinctions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

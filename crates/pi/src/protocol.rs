@@ -32,13 +32,6 @@ pub use settings::{
 };
 
 use crate::domain::session::event::SessionEvent;
-pub use crate::{
-    domain::session::message::{
-        ContentBlock, ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest, MessageDelta,
-        MessageRole, MessageVisibility, NormalizedMessage,
-    },
-    pi::activity::{adapt_custom_message, adapt_tool_result},
-};
 
 impl From<PiEvent> for SessionEvent {
     fn from(event: PiEvent) -> Self {

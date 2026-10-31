@@ -30,9 +30,9 @@ fn compact_reply(
     success: bool,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":command,"success":success,"error":"fixture rejection"}))),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":command,"success":success,"error":"fixture rejection"}))),
     });
     h.drain_runtime();
 }
@@ -189,8 +189,8 @@ fn native_command_catalog_retains_real_resource_metadata() {
         .unwrap();
     h.worker.run_once();
     let receipt = h.issued("get_commands");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"skill:design","source":"skill","description":"Design API"},{"name":"compact","source":"prompt","description":"Shadow"}]}}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"skill:design","source":"skill","description":"Design API"},{"name":"compact","source":"prompt","description":"Shadow"}]}}))) });
     h.drain_runtime();
     assert!(
         matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::SessionCommandCatalog(commands))) if commands.len() == 2 && commands[1].description.as_deref() == Some("Design API") && commands[1].source == "skill")
@@ -216,10 +216,10 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
             serde_json::json!({"type":"compaction_end","result":{"summary":"done"},"aborted":outcome=="abort","errorMessage":if outcome=="failure" {Some("provider failed")} else {None},"willRetry":false}),
         ] {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: lease.generation,
-                kind: crate::pi::runtime::RuntimeEventKind::Record(
+                kind: crate::pi::process::RuntimeEventKind::Record(
                     crate::pi::protocol::decode_record(raw),
                 ),
             });
@@ -280,10 +280,10 @@ fn manual_event(
     raw: serde_json::Value,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }

@@ -58,8 +58,59 @@ pub struct SettingsProgress {
     pub levels_done: bool,
     pub history_done: bool,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentOption {
+    pub key: String,
+    pub name: String,
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+}
+impl AgentOption {
+    pub fn new(
+        key: impl Into<String>,
+        name: impl Into<String>,
+        available: bool,
+        unavailable_reason: Option<String>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            name: name.into(),
+            available,
+            unavailable_reason,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ProjectAgentSettings {
+    pub agents: Vec<AgentOption>,
+    pub selected_agent: String,
+    pub settings: SettingsSnapshot,
+}
+
+impl ProjectAgentSettings {
+    pub fn new(
+        agents: Vec<AgentOption>,
+        selected_agent: impl Into<String>,
+        settings: SettingsSnapshot,
+    ) -> Self {
+        Self {
+            agents,
+            selected_agent: selected_agent.into(),
+            settings,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SettingsSnapshot {
+    /// Session ownership is independent of the mutable project default.
+    pub agent: Option<String>,
+    pub project_agent: Option<String>,
+    pub project: Option<minipi_domain::workspace::ProjectId>,
+    pub agents: Vec<AgentOption>,
     pub local: Option<Selection>,
     pub recorded: Option<Selection>,
     /// Backend-resolved display identity, including a registered virtual marker.

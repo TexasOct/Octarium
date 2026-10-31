@@ -1,14 +1,14 @@
 //! Original controller poll/wake cases at their canonical execution/resource owners.
 use std::{sync::atomic::Ordering, time::Instant};
 
-use minipi_agent::RecordedSelection;
+use minipi_agent_protocol::RecordedSelection;
 
 use super::{Arc, Duration, Harness};
 use crate::{
     domain::{DiagnosticOrigin, SessionId, TimelineItem},
     pi::{
+        process::{RuntimeEvent, RuntimeEventKind},
         protocol::{DecodedRecord, PiEvent},
-        runtime::{RuntimeEvent, RuntimeEventKind},
     },
     sessions::{
         resource::SessionResource,
@@ -33,7 +33,7 @@ fn attached(probe: &mut Harness, id: &SessionId) -> SessionResource {
 
 fn diagnostic(id: &SessionId, generation: u64, message: &str) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::Diagnostic {
@@ -114,7 +114,7 @@ fn nonempty_poll_wakes_the_ui_and_reports_work() {
         .lock()
         .unwrap()
         .queue_poll(vec![RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: SessionId::new("unopened"),
             generation: 1,
             kind: RuntimeEventKind::Stderr("queued".into()),

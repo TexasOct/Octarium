@@ -1,7 +1,8 @@
+use minipi_domain::session::message::{ContentBlock, MessageVisibility};
 use serde_json::json;
 
 use super::*;
-use crate::protocol::{ContentBlock, MessageVisibility, normalize_message};
+use crate::protocol::normalize_message;
 
 #[test]
 fn message_wire_preserves_error_text_and_tolerates_missing_details() {

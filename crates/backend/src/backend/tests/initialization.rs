@@ -88,6 +88,7 @@ fn late_catalog_cannot_replace_attached_runtime_state() {
 
 fn initial(model: &str, thinking: &str) -> SessionInitialState {
     SessionInitialState {
+        agent: None,
         name: Some("  Cached title  ".into()),
         model: Some(InitialModel {
             identity: ModelChoice {

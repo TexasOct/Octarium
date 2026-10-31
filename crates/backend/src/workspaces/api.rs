@@ -678,6 +678,157 @@ impl WorkspaceRegistryAdapter {
         })
     }
 
+    pub fn project_agent(&self, project: &ProjectId, legacy: &str) -> Result<String, BackendError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::new(ErrorCode::WorkerFailed, "registry poisoned"))?;
+        if !state.state.projects.contains_key(project) {
+            return Err(BackendError::new(
+                ErrorCode::NotFound,
+                "project is not registered",
+            ));
+        }
+        Ok(state
+            .state
+            .project_agents
+            .get(project)
+            .cloned()
+            .unwrap_or_else(|| legacy.into()))
+    }
+    pub fn set_project_agent(
+        &self,
+        project: &ProjectId,
+        agent: String,
+        legacy: &str,
+    ) -> Result<CommandResult, BackendError> {
+        self.mutate(|state| {
+            state.mutate(|candidate| {
+                if !candidate.projects.contains_key(project) {
+                    return Err(BackendStateError::InvalidProject);
+                }
+                for session in candidate
+                    .workspaces
+                    .values()
+                    .flat_map(|workspace| workspace.session_ids.iter())
+                {
+                    candidate
+                        .session_agents
+                        .entry(session.clone())
+                        .or_insert_with(|| legacy.into());
+                }
+                candidate.project_agents.insert(project.clone(), agent);
+                Ok(())
+            })?;
+            Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })
+    }
+    pub(crate) fn session_agent(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+        legacy: &str,
+    ) -> Result<Option<String>, BackendError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::new(ErrorCode::WorkerFailed, "registry poisoned"))?;
+        let definition =
+            state.state.workspaces.get(workspace).ok_or_else(|| {
+                BackendError::new(ErrorCode::NotFound, "workspace is not registered")
+            })?;
+        if let Some(owner) = state.state.session_owner(id) {
+            if owner != workspace {
+                return Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    "session belongs to another workspace",
+                ));
+            }
+            return Ok(Some(
+                state
+                    .state
+                    .session_agents
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| legacy.into()),
+            ));
+        }
+        let _ = definition;
+        Ok(None)
+    }
+    /// Retention atomically admits membership and immutable adapter ownership.
+    /// Discovery supplies provenance, never a replacement for an existing owner.
+    pub(crate) fn bind_session_agent(
+        &self,
+        workspace: &WorkspaceId,
+        id: SessionId,
+        discovered: Option<&str>,
+        legacy: &str,
+    ) -> Result<String, BackendError> {
+        let mut bound = None;
+        self.mutate(|state| {
+            state.mutate(|candidate| {
+                let agent = if let Some(owner) = candidate.session_owner(&id) {
+                    if owner != workspace {
+                        return Err(BackendStateError::DuplicateSessionOwner);
+                    }
+                    let agent = candidate
+                        .session_agents
+                        .get(&id)
+                        .map(String::as_str)
+                        .unwrap_or(legacy);
+                    if discovered.is_some_and(|key| key != agent) {
+                        return Err(BackendStateError::DuplicateSessionOwner);
+                    }
+                    agent.to_owned()
+                } else {
+                    let definition = candidate
+                        .workspaces
+                        .get(workspace)
+                        .ok_or(BackendStateError::InvalidProject)?;
+                    let agent = discovered
+                        .or_else(|| {
+                            candidate
+                                .project_agents
+                                .get(&definition.project_id)
+                                .map(String::as_str)
+                        })
+                        .unwrap_or(legacy)
+                        .to_owned();
+                    candidate.assign_session(workspace, id.clone())?;
+                    agent
+                };
+                candidate.session_agents.insert(id.clone(), agent.clone());
+                bound = Some(agent);
+                Ok(())
+            })?;
+            Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })?;
+        Ok(bound.expect("successful session binding"))
+    }
+    pub(crate) fn validate_discovered_agent(
+        &self,
+        workspace: &WorkspaceId,
+        id: &SessionId,
+        agent: &str,
+        legacy: &str,
+    ) -> Result<(), BackendError> {
+        if self
+            .session_agent(workspace, id, legacy)?
+            .is_some_and(|existing| existing != agent)
+        {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "discovered session agent conflicts with durable ownership",
+            ));
+        }
+        Ok(())
+    }
+
     /// Apply a registry change to the candidate document, validate it, persist
     /// it, and only then adopt it in memory. A persistence failure leaves the
     /// in-memory registry unchanged.

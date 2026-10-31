@@ -200,11 +200,11 @@ pub(crate) fn operation(command: &minipi_api::Command) -> &'static str {
     use minipi_api::Command::*;
     match command {
         OpenSession { .. } | OpenSessionAt { .. } | OpenSessionInitialized { .. } => "open_session",
-        CreateSession { .. } => "create_session",
+        CreateSession { .. } | CreateSessionInitialized { .. } => "create_session",
         EnsureSessionRuntime { .. } => "runtime_attachment",
         Prompt { .. } | PromptWithImages { .. } => "prompt",
         RenameSession { .. } | SetSessionTitle { .. } => "rename",
-        Settings { .. } => "settings",
+        Settings { .. } | SetProjectAgent { .. } => "settings",
         CompactSession { .. } => "compact",
         ClearQueue { .. } => "clear_queue",
         ChangeQueueItem { .. } => "queue_item",

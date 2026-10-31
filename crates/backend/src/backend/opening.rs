@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use minipi_agent::{ModelCatalog as OfflineSettings, SavedHistory};
+use minipi_agent_protocol::{ModelCatalog as OfflineSettings, SavedHistory};
 use minipi_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
     identity::{SessionKey, WorkspaceKey},
@@ -32,7 +32,7 @@ pub(super) struct OpeningState {
     preview_fatal: Option<BackendError>,
     preview_ids: std::collections::HashSet<minipi_api::RequestId>,
     discovery: u64,
-    pub(super) native: HashMap<SessionId, minipi_agent::NativeSessionRef>,
+    pub(super) native: HashMap<SessionId, minipi_agent_protocol::NativeSessionRef>,
     pub(super) sessions: HashMap<SessionId, RetainedOpening>,
     pub(super) open_epochs: HashMap<SessionId, u64>,
     history_queries: Vec<(SessionKey, u64, Option<String>, QueryCompletion)>,
@@ -54,12 +54,17 @@ pub(super) struct RetainedOpening {
 enum Pending {
     Open(SessionKey, u64, CommandCompletion),
     Discover(WorkspaceKey, QueryCompletion),
+    Project(QueryCompletion),
     Catalog(SessionKey, Option<CommandCompletion>),
 }
 
 enum Outcome {
     Preview(u64, Result<QueryResult, BackendError>),
-    Discovery(u64, Result<Vec<minipi_agent::SavedSession>, String>),
+    Project(u64, Result<QueryResult, BackendError>),
+    Discovery(
+        u64,
+        Result<Vec<minipi_agent_protocol::SavedSession>, String>,
+    ),
     History(SessionKey, u64, u64, Result<SavedHistory, String>),
     Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
 }
@@ -409,6 +414,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Err(session_error(&key, ErrorCode::Rejected, detail)),
                 ),
                 Pending::Catalog(_, None) => {}
+                Pending::Project(completion) => self.complete_opening_query(
+                    completion,
+                    Err(BackendError::new(ErrorCode::Rejected, detail)),
+                ),
                 Pending::Discover(key, completion) => {
                     let mut error = BackendError::new(ErrorCode::Rejected, detail);
                     error.resource =
@@ -457,7 +466,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             RetainedOutcome::Query(result.map(Box::new)),
         );
     }
-    fn merge_catalog_sessions(&mut self, sessions: Vec<minipi_agent::SavedSession>) {
+    fn merge_catalog_sessions(&mut self, sessions: Vec<minipi_agent_protocol::SavedSession>) {
         for saved in sessions {
             if !self.state.sessions.contains_key(&saved.summary.id) {
                 self.state
@@ -592,9 +601,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         let root = self.workspace_root(&key.workspace)?;
-        let session_root = self.state.runtime.session_root().to_path_buf();
+        let session_root = self
+            .state
+            .runtime
+            .session_storage_root(&key.session, &root)
+            .map_err(|error| session_error(&key, ErrorCode::Unsupported, error.to_string()))?;
         let policy = self.state.runtime.history_preview_policy();
-        let catalog = self.state.runtime.agent_catalog();
+        let catalog = self
+            .state
+            .runtime
+            .session_catalog(&key.session)
+            .map_err(|error| session_error(&key, ErrorCode::Unsupported, error.to_string()))?;
         let mut producer = self.state.opening.producer()?;
         let token = producer.id;
         producer.preview_failure = Some(self.state.opening.tx.clone());
@@ -887,6 +904,52 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         completion: QueryCompletion,
     ) -> bool {
         match query {
+            Query::ProjectAgentSettings { project, agent } => {
+                let result = (|| {
+                    let directory = self.state.runtime.agent_directory().ok_or_else(|| {
+                        BackendError::new(ErrorCode::Unsupported, "Agent directory is unavailable")
+                    })?;
+                    if self.state.opening.pending.len() >= 256 {
+                        return Err(BackendError::new(
+                            ErrorCode::Backpressure,
+                            "Opening readers are full",
+                        ));
+                    }
+                    let registry = self.state.registry.clone();
+                    let project = project.clone();
+                    let agent = agent.clone();
+                    let mut producer = self.state.opening.producer()?;
+                    let token = self.state.opening.token();
+                    self.state
+                        .opening
+                        .pending
+                        .insert(token, Pending::Project(completion.clone()));
+                    let tx = self.state.opening.tx.clone();
+                    self.state
+                        .runtime
+                        .opening_workers()
+                        .spawn(Box::new(move || {
+                            let result = directory
+                                .project_settings(&registry, &project, agent.as_deref())
+                                .map(|settings| {
+                                    QueryResult::ProjectAgentSettings(Box::new(settings))
+                                })
+                                .map_err(|detail| BackendError::new(ErrorCode::ReadFailed, detail));
+                            producer.submitted = tx
+                                .send(OpeningResult {
+                                    id: producer.id,
+                                    outcome: Outcome::Project(token, result),
+                                })
+                                .is_ok();
+                            drop(producer);
+                        }));
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    self.complete_opening_query(completion, Err(error));
+                }
+                true
+            }
             Query::PreviewSessionHistory { session, source } => {
                 self.state
                     .opening
@@ -976,7 +1039,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 resource.summary().session_file.as_ref().and_then(|path| {
                     self.state
                         .runtime
-                        .agent_catalog()
+                        .session_catalog(&key.session)
+                        .ok()?
                         .native_ref(&resource.summary().workspace_root, path)
                 })
             });
@@ -995,7 +1059,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             },
         );
         if let Some(native) = native {
-            let catalog = self.state.runtime.agent_catalog();
+            let catalog = match self.state.runtime.session_catalog(&key.session) {
+                Ok(catalog) => catalog,
+                Err(error) => {
+                    self.opening_history_refused(
+                        key,
+                        session_error(key, ErrorCode::Unsupported, error.to_string()),
+                    );
+                    return;
+                }
+            };
             let root = resource.summary().workspace_root.clone();
             let job_key = key.clone();
             let tx = self.state.opening.tx.clone();
@@ -1058,7 +1131,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let revision = self.state.sessions[&key.session]
             .transcript_revision()
             .sources;
-        let reader = self.state.offline_reader.clone();
+        let reader = if self.state.runtime.agent_directory().is_some() {
+            let catalog = self
+                .state
+                .runtime
+                .session_catalog(&key.session)
+                .map_err(|error| session_error(key, ErrorCode::Unsupported, error.to_string()))?;
+            std::sync::Arc::new(move |workspace: &std::path::Path| {
+                catalog
+                    .model_catalog(workspace)
+                    .map_err(|error| error.to_string())
+            }) as minipi_agent_protocol::ModelCatalogReader
+        } else {
+            self.state.offline_reader.clone()
+        };
         let tx = self.state.opening.tx.clone();
         self.retry_opening_history(key);
         let mut producer = self.state.opening.producer()?;
@@ -1161,7 +1247,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 resource.summary().session_file.as_ref().and_then(|path| {
                     self.state
                         .runtime
-                        .agent_catalog()
+                        .session_catalog(&key.session)
+                        .ok()?
                         .native_ref(&resource.summary().workspace_root, path)
                 })
             })
@@ -1169,7 +1256,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         };
         let incarnation = opening.incarnation;
-        let catalog = self.state.runtime.agent_catalog();
+        let catalog = match self.state.runtime.session_catalog(&key.session) {
+            Ok(catalog) => catalog,
+            Err(_) => return,
+        };
         let root = resource.summary().workspace_root.clone();
         let revision = resource.transcript_revision().sources;
         let tx = self.state.opening.tx.clone();
@@ -1330,6 +1420,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 continue;
             }
             match outcome.outcome {
+                Outcome::Project(token, result) => {
+                    if let Some(Pending::Project(completion)) =
+                        self.state.opening.pending.remove(&token)
+                    {
+                        self.complete_opening_query(completion, result);
+                    }
+                }
                 Outcome::Preview(token, result) => {
                     if let Some(pending) = self.state.opening.previews.get_mut(&token)
                         && pending.result.is_none()
@@ -1397,7 +1494,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 });
                             self.complete_opening_query(completion, result);
                         }
-                        Pending::Catalog(_, _) => {
+                        Pending::Catalog(_, _) | Pending::Project(_) => {
                             unreachable!("discovery token belongs to discovery")
                         }
                     }
@@ -1659,10 +1756,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 }
 
 fn read_catalog_history(
-    catalog: &dyn minipi_agent::AgentCatalog,
+    catalog: &dyn minipi_agent_protocol::AgentCatalog,
     workspace: &std::path::Path,
     expected: &SessionId,
-    native: &minipi_agent::NativeSessionRef,
+    native: &minipi_agent_protocol::NativeSessionRef,
 ) -> Result<SavedHistory, String> {
     let opening = catalog
         .open_saved(workspace, expected, native)

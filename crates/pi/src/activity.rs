@@ -1,13 +1,12 @@
 use serde_json::Value;
 
 mod wire;
+use minipi_domain::session::activity::{
+    DetachedActivityKind, DetachedActivitySnapshot, DetachedActivityState, ToolActivityProjection,
+};
 pub use wire::{
     BackgroundTaskStatusWire, BackgroundTaskWire, SubagentLaunchStatusWire, SubagentLaunchWire,
     SubagentNotificationStatusWire, SubagentNotificationWire,
-};
-
-pub use crate::domain::session::activity::{
-    DetachedActivityKind, DetachedActivitySnapshot, DetachedActivityState, ToolActivityProjection,
 };
 pub fn adapt_tool_result(
     payload: &Value,

@@ -1,7 +1,7 @@
 //! Original UI-controller worker cases at the actual headless scheduling owner.
 use std::time::Instant;
 
-use minipi_agent::RecordedSelection;
+use minipi_agent_protocol::RecordedSelection;
 
 use super::{Arc, Duration, Harness};
 use crate::{

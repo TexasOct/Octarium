@@ -32,9 +32,21 @@ type WindowNavigationRequest<V> =
 type NativeCreateAt<V> = fn(
     &mut V,
     gpui_kit::component::dock::NodeId,
+    Option<minipi_api::commands::SessionInitialState>,
+    (minipi_domain::SessionId, gpui_kit::EntityId),
+    minipi_ui_sessions::NewSessionCompletion,
     &mut Window,
     &mut Context<V>,
 ) -> Result<(), String>;
+
+enum SessionCreationOrigin {
+    Workspace,
+    Source(minipi_domain::SessionId, gpui_kit::EntityId),
+    Page(std::rc::Rc<()>),
+}
+
+type SessionCreationCompletion<V> =
+    Box<dyn FnOnce(&mut V, Result<minipi_domain::SessionId, String>, &mut Window, &mut Context<V>)>;
 
 #[derive(PartialEq)]
 struct DiagnosticCapture {
@@ -799,6 +811,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 continue;
             }
             let initial = minipi_api::commands::SessionInitialState {
+                agent: None,
                 name: seed.summary.name.clone(),
                 model: seed
                     .displayed
@@ -1325,8 +1338,40 @@ where
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.create_session_id_at(target, None, window, cx)
-            .map(|_| ())
+        self.create_session_id_at(
+            target,
+            None,
+            SessionCreationOrigin::Workspace,
+            Box::new(|root, result, _, cx| {
+                if let Err(error) = result {
+                    root.shell.update(cx, |shell, cx| {
+                        shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                    });
+                }
+            }),
+            window,
+            cx,
+        )
+    }
+    fn create_session_initialized_at(
+        &mut self,
+        target: gpui_kit::component::dock::NodeId,
+        initial: Option<minipi_api::commands::SessionInitialState>,
+        source: (minipi_domain::SessionId, gpui_kit::EntityId),
+        done: minipi_ui_sessions::NewSessionCompletion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.create_session_id_at(
+            target,
+            initial,
+            SessionCreationOrigin::Source(source.0, source.1),
+            Box::new(move |_, result, window, cx| {
+                window.defer(cx, move |window, cx| done(result.map(|_| ()), window, cx));
+            }),
+            window,
+            cx,
+        )
     }
     /// Returns the admitted session so the creation page can deliver the
     /// prompt that named the workspace through the same typed command path a
@@ -1336,9 +1381,11 @@ where
         &mut self,
         target: gpui_kit::component::dock::NodeId,
         initial: Option<minipi_api::commands::SessionInitialState>,
+        origin: SessionCreationOrigin,
+        done: SessionCreationCompletion<Self>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<minipi_domain::SessionId, String> {
+    ) -> Result<(), String> {
         let Some(features) = self.selected.as_mut() else {
             return Err("Session creation owner unavailable".into());
         };
@@ -1365,15 +1412,46 @@ where
                 self.catalog.sessions.keys().cloned().collect::<Vec<_>>(),
             )
         };
-        let summary = resources.register_new_session(&workspace, &occupied)?;
-        let id = summary.id.clone();
-        self.catalog.insert_new(summary.clone());
-        features
-            .sessions
-            .open_retained(summary, initial, window, cx)
-            .map_err(|error| format!("Could not open session: {error:?}"))?;
-        features.open_session(&id, Some(target), window, cx)?;
-        Ok(id)
+        let read = resources.begin_register_new_session(&workspace, &occupied, initial.clone())?;
+        let sessions = features.sessions.clone();
+        let scope = self.selected_scope.clone();
+        let serial = self.navigation_serial;
+        let job = cx.background_executor().spawn(read);
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = job.await;
+            let _ = weak.update_in(cx, |root, window, cx| {
+                let origin_current = match &origin {
+                    SessionCreationOrigin::Workspace => true,
+                    SessionCreationOrigin::Page(token) => root.pending_creation.as_ref().and_then(|pending| pending.admission.as_ref()).is_some_and(|current| std::rc::Rc::ptr_eq(current, token)),
+                    SessionCreationOrigin::Source(id, entity) => root.selected.as_ref().is_some_and(|features| {
+                        features.sessions.panel(id).is_some_and(|panel| panel.entity_id() == *entity)
+                            && features.sessions.read().observe_resource(id, cx, |resource| matches!(resource.close_phase(), minipi_ui_sessions::ClosePhase::Open) && !resource.transition_prepared()) == Some(true)
+                            && minipi_ui_sessions::session_key(features.dock.registry().scope(), id).ok().and_then(|key| features.registrations.get(&key)).is_some_and(|registration| features.dock.is_mounted(registration, cx))
+                            && features.dock.mount().downcast::<gpui_kit::component::dock::DockArea>().ok().and_then(|area| area.read(cx).layout(gpui_kit::component::dock::DockPlacement::Center).and_then(|tree| tree.find_panel_node((*entity).into()))) == Some(target)
+                    }),
+                };
+                let current = origin_current && serial == root.navigation_serial && !root.closing && !root.switching
+                    && match (&scope, &root.selected_scope) { (Some(a), Some(b)) => std::rc::Rc::ptr_eq(a, b), _ => false }
+                    && root.selected.as_ref().is_some_and(|features| features.sessions.same_owner(&sessions) && features.dock.has_target(target, cx));
+                if !current {
+                    done(root, Err("Session admission completed after its workspace or dock target changed; no tab was opened".into()), window, cx);
+                    return;
+                }
+                let result = result.and_then(|summary| {
+                    let id = summary.id.clone();
+                    if root.catalog.sessions.contains_key(&id) { return Err("Session identity is already in the catalog".into()); }
+                    root.startup.as_mut().and_then(|publication| publication.resources_mut()).and_then(|owner| owner.resources.as_mut())
+                        .ok_or("Session creation owner unavailable")?.adopt_registered_session(&workspace, &summary)?;
+                    let features = root.selected.as_mut().expect("validated selection");
+                    root.catalog.insert_new(summary.clone());
+                    features.sessions.open_retained(summary, initial, window, cx).map_err(|error| format!("Could not open session: {error:?}"))?;
+                    features.open_session(&id, Some(target), window, cx)?;
+                    Ok(id)
+                });
+                done(root, result, window, cx);
+            });
+        }).detach();
+        Ok(())
     }
     pub fn begin_startup<S: crate::ports::StartupPort<Resources = R>>(
         &mut self,
@@ -1404,7 +1482,7 @@ where
         self.residents.clear();
         self.restore_selected_terminals = Some(Self::restore_terminals);
         self.create_selected = Some(Self::create_selected_session);
-        self.native_create_at = Some(Self::create_session_at);
+        self.native_create_at = Some(Self::create_session_initialized_at);
         self.selected_scope = None;
         self.discovery = None;
         self.pending_creation = None;

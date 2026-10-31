@@ -131,7 +131,7 @@ impl SessionController {
         let request = self
             .typed_backend_handle()
             .ok_or(CommandFeedback::Disconnected)?
-            .new_subagent_steering(target, text)
+            .new_subagent_steering_for(&self.backend_key(id)?, target, text)
             .map_err(|_| CommandFeedback::InvalidCommand)?;
         self.dispatch_child_control(id, request.clone())?;
         Ok(request)

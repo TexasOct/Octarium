@@ -8,7 +8,7 @@ fn append(
     session: &str,
     generation: u64,
     entry: serde_json::Value,
-) -> crate::pi::runtime::RuntimeEvent {
+) -> crate::pi::process::RuntimeEvent {
     event(
         session,
         generation,

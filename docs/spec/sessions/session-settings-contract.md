@@ -1,4 +1,4 @@
-# Composer model and thinking contract
+# Composer agent, model and thinking contract
 
 [Session contracts](README.md) · [Spec index](../README.md)
 
@@ -54,9 +54,53 @@ The controller accepts `settings_intent<C: AppContext>(&mut self, id: &SessionId
 
 ## 3. Contracts
 
+### Project agent selection and immutable session ownership
+
+The composer orders its controls as agent, that agent's model, and thinking.
+Desktop injects all concrete registrations through `RuntimeDependencies::from_registry`;
+Backend's `AgentDirectory` owns lookup, catalog conversion, per-session capabilities,
+native source policy and runtime dispatch. `minipi-agent-protocol` is only the
+neutral vocabulary/ports crate, not the access service. UI and Desktop never
+reinterpret native messages to select an implementation.
+
+`BackendStateV1.project_agents` stores a mutable new-session default keyed by
+canonical `ProjectId`. `session_agents` stores immutable ownership separately.
+Missing old bindings resolve through the explicitly injected legacy key, never
+through today's project default. Changing a default freezes legacy ownership
+before publishing the new value; unknown registered-agent keys are refused.
+The additive fields default empty when reading existing version-1 state.
+
+Project catalog reads are side-effect-free and run off the foreground/Backend
+pump. Explicit preference writes have a separate completion. Dropping a page or
+observer does not undo an admitted preference write. Page/project/request fences
+prevent late catalogs from replacing another selection. Model and thinking
+choices are cleared while a different agent's catalog is loading. Failed model
+discovery preserves the agent chooser and offers Retry rather than Pi fallback.
+
+A new session carries `SessionInitialState.agent` together with its selected
+model/thinking. Desktop requests `CreateSessionInitialized` asynchronously;
+Backend persists membership and agent ownership before the UI adopts metadata,
+mounts the tab or delivers the first prompt. A rejected source adaptation cannot
+claim ownership. Existing sessions ignore replacement initial settings.
+
+Choosing another agent from an existing session first confirms the original
+`SetProjectAgent` receipt, then opens a distinct session in the source Dock group.
+It never rebinds, restarts, closes, or clears the source session/history/draft.
+Failure or uncertain completion opens no new tab. Publication rechecks the exact
+source entity, open/unprepared state, mounted registration, group, workspace owner
+and navigation serial. Creation-page admission has its own cancellation token;
+late results after navigation cannot resurrect an abandoned draft page.
+
+Discovery aggregates each adapter's own catalog/root (or the explicit captured
+storage override), skips sessions already owned by another workspace, and
+rejects visible duplicate IDs or conflicting provenance atomically. Discovery
+alone admits no membership. Retention commits its discovered agent with membership.
+History previews, settings, prefix validation, optional queue/subagent ports and
+runtime continuation use the exact session owner, not a global default.
+
 ### Agent-neutral capability seam
 
-The wire shapes below describe Pi only. Backend consumes `minipi-agent` intents,
+The wire shapes below describe Pi only. Backend consumes `minipi-agent-protocol` intents,
 selection values and registered capabilities; it does not require every agent
 to expose Pi's optional reasoning controls. A registered implementation without
 `ThinkingLevels` supplies no synthetic thinking value, receives no thinking-level

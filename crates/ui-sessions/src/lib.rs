@@ -29,7 +29,8 @@ use minipi_pi as pi;
 use minipi_test_support as test_support;
 use minipi_ui_message::transcript_input;
 pub use panel::{
-    ComposerSnapshot, FileOpenSink, FileTarget, RowRenderObserver, SessionPanel,
-    StreamPresentationSnapshot, StreamScrollSnapshot,
+    ComposerSnapshot, FileOpenSink, FileTarget, NewAgentSessionSink, NewSessionCompletion,
+    NewSessionSink, RowRenderObserver, SessionPanel, StreamPresentationSnapshot,
+    StreamScrollSnapshot,
 };
 pub use resource::{SessionResource, SessionsViewPolicy};

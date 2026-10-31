@@ -37,7 +37,7 @@ typed inspection sink. Dispatch/cancellation enters
 [ui-sessions inspection](../ui-sessions/src/controller/inspection.rs)
 and [authority](../ui-sessions/src/controller/authority.rs), then
 [Backend](../backend/README.md). Protocol validation, complete session-file capture
-and worker scheduling do not belong in this view; continue in the captured [AgentCatalog](../agent/src/catalog.rs) adapter
+and worker scheduling do not belong in this view; continue in the captured [AgentCatalog](../agent-protocol/src/catalog.rs) adapter
 and [Backend child history](../backend/src/backend/child_history.rs).
 
 Canonical history and bounded inspection evidence are distinct rendering paths.

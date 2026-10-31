@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use minipi_agent::RecordedSelection;
+use minipi_agent_protocol::RecordedSelection;
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
 
 use super::super::*;
@@ -19,8 +19,8 @@ use crate::{
     },
     persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
     pi::{
+        process::{RuntimeEvent, RuntimeEventKind},
         protocol::{ExtensionUiResponse, ExtensionUiResponsePayload},
-        runtime::{RuntimeEvent, RuntimeEventKind},
     },
     runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,
@@ -50,8 +50,8 @@ impl RuntimeAdapter for Runtime {
     }
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         let id = request.session;
         let workspace = request.workspace.as_path();
         let root = request
@@ -61,7 +61,7 @@ impl RuntimeAdapter for Runtime {
         let file = request
             .resume
             .as_ref()
-            .and_then(minipi_agent::NativeSessionRef::as_file);
+            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
         assert!(file.is_none());
         self.trace.lock().unwrap().starts.push((
             self.index,
@@ -75,14 +75,14 @@ impl RuntimeAdapter for Runtime {
     fn send(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        Ok(minipi_agent::Receipt::new("supplied-receipt"))
+        _: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        Ok(minipi_agent_protocol::Receipt::new("supplied-receipt"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -100,7 +100,7 @@ impl RuntimeAdapter for Runtime {
         }
     }
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+        let events: Vec<crate::pi::process::RuntimeEvent> = {
             self.trace.lock().unwrap().polls.push(self.index);
             Vec::new()
         };
@@ -552,7 +552,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
     struct DelegateTrace {
         calls: Vec<String>,
         error: Option<RuntimeCommandError>,
-        observation: Option<minipi_pi::instrumentation::RuntimeObservation>,
+        observation: Option<minipi_agent_protocol::AgentObservation>,
     }
     struct Delegate(Arc<Mutex<DelegateTrace>>);
     impl RuntimeAdapter for Delegate {
@@ -576,8 +576,8 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         }
         fn start(
             &mut self,
-            request: minipi_agent::AgentLaunchRequest,
-        ) -> Result<u64, minipi_agent::AgentStartError> {
+            request: minipi_agent_protocol::AgentLaunchRequest,
+        ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
             let id = request.session;
             let workspace = request.workspace.as_path();
             let root = request
@@ -587,7 +587,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
             let file = request
                 .resume
                 .as_ref()
-                .and_then(minipi_agent::NativeSessionRef::as_file);
+                .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
             let selection = &request.selection;
             self.0.lock().unwrap().calls.push(format!(
                 "start:{id}:{workspace:?}:{root:?}:{file:?}:{selection:?}"
@@ -597,21 +597,21 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         fn send(
             &mut self,
             id: &SessionId,
-            command: minipi_agent::SessionIntent,
-        ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-            let command = crate::pi::agent::runtime::encode_intent(command)?;
+            command: minipi_agent_protocol::SessionIntent,
+        ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+            let command = crate::pi::agent::commands::encode_intent(command)?;
 
             let mut trace = self.0.lock().unwrap();
             trace.calls.push(format!("command:{id}:{command}"));
-            trace
-                .error
-                .clone()
-                .map_or_else(|| Ok(minipi_agent::Receipt::new("original-receipt")), Err)
+            trace.error.clone().map_or_else(
+                || Ok(minipi_agent_protocol::Receipt::new("original-receipt")),
+                Err,
+            )
         }
         fn extension_response_typed(
             &mut self,
             id: &SessionId,
-            response: minipi_agent::ExtensionReply,
+            response: minipi_agent_protocol::ExtensionReply,
         ) -> Result<(), RuntimeCommandError> {
             let response: crate::pi::protocol::ExtensionUiResponse = response.into();
 
@@ -632,9 +632,9 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
             }
         }
         fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-            let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+            let events: Vec<crate::pi::process::RuntimeEvent> = {
                 self.0.lock().unwrap().calls.push("poll".into());
-                let observation = minipi_pi::instrumentation::RuntimeObservation::synthetic();
+                let observation = minipi_agent_protocol::AgentObservation::synthetic();
                 self.0.lock().unwrap().observation = Some(observation.clone());
                 vec![RuntimeEvent {
                     observation,
@@ -666,17 +666,19 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         RuntimeStatus::Stopping { generation: 73 }
     );
     let selection = RecordedSelection {
-        thinking: Some(minipi_agent::ThinkingLevel::High),
+        thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
         has_messages: true,
         ..Default::default()
     };
     assert_eq!(
         adapter
-            .start(minipi_agent::AgentLaunchRequest {
+            .start(minipi_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: Path::new("workspace").to_path_buf(),
                 storage_root: Some(Path::new("raw/../root").to_path_buf()),
-                resume: Some(minipi_agent::NativeSessionRef::file(Path::new("file"))),
+                resume: Some(minipi_agent_protocol::NativeSessionRef::file(Path::new(
+                    "file"
+                ))),
                 selection: selection.clone(),
             })
             .unwrap(),
@@ -687,7 +689,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         adapter
             .send(
                 &id,
-                crate::pi::agent::runtime::intent_from_command(command.clone()).unwrap()
+                crate::pi::agent::commands::intent_from_command(command.clone()).unwrap()
             )
             .map(|receipt| receipt.0)
             .unwrap(),
@@ -721,7 +723,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
             adapter
                 .send(
                     &id,
-                    crate::pi::agent::runtime::intent_from_command(command.clone()).unwrap()
+                    crate::pi::agent::commands::intent_from_command(command.clone()).unwrap()
                 )
                 .map(|receipt| receipt.0),
             Err(error.clone())

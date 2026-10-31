@@ -88,6 +88,14 @@ impl SelectedBinding<NavigationResources> for Binding {
     }
 }
 impl SessionRegistration for NavigationResources {
+    fn begin_register_new_session(
+        &mut self,
+        key: &WorkspaceKey,
+        ids: &[minipi_domain::SessionId],
+        initial: Option<minipi_api::commands::SessionInitialState>,
+    ) -> Result<SessionRegistrationRead, String> {
+        self.inner.begin_register_new_session(key, ids, initial)
+    }
     fn register_new_session(
         &mut self,
         key: &WorkspaceKey,

@@ -7,7 +7,7 @@ use super::*;
 // Most fixtures exercise legacy follow-current semantics; explicit attempt tests
 // call the production reader with a pinned execution leaf below.
 fn read_child(
-    catalog: &dyn minipi_agent::AgentCatalog,
+    catalog: &dyn minipi_agent_protocol::AgentCatalog,
     root: &Path,
     workspace: &minipi_domain::workspace::WorkspaceId,
     path: &Path,
@@ -437,7 +437,7 @@ fn retained_batches_still_apply_the_per_session_count_limit() {
 /// boundaries it cannot implement. It never invokes the Pi decoder.
 type BoundaryCapture = (
     SessionId,
-    minipi_agent::NativeSessionRef,
+    minipi_agent_protocol::NativeSessionRef,
     Vec<u8>,
     Option<String>,
 );
@@ -445,50 +445,52 @@ type BoundaryCapture = (
 struct BoundaryRefusingCatalog {
     captured: std::sync::Mutex<Option<BoundaryCapture>>,
 }
-impl minipi_agent::AgentCatalog for BoundaryRefusingCatalog {
-    fn storage_root(&self, _: &Path) -> Result<PathBuf, minipi_agent::AgentCatalogError> {
-        Err(minipi_agent::AgentCatalogError::Unsupported)
+impl minipi_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
+    fn storage_root(&self, _: &Path) -> Result<PathBuf, minipi_agent_protocol::AgentCatalogError> {
+        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn saved_sessions(
         &self,
         _: &Path,
         _: &Path,
-    ) -> Result<Vec<minipi_agent::SavedSession>, minipi_agent::AgentCatalogError> {
-        Err(minipi_agent::AgentCatalogError::Unsupported)
+    ) -> Result<Vec<minipi_agent_protocol::SavedSession>, minipi_agent_protocol::AgentCatalogError>
+    {
+        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn open_saved(
         &self,
         _: &Path,
         _: &SessionId,
-        _: &minipi_agent::NativeSessionRef,
-    ) -> Result<minipi_agent::SavedOpening, minipi_agent::AgentCatalogError> {
-        Err(minipi_agent::AgentCatalogError::Unsupported)
+        _: &minipi_agent_protocol::NativeSessionRef,
+    ) -> Result<minipi_agent_protocol::SavedOpening, minipi_agent_protocol::AgentCatalogError> {
+        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn model_catalog(
         &self,
         _: &Path,
-    ) -> Result<minipi_agent::ModelCatalog, minipi_agent::AgentCatalogError> {
-        Err(minipi_agent::AgentCatalogError::Unsupported)
+    ) -> Result<minipi_agent_protocol::ModelCatalog, minipi_agent_protocol::AgentCatalogError> {
+        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn read_captured(
         &self,
         _: &Path,
         _: &SessionId,
-        _: &minipi_agent::NativeSessionRef,
+        _: &minipi_agent_protocol::NativeSessionRef,
         _: &[u8],
-    ) -> Result<minipi_agent::CapturedHistory, minipi_agent::AgentCatalogError> {
-        Err(minipi_agent::AgentCatalogError::Unsupported)
+    ) -> Result<minipi_agent_protocol::CapturedHistory, minipi_agent_protocol::AgentCatalogError>
+    {
+        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
     }
-    fn native_ref(&self, _: &Path, path: &Path) -> Option<minipi_agent::NativeSessionRef> {
-        Some(minipi_agent::NativeSessionRef::file(path))
+    fn native_ref(&self, _: &Path, path: &Path) -> Option<minipi_agent_protocol::NativeSessionRef> {
+        Some(minipi_agent_protocol::NativeSessionRef::file(path))
     }
     fn read_child_history(
         &self,
         expected: &SessionId,
-        native: &minipi_agent::NativeSessionRef,
+        native: &minipi_agent_protocol::NativeSessionRef,
         bytes: &[u8],
         leaf: Option<&str>,
-    ) -> Result<HistoryBatch, minipi_agent::AgentCatalogError> {
+    ) -> Result<HistoryBatch, minipi_agent_protocol::AgentCatalogError> {
         *self.captured.lock().unwrap() = Some((
             expected.clone(),
             native.clone(),
@@ -496,7 +498,7 @@ impl minipi_agent::AgentCatalog for BoundaryRefusingCatalog {
             leaf.map(str::to_owned),
         ));
         if leaf.is_some() {
-            return Err(minipi_agent::AgentCatalogError::Unsupported);
+            return Err(minipi_agent_protocol::AgentCatalogError::Unsupported);
         }
         Ok(HistoryBatch {
             entries: vec![],

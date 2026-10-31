@@ -71,13 +71,19 @@ creation; this presentation gate never changes saved pane visibility/width or th
 resident workspace's drawer choice.
 The project picker lists registered projects without selecting a workspace. Changing
 projects retains the draft/images and starts that project's read through the captured
-`SessionDiscovery::project_settings_reader` capability on the background executor.
+`SessionDiscovery::project_agent_settings_reader` capability on the background executor.
+The agent picker precedes the model; explicit project-default mutation has a
+separate `project_agent_selection` completion. Catalog reads never write preferences.
 Only the current page/project/request may adopt its result (including A → B → A);
 leaving/replacing the page cancels adoption. Read failures and empty catalogs offer
 Retry; submission waits for an in-flight read but never opens a workspace/session
 for setup. Embedders without this optional reader retain the observed-catalog
 fallback. Submission carries the chosen project ID and initial model/thinking to
-the newly registered workspace's actual `OpenSessionInitialized` command. Once registration succeeds,
+the newly registered workspace's actual initialized session admission. Desktop
+requests Backend `CreateSessionInitialized` asynchronously; only its original
+successful result permits metadata adoption, tab mounting and first-prompt delivery.
+Source/page/navigation guards reject late publication without undoing already
+admitted Backend effects. Once registration succeeds,
 session-start retries lock the destination project. The heading uses the shared
 rem-scaled `PAGE_TITLE` role.
 

@@ -245,7 +245,7 @@ impl ReconciliationLedger {
         &mut self,
         owner: &RecoveryOwner,
         kind: &str,
-        response: &minipi_agent::AgentResponse,
+        response: &minipi_agent_protocol::AgentResponse,
     ) -> Result<(), BackendError> {
         let entry = self.entries.get(owner).ok_or_else(|| {
             BackendError::new(ErrorCode::NotFound, "physical queue owner missing")
@@ -285,7 +285,7 @@ impl ReconciliationLedger {
     fn resolve_clear(
         &mut self,
         owner: &RecoveryOwner,
-        response: &minipi_agent::AgentResponse,
+        response: &minipi_agent_protocol::AgentResponse,
     ) -> Result<(), BackendError> {
         use minipi_api::commands::PromptMode;
         let decoded = response.cleared();

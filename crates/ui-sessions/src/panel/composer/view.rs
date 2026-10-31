@@ -57,7 +57,13 @@ impl SessionPanel {
                 attachments: self
                     .render_attachments(tokens, cx)
                     .map(|view| view.into_any_element()),
-                model: self.render_model_control(window, cx).into_any_element(),
+                model: div()
+                    .h_flex()
+                    .items_center()
+                    .gap(theme::spacing::XS)
+                    .child(self.render_agent_control(window, cx))
+                    .child(self.render_model_control(window, cx))
+                    .into_any_element(),
                 thinking: self.render_thinking_control(window, cx).into_any_element(),
                 context: self.render_context_control(cx),
             },

@@ -1,6 +1,6 @@
 //! End-to-end port proof through the real Owner and its shared ReservedRuntime.
 //! No native codec, JSON frame, provider or process is used by this fake.
-use minipi_agent::*;
+use minipi_agent_protocol::*;
 use minipi_domain::session::history::HistoryBatch;
 
 use super::*;
@@ -10,13 +10,15 @@ impl AgentCatalog for MemoryCatalog {
     fn execution_source(
         &self,
         request: &AgentLaunchRequest,
-    ) -> Result<Option<minipi_agent::catalog::ExecutionSource>, AgentCatalogError> {
+    ) -> Result<Option<minipi_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
         match &request.resume {
             Some(native) if native == &NativeSessionRef::opaque("memory", "one-shared-record") => {
-                Ok(Some(minipi_agent::catalog::ExecutionSource::Opaque {
-                    namespace: "memory".into(),
-                    key: "one-shared-record".into(),
-                }))
+                Ok(Some(
+                    minipi_agent_protocol::catalog::ExecutionSource::Opaque {
+                        namespace: "memory".into(),
+                        key: "one-shared-record".into(),
+                    },
+                ))
             }
             None => Ok(None),
             _ => Err(AgentCatalogError::Unsupported),

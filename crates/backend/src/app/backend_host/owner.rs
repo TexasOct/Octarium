@@ -118,9 +118,10 @@ impl LocalBackendOwner {
     /// Captures the configured session-free reader, restricted to registered
     /// project roots. Invoke off the foreground thread; no workspace slot,
     /// runtime, session or persistent registration is created by this read.
-    pub fn project_settings_reader(&self) -> minipi_agent::ModelCatalogReader {
+    pub fn project_settings_reader(&self) -> minipi_agent_protocol::ModelCatalogReader {
         let registry = self.registry.clone();
         let reader = self.runtime_dependencies.offline_reader();
+        let directory = self.runtime_dependencies.agent_directory();
         std::sync::Arc::new(move |root| {
             if !registry
                 .snapshot()
@@ -130,7 +131,77 @@ impl LocalBackendOwner {
             {
                 return Err("Project is no longer registered".into());
             }
-            reader(root)
+            if let Some(directory) = &directory {
+                let project = minipi_domain::workspace::ProjectId::from_persisted_path(root)
+                    .map_err(|error| error.to_string())?;
+                directory.project_catalog(&registry, &project)
+            } else {
+                reader(root)
+            }
+        })
+    }
+
+    /// Explicit project preference mutation, independent of catalog reads.
+    /// Invoke off the foreground thread; admitted writes are not cancelled by
+    /// dropping an observer or navigating away.
+    pub fn project_agent_selection(
+        &self,
+    ) -> std::sync::Arc<
+        dyn Fn(minipi_domain::workspace::ProjectId, String) -> Result<(), String> + Send + Sync,
+    > {
+        let registry = self.registry.clone();
+        let directory = self.runtime_dependencies.agent_directory();
+        std::sync::Arc::new(move |project, agent| {
+            directory
+                .as_ref()
+                .ok_or("Agent directory is unavailable")?
+                .choose_project(&registry, &project, &agent)
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// Side-effect-free agent/model access before a workspace exists.
+    pub fn project_agent_settings_reader(
+        &self,
+    ) -> std::sync::Arc<
+        dyn Fn(
+                minipi_domain::workspace::ProjectId,
+                Option<String>,
+            ) -> Result<minipi_api::snapshots::ProjectAgentSettings, String>
+            + Send
+            + Sync,
+    > {
+        let registry = self.registry.clone();
+        let directory = self.runtime_dependencies.agent_directory();
+        let reader = self.project_settings_reader();
+        let profile = self.runtime_dependencies.profile();
+        std::sync::Arc::new(move |project, agent| {
+            if let Some(directory) = &directory {
+                directory.project_settings(&registry, &project, agent.as_deref())
+            } else {
+                let identity = profile.as_ref().map(|profile| profile.identity());
+                let selected = identity
+                    .as_ref()
+                    .map(|identity| identity.key.as_str().to_owned())
+                    .unwrap_or_else(|| "default".into());
+                if agent.as_ref().is_some_and(|agent| agent != &selected) {
+                    return Err("Agent is not registered".into());
+                }
+                Ok(minipi_api::snapshots::ProjectAgentSettings::new(
+                    identity
+                        .map(|identity| {
+                            vec![minipi_api::snapshots::AgentOption::new(
+                                selected.clone(),
+                                identity.display_name,
+                                true,
+                                None,
+                            )]
+                        })
+                        .unwrap_or_default(),
+                    selected,
+                    crate::agents::settings_snapshot(&reader(project.as_path())?),
+                ))
+            }
         })
     }
 
@@ -138,11 +209,34 @@ impl LocalBackendOwner {
     pub fn session_storage_root(
         &self,
         workspace: &Path,
-    ) -> Result<PathBuf, minipi_agent::AgentCatalogError> {
+    ) -> Result<PathBuf, minipi_agent_protocol::AgentCatalogError> {
         self.session_root_override
             .clone()
             .map(Ok)
             .unwrap_or_else(|| self.runtime_dependencies.storage_root(workspace))
+    }
+
+    /// Cached dependency knowledge for the selected project's default agent.
+    /// This never resolves executables or reads storage on the foreground path.
+    pub fn dependency_resolution_known(&self, workspace: Option<&WorkspaceKey>) -> bool {
+        if let Some(directory) = self.runtime_dependencies.agent_directory() {
+            let key = workspace
+                .and_then(|workspace| self.registry.registered(&workspace.workspace))
+                .and_then(|(_, project)| {
+                    self.registry
+                        .project_agent(&project.id, directory.default_key().as_str())
+                        .ok()
+                })
+                .unwrap_or_else(|| directory.default_key().as_str().to_owned());
+            directory.resolution_known(&key)
+        } else {
+            self.runtime_dependencies.profile().is_some_and(|profile| {
+                !matches!(
+                    profile.availability(),
+                    minipi_agent_protocol::AgentAvailability::Unknown
+                )
+            })
+        }
     }
 
     pub fn backend_id(&self) -> &BackendId {

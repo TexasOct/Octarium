@@ -811,26 +811,28 @@ struct HeldCandidate {
 
 #[test]
 fn rework_cancellation_validation_deadline_is_sticky_through_late_join() {
-    let mut f = fixture(true);
-    let (trace, release) = inject(&mut f);
+    // This control tests a held filesystem-validation worker and its original
+    // cancellation deadline, not incidental runtime-mutex capture contention.
+    // Step the genuine Backend so the earlier validation query is deterministic.
+    let (mut f, step, _runtime, trace, release) = controlled_host_fixture();
     drop(release);
-    attach(&mut f.host, &f.a, "cancel-held-validation");
+    controlled_attach(&mut f, &step, "cancel-held-validation");
     let source = f.host.binding();
-    let token = prepare_approved(&mut f.host, None);
+    let token = controlled_approved(&mut f, &step, None);
     let mut held = hold_actual_validation(&mut f);
     f.host
         .commit_rebind(&token, Duration::from_secs(2))
         .unwrap();
     let fixture_deadline = Instant::now() + Duration::from_secs(1);
     while held.entered.try_recv().is_err() {
-        let value = f.host.poll_rebind(&token).unwrap();
+        let value = step.poll(&mut f.host, &token);
         assert!(matches!(value, HostRebindPoll::Validating), "{value:?}");
         assert!(Instant::now() < fixture_deadline);
         thread::sleep(Duration::from_millis(2));
     }
     f.host.cancel_rebind(&token).unwrap();
     let deadline = loop {
-        let value = f.host.poll_rebind(&token).unwrap();
+        let value = step.poll(&mut f.host, &token);
         assert!(matches!(value, HostRebindPoll::Retiring), "{value:?}");
         if let Some(deadline) = f.host.transition.as_ref().unwrap().deadline {
             break deadline;
@@ -875,6 +877,8 @@ fn rework_cancellation_validation_deadline_is_sticky_through_late_join() {
     drop(held.release.take());
     let join_deadline = Instant::now() + Duration::from_secs(1);
     while f.host.transition.as_ref().unwrap().validation.is_some() {
+        step.run_jobs();
+        step.pump();
         assert_eq!(
             format!("{:?}", f.host.poll_rebind(&token).unwrap()),
             format!("{first:?}")
@@ -891,6 +895,7 @@ fn rework_cancellation_validation_deadline_is_sticky_through_late_join() {
     assert_eq!(f.host.binding(), source);
     assert!(f.host.shutdown(Duration::from_secs(2)).is_err());
     while f.host.worker.is_some() {
+        step.run_jobs();
         let _ = f.host.poll_retirement();
         assert!(Instant::now() < join_deadline);
         thread::sleep(Duration::from_millis(2));
@@ -954,10 +959,10 @@ fn hold_actual_candidates(f: &mut Fixture) -> HeldCandidates {
                 )
             },
             Arc::new(|_| {
-                Ok(minipi_agent::ModelCatalog {
+                Ok(minipi_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent::ModelDefaults {
+                    default: minipi_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -1748,14 +1753,14 @@ struct RuntimeTrace {
     stops: usize,
     sends: usize,
     commands: Vec<(crate::domain::SessionId, String, serde_json::Value)>,
-    responses: Vec<crate::pi::runtime::RuntimeEvent>,
+    responses: Vec<crate::pi::process::RuntimeEvent>,
     fail_stop: bool,
 }
 struct ControlledRuntime {
     trace: Arc<std::sync::Mutex<RuntimeTrace>>,
     stop_gate: Arc<std::sync::Mutex<Option<mpsc::Receiver<()>>>>,
 }
-impl minipi_agent::QueueCustody for ControlledRuntime {
+impl minipi_agent_protocol::QueueCustody for ControlledRuntime {
     fn reserve(&mut self, id: &crate::domain::SessionId, generation: u64) -> bool {
         // responses remains owned across removal from generations; poll takes
         // its original frames. No native join/drain proof is simulated here.
@@ -1768,7 +1773,7 @@ impl minipi_agent::QueueCustody for ControlledRuntime {
 }
 
 impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         Some(self)
     }
     fn status(&self, id: &crate::domain::SessionId) -> crate::runtime::RuntimeStatus {
@@ -1781,8 +1786,8 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
     }
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         let id = request.session;
         let mut trace = self.trace.lock().unwrap();
         trace.starts += 1;
@@ -1793,9 +1798,9 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
     fn send(
         &mut self,
         session: &crate::domain::SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, crate::runtime::RuntimeCommandError> {
-        let command = crate::pi::agent::runtime::encode_intent(command)?;
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, crate::runtime::RuntimeCommandError> {
+        let command = crate::pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.trace.lock().unwrap();
         trace.sends += 1;
@@ -1814,11 +1819,11 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
         };
         if let Some(data) = data {
             let generation = trace.generations[session];
-            trace.responses.push(crate::pi::runtime::RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            trace.responses.push(crate::pi::process::RuntimeEvent {
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: session.clone(),
                 generation,
-                kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
                     serde_json::json!({"type":"response","id":request,"command":command["type"],"success":true,"data":data}),
                 )),
             });
@@ -1826,12 +1831,12 @@ session_id: session.clone(),
         trace
             .commands
             .push((session.clone(), request.clone(), command));
-        Ok(minipi_agent::Receipt::new(request))
+        Ok(minipi_agent_protocol::Receipt::new(request))
     }
     fn extension_response_typed(
         &mut self,
         _: &crate::domain::SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), crate::runtime::RuntimeCommandError> {
         unreachable!("no extension injection");
     }
@@ -1866,7 +1871,7 @@ session_id: session.clone(),
         }
     }
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+        let events: Vec<crate::pi::process::RuntimeEvent> = {
             let hold = self.trace.lock().unwrap().hold_poll;
             if hold && let Some(gate) = self.stop_gate.lock().unwrap().take() {
                 self.trace.lock().unwrap().poll_started = true;
@@ -1926,10 +1931,10 @@ fn inject_with_executor(
                         trace.panic_catalog
                     };
                     assert!(!panic, "actual owned catalog producer panic");
-                    Ok(minipi_agent::ModelCatalog {
+                    Ok(minipi_agent_protocol::ModelCatalog {
                         models: vec![],
                         capabilities: vec![],
-                        default: minipi_agent::ModelDefaults {
+                        default: minipi_agent_protocol::ModelDefaults {
                             model: None,
                             thinking: None,
                         },
@@ -2122,10 +2127,10 @@ fn stepped_fixture() -> SteppedFixture {
             workspace: f.a.clone(),
             capabilities: desktop_capabilities(),
             offline_reader: Arc::new(|_| {
-                Ok(minipi_agent::ModelCatalog {
+                Ok(minipi_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent::ModelDefaults {
+                    default: minipi_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -3626,10 +3631,10 @@ fn actual_none_source_recovers_to_none_without_service_worker_runtime_or_invente
                 )
             },
             Arc::new(|_| {
-                Ok(minipi_agent::ModelCatalog {
+                Ok(minipi_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent::ModelDefaults {
+                    default: minipi_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -3917,10 +3922,10 @@ fn controlled_host_fixture() -> SteppedFixture {
                 )
             },
             Arc::new(|_| {
-                Ok(minipi_agent::ModelCatalog {
+                Ok(minipi_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent::ModelDefaults {
+                    default: minipi_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },

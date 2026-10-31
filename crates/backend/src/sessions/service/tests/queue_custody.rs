@@ -115,7 +115,7 @@ fn retained_foreign_clear_proof_survives_a_drain_cleanup_attempt() {
     ) else {
         panic!("response fixture");
     };
-    let response: minipi_agent::AgentResponse = response.into();
+    let response: minipi_agent_protocol::AgentResponse = response.into();
     let (operation, actual_lease, receipt) = h
         .service
         .take_detached_queue_response(&id, generation, &response)

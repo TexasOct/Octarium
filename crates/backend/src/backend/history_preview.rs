@@ -14,7 +14,7 @@ pub(super) fn read_preview(
     source: PathBuf,
     session_root: PathBuf,
     workspace_root: PathBuf,
-    catalog: Arc<dyn minipi_agent::AgentCatalog>,
+    catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
     policy: HistoryPreviewPolicy,
 ) -> Result<QueryResult, BackendError> {
     let relative = source.strip_prefix(&session_root).map_err(|_| {
@@ -35,11 +35,13 @@ pub(super) fn read_preview(
     let native = catalog.native_ref(&workspace_root, &path).ok_or_else(|| {
         BackendError::new(ErrorCode::Unsupported, "history source is unsupported")
     })?;
-    let map_catalog_error = |error: minipi_agent::AgentCatalogError| {
+    let map_catalog_error = |error: minipi_agent_protocol::AgentCatalogError| {
         let code = match &error {
-            minipi_agent::AgentCatalogError::Denied { .. } => ErrorCode::Denied,
-            minipi_agent::AgentCatalogError::Unsupported
-            | minipi_agent::AgentCatalogError::UnsupportedFormat { .. } => ErrorCode::Unsupported,
+            minipi_agent_protocol::AgentCatalogError::Denied { .. } => ErrorCode::Denied,
+            minipi_agent_protocol::AgentCatalogError::Unsupported
+            | minipi_agent_protocol::AgentCatalogError::UnsupportedFormat { .. } => {
+                ErrorCode::Unsupported
+            }
             _ => ErrorCode::ReadFailed,
         };
         BackendError::new(code, error.to_string())
@@ -68,10 +70,11 @@ pub(super) fn read_preview(
     conversation.apply_history_batch(saved.batch.clone(), crate::domain::HistoryApplyMode::Full);
     conversation.subagent_observation = (*saved.observation).clone();
     let conversation = Box::new(crate::domain::ConversationSnapshot::from(&conversation));
-    let model = |identity: minipi_agent::ModelIdentity| minipi_api::commands::ModelChoice {
-        provider: identity.provider,
-        id: identity.id,
-    };
+    let model =
+        |identity: minipi_agent_protocol::ModelIdentity| minipi_api::commands::ModelChoice {
+            provider: identity.provider,
+            id: identity.id,
+        };
     Ok(QueryResult::SessionHistoryPreview(Arc::new(
         SessionHistoryPreview {
             session,

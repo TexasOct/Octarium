@@ -56,17 +56,31 @@ become a new SDK/settings resolution root. See the
 
 ```sh
 node --test crates/pi/tests/node/*.test.mjs
-node --test crates/pi/tests/node/installed/*.test.mjs
-TMPDIR=/tmp node --test --test-concurrency=1 crates/pi/tests/node/native/*.test.mjs
+MINIPI_REQUIRE_PUBLIC_OBSERVER=1 node --test --test-concurrency=1 \
+  crates/pi/tests/node/installed/subagents-startup.test.mjs
+node --test --test-concurrency=1 crates/pi/tests/node/process-safety.test.mjs
 ```
 
 `observer-extension.test.mjs` covers public registration, receipts, bounded
 history, backpressure, framing, disconnects and stock notification refresh.
-The installed control exercises actual SDK extension loading and an offline
-fixture provider through an unchanged stock producer, not a real-model/native
-Desktop acceptance run. Configure `MINIPI_PI_SDK_PATH` and
-`PI_SUBAGENTS_CURRENT_ROOT` for another installed SDK/producer; absence skips that
-control. Other SDK catalog controls retain their explicit environment gates.
+The three installed scenarios exercise actual SDK extension loading through an
+unchanged stock producer: foreground, detached, and detached coordinator with a
+foreground grandchild. An offline fixture provider gates computation while tests
+observe live content, public turn/branch receipts, separate session captures,
+parent settlement, native liveness and exact runner close. Capture identity is
+never joined to plugin execution identity. These are not real-model or native
+Desktop acceptance runs, and do not certify steering or streaming after parent
+process exit.
+
+Configure `MINIPI_PI_SDK_PATH` and `PI_SUBAGENTS_CURRENT_ROOT` for another installed
+SDK/producer. Missing paths or non-macOS process identity support produce an
+explicit skip; `MINIPI_REQUIRE_PUBLIC_OBSERVER=1` turns that into failure. Other
+SDK catalog controls retain their explicit environment gates. The fixture uses
+an isolated HOME/settings environment and an inherited Node network guard; this
+is defense-in-depth for a fixed offline fixture, not an OS sandbox. Authenticated
+cleanup refuses unknown or changed process identities. Its deadline bounds
+cleanup attempts, not the lifetime of descendants whose ownership cannot be
+verified; such cases fail and retain artifacts.
 
 Superseded observer source transformations, patch installers/manifests and their
 exclusive tests/helpers are deleted, not retained under a legacy directory.
@@ -74,6 +88,7 @@ exclusive tests/helpers are deleted, not retained under a legacy directory.
 Frozen historical receipts and provenance are not executable alternatives and
 keep their original paths/hashes.
 
-Native capture tooling is separately owned by
-[`tools/native-fixtures/`](../tools/native-fixtures/README.md). Shared agent
-operations remain in `minipi-agent`; other agents own their own resources.
+Test-only process identity, lifecycle and network helpers live in
+[`tests/support/`](../tests/support/); the fork-bound native capture tooling is
+deleted. Shared agent operations remain in `minipi-agent-protocol`; other agents
+own their own resources.

@@ -34,7 +34,7 @@ fn bash_after_refresh(success: bool) {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
                 .unwrap(),
         )
         .unwrap();
@@ -217,7 +217,7 @@ fn stale_selection_responses_cannot_change_the_new_refresh_or_send_followup_read
             .runtime
             .send_command(
                 &key.session,
-                crate::pi::agent::runtime::intent_from_command(command).unwrap(),
+                crate::pi::agent::commands::intent_from_command(command).unwrap(),
             )
             .unwrap();
         refresh(&mut h, &key);
@@ -264,7 +264,7 @@ fn accepted_history_survives_refresh_context_without_confirming_new_selection() 
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap();
     refresh(&mut h, &key);
@@ -322,7 +322,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
                 .unwrap(),
         )
         .unwrap();
@@ -402,7 +402,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"bash","command":"ls"}))
+            crate::pi::agent::commands::intent_from_command(json!({"type":"bash","command":"ls"}))
                 .unwrap(),
         )
         .unwrap();
@@ -422,7 +422,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
         )
         .unwrap();
     deliver(
@@ -496,7 +496,7 @@ fn identity_mismatch_quarantines_a_genuine_pending_history_response_in_the_same_
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap();
     refresh(&mut h, &key);
@@ -589,7 +589,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_state"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_state"})).unwrap(),
         )
         .unwrap();
     let historical = h
@@ -598,12 +598,12 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(json!({"type":"get_entries"})).unwrap(),
+            crate::pi::agent::commands::intent_from_command(json!({"type":"get_entries"})).unwrap(),
         )
         .unwrap();
     refresh(&mut h, &key);
     let before = public_snapshot(&mut h, &key);
-    let producer = minipi_pi::instrumentation::ObservationProducer::default();
+    let producer = minipi_agent_protocol::observation::ObservationProducer::default();
     let mut event = response(
         &key,
         generation,
@@ -613,7 +613,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         Some(json!({"sessionId":key.session.0,"sessionName":"PRIVATE_STALE_SENTINEL"})),
         None,
     );
-    event.observation = producer.observe(minipi_pi::instrumentation::ObservationSource::Stdout);
+    event.observation = producer.observe(minipi_agent_protocol::ObservationOrigin::Stdout);
     let expected = serde_json::to_value(event.observation.context(
         &logger,
         &key.session.0,
@@ -645,7 +645,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         )),
         None,
     );
-    allowed.observation = producer.observe(minipi_pi::instrumentation::ObservationSource::Stdout);
+    allowed.observation = producer.observe(minipi_agent_protocol::ObservationOrigin::Stdout);
     let history_context = serde_json::to_value(allowed.observation.context(
         &logger,
         &key.session.0,

@@ -64,6 +64,14 @@ implementation in `controller/authority/close.rs`.
 | Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
+The agent picker precedes the model and thinking controls. It displays immutable
+session ownership, not the mutable project default. Another agent requires an
+original confirmed preference receipt, then invokes the host's new-session sink;
+it never rebinds the source or consumes its draft. The actual source Dock group
+is revalidated after asynchronous Backend session admission. See
+[agent selection](src/panel/settings/agent.rs) and the
+[settings contract](../../docs/spec/sessions/session-settings-contract.md#project-agent-selection-and-immutable-session-ownership).
+
 The model and thinking triggers use the shared retained
 `minipi_component::picker::Picker`: grouped, searchable models and a compact
 non-searchable level list. The picker owns the popup, search and list entities,

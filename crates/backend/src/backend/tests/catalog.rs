@@ -1,4 +1,4 @@
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, NativeSessionRef, SavedHistory,
     SavedOpening, SavedSession,
 };
@@ -63,12 +63,14 @@ impl AgentCatalog for MemoryCatalog {
                     entries: vec![],
                     leaf_id: Some("independent-leaf".into()),
                 },
-                selection: minipi_agent::RecordedSelection {
-                    model: Some(minipi_agent::ModelIdentity::new("p", "a")),
-                    preceding_model_change: Some(minipi_agent::ModelIdentity::new(
+                selection: minipi_agent_protocol::RecordedSelection {
+                    model: Some(minipi_agent_protocol::ModelIdentity::new("p", "a")),
+                    preceding_model_change: Some(minipi_agent_protocol::ModelIdentity::new(
                         "router", "auto",
                     )),
-                    thinking: Some(minipi_agent::ThinkingLevel::Unknown("future".into())),
+                    thinking: Some(minipi_agent_protocol::ThinkingLevel::Unknown(
+                        "future".into(),
+                    )),
                     has_messages: true,
                 },
                 observation: Default::default(),
@@ -115,12 +117,14 @@ fn injected_catalog_opens_opaque_saved_handle_without_pi_files_or_runtime() {
     let recorded = resource.settings.recorded.as_ref().unwrap();
     assert_eq!(
         recorded.preceding_model_change,
-        Some(minipi_agent::ModelIdentity::new("router", "auto"))
+        Some(minipi_agent_protocol::ModelIdentity::new("router", "auto"))
     );
     assert!(recorded.has_messages);
     assert_eq!(
         recorded.thinking,
-        Some(minipi_agent::ThinkingLevel::Unknown("future".into()))
+        Some(minipi_agent_protocol::ThinkingLevel::Unknown(
+            "future".into()
+        ))
     );
     assert_eq!(
         h.worker.state.opening.native[&key.session],

@@ -91,6 +91,7 @@ fn public_retained_open_preserves_selected_composer_focus_range_and_existing_sta
                 handle.open_retained(
                     summary,
                     Some(minipi_api::commands::SessionInitialState {
+                        agent: None,
                         name: Some("must not replace".into()),
                         model: None,
                         thinking: None

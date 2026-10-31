@@ -78,7 +78,7 @@ fn long_model_and_factual_context_keep_toolbar_lanes_inside_both_appearances(
             "thinkingLevel":"xhigh"
         })
     ).unwrap());
-    source.resource.settings.levels = vec![minipi_agent::ThinkingLevel::Xhigh];
+    source.resource.settings.levels = vec![minipi_agent_protocol::ThinkingLevel::Xhigh];
     source.resource.settings.levels_model = Some(
         crate::panel::tests::decode_agent_model(
             serde_json::json!({"provider":"alpha","id":"shared","name":name,"reasoning":true}),

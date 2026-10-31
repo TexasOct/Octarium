@@ -206,7 +206,7 @@ impl Candidate {
     }
 }
 fn read_child(
-    catalog: &dyn minipi_agent::AgentCatalog,
+    catalog: &dyn minipi_agent_protocol::AgentCatalog,
     root: &Path,
     workspace: &minipi_domain::workspace::WorkspaceId,
     path: &Path,
@@ -553,7 +553,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let workspace = p.lease.session.workspace.workspace.clone();
             let execution_leaf = p.execution_leaf.clone();
             let tx = self.state.child_history.tx.clone();
-            let catalog = self.state.runtime.agent_catalog();
+            let catalog = match self.state.runtime.session_catalog(&p.owner) {
+                Ok(catalog) => catalog,
+                Err(error) => {
+                    let _ = tx.send(Loaded {
+                        serial,
+                        result: Err(error.to_string()),
+                    });
+                    continue;
+                }
+            };
             self.state
                 .runtime
                 .opening_workers()

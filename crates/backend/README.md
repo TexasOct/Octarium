@@ -27,6 +27,9 @@ private implementation paths are navigation targets, not cross-crate APIs.
 reader restricted to registered project roots. Call it off the foreground thread;
 it does not acquire a workspace slot, construct a runtime, or register a session.
 The UI/desktop caller owns asynchronous request/page identity and publication.
+`project_agent_settings_reader` is side-effect-free; `project_agent_selection`
+is a separate explicit durable mutation. Workspace-scoped `Query::ProjectAgentSettings`
+runs through retained background opening producers, never on the event pump.
 
 ## Typed Backend
 
@@ -186,10 +189,10 @@ cleanup; real PTYs exercise read/write/wait/resize failure, original context, on
 cleanup/panic/deadline and late physical join. These controls do not establish native
 UI/provider behavior or acceptance of the broader logging catalog.
 
-Live-session sends now use `minipi_agent::SessionIntent`; runtime intake carries
+Live-session sends now use `minipi_agent_protocol::SessionIntent`; runtime intake carries
 normalized domain events and typed correlated results. Pi owns their wire codecs.
 Saved opening, discovery, captured history previews and retained selection now use
-`minipi_agent::AgentCatalog` and semantic settings values. `RuntimeDependencies::from_catalog`
+`minipi_agent_protocol::AgentCatalog` and semantic settings values. `RuntimeDependencies::from_catalog`
 injects the same catalog into host storage policy, worker reads and project defaults;
 Pi composition owns the concrete implementation. Active child commands use the
 optional `SubagentObserver` port and typed discovered capabilities; passive facts
@@ -213,16 +216,18 @@ semantic outcomes and deadlines remain independently owned.
 
 ## Agent dependency boundary
 
-Production depends on [minipi-agent](../agent/README.md); Pi is an explicit dev
-fixture dependency only. Desktop supplies `RuntimeDependencies::from_registration`
-with matching profile/catalog/factory. `AppServices`, direct Host constructors
+Production depends on [minipi-agent-protocol](../agent-protocol/README.md); Pi is an explicit dev
+fixture dependency only. Desktop supplies `RuntimeDependencies::from_registry`
+with Pi/Codex registrations and an explicit legacy key; single-registration
+composition remains supported. [AgentDirectory](src/agents.rs) owns access,
+project defaults, immutable session bindings, model conversion and dispatch. `AppServices`, direct Host constructors
 and `RuntimeService::with_catalog_runtime` require captured dependencies; none
 selects Pi or probes Node. Private unit fixtures compose Pi deliberately; test
 and integration dependencies on a concrete adapter are allowed and are not a
 production coupling to remove.
 
-The dependency graph is `Backend -> minipi-agent <- concrete adapter`. Desktop
-selects and injects the registration; `minipi-agent` never selects or depends on
+The dependency graph is `Backend -> minipi-agent-protocol <- concrete adapter`. Desktop
+injects registrations; Backend selects the session owner. `minipi-agent-protocol` never selects or depends on
 Pi (or another concrete implementation). Backend owns policy, adapters own native
 commands, decoding, process model and storage layout.
 
@@ -268,6 +273,6 @@ the title, while absent file retains the known file.
 The [non-Pi Owner flow](src/app/backend_host/owner/tests/neutral.rs) exercises real
 registration, scoped reservations, saved opening, prompt, stop/release, shared
 opaque conflict/retry and Pathless behavior. [Typed summary projection](src/backend/tests/projection_history/neutral_runtime.rs)
-checks stale context/generation fences; [dependency architecture](../agent/tests/architecture.rs)
+checks stale context/generation fences; [dependency architecture](../agent-protocol/tests/architecture.rs)
 checks production dependency graphs. These are scoped tests, not whole-workspace
 or native/provider acceptance.

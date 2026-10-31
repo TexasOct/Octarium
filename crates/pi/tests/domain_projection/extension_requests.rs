@@ -85,7 +85,7 @@ fn dialog_timeout_expires_without_sending_a_late_response() {
     let mut state = ConversationState::default();
     state.apply(PiEvent::ExtensionRequest(ExtensionRequest {
         id: "request-1".into(),
-        method: minipi_pi::protocol::ExtensionMethod::Confirm,
+        method: minipi_domain::session::message::ExtensionMethod::Confirm,
         title: Some("Continue?".into()),
         message: None,
         options: Vec::new(),

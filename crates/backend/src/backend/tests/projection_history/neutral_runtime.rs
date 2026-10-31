@@ -1,7 +1,7 @@
 //! Actual Backend admission/projection with no Pi wire record in the event path.
 use std::time::Instant;
 
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentResponse, ResponsePayload, SessionSelection,
     response::SelectionMetadata,
 };
@@ -20,7 +20,7 @@ fn envelope(key: &minipi_api::SessionKey, generation: u64, kind: AgentEvent) -> 
     AgentEnvelope {
         session_id: key.session.clone(),
         generation,
-        observation: minipi_agent::AgentObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         kind,
     }
 }
@@ -32,14 +32,14 @@ fn selection(request: String, id: &str) -> AgentResponse {
         error: None,
         payload: ResponsePayload::Selection(Ok(SessionSelection {
             session_id: id.into(),
-            model: Some(minipi_agent::AvailableModel {
+            model: Some(minipi_agent_protocol::AvailableModel {
                 provider: "neutral".into(),
                 id: "chosen".into(),
                 name: "Chosen".into(),
                 reasoning: false,
                 metadata: Default::default(),
             }),
-            thinking_level: Some(minipi_agent::ThinkingLevel::Off),
+            thinking_level: Some(minipi_agent_protocol::ThinkingLevel::Off),
             is_streaming: Some(false),
             is_compacting: None,
             ..Default::default()
@@ -54,18 +54,18 @@ fn selection(request: String, id: &str) -> AgentResponse {
 }
 
 struct ReasoningProfile(bool);
-impl minipi_agent::AgentProfile for ReasoningProfile {
-    fn identity(&self) -> minipi_agent::AgentIdentity {
-        minipi_agent::AgentIdentity {
-            key: minipi_agent::AgentKey::new("neutral-selection"),
+impl minipi_agent_protocol::AgentProfile for ReasoningProfile {
+    fn identity(&self) -> minipi_agent_protocol::AgentIdentity {
+        minipi_agent_protocol::AgentIdentity {
+            key: minipi_agent_protocol::AgentKey::new("neutral-selection"),
             display_name: "Neutral selection".into(),
             version: Default::default(),
         }
     }
-    fn capabilities(&self) -> minipi_agent::AgentCapabilities {
-        let capabilities = minipi_agent::AgentCapabilities::none();
+    fn capabilities(&self) -> minipi_agent_protocol::AgentCapabilities {
+        let capabilities = minipi_agent_protocol::AgentCapabilities::none();
         if self.0 {
-            capabilities.with(minipi_agent::Capability::ThinkingLevels)
+            capabilities.with(minipi_agent_protocol::Capability::ThinkingLevels)
         } else {
             capabilities
         }
@@ -73,12 +73,13 @@ impl minipi_agent::AgentProfile for ReasoningProfile {
 }
 
 struct ModelOnlyProfile;
-impl minipi_agent::AgentProfile for ModelOnlyProfile {
-    fn identity(&self) -> minipi_agent::AgentIdentity {
+impl minipi_agent_protocol::AgentProfile for ModelOnlyProfile {
+    fn identity(&self) -> minipi_agent_protocol::AgentIdentity {
         ReasoningProfile(false).identity()
     }
-    fn capabilities(&self) -> minipi_agent::AgentCapabilities {
-        minipi_agent::AgentCapabilities::none().with(minipi_agent::Capability::ModelSwitch)
+    fn capabilities(&self) -> minipi_agent_protocol::AgentCapabilities {
+        minipi_agent_protocol::AgentCapabilities::none()
+            .with(minipi_agent_protocol::Capability::ModelSwitch)
     }
 }
 
@@ -126,7 +127,7 @@ fn dormant_startup_model_choice_does_not_require_live_model_switching() {
         harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
     let key = h.session_key("startup-model-only");
     h.worker.open_session(key.clone()).unwrap();
-    let model = minipi_agent::AvailableModel {
+    let model = minipi_agent_protocol::AvailableModel {
         provider: "native".into(),
         id: "fixed".into(),
         name: "Fixed".into(),
@@ -306,7 +307,7 @@ fn agent_without_reasoning_completes_settings_and_history_without_thinking_reads
         assert_eq!(h.command_count("get_entries"), 1);
         let history = AgentResponse {
             id: Some(h.issued("get_entries")),
-            command: Some(minipi_agent::SessionOperation::ReadHistory),
+            command: Some(minipi_agent_protocol::SessionOperation::ReadHistory),
             success: true,
             error: None,
             payload: ResponsePayload::History(Some(
@@ -462,7 +463,10 @@ fn normalized_commandless_selection_adopts_once_and_preserves_missing_activity_f
         .worker
         .state
         .runtime
-        .send_command(&key.session, minipi_agent::SessionIntent::ReadSelection)
+        .send_command(
+            &key.session,
+            minipi_agent_protocol::SessionIntent::ReadSelection,
+        )
         .unwrap();
     h.worker
         .state
@@ -535,7 +539,10 @@ fn normalized_foreign_identity_quarantines_stale_context_but_stale_generation_ca
             .worker
             .state
             .runtime
-            .send_command(&key.session, minipi_agent::SessionIntent::ReadSelection)
+            .send_command(
+                &key.session,
+                minipi_agent_protocol::SessionIntent::ReadSelection,
+            )
             .unwrap();
         let settings = &mut h
             .worker
@@ -668,7 +675,10 @@ fn typed_selection_without_supplemental_metadata_projects_summary_only_in_curren
         .worker
         .state
         .runtime
-        .send_command(&key.session, minipi_agent::SessionIntent::ReadSelection)
+        .send_command(
+            &key.session,
+            minipi_agent_protocol::SessionIntent::ReadSelection,
+        )
         .unwrap();
     let mut response = selection(request.clone(), &key.session.0);
     response.selection_metadata = None;
@@ -732,7 +742,10 @@ fn typed_selection_without_supplemental_metadata_projects_summary_only_in_curren
         .worker
         .state
         .runtime
-        .send_command(&key.session, minipi_agent::SessionIntent::ReadSelection)
+        .send_command(
+            &key.session,
+            minipi_agent_protocol::SessionIntent::ReadSelection,
+        )
         .unwrap();
     response.id = Some(request);
     deliver_neutral(
@@ -761,7 +774,10 @@ fn typed_selection_without_supplemental_metadata_projects_summary_only_in_curren
         .worker
         .state
         .runtime
-        .send_command(&key.session, minipi_agent::SessionIntent::ReadSelection)
+        .send_command(
+            &key.session,
+            minipi_agent_protocol::SessionIntent::ReadSelection,
+        )
         .unwrap();
     response.id = Some(request);
     let ResponsePayload::Selection(Ok(snapshot)) = &mut response.payload else {

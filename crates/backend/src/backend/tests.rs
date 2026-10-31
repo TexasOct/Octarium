@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent::RecordedSelection;
+use minipi_agent_protocol::RecordedSelection;
 use minipi_api::{
     Backend, ErrorCode, QueryResult,
     commands::Command,
@@ -32,7 +32,7 @@ use crate::{
     domain::SessionId,
     files::{WorkspaceService, api::FileServiceAdapter},
     persistence::{DraftStore, UiMetadataStore},
-    pi::runtime::RuntimeEvent,
+    pi::process::RuntimeEvent,
     runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
     workspaces::api::WorkspaceRegistryAdapter,
@@ -201,10 +201,10 @@ fn image_rpc_refusal_and_unconsumed_exit_restore_without_replay() {
         );
         if !refused {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: lease.generation,
-                kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
+                kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
             });
             h.drain_runtime();
         }
@@ -269,10 +269,10 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
     h.worker.inner.run_once();
     let request = h.issued("clear_queue");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"queue_update","steering":[],"followUp":[]}),
         )),
     });
@@ -313,8 +313,8 @@ fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
         RequestPoll::Ready(Ok(_))
     ));
     let request = h.issued("prompt");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, {"type":"image","data":&*image.data,"mimeType":image.mime_type}]}}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, {"type":"image","data":&*image.data,"mimeType":image.mime_type}]}}))) });
     h.drain_runtime();
     h.reply(
         &key,
@@ -1102,10 +1102,10 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
     h.worker.inner.run_once();
     let issued = h.issued("clear_queue");
     let event = RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"response","id":issued,"command":"clear_queue","success":true,"data":queue_text()}),
         )),
     };
@@ -1129,7 +1129,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
     let replacement = runtime
         .lock()
         .unwrap()
-        .start(minipi_agent::AgentLaunchRequest {
+        .start(minipi_agent_protocol::AgentLaunchRequest {
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
             storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -1333,10 +1333,10 @@ fn queue_control_exit_poison_and_close_end_owned_phases_without_replay() {
             match failure {
                 "exit" => {
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
-                        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation: lease.generation,
-                        kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
+                        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
                     });
                     h.drain_runtime();
                 }
@@ -1562,8 +1562,8 @@ fn queue_control_foreign_unknown_wrong_kind_and_stale_generation_cannot_authoriz
     );
     h.reply(&other, foreign_generation, &clear, true, Some(queue_text()));
     h.reply(&key, foreign_generation, &clear, true, Some(queue_text()));
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
     h.drain_runtime();
     assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
     assert_eq!(h.command_count("abort"), 0);
@@ -1592,7 +1592,7 @@ fn queue_control_actual_replacement_is_untouched_and_late_clear_cannot_abort() {
         let replacement = runtime
             .lock()
             .unwrap()
-            .start(minipi_agent::AgentLaunchRequest {
+            .start(minipi_agent_protocol::AgentLaunchRequest {
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
                 storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -2095,7 +2095,7 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
         let replacement = runtime
             .lock()
             .unwrap()
-            .start(minipi_agent::AgentLaunchRequest {
+            .start(minipi_agent_protocol::AgentLaunchRequest {
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
                 storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -2296,10 +2296,10 @@ fn exact_release_natural_exit_after_commit_is_evidence_before_commit_is_stale() 
             None
         };
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(0) },
+            kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(0) },
         });
         h.worker.state.runtime.request_poll();
         h.run_jobs();
@@ -3056,7 +3056,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
             assert_eq!(
                 trace.starts[0].4.thinking,
-                Some(minipi_agent::ThinkingLevel::High)
+                Some(minipi_agent_protocol::ThinkingLevel::High)
             );
             drop(trace);
             assert_eq!(h.command_count("prompt"), 1);
@@ -3080,7 +3080,7 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         .runtime
         .send_command(
             &key.session,
-            crate::pi::agent::runtime::intent_from_command(
+            crate::pi::agent::commands::intent_from_command(
                 serde_json::json!({"type":"get_entries"}),
             )
             .unwrap(),
@@ -3090,10 +3090,10 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         "entries":[{"type":"message","id":"advanced","parentId":null,
         "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.worker.state.runtime.request_poll();
     h.run_jobs(); // completed correlated batch awaiting actual projection
@@ -3310,7 +3310,7 @@ fn first_prompt_replaces_a_pre_read_rename_retry_with_eligible_selection() {
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(minipi_agent::ThinkingLevel::High)
+        Some(minipi_agent_protocol::ThinkingLevel::High)
     );
     drop(trace);
     assert_eq!(h.command_count("prompt"), 1);
@@ -3371,7 +3371,7 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
             // The adapter creates a replacement generation; the service still
             // owns its original lease and must refuse the actual send.
             guard
-                .start(minipi_agent::AgentLaunchRequest {
+                .start(minipi_agent_protocol::AgentLaunchRequest {
                     session: key.session.clone(),
                     workspace: h.project_root.to_path_buf(),
                     storage_root: Some(h._dir.path().join("sessions").to_path_buf()),
@@ -3424,7 +3424,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 .runtime
                 .send_command(
                     &key.session,
-                    crate::pi::agent::runtime::intent_from_command(
+                    crate::pi::agent::commands::intent_from_command(
                         serde_json::json!({"type":"get_entries"}),
                     )
                     .unwrap(),
@@ -3434,10 +3434,10 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 "entries":[{"type":"message","id":"advanced","parentId":null,
                     "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
-                kind: crate::pi::runtime::RuntimeEventKind::Record(
+                kind: crate::pi::process::RuntimeEventKind::Record(
                     crate::pi::protocol::decode_record(raw),
                 ),
             });
@@ -3600,7 +3600,7 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
         assert_eq!(
             trace.starts[0].4.thinking,
-            Some(minipi_agent::ThinkingLevel::High)
+            Some(minipi_agent_protocol::ThinkingLevel::High)
         );
         drop(trace);
         assert_eq!(h.command_count("set_session_name"), 0);
@@ -3650,7 +3650,7 @@ fn first_prompt_captures_a_late_explicit_choice_after_catalog_before_history() {
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "b");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(minipi_agent::ThinkingLevel::Off)
+        Some(minipi_agent_protocol::ThinkingLevel::Off)
     );
     drop(trace);
     assert_eq!(h.command_count("prompt"), 1);
@@ -3702,7 +3702,7 @@ fn first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_sele
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(minipi_agent::ThinkingLevel::High)
+        Some(minipi_agent_protocol::ThinkingLevel::High)
     );
     assert_eq!(trace.commands.last().unwrap().2["message"], "same");
     drop(trace);
@@ -4456,7 +4456,7 @@ fn extension_expired_dialog_refuses_lifecycle_runtime_and_mutex_guards() {
                 let replacement = runtime
                     .lock()
                     .unwrap()
-                    .start(minipi_agent::AgentLaunchRequest {
+                    .start(minipi_agent_protocol::AgentLaunchRequest {
                         session: key.session.clone(),
                         workspace: h.project_root.to_path_buf(),
                         storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -4766,7 +4766,7 @@ fn api_workspace_prepare_invalidates_held_opening_before_and_after_cancel() {
     }
 }
 
-fn local_catalog(default: &str) -> minipi_agent::ModelCatalog {
+fn local_catalog(default: &str) -> minipi_agent_protocol::ModelCatalog {
     serde_json::from_value(serde_json::json!({
         "models":[{"provider":"p","id":"a","name":"A","reasoning":true},{"provider":"p","id":"b","name":"B","reasoning":false}],
         "capabilities":[
@@ -4790,16 +4790,16 @@ struct RuntimeTrace {
     commands: Vec<(SessionId, String, serde_json::Value)>,
     extension_responses: Vec<(SessionId, crate::pi::protocol::ExtensionUiResponse)>,
     events: Vec<RuntimeEvent>,
-    neutral_events: Vec<minipi_agent::AgentEnvelope>,
+    neutral_events: Vec<minipi_agent_protocol::AgentEnvelope>,
     poll_barrier: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
 }
 
 /// A deterministic empty offline catalog for the harness's settings reads.
-fn read_test_offline_settings() -> minipi_agent::ModelCatalog {
-    minipi_agent::ModelCatalog {
+fn read_test_offline_settings() -> minipi_agent_protocol::ModelCatalog {
+    minipi_agent_protocol::ModelCatalog {
         models: Vec::new(),
         capabilities: Vec::new(),
-        default: minipi_agent::ModelDefaults {
+        default: minipi_agent_protocol::ModelDefaults {
             model: None,
             thinking: None,
         },
@@ -4822,7 +4822,7 @@ struct FakeRuntime {
     subagents_unavailable: bool,
 }
 
-impl minipi_agent::QueueCustody for FakeRuntime {
+impl minipi_agent_protocol::QueueCustody for FakeRuntime {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // This fixture's trace.events survives stop/replacement and poll takes
         // every original frame without generation filtering. No join/drain
@@ -4836,14 +4836,14 @@ impl minipi_agent::QueueCustody for FakeRuntime {
 }
 
 impl RuntimeAdapter for FakeRuntime {
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
         if self.subagents_unavailable {
             None
         } else {
             Some(self)
         }
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
         Some(self)
     }
     fn set_event_ready_wake(&mut self, wake: Option<EventReadyWake>) {
@@ -4864,8 +4864,8 @@ impl RuntimeAdapter for FakeRuntime {
 
     fn start(
         &mut self,
-        request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         let session_id = request.session;
         let workspace = request.workspace.as_path();
         let session_root = request
@@ -4875,7 +4875,7 @@ impl RuntimeAdapter for FakeRuntime {
         let session_file = request
             .resume
             .as_ref()
-            .and_then(minipi_agent::NativeSessionRef::as_file);
+            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
         let selection = &request.selection;
         (|| -> anyhow::Result<u64> {
             self.start_calls += 1;
@@ -4894,7 +4894,7 @@ impl RuntimeAdapter for FakeRuntime {
             self.running.insert(session_id, self.next_generation);
             Ok(self.next_generation)
         })()
-        .map_err(|error| minipi_agent::AgentStartError::Transport {
+        .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",
             reason: "unknown",
@@ -4904,9 +4904,9 @@ impl RuntimeAdapter for FakeRuntime {
     fn send(
         &mut self,
         session_id: &SessionId,
-        command: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        let command = crate::pi::agent::runtime::encode_intent(command)?;
+        command: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        let command = crate::pi::agent::commands::encode_intent(command)?;
 
         if let Some(error) = self.send_error.clone() {
             return Err(error);
@@ -4916,7 +4916,7 @@ impl RuntimeAdapter for FakeRuntime {
         trace
             .commands
             .push((session_id.clone(), id.clone(), command));
-        Ok(minipi_agent::Receipt::new(id))
+        Ok(minipi_agent_protocol::Receipt::new(id))
     }
 
     fn stop(&mut self, session_id: &SessionId, _timeout: Duration) -> RuntimeStopOutcome {
@@ -4936,7 +4936,7 @@ impl RuntimeAdapter for FakeRuntime {
     fn extension_response_typed(
         &mut self,
         session_id: &SessionId,
-        response: minipi_agent::ExtensionReply,
+        response: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         let response: crate::pi::protocol::ExtensionUiResponse = response.into();
 
@@ -4952,7 +4952,7 @@ impl RuntimeAdapter for FakeRuntime {
     }
 
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::runtime::RuntimeEvent> = {
+        let events: Vec<crate::pi::process::RuntimeEvent> = {
             let barrier = self.trace.lock().unwrap().poll_barrier.take();
             if let Some((entered, release)) = barrier {
                 let _ = entered.send(());
@@ -4962,7 +4962,7 @@ impl RuntimeAdapter for FakeRuntime {
             for event in &events {
                 if matches!(
                     event.kind,
-                    crate::pi::runtime::RuntimeEventKind::Exited { .. }
+                    crate::pi::process::RuntimeEventKind::Exited { .. }
                 ) && self.running.get(&event.session_id) == Some(&event.generation)
                 {
                     self.running.remove(&event.session_id);
@@ -4974,7 +4974,7 @@ impl RuntimeAdapter for FakeRuntime {
             .into_iter()
             .map(|event| {
                 let accepted = match &event.kind {
-                    crate::pi::runtime::RuntimeEventKind::Record(
+                    crate::pi::process::RuntimeEventKind::Record(
                         crate::pi::protocol::DecodedRecord::Response(response),
                     ) => self
                         .trace
@@ -5239,7 +5239,7 @@ fn harness_with_catalog_policy(
     opening: Option<WorkerSpawner>,
     discovery: Option<WorkerSpawner>,
     preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
-    catalog: Option<Arc<dyn minipi_agent::AgentCatalog>>,
+    catalog: Option<Arc<dyn minipi_agent_protocol::AgentCatalog>>,
 ) -> Harness {
     harness_with_agent_policy(
         opening,
@@ -5254,8 +5254,8 @@ fn harness_with_agent_policy(
     opening: Option<WorkerSpawner>,
     discovery: Option<WorkerSpawner>,
     preview: Option<crate::sessions::service::HistoryPreviewPolicy>,
-    catalog: Option<Arc<dyn minipi_agent::AgentCatalog>>,
-    profile: Arc<dyn minipi_agent::AgentProfile>,
+    catalog: Option<Arc<dyn minipi_agent_protocol::AgentCatalog>>,
+    profile: Arc<dyn minipi_agent_protocol::AgentProfile>,
 ) -> Harness {
     let dir = tempdir().unwrap();
     let project_root = dir.path().join("project");
@@ -5652,10 +5652,10 @@ impl Harness {
             raw["error"] = "fixture rejection".into();
         }
         self.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
                 raw,
             )),
         });
@@ -5761,7 +5761,7 @@ impl Harness {
     }
 
     /// Replaces the offline catalog reader for the failure path.
-    fn set_offline_reader(&mut self, reader: minipi_agent::ModelCatalogReader) {
+    fn set_offline_reader(&mut self, reader: minipi_agent_protocol::ModelCatalogReader) {
         self.worker.set_offline_reader(reader);
     }
 }
@@ -7152,10 +7152,10 @@ fn stale_state_keeps_identity_quarantine_and_exit_invalidates_confirmation_witho
     h.thinking_setter(&key);
     let count = h.command_count("set_thinking_level");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
+        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
     });
     h.drain_runtime();
     let settings = h.settings_snapshot(&key);
@@ -7202,7 +7202,7 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
         ),
     ] {
         let mut h = harness();
-        let catalog: minipi_agent::ModelCatalog = serde_json::from_value(serde_json::json!({
+        let catalog: minipi_agent_protocol::ModelCatalog = serde_json::from_value(serde_json::json!({
             "models":[{"provider":"p","id":"m","name":"Model","reasoning":true}],
             "capabilities":[{"model":{"provider":"p","modelId":"m"},"levels":["low","high"],"defaultThinking":"high","continuationThinking":"low","isVirtual":false}],
             "default":{"model":{"provider":"p","modelId":"m"},"thinking":"high"}
@@ -7269,10 +7269,10 @@ fn dormant_choices_preserve_accepted_setter_failure_until_explicit_recovery() {
             assert_eq!(query(&mut h).failure.unwrap().code, expected);
         }
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(1) },
+            kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
         });
         h.drain_runtime();
         assert!(h.worker.attached_generation(&key).is_none());
@@ -8109,7 +8109,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
     use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
     let mut h = harness();
     let catalog = |default: &str| {
-        serde_json::from_value::<minipi_agent::ModelCatalog>(serde_json::json!({
+        serde_json::from_value::<minipi_agent_protocol::ModelCatalog>(serde_json::json!({
         "models": [
             {"provider":"p","id":"a","name":"A","reasoning":true},
             {"provider":"p","id":"b","name":"B","reasoning":false}
@@ -8162,7 +8162,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
             .settings
             .startup_selection()
             .thinking,
-        Some(minipi_agent::ThinkingLevel::High)
+        Some(minipi_agent_protocol::ThinkingLevel::High)
     );
     assert!(matches!(
         submit(
@@ -8233,7 +8233,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
         .get_mut(&a.session)
         .unwrap()
         .settings
-        .levels_model = Some(minipi_agent::ModelIdentity {
+        .levels_model = Some(minipi_agent_protocol::ModelIdentity {
         provider: "p".into(),
         id: "b".into(),
     });
@@ -8258,9 +8258,15 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
         .settings
         .startup_selection();
     assert_eq!(selected_a.model.unwrap().id, "a");
-    assert_eq!(selected_a.thinking, Some(minipi_agent::ThinkingLevel::Low));
+    assert_eq!(
+        selected_a.thinking,
+        Some(minipi_agent_protocol::ThinkingLevel::Low)
+    );
     assert_eq!(selected_b.model.unwrap().id, "b");
-    assert_eq!(selected_b.thinking, Some(minipi_agent::ThinkingLevel::Off));
+    assert_eq!(
+        selected_b.thinking,
+        Some(minipi_agent_protocol::ThinkingLevel::Off)
+    );
     for key in [&a, &b] {
         let settings = h.settings_snapshot(key);
         assert!(
@@ -8696,10 +8702,10 @@ fn routed_extension(
 ) -> minipi_api::identity::ExtensionRequestVersion {
     let generation = h.worker.attached_generation(key).unwrap();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","id":request,"method":method,"timeout":timeout}),
         )),
     });
@@ -9100,9 +9106,9 @@ fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_o
         .is_err()
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
     });
     h.drain_runtime();
     let current = public_snapshot(&mut h, &key);
@@ -9210,10 +9216,10 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
         assert_eq!(extension_error(&refused), expected);
     }
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation + 500,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","id":"guarded","method":"confirm"}),
         )),
     });
@@ -9352,7 +9358,7 @@ fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
     runtime
         .lock()
         .unwrap()
-        .start(minipi_agent::AgentLaunchRequest {
+        .start(minipi_agent_protocol::AgentLaunchRequest {
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
             storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -9953,7 +9959,7 @@ fn snapshot_model_levels_use_exact_capabilities_and_current_runtime_override() {
         .get_mut(&key.session)
         .unwrap()
         .settings;
-    settings.levels = vec![minipi_agent::ThinkingLevel::Low];
+    settings.levels = vec![minipi_agent_protocol::ThinkingLevel::Low];
     let snapshot = h.settings_snapshot(&key);
     assert_eq!(levels(&snapshot, "a"), ["low"]);
     assert_eq!(levels(&snapshot, "b"), ["off"]);
@@ -10064,10 +10070,10 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
             .all(|model| model.levels.is_empty())
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Exited { code: Some(0) },
+        kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(0) },
     });
     h.drain_runtime();
     let dormant = projection_equivalence(&mut h, &key, &observation.subscription);
@@ -10748,10 +10754,10 @@ fn editor_event(
     raw: serde_json::Value,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
@@ -11086,10 +11092,10 @@ fn editor_observation_lifecycle_exit_idle_quarantine_close_and_resource_refusal_
         let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
         match transition {
             "exit" => h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
-                kind: crate::pi::runtime::RuntimeEventKind::Exited { code: None },
+                kind: crate::pi::process::RuntimeEventKind::Exited { code: None },
             }),
             "idle" => {
                 h.worker.state.runtime.set_active_work(&key.session, false);
@@ -11265,8 +11271,8 @@ fn editor_observation_first_attachment_pump_survives_opening_token_transition() 
     h.worker.state.runtime.drain(Duration::from_millis(4));
     let before = public_snapshot(&mut h, &key);
     assert!(before.generation.is_none());
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id: key.session.clone(), generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"first attached event"}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+session_id: key.session.clone(), generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"first attached event"}))) });
     h.run_jobs();
     let observation = h.backend.snapshot_subscribe(vec![], None).unwrap();
     h.worker.inner.pump();
@@ -11460,10 +11466,10 @@ fn editor_retirement_held_admission_refuses_retained_batch_and_invalidates_once(
         })
         .unwrap();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation: old.lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"retained retirement arrival"}),
         )),
     });
@@ -11540,10 +11546,10 @@ fn editor_retirement_active_contention_preserves_observation_and_later_arrival_m
         .unwrap();
     let sends = h.trace.lock().unwrap().commands.clone();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation: old.lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request","method":"set_editor_text","text":"contended arrival"}),
         )),
     });
@@ -12203,50 +12209,60 @@ fn opening_producer_poison_and_exhaustion_keep_distinct_terminal_errors() {
 
 mod catalog;
 
-impl minipi_agent::SubagentObserver for FakeRuntime {
+impl minipi_agent_protocol::SubagentObserver for FakeRuntime {
     fn validate(
         &mut self,
-        action: &minipi_agent::SubagentAction,
+        _: &SessionId,
+        action: &minipi_agent_protocol::SubagentAction,
     ) -> Result<(), RuntimeCommandError> {
         crate::pi::agent::subagents::encode_action(action).map(|_| ())
     }
     fn discover(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        self.send(session, minipi_agent::SessionIntent::DiscoverCommands)
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        self.send(
+            session,
+            minipi_agent_protocol::SessionIntent::DiscoverCommands,
+        )
     }
     fn refresh(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        self.send_child_fixture(session, minipi_agent::SubagentAction::Refresh)
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        self.send_child_fixture(session, minipi_agent_protocol::SubagentAction::Refresh)
     }
     fn inspect(
         &mut self,
         session: &SessionId,
         request: minipi_domain::session::subagents::SubagentInspectionRequest,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        self.send_child_fixture(session, minipi_agent::SubagentAction::Inspect(request))
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        self.send_child_fixture(
+            session,
+            minipi_agent_protocol::SubagentAction::Inspect(request),
+        )
     }
     fn steer(
         &mut self,
         session: &SessionId,
         request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
-        self.send_child_fixture(session, minipi_agent::SubagentAction::Steer(request))
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        self.send_child_fixture(
+            session,
+            minipi_agent_protocol::SubagentAction::Steer(request),
+        )
     }
 }
 impl FakeRuntime {
     fn send_child_fixture(
         &mut self,
         session: &SessionId,
-        action: minipi_agent::SubagentAction,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        action: minipi_agent_protocol::SubagentAction,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         let command = crate::pi::agent::subagents::encode_action(&action)?;
         self.send(
             session,
-            crate::pi::agent::runtime::intent_from_command(command)?,
+            crate::pi::agent::commands::intent_from_command(command)?,
         )
     }
 }

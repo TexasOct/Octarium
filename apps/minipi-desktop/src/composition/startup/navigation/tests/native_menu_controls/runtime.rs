@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentLaunchRequest, AgentObservation,
     AgentResponse, AgentRuntimeHost, AgentStartError, AgentStatus, AgentStopOutcome, AgentWake,
     Receipt, ResponsePayload, SessionIntent, SessionSelection, ThinkingLevel,
@@ -139,7 +139,7 @@ impl AgentRuntimeHost for MenuRuntime {
                 delivery,
             } => {
                 assert!(images.is_empty());
-                assert_eq!(delivery, minipi_agent::PromptDelivery::Now);
+                assert_eq!(delivery, minipi_agent_protocol::PromptDelivery::Now);
                 self.trace.lock().unwrap().prompts.push(text);
                 session.streaming = true;
                 fact = Some(SessionEvent::AgentStart);
@@ -180,7 +180,7 @@ impl AgentRuntimeHost for MenuRuntime {
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), AgentCommandError> {
         panic!("menu fixture has no extension dialogs")
     }

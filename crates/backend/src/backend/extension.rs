@@ -1,7 +1,7 @@
 //! Dialog incarnation authority; request details and deadlines stay in domain.
 use std::{collections::HashMap, num::NonZeroU64, time::Instant};
 
-use minipi_agent::{ExtensionReply, intent::ExtensionAnswer as AgentAnswer};
+use minipi_agent_protocol::{ExtensionReply, intent::ExtensionAnswer as AgentAnswer};
 use minipi_api::{
     BackendError, CommandResult, ErrorCode,
     commands::ExtensionAnswer,

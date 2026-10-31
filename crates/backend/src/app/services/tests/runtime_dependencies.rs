@@ -18,21 +18,21 @@ impl RuntimeAdapter for ObservedRuntime {
     }
     fn start(
         &mut self,
-        _request: minipi_agent::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent::AgentStartError> {
+        _request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
         panic!("construction control must not start a session")
     }
     fn send(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::SessionIntent,
-    ) -> Result<minipi_agent::Receipt, RuntimeCommandError> {
+        _: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
         panic!("construction control must not deliver a command")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent::ExtensionReply,
+        _: minipi_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         panic!("construction control must not deliver an extension response")
     }
@@ -40,7 +40,7 @@ impl RuntimeAdapter for ObservedRuntime {
         panic!("construction control owns no runtime lease")
     }
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::runtime::RuntimeEvent> = Vec::new();
+        let events: Vec<crate::pi::process::RuntimeEvent> = Vec::new();
         events.into_iter().map(Into::into).collect()
     }
 }

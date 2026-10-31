@@ -1,7 +1,8 @@
+use minipi_domain::session::message::ContentBlock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ContentBlock, codec};
+use super::codec;
 
 /// Known Pi content blocks. The Value adapter preserves unrecognized payloads.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

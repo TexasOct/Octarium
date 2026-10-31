@@ -55,6 +55,8 @@ pub struct InitialModel {
 /// An already retained Session keeps its current state.
 #[derive(Clone, Debug, Default)]
 pub struct SessionInitialState {
+    /// Immutable adapter identity requested only for a new opening.
+    pub agent: Option<String>,
     pub name: Option<String>,
     pub model: Option<InitialModel>,
     pub thinking: Option<ThinkingChoice>,
@@ -84,6 +86,12 @@ pub enum Command {
     },
     CreateSession {
         workspace: WorkspaceKey,
+    },
+    /// Backend atomically admits membership and immutable agent ownership
+    /// before client snapshots or a mounted panel can publish the session.
+    CreateSessionInitialized {
+        workspace: WorkspaceKey,
+        initial: SessionInitialState,
     },
     /// Explicitly starts or joins the runtime of an already open session,
     /// without submitting a prompt or changing its native name. Admission does
@@ -212,6 +220,11 @@ pub enum Command {
     },
     UpdateProject {
         project: ProjectMetadata,
+    },
+    /// Changes the project default for future sessions, never existing ownership.
+    SetProjectAgent {
+        project: ProjectId,
+        agent: String,
     },
     RemoveProject {
         project: ProjectId,

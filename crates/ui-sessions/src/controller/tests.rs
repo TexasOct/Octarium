@@ -18,6 +18,7 @@ use gpui_kit::{
     Window, div,
 };
 use minipi_backend::sessions::service::MAX_START_RETRIES;
+use minipi_domain::session::message::{ExtensionMethod, ExtensionRequest};
 use runtime::FakeRuntime;
 use serde_json::{Value, json};
 
@@ -25,8 +26,8 @@ use super::{CommandFeedback, DrainResult, EVENT_QUOTA, OpenResult, SessionContro
 use crate::{
     domain::{ConversationPhase, DiagnosticOrigin, RuntimeState, SessionId, TimelineItem},
     pi::{
-        protocol::{DecodedRecord, ExtensionMethod, ExtensionRequest, PiEvent, RpcResponse},
-        runtime::{RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStopOutcome},
+        process::{RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStopOutcome},
+        protocol::{DecodedRecord, PiEvent, RpcResponse},
     },
     resource::{ClosePhase, CloseRequest, ComposerMode, SessionResource, StopDirective},
 };
@@ -69,7 +70,7 @@ fn probe(cx: &mut TestAppContext) -> (Probe, &mut VisualTestContext) {
 /// per-open and virtual-model discovery stay expressible.
 fn probe_with_reader(
     cx: &mut TestAppContext,
-    reader: crate::pi::offline::OfflineReader,
+    reader: minipi_agent_protocol::ModelCatalogReader,
 ) -> (Probe, &mut VisualTestContext) {
     probe_with_owner(cx, move |root| {
         owner::FixtureOwner::with_reader(root, reader)
@@ -370,7 +371,7 @@ fn settle_backend(probe: &Probe, cx: &mut VisualTestContext) -> DrainResult {
 
 fn pi_event(session: &SessionId, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -387,7 +388,7 @@ fn response_event(
     error: Option<&str>,
 ) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -403,7 +404,7 @@ fn response_event(
 
 fn exited(session: &SessionId, generation: u64) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Exited { code: Some(0) },

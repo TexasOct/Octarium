@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent::QueueCustody as _;
+use minipi_agent_protocol::QueueCustody as _;
 use serde_json::{Value, json};
 mod daily_identity;
 
@@ -80,13 +80,13 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
     let foreign = SessionId::new("foreign-custody");
     assert!(!supervisor.reserve(&foreign, 1));
     assert!(!supervisor.drained(&foreign, 1));
-    minipi_agent::QueueCustody::release(&mut supervisor, &foreign, 1);
+    minipi_agent_protocol::QueueCustody::release(&mut supervisor, &foreign, 1);
     let request = supervisor
         .send_command(&session, json!({"type":"prompt","message":"old"}))
         .unwrap();
     old_commands.recv_timeout(Duration::from_secs(1)).unwrap();
     let old_event = RuntimeEvent {
-        observation: crate::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation: 1,
         kind: response_record(&request),
@@ -124,14 +124,14 @@ fn retained_old_response_crosses_replacement_only_after_actual_reader_delivery_a
     assert_eq!(observed, vec![expected]);
     assert!(supervisor.drained(&session, 1));
     assert!(!supervisor.drained(&foreign, 1));
-    minipi_agent::QueueCustody::release(&mut supervisor, &foreign, 1);
+    minipi_agent_protocol::QueueCustody::release(&mut supervisor, &foreign, 1);
     assert!(supervisor.drained(&session, 1));
     assert_eq!(
         supervisor.pending_command(&session, &replacement_request),
         Some("prompt")
     );
     assert!(supervisor.poll().is_empty());
-    minipi_agent::QueueCustody::release(&mut supervisor, &session, 1);
+    minipi_agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(!supervisor.drained(&session, 1));
 }
 
@@ -151,7 +151,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
     {}
     let sender = supervisor.event_tx.clone();
     let event = RuntimeEvent {
-        observation: crate::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation: 1,
         kind: response_record(&request),
@@ -167,7 +167,7 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
     });
     started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
     assert_eq!(done_rx.try_recv(), Err(TryRecvError::Empty));
-    minipi_agent::QueueCustody::release(&mut supervisor, &session, 1);
+    minipi_agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(
         supervisor.event_tx.protects_generation(&session, 1),
         "second owner must retain the reader pin"
@@ -184,13 +184,13 @@ fn protected_response_backpressures_a_full_queue_after_reap_without_a_side_queue
         !supervisor.drained(&session, 1),
         "a live runtime is not a join/drain barrier"
     );
-    minipi_agent::QueueCustody::release(&mut supervisor, &session, 1);
+    minipi_agent_protocol::QueueCustody::release(&mut supervisor, &session, 1);
     assert!(!supervisor.event_tx.protects_generation(&session, 1));
 }
 
 fn stderr_event(session: &SessionId, generation: u64, line: &str) -> RuntimeEvent {
     RuntimeEvent {
-        observation: crate::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Stderr(line.to_owned()),
@@ -356,7 +356,7 @@ fn full_event_queue_counts_all_buffered_stderr_records_after_reap() {
         &sender,
         &reaped,
         RuntimeEvent {
-            observation: crate::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id,
             generation: 1,
             kind: RuntimeEventKind::Stderr("first".into()),
@@ -377,7 +377,9 @@ fn pending_commands_are_scoped_to_the_owning_session() {
     supervisor.runtimes.insert(a.clone(), a_handle);
     supervisor.runtimes.insert(b.clone(), b_handle);
 
-    let request_id = supervisor.prompt(&a, "hello", None).unwrap();
+    let request_id = supervisor
+        .send_command(&a, json!({"type":"prompt","message":"hello"}))
+        .unwrap();
     assert_eq!(supervisor.pending_command(&a, &request_id), Some("prompt"));
     assert_eq!(supervisor.pending_command(&b, &request_id), None);
     let sent = a_rx.recv().unwrap();
@@ -394,8 +396,12 @@ fn request_ids_stay_unique_across_sessions() {
     supervisor.runtimes.insert(a.clone(), a_handle);
     supervisor.runtimes.insert(b.clone(), b_handle);
 
-    let a_id = supervisor.prompt(&a, "a", None).unwrap();
-    let b_id = supervisor.prompt(&b, "b", None).unwrap();
+    let a_id = supervisor
+        .send_command(&a, json!({"type":"prompt","message":"a"}))
+        .unwrap();
+    let b_id = supervisor
+        .send_command(&b, json!({"type":"prompt","message":"b"}))
+        .unwrap();
     assert_ne!(a_id, b_id);
     assert_eq!(supervisor.pending_command(&a, &a_id), Some("prompt"));
     assert_eq!(supervisor.pending_command(&b, &a_id), None);
@@ -409,7 +415,7 @@ fn typed_requests_preserve_ids_delivery_and_pending_semantics() {
     use crate::protocol::{PiCommand, PiRequest};
     let (mut supervisor, session, command_rx) = supervisor_with_runtime(1, 1);
     let id = supervisor
-        .send_typed(&session, PiCommand::GetState)
+        .send_command(&session, serde_json::to_value(PiCommand::GetState).unwrap())
         .unwrap();
     assert_eq!(id, "gui-1");
     assert_eq!(
@@ -421,16 +427,19 @@ fn typed_requests_preserve_ids_delivery_and_pending_semantics() {
         id: Some("chosen".into()),
         command: PiCommand::Abort,
     };
-    assert_eq!(supervisor.send_typed(&session, request).unwrap(), "chosen");
-    let error = supervisor
-        .send_typed(&session, PiCommand::ClearQueue)
-        .unwrap_err();
-    assert!(
-        error
-            .downcast_ref::<RuntimeCommandError>()
-            .unwrap()
-            .is_backpressure()
+    assert_eq!(
+        supervisor
+            .send_command(&session, serde_json::to_value(request).unwrap())
+            .unwrap(),
+        "chosen"
     );
+    let error = supervisor
+        .send_command(
+            &session,
+            serde_json::to_value(PiCommand::ClearQueue).unwrap(),
+        )
+        .unwrap_err();
+    assert!(error.is_backpressure());
     assert_eq!(supervisor.pending.len(), 2);
     assert_eq!(
         command_rx.recv().unwrap(),
@@ -442,7 +451,10 @@ fn typed_requests_preserve_ids_delivery_and_pending_semantics() {
     );
     assert_eq!(
         supervisor
-            .send_typed(&session, PiCommand::ClearQueue)
+            .send_command(
+                &session,
+                serde_json::to_value(PiCommand::ClearQueue).unwrap()
+            )
             .unwrap(),
         "gui-4"
     );
@@ -452,7 +464,9 @@ fn typed_requests_preserve_ids_delivery_and_pending_semantics() {
 fn a_full_command_queue_reports_backpressure_without_registering_pending() {
     let (mut supervisor, session, command_rx) = supervisor_with_runtime(1, 1);
 
-    let first = supervisor.prompt(&session, "first", None).unwrap();
+    let first = supervisor
+        .send_command(&session, json!({"type":"prompt","message":"first"}))
+        .unwrap();
     assert_eq!(supervisor.pending_command(&session, &first), Some("prompt"));
     assert_eq!(supervisor.pending.len(), 1);
 
@@ -486,12 +500,7 @@ fn a_disconnected_command_queue_reports_disconnected_without_registering_pending
     assert_eq!(error.session_id(), Some(&session));
     assert!(supervisor.pending.is_empty());
 
-    // The anyhow surface keeps the typed cause inspectable for callers.
-    let error = supervisor
-        .send(&session, json!({"type":"abort"}))
-        .unwrap_err();
-    let typed = error.downcast_ref::<RuntimeCommandError>();
-    assert!(typed.is_some_and(RuntimeCommandError::is_disconnected));
+    assert!(matches!(error, RuntimeCommandError::Disconnected { .. }));
 }
 
 #[test]
@@ -523,12 +532,14 @@ fn a_non_object_command_is_rejected_without_touching_the_queue() {
 #[test]
 fn responses_resolve_pending_requests_for_the_live_generation_only() {
     let (mut supervisor, session, _command_rx) = supervisor_with_runtime(2, 2);
-    let request_id = supervisor.prompt(&session, "hello", None).unwrap();
+    let request_id = supervisor
+        .send_command(&session, json!({"type":"prompt","message":"hello"}))
+        .unwrap();
 
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: crate::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: 1,
             kind: response_record(&request_id),
@@ -543,7 +554,7 @@ fn responses_resolve_pending_requests_for_the_live_generation_only() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: crate::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: 2,
             kind: response_record(&request_id),
@@ -560,7 +571,7 @@ fn stale_generation_events_are_dropped() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: crate::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: session,
             generation: 1,
             kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -574,7 +585,9 @@ fn stale_generation_events_are_dropped() {
 #[test]
 fn releasing_a_session_clears_its_pending_requests() {
     let (mut supervisor, session, _command_rx) = supervisor_with_runtime(1, 1);
-    supervisor.prompt(&session, "hello", None).unwrap();
+    supervisor
+        .send_command(&session, json!({"type":"prompt","message":"hello"}))
+        .unwrap();
     assert_eq!(supervisor.pending.len(), 1);
 
     supervisor.release(&session);
@@ -1196,7 +1209,7 @@ fn stop_completes_with_an_undrained_full_event_queue() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: crate::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.clone(),
                 generation: 1,
                 kind: RuntimeEventKind::Stderr(format!("preexisting-{index}")),
@@ -1310,7 +1323,7 @@ fn full_queue_counts_buffered_stderr_records_and_orders_exit() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: crate::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: SessionId::new(format!("filler-{index}")),
                 generation: 1,
                 kind: RuntimeEventKind::Stderr("occupied".into()),
@@ -1644,7 +1657,12 @@ fn inherited_streams_cannot_reserve_a_reaped_session() {
     let second = fake_process::start(&mut supervisor, directory.path(), &session);
     assert_eq!(second, first + 1);
     assert!(supervisor.is_running(&session));
-    let request_id = supervisor.prompt(&session, "new generation", None).unwrap();
+    let request_id = supervisor
+        .send_command(
+            &session,
+            json!({"type":"prompt","message":"new generation"}),
+        )
+        .unwrap();
     assert_eq!(
         supervisor.pending_command(&session, &request_id),
         Some("prompt")
@@ -1661,7 +1679,7 @@ fn inherited_streams_cannot_reserve_a_reaped_session() {
     supervisor
         .event_tx
         .try_send(RuntimeEvent {
-            observation: crate::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: first,
             kind: RuntimeEventKind::Stderr("late old output".into()),
@@ -1814,7 +1832,7 @@ fn capacity_rejects_new_sessions_without_losing_owed_exits() {
         supervisor.completions.insert(
             session.clone(),
             vec![RuntimeEvent {
-                observation: crate::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: session,
                 generation: 1,
                 kind: RuntimeEventKind::Exited { code: Some(0) },
@@ -1950,7 +1968,7 @@ fn reaped_reader_waiting_on_full_queue_preserves_record_and_exit() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: crate::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.clone(),
                 generation,
                 kind: RuntimeEventKind::Stderr(format!("queued-{index}")),
@@ -2044,7 +2062,7 @@ fn full_queue_after_reap_reserves_reader_until_records_are_delivered() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: crate::instrumentation::RuntimeObservation::synthetic(),
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.clone(),
                 generation: first,
                 kind: RuntimeEventKind::Stderr(format!("queued-{index}")),
@@ -2280,7 +2298,7 @@ fn late_exit_events_from_a_released_generation_do_not_touch_the_replacement() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: crate::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: session.clone(),
             generation: first,
             kind: RuntimeEventKind::Exited { code: Some(0) },

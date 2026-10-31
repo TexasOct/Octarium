@@ -1,8 +1,5 @@
 //! Pi process instrumentation; observation custody is agent-neutral.
-pub use minipi_agent::observation::{
-    AgentObservation as RuntimeObservation, EVENT_OBSERVED, ObservationOrigin as ObservationSource,
-    ObservationProducer, STATES,
-};
+use minipi_agent_protocol::observation::EVENT_OBSERVED;
 use minipi_logging::{EventSpec, FieldKind, FieldSpec, Level};
 pub static PROCESS_SPAWNED: EventSpec = EventSpec::new(
     "minipi::runtime",

@@ -1,6 +1,6 @@
 //! Translation between shared session intents/operations and Pi's command
 //! vocabulary. No process state, request custody or lifecycle policy lives here.
-use minipi_agent::{
+use minipi_agent_protocol::{
     AgentCommandError, HistoryAnchor, PromptDelivery, SessionIntent, SessionOperation,
 };
 
@@ -74,7 +74,7 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
         CommandKind::GetAvailableThinkingLevels => SessionIntent::ReadThinkingLevels,
         CommandKind::GetCommands => SessionIntent::DiscoverCommands,
         CommandKind::SetModel => SessionIntent::SetModel {
-            model: minipi_agent::ModelIdentity::new(text("provider"), text("modelId")),
+            model: minipi_agent_protocol::ModelIdentity::new(text("provider"), text("modelId")),
         },
         CommandKind::SetThinkingLevel => SessionIntent::SetThinking {
             level: text("level").into(),

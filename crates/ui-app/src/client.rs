@@ -372,7 +372,29 @@ pub type ProjectSettingsRead = std::pin::Pin<
 pub type ProjectSettingsReader =
     std::sync::Arc<dyn Fn(ProjectId) -> ProjectSettingsRead + Send + Sync>;
 
+/// Side-effect-free catalog access for an explicit agent or project default.
+/// Work runs on the application background executor, never during rendering.
+pub type ProjectAgentSelection = std::sync::Arc<
+    dyn Fn(
+            ProjectId,
+            String,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+pub type ProjectAgentSettingsReader =
+    std::sync::Arc<dyn Fn(ProjectId, Option<String>) -> ProjectSettingsRead + Send + Sync>;
+
 pub trait SessionDiscovery: Sized + 'static {
+    fn project_agent_selection(&self) -> Option<ProjectAgentSelection> {
+        None
+    }
+    fn project_agent_settings_reader(&self) -> Option<ProjectAgentSettingsReader> {
+        let reader = self.project_settings_reader()?;
+        Some(std::sync::Arc::new(move |project, _agent| reader(project)))
+    }
     fn project_settings_reader(&self) -> Option<ProjectSettingsReader> {
         None
     }
@@ -401,7 +423,29 @@ pub trait SelectedBinding<R> {
     ) -> Result<SelectedFeatures, String>;
 }
 
+pub type SessionRegistrationRead = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<minipi_domain::SessionSummary, String>> + Send>,
+>;
+
 pub trait SessionRegistration {
+    /// Adopt only the already admitted identity into the host's presentation cache.
+    fn adopt_registered_session(
+        &mut self,
+        _workspace: &minipi_api::WorkspaceKey,
+        _summary: &minipi_domain::SessionSummary,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Capture admission only; production persistence executes off the UI thread.
+    fn begin_register_new_session(
+        &mut self,
+        workspace: &minipi_api::WorkspaceKey,
+        occupied: &[minipi_domain::SessionId],
+        _initial: Option<minipi_api::commands::SessionInitialState>,
+    ) -> Result<SessionRegistrationRead, String> {
+        let result = self.register_new_session(workspace, occupied);
+        Ok(Box::pin(async move { result }))
+    }
     fn register_new_session(
         &mut self,
         workspace: &minipi_api::WorkspaceKey,

@@ -1,4 +1,4 @@
-use minipi_agent::{ModelIdentity, ThinkingLevel};
+use minipi_agent_protocol::{ModelIdentity, ThinkingLevel};
 use minipi_domain::session::PromptImage;
 use serde_json::json;
 

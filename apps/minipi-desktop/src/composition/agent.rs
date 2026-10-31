@@ -1,5 +1,5 @@
 //! The only production choice of concrete agent implementation.
-use minipi_agent::{AgentKey, AgentRegistry};
+use minipi_agent_protocol::{AgentKey, AgentRegistry};
 use minipi_backend::app::RuntimeDependencies;
 
 pub fn dependencies() -> RuntimeDependencies {
@@ -7,10 +7,11 @@ pub fn dependencies() -> RuntimeDependencies {
     registry
         .register(minipi_pi::agent::registration())
         .expect("unique built-in agent");
-    RuntimeDependencies::from_registration(
-        registry
-            .registration(&AgentKey::new(minipi_pi::agent::KEY))
-            .expect("built-in agent registered"),
-    )
-    .expect("built-in agent has its catalog")
+    registry
+        .register(minipi_codex::registration(
+            minipi_codex::CodexConfig::default(),
+        ))
+        .expect("unique built-in agent");
+    RuntimeDependencies::from_registry(registry, AgentKey::new(minipi_pi::agent::KEY))
+        .expect("built-in agents have catalogs")
 }

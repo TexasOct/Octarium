@@ -1,7 +1,9 @@
 //! Correlated attached settings reads. Transport admission never confirms selection.
 use std::time::Instant;
 
-use minipi_agent::{AgentResponse as RpcResponse, HistoryAnchor, ResponsePayload, SessionIntent};
+use minipi_agent_protocol::{
+    AgentResponse as RpcResponse, HistoryAnchor, ResponsePayload, SessionIntent,
+};
 use minipi_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
 
 use super::LocalBackendWorker;
@@ -147,7 +149,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         response: RpcResponse,
-        observation: Option<&minipi_agent::AgentObservation>,
+        observation: Option<&minipi_agent_protocol::AgentObservation>,
     ) -> bool {
         let logger = self.state.runtime.logger().cloned();
         let rejected = |reason, command: &str| {
@@ -311,6 +313,39 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return true;
         }
         if current && kind == "get_state" && response.success {
+            let typed_file = match &response.payload {
+                ResponsePayload::Selection(Ok(snapshot)) => {
+                    snapshot.session_file.as_ref().map(std::path::PathBuf::from)
+                }
+                _ => None,
+            };
+            let metadata_file = response
+                .selection_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.file.clone());
+            let files_agree = typed_file == metadata_file
+                || match (&typed_file, &metadata_file) {
+                    (Some(left), Some(right)) => {
+                        matches!((left.canonicalize(), right.canonicalize()), (Ok(left), Ok(right)) if left == right)
+                    }
+                    _ => true,
+                };
+            let source = if !files_agree {
+                Err("Agent returned conflicting native session locators".to_owned())
+            } else if let Some(path) = typed_file.as_ref().or(metadata_file.as_ref()) {
+                self.state
+                    .runtime
+                    .confirm_native_source(id, generation, path)
+            } else {
+                Ok(())
+            };
+            if let Err(detail) = source {
+                self.state.runtime.quarantine(id, generation);
+                self.fail_settings_projection(id, detail.clone());
+                self.apply_settings_diagnostic(id, detail);
+                self.state.runtime.stop_generation(id.clone(), generation);
+                return true;
+            }
             let resource = self.state.sessions.get_mut(id).expect("retained");
             if let ResponsePayload::Selection(Ok(snapshot)) = &response.payload {
                 resource.set_name(snapshot.session_name.clone());
@@ -429,16 +464,27 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             "get_state" => {
                 // Missing profile retains the direct-host compatibility contract;
                 // registered agents declare optional reasoning support explicitly.
-                let thinking_supported = self.inner.profile.as_ref().is_none_or(|profile| {
-                    profile
-                        .capabilities()
-                        .supports(minipi_agent::Capability::ThinkingLevels)
-                });
-                let model_required = self.inner.profile.as_ref().is_none_or(|profile| {
-                    let capabilities = profile.capabilities();
-                    capabilities.supports(minipi_agent::Capability::ModelSwitch)
-                        || capabilities.supports(minipi_agent::Capability::ThinkingLevels)
-                });
+                let thinking_supported = self
+                    .state
+                    .runtime
+                    .session_profile(id)
+                    .as_ref()
+                    .is_none_or(|profile| {
+                        profile
+                            .capabilities()
+                            .supports(minipi_agent_protocol::Capability::ThinkingLevels)
+                    });
+                let model_required =
+                    self.state
+                        .runtime
+                        .session_profile(id)
+                        .as_ref()
+                        .is_none_or(|profile| {
+                            let capabilities = profile.capabilities();
+                            capabilities.supports(minipi_agent_protocol::Capability::ModelSwitch)
+                                || capabilities
+                                    .supports(minipi_agent_protocol::Capability::ThinkingLevels)
+                        });
                 let selection = match response.payload {
                     ResponsePayload::Selection(result) => result,
                     _ => Err("missing normalized selection".into()),

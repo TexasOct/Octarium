@@ -1,5 +1,5 @@
 //! Semantic values shared with the catalog migration without moving wire codecs.
-use minipi_agent as a;
+use minipi_agent_protocol as a;
 
 use crate::protocol as p;
 impl From<p::ModelIdentity> for a::ModelIdentity {

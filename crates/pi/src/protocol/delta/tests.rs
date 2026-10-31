@@ -1,7 +1,8 @@
+use minipi_domain::session::message::{ContentBlock, MessageDelta};
 use serde_json::{Value, json};
 
 use super::MessageDeltaWire;
-use crate::protocol::{ContentBlock, DecodedRecord, MessageDelta, PiEvent, decode_record};
+use crate::protocol::{DecodedRecord, PiEvent, decode_record};
 
 fn decode(raw: Value) -> MessageDelta {
     let DecodedRecord::Event(event) =

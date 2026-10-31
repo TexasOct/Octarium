@@ -66,8 +66,8 @@ fn refresh_transfer_preserves_full_history_after_old_cancel_for_both_protocols()
                 } else {
                     "subagents-inspect-rpc"
                 };
-                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":name,"source":"extension"}]}}))) });
+                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":name,"source":"extension"}]}}))) });
                 h.drain_runtime();
                 assert!(matches!(
                     dispatch.try_poll().unwrap(),
@@ -102,8 +102,8 @@ session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::
                         json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id(),"asyncId":"run","childId":"step:0","messages":[],"history":history}),
                     )
                 };
-                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"extension_ui_request","method":"setWidget","widgetKey":widget,"widgetLines":[format!("{prefix}{reply}")]}))) });
+                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"extension_ui_request","method":"setWidget","widgetKey":widget,"widgetLines":[format!("{prefix}{reply}")]}))) });
                 h.drain_runtime();
                 if refresh {
                     let c = h.worker.state.sessions[&key.session].conversation();
@@ -154,8 +154,8 @@ fn explicit_observation_refresh_rediscovers_without_snapshot_or_ready_on_running
         .unwrap();
     h.worker.run_once();
     let receipt = h.issued("get_commands");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
-session_id:key.session.clone(),generation:lease.generation,kind:crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-observe","source":"extension"}]}}))) });
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+session_id:key.session.clone(),generation:lease.generation,kind:crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-observe","source":"extension"}]}}))) });
     h.drain_runtime();
     assert!(matches!(
         handle.try_poll().unwrap(),
@@ -264,9 +264,9 @@ fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_read
             .unwrap();
         h.worker.run_once();
         let receipt = h.issued("get_commands");
-        h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}}))) });
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}}))) });
         h.drain_runtime();
         assert!(matches!(
             handle.try_poll().unwrap(),
@@ -277,10 +277,10 @@ session_id: key.session.clone(), generation: lease.generation,
     let send = |h: &mut Harness, index: usize, text: &str| {
         let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"subagent-inspect","widgetLines":[format!("PI_SUBAGENT_INSPECT_JSON:{}",serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"asyncId":"run","childId":"step:0","messages":[{"role":"assistant","kind":"text","text":text}]}))]});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
                 raw,
             )),
         });
@@ -377,10 +377,10 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
     ));
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
     match handle.try_poll().unwrap() {
@@ -473,10 +473,10 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
     // cannot resurrect the original RequestId or manufacture a prompt.
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before);
@@ -546,10 +546,10 @@ fn typed_inspection_cancellation_and_stale_target_preserve_original_completion()
         }
         let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
                 raw,
             )),
         });
@@ -610,10 +610,10 @@ fn reply_observation_discovery(
 ) {
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":command,"source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
@@ -1075,10 +1075,10 @@ fn composer_command_discovery_is_a_real_generation_bound_read() {
     let receipt = h.issued("get_commands");
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"help","source":"prompt"},{"name":"agent","source":"extension"},{"name":"help","source":"prompt"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
     assert!(
@@ -1130,10 +1130,10 @@ fn composer_command_discovery_retries_runtime_contention_without_duplicate_dispa
         serde_json::json!({"type":"response", "id":receipt, "command":"get_commands", "success":true, "data":{"commands":[{"name":"skill:actual"}]}}),
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(response),
+        kind: crate::pi::process::RuntimeEventKind::Record(response),
     });
     h.drain_runtime();
     assert!(
@@ -1222,7 +1222,7 @@ fn composer_command_discovery_ignores_foreign_generation_receipt_and_command() {
         else {
             panic!("response")
         };
-        minipi_agent::AgentResponse::from(response)
+        minipi_agent_protocol::AgentResponse::from(response)
     };
     let actual = response("get_commands");
     h.worker
@@ -1377,10 +1377,10 @@ fn composer_command_discovery_preserves_host_receipt_for_wrong_command_runtime_e
     let receipt = h.issued("get_commands");
     for command in [Some("get_state"), None] {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
                 serde_json::json!({"type":"response", "id":receipt, "command":command, "success":true, "data":{"commands":[{"name":"wrong"}]}}),
             )),
         });
@@ -1401,10 +1401,10 @@ session_id: key.session.clone(),
     );
     for _ in 0..2 {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
-            kind: crate::pi::runtime::RuntimeEventKind::Record(response.clone()),
+            kind: crate::pi::process::RuntimeEventKind::Record(response.clone()),
         });
         h.drain_runtime();
         assert!(
@@ -1444,10 +1444,10 @@ fn legacy_inspection_wrong_command_runtime_event_retains_terminal_policy() {
     let receipt = h.issued("get_commands");
     let before = h.command_count("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation: lease.generation,
-        kind: crate::pi::runtime::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+        kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({"type":"response", "id":receipt, "command":"get_state", "success":true, "data":{"commands":[{"name":"subagents-inspect-rpc"}]}}),
         )),
     });
@@ -2248,7 +2248,7 @@ fn missing_active_port_refuses_without_discovery_and_keeps_passive_facts() {
 
 #[test]
 fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
-    use minipi_agent::{
+    use minipi_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentResponse, ResponsePayload,
         response::{CommandInventory, SessionOperation},
     };
@@ -2274,10 +2274,10 @@ fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
         let receipt = h.issued("get_commands");
         let before = h.command_count("prompt");
         h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
-            session_id: key.session.clone(), generation: lease.generation, observation: minipi_agent::AgentObservation::synthetic(),
+            session_id: key.session.clone(), generation: lease.generation, observation: minipi_agent_protocol::AgentObservation::synthetic(),
             kind: AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(receipt), command: Some(SessionOperation::DiscoverCommands), success: true, error: None, selection_metadata: None,
-                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: minipi_agent::SubagentCapabilities { legacy_inspect: supported, ..Default::default() }, ..Default::default() })),
+                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: minipi_agent_protocol::SubagentCapabilities { legacy_inspect: supported, ..Default::default() }, ..Default::default() })),
                 output: Some(serde_json::json!({"commands":[{"name": if supported { "foreign" } else { "subagents-inspect-rpc" }, "source":"extension"}]})),
             })),
         });

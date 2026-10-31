@@ -83,6 +83,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     runtime: RuntimeService<A>,
     files: FileServiceAdapter,
     registry: WorkspaceRegistryAdapter,
+    published_registry_revision: Option<u64>,
     /// Retained request outcomes, bounded and eviction-marked as expired.
     outcomes: HashMap<RequestId, RetainedOutcome>,
     order: VecDeque<RequestId>,
@@ -99,7 +100,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     /// Backend-owned session catalog: active/archived ordering and timestamps.
     catalog: SessionCatalog,
     /// Offline model/thinking catalog reader used by the Refresh/Retry intents.
-    offline_reader: minipi_agent::ModelCatalogReader,
+    offline_reader: minipi_agent_protocol::ModelCatalogReader,
     history_refresh: std::collections::HashSet<SessionId>,
     history_recovery: std::collections::HashSet<SessionId>,
     opening: opening::OpeningState,
@@ -136,7 +137,9 @@ impl<A: RuntimeAdapter + 'static> BackendState<A> {
 /// Shared handle state: bounded queues, the event hub, and the completion
 /// registry used by `cancel` and `RequestOutcome` lookups.
 struct Inner {
-    profile: Option<Arc<dyn minipi_agent::AgentProfile>>,
+    agents: Option<crate::agents::AgentDirectory>,
+    workspace: WorkspaceKey,
+    profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
     command_started: Arc<Mutex<HashMap<RequestId, std::time::Instant>>>,
     identity: ServiceIdentity,
     requests: RequestQueue<Command, CommandResult>,
@@ -171,10 +174,10 @@ pub struct LocalBackendConfig {
     pub workspace: WorkspaceKey,
     pub capabilities: Capabilities,
     /// Reads the workspace's offline model/thinking catalog without starting Pi.
-    /// Production captures [`minipi_agent::AgentCatalog::model_catalog`]; tests
+    /// Production captures [`minipi_agent_protocol::AgentCatalog::model_catalog`]; tests
     /// inject a deterministic semantic reader. It never consults a developer SDK store
     /// unless the caller supplies it.
-    pub offline_reader: minipi_agent::ModelCatalogReader,
+    pub offline_reader: minipi_agent_protocol::ModelCatalogReader,
 }
 
 impl LocalBackend {
@@ -231,6 +234,8 @@ impl LocalBackend {
         };
         let hub = EventHub::new(service.clone(), initial_snapshot);
         let inner = Arc::new(Inner {
+            agents: runtime.agent_directory(),
+            workspace: config.workspace.clone(),
             profile: runtime.agent_profile(),
             identity: ServiceIdentity {
                 service: service.clone(),
@@ -250,6 +255,7 @@ impl LocalBackend {
             runtime,
             files,
             registry,
+            published_registry_revision: None,
             outcomes: HashMap::new(),
             order: VecDeque::new(),
             next_preparation: 0,
@@ -315,6 +321,69 @@ impl LocalBackend {
 }
 
 impl Backend for LocalBackend {
+    fn new_subagent_inspection_for(
+        &self,
+        owner: &SessionKey,
+        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        lines: usize,
+    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+        if owner.workspace != self.inner.workspace {
+            return Err(BackendError::new(
+                ErrorCode::WrongBackend,
+                "foreign session owner",
+            ));
+        }
+        let Some(directory) = &self.inner.agents else {
+            return self.new_subagent_inspection(target, lines);
+        };
+        directory
+            .profile(&owner.session)
+            .filter(|profile| {
+                profile
+                    .capabilities()
+                    .supports(minipi_agent_protocol::Capability::SubagentControl)
+            })
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Unsupported,
+                    "agent does not support active subagent requests",
+                )
+            })?
+            .new_subagent_inspection(target, lines)
+            .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
+    }
+    fn new_subagent_steering_for(
+        &self,
+        owner: &SessionKey,
+        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        text: String,
+    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    {
+        if owner.workspace != self.inner.workspace {
+            return Err(BackendError::new(
+                ErrorCode::WrongBackend,
+                "foreign session owner",
+            ));
+        }
+        let Some(directory) = &self.inner.agents else {
+            return self.new_subagent_steering(target, text);
+        };
+        directory
+            .profile(&owner.session)
+            .filter(|profile| {
+                profile
+                    .capabilities()
+                    .supports(minipi_agent_protocol::Capability::SubagentControl)
+            })
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Unsupported,
+                    "agent does not support active subagent requests",
+                )
+            })?
+            .new_subagent_steering(target, text)
+            .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
+    }
     fn new_subagent_inspection(
         &self,
         target: minipi_domain::session::subagents::SubagentInspectionTarget,
@@ -326,7 +395,7 @@ impl Backend for LocalBackend {
             .filter(|profile| {
                 profile
                     .capabilities()
-                    .supports(minipi_agent::Capability::SubagentControl)
+                    .supports(minipi_agent_protocol::Capability::SubagentControl)
             })
             .ok_or_else(|| {
                 BackendError::new(
@@ -350,7 +419,7 @@ impl Backend for LocalBackend {
             .filter(|profile| {
                 profile
                     .capabilities()
-                    .supports(minipi_agent::Capability::SubagentControl)
+                    .supports(minipi_agent_protocol::Capability::SubagentControl)
             })
             .ok_or_else(|| {
                 BackendError::new(
@@ -619,6 +688,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.runtime.drain(budget);
         self.collect_prompt_delivery();
         let mut changed = self.sync_session_runtimes();
+        // Reuse the existing worker tick, not a separate catalog poller. All
+        // resident scopes share this in-memory durable registry authority.
+        if self.state.runtime.agent_directory().is_some()
+            && let Ok(crate::workspaces::api::RegistryAccess::Ready((revision, _))) =
+                self.state.registry.try_snapshot_with_revision()
+            && self.state.published_registry_revision != Some(revision)
+            && self.publish_registry().is_ok()
+        {
+            let mut published = true;
+            for id in self.state.sessions.keys().cloned().collect::<Vec<_>>() {
+                published &= self.publish_session(&id).is_ok();
+            }
+            if published {
+                self.state.published_registry_revision = Some(revision);
+            }
+        }
         let events = self.state.runtime.take_events();
         for event in events {
             if let crate::runtime::RuntimeEventKind::Response(response) = &event.kind
@@ -1135,6 +1220,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 initial,
             } => self.open_session_initialized(session, source, workspace_root, initial),
             Command::CreateSession { workspace } => self.create_session(workspace),
+            Command::CreateSessionInitialized { workspace, initial } => {
+                self.create_session_initialized(workspace, initial)
+            }
             Command::Prompt { .. } | Command::PromptWithImages { .. } => Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "prompt requires its admitted completion",
@@ -1199,6 +1287,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }),
             Command::UpdateProject { project } => {
                 self.registry_command(|registry| registry.update_project(project))
+            }
+            Command::SetProjectAgent { project, agent } => {
+                let directory = self.state.runtime.agent_directory().ok_or_else(|| {
+                    BackendError::new(ErrorCode::Unsupported, "Agent directory is unavailable")
+                })?;
+                directory.choose_project(&self.state.registry, &project, &agent)?;
+                self.publish_registry()?;
+                for id in self.state.sessions.keys().cloned().collect::<Vec<_>>() {
+                    self.publish_session(&id)?;
+                }
+                Ok(CommandResult::Applied { revision: 0 })
             }
             Command::RemoveProject { project } => {
                 self.registry_command(|registry| registry.remove_project(&project))
@@ -1275,6 +1374,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ))
             }
             Query::Registry => Ok(QueryResult::Registry(self.state.registry.snapshot())),
+            Query::Agents => Ok(QueryResult::Agents(
+                self.state
+                    .runtime
+                    .agent_directory()
+                    .map(|directory| directory.descriptors())
+                    .unwrap_or_default(),
+            )),
+            Query::ProjectAgentSettings { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "project settings require retained completion",
+            )),
             Query::Session { session } => {
                 self.inner
                     .identity
@@ -1363,7 +1473,34 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             !self.session_preparations(key).is_empty(),
         );
         snapshot.queue = self.projected_queue(key);
+        self.decorate_agent_settings(&key.session, &mut snapshot.settings);
         Ok(snapshot)
+    }
+
+    pub(super) fn decorate_agent_settings(
+        &self,
+        id: &SessionId,
+        settings: &mut minipi_api::snapshots::SettingsSnapshot,
+    ) {
+        if let Some(directory) = self.state.runtime.agent_directory() {
+            settings.agent = directory.key(id).ok().map(|key| key.as_str().to_owned());
+            settings.agents = directory.descriptors();
+            settings.project = self
+                .state
+                .registry
+                .registered(&self.state.workspace.workspace)
+                .map(|(_, project)| project.id);
+            settings.project_agent = self
+                .state
+                .registry
+                .registered(&self.state.workspace.workspace)
+                .and_then(|(_, project)| {
+                    self.state
+                        .registry
+                        .project_agent(&project.id, directory.default_key().as_str())
+                        .ok()
+                });
+        }
     }
 
     /// Whether the composed runtime service retained this identity.
@@ -1430,7 +1567,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Test seam: replace the offline catalog reader so a failing read path can
     /// be driven deterministically.
     #[cfg(test)]
-    pub(crate) fn set_offline_reader(&mut self, reader: minipi_agent::ModelCatalogReader) {
+    pub(crate) fn set_offline_reader(&mut self, reader: minipi_agent_protocol::ModelCatalogReader) {
         self.state.offline_reader = reader;
     }
 }
@@ -1475,6 +1612,10 @@ fn settings_snapshot(
 ) -> minipi_api::snapshots::SettingsSnapshot {
     let settings = &resource.settings;
     minipi_api::snapshots::SettingsSnapshot {
+        agent: None,
+        project_agent: None,
+        project: None,
+        agents: Vec::new(),
         local: settings.local.as_ref().map(selection_from_snapshot),
         recorded_model: settings.recorded_model().map(model_choice),
         recorded: settings
@@ -1568,7 +1709,7 @@ fn settings_snapshot(
 }
 
 fn selection_from_snapshot(
-    selection: &minipi_agent::SessionSelection,
+    selection: &minipi_agent_protocol::SessionSelection,
 ) -> minipi_api::snapshots::Selection {
     minipi_api::snapshots::Selection {
         model: selection.model.as_ref().map(model_choice_from_available),
@@ -1587,7 +1728,7 @@ fn selection_from_snapshot(
     }
 }
 
-fn model_choice(model: &minipi_agent::ModelIdentity) -> minipi_api::commands::ModelChoice {
+fn model_choice(model: &minipi_agent_protocol::ModelIdentity) -> minipi_api::commands::ModelChoice {
     minipi_api::commands::ModelChoice {
         provider: model.provider.clone(),
         id: model.id.clone(),
@@ -1595,7 +1736,7 @@ fn model_choice(model: &minipi_agent::ModelIdentity) -> minipi_api::commands::Mo
 }
 
 fn model_choice_from_available(
-    model: &minipi_agent::AvailableModel,
+    model: &minipi_agent_protocol::AvailableModel,
 ) -> minipi_api::commands::ModelChoice {
     minipi_api::commands::ModelChoice {
         provider: model.provider.clone(),
@@ -1603,7 +1744,9 @@ fn model_choice_from_available(
     }
 }
 
-fn model_option(model: &minipi_agent::AvailableModel) -> minipi_api::snapshots::ModelOption {
+fn model_option(
+    model: &minipi_agent_protocol::AvailableModel,
+) -> minipi_api::snapshots::ModelOption {
     minipi_api::snapshots::ModelOption {
         identity: model_choice_from_available(model),
         name: model.name.clone(),
@@ -1615,7 +1758,7 @@ fn model_option(model: &minipi_agent::AvailableModel) -> minipi_api::snapshots::
     }
 }
 
-fn model_context_window(model: &minipi_agent::AvailableModel) -> Option<u64> {
+fn model_context_window(model: &minipi_agent_protocol::AvailableModel) -> Option<u64> {
     model
         .metadata
         .get("contextWindow")

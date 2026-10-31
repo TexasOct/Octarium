@@ -67,10 +67,10 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         SessionResource::new(summary("PRIVATE_ID_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
     resource.apply_session_event((PiEvent::AgentStart).into());
-    let producer = minipi_pi::instrumentation::ObservationProducer::default();
+    let producer = minipi_agent_protocol::observation::ObservationProducer::default();
     for _ in 0..10_000 {
         let event = RuntimeEvent {
-            observation: producer.observe(minipi_pi::instrumentation::ObservationSource::Stdout),
+            observation: producer.observe(minipi_agent_protocol::ObservationOrigin::Stdout),
             session_id: resource.session_id().clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentEnd {
@@ -248,7 +248,7 @@ fn composed_capture_attempt(attempt: usize) -> bool {
     assert_eq!(applied, 3);
     assert!(resource.conversation().timeline.iter().any(|d| matches!(d, minipi_domain::session::conversation::TimelineItem::Diagnostic { message, .. } if message.contains("PRIVATE_CONTENT_SENTINEL"))));
     // Native foreign owner validation runs in the adapter before neutral routing.
-    let direct = minipi_agent::AgentObservation::synthetic();
+    let direct = minipi_agent_protocol::AgentObservation::synthetic();
     resource.route_runtime_event(
         RuntimeEvent {
             observation: direct.clone(),
@@ -270,7 +270,7 @@ fn composed_capture_attempt(attempt: usize) -> bool {
     let direct_context =
         serde_json::to_value(direct.context(&logger, &input.id.0, generation)).unwrap();
     // Explicit stale service and resource guards carry the producer token unchanged.
-    let observation = minipi_pi::instrumentation::RuntimeObservation::synthetic();
+    let observation = minipi_agent_protocol::AgentObservation::synthetic();
     let stale = RuntimeEvent {
         observation: observation.clone(),
         session_id: input.id.clone(),
@@ -442,15 +442,15 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
     let a = serde_json::to_value(super::request_context(&logger, &a)).unwrap();
     let b = serde_json::to_value(super::request_context(&logger, &b)).unwrap();
     assert_ne!(a["request_ref"], b["request_ref"]);
-    let first = minipi_pi::instrumentation::ObservationProducer::default();
-    let second = minipi_pi::instrumentation::ObservationProducer::default();
+    let first = minipi_agent_protocol::observation::ObservationProducer::default();
+    let second = minipi_agent_protocol::observation::ObservationProducer::default();
     let a = serde_json::to_value(first.context(&logger, "PRIVATE_SESSION_SENTINEL", 1)).unwrap();
     let b = serde_json::to_value(second.context(&logger, "PRIVATE_SESSION_SENTINEL", 1)).unwrap();
     assert_ne!(a["runtime_owner_ref"], b["runtime_owner_ref"]);
     assert_ne!(a["session_ref"], b["session_ref"]);
     assert_eq!(
         logger.emit(
-            &minipi_pi::instrumentation::EVENT_OBSERVED,
+            &minipi_agent_protocol::observation::EVENT_OBSERVED,
             &Default::default(),
             |_| panic!("filtered field construction")
         ),
@@ -542,7 +542,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     );
     resource.route_runtime_event(
         RuntimeEvent {
-            observation: minipi_agent::AgentObservation::synthetic(),
+            observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: resource.session_id().clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -559,7 +559,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
         .into(),
     );
     let event = RuntimeEvent {
-        observation: minipi_pi::instrumentation::RuntimeObservation::synthetic(),
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: resource.session_id().clone(),
         generation: 1,
         kind: RuntimeEventKind::Stderr("PRIVATE_TRANSPORT_SENTINEL".into()),
