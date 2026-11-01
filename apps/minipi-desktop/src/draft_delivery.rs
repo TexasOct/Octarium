@@ -125,5 +125,4 @@ impl WorkspaceDraftLoad for Load {
 }
 
 #[cfg(test)]
-#[path = "draft_delivery/tests.rs"]
 mod tests;

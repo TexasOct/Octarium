@@ -2,7 +2,6 @@ use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
 
 use super::super::*;
 
-#[path = "native_menu_controls/runtime.rs"]
 mod runtime;
 /// Creates a workspace the way the UI does: the add action opens the guided
 /// page, and its first prompt names and registers the row.
@@ -455,7 +454,7 @@ fn concrete_desktop_owner_snapshot_ordinary_capture_nonzero_writer_and_unknown_s
                 )
                 .unwrap()
         });
-        let known = minipi_pi::runtime_resolution::resolution_known();
+        let known = minipi_pi::runtime::resolution_known();
         struct Immediate(Option<NativeStartupResources>);
         impl minipi_ui_app::ports::StartupPort for Immediate {
             type Resources = NativeStartupResources;

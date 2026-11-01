@@ -1,5 +1,4 @@
 //! Background startup retains rollback input and the activated writer pair.
-#[path = "startup/request_wait.rs"]
 mod request_wait;
 use std::{
     num::NonZeroUsize,
@@ -240,9 +239,7 @@ pub struct NativeStartupResources(
     pub(crate) Option<NativeSelectedDescriptor>,
     pub(crate) Option<minipi_backend::app::OwnerAdmissionToken>,
 );
-#[path = "startup/navigation.rs"]
 mod navigation;
-#[path = "startup/removal.rs"]
 mod removal;
 /// Captured identity only. Every operation revalidates against original resources.
 #[derive(Clone)]
@@ -872,5 +869,4 @@ impl minipi_ui_app::client::ClientPreferencesWriter for StartupWriters {
 }
 
 #[cfg(test)]
-#[path = "startup/tests.rs"]
 mod tests;

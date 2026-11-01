@@ -13,7 +13,7 @@ library uses neutral requests and requires an injected catalog.
 | --- | --- |
 | [agent-protocol](../../../crates/agent-protocol/README.md) | Semantic identity, capabilities, intents/results, launch, profile/registry/factory and ports |
 | [Pi adapter](../../../crates/pi/src/agent.rs) | Native wire/process/storage/version policy and actual registration |
-| [desktop](../../../apps/minipi-desktop/src/composition/agent.rs) | Assemble and inject concrete registrations; forward typed requests/data |
+| [desktop](../../../apps/minipi-desktop/src/agent.rs) | Assemble and inject concrete registrations; forward typed requests/data |
 | [Backend](../../../crates/backend/README.md#agent-dependency-boundary) | Original receipts, exact generations, saved openings, reservations and lifecycle scheduling |
 | Domain / API / UI | Normalized product facts, public service requests and retained presentation |
 

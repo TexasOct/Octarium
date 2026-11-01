@@ -5,9 +5,7 @@ use minipi_ui_shell::{ShellAction, ShellView};
 
 use crate::client::SelectedBinding as _;
 
-#[path = "hosting/close.rs"]
 mod host_close;
-#[path = "hosting/files.rs"]
 pub(crate) mod host_files;
 mod native;
 mod navigation;

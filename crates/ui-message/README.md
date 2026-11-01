@@ -14,17 +14,17 @@ The facade is also a substantial implementation file: `render_conversation`,
 
 ## Choose the module group
 
-Public module names do not always match filenames. The facade exposes
-`presentation` from `projection.rs`, `stream_owner` from `owner.rs`,
-`stream_render` from `render.rs`, and `transcript_input` as an alias of `input`.
-Use these source links when following an import through those aliases.
+Module names match their files, so `presentation.rs`, `stream_owner.rs` and
+`stream_render.rs` need no `#[path]` redirection. The facade still exposes
+`transcript_input` as an alias of `input`; use these source links when
+following an import through that alias.
 
 | Concern | Current source and responsibility | Normative routing |
 | --- | --- | --- |
 | Borrowed transcript and revision identity | [input.rs](src/input.rs): canonical snapshots, saved previews and child evidence have distinct revision forms | [Borrowed reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader) |
-| Retained view state and event seam | [owner.rs](src/owner.rs), [render.rs](src/render.rs): scroller/projection/geometry owners, borrowed render input, host event callbacks, and `reclaim_derived`/`restore_cold_anchor` for cold panels that discard rebuildable caches | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
-| Source-to-display projection | [projection.rs](src/projection.rs): stable source/display identities, cached rows, streaming handoff, tool pairing and deferred updates | [Executable projection](../../docs/spec/ui/ui-module-guidelines.md#executable-projection-contract) |
-| Evidence-backed execution display | [execution.rs](src/execution.rs), a child of `presentation`: identifies execution fences from neighboring invocation evidence | [Stream presentation](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
+| Retained view state and event seam | [stream_owner.rs](src/stream_owner.rs), [stream_render.rs](src/stream_render.rs): scroller/projection/geometry owners, borrowed render input, host event callbacks, and `reclaim_derived`/`restore_cold_anchor` for cold panels that discard rebuildable caches | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
+| Source-to-display projection | [presentation.rs](src/presentation.rs): stable source/display identities, cached rows, streaming handoff, tool pairing and deferred updates | [Executable projection](../../docs/spec/ui/ui-module-guidelines.md#executable-projection-contract) |
+| Evidence-backed execution display | [presentation/execution.rs](src/presentation/execution.rs), a child of `presentation`: identifies execution fences from neighboring invocation evidence | [Stream presentation](../../docs/spec/ui/ui-module-guidelines.md#session-stream-presentation) |
 | Prepared payloads and documents | [content.rs](src/content.rs), [JSON formatter](src/content/json.rs), [reading view](src/content/view.rs), [document.rs](src/document.rs): source-preserving classification, reversible JSON/wrap controls, prepared images and retained documents; protocol correspondence is supplied by Pi | [Expanded bodies](../../docs/spec/sessions/session-stream-controls-contract.md#expanded-information-bodies), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
 | Informational rows and sections | [information.rs](src/information.rs), [information/sections.rs](src/information/sections.rs): disclosure geometry, content placement, selection, Copy and image actions | [Expanded bodies](../../docs/spec/sessions/session-stream-controls-contract.md#expanded-information-bodies) |
 | Prose and placeholders | [rows.rs](src/rows.rs), [skill.rs](src/skill.rs): ordinary message adapters and user skill projection | [Conversational Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
@@ -39,12 +39,12 @@ then the user's own words) and never displays the wrapped skill body; a
 command-only message therefore still renders a normal bubble. Session titles use
 the user's own text when present and fall back to the invocation marker.
 
-For large-file work, distinguish `projection.rs` (what rows exist),
+For large-file work, distinguish `presentation.rs` (what rows exist),
 `information.rs` (how information rows render) and `lib.rs` (synchronization,
 virtual-list changes and anchor restoration). Protocol adaptation belongs in
 [Pi](../pi/README.md); replayable semantic state belongs in [domain](../domain/README.md).
 
-The private [tagged-thinking projection](src/projection/thinking.rs) also routes
+The private [tagged-thinking projection](src/presentation/thinking.rs) also routes
 assistant text containing `<thinking>…</thinking>` or `<think>…</think>` through
 the existing Thinking body. It parses assembled text (including split stream
 tags), keeps prose in source order, and preserves raw blocks and sparse source
@@ -52,7 +52,7 @@ indexes. Markdown code, escaped tags, authored JSON and other message roles stay
 literal. Derived rows have independent keys retained through verified completion
 and producer-record handoff; token updates never reformat committed history.
 Controls are covered by the [main-panel regression](../ui-sessions/src/panel/tests/transcript/tagged_thinking.rs),
-and parsing/identity cases by [projection tests](src/projection/tests/thinking.rs).
+and parsing/identity cases by [projection tests](src/presentation/tests/thinking.rs).
 
 Context compaction is a standalone ordinary information row, outside action
 chains, with one retained key across running/completed/history confirmation.
@@ -93,7 +93,7 @@ stream input. Both use the same row projection and renderer. Independent history
 and live revisions keep token updates out of the committed-source cache. Only
 actual record IDs and producer block offsets authorize observed live-to-history
 key handoff; equal text is not identity. Regression coverage is in
-[projection/tests/live.rs](src/projection/tests/live.rs).
+[presentation/tests/live.rs](src/presentation/tests/live.rs).
 
 The [reader acceptance record](../../docs/spec/engineering/quality-guidelines.md#accepted-reader-and-virtual-tab-verification)
 describes its frozen source, including then-legacy production callers. Current
@@ -113,12 +113,12 @@ is historical and uses earlier crate names; follow current facade links above.
 | Change | Test entry points |
 | --- | --- |
 | Payload classification and original bytes | [content/tests.rs](src/content/tests.rs), [neutral coverage](src/content/tests/coverage.rs), [view controls](src/content/view/tests.rs), [tool_summary/tests.rs](src/tool_summary/tests.rs); source-codec tests now live in [Pi coverage](../pi/src/protocol/coverage/tests.rs) |
-| Private cache and display identity | [projection/tests.rs](src/projection/tests.rs), [tool output observation](src/projection/tests/tool_outputs.rs): live partial consumers, settled authority and prose/tool token invalidation |
+| Private cache and display identity | [presentation/tests.rs](src/presentation/tests.rs), [tool output observation](src/presentation/tests/tool_outputs.rs): live partial consumers, settled authority and prose/tool token invalidation |
 | Timer reconciliation and batched list invalidation | [tests/tool_timers.rs](src/tests/tool_timers.rs), [scroller/tests.rs](src/scroller/tests.rs): stable sync work, active/timing lifetime, one-notify batches and real measured heights |
 | Deferred-pair frame convergence | [main pending tests](../ui-sessions/src/panel/tests/transcript/pending.rs), [child pending tests](../ui-subagents/src/stream/canonical/tests/pending.rs), [typography invalidation](src/tests/pairing.rs): stable intent, natural-input wake and restore-budget recovery |
 | Image memory, geometry and original click payload | [image_memory/tests.rs](src/image_memory/tests.rs), [image_tile/tests.rs](src/image_tile/tests.rs) |
 | Quiet payload commands | [native payload style controls](../ui-sessions/src/panel/tests/transcript/payloads/style.rs): leading disclosures, single reading toolbar, multiblock/empty Copy, mixed formats and native keyboard/pressed semantics |
-| Main-host pairing, rows and geometry | [stream_projection.rs](../ui-sessions/src/panel/tests/stream_projection.rs), [stream_adapters.rs](../ui-sessions/src/panel/tests/stream_adapters.rs), [transcript tests](../ui-sessions/src/panel/tests/transcript.rs), [scroll_layout.rs](../ui-sessions/src/panel/tests/scroll_layout.rs) |
+| Main-host pairing, rows and geometry | [stream_presentation.rs](../ui-sessions/src/panel/tests/stream_presentation.rs), [stream_adapters.rs](../ui-sessions/src/panel/tests/stream_adapters.rs), [transcript tests](../ui-sessions/src/panel/tests/transcript.rs), [scroll_layout.rs](../ui-sessions/src/panel/tests/scroll_layout.rs) |
 | Typed borrowing and child replay | [typed_read.rs](../ui-sessions/src/panel/tests/typed_read.rs), [canonical/tests.rs](../ui-subagents/src/stream/canonical/tests.rs) |
 
 The [root README](../../README.md) is command authority. Its serial locked/offline

@@ -82,9 +82,17 @@ not a cross-package API.
   (`METADATA_VERSION = 3`). Dock wire types remain in backend and GPUI
   conversion remains in UI.
 - Declare owned modules with `foo.rs` and optional `foo/` children, including
-  test modules. Do not introduce `src/**/mod.rs`, duplicate source copies,
-  empty forwarding crates, or production `include!` fragments. New and
-  relocated test placement follows [Test organization](../engineering/testing-guidelines.md).
+  test modules. A module's name equals its file name: `foo.rs` is declared
+  `mod foo;` with no `#[path]`, and a file registered through `#[path]`
+  resolves its own children from its containing directory rather than from a
+  same-named directory. `#[path]` is reserved for test-only modules
+  (`#[cfg(test)]`, `tests/`, `*/tests.rs`); moving production code moves the
+  file instead of remapping the name. Do not introduce `src/**/mod.rs`,
+  duplicate source copies, empty forwarding crates, or production `include!`
+  fragments. New and relocated test placement follows
+  [Test organization](../engineering/testing-guidelines.md).
+  `crates/ui-framework/tests/ui_architecture.rs` enforces this by rejecting any
+  `#[path]` registration outside a `#[cfg(test)]` scope in crate and app sources.
 - All project-owned JavaScript uses ESM `.mjs` (no TypeScript build step).
   Third-party packages and frozen evidence keep their original filenames.
   Catalogs live in `crates/i18n/locales/`. Pi's embedded JavaScript helpers,
@@ -198,6 +206,11 @@ selection and retained resource identities. Virtual-window acceptance follows
 Wrong: add `minipi-pi` as a dev dependency of domain to retain a protocol fixture.
 Correct: keep pure reducer tests in domain and place the decoder/projection
 integration assertions in Pi's `tests/domain_projection.rs`.
+
+Wrong: keep `crates/x/src/owner.rs` and expose it as `mod stream_owner`
+through `#[path = "owner.rs"]`.
+Correct: name the file `stream_owner.rs`, or rename the module to `owner` and
+update its callers; keep `#[path]` for test modules only.
 
 Wrong: run root `cargo test` and report a workspace pass.
 Correct: use `cargo test --workspace --all-targets` with the locked/offline,

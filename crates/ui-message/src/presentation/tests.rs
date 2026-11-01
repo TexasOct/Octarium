@@ -1,11 +1,7 @@
 //! Private cache invariants use borrowed domain inputs without a session host.
-#[path = "tests/live.rs"]
 mod live;
-#[path = "tests/source_duration.rs"]
 mod source_duration;
-#[path = "tests/thinking.rs"]
 mod thinking;
-#[path = "tests/tool_outputs.rs"]
 mod tool_outputs;
 
 use std::collections::BTreeMap;

@@ -4,7 +4,7 @@
 
 This document records a historical composition increment. Source ownership has
 since moved: current entry points are [AppView](../../../crates/ui-app/src/app.rs)
-and [desktop startup composition](../../../apps/minipi-desktop/src/composition/startup.rs).
+and [desktop startup composition](../../../apps/minipi-desktop/src/startup.rs).
 The test inventory and results below describe the original source version.
 
 ## 1. Scope / Trigger

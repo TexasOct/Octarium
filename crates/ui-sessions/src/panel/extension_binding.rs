@@ -95,5 +95,4 @@ impl ExtensionBinding {
 }
 
 #[cfg(test)]
-#[path = "binding/tests.rs"]
 mod tests;

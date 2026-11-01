@@ -351,5 +351,4 @@ fn wait_acquired(
     }
 }
 #[cfg(test)]
-#[path = "navigation/tests.rs"]
 mod tests;

@@ -45,5 +45,4 @@ fn observe<T>(
 }
 
 #[cfg(test)]
-#[path = "request_wait/tests.rs"]
 mod tests;

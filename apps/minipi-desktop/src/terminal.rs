@@ -181,5 +181,4 @@ impl TerminalRuntime for LocalTerminalRuntime {
 }
 
 #[cfg(test)]
-#[path = "terminal/tests.rs"]
 mod tests;

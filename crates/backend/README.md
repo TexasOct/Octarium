@@ -157,7 +157,7 @@ is historical for typed prompt/restore/expiry behavior. Use its linked successor
 for current authority. Implemented ordinary selection retention is recorded in
 [current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
 [application residents](../ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../apps/minipi-desktop/src/composition/startup/navigation.rs)
+[desktop retained selection](../../apps/minipi-desktop/src/startup/navigation.rs)
 as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
 records the older proposal and stop-before-mount/rebind evidence; its pending-policy
 wording predates the implemented selection route. Exact-release/host-binding and

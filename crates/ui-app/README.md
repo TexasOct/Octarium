@@ -33,8 +33,8 @@ filesystem, metadata generation and Backend owner adaptation belong in
 | Cmd/Ctrl+K palette, registered-workspace and mounted session/file-tab filtering, retained target activation | [app/search.rs](src/app/search.rs) | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md), [workspace selection](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Confirmed project/workspace removal and original bundle settlement | [app/removal.rs](src/app/removal.rs) | [Activated registration/removal](../../docs/spec/workspace/client-preference-persistence-contract.md), [close sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Native-window close, final capture, decisions and paired writer retirement | [app/native.rs](src/app/native.rs), [persistence.rs](src/persistence.rs) | [Persistence close deadline](../../docs/spec/workspace/client-preference-persistence-contract.md), [dock/native close](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
-| Selected feature registration and original session close requests | [hosting.rs](src/hosting.rs), [hosting/close.rs](src/hosting/close.rs) | [Session stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [retained runtime identity](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
-| Owning-window file links, preview events, editor reuse and file close routing | [hosting/files.rs](src/hosting/files.rs) | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [workspace/dock close](../../docs/spec/workspace/workspace-switch-contract.md) |
+| Selected feature registration and original session close requests | [hosting.rs](src/hosting.rs), [app/host_close.rs](src/app/host_close.rs) | [Session stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [retained runtime identity](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
+| Owning-window file links, preview events, editor reuse and file close routing | [app/host_files.rs](src/app/host_files.rs) | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [workspace/dock close](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Selected-owner Subagents browser, child panel placement, restoration and finished-view release | [hosting/subagents.rs](src/hosting/subagents.rs) | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md), [dock restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Terminal launch/restore and exact start/close settlement | [app/terminals.rs](src/app/terminals.rs) | [Retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | One syntax resource service for Settings and retained Files | [app/syntax.rs](src/app/syntax.rs) | [Syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
@@ -87,9 +87,10 @@ admitted Backend effects. Once registration succeeds,
 session-start retries lock the destination project. The heading uses the shared
 rem-scaled `PAGE_TITLE` role.
 
-`hosting/close.rs` and `hosting/files.rs` are mounted below `app.rs` by `#[path]`;
-`hosting/subagents.rs` is a child of `hosting.rs`. Follow declarations rather than
-assuming directory nesting is the Rust module boundary.
+`app/host_close.rs` and `app/host_files.rs` are children of `app.rs`, so their
+paths and module names agree; `hosting/subagents.rs` is a child of `hosting.rs`.
+Follow declarations rather than assuming directory nesting is the Rust module
+boundary.
 
 ## Tests and checks
 

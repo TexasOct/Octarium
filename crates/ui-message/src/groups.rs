@@ -7,7 +7,6 @@ use std::{
 
 use super::presentation::{DisplayBody, DisplayKey, DisplayRow};
 
-#[path = "groups/summary.rs"]
 mod summary;
 
 #[derive(Default)]

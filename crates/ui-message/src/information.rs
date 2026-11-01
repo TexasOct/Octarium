@@ -81,7 +81,6 @@ pub const IMAGE_THUMBNAIL_HEIGHT: Pixels = px(84.);
 pub type ImageOpenSink =
     Rc<dyn Fn(&Arc<gpui_kit::Image>, &gpui_kit::SharedString, &mut gpui_kit::App)>;
 
-#[path = "information/sections.rs"]
 mod sections;
 
 /// Panel command path invoked by a diagnostic retry.

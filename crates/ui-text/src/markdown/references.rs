@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use gpui_kit::{SharedString, base::markdown_ast::Definition};
 
 use super::Definitions;
-#[path = "references/flow.rs"]
 mod flow;
 #[cfg(test)]
 #[path = "references/tests.rs"]

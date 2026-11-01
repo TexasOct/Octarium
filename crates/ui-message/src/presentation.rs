@@ -23,12 +23,9 @@ use crate::{
 };
 
 #[cfg(test)]
-#[path = "projection/tests.rs"]
 mod tests;
 
-#[path = "execution.rs"]
 mod execution;
-#[path = "projection/thinking.rs"]
 mod thinking;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

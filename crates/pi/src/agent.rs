@@ -53,7 +53,7 @@ impl AgentProfile for PiAgent {
     }
 
     fn availability(&self) -> AgentAvailability {
-        availability_from(crate::runtime_resolution::cached())
+        availability_from(crate::runtime::cached())
     }
 
     fn new_subagent_inspection(
@@ -102,7 +102,7 @@ impl AgentProfile for PiAgent {
 
 /// Version facts from the shared resolver, when it has already run.
 fn resolved_version() -> AgentVersion {
-    match crate::runtime_resolution::cached() {
+    match crate::runtime::cached() {
         Some(Ok(runtime)) => AgentVersion {
             agent: Some(runtime.pi_version.clone()),
             runtime: Some(runtime.node_version.clone()),
@@ -112,14 +112,9 @@ fn resolved_version() -> AgentVersion {
     }
 }
 fn availability_from(
-    cached: Option<
-        Result<
-            &crate::runtime_resolution::ResolvedRuntime,
-            &crate::runtime_resolution::ResolutionError,
-        >,
-    >,
+    cached: Option<Result<&crate::runtime::ResolvedRuntime, &crate::runtime::ResolutionError>>,
 ) -> AgentAvailability {
-    use crate::runtime_resolution::ResolutionError as E;
+    use crate::runtime::ResolutionError as E;
     match cached {
         None => AgentAvailability::Unknown,
         Some(Ok(_)) => AgentAvailability::Ready,

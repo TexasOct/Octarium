@@ -11,6 +11,13 @@ are reference material to open when the task needs them.
 
 Use the check commands in [README.md](README.md), scoped to the affected packages.
 
+## Module registration
+
+A module's name equals its file name: production modules are declared as
+`mod foo;` beside `foo.rs`, and `#[path]` is reserved for test-only modules.
+Moving code moves the file. See
+[directory structure](docs/spec/architecture/directory-structure.md).
+
 ## Build cadence
 
 Inner loop, after each edit — check only the affected package, never the whole

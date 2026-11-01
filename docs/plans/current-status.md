@@ -109,10 +109,10 @@ App 具体 Backend 依赖、ignored 等价覆盖、原生验收仍开放，**B5 
 
 当前源码入口：
 
-- [Desktop 原生组合](../../apps/minipi-desktop/src/composition/native.rs) 使用 `SessionsHandle::from_backend`，并构造 Files、Navigator、SelectedFeatures。
+- [Desktop 原生组合](../../apps/minipi-desktop/src/native.rs) 使用 `SessionsHandle::from_backend`，并构造 Files、Navigator、SelectedFeatures。
 - [Application 宿主](../../crates/ui-app/src/hosting.rs) 组合功能页面和框架 DockHost。
 - [后端 API](../../crates/api/src/backend.rs) 定义 Backend 服务接口；[LocalBackend](../../crates/backend/src/backend.rs) 提供本地实现。
-- [Desktop 文件适配器](../../apps/minipi-desktop/src/composition/files.rs) 和 [终端适配器](../../apps/minipi-desktop/src/composition/terminal.rs) 注入本地实现。设计允许 Desktop 组合具体适配器；不能仅凭它们没有统一经过 BackendHandle 判定 B5 失败。
+- [Desktop 文件适配器](../../apps/minipi-desktop/src/files.rs) 和 [终端适配器](../../apps/minipi-desktop/src/terminal.rs) 注入本地实现。设计允许 Desktop 组合具体适配器；不能仅凭它们没有统一经过 BackendHandle 判定 B5 失败。
 - 后端 host rebind 与修复后 recovery 有实现，但本次未找到窗口侧调用链；应先对照当前验收范围确认归属，不能直接追加成 B5 必做功能。
 
 ## 早期建议执行顺序与可验收任务（历史）

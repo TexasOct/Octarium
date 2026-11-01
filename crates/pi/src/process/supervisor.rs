@@ -399,7 +399,7 @@ pub struct RuntimeSupervisor {
     pi_path: PathBuf,
     shared_runtime: bool,
     #[cfg(test)]
-    resolved_runtime: Option<crate::runtime_resolution::ResolvedRuntime>,
+    resolved_runtime: Option<crate::runtime::ResolvedRuntime>,
     liveness_bridge: Option<Arc<LivenessBridge>>,
     runtimes: HashMap<SessionId, RuntimeHandle>,
     /// Reservations for processes not yet reaped OR whose readers have not
@@ -630,10 +630,10 @@ impl RuntimeSupervisor {
             let resolved = if let Some(resolved) = &self.resolved_runtime {
                 Ok(resolved)
             } else {
-                crate::runtime_resolution::shared()
+                crate::runtime::shared()
             };
             #[cfg(not(test))]
-            let resolved = crate::runtime_resolution::shared();
+            let resolved = crate::runtime::shared();
             let resolved = resolved.map_err(anyhow::Error::msg).map_err(|error| {
                 super::lifecycle::RuntimeStartPhaseError::wrap(error, "resolve", "unknown")
             })?;

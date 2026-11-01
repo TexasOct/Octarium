@@ -1,4 +1,3 @@
-#[path = "tests/native_menu_controls.rs"]
 mod native_menu_controls;
 use minipi_ui_app::client::{NativeWindowResources as _, StartupView as _};
 

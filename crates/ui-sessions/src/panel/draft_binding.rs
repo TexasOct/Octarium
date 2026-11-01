@@ -161,5 +161,4 @@ impl DraftBinding {
 }
 
 #[cfg(test)]
-#[path = "draft_binding/tests.rs"]
 mod tests;

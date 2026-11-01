@@ -13,14 +13,11 @@ pub mod information;
 pub mod input;
 pub mod layout;
 pub mod locale;
-#[path = "projection.rs"]
 pub mod presentation;
 pub mod rows;
 pub mod scroller;
 mod skill;
-#[path = "owner.rs"]
 pub mod stream_owner;
-#[path = "render.rs"]
 pub mod stream_render;
 #[cfg(test)]
 mod tests;

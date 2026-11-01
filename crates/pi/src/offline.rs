@@ -113,7 +113,7 @@ pub(crate) fn normalize_saved(
 }
 
 fn run_helper(workspace: &Path, arguments: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
-    let mut command = crate::runtime_resolution::shared()?.helper_command();
+    let mut command = crate::runtime::shared()?.helper_command();
     command
         .args([
             "--input-type=module",

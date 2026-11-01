@@ -426,5 +426,4 @@ impl NativeStartupResources {
 }
 
 #[cfg(test)]
-#[path = "removal/tests.rs"]
 mod tests;

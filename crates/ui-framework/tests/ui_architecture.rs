@@ -288,6 +288,52 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+// A module's name equals its file name, so production code declares `mod foo;`
+// beside `foo.rs`. `#[path]` remaps that identity and is reserved for test
+// modules (`#[cfg(test)]`, `tests/`, `*/tests.rs`).
+fn path_registrations_without_test_gate(input: &str) -> Vec<String> {
+    let code = masked_source(input, false);
+    let lines: Vec<&str> = code.lines().collect();
+    let mut ungated = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("#[path") {
+            continue;
+        }
+        let gated = lines[..index]
+            .iter()
+            .rev()
+            .map(|line| line.trim())
+            .take_while(|line| line.starts_with("#["))
+            .any(|line| line.contains("cfg(test)"));
+        if !gated {
+            ungated.push(format!("{}: {trimmed}", index + 1));
+        }
+    }
+    ungated
+}
+
+fn is_test_module_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "tests.rs")
+        || path.to_string_lossy().contains("/tests/")
+}
+
+// Production sources of every crate and app, excluding test-module files.
+fn production_rust_files(workspace: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for group in ["crates", "apps"] {
+        let group_dir = workspace.join(group);
+        let entries = fs::read_dir(&group_dir)
+            .unwrap_or_else(|error| panic!("{}: {error}", group_dir.display()));
+        for entry in entries.flatten() {
+            files.extend(rust_files(&entry.path().join("src")));
+        }
+    }
+    files.retain(|path| !is_test_module_file(path));
+    files.sort();
+    files
+}
+
 fn production_control_tokens(input: &str) -> Vec<String> {
     let words = tokens(input);
     let mut out = Vec::new();
@@ -694,6 +740,59 @@ fn workspace_and_persistence_contracts_have_no_ui_dependencies() {
             );
         }
     }
+}
+
+#[test]
+fn production_modules_are_declared_by_matching_file_names() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let files = production_rust_files(&workspace);
+    assert!(
+        files.len() > 100,
+        "expected production sources under crates/*/src and apps/*/src, found {}",
+        files.len()
+    );
+    let violations: Vec<String> = files
+        .iter()
+        .flat_map(|file| {
+            path_registrations_without_test_gate(&source(file))
+                .into_iter()
+                .map(move |line| format!("{}:{line}", file.display()))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "`#[path]` is reserved for test-only modules; move the file to match its module name instead:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn path_registration_guard_separates_production_from_test_modules() {
+    assert_eq!(
+        path_registrations_without_test_gate("#[path = \"owner.rs\"]\nmod stream_owner;"),
+        vec!["1: #[path = \"owner.rs\"]".to_string()]
+    );
+    assert!(
+        path_registrations_without_test_gate(
+            "#[cfg(test)]\n#[path = \"references/tests.rs\"]\nmod tests;"
+        )
+        .is_empty()
+    );
+    assert!(
+        path_registrations_without_test_gate("// #[path = \"owner.rs\"]\nmod owner;").is_empty()
+    );
+    assert_eq!(
+        path_registrations_without_test_gate(
+            "mod a;\n#[cfg(not(test))]\n#[path = \"b/c.rs\"]\nmod c;"
+        )
+        .len(),
+        1
+    );
+    assert!(
+        production_rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+            .iter()
+            .all(|path| !is_test_module_file(path))
+    );
 }
 
 #[test]

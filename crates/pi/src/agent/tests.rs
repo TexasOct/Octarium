@@ -51,20 +51,20 @@ fn tool_profile_presents_pis_own_tool_names() {
 
 #[test]
 fn identity_registration_and_availability_never_initialize_runtime_discovery() {
-    let known = crate::runtime_resolution::resolution_known();
+    let known = crate::runtime::resolution_known();
     let registration = super::registration();
     assert_eq!(registration.key().as_str(), "pi");
     let _ = registration.profile.identity();
     let _ = registration.profile.availability();
     let _host = registration.factory.host();
-    assert_eq!(crate::runtime_resolution::resolution_known(), known);
+    assert_eq!(crate::runtime::resolution_known(), known);
 }
 
 #[test]
 fn unprobed_missing_and_incompatible_are_distinct_availability_facts() {
     use minipi_agent_protocol::{AgentAvailability as A, UnavailableReason as R};
 
-    use crate::runtime_resolution::ResolutionError as E;
+    use crate::runtime::ResolutionError as E;
     assert_eq!(super::availability_from(None), A::Unknown);
     for (error, expected) in [
         (

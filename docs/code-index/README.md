@@ -76,7 +76,7 @@ directory contains package `minipi-component`.
 | --- | --- | --- |
 | Add or change a typed Backend operation | [API](../../crates/api/README.md) | [Backend implementation](../../crates/backend/README.md), then the consuming feature |
 | Change prompt delivery, queue control, extension replies or session close | [Session client](../../crates/ui-sessions/README.md) | [Backend typed worker](../../crates/backend/README.md#typed-backend) and its operation-specific contracts |
-| Change agent selection or neutral ports | [Agent contract](../../crates/agent-protocol/README.md) | [Desktop registration](../../apps/minipi-desktop/src/composition/agent.rs), [Backend](../../crates/backend/README.md#agent-dependency-boundary) |
+| Change agent selection or neutral ports | [Agent contract](../../crates/agent-protocol/README.md) | [Desktop registration](../../apps/minipi-desktop/src/agent.rs), [Backend](../../crates/backend/README.md#agent-dependency-boundary) |
 | Decode Pi events or read saved history | [Pi](../../crates/pi/README.md) | [Domain projection](../../crates/domain/README.md), [Backend history](../../crates/backend/README.md#typed-backend) |
 | Change subagent tree, child transcript or steer behavior | [Subagents](../../crates/ui-subagents/README.md) | [Session inspection](../../crates/ui-sessions/README.md), [Backend inspection/history](../../crates/backend/README.md#typed-backend) |
 | Change message layout, Markdown, selection or scrolling | [Message](../../crates/ui-message/README.md) | [Text rendering](../../crates/ui-text/README.md), then the main/child host adapter |

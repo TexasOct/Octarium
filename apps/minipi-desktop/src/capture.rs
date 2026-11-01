@@ -201,5 +201,4 @@ pub(crate) fn capture(
 }
 
 #[cfg(test)]
-#[path = "capture/tests.rs"]
 mod tests;

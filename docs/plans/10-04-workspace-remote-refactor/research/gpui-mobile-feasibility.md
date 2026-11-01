@@ -140,7 +140,7 @@
 
 当前 Desktop composition 明确注入本地能力：
 
-- [`native.rs:122`](../../../../apps/minipi-desktop/src/composition/native.rs:122) 给 Sessions 传入 BackendHandle；同一组合还独立注入文件与终端适配器。
+- [`native.rs:122`](../../../../apps/minipi-desktop/src/native.rs:122) 给 Sessions 传入 BackendHandle；同一组合还独立注入文件与终端适配器。
 - [`runtime_resolution.rs`](../../../../crates/pi/src/runtime_resolution.rs) 发现外部 Node/Pi 可执行文件和 SDK。
 - [`backend/src/terminal.rs`](../../../../crates/backend/src/terminal.rs) 使用 portable-pty、shell、文件描述符和信号。
 - [`terminal/environment.rs`](../../../../crates/backend/src/terminal/environment.rs) 读取桌面式用户账户、home 和登录 shell。

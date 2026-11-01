@@ -2397,7 +2397,7 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
                 std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
                     .unwrap();
                 supervisor.shared_runtime = true;
-                supervisor.resolved_runtime = Some(crate::runtime_resolution::ResolvedRuntime {
+                supervisor.resolved_runtime = Some(crate::runtime::ResolvedRuntime {
                     node: launcher,
                     package: directory.path().into(),
                     entrypoint: script.clone(),
@@ -2514,7 +2514,7 @@ fn shared_node_launch_uses_only_public_extension_without_source_injection() {
     std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut supervisor = RuntimeSupervisor::new(&node);
     supervisor.shared_runtime = true;
-    supervisor.resolved_runtime = Some(crate::runtime_resolution::ResolvedRuntime {
+    supervisor.resolved_runtime = Some(crate::runtime::ResolvedRuntime {
         node: node.clone(),
         package: directory.path().into(),
         entrypoint: entry.clone(),

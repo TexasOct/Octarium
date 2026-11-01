@@ -192,9 +192,7 @@ mod view;
 use stream::{content, groups, layout, locale, presentation, scroller, stream_render, work_time};
 #[cfg(test)]
 use stream::{information, rows};
-#[path = "panel/composer/draft_binding.rs"]
 mod draft_binding;
-#[path = "panel/extensions/binding.rs"]
 mod extension_binding;
 mod extensions;
 mod image_viewer;
