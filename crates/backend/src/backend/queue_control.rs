@@ -205,7 +205,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             match self
                 .state
                 .runtime
-                .send_reconciliation_abort(&slot.lease, slot.deadline)
+                .send_initial_abort(&slot.lease, slot.deadline)
             {
                 Ok(()) => {
                     slot.abort_started = true;
@@ -765,6 +765,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "prompt or settings operation is pending",
             ));
         }
+        let abort_only = kind == QueueControlKind::StopWork
+            && !self.state.runtime.stop_requires_queue_clear(&key.session);
+        if abort_only && !self.state.runtime.queue_inventory(&lease).is_empty() {
+            return Err(queue_error(
+                key,
+                ErrorCode::Unsupported,
+                "cannot skip clear while queued prompts remain owned",
+            ));
+        }
         let recovery_owner = super::queue_reconciliation::RecoveryOwner {
             operation: completion.id().clone(),
             lease: lease.clone(),
@@ -785,16 +794,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .runtime
             .own_queue_control(completion.id().clone(), lease.clone(), deadline);
-        let send = self
-            .state
-            .runtime
-            .send_queue_phase(&lease, false, deadline)
-            .map_err(|mut error| {
-                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
-                    key.clone(),
-                )));
-                error
-            });
+        let send = if abort_only {
+            self.state.runtime.send_initial_abort(&lease, deadline)
+        } else {
+            self.state.runtime.send_queue_phase(&lease, false, deadline)
+        }
+        .map_err(|mut error| {
+            error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                key.clone(),
+            )));
+            error
+        });
         if let Err(error) = send {
             self.state.runtime.finish_queue_control(&lease, deadline);
             self.state.runtime.release_queue_owner(&lease, deadline);
@@ -812,12 +822,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 kind,
                 operation: completion.id().clone(),
                 deadline,
-                clear: None,
+                // Non-queuing agents have no queue payload to recover. This is
+                // not a native clear acknowledgement; the abort still must settle.
+                clear: abort_only.then(|| Ok(QueuedText::default())),
                 abort: None,
                 observers: vec![completion],
                 item: None,
                 observed: None,
-                abort_started: false,
+                abort_started: abort_only,
             },
         );
         Ok(())

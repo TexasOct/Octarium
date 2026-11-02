@@ -181,6 +181,210 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
 }
 
 #[test]
+fn non_queuing_stop_owns_one_abort_and_retains_its_exact_late_receipt_without_custody() {
+    let mut h = Harness::new();
+    let id = SessionId::new("minimal-stop");
+    h.open(&id.0);
+    let generation = h.run_start(&id);
+    minimal(&mut h);
+    h.service.test_runtime().lock().unwrap().custody_unavailable = true;
+    let lease = h.service.lease(&id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let owner = admitted_queue_owner(&mut h, &lease, deadline);
+    assert!(!h.service.stop_requires_queue_clear(&id));
+    h.service.send_initial_abort(&lease, deadline).unwrap();
+    let host = &h.service.sessions[&id].host;
+    assert_eq!(host.pending.len(), 1);
+    assert_eq!(host.pending["fake-request"].kind, "abort");
+    assert_eq!(host.pending["fake-request"].deadline, deadline);
+    assert_eq!(host.queue_control_deadline, Some(deadline));
+    assert!(h.service.queue_pinned_owners.is_empty());
+    assert_eq!(
+        h.service.test_runtime().lock().unwrap().ordinary_commands,
+        [serde_json::json!({"type":"abort"})]
+    );
+    assert_eq!(
+        h.service
+            .send_initial_abort(&lease, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Busy
+    );
+    assert!(
+        !h.service
+            .queue_response_matches(&id, "fake-request", Some("clear_queue"))
+    );
+    assert!(
+        h.service
+            .queue_response_matches(&id, "fake-request", Some("abort"))
+    );
+    assert!(
+        h.service
+            .tick_idle(Instant::now() + Duration::from_secs(60), Duration::ZERO)
+            .is_empty()
+    );
+    // Timeout detaches correlation, but cannot manufacture physical drain proof.
+    assert!(
+        h.service
+            .detach_queue_receipts(&lease, owner.id().clone(), deadline)
+    );
+    h.service.finish_queue_control(&lease, deadline);
+    assert!(h.service.queue_control_pending(&id));
+    assert!(h.service.completed_queue_drains().is_empty());
+    let mut response = minipi_agent_protocol::AgentResponse {
+        id: Some("fake-request".into()),
+        command: Some(minipi_agent_protocol::SessionOperation::Abort),
+        success: true,
+        error: None,
+        payload: minipi_agent_protocol::ResponsePayload::Ack,
+        selection_metadata: None,
+        output: None,
+    };
+    assert!(
+        h.service
+            .take_detached_queue_response(&id, generation + 1, &response)
+            .is_none()
+    );
+    response.id = Some("foreign".into());
+    assert!(
+        h.service
+            .take_detached_queue_response(&id, generation, &response)
+            .is_none()
+    );
+    response.id = Some("fake-request".into());
+    response.command = Some(minipi_agent_protocol::SessionOperation::ClearQueue);
+    assert!(
+        h.service
+            .take_detached_queue_response(&id, generation, &response)
+            .is_none()
+    );
+    response.command = Some(minipi_agent_protocol::SessionOperation::Abort);
+    let (operation, actual_lease, receipt) = h
+        .service
+        .take_detached_queue_response(&id, generation, &response)
+        .unwrap();
+    assert_eq!(operation, *owner.id());
+    assert_eq!(actual_lease, lease);
+    assert_eq!(receipt.kind, "abort");
+    assert_eq!(receipt.deadline, deadline);
+    assert!(
+        h.service
+            .take_detached_queue_response(&id, generation, &response)
+            .is_none()
+    );
+    h.service
+        .finish_detached_queue_response(owner.id(), &lease, &response);
+    assert!(!h.service.queue_control_pending(&id));
+    assert!(h.service.queue_owners.is_empty());
+    assert_eq!(h.service.generation(&id), Some(generation));
+    let source = h.service.test_runtime();
+    let runtime = source.lock().unwrap();
+    assert_eq!(runtime.ordinary_commands.len(), 1);
+    assert!(runtime.stop_calls.is_empty());
+    assert!(runtime.custody_releases.is_empty());
+}
+
+#[test]
+fn non_queuing_stop_refusal_keeps_no_receipt_or_deadline() {
+    for failure in ["expired", "replaced", "closed", "backpressure", "contended"] {
+        let mut h = Harness::new();
+        let id = SessionId::new(failure);
+        h.open(&id.0);
+        let generation = h.run_start(&id);
+        minimal(&mut h);
+        let lease = h.service.lease(&id).unwrap();
+        let deadline = if failure == "expired" {
+            Instant::now() - Duration::from_secs(1)
+        } else {
+            Instant::now() + Duration::from_secs(30)
+        };
+        let _owner = admitted_queue_owner(&mut h, &lease, deadline);
+        let source = h.service.test_runtime();
+        {
+            let mut runtime = source.lock().unwrap();
+            runtime.custody_unavailable = true;
+            if failure == "replaced" {
+                runtime.running.insert(id.clone(), generation + 1);
+            }
+            if failure == "backpressure" {
+                runtime.send_error = Some(RuntimeCommandError::Backpressure {
+                    session_id: id.clone(),
+                    capacity: 1,
+                });
+            }
+        }
+        if failure == "closed" {
+            h.service.sessions.get_mut(&id).unwrap().close_open = false;
+        }
+        let guard = (failure == "contended").then(|| source.lock().unwrap());
+        let error = h.service.send_initial_abort(&lease, deadline).unwrap_err();
+        assert_eq!(
+            error.code,
+            match failure {
+                "expired" => minipi_api::ErrorCode::DeadlineExceeded,
+                "replaced" => minipi_api::ErrorCode::StaleGeneration,
+                "closed" => minipi_api::ErrorCode::Stopping,
+                "backpressure" => minipi_api::ErrorCode::Backpressure,
+                _ => minipi_api::ErrorCode::Busy,
+            }
+        );
+        drop(guard);
+        assert!(h.service.sessions[&id].host.pending.is_empty());
+        assert!(!h.service.queue_control_pending(&id));
+        assert!(h.service.queue_pinned_owners.is_empty());
+        assert!(source.lock().unwrap().ordinary_commands.is_empty());
+    }
+}
+
+#[test]
+fn any_queue_capability_or_absent_profile_preserves_clear_and_custody_requirements() {
+    struct QueueProfile(Capability);
+    impl AgentProfile for QueueProfile {
+        fn identity(&self) -> AgentIdentity {
+            MinimalProfile.identity()
+        }
+        fn capabilities(&self) -> AgentCapabilities {
+            AgentCapabilities::none().with(self.0)
+        }
+    }
+    let mut h = Harness::new();
+    let id = SessionId::new("queue-capabilities");
+    h.open(&id.0);
+    h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let _owner = admitted_queue_owner(&mut h, &lease, deadline);
+    h.service.test_runtime().lock().unwrap().custody_unavailable = true;
+    for capability in [
+        None,
+        Some(Capability::QueueControl),
+        Some(Capability::QueueSteering),
+        Some(Capability::QueueFollowUp),
+    ] {
+        h.service.agent_profile = capability
+            .map(|capability| Arc::new(QueueProfile(capability)) as Arc<dyn AgentProfile>);
+        assert!(h.service.stop_requires_queue_clear(&id));
+        assert_eq!(
+            h.service
+                .send_initial_abort(&lease, deadline)
+                .unwrap_err()
+                .code,
+            minipi_api::ErrorCode::Backpressure
+        );
+        assert!(!h.service.queue_control_pending(&id));
+        assert!(h.service.sessions[&id].host.pending.is_empty());
+    }
+    assert!(
+        h.service
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .ordinary_commands
+            .is_empty()
+    );
+}
+
+#[test]
 fn extension_capability_refusal_remains_dedicated_and_precedes_expiry() {
     let mut h = Harness::new();
     let id = SessionId::new("minimal-extension");

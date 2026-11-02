@@ -1926,6 +1926,21 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Ok(())
     }
 
+    /// Only an explicitly non-queuing agent may skip clear and queue custody.
+    /// An absent profile keeps the legacy adapter-owned admission policy.
+    pub(crate) fn stop_requires_queue_clear(&self, id: &SessionId) -> bool {
+        use minipi_agent_protocol::Capability;
+        self.session_profile(id).is_none_or(|profile| {
+            [
+                Capability::QueueControl,
+                Capability::QueueSteering,
+                Capability::QueueFollowUp,
+            ]
+            .into_iter()
+            .any(|capability| profile.capabilities().supports(capability))
+        })
+    }
+
     /// Actual transport admission and generation check share the supervisor lock.
     /// The host owns all issued IDs; Backend receives no transport receipt.
     pub(crate) fn send_queue_phase(
@@ -1989,6 +2004,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.validate_intent(id, &command)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         let kind = command.name();
+        let needs_custody = !abort || self.stop_requires_queue_clear(id);
         let request = {
             let mut runtime = match self.runtime.try_lock() {
                 Ok(runtime) => runtime,
@@ -2031,10 +2047,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         "queue effect has no reserved original owner",
                     )
                 })?;
-            if !self
-                .queue_pinned_owners
-                .iter()
-                .any(|(operation, candidate)| operation == &owner && candidate == lease)
+            if needs_custody
+                && !self
+                    .queue_pinned_owners
+                    .iter()
+                    .any(|(operation, candidate)| operation == &owner && candidate == lease)
             {
                 let custody = runtime.queue_custody().ok_or_else(|| {
                     BackendError::new(
@@ -2084,7 +2101,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 })
                 .with_generation(lease.generation);
             logger.emit(&crate::instrumentation::CANCEL_REQUESTED, &context, |f| {
-                f.label("origin", "queue_after_clear");
+                f.label(
+                    "origin",
+                    if needs_custody {
+                        "queue_after_clear"
+                    } else {
+                        "explicit"
+                    },
+                );
             });
         }
         let host = &mut self.sessions.get_mut(id).expect("admitted session").host;
@@ -2119,9 +2143,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    /// New user authority, after the old physical phase has resolved. The new
-    /// deadline is never substituted into an old accepted receipt.
-    pub(crate) fn send_reconciliation_abort(
+    /// Initial abort authority for a non-queuing Stop, or new user authority after
+    /// reconciliation. Never substitute this deadline into an old receipt.
+    pub(crate) fn send_initial_abort(
         &mut self,
         lease: &RuntimeLease,
         deadline: Instant,

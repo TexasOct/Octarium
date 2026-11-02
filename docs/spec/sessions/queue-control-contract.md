@@ -56,6 +56,18 @@ stale or timed-out clear never authorizes abort. Neither operation releases the
 runtime, retries an accepted send, renews the deadline or changes a terminal
 result after a late reply. Cleanup removes only this operation's host receipts.
 
+For an explicitly non-queuing agent (none of QueueControl, QueueSteering or
+QueueFollowUp), StopWork instead sends one universal Abort directly. It retains
+the same lease/open epoch, original completion, deadline, transport correlation
+and lifecycle checks, but does not require a queue-custody port or send ClearQueue.
+The receipt's clear result is Ok(empty QueuedText): there was no queue payload to
+recover, not a claimed native clear acknowledgement. Completion still waits for
+the exact abort response, rejection or deadline. A remaining owned queue inventory
+refuses this shortcut. An absent profile or any declared queue capability keeps
+the existing clear/custody policy; explicit ClearQueue and item changes never
+fall back to Abort. Without custody, a timed-out accepted abort retains its
+physical receipt until the exact late response; disappearance is not drain proof.
+
 Successful clear text is decoded before abort preflight and survives abort
 failure or replacement. Missing/null/nonobject/wrong-type fields yield empty
 lists; mixed arrays retain strings only. Preserve empty, whitespace and Unicode
@@ -86,7 +98,7 @@ compatible for isolated queues. There is no global registry or invented offset.
 | Condition | Result |
 | --- | --- |
 | Pre-execution cancellation | Cancelled; zero sends |
-| Initial scope/lifecycle/capacity/transport refusal | Normal BackendError before accepted clear |
+| Initial scope/lifecycle/capacity/transport refusal | Normal BackendError before accepted initial clear/abort |
 | Matching clear success | Exact typed text; ClearQueue ends, StopWork attempts one revalidated abort |
 | Matching clear rejection | Rejected clear; StopWork may attempt one abort |
 | Clear deadline | DeadlineExceeded clear, abort None |
