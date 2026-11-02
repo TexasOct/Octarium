@@ -11,6 +11,59 @@ use super::support::{draw, setup, snapshot};
 use crate::pi::protocol::PiEvent;
 
 #[gpui_kit::test]
+fn independent_captures_are_conversations_not_extra_tasks_or_empty_task_tabs(
+    cx: &mut TestAppContext,
+) {
+    let (surface, mut source, requests, cx) = setup(cx);
+    let mut observed = snapshot("epoch", 1);
+    observed.inventory_mode = Some("independent-companion".into());
+    for root in &mut observed.roots {
+        root.identity.provider_id = "pi-session-observer".into();
+        root.children.clear();
+    }
+    source.update(cx, |resource| {
+        resource
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(Some(Box::new(observed))),
+            )));
+    });
+    surface.update(cx, |surface, _| {
+        surface.set_open_agent_sink(Rc::new(|_, _, _, _, _| {}));
+    });
+    draw(cx);
+    cx.update(|window, _| {
+        assert!(window.find("sa-conversations-heading").visible());
+        assert!(window.try_find("sa-node-/3:one").is_none());
+        assert!(window.try_find("sa-task-heading").is_none());
+    });
+    assert_eq!(
+        surface.read_with(cx, |surface, cx| {
+            surface.resource.read_with(cx, |resource, _| {
+                super::super::agent_summary(resource.conversation().unwrap()).agents
+            })
+        }),
+        2,
+        "two tasks and two independent captures must not claim four agents"
+    );
+    assert!(
+        requests.borrow().is_empty(),
+        "native inventory cannot inspect an unproven capture"
+    );
+    let row = surface.read_with(cx, |surface, _| {
+        surface
+            .rows(&Default::default())
+            .into_iter()
+            .find(|row| row.observation.is_some())
+            .unwrap()
+    });
+    cx.update(|window, cx| window.click(format!("sa-node-{}", row.key), cx));
+    draw(cx);
+    cx.update(|window, _| assert!(window.find("sa-open-agent").visible()));
+    assert_eq!(requests.borrow().len(), 1);
+}
+
+#[gpui_kit::test]
 fn observed_buttons_query_exact_same_name_runs_and_preserve_source_on_disconnect(
     cx: &mut TestAppContext,
 ) {
@@ -19,9 +72,7 @@ fn observed_buttons_query_exact_same_name_runs_and_preserve_source_on_disconnect
     let sent = captured.clone();
     surface.update(cx, |surface, _| {
         surface.sink = Rc::new(move |_, target, limit, _| {
-            let SubagentInspectionTarget::Observation(target) = target else {
-                panic!("observed target")
-            };
+            let SubagentInspectionTarget::Observation(target) = target;
             let request = ObservationInspectRequest {
                 request_id: format!("observed-{}", sent.borrow().len()),
                 target: target.clone(),
@@ -32,6 +83,9 @@ fn observed_buttons_query_exact_same_name_runs_and_preserve_source_on_disconnect
         })
     });
     source.update(cx, |resource| {
+        resource
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Snapshot(None)));
         resource
             .conversation_mut()
             .apply(PiEvent::Subagents(SubagentEvent::Observation(
@@ -146,9 +200,7 @@ fn epoch_replacement_preserves_selection_but_refresh_uses_new_target(cx: &mut Te
     let sent = captured.clone();
     surface.update(cx, |surface, _| {
         surface.sink = Rc::new(move |_, target, limit, _| {
-            let SubagentInspectionTarget::Observation(target) = target else {
-                panic!("observation")
-            };
+            let SubagentInspectionTarget::Observation(target) = target;
             let request = ObservationInspectRequest {
                 request_id: format!("epoch-{}", sent.borrow().len()),
                 target: target.clone(),
@@ -160,6 +212,9 @@ fn epoch_replacement_preserves_selection_but_refresh_uses_new_target(cx: &mut Te
     });
     for (index, epoch) in ["epoch-a", "epoch-b"].into_iter().enumerate() {
         source.update(cx, |resource| {
+            resource
+                .conversation_mut()
+                .apply(PiEvent::Subagents(SubagentEvent::Snapshot(None)));
             resource
                 .conversation_mut()
                 .apply(PiEvent::Subagents(SubagentEvent::Observation(
@@ -215,6 +270,11 @@ fn dormant_saved_details_copy_task_and_retain_output_without_any_query(cx: &mut 
     source.update(cx, |resource| {
         resource
             .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Snapshot(None)));
+        // A dormant resource has no live companion connection or snapshot.
+        resource.conversation_mut().subagent_observation = Default::default();
+        resource
+            .conversation_mut()
             .subagent_observation
             .restore(history);
     });
@@ -264,6 +324,16 @@ fn child_runtime_metadata_is_available_before_history_hydration(cx: &mut TestApp
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
         "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[],"metadata":{"model":"child-model","provider":"child-provider","thinking":"xhigh","contextTokens":1234}}
     })).unwrap() };
+    let mut unknown_context = reply.clone();
+    unknown_context
+        .reply
+        .stream
+        .as_mut()
+        .unwrap()
+        .metadata
+        .as_mut()
+        .unwrap()
+        .context_tokens = None;
     let adapted = super::super::model::adapt_inspection(&reply);
     surface.update(cx, |surface, _| {
         surface.set_observed_reply(Some(reply));
@@ -282,6 +352,19 @@ fn child_runtime_metadata_is_available_before_history_hydration(cx: &mut TestApp
         );
         assert_eq!(surface.child_observables.thinking.as_deref(), Some("xhigh"));
         assert_eq!(surface.child_observables.context_tokens, Some(1234));
+    });
+    surface.update(cx, |surface, _| {
+        surface.set_observed_reply(Some(unknown_context))
+    });
+    surface.read_with(cx, |surface, _| {
+        assert_eq!(
+            surface.child_observables.context_tokens, None,
+            "unknown current context must clear the previous estimate"
+        );
+        assert_eq!(
+            surface.child_observables.model.as_deref(),
+            Some("child-model")
+        );
     });
     surface.update(cx, |surface, _| {
         surface.replace_reply(None);

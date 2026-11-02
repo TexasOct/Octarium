@@ -421,6 +421,51 @@ pub(super) fn valid_project_root(path: &std::path::Path) -> bool {
     ProjectId::from_persisted_path(path).is_ok()
 }
 
+/// Native bindings cannot create membership or broaden workspace authority.
+pub(super) fn validate_session_bindings(
+    state: &super::BackendStateV1,
+) -> Result<(), super::BackendStateError> {
+    use minipi_agent_protocol::NativeSessionRef;
+
+    use super::BackendStateError;
+    let valid_path = |path: &std::path::Path| {
+        path.is_absolute()
+            && !path.as_os_str().as_encoded_bytes().contains(&0)
+            && !path.components().any(|part| {
+                matches!(
+                    part,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )
+            })
+    };
+    let mut natives = HashSet::new();
+    for (local, binding) in &state.session_bindings {
+        let native = &binding.native;
+        let locator_valid = match &native.locator {
+            NativeSessionRef::File { path } => valid_path(path),
+            NativeSessionRef::Opaque { namespace, value } => {
+                valid_text(namespace, 128) && valid_text(value, 16 * 1024)
+            }
+        };
+        if local != &binding.session_id
+            || state.session_owner(local) != Some(&binding.workspace_id)
+            || state.session_agents.get(local).map(String::as_str) != Some(binding.agent.as_str())
+            || !valid_session_identity(&native.session_id)
+            || !locator_valid
+            || native
+                .authority
+                .as_deref()
+                .is_some_and(|path| !valid_path(path))
+        {
+            return Err(BackendStateError::InvalidSessionBinding);
+        }
+        if !natives.insert((binding.agent.clone(), native.session_id.clone())) {
+            return Err(BackendStateError::ConflictingSessionBinding);
+        }
+    }
+    Ok(())
+}
+
 /// A session identity that may be registered but not necessarily opened.
 pub(super) fn valid_session_identity(id: &SessionId) -> bool {
     valid_session(id)

@@ -926,9 +926,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let ids: Vec<SessionId> = self.state.sessions.keys().cloned().collect();
         for id in ids {
             let service_generation = self.state.runtime.generation(&id);
+            let native_session_id = self.state.runtime.native_session_id(&id).cloned();
             let Some(resource) = self.state.sessions.get_mut(&id) else {
                 continue;
             };
+            if let Some(native) = native_session_id {
+                resource.adopt_native_session_id(native);
+            }
             match (resource.runtime_generation(), service_generation) {
                 (Some(current), Some(live)) if current == live => {}
                 (_, Some(live)) => {
@@ -1046,14 +1050,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return;
         }
         if self.admit_release_command(&payload, completion.clone()) {
-            return;
-        }
-        if let Command::InspectSubagent { lease, request } = payload {
-            self.admit_inspection(
-                lease,
-                minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(request),
-                completion,
-            );
             return;
         }
         if let Command::InspectSubagentObservation { lease, request } = payload {
@@ -1200,8 +1196,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::CancelSubagentInspection { lease, request_id } => {
                 self.cancel_inspection_discovery(lease, &request_id)
             }
-            Command::InspectSubagent { .. }
-            | Command::InspectSubagentObservation { .. }
+            Command::InspectSubagentObservation { .. }
             | Command::RefreshSubagentObservation { .. }
             | Command::SteerSubagentObservation { .. } => Err(BackendError::new(
                 ErrorCode::Unsupported,

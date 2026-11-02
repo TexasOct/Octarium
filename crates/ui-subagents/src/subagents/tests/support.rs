@@ -7,7 +7,8 @@ use gpui_kit::{
 };
 use minipi_api::{BackendId, SessionKey, WorkspaceKey, snapshots::OpeningSnapshot};
 use minipi_domain::session::subagents::{
-    SubagentEvent, SubagentInspectRequest, SubagentSnapshot, observation::ObservationSnapshot,
+    SubagentEvent, SubagentSnapshot,
+    observation::{ObservationEvent, ObservationInspectRequest, ObservationSnapshot},
 };
 use minipi_ui_sessions::{SessionObservation, SessionsHandle, WeakSessionsHandle};
 use serde_json::json;
@@ -19,7 +20,7 @@ use crate::{
     test_support::backend::ControlledBackend,
 };
 
-pub(super) type InspectionRequests = Rc<RefCell<Vec<SubagentInspectRequest>>>;
+pub(super) type InspectionRequests = Rc<RefCell<Vec<ObservationInspectRequest>>>;
 
 pub(super) fn draw(cx: &mut VisualTestContext) {
     for _ in 0..3 {
@@ -79,10 +80,11 @@ impl SessionSource {
         };
         sessions.open_retained_initialized(summary.clone(), None, window, cx);
         backend.complete_open();
+        let authority = minipi_backend::sessions::SessionResource::new(summary);
         Self {
             backend,
             sessions,
-            authority: minipi_backend::sessions::SessionResource::new(summary),
+            authority,
             key,
         }
     }
@@ -141,7 +143,7 @@ pub(super) fn setup(
     let (_, cx) = cx.add_window_view(move |window, cx| {
         let id = SessionId::new("surface-owner");
         let mut source = SessionSource::open(id.clone(), PathBuf::from("/tmp"), window, cx);
-        let snapshot: SubagentSnapshot = serde_json::from_value(json!({
+        let mut snapshot: SubagentSnapshot = serde_json::from_value(json!({
             "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":1,
             "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
             "omitted":{"runs":0,"children":0,"byteLimitExceeded":false},
@@ -153,19 +155,20 @@ pub(super) fn setup(
                 {"id":"ci","kind":"host-step","label":"CI","state":"complete","hostStep":{"kind":"ci","state":"done","stale":true,"target":"local target","report":"  exact host report\n"}}
             ]
         })).unwrap();
+        let observed = link_companion(&mut snapshot);
         source.update(cx, |authority| {
-            authority.apply_session_event((PiEvent::Subagents(SubagentEvent::Snapshot(Some(
-                Box::new(snapshot),
-            )))).into());
+            // Seed presentation state; native-owner admission is covered by backend tests.
+            authority.conversation_mut().apply(PiEvent::Subagents(SubagentEvent::Snapshot(Some(Box::new(snapshot)))));
+            authority.conversation_mut().apply(PiEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(Some(Box::new(observed))))));
         });
         let resource = source.resource();
         let surface = cx.new(|cx| {
             SubagentsSurface::new(id, resource.clone(), WeakSessionsHandle::default(), cx)
         });
         surface.update(cx, |surface, _| surface.sink = Rc::new(move |_, target, lines, _| {
-            let minipi_domain::session::subagents::SubagentInspectionTarget::Legacy { async_id, child_id } = target else { panic!("legacy fixture") };
-            let request = SubagentInspectRequest { request_id: format!("request-{}", sent.borrow().len() + 1), async_id: async_id.clone(), child_id: child_id.clone(), lines };
-            sent.borrow_mut().push(request.clone()); Ok(minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(request))
+            let minipi_domain::session::subagents::SubagentInspectionTarget::Observation(target) = target;
+            let request = ObservationInspectRequest { request_id: format!("request-{}", sent.borrow().len() + 1), target: target.clone(), limit: lines };
+            sent.borrow_mut().push(request.clone()); Ok(minipi_domain::session::subagents::SubagentInspectionRequest::Observation(request))
         }));
         *saved.borrow_mut() = Some((surface.clone(), source));
         gpui_kit::component::Root::new(surface, window, cx)
@@ -173,6 +176,39 @@ pub(super) fn setup(
     let (surface, source) = capture.borrow_mut().take().unwrap();
     draw(cx);
     (surface, source, requests, cx)
+}
+
+/// Native wrappers and their one child refer to the same captured execution;
+/// workflow containers retain their own identity and contain captured children.
+pub(super) fn link_companion(snapshot: &mut SubagentSnapshot) -> ObservationSnapshot {
+    let identity = |run: &str, node: &str| json!({"ownerSessionUuid":"surface-owner","providerId":"pi-subagents","runId":run,"nodeId":node});
+    let target = |run: &str, node: &str| {
+        serde_json::from_value(json!({"ownerSessionUuid":"surface-owner","providerId":"pi-subagents","runId":run,"nodeId":node,"epoch":"epoch"})).unwrap()
+    };
+    let mut roots = Vec::new();
+    for run in &mut snapshot.runs {
+        if run.id == "ci" {
+            continue;
+        }
+        let node = if run.id == "one" { "step:0" } else { "root" };
+        run.observation_target = Some(target(&run.id, node));
+        let mut children = Vec::new();
+        for child in &mut run.children {
+            child.observation_target = Some(target(&run.id, &child.id));
+            if child.id != node {
+                children.push(json!({"identity":identity(&run.id, &child.id),"parent":identity(&run.id, node),"kind":"agent","state":child.state,"label":child.label,"freshness":"live","children":[]}));
+            }
+        }
+        roots.push(json!({"identity":identity(&run.id,node),"kind":if run.id == "one" { "agent" } else { "run" },"state":run.state,"label":run.label,"freshness":"live","children":children}));
+    }
+    snapshot.observation_companion = Some(
+        serde_json::from_value(
+            json!({"version":1,"ownerSessionUuid":"surface-owner","epoch":"epoch"}),
+        )
+        .unwrap(),
+    );
+    serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"surface-owner","epoch":"epoch","revision":1,"inventoryMode":"native-tree-companion",
+        "coverage":{"complete":false,"modes":["single"],"limitations":[]},"roots":roots,"activeExecutions":2,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap()
 }
 
 pub(super) fn snapshot(epoch: &str, revision: u64) -> ObservationSnapshot {

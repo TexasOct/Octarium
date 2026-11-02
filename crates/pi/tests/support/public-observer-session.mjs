@@ -75,6 +75,14 @@ function assertCommitted(detail, text) {
   assert.ok(detail.stream.messages.some(message => message.canonicalId === entry.id), "public turn-end receipt and branch agree");
   assert.ok(detail.history.leafId);
 }
+function assertRuntimeMetadata(detail, model) {
+  const facts = detail.stream.metadata;
+  assert.equal(facts?.model, model, "capture reads its own current child model");
+  assert.equal(facts.provider, "observer-fixture");
+  assert.equal(typeof facts.thinking, "string");
+  assert.equal(facts.contextWindow, 32000);
+  assert.ok(facts.contextTokens === null || (Number.isSafeInteger(facts.contextTokens) && facts.contextTokens >= 0));
+}
 let prompt;
 try {
   await session.bindExtensions({ mode: "rpc", uiContext, onError: error => errors.push(error) });
@@ -95,11 +103,17 @@ try {
     assert.deepEqual({ active: liveness().active, registered: liveness().subagentsRegistered }, { active: true, registered: true });
     await until(() => captures().some(node => node.state === "running"), "child running after parent settlement");
     const liveChild = await detailWith("Direct child live before nested delegation", false);
+    assertRuntimeMetadata(liveChild.detail, "child");
+    assert.ok(liveChild.detail.history.entries.some(entry => entry.message?.role === "user"),
+      "the real running child's prompt is visible before its first turn ends");
+    assert.notEqual(liveChild.node.label, "Observed Pi session");
     assert.equal(liveChild.detail.stream.messages.find(message => message.text?.includes("Direct child live")).canonicalId, undefined, "partial output is not invented committed history");
     fs.writeFileSync(join(root, "child.release"), "release fixture computation", { mode: 0o600 });
     await until(() => fs.existsSync(join(root, "grandchild.entered")), "real nested grandchild provider gate");
     const liveGrandchild = await detailWith("Grandchild live while parent is settled", false);
+    assertRuntimeMetadata(liveGrandchild.detail, "grandchild");
     assert.notEqual(liveGrandchild.node.identity.runId, liveChild.node.identity.runId, "distinct actual session captures");
+    assert.notEqual(liveGrandchild.node.label, liveChild.node.label, "distinct fixture prompts label their own conversations");
     assert.ok(captures().length >= 2);
     for (const node of captures()) {
       assert.equal(node.execution, undefined);
@@ -113,6 +127,7 @@ try {
   }
   const child = await detailWith("Observed child fixture response", true);
   assertCommitted(child.detail, "Observed child fixture response");
+  assertRuntimeMetadata(child.detail, "child");
   assert.equal(child.detail.target.providerId, "pi-session-observer");
   assert.equal(snapshot().coverage.complete, false);
   if (scenario !== "foreground") {

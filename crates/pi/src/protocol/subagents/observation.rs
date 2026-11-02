@@ -413,6 +413,9 @@ fn reply(value: &ObservationInspectReply) -> Result<(), String> {
             }
         }
     }
+    if value.evidence_producer() == InspectProducer::Plugin && value.stream.is_some() {
+        return Err("plugin reply must not carry live capture frames".into());
+    }
     Ok(())
 }
 
@@ -551,7 +554,7 @@ pub fn new_inspection_request(
     target: ObservationTarget,
     limit: usize,
 ) -> Result<ObservationInspectRequest, String> {
-    let request_id = super::new_inspection_request("observation".into(), None, limit)?.request_id;
+    let request_id = super::new_request_id()?;
     let request = ObservationInspectRequest {
         request_id,
         target,
@@ -595,7 +598,7 @@ pub fn new_steer_request(
     target: ObservationTarget,
     message: String,
 ) -> Result<ObservationSteerRequest, String> {
-    let request_id = super::new_inspection_request("child-control".into(), None, 1)?.request_id;
+    let request_id = super::new_request_id()?;
     let request = ObservationSteerRequest {
         request_id,
         target,

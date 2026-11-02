@@ -410,6 +410,9 @@ pub struct RuntimeSupervisor {
     generations: HashMap<SessionId, u64>,
     pending: HashMap<(SessionId, String), String>,
     pub(crate) agent_pending: HashMap<(SessionId, u64, String), String>,
+    pub(crate) native_sessions:
+        HashMap<(SessionId, u64), minipi_agent_protocol::NativeSessionIdentity>,
+    deferred_events: std::collections::VecDeque<RuntimeEvent>,
     next_request_id: u64,
     event_tx: EventSender,
     event_rx: EventReceiver<RuntimeEvent>,
@@ -439,6 +442,8 @@ impl RuntimeSupervisor {
             generations: HashMap::new(),
             pending: HashMap::new(),
             agent_pending: HashMap::new(),
+            native_sessions: HashMap::new(),
+            deferred_events: Default::default(),
             next_request_id: 1,
             event_tx: EventSender {
                 producer_owner_alive: Arc::new(AtomicBool::new(true)),
@@ -549,6 +554,86 @@ impl RuntimeSupervisor {
         )
     }
 
+    pub(crate) fn confirm_native_start(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        resume: Option<&Path>,
+    ) -> Result<minipi_agent_protocol::NativeSessionIdentity> {
+        if let Some(native) = self.native_sessions.get(&(id.clone(), generation)) {
+            return Ok(native.clone());
+        }
+        let request = self.send_command(id, serde_json::json!({"type":"get_state"}))?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                anyhow::bail!("Pi native identity handshake timed out");
+            }
+            let event = self
+                .event_rx
+                .recv_timeout(remaining)
+                .map_err(|error| anyhow::anyhow!("Pi identity handshake: {error}"))?;
+            if event.session_id == *id
+                && event.generation == generation
+                && let RuntimeEventKind::Record(DecodedRecord::Response(response)) = &event.kind
+                && response.id.as_deref() == Some(request.as_str())
+                && response
+                    .command
+                    .as_deref()
+                    .is_none_or(|command| command == "get_state")
+            {
+                self.pending.remove(&(id.clone(), request));
+                if !response.success {
+                    anyhow::bail!("Pi rejected native identity handshake");
+                }
+                let data = response
+                    .data
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("Pi get_state omitted identity"))?;
+                let native_id = data["sessionId"]
+                    .as_str()
+                    .filter(|value| {
+                        !value.is_empty()
+                            && value.len() <= 512
+                            && !value.chars().any(char::is_control)
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("Pi get_state returned invalid sessionId"))?;
+                let path = data["sessionFile"]
+                    .as_str()
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .ok_or_else(|| anyhow::anyhow!("Pi get_state returned invalid sessionFile"))?;
+                if let Some(resume) = resume {
+                    let expected = crate::pi::history::index::session_file_identity(resume)?;
+                    if expected.as_ref().map(|id| id.0.as_str()) != Some(native_id)
+                        || std::fs::canonicalize(resume)? != std::fs::canonicalize(&path)?
+                    {
+                        anyhow::bail!("Pi resumed a different native session");
+                    }
+                }
+                let native = minipi_agent_protocol::NativeSessionIdentity::new(
+                    SessionId(native_id.into()),
+                    minipi_agent_protocol::NativeSessionRef::file(path),
+                );
+                self.native_sessions.retain(|(session, _), _| session != id);
+                self.native_sessions
+                    .insert((id.clone(), generation), native.clone());
+                return Ok(native);
+            }
+            let exited = event.session_id == *id
+                && event.generation == generation
+                && matches!(event.kind, RuntimeEventKind::Exited { .. });
+            self.deferred_events.push_back(event);
+            if exited {
+                anyhow::bail!("Pi exited before native identity confirmation");
+            }
+            if self.deferred_events.len() >= CHANNEL_CAPACITY {
+                anyhow::bail!("Pi native identity handshake event capacity exceeded");
+            }
+        }
+    }
+
     pub fn start_selected(
         &mut self,
         session_id: SessionId,
@@ -600,11 +685,7 @@ impl RuntimeSupervisor {
                     session_file.display()
                 );
             };
-            if actual != session_id {
-                anyhow::bail!(
-                    "Pi session file identity {actual} does not match requested session {session_id}"
-                );
-            }
+            let _ = actual; // Native identity is confirmed by get_state, never by the local key.
         }
 
         let generation = self.generations.get(&session_id).copied().unwrap_or(0) + 1;
@@ -663,8 +744,6 @@ impl RuntimeSupervisor {
         command.arg("--extension").arg(liveness_bridge.path());
         if let Some(session_file) = session_file {
             command.arg("--session").arg(session_file);
-        } else {
-            command.arg("--session-id").arg(&session_id.0);
         }
         if let Some(model) = &selection.model {
             command
@@ -1585,7 +1664,11 @@ session_id: session_id.clone(),
             .cloned()
             .collect();
         let mut events = Vec::new();
-        while let Ok(event) = self.event_rx.try_recv() {
+        while let Some(event) = self
+            .deferred_events
+            .pop_front()
+            .or_else(|| self.event_rx.try_recv().ok())
+        {
             let current_generation = self
                 .runtimes
                 .get(&event.session_id)

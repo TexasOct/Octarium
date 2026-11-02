@@ -42,6 +42,7 @@ type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;
 
 mod attached_initialization;
 mod controller_settings;
+mod extension_resolution;
 mod history_preview;
 mod initialization;
 mod inspection;
@@ -1136,7 +1137,8 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
             resume: None,
             selection: RecordedSelection::default(),
         })
-        .unwrap();
+        .unwrap()
+        .generation;
     assert_ne!(replacement, lease.generation);
     h.worker
         .inner
@@ -1599,7 +1601,8 @@ fn queue_control_actual_replacement_is_untouched_and_late_clear_cannot_abort() {
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap();
+            .unwrap()
+            .generation;
         assert_ne!(replacement, lease.generation);
         if attach {
             h.worker
@@ -2102,7 +2105,8 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap();
+            .unwrap()
+            .generation;
         assert_ne!(replacement, original.generation);
         h.worker
             .state
@@ -4463,7 +4467,8 @@ fn extension_expired_dialog_refuses_lifecycle_runtime_and_mutex_guards() {
                         resume: None,
                         selection: RecordedSelection::default(),
                     })
-                    .unwrap();
+                    .unwrap()
+                    .generation;
                 assert_ne!(replacement, lease.generation);
                 ErrorCode::StaleGeneration
             }
@@ -4779,6 +4784,7 @@ fn local_catalog(default: &str) -> minipi_agent_protocol::ModelCatalog {
 
 #[derive(Default)]
 struct RuntimeTrace {
+    native_file: Option<PathBuf>,
     start_calls: usize,
     starts: Vec<(
         SessionId,
@@ -4865,7 +4871,12 @@ impl RuntimeAdapter for FakeRuntime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let mut native = crate::test_support::native_identity(&request);
+        if let Some(path) = &self.trace.lock().unwrap().native_file {
+            native.locator = minipi_agent_protocol::NativeSessionRef::file(path);
+        }
         let session_id = request.session;
         let workspace = request.workspace.as_path();
         let session_root = request
@@ -4894,6 +4905,7 @@ impl RuntimeAdapter for FakeRuntime {
             self.running.insert(session_id, self.next_generation);
             Ok(self.next_generation)
         })()
+        .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
         .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",

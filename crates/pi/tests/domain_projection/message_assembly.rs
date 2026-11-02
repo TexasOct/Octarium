@@ -48,7 +48,7 @@ fn reducer_assembles_content_by_index_and_accepts_authoritative_end() {
 }
 
 #[test]
-fn tool_progress_replaces_cumulative_payload_and_correlates_by_id() {
+fn tool_progress_replaces_cumulative_payload_and_correlates_by_id_and_name() {
     let mut state = ConversationState::default();
     state.apply(PiEvent::ToolStart {
         tool_call_id: "call-1".into(),
@@ -68,9 +68,10 @@ fn tool_progress_replaces_cumulative_payload_and_correlates_by_id() {
     let mut result = NormalizedMessage::new(
         MessageRole::ToolResult,
         vec![ContentBlock::Text("done".into())],
-        json!({"role":"toolResult", "toolCallId":"call-1"}),
+        json!({"role":"toolResult", "toolCallId":"call-1", "toolName":"bash"}),
     );
     result.tool_call_id = Some("call-1".into());
+    result.tool_name = Some("bash".into());
     state.apply(PiEvent::MessageEnd { message: result });
     assert_eq!(state.activities["call-1"].state, ActivityState::Succeeded);
 }

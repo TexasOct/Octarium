@@ -42,12 +42,41 @@ fn host_adapter_subagent_codecs_keep_exact_owner_provider_run_node_and_wire() {
         registry.encode_key(&overview).unwrap(),
         minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Subagents(id.clone()))
     );
-    let foreign: ObservationIdentity = serde_json::from_value(
-        json!({"ownerSessionUuid":"foreign", "providerId":"a", "runId":"b", "nodeId":"node"}),
+    let invalid: ObservationIdentity = serde_json::from_value(
+        json!({"ownerSessionUuid":"", "providerId":"a", "runId":"b", "nodeId":"node"}),
     )
     .unwrap();
-    assert!(agent_key(registry.scope(), &id, &foreign).is_err());
+    assert!(agent_key(registry.scope(), &id, &invalid).is_err());
     assert_ne!(subagents_key(HostScope::new(), &id).unwrap(), overview);
+}
+
+#[test]
+fn observed_agent_host_key_preserves_distinct_logical_and_native_owners() {
+    let mut registry = PanelRegistry::default();
+    register_agent_kind(&mut registry).unwrap();
+    let logical = SessionId::new("logical-parent");
+    let native: ObservationIdentity = serde_json::from_value(json!({
+        "ownerSessionUuid":"native-parent-uuid", "providerId":"pi-session-observer",
+        "runId":"child-session-uuid", "nodeId":"capture-uuid"
+    }))
+    .unwrap();
+    let key = agent_key(registry.scope(), &logical, &native).unwrap();
+    let wire = registry.encode_key(&key).unwrap();
+    assert_eq!(registry.decode_key(&wire).unwrap(), Some(key.clone()));
+    let payload = WorkspacePanelPayload::Agent {
+        session_id: logical.clone(),
+        identity: native.clone().into(),
+    };
+    assert_eq!(wire, minipi_ui_framework::encode_panel_state(&payload));
+    assert_ne!(
+        key,
+        agent_key(
+            registry.scope(),
+            &SessionId::new("other-logical-parent"),
+            &native
+        )
+        .unwrap()
+    );
 }
 
 #[gpui_kit::test]

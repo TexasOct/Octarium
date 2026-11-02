@@ -81,7 +81,9 @@ impl RuntimeAdapter for Adapter {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let native = crate::test_support::native_identity(&request);
         let id = request.session;
         let project = request.workspace.as_path();
         let root = request
@@ -110,6 +112,7 @@ impl RuntimeAdapter for Adapter {
             ));
             Ok(73)
         })()
+        .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
         .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",

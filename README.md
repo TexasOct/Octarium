@@ -26,7 +26,7 @@ The other libraries own the capabilities used by the UI:
 - `minipi-domain`: session projections, workspace identities, and persisted appearance identities.
 - [`minipi-agent-protocol`](crates/agent-protocol/README.md): neutral profile, registry/factory, runtime, catalog and optional feature ports. Desktop injects Pi and Codex registrations; Backend owns project defaults, immutable session bindings and implementation dispatch. Backend/UI production graphs exclude concrete adapters.
 - `minipi-pi`: Pi protocol, subprocess I/O, saved history, and offline SDK discovery.
-- [`minipi-codex`](crates/codex/README.md): native App Server adapter, selectable through the project agent-first picker. Persistent descriptors/resume and fixture coverage exist; real-provider parity and native Desktop acceptance remain open.
+- [`minipi-codex`](crates/codex/README.md): native App Server adapter, selectable through the project agent-first picker. Opaque native identity, public resume/history and fixture coverage exist; real-provider parity and native Desktop acceptance remain open.
 - `minipi-backend`: local file services, retained session state, persistence, workspace policy, and service construction.
 - `minipi-i18n`: typed messages and embedded Fluent catalogs.
 - [`minipi-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; injected into Desktop/Pi/Backend/UI owners. The [logging task is archived](.archive/unified-client-logging/archive-note.md) with logging-only acceptance and separate whole-product/native limits.

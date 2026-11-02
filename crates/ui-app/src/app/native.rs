@@ -82,11 +82,46 @@ where
                 view.refresh_files_syntax(window, cx);
             }));
         self.persist_dock_close = Some(Self::persist_dock_close);
+        self.persist_session_scope = Some(Self::persist_session_scope);
         self.native_tick = Some(Self::poll_native);
         self.navigation_request = Some(Self::request_navigation);
     }
     fn persist_dock_close(&mut self, cx: &mut Context<Self>) {
         let Some(capture) = self.selected_capture(cx) else {
+            return;
+        };
+        let Some(resources) = self
+            .startup
+            .as_mut()
+            .and_then(|s| s.resources_mut())
+            .and_then(|s| s.resources.as_mut())
+        else {
+            return;
+        };
+        if let Err(error) = resources.schedule_workspace_capture(capture) {
+            self.settings
+                .update(cx, |settings, cx| settings.save_failed(error, cx));
+        }
+    }
+    fn persist_session_scope(&mut self, scope: &std::rc::Rc<()>, cx: &mut Context<Self>) {
+        if self.closing || self.removal.is_some() || self.native_close.is_some() {
+            return;
+        }
+        let capture = if self
+            .selected_scope
+            .as_ref()
+            .is_some_and(|current| std::rc::Rc::ptr_eq(current, scope))
+        {
+            self.selected.as_ref().map(|features| {
+                Self::capture_features(features, self.shell.read(cx).panel_preferences(), cx)
+            })
+        } else {
+            self.residents
+                .values()
+                .find(|resident| std::rc::Rc::ptr_eq(&resident.scope, scope))
+                .map(|resident| Self::capture_features(&resident.features, resident.panels, cx))
+        };
+        let Some(capture) = capture else {
             return;
         };
         let Some(resources) = self

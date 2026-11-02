@@ -10,6 +10,7 @@ pub(crate) mod host_files;
 mod native;
 mod navigation;
 mod removal;
+mod session_capture;
 // App-owned search command surface.
 mod search;
 mod syntax;
@@ -26,6 +27,8 @@ pub fn init(cx: &mut gpui_kit::App) {
 /// Window-aware dispatch retained independently of any selected workspace.
 type WindowNavigationRequest<V> =
     fn(&mut V, minipi_ui_workspace::navigation::NavigationIntent, &mut Window, &mut Context<V>);
+
+type SessionScopeCapture<V> = fn(&mut V, &std::rc::Rc<()>, &mut Context<V>);
 
 type NativeCreateAt<V> = fn(
     &mut V,
@@ -96,6 +99,8 @@ pub struct AppView<R: Send + 'static = (), T: minipi_ui_terminal::runtime::Termi
     discovery: Option<DiscoveryOwner<R>>,
     dock_close_removed: bool,
     persist_dock_close: Option<fn(&mut Self, &mut Context<Self>)>,
+    persist_session_scope: Option<SessionScopeCapture<Self>>,
+    session_capture_observers: std::collections::HashMap<gpui_kit::EntityId, (minipi_ui_sessions::WeakSessionObservation, Subscription)>,
     restore_selected_terminals: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
     /// Owner-side create for the band's action. Set once the selected features
     /// exist, because the request needs the binding's own callbacks.
@@ -570,6 +575,8 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         if let Some(tick) = root.native_tick {
                             tick(root, window, cx);
                         }
+                        root.session_capture_observers
+                            .retain(|_, (resource, _)| resource.upgrade().is_some());
                     })
                     .is_err()
                 {
@@ -645,6 +652,8 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             syntax_resources: None,
             dock_close_removed: false,
             persist_dock_close: None,
+            persist_session_scope: None,
+            session_capture_observers: Default::default(),
             restore_selected_terminals: None,
             create_selected: None,
             native_create_at: None,
@@ -753,6 +762,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             return;
         }
         let mut restore_scope = None;
+        let mut restored_sessions = Vec::new();
         let Some(features) = self.selected.as_mut() else {
             return;
         };
@@ -873,6 +883,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                                     features
                                         .registrations
                                         .insert(request.key().clone(), registration);
+                                    restored_sessions.push(id.clone());
                                 }
                                 Err(_) => {
                                     pending.push(request);
@@ -913,6 +924,13 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             && let Some(scope) = self.selected_scope.clone()
         {
             self.pending_eligible.push((scope, seeds));
+        }
+        if let Some(scope) = self.selected_scope.clone() {
+            for id in restored_sessions {
+                // Restoring a partial Dock is not a new capture. Observe only
+                // the later native-locator transition after this slot mounted.
+                self.observe_session_locator(&scope, &id, cx);
+            }
         }
     }
 
@@ -1444,6 +1462,9 @@ where
                     root.catalog.insert_new(summary.clone());
                     features.sessions.open_retained(summary, initial, window, cx).map_err(|error| format!("Could not open session: {error:?}"))?;
                     features.open_session(&id, Some(target), window, cx)?;
+                    if let Some(scope) = &scope {
+                        root.capture_admitted_session(scope, &id, cx);
+                    }
                     Ok(id)
                 });
                 done(root, result, window, cx);

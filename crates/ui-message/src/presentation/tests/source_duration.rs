@@ -162,8 +162,10 @@ fn source_duration_absent_does_not_infer_from_response_or_wrong_tool_and_preserv
     );
     wrong.execution_duration = Some(Duration::from_secs(57));
     activities.insert("call".into(), wrong);
+    let streaming_phase = ConversationPhase::Streaming;
     let mut input = read(&timeline, &activities);
     input.tool_timings = Some(&local);
+    input.phase = &streaming_phase;
     p.update_read(input, |_, _| true);
     assert_eq!(
         timing(&p),

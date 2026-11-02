@@ -80,25 +80,41 @@ export default function childObserver(pi, grant) {
   let state = "paused",
     live = new Map(),
     history,
+    label,
     omitted = false,
     writer;
   const lost = new Map(),
-    completedTools = new Map();
+    completedTools = new Map(),
+    activeTools = new Map();
+  const displayText = (value) =>
+    typeof value === "string"
+      ? [...value.trim().split(/\r?\n/, 1)[0]].slice(0, 160).join("")
+      : undefined;
   const loss = (key, canonicalId) => {
     if (lost.has(key) || lost.size < 200) lost.set(key, canonicalId);
     else omitted = true;
   };
   const on = (name, handler) =>
-    pi.on(name, async (...args) => {
+    pi.on(name, async (event, ctx) => {
       // Optional diagnostics must never veto model/execution lifecycle hooks.
       try {
-        await handler(...args);
+        if (current && name !== "session_start" && ctx) current = ctx;
+        await handler(event, ctx);
       } catch {
         omitted = true;
       }
     });
   const snapshotHistory = () => {
     const entries = current.sessionManager.getBranch();
+    // Presentation comes from this session, never a guessed plugin task link.
+    const prompt = entries.find(
+      (entry) => entry.type === "message" && entry.message?.role === "user",
+    )?.message.content;
+    const promptText = typeof prompt === "string" ? prompt : prompt
+      ?.filter((block) => block.type === "text")
+      .map((block) => block.text).join("\n");
+    label = displayText(current.sessionManager.getSessionName?.()) ||
+      displayText(promptText) || label;
     const selected = [];
     let size = 0,
       earlier = false;
@@ -127,6 +143,24 @@ export default function childObserver(pi, grant) {
     const committed = new Set(selected.map((entry) => entry.id));
     for (const [key, id] of lost) if (id && committed.has(id)) lost.delete(key);
   };
+  const runtimeMetadata = () => {
+    let model, thinking, usage;
+    // These are public child-context reads. Failure leaves a fact unknown and
+    // must not suppress the rest of the conversation's observation frame.
+    try { model = current.model; } catch {}
+    try { thinking = pi.getThinkingLevel?.(); } catch {}
+    try { usage = current.getContextUsage?.(); } catch {}
+    const text = (value) => typeof value === "string" && value.length > 0 &&
+      [...value].length <= 256 ? value : null;
+    const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+    return {
+      model: text(model?.id),
+      provider: text(model?.provider),
+      thinking: text(thinking),
+      contextTokens: count(usage?.tokens),
+      contextWindow: count(usage?.contextWindow),
+    };
+  };
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
@@ -139,6 +173,9 @@ export default function childObserver(pi, grant) {
       sessionId: current.sessionManager.getSessionId(),
       sequence: ++sequence,
       state,
+      label: displayText(current.sessionManager.getSessionName?.()) || label,
+      currentTool: [...activeTools.values()].at(-1),
+      metadata: runtimeMetadata(),
       history,
       messages: [...live.values()],
       ...(omitted || lost.size
@@ -249,10 +286,12 @@ export default function childObserver(pi, grant) {
     sequence = 0;
     messageSequence = 0;
     assistantKey = undefined;
+    label = undefined;
     state = "paused";
     omitted = false;
     lost.clear();
     completedTools.clear();
+    activeTools.clear();
     snapshotHistory();
     const connection = createConnection(grant.endpoint);
     socket = connection;
@@ -270,12 +309,21 @@ export default function childObserver(pi, grant) {
   on("agent_start", () => {
     if (current) {
       state = "running";
+      snapshotHistory();
       schedule();
     }
   });
+  on("model_select", () => { if (current) schedule(); });
+  on("session_compact", () => { if (current) schedule(); });
   on("message_start", (event) => {
-    if (current && event.message.role === "assistant")
+    if (current && event.message.role === "assistant") {
+      // User message_end precedes persistence. At assistant start its prompt
+      // is committed, while this assistant has not entered history yet. Later
+      // frame sends must not publish it again without a turn_end receipt.
+      snapshotHistory();
       assistantKey = `assistant:${++messageSequence}`;
+      schedule();
+    }
   });
   on("message_update", (event) => {
     if (current) {
@@ -290,6 +338,16 @@ export default function childObserver(pi, grant) {
       message(assistantKey, event.message, "complete");
       schedule();
     }
+  });
+  on("tool_execution_start", (event) => {
+    if (!current) return;
+    activeTools.set(event.toolCallId, displayText(event.toolName));
+    schedule();
+  });
+  on("tool_execution_end", (event) => {
+    if (!current) return;
+    activeTools.delete(event.toolCallId);
+    schedule();
   });
   on("tool_execution_update", (event) => {
     if (!current || completedTools.has(event.toolCallId)) return;
@@ -344,6 +402,7 @@ export default function childObserver(pi, grant) {
   on("agent_settled", () => {
     if (current) {
       state = "paused";
+      activeTools.clear();
       snapshotHistory();
       flush();
     }

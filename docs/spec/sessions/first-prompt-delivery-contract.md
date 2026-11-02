@@ -56,6 +56,18 @@ No public Deferred result, raw Pi bridge, API edit or new event was introduced.
 
 ## 3. Ownership, readiness and completion
 
+### Native identity before first delivery
+
+`AgentRuntimeHost::start` returns `AgentStartResult { generation, native }`.
+Pi confirms native identity with a private startup `get_state`; Codex confirms
+`thread/start` or `thread/resume` and captured CODEX_HOME. The directory validates
+and atomically persists that identity against current membership before returning
+startup success. `RuntimeService` retains the confirmed identity and gates
+`flush_deferred_prompt` on it. Neither a Running status nor a settings readback
+substitutes for this barrier. Failure or conflicting identity stops the started
+generation and leaves the prompt unsent; later readbacks validate the native ID,
+never compare it with the unrelated local resource ID.
+
 ### Current lifetime and exact retirement continuation
 
 Typed Backend owns admitted prompt completions; the SharedApplication client
@@ -151,10 +163,15 @@ background operation, is insufficient. Attached recovery accounts for all three
 matched reads; dormant recovery accounts for the matched catalog completion.
 
 Keep existing ownership, source and generation error precedence.
-Settings failure and quarantine diagnostics add presentation sources without
-advancing the captured authoritative history guard. Preserve that guard only
-across the exact diagnostic append when it was current beforehand; an actual
-history change still invalidates the prompt with StaleRevision. A genuine exit
+Prompt admission captures a private history-authority revision, separate from
+the public transcript source revision used for row/cache invalidation. Normalized
+live diagnostics, unknown observations, notifications and hook observations
+advance presentation sources without advancing history authority. Their raw
+payload cannot authorize history mutation. A correlated empty history response
+may retain only these live observations under the existing empty history,
+settings, usage, cursor and stream guards. Appended entries, actual history
+replacement or clearing and unrestricted conversation mutation still invalidate
+the prompt with StaleRevision. A genuine exit
 can invalidate a previously captured generation before the settings guard; that
 observer retains `StaleGeneration` rather than masking the owner change as Busy.
 New quarantined/stopping admission keeps authoritative Stopping precedence.

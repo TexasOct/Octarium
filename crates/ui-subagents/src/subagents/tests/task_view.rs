@@ -189,14 +189,16 @@ fn inspector_disconnected_and_last_known_running_steps_do_not_animate(cx: &mut T
     // Keep a structural root so the inspector also shows a descendant step.
     snapshot.roots[0].state = minipi_domain::session::subagents::SubagentState::Complete;
     source.update(cx, |resource| {
-        resource.apply_session_event(
-            (PiEvent::Subagents(SubagentEvent::Observation(
+        resource
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Snapshot(None)));
+        resource
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
                 minipi_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
                     Box::new(snapshot),
                 )),
-            )))
-            .into(),
-        );
+            )));
     });
     draw(cx);
     toggle_tree(cx);
@@ -218,10 +220,10 @@ fn inspector_disconnected_and_last_known_running_steps_do_not_animate(cx: &mut T
             minipi_domain::session::subagents::observation::ObservationFreshness::Live,
         ),
     ] {
-        surface.update(cx, |surface, cx| {
-            surface.observation_connected = connected;
-            surface.observed.as_mut().unwrap().roots[0].children[0].freshness = Some(freshness);
-            cx.notify();
+        source.update(cx, |resource| {
+            let observed = &mut resource.conversation_mut().subagent_observation;
+            observed.connected = connected;
+            observed.snapshot.as_mut().unwrap().roots[0].children[0].freshness = Some(freshness);
         });
         draw(cx);
         cx.update(|window, cx| {

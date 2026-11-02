@@ -65,6 +65,20 @@ impl AgentStatus {
     }
 }
 
+/// Successful startup confirms native identity before any prompt is admitted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentStartResult {
+    pub generation: Generation,
+    pub native: crate::NativeSessionIdentity,
+}
+
+impl AgentStartResult {
+    pub fn new(generation: Generation, native: crate::NativeSessionIdentity) -> Self {
+        Self { generation, native }
+    }
+}
+
 /// Ownership and transport for a set of live sessions.
 pub trait AgentRuntimeHost: Send {
     /// Optional safe logger. Bounded emission only; never raw protocol bytes.
@@ -88,7 +102,7 @@ pub trait AgentRuntimeHost: Send {
     /// on any of them: callers run this off the UI thread.
     /// The complete captured request is authoritative. Implementations interpret
     /// their own native resume references and explicitly refuse unsupported ones.
-    fn start(&mut self, request: AgentLaunchRequest) -> Result<Generation, AgentStartError>;
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError>;
 
     /// Deliver one intent. Returns a receipt for intents whose answer arrives
     /// asynchronously ([`crate::AgentEvent::Response`]); other intents may return

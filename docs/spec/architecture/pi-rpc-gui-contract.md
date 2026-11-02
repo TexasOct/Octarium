@@ -20,7 +20,7 @@ The contract keeps these owners separate:
 
 ```text
 pi --mode rpc --session <session-file> --session-dir <session-root>
-pi --mode rpc --session-dir <session-root> --session-id <new-session-id>
+pi --mode rpc --session-dir <session-root>
 ```
 
 Pass arguments as argv values. Do not build a shell command string.
@@ -301,7 +301,7 @@ settings, typed context-window/editor-text consumption and native/Pi/provider
 behavior remain separate open gates. The headless editor DTO/retirement contract
 has the bounded independent acceptance recorded above.
 
-- Read Pi session JSONL but never modify it directly. Discovery keys historical sessions by the JSONL header `id`, regardless of filename. Before starting `pi --session <path>`, the process supervisor checks that the file's session header `id` matches the requested `SessionId`; missing, invalid, or mismatched headers fail startup before spawning. Keep the correlated `get_state.sessionId` quarantine as the runtime guard if the file changes after validation or Pi returns another identity. New sessions without a file continue to use `--session-id`.
+- Read Pi session JSONL but never migrate or modify it. Header `id` and startup `get_state.sessionId` identify the agent-native session, not the local UI `SessionId`. Fresh Pi starts without `--session-id`; a private correlated `get_state` confirms native ID and `sessionFile` before startup succeeds. Resume uses `--session <path>` and checks the returned native ID/path against the native header and immutable binding. Discovery translates native identities through the application-data `BackendStateV1.session_bindings`, allocating a new local ID only after current discovery admission. Later identity changes quarantine the generation; they never rename a tab or silently replace its binding.
 - Rename through `set_session_name`.
 - GUI metadata version 3 (`UiStateV3`) stores application preferences, project/workspace definitions and ordering, active workspace and snapshots. Workspace extraction preserves this existing version; it introduces no migration. A workspace snapshot stores a validated, GPUI-neutral `DockSnapshot`, navigator state, and expanded workspace-relative directory paths. [Workspace Dock Snapshot](../workspace/workspace-dock-snapshot-contract.md) defines its compatibility and UI conversion rules.
 - Treat version 1 as retired. Quarantine legacy, corrupt, unsupported, or unrestorable metadata before loading defaults; never partially hydrate or overwrite the invalid source. Recovery defaults have `active_workspace = None` and no workspace snapshots; they never adopt the process current directory.

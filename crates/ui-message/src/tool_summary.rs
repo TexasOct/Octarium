@@ -1,9 +1,11 @@
-//! Tool-specific header data. Full payloads belong to detail sections.
+//! Layout-only summaries. Agent adapters own tool names and argument semantics.
+use minipi_domain::session::tool::{ToolCategory, ToolPresentation};
 use serde_json::Value;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ToolSummary {
+    pub category: ToolCategory,
     pub target: Option<String>,
     pub preview: String,
 }
@@ -20,22 +22,21 @@ pub fn bounded(text: &str) -> String {
     }
 }
 
-fn scalar(value: &Value) -> Option<String> {
-    match value {
-        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        _ => None,
-    }
+pub fn presentation(facts: Option<&ToolPresentation>) -> ToolSummary {
+    facts
+        .map(|facts| ToolSummary {
+            category: facts.category,
+            target: facts.target.clone(),
+            preview: bounded(&facts.preview),
+        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn value_preview(value: &Value) -> String {
     fn collect(value: &Value, parts: &mut Vec<String>) {
-        if let Some(text) = scalar(value) {
-            parts.push(text);
-            return;
-        }
         match value {
+            Value::String(text) if !text.trim().is_empty() => parts.push(text.clone()),
+            Value::Number(_) | Value::Bool(_) => parts.push(value.to_string()),
             Value::Object(map) => {
                 for value in map.values() {
                     collect(value, parts);
@@ -52,69 +53,6 @@ pub(crate) fn value_preview(value: &Value) -> String {
     let mut parts = Vec::new();
     collect(value, &mut parts);
     bounded(&parts.join(" · "))
-}
-
-pub fn input(name: &str, arguments: &Value, incomplete: &str) -> ToolSummary {
-    let file = matches!(
-        name,
-        "read"
-            | "write"
-            | "edit"
-            | "Read"
-            | "Write"
-            | "Edit"
-            | "functions.read"
-            | "functions.write"
-            | "functions.edit"
-            | "apply_patch"
-    );
-    let execution = matches!(
-        name,
-        "bash" | "Bash" | "exec" | "execute" | "ctx_execute" | "functions.bash"
-    );
-    let delegation = matches!(
-        name,
-        "agent" | "task" | "subagent" | "trellis_subagent" | "BranchAgent" | "pi-worker"
-    );
-    let target = if file {
-        ["path", "filePath"]
-            .iter()
-            .find_map(|key| arguments.get(*key).and_then(Value::as_str))
-            .map(str::to_owned)
-    } else {
-        None
-    };
-    let preferred = if execution {
-        &["command", "language", "intent"][..]
-    } else if delegation {
-        &["description", "task", "prompt"][..]
-    } else {
-        &[][..]
-    };
-    let mut parts: Vec<String> = preferred
-        .iter()
-        .filter_map(|key| arguments.get(*key).and_then(scalar))
-        .collect();
-    if parts.is_empty() {
-        if let Some(map) = arguments.as_object() {
-            parts = map
-                .iter()
-                .filter(|(key, _)| !(file && matches!(key.as_str(), "path" | "filePath")))
-                .filter_map(|(_, value)| scalar(value))
-                .collect();
-        } else if let Some(text) = scalar(arguments) {
-            parts.push(text);
-        }
-    }
-    let preview = if !incomplete.is_empty()
-        && parts.is_empty()
-        && !incomplete.trim_start().starts_with(['{', '['])
-    {
-        bounded(incomplete)
-    } else {
-        bounded(&parts.join(" · "))
-    };
-    ToolSummary { target, preview }
 }
 
 #[cfg(test)]

@@ -151,12 +151,12 @@ fn incomplete_arguments_and_terminal_text_preserve_original_bytes() {
 fn only_identified_source_read_output_becomes_code_and_thinking_stays_unfilled() {
     let text = "  fn main() {\n\tprintln!(\"hello\");\n}\n";
     let mut content = Content::text(text);
-    content.read_output(Some("read"), Some("/repo/main.rs"));
+    content.read_output(true, Some("/repo/main.rs"));
     assert_eq!(content.kind, ContentKind::Code);
     assert_eq!(content.text.as_ref(), text);
     assert!(content.has_surface());
     let mut content = Content::text(text);
-    content.read_output(Some("unknown"), Some("/repo/main.rs"));
+    content.read_output(false, Some("/repo/main.rs"));
     assert!(!content.has_surface());
     let content = Content::blocks(&[ContentBlock::Thinking("42".into())], true);
     assert!(!content[0].has_surface());

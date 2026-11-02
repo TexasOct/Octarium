@@ -67,6 +67,7 @@ test("selected inspection is exact, bounded and emit/retract correlated; foreign
     assert.equal(details.length, 2);
     const reply = JSON.parse(details[0].lines[0].slice("MINIPI_SUBAGENTS_INSPECT_JSON:".length));
     assert.deepEqual(reply.target, target); assert.equal(reply.requestId, "native-42"); assert.equal(reply.task, "Exact\n任务");
+    assert.equal(reply.producer, "plugin", "a plugin reply never claims captured evidence");
     assert.equal(details[1].lines, undefined);
     const before = f.calls.length;
     await assert.rejects(f.commands.get("minipi-subagents-inspect").handler(encode({ requestId: "foreign", target: { ...target, ownerSessionUuid: "other" } }), f.ctx));

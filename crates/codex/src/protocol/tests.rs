@@ -1,11 +1,46 @@
 use super::*;
 
+mod correspondence;
+mod hooks;
+mod hydration;
+mod native_notifications;
+mod observations;
+mod observed_output;
+mod terminal;
+mod tool_progress;
+mod usage;
+
 fn projection() -> Projection {
     Projection::new(
         "local",
         &json!({"thread":{"id":"thread"},"model":"fixture-model"}),
     )
     .unwrap()
+}
+
+#[test]
+fn saved_native_history_allows_unknown_model_without_weakening_live_startup() {
+    for thread in [
+        json!({"id":"native-thread"}),
+        json!({"id":"native-thread","model":null}),
+    ] {
+        let projection = Projection::from_saved_thread(&thread).unwrap();
+        assert_eq!(projection.selection.session_id, "native-thread");
+        assert!(projection.selection.model.is_none());
+        assert!(projection.history(None).unwrap().entries.is_empty());
+        assert!(
+            Projection::new(
+                "local-only",
+                &json!({"thread":thread,"model":thread["model"]})
+            )
+            .is_err()
+        );
+    }
+    let projection =
+        Projection::from_saved_thread(&json!({"id":"native-thread","model":"recorded-model"}))
+            .unwrap();
+    assert_eq!(projection.selection.model.unwrap().id, "recorded-model");
+    assert!(Projection::from_saved_thread(&json!({"id":"native-thread","model":""})).is_err());
 }
 
 #[test]
@@ -64,7 +99,9 @@ fn exact_thread_turn_item_scope_and_history_cursors_are_preserved() {
     assert!(
         projection
             .notification("item/completed", &complete)
-            .is_err()
+            .unwrap()
+            .is_empty(),
+        "replayed committed receipts must not restart a completed turn"
     );
     assert!(
         projection

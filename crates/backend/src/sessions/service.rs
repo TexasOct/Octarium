@@ -165,7 +165,7 @@ pub struct StartOutcome {
     pub session_id: SessionId,
     pub token: u64,
     /// The supervisor generation, or the reason the start failed.
-    pub result: Result<u64, String>,
+    pub result: Result<minipi_agent_protocol::AgentStartResult, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,6 +256,7 @@ struct OwnedSession {
     workspace_root: PathBuf,
     /// Captured implementation handle, forwarded unchanged at launch.
     native: Option<minipi_agent_protocol::NativeSessionRef>,
+    native_identity: Option<minipi_agent_protocol::NativeSessionIdentity>,
     /// Whether the conversation reducer currently reports active work.
     has_active_work: bool,
     /// False once a close decision or release removed the tab.
@@ -857,7 +858,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         minipi_agent_protocol::AgentCatalogError,
     > {
         match &self.agents {
-            Some(agents) => agents.catalog(id),
+            Some(agents) => agents.bound_catalog(id),
             None => Ok(self.agent_catalog.clone()),
         }
     }
@@ -984,19 +985,25 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         workspace: WorkspaceKey,
         summary: SessionSummary,
     ) -> Result<(), BackendError> {
-        let native = match summary.session_file.as_ref() {
-            Some(path) => Some(
-                self.session_catalog(&summary.id)
-                    .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?
-                    .native_ref(&summary.workspace_root, path)
-                    .ok_or_else(|| {
-                        BackendError::new(
-                            ErrorCode::Unsupported,
-                            "saved file locator is unsupported by this agent",
-                        )
-                    })?,
-            ),
-            None => None,
+        let native = if let Some(native) = self.agent_catalog.confirmed_identity(&summary.id) {
+            Some(native.locator)
+        } else {
+            match summary.session_file.as_ref() {
+                Some(path) => Some(
+                    self.session_catalog(&summary.id)
+                        .map_err(|error| {
+                            BackendError::new(ErrorCode::Unsupported, error.to_string())
+                        })?
+                        .native_ref(&summary.workspace_root, path)
+                        .ok_or_else(|| {
+                            BackendError::new(
+                                ErrorCode::Unsupported,
+                                "saved file locator is unsupported by this agent",
+                            )
+                        })?,
+                ),
+                None => None,
+            }
         };
         self.open_with_native(workspace, summary, native);
         Ok(())
@@ -1017,6 +1024,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             self.detach_owned_queue(&id, None);
             self.sessions.remove(&id);
         }
+        let native_identity = self.agent_catalog.confirmed_identity(&id);
+        let native = native_identity
+            .as_ref()
+            .map(|identity| identity.locator.clone())
+            .or(native);
         self.sessions.entry(id).or_insert_with(|| OwnedSession {
             host: SessionRuntimeHost::default(),
             prompt_ready: None,
@@ -1028,6 +1040,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             generation: None,
             workspace_root: summary.workspace_root.clone(),
             native,
+            native_identity,
             has_active_work: false,
             close_open: true,
         });
@@ -1035,6 +1048,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Adopt an adapter-confirmed locator only for the current live owner.
     /// A later settings read cannot silently replace an existing native source.
+    pub(crate) fn refresh_native_identity(&mut self, id: &SessionId) -> Option<SessionId> {
+        let identity = self.agent_catalog.confirmed_identity(id)?;
+        let owned = self.sessions.get_mut(id)?;
+        owned.native = Some(identity.locator.clone());
+        owned.native_identity = Some(identity.clone());
+        Some(identity.session_id)
+    }
+
+    pub(crate) fn native_session_id(&self, id: &SessionId) -> Option<&SessionId> {
+        self.sessions
+            .get(id)?
+            .native_identity
+            .as_ref()
+            .map(|native| &native.session_id)
+    }
+
     pub(crate) fn confirm_native_source(
         &mut self,
         id: &SessionId,
@@ -2860,7 +2889,18 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             RuntimeStatus::NotRunning => None,
         };
-        if let Some(generation) = generation {
+        if let Some(generation) = generation
+            && self.stops.contains_key(&(id.clone(), generation))
+        {
+            // A lagging status is not authority to revive an exact retired generation.
+            return self
+                .attach_started_runtime(id, generation)
+                .map(|()| ExecutionReady::Attached);
+        }
+        if let Some(generation) = generation.filter(|generation| {
+            self.sessions[id].generation == Some(*generation)
+                && self.sessions[id].native_identity.is_some()
+        }) {
             self.attach_started_runtime(id, generation)?;
             return Ok(ExecutionReady::Attached);
         }
@@ -2930,9 +2970,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         .lock()
                         .map_err(|_| "runtime supervisor lock is poisoned".to_owned())?;
                     match runtime.status(&start_session_id) {
-                        RuntimeStatus::Running { generation } => Ok(generation),
                         RuntimeStatus::Stopping { .. } => Err("runtime is stopping".to_owned()),
-                        RuntimeStatus::NotRunning => {
+                        RuntimeStatus::Running { .. } | RuntimeStatus::NotRunning => {
                             if let Some(context) = log_identity {
                                 runtime.bind_session_identity(&start_session_id, context);
                             }
@@ -3069,6 +3108,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             || owned.host.quarantined.is_some()
             || self.retiring_starts.contains_key(id)
             || owned.generation.is_none()
+            || owned.native_identity.is_none()
         {
             return;
         }
@@ -3932,7 +3972,15 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned.host.finish_start(outcome.token);
         }
         match outcome.result {
-            Ok(generation) if eligible => {
+            Ok(started) if eligible => {
+                let generation = started.generation;
+                // Do not replace recovery identity when the generation cannot attach.
+                if !self.stops.contains_key(&(id.clone(), generation))
+                    && let Some(owned) = self.sessions.get_mut(&id)
+                {
+                    owned.native = Some(started.native.locator.clone());
+                    owned.native_identity = Some(started.native);
+                }
                 if self.attach_started_runtime(&id, generation).is_err()
                     && self
                         .stops
@@ -3947,13 +3995,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     self.stop_generation(id, generation);
                 }
             }
-            Ok(generation)
+            Ok(ref started)
                 if !retiring
                     && self
                         .sessions
                         .get(&id)
-                        .is_some_and(|owned| owned.generation == Some(generation)) => {}
-            Ok(generation) => {
+                        .is_some_and(|owned| owned.generation == Some(started.generation)) => {}
+            Ok(started) => {
+                let generation = started.generation;
                 // A superseded or post-close start created a process nobody
                 // owns. Stop exactly that generation.
                 let replacement_attached = self

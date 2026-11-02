@@ -7,25 +7,25 @@ use crate::protocol::{DecodedRecord, PiEvent, decode_record};
 #[test]
 fn inventory_requires_extension_source_and_request_ids_survive_recreation() {
     assert_eq!(
-        has_inspection_command(
-            &json!({"commands":[{"name":"subagents-inspect-rpc","source":"extension","future":true}]})
+        observation::has_inspection_command(
+            &json!({"commands":[{"name":"minipi-subagents-inspect","source":"extension","future":true}]})
         ),
         Ok(true)
     );
     assert_eq!(
-        has_inspection_command(
-            &json!({"commands":[{"name":"subagents-inspect-rpc","source":"skill"}]})
+        observation::has_inspection_command(
+            &json!({"commands":[{"name":"minipi-subagents-inspect","source":"skill"}]})
         ),
         Ok(false)
     );
     assert!(
-        has_inspection_command(&json!({"commands":[{"name":7,"source":"extension"}]})).is_err()
+        observation::has_inspection_command(&json!({"commands":[{"name":7,"source":"extension"}]}))
+            .is_err()
     );
-    assert!(has_inspection_command(&json!({"commands":null})).is_err());
+    assert!(observation::has_inspection_command(&json!({"commands":null})).is_err());
     let mut ids = std::collections::HashSet::new();
     for _ in 0..512 {
-        let request = new_inspection_request("run".into(), None, 100).unwrap();
-        assert!(ids.insert(request.request_id));
+        assert!(ids.insert(new_request_id().unwrap()));
     }
 }
 
@@ -38,15 +38,28 @@ fn snapshot() -> Value {
             "hostStep":{"kind":"ci","state":"done","verdict":"pass","stale":false,"report":"report.json"}}]}]})
 }
 
+fn widget(payload: Option<&Value>) -> PiEvent {
+    let lines = payload.map(|value| vec![format!("{STATUS_WIDGET_PREFIX}{value}")]);
+    let raw = json!({"type":"extension_ui_request","method":"setWidget","widgetKey":STATUS_WIDGET_KEY,"widgetLines":lines});
+    let DecodedRecord::Event(event) = decode_record(raw) else {
+        panic!("event expected")
+    };
+    *event
+}
+fn malformed(payload: &Value) {
+    assert!(matches!(
+        widget(Some(payload)),
+        PiEvent::Subagents(SubagentEvent::Malformed { .. })
+    ));
+}
+
 #[test]
 fn full_inventory_companion_links_are_typed_and_fail_closed() {
     let mut value = snapshot();
     value["observationCompanion"] = json!({"version":1,"ownerSessionUuid":"owner","epoch":"epoch"});
     value["runs"][0]["observationTarget"] = json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"opaque run","nodeId":"exact child","epoch":"epoch"});
-    let PiEvent::Subagents(SubagentEvent::Snapshot(Some(decoded))) =
-        widget(STATUS_WIDGET_KEY, Some(&value))
-    else {
-        panic!("valid companion");
+    let PiEvent::Subagents(SubagentEvent::Snapshot(Some(decoded))) = widget(Some(&value)) else {
+        panic!("valid companion")
     };
     assert_eq!(
         decoded.runs[0]
@@ -65,42 +78,17 @@ fn full_inventory_companion_links_are_typed_and_fail_closed() {
     ] {
         let mut bad_value = value.clone();
         bad_value["runs"][0]["observationTarget"][field] = json!(bad);
-        malformed(STATUS_WIDGET_KEY, &bad_value);
+        malformed(&bad_value);
     }
     value["observationCompanion"]["version"] = json!(2);
-    malformed(STATUS_WIDGET_KEY, &value);
-}
-fn reply() -> Value {
-    json!({"kind":INSPECT_KIND,"version":1,"requestId":"request","asyncId":"run","childId":"step:0",
-        "messages":[{"role":"assistant","kind":"text","text":"answer\nsource"}],"finalOutput":"exact\noutput", "future":{"kept":true}})
-}
-fn widget(key: &str, payload: Option<&Value>) -> PiEvent {
-    let prefix = if key == STATUS_WIDGET_KEY {
-        STATUS_WIDGET_PREFIX
-    } else {
-        INSPECT_WIDGET_PREFIX
-    };
-    let lines = payload.map(|value| vec![format!("{prefix}{value}")]);
-    let raw = json!({"type":"extension_ui_request","method":"setWidget","widgetKey":key,"widgetLines":lines});
-    let DecodedRecord::Event(event) = decode_record(raw) else {
-        panic!("event expected")
-    };
-    *event
-}
-fn malformed(key: &str, payload: &Value) {
-    assert!(matches!(
-        widget(key, Some(payload)),
-        PiEvent::Subagents(SubagentEvent::Malformed { .. })
-    ));
+    malformed(&value);
 }
 
 #[test]
 fn valid_recursive_snapshot_keeps_activity_host_and_omission() {
     let mut value = snapshot();
     value["future"] = json!([1, 2, 3]);
-    let PiEvent::Subagents(SubagentEvent::Snapshot(Some(value))) =
-        widget(STATUS_WIDGET_KEY, Some(&value))
-    else {
+    let PiEvent::Subagents(SubagentEvent::Snapshot(Some(value))) = widget(Some(&value)) else {
         panic!()
     };
     assert_eq!(value.omitted.runs, 2);
@@ -131,7 +119,7 @@ fn valid_recursive_snapshot_keeps_activity_host_and_omission() {
             value["runs"][0]["kind"] = json!(kind);
             value["runs"][0]["state"] = json!(state);
             assert!(matches!(
-                widget(STATUS_WIDGET_KEY, Some(&value)),
+                widget(Some(&value)),
                 PiEvent::Subagents(SubagentEvent::Snapshot(Some(_)))
             ));
         }
@@ -148,33 +136,27 @@ fn rejects_malformed_unsupported_and_overbounded_status() {
     ] {
         let mut payload = snapshot();
         payload[key] = value;
-        malformed(STATUS_WIDGET_KEY, &payload);
+        malformed(&payload);
+    }
+    for (pointer, value) in [
+        ("/runs/0/label", json!("a".repeat(161))),
+        ("/caps/maxRuns", json!(0)),
+        ("/caps/maxDepth", json!(0)),
+        ("/runs/0/children/0/hostStep", Value::Null),
+    ] {
+        let mut payload = snapshot();
+        *payload.pointer_mut(pointer).unwrap() = value;
+        malformed(&payload);
     }
     let mut payload = snapshot();
-    payload["runs"][0]["label"] = json!("a".repeat(161));
-    malformed(STATUS_WIDGET_KEY, &payload);
-    let mut payload = snapshot();
-    payload["caps"]["maxRuns"] = json!(0);
-    malformed(STATUS_WIDGET_KEY, &payload);
-    let mut payload = snapshot();
-    payload["caps"]["maxDepth"] = json!(0);
-    malformed(STATUS_WIDGET_KEY, &payload);
-    let mut payload = snapshot();
-    payload["runs"][0]["children"][0]["hostStep"] = Value::Null;
-    malformed(STATUS_WIDGET_KEY, &payload);
-    let mut payload = snapshot();
     payload["future"] = json!("a".repeat(MAX_INSPECTION_BYTES));
-    malformed(STATUS_WIDGET_KEY, &payload);
-    let raw = json!({"widgetKey":STATUS_WIDGET_KEY,"widgetLines":[false,format!("{STATUS_WIDGET_PREFIX}{}", snapshot())]});
-    assert!(matches!(
-        decode_widget(&raw),
-        Some(SubagentEvent::Malformed { .. })
-    ));
+    malformed(&payload);
     for lines in [
         json!(false),
         json!("bad"),
         json!(["no-prefix"]),
         json!([format!("{STATUS_WIDGET_PREFIX}{{")]),
+        json!([false, format!("{STATUS_WIDGET_PREFIX}{}", snapshot())]),
     ] {
         assert!(matches!(
             decode_widget(&json!({"widgetKey":STATUS_WIDGET_KEY,"widgetLines":lines})),
@@ -184,136 +166,27 @@ fn rejects_malformed_unsupported_and_overbounded_status() {
 }
 
 #[test]
-fn inspection_caps_optional_task_and_exact_unknown_source() {
-    let PiEvent::Subagents(SubagentEvent::Inspection(Some(inspection))) =
-        widget(INSPECT_WIDGET_KEY, Some(&reply()))
-    else {
-        panic!()
-    };
-    assert!(inspection.reply.task.is_none());
-    assert_eq!(
-        inspection.reply.final_output.as_deref(),
-        Some("exact\noutput")
-    );
-    assert_eq!(
-        serde_json::from_str::<Value>(&inspection.source).unwrap()["future"],
-        json!({"kept":true})
-    );
-    let mut payload = reply();
-    payload["messages"] = json!(vec![json!({"role":"user","kind":"text","text":"x"}); 200]);
-    assert!(matches!(
-        widget(INSPECT_WIDGET_KEY, Some(&payload)),
-        PiEvent::Subagents(SubagentEvent::Inspection(Some(_)))
-    ));
-    payload["messages"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"role":"user","kind":"text","text":"x"}));
-    malformed(INSPECT_WIDGET_KEY, &payload);
-    for (key, value) in [
-        ("version", json!(0)),
-        ("requestId", json!("bad id")),
-        ("task", json!("x".repeat(2001))),
-        ("finalOutput", json!("x".repeat(8001))),
-    ] {
-        let mut payload = reply();
-        payload[key] = value;
-        malformed(INSPECT_WIDGET_KEY, &payload);
-    }
-}
-
-#[test]
-fn emit_retract_batch_retains_bounded_replies_without_stream_widgets() {
+fn status_retraction_keeps_drafts_without_stream_widgets() {
     let mut state = ConversationState::default();
     state.drafts.prompt = "draft".into();
-    state.apply(widget(STATUS_WIDGET_KEY, Some(&snapshot())));
-    for index in 0..12 {
-        let mut payload = reply();
-        payload["requestId"] = json!(format!("request-{index}"));
-        state.apply(widget(INSPECT_WIDGET_KEY, Some(&payload)));
-        state.apply(widget(INSPECT_WIDGET_KEY, None));
-    }
-    assert_eq!(state.subagent_inspections.len(), MAX_RETAINED_INSPECTIONS);
-    assert_eq!(
-        state.subagent_inspections.front().unwrap().reply.request_id,
-        "request-4"
-    );
+    state.apply(widget(Some(&snapshot())));
     assert!(state.extension_widgets.is_empty());
     assert!(state.timeline.is_empty());
     assert_eq!(state.drafts.prompt, "draft");
-    let projection = ConversationSnapshot::from(&state);
-    assert_eq!(projection.subagent_inspections, state.subagent_inspections);
-    assert_eq!(projection.subagents, state.subagents);
-    state.apply(widget(STATUS_WIDGET_KEY, None));
-    assert!(state.subagents.is_none());
-    let raw = json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"custom","widgetLines":["plain"],"widgetPlacement":"belowEditor"});
-    let DecodedRecord::Event(event) = decode_record(raw) else {
-        panic!()
-    };
-    state.apply(*event);
-    assert_eq!(state.extension_widgets["custom"].lines, ["plain"]);
-    malformed(INSPECT_WIDGET_KEY, &json!({}));
-    state.apply(widget(INSPECT_WIDGET_KEY, Some(&json!({}))));
-    assert!(state.subagent_protocol_error.is_some());
-    assert_eq!(state.timeline.len(), 1);
-    assert_eq!(state.extension_widgets.len(), 1);
-}
-
-#[test]
-fn command_uses_installed_parser_and_rejects_ambiguous_tokens() {
-    let mut request = SubagentInspectRequest {
-        request_id: "request".into(),
-        async_id: "run".into(),
-        child_id: Some("step:0".into()),
-        lines: 200,
-    };
     assert_eq!(
-        inspection_command(&request).unwrap(),
-        json!({"type":"prompt","message":"/subagents-inspect-rpc request run step:0 --lines 200"})
+        ConversationSnapshot::from(&state).subagents,
+        state.subagents
     );
-    for id in [
-        "",
-        "--lines",
-        "two tokens",
-        "line\nfeed",
-        "unicode\u{feff}space",
-        "\0",
-    ] {
-        request.async_id = id.into();
-        assert!(inspection_command(&request).is_err(), "{id:?}");
-    }
-    request.async_id = "run".into();
-    request.lines = 201;
-    assert!(inspection_command(&request).is_err());
-    request.lines = 0;
-    assert!(inspection_command(&request).is_err());
+    state.apply(widget(None));
+    assert!(state.subagents.is_none());
+    state.apply(widget(Some(&json!({}))));
+    assert!(state.subagent_protocol_error.is_some());
 }
 
 #[test]
-fn request_correlation_rejects_foreign_child_run_and_old_request() {
-    let request = SubagentInspectRequest {
-        request_id: "request".into(),
-        async_id: "run".into(),
-        child_id: Some("step:0".into()),
-        lines: 100,
-    };
-    let mut response: SubagentInspectReply = serde_json::from_value(reply()).unwrap();
-    assert!(request.matches(&response));
-    response.request_id = "old".into();
-    assert!(!request.matches(&response));
-    response.request_id = "request".into();
-    response.child_id = None;
-    assert!(!request.matches(&response));
-    response.child_id = Some("step:0".into());
-    response.async_id = Some("foreign".into());
-    assert!(!request.matches(&response));
-    response.async_id = None;
-    assert!(!request.matches(&response));
-    response.error = Some(InspectionError {
-        code: InspectionErrorCode::NotFound,
-        message: "not found".into(),
-    });
-    assert!(request.matches(&response));
+fn retired_inspection_widget_is_not_a_subagent_protocol() {
+    let raw = json!({"widgetKey":"subagent-inspect","widgetLines":["PI_SUBAGENT_INSPECT_JSON:{}"]});
+    assert!(decode_widget(&raw).is_none());
 }
 
 #[test]
@@ -323,118 +196,34 @@ fn full_snapshot_accepts_large_tree_and_rejects_omission_and_errors() {
     value["omitted"] = json!({"runs":0,"children":0,"byteLimitExceeded":false});
     value["runs"] = json!((0..1100).map(|i| json!({"id":format!("r{i}"),"label":"x".repeat(100),"kind":"subagent","state":"running"})).collect::<Vec<_>>());
     assert!(matches!(
-        widget(STATUS_WIDGET_KEY, Some(&value)),
+        widget(Some(&value)),
         PiEvent::Subagents(SubagentEvent::Snapshot(Some(_)))
     ));
     value["omitted"]["runs"] = json!(1);
-    malformed(STATUS_WIDGET_KEY, &value);
+    malformed(&value);
     value["omitted"]["runs"] = json!(0);
     value["projectionError"] = json!("overflow");
-    malformed(STATUS_WIDGET_KEY, &value);
+    malformed(&value);
 }
 
 #[test]
-fn full_depth_bound_is_root_zero_and_inspection_bound_is_unchanged() {
+fn full_depth_bound_is_root_zero() {
     let mut value = snapshot();
     value["projection"] = json!("full");
     value["omitted"] = json!({"runs":0,"children":0,"byteLimitExceeded":false});
-    let leaf = json!({"id":"deep","kind":"step","label":"deep","state":"running"});
-    let mut node = leaf.clone();
+    let mut node = json!({"id":"deep","kind":"step","label":"deep","state":"running"});
     for _ in 0..48 {
         node = json!({"id":"parent","kind":"step","label":"parent","state":"running","children":[node]});
     }
     value["runs"] = json!([node]);
     assert!(matches!(
-        widget(STATUS_WIDGET_KEY, Some(&value)),
+        widget(Some(&value)),
         PiEvent::Subagents(SubagentEvent::Snapshot(Some(_)))
     ));
     value["runs"][0] = json!({"id":"overflow","kind":"step","label":"parent","state":"running","children":[value["runs"][0].clone()]});
-    malformed(STATUS_WIDGET_KEY, &value);
-    let mut detail = reply();
-    detail["future"] = json!("x".repeat(65536));
-    malformed(INSPECT_WIDGET_KEY, &detail);
+    malformed(&value);
     value["projection"] = json!("other");
-    malformed(STATUS_WIDGET_KEY, &value);
-}
-
-#[test]
-fn child_history_uses_parent_decoder_and_preserves_raw_entries() {
-    let entries = json!([
-        {"type":"message","id":"u","parentId":null,"timestamp":"2026-10-23T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"**hello**"},{"type":"image","mimeType":"image/png","data":"aGVsbG8="}]}},
-        {"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"thinking","thinking":"reason"},{"type":"text","text":"```rust\nlet a=1;\n```"},{"type":"toolCall","id":"call","name":"read","arguments":{"path":"a"}}]}},
-        {"type":"message","id":"t","parentId":"a","message":{"role":"toolResult","toolCallId":"call","toolName":"read","isError":true,"details":{"x":1},"content":[{"type":"text","text":"failure"}]}},
-        {"type":"future","id":"f","parentId":"t","opaque":{"kept":true}}
-    ]);
-    let mut value = reply();
-    value["history"] = json!({"version":1,"sessionId":"child","leafId":"f","entries":entries,"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
-    let PiEvent::Subagents(SubagentEvent::Inspection(Some(child))) =
-        widget(INSPECT_WIDGET_KEY, Some(&value))
-    else {
-        panic!("inspection")
-    };
-    let expected =
-        crate::pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"f"}));
-    assert_eq!(child.history.as_ref(), Some(&expected));
-    let mut parent = ConversationState::default();
-    let mut actual = ConversationState::default();
-    let _ = parent.apply_history_batch(expected, minipi_domain::HistoryApplyMode::Full);
-    let _ = actual.apply_history_batch(
-        child.history.unwrap(),
-        minipi_domain::HistoryApplyMode::Full,
-    );
-    assert_eq!(parent.timeline, actual.timeline);
-    assert_eq!(parent.history_entries, actual.history_entries);
-    value["history"]["version"] = json!(2);
-    malformed(INSPECT_WIDGET_KEY, &value);
-}
-
-#[test]
-fn unsupported_history_differs_from_successful_empty_history() {
-    let value = reply();
-    let PiEvent::Subagents(SubagentEvent::Inspection(Some(unsupported))) =
-        widget(INSPECT_WIDGET_KEY, Some(&value))
-    else {
-        panic!("inspection")
-    };
-    assert!(unsupported.history.is_none());
-    let mut value = value;
-    value["history"] = json!({"version":1,"sessionId":"child","leafId":null,"entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
-    let PiEvent::Subagents(SubagentEvent::Inspection(Some(empty))) =
-        widget(INSPECT_WIDGET_KEY, Some(&value))
-    else {
-        panic!("inspection")
-    };
-    assert!(empty.history.unwrap().entries.is_empty());
-    value["history"]["entries"] =
-        json!([{"type":"message","message":{"role":"assistant","content":"no original id"}}]);
-    malformed(INSPECT_WIDGET_KEY, &value);
-}
-
-#[test]
-fn child_history_selects_exact_active_branch_before_parent_replay() {
-    let mut value = reply();
-    let root = json!({"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"task"}});
-    let abandoned = json!({"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"toolCall","id":"wrong","name":"read","arguments":{}}]}});
-    let leaf = json!({"type":"message","id":"b","parentId":"u","message":{"role":"toolResult","toolCallId":"wrong","content":"replacement"}});
-    value["history"] = json!({"version":1,"leafId":"b","entries":[root,abandoned,leaf],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
-    let PiEvent::Subagents(SubagentEvent::Inspection(Some(child))) =
-        widget(INSPECT_WIDGET_KEY, Some(&value))
-    else {
-        panic!("inspection")
-    };
-    let expected = crate::pi::history::entry::decode_history_batch(
-        json!({"leafId":"b","entries":[root,leaf]}),
-    );
-    assert_eq!(child.history.as_ref(), Some(&expected));
-    let mut actual = ConversationState::default();
-    let mut parent = ConversationState::default();
-    actual.apply_history_batch(
-        child.history.unwrap(),
-        minipi_domain::HistoryApplyMode::Full,
-    );
-    parent.apply_history_batch(expected, minipi_domain::HistoryApplyMode::Full);
-    assert_eq!(actual.timeline, parent.timeline);
-    assert_eq!(actual.history_entries, parent.history_entries);
+    malformed(&value);
 }
 
 #[test]
@@ -449,13 +238,15 @@ fn child_ancestry_unknown_partial_metadata_and_invalid_graphs() {
     let suffix =
         json!({"type":"custom","id":"leaf","parentId":"missing","opaque":{"original":true}});
     let mut partial = parse(json!([suffix]), json!("leaf"));
-    let batch = decode_child_history(Some(&mut partial)).unwrap().unwrap();
+    let batch = select_child_history(Some(&mut partial), true)
+        .unwrap()
+        .unwrap();
     assert_eq!(batch.entries[0].meta.raw, suffix);
     assert!(partial.truncated.earlier);
     for leaf in [Value::Null, json!("absent")] {
         let mut unknown = parse(json!([suffix]), leaf);
         assert!(
-            decode_child_history(Some(&mut unknown))
+            select_child_history(Some(&mut unknown), true)
                 .unwrap()
                 .unwrap()
                 .entries
@@ -469,7 +260,7 @@ fn child_ancestry_unknown_partial_metadata_and_invalid_graphs() {
         json!([{"type":"custom","id":"leaf","parentId":42}]),
         json!([{"type":"custom","id":"leaf"}]),
     ] {
-        assert!(decode_child_history(Some(&mut parse(entries, json!("leaf")))).is_err());
+        assert!(select_child_history(Some(&mut parse(entries, json!("leaf"))), true).is_err());
     }
     let entries = json!([
         {"type":"session","id":"header"},
@@ -479,7 +270,7 @@ fn child_ancestry_unknown_partial_metadata_and_invalid_graphs() {
         {"type":"compaction","id":"compaction","parentId":"branch","summary":"compacted","firstKeptEntryId":"root"},
         {"type":"future","id":"leaf","parentId":"compaction","opaque":true}
     ]);
-    let batch = decode_child_history(Some(&mut parse(entries.clone(), json!("leaf"))))
+    let batch = select_child_history(Some(&mut parse(entries.clone(), json!("leaf"))), true)
         .unwrap()
         .unwrap();
     assert_eq!(

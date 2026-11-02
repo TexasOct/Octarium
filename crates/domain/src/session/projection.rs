@@ -18,19 +18,24 @@ use super::{
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, ExtensionRequest, MessageRole, MessageVisibility, NormalizedMessage},
-    subagents::{
-        MAX_RETAINED_INSPECTIONS, SessionLiveness, SubagentEvent, SubagentInspection,
-        SubagentSnapshot,
-    },
+    subagents::{SessionLiveness, SubagentEvent, SubagentSnapshot},
 };
 
 mod appended;
 mod compaction;
+mod order;
 mod read;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StreamingMessage {
+    /// Local message identity and placement; content lives in sparse `blocks`.
+    pub message: Option<NormalizedMessage>,
+    /// Retained partial evidence after confirmed loss of runtime authority.
+    pub closed: bool,
+    pub state: Option<ActivityState>,
     pub blocks: BTreeMap<usize, ContentBlock>,
+    pub tool_presentations: BTreeMap<String, super::tool::ToolPresentation>,
+    pub result_presentation: Option<super::tool::ToolPresentation>,
 }
 
 impl StreamingMessage {
@@ -52,6 +57,12 @@ impl StreamingMessage {
 #[derive(Clone, Debug, Default)]
 pub struct ConversationState {
     pub timeline: Vec<TimelineItem>,
+    /// Local first-observation positions, parallel to `timeline`; None is saved history.
+    pub timeline_sequences: Vec<Option<u64>>,
+    /// Identified previews switched out by the producer, never history receipts.
+    pub suspended_streams: Vec<StreamingMessage>,
+    pub hook_retention: Option<super::hook::HookRetention>,
+    pub plan: Option<super::plan::SessionPlan>,
     pub work_started_at: Option<Instant>,
     pub streaming: Option<StreamingMessage>,
     pub streaming_hidden: bool,
@@ -66,7 +77,6 @@ pub struct ConversationState {
     pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
     pub subagents: Option<SubagentSnapshot>,
     pub subagent_observation: super::subagents::observation::RetainedObservation,
-    pub subagent_inspections: std::collections::VecDeque<SubagentInspection>,
     pub subagent_protocol_error: Option<String>,
     pub session_liveness: Option<SessionLiveness>,
     pub subagent_status_uncertain: bool,
@@ -78,9 +88,9 @@ pub struct ConversationState {
     pub current_provider: Option<String>,
     pub current_model: Option<String>,
     pub current_thinking_level: Option<String>,
-    /// Prompt tokens reported by the most recent model response, which is the
-    /// conversation's current context occupancy.
+    /// Adapter-defined current context occupancy, not cumulative consumption.
     pub context_tokens: Option<u64>,
+    pub usage: Option<super::usage::UsageSnapshot>,
     pub history_entries: Vec<EntryMeta>,
     pub hidden_history_entries: Vec<Value>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
@@ -88,12 +98,17 @@ pub struct ConversationState {
     /// Observations not yet covered by a correlated, ordered history response.
     pending_appended_entries: Vec<SessionEntry>,
     next_compaction: u64,
+    next_observation_sequence: u64,
 }
 
 /// Authoritative projection for observers, excluding unsubmitted client drafts.
 #[derive(Clone, Debug)]
 pub struct ConversationSnapshot {
     pub timeline: Vec<TimelineItem>,
+    pub timeline_sequences: Vec<Option<u64>>,
+    pub suspended_streams: Vec<StreamingMessage>,
+    pub hook_retention: Option<super::hook::HookRetention>,
+    pub plan: Option<super::plan::SessionPlan>,
     pub work_started_at: Option<Instant>,
     pub streaming: Option<StreamingMessage>,
     pub streaming_hidden: bool,
@@ -108,7 +123,6 @@ pub struct ConversationSnapshot {
     pub extension_widgets: BTreeMap<String, ExtensionWidgetState>,
     pub subagents: Option<SubagentSnapshot>,
     pub subagent_observation: super::subagents::observation::RetainedObservation,
-    pub subagent_inspections: std::collections::VecDeque<SubagentInspection>,
     pub subagent_protocol_error: Option<String>,
     pub session_liveness: Option<SessionLiveness>,
     pub subagent_status_uncertain: bool,
@@ -120,17 +134,22 @@ pub struct ConversationSnapshot {
     pub current_model: Option<String>,
     pub current_thinking_level: Option<String>,
     pub context_tokens: Option<u64>,
+    pub usage: Option<super::usage::UsageSnapshot>,
     pub history_entries: Vec<EntryMeta>,
     pub hidden_history_entries: Vec<Value>,
     pub hidden_live_messages: Vec<NormalizedMessage>,
     /// Committed observations not yet covered by the ordered history cursor.
     pub pending_appended_entries: Vec<SessionEntry>,
+    pub observation_watermark: u64,
 }
 
 impl From<&ConversationState> for ConversationSnapshot {
     fn from(state: &ConversationState) -> Self {
         Self {
             timeline: state.timeline.clone(),
+            timeline_sequences: state.timeline_sequences.clone(),
+            suspended_streams: state.suspended_streams.clone(),
+            plan: state.plan.clone(),
             work_started_at: state.work_started_at,
             streaming: state.streaming.clone(),
             streaming_hidden: state.streaming_hidden,
@@ -144,7 +163,6 @@ impl From<&ConversationState> for ConversationSnapshot {
             extension_widgets: state.extension_widgets.clone(),
             subagents: state.subagents.clone(),
             subagent_observation: state.subagent_observation.clone(),
-            subagent_inspections: state.subagent_inspections.clone(),
             subagent_protocol_error: state.subagent_protocol_error.clone(),
             session_liveness: state.session_liveness,
             subagent_status_uncertain: state.subagent_status_uncertain,
@@ -156,10 +174,13 @@ impl From<&ConversationState> for ConversationSnapshot {
             current_model: state.current_model.clone(),
             current_thinking_level: state.current_thinking_level.clone(),
             context_tokens: state.context_tokens,
+            usage: state.usage.clone(),
+            hook_retention: state.hook_retention.clone(),
             history_entries: state.history_entries.clone(),
             hidden_history_entries: state.hidden_history_entries.clone(),
             hidden_live_messages: state.hidden_live_messages.clone(),
             pending_appended_entries: state.pending_appended_entries.clone(),
+            observation_watermark: state.next_observation_sequence,
         }
     }
 }
@@ -175,6 +196,11 @@ impl ConversationState {
     pub fn replace_observation(&mut self, snapshot: ConversationSnapshot) {
         let ConversationSnapshot {
             timeline,
+            timeline_sequences,
+            suspended_streams,
+            observation_watermark,
+            hook_retention,
+            plan,
             work_started_at,
             streaming,
             streaming_hidden,
@@ -188,7 +214,6 @@ impl ConversationState {
             extension_widgets,
             subagents,
             subagent_observation,
-            subagent_inspections,
             subagent_protocol_error,
             session_liveness,
             subagent_status_uncertain,
@@ -200,6 +225,7 @@ impl ConversationState {
             current_model,
             current_thinking_level,
             context_tokens,
+            usage,
             history_entries,
             hidden_history_entries,
             hidden_live_messages,
@@ -217,8 +243,19 @@ impl ConversationState {
             })
             .max()
             .unwrap_or(0);
+        let next_observation_sequence = activities
+            .values()
+            .filter_map(|activity| activity.start_sequence)
+            .max()
+            .unwrap_or(0)
+            .max(observation_watermark)
+            .max(self.next_observation_sequence);
         *self = Self {
             timeline,
+            timeline_sequences,
+            suspended_streams,
+            hook_retention,
+            plan,
             work_started_at,
             streaming,
             streaming_hidden,
@@ -232,7 +269,6 @@ impl ConversationState {
             extension_widgets,
             subagents,
             subagent_observation,
-            subagent_inspections,
             subagent_protocol_error,
             session_liveness,
             subagent_status_uncertain,
@@ -245,12 +281,14 @@ impl ConversationState {
             current_model,
             current_thinking_level,
             context_tokens,
+            usage,
             history_entries,
             hidden_history_entries,
             hidden_live_messages,
             applied_history_entry_ids,
             pending_appended_entries,
             next_compaction,
+            next_observation_sequence,
         };
     }
 
@@ -314,6 +352,9 @@ impl ConversationState {
         };
         self.pending_extension_deadline = None;
         self.phase = ConversationPhase::Streaming;
+        let sequence = self.next_sequence();
+        self.timeline_sequences.resize(self.timeline.len(), None);
+        self.timeline_sequences.push(sequence);
         self.timeline.push(TimelineItem::Diagnostic {
             message: format!(
                 "Extension request {} expired before a response was sent",
@@ -325,7 +366,12 @@ impl ConversationState {
     }
 
     pub fn reset_history_projection(&mut self) {
-        self.timeline.retain(|item| !item.is_history_derived());
+        self.retain_timeline(|item| match item {
+            TimelineItem::Hook(hook) => hook.live,
+            TimelineItem::HookRetention(retained) => retained.live,
+            _ => !item.is_history_derived(),
+        });
+        self.hook_retention = self.hook_retention.take().filter(|retained| retained.live);
         self.activities
             .retain(|_, activity| !activity.history_derived);
         self.last_entry_id = None;
@@ -334,6 +380,7 @@ impl ConversationState {
         self.current_model = None;
         self.current_thinking_level = None;
         self.context_tokens = None;
+        self.usage = None;
         self.history_entries.clear();
         self.hidden_history_entries.clear();
         self.applied_history_entry_ids.clear();
@@ -348,22 +395,27 @@ impl ConversationState {
         // Keep local work boundaries beside their original source when Pi's
         // saved entries replace live messages. Never append every duration to
         // the end of a full replay, or invent durations for old saved history.
+        let previous_order = self.capture_timeline_order();
         let durations = self.take_work_boundaries();
+        let previous_usage = self.usage.clone();
+        let previous_hooks = self.hook_retention.clone();
         // Append observations may skip ordinary messages. Re-register their
         // metadata in response order, retaining timeline positions as anchors.
         let pending = self.take_appended_entries();
         let live_projection = if mode == HistoryApplyMode::Full {
             // Unconfirmed rows are observations newer than the last history
             // response, not old authoritative history to be discarded.
+            self.timeline_sequences.clear();
             let observed = std::mem::take(&mut self.timeline)
                 .into_iter()
                 .filter(|item| {
                     !item.is_history_derived() || appended::belongs_to_pending(item, &pending)
-                        || matches!(item, TimelineItem::Compaction(c) if c.summary.as_ref().and_then(|m| m.source_entry_id.as_ref()).is_some_and(|id| batch.entries.iter().any(|e| e.meta.id.as_ref() == Some(id))))
+                        || matches!(item, TimelineItem::Compaction(c) if c.producer_id().is_some_and(|id| batch.entries.iter().any(|e| e.meta.id.as_deref() == Some(id))))
                 })
                 .collect::<Vec<_>>();
             self.reset_history_projection();
             self.timeline = observed;
+            self.restore_timeline_order(&previous_order);
             // Plain tools need their local call identity available while saved
             // toolResult messages settle them. Detached snapshots keep the old
             // history-vs-live authority merge instead.
@@ -403,16 +455,44 @@ impl ConversationState {
         }
 
         self.leaf_id = batch.leaf_id;
+        let usage = match batch.usage {
+            Some(usage) => Some(
+                previous_usage
+                    .filter(|previous| usage.is_older_than(previous))
+                    .unwrap_or(usage),
+            ),
+            // Missing metadata is not an observation that usage was cleared.
+            // Explicit reset still clears it; a captured history response must
+            // not erase a newer live observation merely by omitting the field.
+            None => previous_usage,
+        };
+        if let Some(usage) = usage {
+            self.context_tokens = usage.context_tokens;
+            self.usage = Some(usage);
+        }
         // A response can have been captured before a newer append observation.
         // Keep unconfirmed entries, but never use them to advance its cursor/leaf.
         for entry in pending {
             self.project_appended_entry(entry, &mut effects);
         }
         self.reconcile_history_tail(history_timeline_start, mode == HistoryApplyMode::Full);
+        // Observations are not ordered history entries. Merge them only after
+        // replay so history cursor reconciliation cannot move or replace them.
+        self.hook_retention = previous_hooks;
+        let accept_hooks = batch
+            .hook_retention
+            .map(|retained| self.retain_hooks(retained))
+            .unwrap_or(true);
+        if accept_hooks {
+            for hook in batch.hooks {
+                self.observe_hook(hook);
+            }
+        }
         if let Some(live_activities) = live_projection {
             self.merge_preserved_live_activities(live_activities);
         }
         self.restore_work_boundaries(durations);
+        self.restore_timeline_order(&previous_order);
         effects
     }
 
@@ -433,8 +513,7 @@ impl ConversationState {
             });
             durations.push((anchor.cloned(), occurrence, item.clone()));
         }
-        self.timeline
-            .retain(|item| !matches!(item, TimelineItem::WorkDuration(_)));
+        self.retain_timeline(|item| !matches!(item, TimelineItem::WorkDuration(_)));
         durations
     }
 
@@ -449,6 +528,7 @@ impl ConversationState {
         &mut self,
         durations: Vec<(Option<TimelineItem>, usize, TimelineItem)>,
     ) {
+        self.timeline_sequences.resize(self.timeline.len(), None);
         let mut positions = durations
             .into_iter()
             .filter_map(|(anchor, occurrence, duration)| {
@@ -468,6 +548,7 @@ impl ConversationState {
         positions.sort_by_key(|(index, _)| *index);
         for (offset, (index, duration)) in positions.into_iter().enumerate() {
             self.timeline.insert(index + offset, duration);
+            self.timeline_sequences.insert(index + offset, None);
         }
     }
 
@@ -483,9 +564,13 @@ impl ConversationState {
         let Some(started) = self.work_started_at.take() else {
             return false;
         };
+        let sequence = self.next_sequence();
         self.timeline.push(TimelineItem::WorkDuration(
             now.saturating_duration_since(started),
         ));
+        self.timeline_sequences
+            .resize(self.timeline.len() - 1, None);
+        self.timeline_sequences.push(sequence);
         true
     }
 
@@ -497,6 +582,12 @@ impl ConversationState {
             };
 
             if Self::is_terminal_activity_state(history_activity.state) {
+                if history_activity.kind == live_activity.kind
+                    && history_activity.label == live_activity.label
+                    && history_activity.invocation_args == live_activity.invocation_args
+                {
+                    history_activity.start_sequence = live_activity.start_sequence;
+                }
                 history_activity.history_derived = false;
                 if history_activity.source_tool_call_id.is_none() {
                     history_activity.source_tool_call_id =
@@ -549,6 +640,9 @@ impl ConversationState {
             SessionEntryKind::Compaction(message) => {
                 self.project_compaction_summary(message, appended);
             }
+            SessionEntryKind::CompactionMarker => {
+                self.project_compaction_marker(marker_id, raw());
+            }
             SessionEntryKind::ModelChange { provider, model_id } => {
                 self.current_provider = provider.clone();
                 self.current_model = model_id.clone();
@@ -599,10 +693,21 @@ impl ConversationState {
 
     fn project_message(
         &mut self,
-        message: NormalizedMessage,
+        mut message: NormalizedMessage,
         source: ProjectionSource,
         marker_id: &str,
     ) {
+        self.inherit_observed_message(&mut message);
+        for block in &message.blocks {
+            if let ContentBlock::ToolCall { id, name, .. } = block
+                && let Some(presentation) = message.tool_presentations.get(id)
+                && let Some(activity) = self.activities.get_mut(id)
+                && activity.label == *name
+                && activity.state == ActivityState::Running
+            {
+                activity.presentation = Some(presentation.clone());
+            }
+        }
         if let Some(tokens) = message.context_tokens {
             self.context_tokens = Some(tokens);
         }
@@ -634,12 +739,33 @@ impl ConversationState {
             self.apply_tool_result(
                 &message.raw,
                 message.tool_call_id.as_deref(),
-                message.is_error || message.was_failed(),
+                message.tool_name.as_deref(),
+                message.state,
                 source,
-                message.detached_tool.clone(),
+                // An errored result cannot confirm a detached launch, even
+                // when it carries a stale structured snapshot.
+                message
+                    .detached_tool
+                    .clone()
+                    .filter(|_| !message.is_error && !message.was_failed()),
             );
         }
 
+        if message.role == MessageRole::ToolResult
+            && let Some(id) = &message.tool_call_id
+            && let Some(activity) = self.activities.get_mut(id)
+            && message.tool_name.as_deref() == Some(activity.label.as_str())
+        {
+            if let Some(result) = &message.result_presentation {
+                if let Some(invocation) = &mut activity.presentation {
+                    invocation.state = result.state;
+                } else {
+                    activity.presentation = Some(result.clone());
+                }
+            }
+            activity.output = Some(message.blocks.clone());
+            activity.output_final = true;
+        }
         if let Some(snapshots) = message.detached_custom.clone() {
             for snapshot in snapshots {
                 if visible && Self::is_terminal_detached_state(&snapshot.state) {
@@ -671,31 +797,43 @@ impl ConversationState {
         }
     }
 
+    fn accepts_tool_annotations(activity: &ActivityItem) -> bool {
+        activity.state == ActivityState::Running
+            || (activity.kind == ActivityKind::Tool
+                && activity.state == ActivityState::Succeeded
+                && activity
+                    .presentation
+                    .as_ref()
+                    .and_then(|presentation| presentation.terminal.as_ref())
+                    .and_then(|terminal| terminal.process_id.as_ref())
+                    .is_some())
+    }
+
     fn apply_tool_result(
         &mut self,
         payload: &Value,
         tool_call_id: Option<&str>,
-        is_error: bool,
+        tool_name: Option<&str>,
+        state: Option<ActivityState>,
         source: ProjectionSource,
         projection: Option<ToolActivityProjection>,
     ) {
-        // An errored tool call cannot confirm a detached launch or status update,
-        // even if its result includes a stale structured snapshot.
-        if is_error {
-            self.finish_tool_activity(tool_call_id, payload, true);
-            return;
-        }
         let Some(projection) = projection else {
-            self.finish_tool_activity(tool_call_id, payload, false);
+            self.finish_tool_activity(tool_call_id, tool_name, payload, state);
             return;
         };
 
         if projection.replaces_tool_activity {
-            if let Some(tool_call_id) = tool_call_id {
+            if let Some(tool_call_id) = tool_call_id
+                && self
+                    .activities
+                    .get(tool_call_id)
+                    .is_some_and(|activity| tool_name == Some(activity.label.as_str()))
+            {
                 self.activities.remove(tool_call_id);
             }
         } else {
-            self.finish_tool_activity(tool_call_id, payload, is_error);
+            self.finish_tool_activity(tool_call_id, tool_name, payload, state);
         }
         for snapshot in projection.snapshots {
             self.upsert_detached_activity(snapshot, source);
@@ -705,19 +843,20 @@ impl ConversationState {
     fn finish_tool_activity(
         &mut self,
         tool_call_id: Option<&str>,
+        tool_name: Option<&str>,
         payload: &Value,
-        is_error: bool,
+        state: Option<ActivityState>,
     ) {
         let Some(tool_call_id) = tool_call_id else {
             return;
         };
-        if let Some(activity) = self.activities.get_mut(tool_call_id) {
+        if let Some(activity) = self.activities.get_mut(tool_call_id)
+            && tool_name == Some(activity.label.as_str())
+        {
             activity.latest = Some(payload.clone());
-            activity.state = if is_error {
-                ActivityState::Failed
-            } else {
-                ActivityState::Succeeded
-            };
+            if let Some(state) = state {
+                activity.state = state;
+            }
         }
     }
 
@@ -822,11 +961,29 @@ impl ConversationState {
 
     pub fn apply(&mut self, event: impl Into<SessionEvent>) {
         let event = event.into();
+        // History reconciles its own locations; ordinary events only append or
+        // update existing rows (hook retention explicitly keeps the sidecar aligned).
+        let start = self.timeline.len();
+        self.apply_event(event);
+        self.stamp_timeline_tail(start);
+    }
+
+    fn apply_event(&mut self, event: SessionEvent) {
         use super::message::MessageDelta;
 
         match event {
             SessionEvent::EntryAppended { entry } => {
                 self.apply_appended_entry(entry);
+            }
+            SessionEvent::UsageUpdated(usage) => {
+                if !self
+                    .usage
+                    .as_ref()
+                    .is_some_and(|previous| usage.is_older_than(previous))
+                {
+                    self.context_tokens = usage.context_tokens;
+                    self.usage = Some(usage);
+                }
             }
             SessionEvent::SessionInfoChanged { .. } => {}
             SessionEvent::ThinkingLevelChanged { level } => {
@@ -848,25 +1005,90 @@ impl ConversationState {
                     self.phase.clone()
                 };
             }
-            SessionEvent::MessageStart { message } => {
+            SessionEvent::HookObserved(hook) => self.observe_hook(hook),
+            SessionEvent::HookRetentionUpdated(retained) => {
+                self.retain_hooks(retained);
+            }
+            SessionEvent::ToolStateUpdated {
+                tool_call_id,
+                tool_name,
+                state,
+            } => {
+                if let Some(activity) = self.activities.get_mut(&tool_call_id)
+                    && activity.label == tool_name
+                    && activity.state == ActivityState::Running
+                {
+                    activity.state = state;
+                }
+            }
+            SessionEvent::ToolPresentationUpdated {
+                tool_call_id,
+                tool_name,
+                presentation,
+            } => {
+                if let Some(activity) = self.activities.get_mut(&tool_call_id)
+                    && activity.label == tool_name
+                    && Self::accepts_tool_annotations(activity)
+                {
+                    activity.presentation = Some(presentation);
+                }
+            }
+            SessionEvent::ToolOutputUpdated {
+                tool_call_id,
+                tool_name,
+                blocks,
+                final_output,
+            } => {
+                if let Some(activity) = self.activities.get_mut(&tool_call_id)
+                    && activity.label == tool_name
+                    && Self::accepts_tool_annotations(activity)
+                    && !activity.output_final
+                {
+                    activity.output = Some(blocks);
+                    activity.output_final = final_output;
+                }
+            }
+            SessionEvent::MessageUpdate {
+                delta: MessageDelta::Batch(deltas),
+            } => {
+                for delta in deltas {
+                    self.apply(SessionEvent::MessageUpdate { delta });
+                }
+            }
+            SessionEvent::MessageStart { mut message } => {
+                let resumed = self.start_preview(&mut message);
                 // Out-of-turn notifications and echoed messages do not restart
                 // the parent agent or interrupt its retry/compaction phase.
                 if message.role == MessageRole::Assistant {
                     self.phase = ConversationPhase::Streaming;
                 }
                 self.streaming_hidden = message.visibility == MessageVisibility::Hidden;
-                self.streaming = Some(StreamingMessage {
-                    blocks: message
-                        .content_blocks()
-                        .iter()
-                        .cloned()
-                        .enumerate()
-                        .collect(),
-                });
+                let mut draft = resumed.unwrap_or_default();
+                draft.message = Some(self.preview_metadata(&message));
+                draft.closed = false;
+                draft.state = message.state.or(draft.state);
+                draft
+                    .tool_presentations
+                    .extend(message.tool_presentations.clone());
+                if message.result_presentation.is_some() {
+                    draft.result_presentation = message.result_presentation.clone();
+                }
+                // A producer may restart with metadata only. Retain sparse
+                // partial source; supplied blocks are authoritative snapshots.
+                draft
+                    .blocks
+                    .extend(message.content_blocks().iter().cloned().enumerate());
+                self.streaming = Some(draft);
             }
             SessionEvent::MessageUpdate { delta } => {
                 let draft = self.streaming.get_or_insert_with(Default::default);
                 match delta {
+                    MessageDelta::Batch(_) => {
+                        unreachable!("batch handled before borrowing the draft")
+                    }
+                    MessageDelta::ToolPresentations(presentations) => {
+                        draft.tool_presentations.extend(presentations)
+                    }
                     MessageDelta::Text { index, delta } => draft.append_text(index, &delta, false),
                     MessageDelta::Thinking { index, delta } => {
                         draft.append_text(index, &delta, true)
@@ -920,9 +1142,8 @@ impl ConversationState {
                     }
                 }
             }
-            SessionEvent::MessageEnd { message } => {
-                self.streaming = None;
-                self.streaming_hidden = false;
+            SessionEvent::MessageEnd { mut message } => {
+                self.finish_preview(&mut message);
                 if message.was_aborted() {
                     self.phase = ConversationPhase::Aborted;
                 } else if message.role == MessageRole::Assistant && message.was_failed() {
@@ -936,27 +1157,31 @@ impl ConversationState {
                 tool_name,
                 args,
             } => {
-                self.activities.insert(
+                let mut activity = ActivityItem::new(
                     tool_call_id.clone(),
-                    ActivityItem::new(
-                        tool_call_id,
-                        tool_name,
-                        ActivityKind::Tool,
-                        ActivityState::Running,
-                        Some(args),
-                    ),
+                    tool_name,
+                    ActivityKind::Tool,
+                    ActivityState::Running,
+                    Some(args.clone()),
                 );
+                activity.invocation_args = Some(std::sync::Arc::new(args));
+                activity.start_sequence = self.next_sequence();
+                self.activities.insert(tool_call_id, activity);
             }
             SessionEvent::ToolUpdate {
                 tool_call_id,
+                tool_name,
                 partial_result,
-                ..
             } => {
-                if let Some(activity) = self.activities.get_mut(&tool_call_id) {
+                if let Some(activity) = self.activities.get_mut(&tool_call_id)
+                    && activity.label == tool_name
+                    && activity.state == ActivityState::Running
+                {
                     activity.latest = Some(partial_result);
                 }
             }
             SessionEvent::ToolEnd {
+                state,
                 tool_call_id,
                 tool_name,
                 result,
@@ -967,9 +1192,10 @@ impl ConversationState {
                 self.apply_tool_result(
                     &result,
                     Some(&tool_call_id),
-                    is_error,
+                    Some(&tool_name),
+                    Some(state),
                     ProjectionSource::Live,
-                    projection,
+                    projection.filter(|_| !is_error),
                 );
                 if let Some(activity) = self.activities.get_mut(&tool_call_id)
                     && activity.kind == ActivityKind::Tool
@@ -1001,14 +1227,10 @@ impl ConversationState {
                     ),
                 );
             }
-            SessionEvent::RetryEnd { success, raw } => {
+            SessionEvent::RetryEnd { state, raw, .. } => {
                 if let Some(activity) = self.activities.get_mut("retry") {
                     activity.latest = Some(raw);
-                    activity.state = if success {
-                        ActivityState::Succeeded
-                    } else {
-                        ActivityState::Failed
-                    };
+                    activity.state = state;
                 }
             }
             SessionEvent::CompactionStart { raw } => {
@@ -1026,18 +1248,14 @@ impl ConversationState {
                 );
             }
             SessionEvent::CompactionEnd {
+                state,
                 result,
                 aborted,
                 will_retry,
                 error_message,
                 raw,
             } => {
-                let applied = self.finish_compaction(
-                    result.clone(),
-                    aborted,
-                    will_retry,
-                    error_message.clone(),
-                );
+                let applied = self.finish_compaction(result.clone(), state, error_message.clone());
                 if !applied {
                     return;
                 }
@@ -1047,15 +1265,7 @@ impl ConversationState {
                     .filter(|_| !aborted && !will_retry);
                 if let Some(activity) = self.activities.get_mut("compaction") {
                     activity.latest = Some(raw);
-                    activity.state = if aborted {
-                        ActivityState::Cancelled
-                    } else if will_retry {
-                        ActivityState::Queued
-                    } else if error_message.is_some() || result.is_none() {
-                        ActivityState::Failed
-                    } else {
-                        ActivityState::Succeeded
-                    };
+                    activity.state = state;
                 }
                 self.phase = if will_retry {
                     ConversationPhase::Retrying
@@ -1074,6 +1284,19 @@ impl ConversationState {
                     .map(|timeout| Instant::now() + Duration::from_millis(timeout));
                 self.pending_extension_request = Some(request);
             }
+            SessionEvent::ExtensionRequestResolved { id } => {
+                if self
+                    .pending_extension_request
+                    .as_ref()
+                    .is_some_and(|request| request.id == id)
+                {
+                    self.pending_extension_request = None;
+                    self.pending_extension_deadline = None;
+                    if self.phase == ConversationPhase::WaitingForInput {
+                        self.phase = ConversationPhase::Streaming;
+                    }
+                }
+            }
             SessionEvent::Subagents(event) => match event {
                 SubagentEvent::Observation(event) => self.subagent_observation.apply(event),
                 SubagentEvent::Snapshot(snapshot) => {
@@ -1081,17 +1304,6 @@ impl ConversationState {
                     self.subagent_status_uncertain = false;
                     self.subagent_protocol_error = None;
                 }
-                SubagentEvent::Inspection(Some(inspection)) => {
-                    self.subagent_inspections.retain(|previous| {
-                        previous.reply.request_id != inspection.reply.request_id
-                    });
-                    while self.subagent_inspections.len() >= MAX_RETAINED_INSPECTIONS {
-                        self.subagent_inspections.pop_front();
-                    }
-                    self.subagent_inspections.push_back(*inspection);
-                    self.subagent_protocol_error = None;
-                }
-                SubagentEvent::Inspection(None) => {}
                 SubagentEvent::Malformed {
                     widget_key,
                     message,
@@ -1173,7 +1385,16 @@ impl ConversationState {
                     ),
                 );
             }
-            SessionEvent::TurnStart | SessionEvent::TurnEnd { .. } => {}
+            SessionEvent::PlanUpdated(plan) => self.plan = Some(plan),
+            SessionEvent::CompactionObserved {
+                source_id,
+                state,
+                raw,
+            } => {
+                self.observe_compaction(source_id, state, raw);
+            }
+            SessionEvent::TurnStart => self.plan = None,
+            SessionEvent::TurnEnd { .. } => {}
         }
     }
 }

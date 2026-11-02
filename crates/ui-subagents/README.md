@@ -116,7 +116,9 @@ scoped checks. The [subagent contract](../../docs/spec/sessions/subagent-observa
 keeps runner, adverse-lifecycle and native desktop acceptance separate from
 virtual-window results. Current observation is routed through the
 [public extension companion](../../docs/spec/sessions/subagent-observation-contract.md#public-extension-observation).
-Independent session captures coexist with native inventory without guessed links;
+Independent session captures are the browser's only entries and count; native
+plugin jobs stay internal, including when captures are empty or unavailable.
+Session names or first user requests label captures without guessed task links;
 legacy execution-owned observation/patch compatibility remains separately scoped.
 Changed extensions require a fresh runtime.
 

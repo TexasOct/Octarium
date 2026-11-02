@@ -11,6 +11,9 @@ fn history(name: Option<&str>) -> HistoryBatch {
             kind: SessionEntryKind::Message(message),
         }],
         leaf_id: Some("result".into()),
+        usage: None,
+        hooks: vec![],
+        hook_retention: None,
     }
 }
 

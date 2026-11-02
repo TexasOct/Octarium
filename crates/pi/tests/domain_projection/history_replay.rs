@@ -188,6 +188,10 @@ fn history_projection_applies_visibility_metadata_order_and_unknown_fallback() {
                 .map(|m| m.plain_text())
                 .unwrap_or_default(),
             TimelineItem::Marker(marker) => marker.title.clone(),
+            TimelineItem::Hook(hook) => hook.event_name.clone(),
+            TimelineItem::HookRetention(retained) => {
+                format!("{} observations omitted", retained.omitted_observations)
+            }
             TimelineItem::Unknown(item) => item.label.clone(),
             TimelineItem::Message(_)
             | TimelineItem::WorkDuration(_)
@@ -462,6 +466,10 @@ fn incremental_reconciliation_preserves_history_item_order() {
                 .unwrap_or_default(),
             TimelineItem::Notification { message, .. } => message.clone(),
             TimelineItem::Diagnostic { message, .. } => message.clone(),
+            TimelineItem::Hook(hook) => hook.event_name.clone(),
+            TimelineItem::HookRetention(retained) => {
+                format!("{} observations omitted", retained.omitted_observations)
+            }
             TimelineItem::Unknown(item) => item.label.clone(),
             TimelineItem::WorkDuration(elapsed) => format!("worked {}s", elapsed.as_secs()),
         })

@@ -1114,23 +1114,17 @@ impl Backend for ClosingBackend {
     ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
         use minipi_domain::session::subagents::*;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        match target {
-            SubagentInspectionTarget::Legacy { async_id, child_id } => {
-                Ok(SubagentInspectionRequest::Legacy(SubagentInspectRequest {
-                    request_id: format!(
-                        "legacy-{}",
-                        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                    ),
-                    async_id,
-                    child_id,
-                    lines,
-                }))
-            }
-            _ => Err(BackendError::new(
-                ErrorCode::Unsupported,
-                "controlled observation inspection unavailable",
-            )),
-        }
+        let SubagentInspectionTarget::Observation(target) = target;
+        Ok(SubagentInspectionRequest::Observation(
+            observation::ObservationInspectRequest {
+                request_id: format!(
+                    "fixture-inspect-{}",
+                    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                ),
+                target,
+                limit: lines,
+            },
+        ))
     }
     fn new_subagent_steering(
         &self,
@@ -1199,7 +1193,7 @@ impl Backend for ClosingBackend {
                     .completion
                     .complete(Ok(CommandResult::Applied { revision: 0 }))?;
             }
-            Command::InspectSubagent {
+            Command::InspectSubagentObservation {
                 lease,
                 request: inspect,
             } => {
@@ -1213,34 +1207,33 @@ impl Backend for ClosingBackend {
                     .find(|session| session.key == lease.session)
                     .unwrap();
                 let reply = serde_json::json!({
-                    "kind":"pi-subagents.inspect-reply", "version":1,
-                    "requestId":inspect.request_id,"asyncId":inspect.async_id,"childId":inspect.child_id,
-                    "task":"legacy task", "messages":[{"role":"assistant", "kind":"text", "text":format!("stream {} {}", inspect.async_id, inspect.child_id.as_deref().unwrap_or("root"))}]
+                    "kind":"minipi.subagents.inspect-reply", "version":1,
+                    "requestId":inspect.request_id,"target":inspect.target,"revision":1,
+                    "fields":{"task":"available","transcript":"available","output":"absent"},
+                    "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
+                    "task":"observed task", "messages":[{"role":"assistant", "kind":"text", "text":format!("stream {} {}", inspect.target.identity.run_id, inspect.target.identity.node_id)}]
                 });
                 Arc::make_mut(session)
                     .conversation
-                    .subagent_inspections
-                    .push_back(minipi_domain::session::subagents::SubagentInspection {
-                        history: None,
-                        source: reply.to_string(),
-                        reply: serde_json::from_value(reply).unwrap(),
-                    });
+                    .subagent_observation
+                    .inspections
+                    .push_back(
+                        minipi_domain::session::subagents::observation::ObservationInspection {
+                            history: None,
+                            source: reply.to_string(),
+                            reply: serde_json::from_value(reply).unwrap(),
+                        },
+                    );
                 self.hub.replace_snapshot_and_require_resync(|cursor| {
                     snapshot.cursor = cursor.clone();
                     snapshot
                 })?;
-                request
-                    .completion
-                    .complete(Ok(CommandResult::InspectionDispatched {
+                request.completion.complete(Ok(
+                    CommandResult::ObservationInspectionDispatched {
                         lease: lease.clone(),
                         request: inspect.clone(),
-                    }))?;
-            }
-            Command::InspectSubagentObservation { .. } => {
-                request.completion.complete(Err(BackendError::new(
-                    ErrorCode::Busy,
-                    "controlled inspection unavailable",
-                )))?;
+                    },
+                ))?;
             }
             Command::CancelSubagentInspection { .. } => {
                 request
@@ -2222,9 +2215,10 @@ fn retired_targets_are_inert_and_same_key_restore_requires_original_current_slot
     cx: &mut TestAppContext,
 ) {
     let backend = ClosingBackend::new(false);
-    let (root, spy, cx) = mounted_app(cx, backend, None);
+    let (root, spy, cx) = mounted_app(cx, backend.clone(), None);
     let late_id = minipi_domain::SessionId::new("correlated-late");
     root.update_in(cx, |root, window, cx| {
+        root.enable_native(window, cx);
         let features = root.selected.as_mut().unwrap();
         let area = features
             .dock
@@ -2338,7 +2332,44 @@ fn retired_targets_are_inert_and_same_key_restore_requires_original_current_slot
             "restored once"
         );
         assert!(features.restores.lock().unwrap().is_empty());
+        let entity = features
+            .sessions
+            .read()
+            .resource(&late_id)
+            .unwrap()
+            .entity_id();
+        assert!(
+            root.session_capture_observers.contains_key(&entity),
+            "restored pathless sessions must observe their eventual native locator"
+        );
     });
+    let before = spy.lock().unwrap().workspace_captures.len();
+    backend
+        .hub
+        .publish(|state| {
+            let mut restored = state.sessions[0].as_ref().clone();
+            restored.key.session = late_id.clone();
+            restored.summary.id = late_id.clone();
+            restored.summary.session_file =
+                Some("/selected/.minipi/codex/restored.codex.jsonl".into());
+            let restored = Arc::new(restored);
+            state.sessions.push(restored.clone());
+            minipi_api::events::BackendEvent::SessionChanged(restored)
+        })
+        .unwrap();
+    poll_app(&root, cx);
+    cx.run_until_parked();
+    assert_eq!(spy.lock().unwrap().workspace_captures.len(), before + 1);
+    assert!(
+        spy.lock()
+            .unwrap()
+            .workspace_captures
+            .last()
+            .unwrap()
+            .sessions
+            .iter()
+            .any(|session| session.id == late_id && session.summary.session_file.is_some())
+    );
 }
 
 #[gpui_kit::test]
@@ -3009,38 +3040,41 @@ fn production_subagents_views_reuse_original_registration_and_restore_exact_owne
 }
 
 #[gpui_kit::test]
-fn production_agent_keys_keep_provider_run_node_and_reject_foreign_owner(cx: &mut TestAppContext) {
+fn production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner(
+    cx: &mut TestAppContext,
+) {
     let backend = ClosingBackend::new(false);
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
     root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         let id = minipi_domain::SessionId::new("anchor");
         let scope = features.dock.registry().scope();
-        let mut registrations = Vec::new();
-        for (provider, run, node) in [
-            ("a:b", "c", "node"),
-            ("a", "b:c", "node"),
-            ("a", "b:c", "other"),
-        ] {
-            let identity = minipi_domain::session::subagents::observation::ObservationIdentity {
+        let identity = |provider: &str, run: &str, node: &str| {
+            minipi_domain::session::subagents::observation::ObservationIdentity {
                 owner_session_uuid: id.0.clone(),
                 provider_id: provider.into(),
                 run_id: run.into(),
                 node_id: node.into(),
+            }
+        };
+        let key =
+            |identity: &minipi_domain::session::subagents::observation::ObservationIdentity| {
+                minipi_ui_subagents::host::agent_key(scope, &id, identity).unwrap()
             };
-            assert!(features.open_agent(&id, &identity, window, cx).unwrap());
-            let key = minipi_ui_subagents::host::agent_key(scope, &id, &identity).unwrap();
-            let original = features.registrations[&key].clone();
-            assert!(
-                !registrations
-                    .iter()
-                    .any(|other: &minipi_ui_framework::PanelRegistration| other.key()
-                        == original.key())
-            );
-            assert!(!features.open_agent(&id, &identity, window, cx).unwrap());
-            assert!(original.same_instance(&features.registrations[&key]));
-            registrations.push(original);
-        }
+        let namespaced = [
+            identity("a:b", "c", "node"),
+            identity("a", "b:c", "node"),
+            identity("a", "b:c", "other"),
+        ]
+        .map(|identity| key(&identity));
+        assert_ne!(
+            namespaced[0], namespaced[1],
+            "provider and run stay separated"
+        );
+        assert_ne!(
+            namespaced[1], namespaced[2],
+            "capture node stays in the key"
+        );
         let foreign = minipi_domain::session::subagents::observation::ObservationIdentity {
             owner_session_uuid: "other".into(),
             provider_id: "a".into(),
@@ -3048,6 +3082,49 @@ fn production_agent_keys_keep_provider_run_node_and_reject_foreign_owner(cx: &mu
             node_id: "node".into(),
         };
         assert!(features.open_agent(&id, &foreign, window, cx).is_err());
+        assert!(features.session_closes.is_empty());
+    });
+    assert!(backend.pending.lock().unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+fn production_agent_pane_follows_the_child_across_capture_reconnects(cx: &mut TestAppContext) {
+    let backend = ClosingBackend::new(false);
+    let (root, _, cx) = mounted_app(cx, backend.clone(), None);
+    let id = minipi_domain::SessionId::new("anchor");
+    root.update_in(cx, |root, window, cx| {
+        let features = root.selected.as_mut().unwrap();
+        let identity = |provider: &str, run: &str, node: &str| {
+            minipi_domain::session::subagents::observation::ObservationIdentity {
+                owner_session_uuid: id.0.clone(),
+                provider_id: provider.into(),
+                run_id: run.into(),
+                node_id: node.into(),
+            }
+        };
+        let scope = features.dock.registry().scope();
+        let key =
+            |identity: &minipi_domain::session::subagents::observation::ObservationIdentity| {
+                minipi_ui_subagents::host::agent_key(scope, &id, identity).unwrap()
+            };
+        let capture = identity("pi", "session", "capture");
+        assert!(features.open_agent(&id, &capture, window, cx).unwrap());
+        let original = features.registrations[&key(&capture)].clone();
+        let baseline = features.registrations.len();
+        let reconnected = identity("pi", "session", "reconnected");
+        assert!(
+            !features.open_agent(&id, &reconnected, window, cx).unwrap(),
+            "the presented pane is focused, not opened again"
+        );
+        assert!(
+            !features.registrations.contains_key(&key(&reconnected)),
+            "a reconnect cannot add a second pane for one child"
+        );
+        assert_eq!(features.registrations.len(), baseline);
+        assert!(original.same_instance(&features.registrations[&key(&capture)]));
+        let sibling = identity("pi", "other-session", "capture");
+        assert!(features.open_agent(&id, &sibling, window, cx).unwrap());
+        assert_eq!(features.registrations.len(), baseline + 1);
         assert!(features.session_closes.is_empty());
     });
     assert!(backend.pending.lock().unwrap().is_empty());

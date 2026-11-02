@@ -19,13 +19,17 @@ function api(sessionId, tools = []) {
   const handlers = new Map(), commands = new Map(), widgets = [], listeners = new Map();
   const pi = { on(name, handler) { const list = handlers.get(name) ?? []; list.push(handler); handlers.set(name, list); },
     registerCommand(name, command) { commands.set(name, command); }, getAllTools: () => tools,
+    getThinkingLevel: () => thinking,
     events: { on(name, handler) { const set = listeners.get(name) ?? new Set(); set.add(handler); listeners.set(name, set); return () => { set.delete(handler); if (!set.size) listeners.delete(name); }; },
       emit(name, value) { for (const handler of listeners.get(name) ?? []) handler(value); } } };
-  let entries = [];
-  const ctx = { mode: "rpc", sessionManager: { getSessionId: () => sessionId,
+  let entries = [], sessionName, thinking, usage;
+  const ctx = { mode: "rpc", getContextUsage: () => usage, sessionManager: { getSessionId: () => sessionId,
+    getSessionName: () => sessionName,
     getBranch: () => entries, getLeafId: () => entries.at(-1)?.id ?? null },
     ui: { setWidget: (key, lines) => widgets.push({ key, lines }), notify() {} } };
   return { pi, ctx, commands, widgets, listeners, setEntries(value) { entries = value; },
+    setSessionName(value) { sessionName = value; },
+    setRuntime(model, level, context) { ctx.model = model; thinking = level; usage = context; },
     async emit(name, event = {}) { for (const handler of handlers.get(name) ?? []) await handler(event, ctx); } };
 }
 function producer(temp) {
@@ -111,6 +115,8 @@ test("public registration loads independent child extension; exact public commit
     const encoded = Buffer.from(JSON.stringify({ requestId: "inspect", target })).toString("base64url");
     await parent.commands.get("minipi-subagents-inspect").handler(encoded, parent.ctx);
     assert.ok(parent.widgets.some(w => w.key === "minipi-subagents-inspect" && w.lines?.[0].includes("latest assistant")));
+    const wired = JSON.parse(parent.widgets.find(w => w.key === "minipi-subagents-inspect").lines[0].slice("MINIPI_SUBAGENTS_INSPECT_JSON:".length));
+    assert.equal(wired.producer, "capture", "a captured reply names its producer");
     await child.emit("session_shutdown");
     await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
     assert.equal(observer.snapshot().roots[0].state, "paused");
@@ -120,6 +126,88 @@ test("public registration loads independent child extension; exact public commit
     fs.rmSync(temp, { recursive: true, force: true });
   }
   assert.equal(globalThis[required], undefined); assert.equal(parent.listeners.size, 0);
+});
+
+test("running child exposes its own prompt, distinct label and current tool before the first turn ends", async () => {
+  const temp = fs.mkdtempSync(join(tmpdir(), "minipi-observer-early-"));
+  const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
+  const child = api("early-child");
+  try {
+    await parent.emit("session_start");
+    const path = globalThis[Symbol.for("minipi.test.required")].extensions[0].path;
+    (await import(pathToFileURL(path).href)).default(child.pi);
+    await child.emit("session_start");
+    await wait(() => observer.snapshot().roots.length === 1);
+    const target = { ...observer.snapshot().roots[0].identity, epoch: observer.snapshot().epoch };
+    await child.emit("agent_start");
+    const user = { role: "user", content: [{ type: "text", text: "Check the subagent monitor\nKeep the result concise" }] };
+    await child.emit("message_start", { message: user });
+    await child.emit("message_end", { message: user });
+    // Real SDK commits the user after message_end handlers return. No assistant
+    // turn has finished yet; assistant start can read the committed branch.
+    child.setEntries([{ type: "message", id: "prompt-id", parentId: null, message: user }]);
+    const assistant = { role: "assistant", content: [{ type: "text", text: "Reading the monitor" }] };
+    await child.emit("message_start", { message: assistant });
+    await child.emit("message_update", { message: assistant });
+    await wait(() => observer.snapshot().roots[0].state === "running");
+    const detail = observer.inspect({ requestId: "early", target });
+    assert.equal(detail.history.entries[0]?.id, "prompt-id", "running conversation must not stay empty until turn_end");
+    assert.equal(observer.snapshot().roots[0].label, "Check the subagent monitor");
+    assert.equal(detail.label, "Check the subagent monitor");
+    assert.equal(detail.history.sessionFile, undefined);
+    child.setSessionName("Review monitor lifecycle");
+    // Assistant persistence precedes its tool executions, but turn_end has not
+    // supplied its canonical receipt yet. Publishing both would duplicate it.
+    child.setEntries([...detail.history.entries, { type: "message", id: "assistant-id",
+      parentId: "prompt-id", message: assistant }]);
+    await child.emit("tool_execution_start", { toolCallId: "read-1", toolName: "read" });
+    await wait(() => observer.snapshot().roots[0].activity.currentTool === "read");
+    assert.equal(observer.snapshot().roots[0].label, "Review monitor lifecycle");
+    const pending = observer.inspect({ requestId: "tool", target });
+    assert.equal(pending.history.entries.some(entry => entry.id === "assistant-id"), false,
+      "unreceipted live assistant must not also appear in canonical history");
+    await child.emit("tool_execution_end", { toolCallId: "read-1", toolName: "read" });
+    await wait(() => !observer.snapshot().roots[0].activity.currentTool);
+  } finally {
+    await child.emit("session_shutdown"); await parent.emit("session_shutdown");
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("child runtime metadata survives capture and bridge before history, updates and preserves unknown context", async () => {
+  const temp = fs.mkdtempSync(join(tmpdir(), "minipi-observer-metadata-"));
+  const parent = api("owner", producer(temp)), observer = parentObserver(parent.pi, registerChildren);
+  bridge(parent.pi, observer);
+  const child = api("metadata-child");
+  const expected = { model: "child-model", provider: "child-provider", thinking: "high", contextTokens: 1234, contextWindow: 200000 };
+  parent.setRuntime({ id: "parent-model", provider: "parent-provider" }, "off", { tokens: 999, contextWindow: 10000 });
+  child.setRuntime({ id: expected.model, provider: expected.provider }, expected.thinking, { tokens: expected.contextTokens, contextWindow: expected.contextWindow });
+  try {
+    await parent.emit("session_start");
+    const path = globalThis[Symbol.for("minipi.test.required")].extensions[0].path;
+    (await import(pathToFileURL(path).href)).default(child.pi);
+    await child.emit("session_start"); await child.emit("agent_start");
+    await wait(() => observer.snapshot().roots.length === 1);
+    const target = { ...observer.snapshot().roots[0].identity, epoch: observer.snapshot().epoch };
+    const detail = observer.inspect({ requestId: "metadata", target });
+    assert.deepEqual(detail.history.entries, []);
+    assert.deepEqual(detail.stream.metadata, expected, "runtime metadata must arrive without a committed assistant message");
+    child.setRuntime({ id: "changed-model", provider: "changed-provider" }, "low", { tokens: null, contextWindow: 64000 });
+    await child.emit("model_select");
+    await wait(() => observer.inspect({ requestId: "metadata", target }).stream.metadata?.model === "changed-model");
+    const changed = { model: "changed-model", provider: "changed-provider", thinking: "low", contextTokens: null, contextWindow: 64000 };
+    assert.deepEqual(observer.inspect({ requestId: "metadata", target }).stream.metadata, changed);
+    const encoded = Buffer.from(JSON.stringify({ requestId: "metadata", target })).toString("base64url");
+    await parent.commands.get("minipi-subagents-inspect").handler(encoded, parent.ctx);
+    const wire = JSON.parse(parent.widgets.find(w => w.key === "minipi-subagents-inspect").lines[0].slice("MINIPI_SUBAGENTS_INSPECT_JSON:".length));
+    assert.deepEqual(wire.stream.metadata, changed);
+    await child.emit("session_shutdown");
+    await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
+    assert.deepEqual(observer.inspect({ requestId: "metadata", target }).stream.metadata, changed);
+  } finally {
+    await child.emit("session_shutdown"); await parent.emit("session_shutdown");
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test("missing plugin integration remains partial and does not veto execution or claim complete coverage", async () => {
@@ -192,5 +280,15 @@ test("socket frames are bounded individually, authenticated and tied to one capt
     await wait(() => observer.snapshot().roots[0].freshness === "disconnected");
     assert.equal(observer.inspect({ requestId: "frame", target }).stream.sequence, 2);
     assert.equal(observer.snapshot().roots[0].state, "running", "disconnect is not execution completion");
+    for (const metadata of [{ model: "x".repeat(257) }, { contextTokens: 2 ** 53 }, []]) {
+      const invalid = createConnection(grant.endpoint);
+      invalid.on("error", () => {});
+      try {
+        await once(invalid, "connect");
+        invalid.write(JSON.stringify({ ...frame, capture: "invalid-metadata", metadata }) + "\n");
+        await wait(() => invalid.destroyed);
+        assert.equal(observer.snapshot().roots.length, 1, "invalid metadata never enters the retained capture tree");
+      } finally { invalid.destroy(); }
+    }
   } finally { socket?.destroy(); await parent.emit("session_shutdown"); fs.rmSync(temp, { recursive: true, force: true }); }
 });

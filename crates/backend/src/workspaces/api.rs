@@ -98,10 +98,32 @@ impl WorkspaceRegistryAdapter {
             backend_id: guard.state.backend_id.clone(),
             generation: guard.generation.clone(),
             revision: guard.state.revision,
+            session_epochs: guard.state.session_epochs.clone(),
             projects: guard.state.projects.clone(),
             workspaces: guard.state.workspaces.clone(),
         })
     }
+    /// Keep memory-only captures unavailable until a client writer's durable
+    /// membership admission has been published. Lock order matches `mutate`:
+    /// adapter first, then split store. Refresh even after partial write failure.
+    pub(crate) fn with_client_write<T>(
+        &self,
+        write: impl FnOnce() -> T,
+    ) -> Result<T, BackendError> {
+        let mut guard = self.state.lock().map_err(|_| {
+            BackendError::new(ErrorCode::WorkerFailed, "registry ownership is poisoned")
+        })?;
+        let result = write();
+        let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
+            .lock()
+            .map_err(|_| {
+                BackendError::new(ErrorCode::WriteFailed, "split-state write lock is poisoned")
+            })?;
+        let current = self.read_current(&guard.generation)?;
+        guard.state = current;
+        Ok(result)
+    }
+
     /// Nonblocking, in-memory publication fence for the original application
     /// owner's deferred GUI cleanup. The caller must still match its captured
     /// owner/controller/resources. No disk access or split-store waits here.
@@ -306,6 +328,7 @@ impl WorkspaceRegistryAdapter {
                 backend_id: current.backend_id.clone(),
                 generation: current.generation.clone(),
                 revision: current.revision,
+                session_epochs: current.session_epochs.clone(),
                 projects: current.projects.clone(),
                 workspaces: current.workspaces.clone(),
             })
@@ -767,7 +790,19 @@ impl WorkspaceRegistryAdapter {
         discovered: Option<&str>,
         legacy: &str,
     ) -> Result<String, BackendError> {
+        self.bind_session_launch(workspace, id, discovered, legacy)
+            .map(|(agent, _)| agent)
+    }
+
+    pub(crate) fn bind_session_launch(
+        &self,
+        workspace: &WorkspaceId,
+        id: SessionId,
+        discovered: Option<&str>,
+        legacy: &str,
+    ) -> Result<(String, u64), BackendError> {
         let mut bound = None;
+        let mut revision = 0;
         self.mutate(|state| {
             state.mutate(|candidate| {
                 let agent = if let Some(owner) = candidate.session_owner(&id) {
@@ -804,29 +839,133 @@ impl WorkspaceRegistryAdapter {
                 bound = Some(agent);
                 Ok(())
             })?;
+            revision = state.session_epochs.get(&id).copied().unwrap_or(0);
             Ok(CommandResult::Applied {
                 revision: state.revision,
             })
         })?;
-        Ok(bound.expect("successful session binding"))
+        Ok((bound.expect("successful session binding"), revision))
     }
-    pub(crate) fn validate_discovered_agent(
+    pub(crate) fn find_native_binding(
+        &self,
+        agent: &minipi_agent_protocol::AgentKey,
+        native: &SessionId,
+    ) -> Option<crate::persistence::SessionBinding> {
+        self.state
+            .lock()
+            .ok()?
+            .state
+            .session_bindings
+            .values()
+            .find(|binding| binding.agent == *agent && binding.native.session_id == *native)
+            .cloned()
+    }
+    pub(crate) fn session_binding(
+        &self,
+        id: &SessionId,
+    ) -> Option<crate::persistence::SessionBinding> {
+        self.state
+            .lock()
+            .ok()?
+            .state
+            .session_bindings
+            .get(id)
+            .cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn confirm_session_binding(
+        &self,
+        binding: crate::persistence::SessionBinding,
+    ) -> Result<(), BackendError> {
+        self.mutate(|state| {
+            state.bind_native(binding)?;
+            Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn confirm_session_launch(
+        &self,
+        binding: crate::persistence::SessionBinding,
+        revision: u64,
+    ) -> Result<(), BackendError> {
+        self.mutate(|state| {
+            if state
+                .session_epochs
+                .get(&binding.session_id)
+                .copied()
+                .unwrap_or(0)
+                != revision
+            {
+                return Err(BackendStateError::ConflictingSessionBinding);
+            }
+            state.bind_native(binding)?;
+            Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })?;
+        Ok(())
+    }
+
+    /// Retention claims exact local ownership and native identity atomically.
+    pub(crate) fn admit_native_sessions(
         &self,
         workspace: &WorkspaceId,
-        id: &SessionId,
-        agent: &str,
-        legacy: &str,
-    ) -> Result<(), BackendError> {
-        if self
-            .session_agent(workspace, id, legacy)?
-            .is_some_and(|existing| existing != agent)
-        {
-            return Err(BackendError::new(
-                ErrorCode::Rejected,
-                "discovered session agent conflicts with durable ownership",
-            ));
-        }
-        Ok(())
+        candidates: Vec<(
+            SessionId,
+            minipi_agent_protocol::AgentKey,
+            minipi_agent_protocol::NativeSessionIdentity,
+        )>,
+    ) -> Result<Vec<SessionId>, BackendError> {
+        let mut locals = Vec::with_capacity(candidates.len());
+        self.mutate(|state| {
+            state.mutate(|candidate| {
+                for (proposed, agent, native) in candidates {
+                    if let Some(binding) = candidate.session_bindings.values().find(|binding| {
+                        binding.agent == agent && binding.native.session_id == native.session_id
+                    }) {
+                        if binding.workspace_id != *workspace
+                            || binding.native != native
+                            || binding.session_id != proposed
+                        {
+                            return Err(BackendStateError::ConflictingSessionBinding);
+                        }
+                        locals.push(binding.session_id.clone());
+                    } else {
+                        if candidate.session_bindings.contains_key(&proposed)
+                            || candidate
+                                .session_agents
+                                .get(&proposed)
+                                .is_some_and(|owner| owner != agent.as_str())
+                        {
+                            return Err(BackendStateError::ConflictingSessionBinding);
+                        }
+                        candidate.assign_session(workspace, proposed.clone())?;
+                        candidate
+                            .session_agents
+                            .insert(proposed.clone(), agent.as_str().to_owned());
+                        candidate.session_bindings.insert(
+                            proposed.clone(),
+                            crate::persistence::SessionBinding::new(
+                                proposed.clone(),
+                                workspace.clone(),
+                                agent,
+                                native,
+                            ),
+                        );
+                        locals.push(proposed);
+                    }
+                }
+                Ok(())
+            })?;
+            Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })?;
+        Ok(locals)
     }
 
     /// Apply a registry change to the candidate document, validate it, persist
@@ -903,8 +1042,10 @@ fn backend_state_error(error: BackendStateError) -> BackendError {
         | BackendStateError::RevisionExhausted
         | BackendStateError::DuplicateWorkspaceName
         | BackendStateError::DuplicateSessionOwner
+        | BackendStateError::ConflictingSessionBinding
         | BackendStateError::ProjectHasWorkspaces => ErrorCode::Rejected,
-        BackendStateError::InvalidSessionId
+        BackendStateError::InvalidSessionBinding
+        | BackendStateError::InvalidSessionId
         | BackendStateError::InvalidProject
         | BackendStateError::InvalidWorkspace
         | BackendStateError::InvalidGeneration

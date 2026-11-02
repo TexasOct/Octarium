@@ -2356,6 +2356,9 @@ fn typed_backend_opening_keeps_explicit_history_provenance(cx: &mut TestAppConte
                 Some(match source {
                     SessionOpenSource::SavedFile(path) => Some(path),
                     SessionOpenSource::Pathless => None,
+                    SessionOpenSource::Discovered(_) => {
+                        panic!("explicit capture has no discovery intent")
+                    }
                 })
             }
             Command::OpenSession { .. } => None,
@@ -2599,6 +2602,7 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
     original.workspace_root = session_root.path().to_path_buf();
     let (root, cx) = cx.add_window_view(|window, cx| {
         let id = original.id.clone();
+        let opening_workspace_root = original.workspace_root.clone();
         let resource = cx.new(|_| super::SessionResource::new(original));
         let panel =
             cx.new(|cx| crate::panel::SessionPanel::new(id.clone(), resource.clone(), window, cx));
@@ -2613,6 +2617,8 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
                 feedback: None,
                 open_token,
                 initial_state: None,
+                opening_source: Ok(minipi_api::commands::SessionOpenSource::Pathless),
+                opening_workspace_root,
                 history_loading: false,
                 history_loaded: false,
                 open_log_scope: None,
@@ -2655,7 +2661,7 @@ fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_o
     cx: &mut TestAppContext,
 ) {
     use minipi_api::commands::{
-        DeliveryReceipt, QueueControlKind, QueueControlReceipt, QueuedText,
+        DeliveryReceipt, ExtensionAnswer, QueueControlKind, QueueControlReceipt, QueuedText,
     };
 
     use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
@@ -2805,7 +2811,7 @@ fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_o
     probe
         .controller
         .borrow_mut()
-        .respond_to_extension(&id, serde_json::json!({"value":"  exact reply 文  "}), cx)
+        .respond_to_extension(&id, ExtensionAnswer::Text("  exact reply 文  ".into()), cx)
         .unwrap();
     let answer = backend.next();
     assert!(
@@ -2865,4 +2871,89 @@ fn saved_dormant_rename_waits_for_attachment_then_uses_persistent_pi_rename(
         .complete(Ok(CommandResult::Applied { revision: 1 }))
         .unwrap();
     p.controller.borrow_mut().drain(cx);
+}
+
+#[test]
+fn discovered_opening_eligibility_requires_exact_current_scoped_success() {
+    let (backend, workspace) = CatalogBackend::new(8);
+    let mut client = TypedSessionClient::new(backend.handle(), workspace.clone(), None).unwrap();
+    let candidate = record(&workspace, "opaque-candidate");
+    assert!(!client.is_discovered(&candidate.summary));
+    client.start_catalog(1).unwrap();
+    backend
+        .admitted()
+        .completion
+        .complete(Ok(QueryResult::Sessions(vec![candidate.clone()])))
+        .unwrap();
+    assert!(client.poll_catalog_completion());
+    client.take_catalog().unwrap();
+    assert!(client.is_discovered(&candidate.summary));
+    let mut changed = candidate.summary.clone();
+    changed.workspace_root = "/different-workspace".into();
+    assert_eq!(
+        client.discovered_source(&changed).unwrap_err().code,
+        ErrorCode::Rejected
+    );
+    changed = candidate.summary.clone();
+    changed.name = Some("different-provenance".into());
+    assert_eq!(
+        client.discovered_source(&changed).unwrap_err().code,
+        ErrorCode::Rejected
+    );
+    assert_eq!(
+        client.start_catalog(1).unwrap_err().code,
+        ErrorCode::StaleRevision
+    );
+    let replacement = TypedSessionClient::new(backend.handle(), workspace.clone(), None).unwrap();
+    assert!(
+        !replacement.is_discovered(&candidate.summary),
+        "binding replacement clears eligibility"
+    );
+    client.start_catalog(2).unwrap();
+    assert!(
+        !client.is_discovered(&candidate.summary),
+        "pending refresh clears old eligibility"
+    );
+    let mut foreign = candidate.clone();
+    foreign.key.workspace.workspace = WorkspaceId::parse("foreign").unwrap();
+    backend
+        .admitted()
+        .completion
+        .complete(Ok(QueryResult::Sessions(vec![foreign])))
+        .unwrap();
+    assert!(client.poll_catalog_completion());
+    assert!(client.take_catalog().unwrap().result.is_err());
+    assert!(!client.is_discovered(&candidate.summary));
+    client.start_catalog(3).unwrap();
+    backend
+        .admitted()
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::ReadFailed,
+            "failed discovery",
+        )))
+        .unwrap();
+    assert!(client.poll_catalog_completion());
+    assert!(client.take_catalog().unwrap().result.is_err());
+    assert!(!client.is_discovered(&candidate.summary));
+    client.start_catalog(4).unwrap();
+    let pending = backend.admitted();
+    client
+        .accept_event(minipi_api::events::Event {
+            cursor: EventCursor {
+                service: backend.service.clone(),
+                revision: 1,
+            },
+            value: BackendEvent::WorkspaceReleased(workspace.clone()),
+        })
+        .unwrap();
+    pending
+        .completion
+        .complete(Ok(QueryResult::Sessions(vec![candidate.clone()])))
+        .unwrap();
+    assert!(client.poll_catalog_completion());
+    assert!(
+        !client.is_discovered(&candidate.summary),
+        "late result cannot regain retired eligibility"
+    );
 }

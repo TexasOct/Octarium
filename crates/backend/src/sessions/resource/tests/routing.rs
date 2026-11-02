@@ -6,6 +6,8 @@ use super::{
 use crate::domain::DiagnosticOrigin;
 mod draft_continuity;
 mod entry_appended;
+mod extension_resolution;
+mod hooks;
 mod observation;
 mod split_stream;
 

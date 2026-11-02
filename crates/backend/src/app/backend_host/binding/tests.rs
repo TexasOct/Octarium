@@ -1787,13 +1787,17 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let native = crate::test_support::native_identity(&request);
         let id = request.session;
         let mut trace = self.trace.lock().unwrap();
         trace.starts += 1;
         let generation = trace.starts as u64;
         trace.generations.insert(id, generation);
-        Ok(generation)
+        Ok(minipi_agent_protocol::AgentStartResult::new(
+            generation, native,
+        ))
     }
     fn send(
         &mut self,

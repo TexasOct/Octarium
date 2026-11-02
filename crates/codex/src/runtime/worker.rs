@@ -21,8 +21,13 @@ use super::{COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
 use crate::{
     CodexConfig,
     protocol::{self, Projection},
-    storage::{self, Descriptor},
+    storage,
 };
+
+mod policy;
+mod settings;
+#[cfg(test)]
+mod tests;
 
 const WRITE_BYTES: usize = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -68,78 +73,33 @@ impl Drop for TerminalReservation {
     }
 }
 
-pub(super) type StartupReceiver = mpsc::Receiver<Result<(), AgentStartError>>;
+pub(super) struct Ready {
+    pub(super) home: std::path::PathBuf,
+    pub(super) native: Option<NativeSessionIdentity>,
+}
+pub(super) type StartupReceiver = mpsc::Receiver<Result<Ready, AgentStartError>>;
 
 pub(super) fn spawn(
     config: &CodexConfig,
     request: AgentLaunchRequest,
     emitter: Emitter,
 ) -> Result<(Handle, StartupReceiver), AgentStartError> {
-    let mut descriptor_path = match &request.resume {
-        Some(NativeSessionRef::File { path }) => path.clone(),
-        Some(_) => {
-            return Err(AgentStartError::InvalidResume {
-                detail: "Codex requires its owned session descriptor".into(),
-            });
-        }
-        None => storage::path(
-            request
-                .storage_root
-                .as_deref()
-                .unwrap_or(&request.workspace.join(".minipi/codex")),
-            &request.session,
-        )
-        .map_err(|detail| AgentStartError::InvalidResume { detail })?,
-    };
     let catalog_only = config.catalog_only;
-    let descriptor_claim = if catalog_only {
-        None
-    } else {
-        let parent = descriptor_path
-            .parent()
-            .ok_or_else(|| failure("Codex descriptor has no parent", "storage"))?;
-        std::fs::create_dir_all(parent).map_err(|error| failure(error.to_string(), "storage"))?;
-        descriptor_path = std::fs::canonicalize(parent)
-            .map_err(|error| failure(error.to_string(), "storage"))?
-            .join(
-                descriptor_path
-                    .file_name()
-                    .ok_or_else(|| failure("invalid descriptor name", "storage"))?,
-            );
-        Some(
-            storage::Claim::acquire(descriptor_path.as_os_str().as_encoded_bytes())
-                .map_err(|detail| failure(detail, "ownership"))?,
-        )
-    };
-    let descriptor = if catalog_only {
-        None
-    } else if request.resume.is_some() {
-        Some(
-            storage::read(&descriptor_path, &request.workspace, &request.session).map_err(
-                |error| AgentStartError::InvalidResume {
-                    detail: error.to_string(),
-                },
-            )?,
-        )
-    } else {
-        if descriptor_path.exists() {
-            return Err(AgentStartError::InvalidResume {
-                detail: "Existing Codex descriptor requires explicit resume".into(),
-            });
-        }
-        None
-    };
-    let native_claim = descriptor
+    let resume = request
+        .resume
         .as_ref()
-        .map(|descriptor| {
-            storage::Claim::acquire(
-                serde_json::to_string(&json!([descriptor.home(), descriptor.thread()]))
-                    .unwrap()
-                    .as_bytes(),
-            )
-        })
+        .map(storage::decode)
         .transpose()
-        .map_err(|detail| failure(detail, "ownership"))?;
+        .map_err(|detail| AgentStartError::InvalidResume { detail })?;
+    let native_claim = if catalog_only {
+        None
+    } else {
+        resume
+            .as_ref()
+            .map(|native| storage::Claim::acquire(storage::claim_key(native)))
+            .transpose()
+            .map_err(|detail| failure(detail, "ownership"))?
+    };
     if !emitter.sink.reserve(2) {
         return Err(AgentStartError::Capacity { capacity: 256 });
     }
@@ -156,6 +116,15 @@ pub(super) fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    // Resume the captured native authority, not whichever home this later
+    // Desktop process inherited. Initialization still verifies the response.
+    if let Some(home) = resume
+        .as_ref()
+        .and_then(|native| native.authority.as_ref())
+        .or(config.native_home.as_ref())
+    {
+        command.env("CODEX_HOME", home);
+    }
     let mut child = command.spawn().map_err(|e| AgentStartError::Unavailable {
         reason: format!("Could not start Codex: {e}"),
         hint: Some("Install Codex or set MINIPI_CODEX_PATH".into()),
@@ -233,6 +202,7 @@ pub(super) fn spawn(
     let reaper_slot = Arc::new(Mutex::new(Some(reaper)));
     let worker_reaper = reaper_slot.clone();
     let (commands, receive) = mpsc::sync_channel(COMMAND_CAPACITY);
+    let (catalog_requests, catalog_receive) = mpsc::sync_channel(1);
     let (replies, receive_replies) = mpsc::sync_channel(16);
     let workspace_write = config.workspace_write;
     let (started, startup) = mpsc::sync_channel(1);
@@ -252,6 +222,8 @@ pub(super) fn spawn(
                 stderr,
                 wake: wake_read,
                 commands: receive,
+                catalog_requests: catalog_receive,
+                catalog_pending: HashMap::new(),
                 replies: receive_replies,
                 workspace_write,
                 approval: None,
@@ -271,11 +243,10 @@ pub(super) fn spawn(
                 output_eof: false,
                 error_eof: false,
                 projection: None,
-                descriptor,
-                descriptor_path,
+                settings_baseline: None,
+                resume,
                 codex_home: None,
                 hydrate_seen: std::collections::HashSet::new(),
-                _descriptor_claim: descriptor_claim,
                 native_claim,
                 catalog_only,
                 hydration_notifications: VecDeque::new(),
@@ -347,6 +318,8 @@ pub(super) fn spawn(
         })?;
     let handle = Handle {
         generation: 0,
+        native: None,
+        catalog_requests,
         commands,
         replies,
         physical,
@@ -360,6 +333,10 @@ struct Pending {
     completion: Completion,
     deadline: Instant,
     requested: Option<SessionIntent>,
+    settings_acked: bool,
+    effective_settings: Option<Value>,
+    settings_readback: Option<Value>,
+    settings_model: Option<String>,
 }
 struct Approval {
     token: String,
@@ -367,6 +344,31 @@ struct Approval {
     turn: String,
     deadline: Instant,
 }
+struct PendingWrite {
+    bytes: Vec<u8>,
+    server_request: Option<Value>,
+}
+
+// Do not tear a partially written JSONL frame in half. Before the first byte is
+// written, server resolution revokes a queued reply just as it revokes the UI.
+fn withdraw_server_reply(
+    writes: &mut VecDeque<PendingWrite>,
+    write_offset: usize,
+    write_bytes: &mut usize,
+    request_id: &Value,
+) {
+    let mut index = 0;
+    writes.retain(|write| {
+        let keep =
+            (index == 0 && write_offset != 0) || write.server_request.as_ref() != Some(request_id);
+        index += 1;
+        if !keep {
+            *write_bytes -= write.bytes.len();
+        }
+        keep
+    });
+}
+
 struct Worker {
     stdin: Option<ChildStdin>,
     stdout: ChildStdout,
@@ -378,13 +380,15 @@ struct Worker {
     approval: Option<Approval>,
     emitter: Emitter,
     physical: Arc<Physical>,
-    startup: Option<mpsc::SyncSender<Result<(), AgentStartError>>>,
+    startup: Option<mpsc::SyncSender<Result<Ready, AgentStartError>>>,
+    catalog_requests: mpsc::Receiver<super::CatalogRequest>,
+    catalog_pending: HashMap<String, (Instant, mpsc::SyncSender<Result<Value, String>>)>,
     startup_deadline: Instant,
     request: AgentLaunchRequest,
     pid: u32,
     exit: Arc<Mutex<Option<Option<i32>>>>,
     wait_failure: Arc<Mutex<Option<String>>>,
-    writes: VecDeque<Vec<u8>>,
+    writes: VecDeque<PendingWrite>,
     write_offset: usize,
     write_bytes: usize,
     stdout_buffer: Vec<u8>,
@@ -392,9 +396,8 @@ struct Worker {
     output_eof: bool,
     error_eof: bool,
     projection: Option<Projection>,
-    descriptor: Option<Descriptor>,
-    descriptor_path: std::path::PathBuf,
-    _descriptor_claim: Option<storage::Claim>,
+    settings_baseline: Option<Value>,
+    resume: Option<NativeSessionIdentity>,
     native_claim: Option<storage::Claim>,
     codex_home: Option<String>,
     hydrate_seen: std::collections::HashSet<String>,
@@ -418,7 +421,14 @@ impl Worker {
             return Err("Codex write capacity exceeded".into());
         }
         self.write_bytes += bytes.len();
-        self.writes.push_back(bytes);
+        let server_request = (value.get("method").is_none()
+            && (value.get("result").is_some() || value.get("error").is_some()))
+        .then(|| value.get("id").cloned())
+        .flatten();
+        self.writes.push_back(PendingWrite {
+            bytes,
+            server_request,
+        });
         Ok(())
     }
     fn response(&self, pending: Pending, result: Result<ResponsePayload, String>) -> bool {
@@ -434,7 +444,7 @@ impl Worker {
         Ok(())
     }
     fn drive(&mut self) -> Result<(), String> {
-        self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"minipi","title":"MiniPi","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}}}))?;
+        self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"minipi","title":"MiniPi","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":!self.catalog_only}}}))?;
         loop {
             if let Some(error) = self.wait_failure.lock().unwrap().take() {
                 return Err(format!("Codex process exit could not be observed: {error}"));
@@ -489,7 +499,24 @@ impl Worker {
                     Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
                 }
             }
+            if self.catalog_only
+                && self.initialized
+                && let Ok(request) = self.catalog_requests.try_recv()
+            {
+                let id = format!("catalog-{}", self.next);
+                self.next += 1;
+                self.queue(json!({"id":id,"method":request.method,"params":request.params}))?;
+                self.catalog_pending
+                    .insert(id, (Instant::now() + REQUEST_TIMEOUT, request.reply));
+            }
             let now = Instant::now();
+            if self
+                .catalog_pending
+                .values()
+                .any(|(deadline, _)| now >= *deadline)
+            {
+                return Err("Codex catalog request deadline exceeded".into());
+            }
             if self
                 .transport_closed
                 .is_some_and(|deadline| now >= deadline)
@@ -507,6 +534,7 @@ impl Worker {
                 .pending
                 .values()
                 .map(|p| p.deadline)
+                .chain(self.catalog_pending.values().map(|(deadline, _)| *deadline))
                 .chain(self.startup.is_some().then_some(self.startup_deadline))
                 .chain(self.closing_at)
                 .chain(self.transport_closed)
@@ -605,7 +633,8 @@ impl Worker {
         }
     }
     fn write_ready(&mut self) -> Result<(), String> {
-        while let (Some(stdin), Some(bytes)) = (&mut self.stdin, self.writes.front()) {
+        while let (Some(stdin), Some(write)) = (&mut self.stdin, self.writes.front()) {
+            let bytes = &write.bytes;
             match stdin.write(&bytes[self.write_offset..]) {
                 Ok(0) => return Err("Codex stdin closed".into()),
                 Ok(count) => {
@@ -705,7 +734,7 @@ impl Worker {
                             "Codex approval ownership does not match the active turn".into()
                         );
                     }
-                    let token = format!("codex-approval-{}", self.next);
+                    let token = format!("codex-approval-{}-{}", self.emitter.generation, self.next);
                     self.next += 1;
                     let action = if method == "item/commandExecution/requestApproval" {
                         params["command"]
@@ -775,10 +804,9 @@ impl Worker {
                 }
                 return Ok(());
             }
-            if method == "turn/completed" && self.approval.is_some() {
-                self.cancel_approval()?;
-            }
-            if self.startup.is_some() && self.projection.is_some() {
+            // Thread/start can notify before its correlated response. Buffer
+            // from the first frame, then validate against the confirmed owner.
+            if self.startup.is_some() && !self.catalog_only {
                 let size = serde_json::to_vec(&frame)
                     .map_err(|error| error.to_string())?
                     .len();
@@ -791,15 +819,57 @@ impl Worker {
                 self.hydration_notifications.push_back(frame);
                 return Ok(());
             }
+            if method == "serverRequest/resolved" {
+                let params = &frame["params"];
+                if protocol::token(&params["threadId"]).is_some()
+                    && (params["requestId"].is_string()
+                        || params["requestId"].is_i64()
+                        || params["requestId"].is_u64())
+                {
+                    // A resolved request is already gone at the server: never
+                    // reply again, and never coerce numeric IDs into strings.
+                    if self.projection.as_ref().is_some_and(|projection| {
+                        params["threadId"].as_str() == Some(&projection.thread)
+                    }) {
+                        withdraw_server_reply(
+                            &mut self.writes,
+                            self.write_offset,
+                            &mut self.write_bytes,
+                            &params["requestId"],
+                        );
+                        if self
+                            .approval
+                            .as_ref()
+                            .is_some_and(|approval| approval.server_id == params["requestId"])
+                        {
+                            let approval = self.approval.take().unwrap();
+                            *self.physical.approval.lock().unwrap() = None;
+                            self.session_events(vec![SessionEvent::ExtensionRequestResolved {
+                                id: approval.token,
+                            }])?;
+                        }
+                    }
+                    return Ok(());
+                }
+            }
             if let Some(projection) = &mut self.projection {
                 let events = projection.notification(method, &frame["params"])?;
-                if method == "item/completed"
-                    || method == "turn/completed"
-                    || method == "thread/name/updated"
-                {
-                    self.persist()?;
+                // Projection validates the frame first. A duplicate completion
+                // for an earlier turn cannot revoke the current turn's dialog.
+                let completed_approval = method == "turn/completed"
+                    && frame["params"]["threadId"].as_str() == Some(&projection.thread)
+                    && self.approval.as_ref().is_some_and(|approval| {
+                        frame["params"]["turn"]["id"].as_str() == Some(&approval.turn)
+                    });
+                if completed_approval {
+                    self.cancel_approval()?;
                 }
                 self.session_events(events)?;
+                if method == "thread/settings/updated"
+                    && protocol::valid_thread_settings(&frame["params"])
+                {
+                    self.observe_settings(&frame["params"])?;
+                }
             } else if !self.emitter.event(AgentEvent::Unknown {
                 origin: format!("codex.startup:{method}"),
                 raw: frame.clone(),
@@ -823,35 +893,46 @@ impl Worker {
                 .as_str()
                 .ok_or("Codex omitted its native authority")?
                 .to_owned();
-            if self
-                .descriptor
-                .as_ref()
-                .is_some_and(|descriptor| descriptor.home() != home)
+            if !std::path::Path::new(&home).is_absolute()
+                || self
+                    .resume
+                    .as_ref()
+                    .and_then(|native| native.authority.as_ref())
+                    .is_some_and(|expected| expected != std::path::Path::new(&home))
             {
                 return Err("Codex native authority changed".into());
             }
-            self.codex_home = Some(home);
+            self.codex_home = Some(home.clone());
             self.queue(json!({"method":"initialized"}))?;
             if self.catalog_only {
                 if let Some(startup) = self.startup.take() {
-                    let _ = startup.send(Ok(()));
+                    let _ = startup.send(Ok(Ready {
+                        home: home.into(),
+                        native: None,
+                    }));
                 }
                 return Ok(());
             }
-            let mut params = json!({"cwd":self.request.workspace,"sandbox":"read-only","approvalPolicy":"never"});
-            let method = if let Some(descriptor) = &self.descriptor {
-                params["threadId"] = json!(descriptor.thread());
+            let mut params = self.thread_policy_params();
+            let method = if let Some(native) = &self.resume {
+                params["threadId"] = json!(native.session_id.0);
                 params["excludeTurns"] = json!(true);
                 "thread/resume"
             } else {
                 params["ephemeral"] = json!(false);
+                // The invocation result precedes the exit of a yielded
+                // command. Opt in to its exact call_id-bearing receipt.
+                params["experimentalRawEvents"] = json!(true);
                 "thread/start"
             };
             if let Some(model) = &self.request.selection.model {
                 params["model"] = json!(model.id);
             }
             if let Some(effort) = &self.request.selection.thinking {
-                params["config"] = json!({"model_reasoning_effort":effort});
+                if params.get("config").is_none() {
+                    params["config"] = json!({});
+                }
+                params["config"]["model_reasoning_effort"] = json!(effort);
             }
             self.queue(json!({"id":"thread-start","method":method,"params":params}))?;
             return Ok(());
@@ -864,14 +945,7 @@ impl Worker {
                 return Err("Codex thread creation refused".into());
             }
             let result = &frame["result"];
-            if result["approvalPolicy"] != "never"
-                || result["sandbox"]["type"] != "readOnly"
-                || result["thread"]["ephemeral"] != false
-            {
-                return Err(
-                    "Codex did not confirm the required read-only persistent policy".into(),
-                );
-            }
+            self.validate_effective_policy(result)?;
             let cwd = result["cwd"]
                 .as_str()
                 .ok_or("Codex omitted effective cwd")?;
@@ -886,45 +960,69 @@ impl Worker {
             {
                 return Err("Codex returned a foreign working directory".into());
             }
-            let mut projection = Projection::new(&self.request.session.0, result)?;
-            if let Some(descriptor) = &self.descriptor {
-                if descriptor.thread() != projection.thread {
-                    return Err("Codex resumed a different thread".into());
-                }
-            } else {
-                self.native_claim = Some(storage::Claim::acquire(
-                    serde_json::to_string(&json!([
-                        self.codex_home
-                            .as_deref()
-                            .ok_or("missing native authority")?,
-                        projection.thread
-                    ]))
-                    .map_err(|error| error.to_string())?
-                    .as_bytes(),
-                )?);
-                self.descriptor = Some(storage::create(
-                    self.descriptor_path.clone(),
-                    &self.request.workspace,
-                    &self.request.session,
-                    &projection.thread,
+            self.settings_baseline = Some(json!({
+                "approvalPolicy":result["approvalPolicy"], "approvalsReviewer":result["approvalsReviewer"],
+                "sandboxPolicy":result["sandbox"], "activePermissionProfile":result["activePermissionProfile"],
+                "modelProvider":result["modelProvider"], "cwd":result["cwd"],
+            }));
+            let projection = Projection::new(&self.request.session.0, result)?;
+            let native = storage::identity(
+                std::path::Path::new(
                     self.codex_home
                         .as_deref()
                         .ok_or("missing native authority")?,
-                )?);
+                ),
+                &projection.thread,
+            )?;
+            if self
+                .resume
+                .as_ref()
+                .is_some_and(|expected| expected != &native)
+            {
+                return Err("Codex resumed a different thread".into());
             }
-            projection.selection.session_file =
-                Some(self.descriptor_path.to_string_lossy().into_owned());
+            if self.native_claim.is_none() {
+                self.native_claim = Some(storage::Claim::acquire(storage::claim_key(&native))?);
+            }
             self.projection = Some(projection);
             if self.request.resume.is_none() {
-                self.persist()?;
-                if let Some(startup) = self.startup.take() {
-                    let _ = startup.send(Ok(()));
-                }
-                return Ok(());
+                return self.finish_startup();
             }
-            // Hydrate canonical items from the public store rather than assuming
-            // the local cache is complete after another host used the thread.
-            self.queue(json!({"id":"hydrate","method":"thread/items/list","params":{"threadId":self.projection.as_ref().unwrap().thread,"sortDirection":"asc","limit":100}}))?;
+            // Establish terminal turn authority before admitting item snapshots.
+            // A partial item in an externally active turn is not canonical history.
+            self.queue(json!({"id":"hydrate-turns","method":"thread/turns/list","params":{"threadId":self.projection.as_ref().unwrap().thread,"sortDirection":"asc","itemsView":"notLoaded","limit":100}}))?;
+            return Ok(());
+        }
+        if id == "hydrate-turns" {
+            if frame.get("error").is_some() {
+                return Err("Codex turn hydration refused".into());
+            }
+            let turns = frame["result"]["data"]
+                .as_array()
+                .ok_or("invalid Codex turn page")?;
+            if turns.len() > 100 {
+                return Err("Codex turn page exceeds bound".into());
+            }
+            let projection = self
+                .projection
+                .as_mut()
+                .ok_or("no thread for turn hydration")?;
+            for turn in turns {
+                projection.hydrate_terminal_turn(turn)?;
+            }
+            let thread = projection.thread.clone();
+            if let Some(cursor) = frame["result"]["nextCursor"].as_str() {
+                if cursor.len() > 8192
+                    || self.hydrate_seen.len() >= 100
+                    || !self.hydrate_seen.insert(cursor.into())
+                {
+                    return Err("Codex turn cursor exceeds bound or repeated".into());
+                }
+                self.queue(json!({"id":"hydrate-turns","method":"thread/turns/list","params":{"threadId":thread,"sortDirection":"asc","itemsView":"notLoaded","limit":100,"cursor":cursor}}))?;
+            } else {
+                self.hydrate_seen.clear();
+                self.queue(json!({"id":"hydrate","method":"thread/items/list","params":{"threadId":thread,"sortDirection":"asc","limit":100}}))?;
+            }
             return Ok(());
         }
         if id == "hydrate" {
@@ -945,7 +1043,7 @@ impl Worker {
                 .as_mut()
                 .ok_or("no thread for history hydration")?;
             for record in records {
-                projection.commit(record)?;
+                projection.hydrate_saved_record(record, None)?;
             }
             let thread = projection.thread.clone();
             if let Some(cursor) = frame["result"]["nextCursor"].as_str() {
@@ -957,21 +1055,33 @@ impl Worker {
                 }
                 self.queue(json!({"id":"hydrate","method":"thread/items/list","params":{"threadId":thread,"sortDirection":"asc","limit":100,"cursor":cursor}}))?;
             } else {
-                self.persist()?;
-                let startup = self.startup.take();
-                while let Some(notification) = self.hydration_notifications.pop_front() {
-                    self.frame(notification)?;
-                }
-                self.hydration_bytes = 0;
-                if let Some(startup) = startup {
-                    let _ = startup.send(Ok(()));
-                }
+                self.finish_startup()?;
             }
+            return Ok(());
+        }
+        if let Some((_, reply)) = self.catalog_pending.remove(id) {
+            let result = match frame.get("error") {
+                Some(error) => Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Codex catalog request refused")
+                    .to_owned()),
+                None => frame
+                    .get("result")
+                    .cloned()
+                    .ok_or_else(|| "Codex catalog response omitted result".into()),
+            };
+            let _ = reply.send(result);
             return Ok(());
         }
         let Some(pending) = self.pending.remove(id) else {
             return Err("Codex response ID is not pending".into());
         };
+        if matches!(
+            pending.completion.operation,
+            SessionOperation::SetModel | SessionOperation::SetThinking
+        ) {
+            return self.settings_response(id, pending, &frame);
+        }
         let result = if let Some(error) = frame.get("error") {
             Err(error["message"]
                 .as_str()
@@ -989,48 +1099,6 @@ impl Worker {
                     Ok(ResponsePayload::Prompt { queued: false })
                 }
                 SessionOperation::Abort => Ok(ResponsePayload::Ack),
-                SessionOperation::SetModel | SessionOperation::SetThinking => {
-                    let returned = Projection::new(&self.request.session.0, &frame["result"])?;
-                    let current = self.projection.as_ref().ok_or("no active Codex thread")?;
-                    if returned.thread != current.thread
-                        || frame["result"]["approvalPolicy"] != "never"
-                        || frame["result"]["sandbox"]["type"] != "readOnly"
-                    {
-                        return Err(
-                            "Codex settings changed thread ownership or security policy".into()
-                        );
-                    }
-                    let matches = match pending.requested.as_ref() {
-                        Some(SessionIntent::SetModel { model }) => returned
-                            .selection
-                            .model
-                            .as_ref()
-                            .is_some_and(|actual| actual.identity() == *model),
-                        Some(SessionIntent::SetThinking { level }) => {
-                            returned.selection.thinking_level.as_ref() == Some(level)
-                        }
-                        _ => false,
-                    };
-                    if !matches {
-                        Err("Codex did not confirm the requested effective selection".into())
-                    } else {
-                        let projection = self.projection.as_mut().unwrap();
-                        projection.selection.model = returned.selection.model;
-                        projection.selection.thinking_level = returned.selection.thinking_level;
-                        let payload = if pending.completion.operation == SessionOperation::SetModel
-                        {
-                            ResponsePayload::Model(Ok(projection
-                                .selection
-                                .model
-                                .clone()
-                                .ok_or("missing effective model")?))
-                        } else {
-                            ResponsePayload::Ack
-                        };
-                        self.persist()?;
-                        Ok(payload)
-                    }
-                }
                 SessionOperation::RenameSession => {
                     if let Some(SessionIntent::RenameSession { name }) = &pending.requested {
                         self.projection
@@ -1038,7 +1106,6 @@ impl Worker {
                             .ok_or("no Codex thread")?
                             .selection
                             .session_name = name.clone();
-                        self.persist()?;
                         self.session_events(vec![SessionEvent::SessionInfoChanged {
                             name: name.clone(),
                         }])?;
@@ -1092,10 +1159,53 @@ impl Worker {
         }
         Ok(())
     }
+    fn finish_startup(&mut self) -> Result<(), String> {
+        let startup = self.startup.take();
+        let result = (|| {
+            while let Some(notification) = self.hydration_notifications.pop_front() {
+                if self
+                    .projection
+                    .as_ref()
+                    .is_some_and(|projection| projection.hydration_covers(&notification))
+                {
+                    continue;
+                }
+                self.frame(notification)?;
+            }
+            self.hydration_bytes = 0;
+            storage::identity(
+                std::path::Path::new(
+                    self.codex_home
+                        .as_deref()
+                        .ok_or("missing native authority")?,
+                ),
+                &self
+                    .projection
+                    .as_ref()
+                    .ok_or("missing native thread")?
+                    .thread,
+            )
+        })();
+        if let Some(startup) = startup {
+            let _ = startup.send(
+                result
+                    .clone()
+                    .map(|native| Ready {
+                        home: native.authority.clone().expect("Codex authority"),
+                        native: Some(native),
+                    })
+                    .map_err(|detail| failure(detail, "hydrate")),
+            );
+        }
+        result.map(|_| ())
+    }
     fn cancel_approval(&mut self) -> Result<(), String> {
         if let Some(approval) = self.approval.take() {
             *self.physical.approval.lock().unwrap() = None;
             self.queue(json!({"id":approval.server_id,"result":{"decision":"cancel"}}))?;
+            self.session_events(vec![SessionEvent::ExtensionRequestResolved {
+                id: approval.token,
+            }])?;
         }
         Ok(())
     }
@@ -1122,14 +1232,10 @@ impl Worker {
         };
         let approval = self.approval.take().unwrap();
         *self.physical.approval.lock().unwrap() = None;
-        self.queue(json!({"id":approval.server_id,"result":{"decision":decision}}))
-    }
-    fn persist(&mut self) -> Result<(), String> {
-        if let (Some(descriptor), Some(projection)) = (&mut self.descriptor, &self.projection) {
-            descriptor.snapshot = projection.snapshot();
-            descriptor.write()?;
-        }
-        Ok(())
+        self.queue(json!({"id":approval.server_id,"result":{"decision":decision}}))?;
+        self.session_events(vec![SessionEvent::ExtensionRequestResolved {
+            id: approval.token,
+        }])
     }
     fn command(&mut self, command: Command) -> Result<(), String> {
         if self.catalog_only {
@@ -1137,6 +1243,10 @@ impl Worker {
                 completion: command.completion,
                 deadline: Instant::now() + REQUEST_TIMEOUT,
                 requested: None,
+                settings_acked: false,
+                effective_settings: None,
+                settings_readback: None,
+                settings_model: None,
             };
             if !matches!(command.intent, SessionIntent::ReadModels) {
                 pending
@@ -1157,8 +1267,56 @@ impl Worker {
             completion: command.completion,
             deadline: Instant::now() + REQUEST_TIMEOUT,
             requested: Some(command.intent.clone()),
+            settings_acked: false,
+            effective_settings: None,
+            settings_model: projection.selection.model.as_ref().map(|m| m.id.clone()),
+            settings_readback: match &command.intent {
+                SessionIntent::SetModel { model }
+                    if projection
+                        .selection
+                        .model
+                        .as_ref()
+                        .is_some_and(|actual| actual.identity() == *model) =>
+                {
+                    Some(json!({"model":model.id,"effort":projection.selection.thinking_level}))
+                }
+                SessionIntent::SetThinking { level }
+                    if projection.selection.thinking_level.as_ref() == Some(level) =>
+                {
+                    Some(
+                        json!({"model":projection.selection.model.as_ref().map(|m| &m.id),"effort":level}),
+                    )
+                }
+                _ => None,
+            },
         };
+        let settings_pending = self.pending.values().any(|p| {
+            matches!(
+                p.completion.operation,
+                SessionOperation::SetModel | SessionOperation::SetThinking
+            )
+        });
         let immediate = match &command.intent {
+            SessionIntent::SetModel { .. }
+            | SessionIntent::SetThinking { .. }
+            | SessionIntent::Prompt { .. }
+                if settings_pending =>
+            {
+                Some(Err(
+                    "Codex effective settings confirmation is still pending".into(),
+                ))
+            }
+            SessionIntent::SetModel { model } if model.provider != "codex" => Some(Err(
+                "Codex cannot select a model owned by another agent".into(),
+            )),
+            SessionIntent::SetModel { .. } | SessionIntent::SetThinking { .. }
+                if self
+                    .pending
+                    .values()
+                    .any(|p| p.completion.operation == SessionOperation::Prompt) =>
+            {
+                Some(Err("Codex turn acceptance is still unresolved".into()))
+            }
             SessionIntent::SetModel { .. }
             | SessionIntent::SetThinking { .. }
             | SessionIntent::RenameSession { .. }
@@ -1233,12 +1391,12 @@ impl Worker {
                 ("model/list", json!({"limit":512,"includeHidden":false}))
             }
             SessionIntent::SetModel { model } => (
-                "thread/resume",
-                json!({"threadId":projection.thread,"model":model.id,"excludeTurns":true,"cwd":self.request.workspace,"sandbox":"read-only","approvalPolicy":"never"}),
+                "thread/settings/update",
+                json!({"threadId":projection.thread,"model":model.id}),
             ),
             SessionIntent::SetThinking { level } => (
-                "thread/resume",
-                json!({"threadId":projection.thread,"config":{"model_reasoning_effort":level},"excludeTurns":true,"cwd":self.request.workspace,"sandbox":"read-only","approvalPolicy":"never"}),
+                "thread/settings/update",
+                json!({"threadId":projection.thread,"effort":level}),
             ),
             SessionIntent::RenameSession { name } => (
                 "thread/name/set",

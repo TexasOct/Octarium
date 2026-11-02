@@ -25,6 +25,7 @@ pub(super) struct EventQueue<T> {
     state: Mutex<State<T>>,
     /// Signals producers when a slot frees or the queue closes.
     space: Condvar,
+    ready: Condvar,
 }
 
 struct State<T> {
@@ -42,6 +43,7 @@ impl<T> EventQueue<T> {
                 closed: false,
             }),
             space: Condvar::new(),
+            ready: Condvar::new(),
         }
     }
 
@@ -59,6 +61,7 @@ impl<T> EventQueue<T> {
             return Err(TrySendError::Full(item));
         }
         state.items.push_back(item);
+        self.ready.notify_one();
         Ok(())
     }
 
@@ -79,6 +82,7 @@ impl<T> EventQueue<T> {
             }
             if state.items.len() < state.capacity {
                 state.items.push_back(item);
+                self.ready.notify_one();
                 return Ok(());
             }
             if abort(&item) {
@@ -121,6 +125,7 @@ impl<T> EventQueue<T> {
     pub(super) fn close(&self) {
         self.lock().closed = true;
         self.space.notify_all();
+        self.ready.notify_all();
     }
 }
 
@@ -138,6 +143,27 @@ impl<T> EventReceiver<T> {
         self.queue.try_recv()
     }
 
+    pub(super) fn recv_timeout(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<T, std::sync::mpsc::RecvTimeoutError> {
+        let state = self.queue.lock();
+        let (mut state, _) = self
+            .queue
+            .ready
+            .wait_timeout_while(state, timeout, |state| {
+                state.items.is_empty() && !state.closed
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let item = state.items.pop_front().ok_or(if state.closed {
+            std::sync::mpsc::RecvTimeoutError::Disconnected
+        } else {
+            std::sync::mpsc::RecvTimeoutError::Timeout
+        })?;
+        drop(state);
+        self.queue.space.notify_one();
+        Ok(item)
+    }
     pub(super) fn close(&self) {
         self.queue.close();
     }

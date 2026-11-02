@@ -8,9 +8,15 @@ use minipi_domain::session::{
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage, PayloadCoverage},
 };
 use serde_json::{Value, json};
+use streaming::streamable;
 
 pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_HISTORY: usize = 8 * 1024 * 1024;
+/// MiniPi evidence beside a native record, never a field of the native item.
+const OBSERVED_FILE_OUTPUT: &str = "minipiObservedFileOutput";
+const OBSERVED_TERMINAL: &str = "minipiObservedTerminal";
+/// Admitted start process binding when the native completion omits it.
+const OBSERVED_COMMAND_PROCESS: &str = "minipiObservedCommandProcess";
 
 pub(crate) fn token(value: &Value) -> Option<&str> {
     value
@@ -34,6 +40,11 @@ pub(crate) struct Projection {
     pub(crate) thread: String,
     pub(crate) selection: SessionSelection,
     pub(crate) turn: Option<String>,
+    last_turn: Option<String>,
+    turn_models: HashMap<String, Option<minipi_agent_protocol::ModelIdentity>>,
+    usage: Option<minipi_domain::session::usage::UsageSnapshot>,
+    usage_record: Option<Value>,
+    usage_sequence: u64,
     streaming: Option<(String, String)>,
     history: Vec<SessionEntry>,
     records: Vec<Value>,
@@ -43,24 +54,58 @@ pub(crate) struct Projection {
     completed_turns: HashSet<String>,
     /// Unknown native fields remain evidence, not a source of semantic joins.
     items: HashMap<(String, String), Value>,
+    /// Original starts in receive order. Replay comparison must not compare
+    /// with mutable delta buffers. Snapshots share the active byte budget.
+    item_starts: Vec<((String, String), Value)>,
+    /// Latest non-command progress is not a native completion receipt. Its
+    /// serialized bytes share the active-item budget and its exact item owner.
+    tool_progress: HashMap<(String, String), Value>,
+    /// Last exact terminal notification, separate from native items and output.
+    terminals: HashMap<(String, String), Value>,
+    /// A model tool invocation can return while its command process survives.
+    /// Entries are bounded by retained command owners, not raw event count.
+    returned_commands: HashSet<(String, String)>,
+    /// Last bounded control-plane facts, retained outside transcript history.
+    control: HashMap<String, Value>,
+    internal_hooks: hooks::InternalHooks,
+    hooks: Vec<Value>,
+    live_hooks: HashSet<String>,
+    hook_revision: u64,
+    hook_omitted: u64,
+    retrying: bool,
+    turn_error: Option<Value>,
 }
 impl Projection {
-    pub(crate) fn new(session: &str, result: &Value) -> Result<Self, String> {
+    pub(crate) fn new(_local: &str, result: &Value) -> Result<Self, String> {
+        Self::from_result(result, false)
+    }
+    pub(crate) fn from_saved_thread(thread: &Value) -> Result<Self, String> {
+        Self::from_result(
+            &json!({"thread": thread, "model": thread["model"], "reasoningEffort": thread["reasoningEffort"]}),
+            true,
+        )
+    }
+    fn from_result(result: &Value, allow_unknown_model: bool) -> Result<Self, String> {
         let thread = token(&result["thread"]["id"])
             .ok_or("missing Codex thread ID")?
             .to_owned();
-        let id = token(&result["model"]).ok_or("missing effective Codex model")?;
+        let model = if allow_unknown_model && result["model"].is_null() {
+            None
+        } else {
+            let id = token(&result["model"]).ok_or("missing effective Codex model")?;
+            Some(AvailableModel {
+                provider: "codex".into(),
+                id: id.into(),
+                name: id.into(),
+                reasoning: false,
+                metadata: Default::default(),
+            })
+        };
         Ok(Self {
-            thread,
+            thread: thread.clone(),
             selection: SessionSelection {
-                session_id: session.into(),
-                model: Some(AvailableModel {
-                    provider: "codex".into(),
-                    id: id.into(),
-                    name: id.into(),
-                    reasoning: false,
-                    metadata: Default::default(),
-                }),
+                session_id: thread,
+                model,
                 thinking_level: result["reasoningEffort"].as_str().map(Into::into),
                 session_name: result["thread"]["name"].as_str().map(str::to_owned),
                 is_streaming: Some(false),
@@ -68,6 +113,11 @@ impl Projection {
                 ..Default::default()
             },
             turn: None,
+            last_turn: None,
+            turn_models: HashMap::new(),
+            usage: None,
+            usage_record: None,
+            usage_sequence: 0,
             streaming: None,
             history: vec![],
             records: vec![],
@@ -76,27 +126,19 @@ impl Projection {
             active_bytes: 0,
             completed_turns: HashSet::new(),
             items: HashMap::new(),
+            item_starts: vec![],
+            tool_progress: HashMap::new(),
+            terminals: HashMap::new(),
+            returned_commands: HashSet::new(),
+            control: HashMap::new(),
+            internal_hooks: Default::default(),
+            hooks: vec![],
+            live_hooks: HashSet::new(),
+            hook_revision: 0,
+            hook_omitted: 0,
+            retrying: false,
+            turn_error: None,
         })
-    }
-    pub(crate) fn snapshot(&self) -> Value {
-        json!({"items": self.records,
-            "selection":{"model":self.selection.model,"thinking":self.selection.thinking_level,
-                "name":self.selection.session_name},"completedTurns":self.completed_turns})
-    }
-    pub(crate) fn restore(&mut self, snapshot: &Value) -> Result<(), String> {
-        let items = snapshot["items"]
-            .as_array()
-            .ok_or("Codex saved snapshot has no items")?;
-        for item in items {
-            self.commit(item)?;
-        }
-        if let Some(turns) = snapshot["completedTurns"].as_array() {
-            for turn in turns {
-                self.completed_turns
-                    .insert(token(turn).ok_or("invalid completed turn")?.into());
-            }
-        }
-        Ok(())
     }
     pub(crate) fn commit(&mut self, record: &Value) -> Result<Vec<SessionEntry>, String> {
         let turn = token(&record["turnId"])
@@ -110,15 +152,50 @@ impl Projection {
         if self.committed.contains(&key) {
             return Ok(vec![]);
         }
+        if let Some(process) = record.get(OBSERVED_COMMAND_PROCESS)
+            && (item["type"] != "commandExecution"
+                || item["processId"].as_str().is_some()
+                || token(process).is_none()
+                || self
+                    .items
+                    .get(&key)
+                    .and_then(|start| self.terminal_process(&key, start))
+                    != process.as_str())
+        {
+            return Err("command process observation without retained command owner".into());
+        }
         let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?.len();
-        if self.history_bytes + bytes > MAX_HISTORY || self.history.len() >= 4096 {
+        let tool_id = crate::tools::key(&self.thread, &turn, &id);
+        let observed = self.observed_file_output(record)?;
+        let mut messages = crate::tools::messages(item, &tool_id, observed)
+            .unwrap_or_else(|| vec![normalize(item)]);
+        if let Some(terminal) = record.get(OBSERVED_TERMINAL) {
+            let interaction_turn = token(&terminal["turnId"]).ok_or("missing terminal turn")?;
+            self.validate_terminal_observation(interaction_turn, &id, terminal)?;
+            // A cross-turn envelope stays exact, but its sidecar belongs only
+            // to the original owner resolved at live admission, not its poller.
+            if interaction_turn != turn && self.terminals.get(&key) != Some(terminal) {
+                return Err("terminal observation without retained command owner".into());
+            }
+            for message in &mut messages {
+                for facts in message.tool_presentations.values_mut() {
+                    Self::enrich_terminal(facts, terminal);
+                }
+                if let Some(facts) = &mut message.result_presentation {
+                    Self::enrich_terminal(facts, terminal);
+                }
+            }
+        }
+        // Byte budget bounds source evidence; normalized projections expand a
+        // tool into two entries, whose entry capacity is checked atomically.
+        if self.history_bytes.saturating_add(bytes) > MAX_HISTORY
+            || self.history.len().saturating_add(messages.len()) > 4096
+        {
             return Err("Codex observed history capacity exceeded".into());
         }
-        let tool_id = crate::tools::key(&self.thread, &turn, &id);
-        let messages =
-            crate::tools::messages(item, &tool_id).unwrap_or_else(|| vec![normalize(item)]);
         let mut entries = vec![];
-        for (index, message) in messages.into_iter().enumerate() {
+        for (index, mut message) in messages.into_iter().enumerate() {
+            self.identify(&mut message, &turn, item, index);
             let entry_id = serde_json::to_string(&json!([self.thread, turn, id, index]))
                 .map_err(|e| e.to_string())?;
             let entry = SessionEntry {
@@ -128,7 +205,11 @@ impl Projection {
                     None,
                     record.clone(),
                 ),
-                kind: SessionEntryKind::Message(message),
+                kind: if item["type"] == "contextCompaction" {
+                    SessionEntryKind::CompactionMarker
+                } else {
+                    SessionEntryKind::Message(message)
+                },
             };
             self.history.push(entry.clone());
             entries.push(entry);
@@ -137,6 +218,13 @@ impl Projection {
         self.records.push(record.clone());
         self.committed.insert(key);
         Ok(entries)
+    }
+    fn identify(&self, message: &mut NormalizedMessage, turn: &str, item: &Value, index: usize) {
+        // ExactSource reconciliation must include the native tuple, not merely
+        // equal item bytes repeated in another turn or another projection.
+        message.producer_message_id =
+            Some(json!([self.thread, turn, item["id"], index]).to_string());
+        message.raw = json!({"threadId":self.thread,"turnId":turn,"item":item,"projection":index});
     }
     pub(crate) fn history(&self, after: Option<&str>) -> Result<HistoryBatch, String> {
         let start = match after {
@@ -151,6 +239,9 @@ impl Projection {
         Ok(HistoryBatch {
             entries: self.history[start..].to_vec(),
             leaf_id: self.history.last().and_then(|entry| entry.meta.id.clone()),
+            usage: self.usage.clone(),
+            hooks: self.hook_history(),
+            hook_retention: Some(self.hook_retention(false)),
         })
     }
     fn start_turn(&mut self, turn: &str, events: &mut Vec<SessionEvent>) -> Result<(), String> {
@@ -163,6 +254,11 @@ impl Projection {
             }
             return Ok(());
         }
+        self.last_turn = Some(turn.into());
+        self.turn_models.insert(
+            turn.into(),
+            self.selection.model.as_ref().map(AvailableModel::identity),
+        );
         self.turn = Some(turn.into());
         self.selection.is_streaming = Some(true);
         events.extend([SessionEvent::AgentStart, SessionEvent::TurnStart]);
@@ -185,12 +281,50 @@ impl Projection {
     ) -> Result<Vec<SessionEvent>, String> {
         if params
             .get("threadId")
+            .filter(|id| !id.is_null())
             .is_some_and(|id| id.as_str() != Some(&self.thread))
         {
             return Err("foreign Codex thread".into());
         }
         let mut events = vec![];
+        if matches!(method, "hook/started" | "hook/completed") {
+            return self.hook_notification(method, params);
+        }
+        if method == "thread/tokenUsage/updated" {
+            if let Some(event) = self.usage_notification(params)? {
+                events.push(event);
+            } else if !self.valid_usage(params) {
+                events.push(SessionEvent::Unknown {
+                    event_type: Some(method.into()),
+                    raw: params.clone(),
+                });
+            }
+            return Ok(events);
+        }
+        if self.control_notification(method, params)? {
+            return Ok(events);
+        }
         match method {
+            "rawResponseItem/completed" => return self.invocation_return(params),
+            // Raw model-response accounting is already represented by the
+            // canonical thread/tokenUsage notification, not a transcript row.
+            "rawResponse/completed" => {}
+            "turn/plan/updated" => {
+                events.push(self.plan_notification(params).unwrap_or_else(|| {
+                    SessionEvent::Unknown {
+                        event_type: Some(method.into()),
+                        raw: params.clone(),
+                    }
+                }));
+            }
+            // Deprecated compatibility notification contains no operation ID
+            // and cannot settle a current compaction. Keep bounded evidence.
+            "thread/compacted"
+                if params["threadId"].as_str() == Some(&self.thread)
+                    && token(&params["turnId"]).is_some() =>
+            {
+                self.control.insert(method.into(), params.clone());
+            }
             "thread/name/updated" => {
                 self.selection.session_name = params["threadName"]
                     .as_str()
@@ -200,31 +334,57 @@ impl Projection {
                     name: self.selection.session_name.clone(),
                 });
             }
-            "thread/settings/updated" => {
-                let settings = &params["threadSettings"];
-                if let Some(model) = settings["model"].as_str() {
-                    self.selection.model = Some(AvailableModel {
-                        provider: "codex".into(),
-                        id: model.into(),
-                        name: model.into(),
-                        reasoning: true,
-                        metadata: Default::default(),
-                    });
+            "item/commandExecution/terminalInteraction" => {
+                if let Some(event) = self.terminal_interaction(params)? {
+                    events.push(event);
                 }
-                self.selection.thinking_level = settings["effort"].as_str().map(Into::into);
             }
-            "item/commandExecution/outputDelta" => {
-                let turn = token(&params["turnId"]).ok_or("missing command turn")?;
-                let id = token(&params["itemId"]).ok_or("missing command item")?;
-                if self.turn.as_deref() != Some(turn) {
-                    return Err("stale command update".into());
+            "item/commandExecution/outputDelta"
+            | "item/fileChange/outputDelta"
+            | "item/fileChange/patchUpdated"
+            | "item/mcpToolCall/progress" => {
+                let key = (
+                    token(&params["turnId"]).ok_or("missing tool turn")?.into(),
+                    token(&params["itemId"]).ok_or("missing tool item")?.into(),
+                );
+                if !self.committed.contains(&key) {
+                    let progress = self.tool_progress(method, params)?;
+                    if let SessionEvent::ToolUpdate {
+                        tool_call_id,
+                        tool_name,
+                        partial_result,
+                    } = &progress
+                    {
+                        let output = SessionEvent::ToolOutputUpdated {
+                            tool_call_id: tool_call_id.clone(),
+                            tool_name: tool_name.clone(),
+                            blocks: crate::tools::output(partial_result),
+                            final_output: false,
+                        };
+                        events.push(progress);
+                        events.push(output);
+                    }
                 }
-                events.push(SessionEvent::ToolUpdate {
-                    tool_call_id: crate::tools::key(&self.thread, turn, id),
-                    tool_name: "shell".into(),
-                    partial_result: json!({"content":[{"type":"text","text":params["delta"]}]}),
+            }
+            "warning" | "guardianWarning" | "configWarning" => {
+                let field = if method == "configWarning" {
+                    "summary"
+                } else {
+                    "message"
+                };
+                let message = params[field].as_str().ok_or("invalid Codex warning")?;
+                events.push(SessionEvent::ExtensionNotification {
+                    message: message.into(),
+                    level: minipi_domain::session::message::ExtensionNotificationLevel::Warning,
+                    raw: params.clone(),
                 });
             }
+            "error" => self.native_error(params, &mut events)?,
+            "item/agentMessage/delta"
+            | "item/plan/delta"
+            | "item/reasoning/summaryPartAdded"
+            | "item/reasoning/summaryTextDelta"
+            | "item/reasoning/textDelta" => self.stream_delta(method, params, &mut events)?,
             "turn/started" => {
                 if params["threadId"].as_str() != Some(&self.thread) {
                     return Err("missing thread identity".into());
@@ -232,52 +392,13 @@ impl Projection {
                 let turn = token(&params["turn"]["id"]).ok_or("missing turn ID")?;
                 self.start_turn(turn, &mut events)?;
             }
-            "item/started" | "item/completed" | "item/agentMessage/delta" => {
+            "item/started" | "item/completed" => {
                 if params["threadId"].as_str() != Some(&self.thread) {
                     return Err("missing thread identity".into());
                 }
                 let turn = token(&params["turnId"])
                     .ok_or("missing item turn ID")?
                     .to_owned();
-                self.start_turn(&turn, &mut events)?;
-                if method == "item/agentMessage/delta" {
-                    let item = token(&params["itemId"]).ok_or("missing delta item ID")?;
-                    if self
-                        .streaming
-                        .as_ref()
-                        .is_some_and(|(t, id)| t == &turn && id == item)
-                    {
-                        let delta = params["delta"].as_str().ok_or("invalid text delta")?;
-                        if let Some(partial) = self.items.get_mut(&(turn.clone(), item.to_owned()))
-                        {
-                            let text = partial["text"].as_str().unwrap_or("");
-                            let growth = serde_json::to_vec(delta)
-                                .map_err(|error| error.to_string())?
-                                .len();
-                            if text.len().saturating_add(delta.len()) > MAX_FRAME
-                                || self.active_bytes.saturating_add(growth) > MAX_HISTORY
-                            {
-                                return Err("Codex streaming text exceeds bound".into());
-                            }
-                            self.active_bytes += growth;
-                            partial["text"] = json!(format!("{text}{delta}"));
-                        }
-                        events.push(SessionEvent::MessageUpdate {
-                            delta: MessageDelta::Text {
-                                index: 0,
-                                delta: delta.into(),
-                            },
-                        });
-                    } else {
-                        // The reducer has one stream slot. Never redirect a
-                        // concurrent or out-of-order delta to a different item.
-                        events.push(SessionEvent::Unknown {
-                            event_type: Some(method.into()),
-                            raw: params.clone(),
-                        });
-                    }
-                    return Ok(events);
-                }
                 let item = &params["item"];
                 let id = token(&item["id"])
                     .ok_or("missing item identity")?
@@ -286,53 +407,207 @@ impl Projection {
                 if self.committed.contains(&key) {
                     return Ok(events);
                 }
+                // Replay admission precedes turn checks: a retained background
+                // command may receive an identical start after its parent settled.
+                if method == "item/started"
+                    && let Some((_, original)) =
+                        self.item_starts.iter().find(|(owner, _)| owner == &key)
+                {
+                    return if original == item {
+                        Ok(events)
+                    } else {
+                        Err("conflicting Codex item start".into())
+                    };
+                }
+                // A yielded command can outlive its model turn. Only its
+                // retained native start authorizes a late receipt; it must not
+                // restart this turn or interfere with a newer assistant stream.
+                let late_command = self.completed_turns.contains(&turn)
+                    && method == "item/completed"
+                    && item["type"] == "commandExecution"
+                    && self
+                        .items
+                        .get(&key)
+                        .is_some_and(|previous| previous["type"] == "commandExecution");
+                if self.completed_turns.contains(&turn) && !late_command {
+                    return Err("late event for a completed Codex turn".into());
+                }
+                if !late_command {
+                    self.start_turn(&turn, &mut events)?;
+                }
                 if method == "item/started" {
-                    if let Some(event) =
-                        crate::tools::started(item, &crate::tools::key(&self.thread, &turn, &id))
-                    {
-                        events.push(event);
-                    }
-                    if item["type"] == "agentMessage" && self.streaming.is_none() {
-                        self.streaming = Some(key.clone());
-                        events.push(SessionEvent::MessageStart {
-                            message: normalize(item),
-                        });
-                    }
                     let bytes = serde_json::to_vec(item)
                         .map_err(|error| error.to_string())?
                         .len();
-                    if self.active_bytes.saturating_add(bytes) > MAX_HISTORY {
+                    if self.active_bytes.saturating_add(bytes.saturating_mul(2)) > MAX_HISTORY {
                         return Err("Codex active item byte capacity exceeded".into());
                     }
                     if self.items.len() >= 1024 {
                         return Err("Codex active item capacity exceeded".into());
                     }
-                    if self.items.contains_key(&key) {
-                        return Err("duplicate Codex item start".into());
+                    if let Some(event) =
+                        crate::tools::started(item, &crate::tools::key(&self.thread, &turn, &id))
+                    {
+                        events.push(event);
+                        events.extend(crate::tools::annotations(
+                            item,
+                            &crate::tools::key(&self.thread, &turn, &id),
+                            None,
+                            false,
+                        ));
                     }
-                    self.active_bytes += bytes;
-                    self.items.insert(key, item.clone());
+                    self.active_bytes += bytes * 2;
+                    self.item_starts.push((key.clone(), item.clone()));
+                    self.items.insert(key.clone(), item.clone());
+                    if item["type"] == "contextCompaction" {
+                        events.push(SessionEvent::CompactionObserved {
+                            source_id: self.compaction_id(&turn, &id),
+                            state: minipi_domain::session::activity::ActivityState::Running,
+                            raw: params.clone(),
+                        });
+                    }
+                    if streamable(item) {
+                        self.show_stream(&key, &mut events);
+                    }
                 } else {
-                    if let Some(previous) = self.items.remove(&key) {
+                    if self
+                        .items
+                        .get(&key)
+                        .is_some_and(|previous| previous["type"] != item["type"])
+                    {
+                        return Err("Codex item completion kind differs from its start".into());
+                    }
+                    crate::tools::validate_terminal(item)?;
+                    // Progress is an observation, not part of the terminal
+                    // native item. Retain only file execution text; the final
+                    // item's diff supersedes earlier patch snapshots.
+                    let mut record = json!({"turnId":turn,"item":item});
+                    if item["type"] == "fileChange"
+                        && let Some(output) = self
+                            .tool_progress
+                            .get(&key)
+                            .and_then(|progress| progress["output"].as_str())
+                    {
+                        record[OBSERVED_FILE_OUTPUT] =
+                            json!({"threadId":self.thread,"text":output});
+                    }
+                    if let Some(terminal) = self.terminals.get(&key) {
+                        record[OBSERVED_TERMINAL] = terminal.clone();
+                    }
+                    // Preserve an admitted start handle even if completion
+                    // wins the race with the first cross-turn interaction.
+                    // This private sibling shares the canonical byte/count
+                    // budget; the native completion item stays untouched.
+                    if item["type"] == "commandExecution"
+                        && item["processId"].as_str().is_none()
+                        && let Some(process) = self
+                            .items
+                            .get(&key)
+                            .and_then(|start| self.terminal_process(&key, start))
+                    {
+                        record[OBSERVED_COMMAND_PROCESS] = json!(process);
+                    }
+                    let observed = self.observed_file_output(&record)?;
+                    // Admit all retained evidence atomically before consuming
+                    // active state; a history-capacity refusal must not discard
+                    // the only copy of observed execution output.
+                    let entries = self.commit(&record)?;
+                    let terminal = self.terminals.remove(&key);
+                    if let Some(terminal) = &terminal {
+                        self.active_bytes = self.active_bytes.saturating_sub(
+                            serde_json::to_vec(terminal)
+                                .map_err(|error| error.to_string())?
+                                .len(),
+                        );
+                    }
+                    let previous = self.items.remove(&key);
+                    self.returned_commands.remove(&key);
+                    if let Some(index) =
+                        self.item_starts.iter().position(|(owner, _)| owner == &key)
+                    {
+                        let (_, original) = self.item_starts.remove(index);
+                        self.active_bytes = self.active_bytes.saturating_sub(
+                            serde_json::to_vec(&original)
+                                .map_err(|error| error.to_string())?
+                                .len(),
+                        );
+                    }
+                    if let Some(progress) = self.tool_progress.remove(&key) {
+                        self.active_bytes = self.active_bytes.saturating_sub(
+                            serde_json::to_vec(&progress)
+                                .map_err(|error| error.to_string())?
+                                .len(),
+                        );
+                    }
+                    let closes_stream = streamable(item) && previous.is_some();
+                    let resume = closes_stream
+                        .then(|| {
+                            self.streaming
+                                .clone()
+                                .filter(|active| active != &key)
+                                .or_else(|| {
+                                    self.item_starts
+                                        .iter()
+                                        .find(|(key, _)| {
+                                            self.items.get(key).is_some_and(streamable)
+                                        })
+                                        .map(|(key, _)| key.clone())
+                                })
+                        })
+                        .flatten();
+                    if let Some(previous) = &previous {
                         let size = serde_json::to_vec(&previous)
                             .map_err(|error| error.to_string())?
                             .len();
                         self.active_bytes = self.active_bytes.saturating_sub(size);
                     }
-                    let message = normalize(item);
-                    if self.streaming.as_ref() == Some(&key) {
+                    if closes_stream {
+                        let mut message = normalize(item);
+                        self.identify(&mut message, &turn, item, 0);
+                        if self.streaming.as_ref() != Some(&key) {
+                            events.push(SessionEvent::MessageStart {
+                                message: message.clone(),
+                            });
+                        }
                         self.streaming = None;
-                        events.push(SessionEvent::MessageEnd {
-                            message: message.clone(),
-                        });
+                        events.push(SessionEvent::MessageEnd { message });
                     }
-                    if let Some(event) =
-                        crate::tools::ended(item, &crate::tools::key(&self.thread, &turn, &id))
-                    {
+                    if let Some(event) = crate::tools::ended(
+                        item,
+                        &crate::tools::key(&self.thread, &turn, &id),
+                        observed,
+                    ) {
+                        let mut annotations = crate::tools::annotations(
+                            item,
+                            &crate::tools::key(&self.thread, &turn, &id),
+                            observed,
+                            true,
+                        );
+                        if let Some(terminal) = &terminal {
+                            for annotation in &mut annotations {
+                                if let SessionEvent::ToolPresentationUpdated {
+                                    presentation, ..
+                                } = annotation
+                                {
+                                    Self::enrich_terminal(presentation, terminal);
+                                }
+                            }
+                        }
+                        events.extend(annotations);
                         events.push(event);
                     }
-                    for entry in self.commit(&json!({"turnId":turn,"item":item}))? {
+                    if item["type"] == "contextCompaction" {
+                        events.push(SessionEvent::CompactionObserved {
+                            source_id: self.compaction_id(&turn, &id),
+                            state: minipi_domain::session::activity::ActivityState::Succeeded,
+                            raw: params.clone(),
+                        });
+                    }
+                    for entry in entries {
                         events.push(SessionEvent::EntryAppended { entry });
+                    }
+                    if let Some(active) = resume {
+                        self.show_stream(&active, &mut events);
                     }
                 }
             }
@@ -351,38 +626,94 @@ impl Projection {
                 if !matches!(status, "completed" | "interrupted" | "failed") {
                     return Err("nonterminal completed-turn event".into());
                 }
-                let had_stream = self.streaming.is_some();
-                if let Some(key) = self.streaming.take() {
-                    let partial = self
-                        .items
-                        .get(&key)
-                        .cloned()
-                        .unwrap_or_else(|| params.clone());
-                    let mut message = normalize(&partial);
-                    message.stop_reason = Some(
-                        if status == "interrupted" {
-                            "aborted"
-                        } else {
-                            "error"
-                        }
-                        .into(),
-                    );
-                    if status != "interrupted" {
-                        message.error_message =
-                            Some("Codex turn ended before the active item completed".into());
+                let error = params["turn"]["error"]["message"].as_str().or_else(|| {
+                    self.turn_error
+                        .as_ref()
+                        .and_then(|error| error["message"].as_str())
+                });
+                let active: Vec<_> = self
+                    .item_starts
+                    .iter()
+                    .filter(|(key, _)| key.0 == turn)
+                    .filter_map(|(key, _)| self.items.get(key).map(|item| (key, item)))
+                    .collect();
+                let had_stream = active.iter().any(|(_, item)| streamable(item));
+                for (key, partial) in active {
+                    if partial["type"] == "commandExecution"
+                        && (status == "completed" || self.returned_commands.contains(key))
+                    {
+                        // Successful turn completion does not stop background
+                        // processes or confirm that they remain alive. Retain
+                        // their owner for a genuine, possibly late exit receipt.
+                        continue;
                     }
-                    events.push(SessionEvent::MessageEnd { message });
+                    if streamable(partial) {
+                        let mut message = normalize(partial);
+                        self.identify(&mut message, turn, partial, 0);
+                        if self.streaming.as_ref() != Some(key) {
+                            events.push(SessionEvent::MessageStart {
+                                message: message.clone(),
+                            });
+                        }
+                        message.state = Some(match status {
+                            "failed" => minipi_domain::session::activity::ActivityState::Failed,
+                            _ => minipi_domain::session::activity::ActivityState::Interrupted,
+                        });
+                        match status {
+                            "interrupted" => message.stop_reason = Some("aborted".into()),
+                            "failed" => {
+                                message.stop_reason = Some("error".into());
+                                message.error_message =
+                                    Some(error.unwrap_or("Codex turn failed").into());
+                            }
+                            _ => {}
+                        }
+                        // Turn settlement is not an item-completed receipt. Keep
+                        // the partial live, never commit or invent its outcome.
+                        events.push(SessionEvent::MessageEnd { message });
+                    } else if partial["type"] == "contextCompaction" {
+                        events.push(SessionEvent::CompactionObserved {
+                            source_id: self.compaction_id(&key.0, &key.1),
+                            state: minipi_domain::session::activity::ActivityState::Interrupted,
+                            raw: params.clone(),
+                        });
+                    } else if let Some((tool_name, _, result, _)) = crate::tools::facts(partial) {
+                        let observed = self.tool_progress.get(key).unwrap_or(&result);
+                        let mut content =
+                            observed["content"].as_array().cloned().unwrap_or_default();
+                        content.push(json!({"type":"text","text":"Turn ended without a tool completion receipt"}));
+                        events.push(SessionEvent::ToolOutputUpdated {
+                            tool_call_id: crate::tools::key(&self.thread, &key.0, &key.1),
+                            tool_name: tool_name.clone(),
+                            blocks: crate::tools::output(&json!({"content":content})),
+                            final_output: true,
+                        });
+                        events.push(SessionEvent::ToolStateUpdated {
+                            tool_call_id: crate::tools::key(&self.thread, &key.0, &key.1),
+                            tool_name,
+                            state: minipi_domain::session::activity::ActivityState::Interrupted,
+                        });
+                    }
+                }
+                self.streaming = None;
+                if self.retrying {
+                    events.push(SessionEvent::RetryEnd {
+                        state: match status {
+                            "completed" => minipi_domain::ActivityState::Succeeded,
+                            "failed" => minipi_domain::ActivityState::Failed,
+                            _ => minipi_domain::ActivityState::Interrupted,
+                        },
+                        success: status == "completed",
+                        raw: params.clone(),
+                    });
+                    self.retrying = false;
                 }
                 if status == "failed" && !had_stream {
                     let mut message =
                         NormalizedMessage::new(MessageRole::Assistant, vec![], params.clone());
+                    message.state = Some(minipi_domain::session::activity::ActivityState::Failed);
                     message.stop_reason = Some("error".into());
-                    message.error_message = Some(
-                        params["turn"]["error"]["message"]
-                            .as_str()
-                            .unwrap_or("Codex turn failed")
-                            .into(),
-                    );
+                    message.error_message = Some(error.unwrap_or("Codex turn failed").into());
                     events.push(SessionEvent::MessageEnd { message });
                 }
                 if let Some(error) = params["turn"]["error"]["message"].as_str() {
@@ -396,8 +727,31 @@ impl Projection {
                 }
                 self.completed_turns.insert(turn.into());
                 self.turn = None;
-                self.items.clear();
-                self.active_bytes = 0;
+                self.items.retain(|key, item| {
+                    key.0 != turn
+                        || (item["type"] == "commandExecution"
+                            && (status == "completed" || self.returned_commands.contains(key)))
+                });
+                self.returned_commands
+                    .retain(|key| self.items.contains_key(key));
+                self.tool_progress
+                    .retain(|key, _| self.items.contains_key(key));
+                self.item_starts
+                    .retain(|(key, _)| self.items.contains_key(key));
+                self.terminals.retain(|key, _| self.items.contains_key(key));
+                self.turn_error = None;
+                self.active_bytes = self
+                    .items
+                    .values()
+                    .chain(self.tool_progress.values())
+                    .chain(self.terminals.values())
+                    .chain(self.item_starts.iter().map(|(_, item)| item))
+                    .map(serde_json::to_vec)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| error.to_string())?
+                    .iter()
+                    .map(Vec::len)
+                    .sum();
                 self.selection.is_streaming = Some(false);
                 events.extend([
                     SessionEvent::TurnEnd {
@@ -417,58 +771,32 @@ impl Projection {
 }
 
 fn normalize(item: &Value) -> NormalizedMessage {
+    if item["type"] == "hookPrompt"
+        && let Some(message) = hooks::prompt(item)
+    {
+        return message;
+    }
     let (role, blocks) = match item["type"].as_str() {
         Some("userMessage") => (
             MessageRole::User,
             item["content"]
                 .as_array()
-                .map(|content| {
-                    content
-                        .iter()
-                        .map(|block| match block["type"].as_str() {
-                            Some("text") if block["text"].is_string() => {
-                                ContentBlock::Text(block["text"].as_str().unwrap().into())
-                            }
-                            Some("image")
-                                if block["url"]
-                                    .as_str()
-                                    .is_some_and(|url| url.starts_with("data:image/")) =>
-                            {
-                                let url = block["url"].as_str().unwrap();
-                                match url
-                                    .strip_prefix("data:")
-                                    .and_then(|value| value.split_once(";base64,"))
-                                {
-                                    Some((mime, data)) => ContentBlock::Image {
-                                        mime_type: Some(mime.into()),
-                                        data: Some(data.into()),
-                                    },
-                                    None => ContentBlock::Unknown(block.clone()),
-                                }
-                            }
-                            _ => ContentBlock::Unknown(block.clone()),
-                        })
-                        .collect()
-                })
+                .map(|content| content.iter().map(crate::content::block).collect())
                 .unwrap_or_else(|| vec![ContentBlock::Unknown(item.clone())]),
         ),
-        Some("agentMessage") if item["text"].is_string() => (
+        Some("agentMessage" | "plan") if item["text"].is_string() => (
             MessageRole::Assistant,
             vec![ContentBlock::Text(item["text"].as_str().unwrap().into())],
         ),
         Some("reasoning") => (
             MessageRole::Assistant,
             vec![ContentBlock::Thinking(
-                item["summary"]
-                    .as_array()
-                    .map(|parts| {
-                        parts
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
-                    .unwrap_or_default(),
+                ["summary", "content"]
+                    .into_iter()
+                    .flat_map(|field| item[field].as_array().into_iter().flatten())
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
             )],
         ),
         Some(kind) => (
@@ -481,11 +809,51 @@ fn normalize(item: &Value) -> NormalizedMessage {
         ),
     };
     let mut message = NormalizedMessage::new(role, blocks, item.clone());
-    // The original item is independent evidence; never reinterpret its metadata
-    // in generic UI. Unknown items remain visible rather than fabricated tools.
-    message.coverage = PayloadCoverage::normalized(vec![item.clone()]);
+    if matches!(
+        item["type"].as_str(),
+        Some("agentMessage" | "userMessage" | "reasoning" | "plan")
+    ) {
+        message.state = Some(minipi_domain::session::activity::ActivityState::Succeeded);
+    }
+    // The complete native item stays in raw evidence. Only distinct residual
+    // metadata needs an additional Source section beside represented content.
+    let fields: &[&str] = match item["type"].as_str() {
+        Some("agentMessage" | "plan") if item["text"].is_string() => &["text"],
+        Some("userMessage") if item["content"].is_array() => &["content"],
+        // Joining two indexed native spaces loses their boundaries. Keep the
+        // original arrays inspectable beside the stable single thinking block.
+        Some("reasoning") => &[],
+        _ => {
+            message.coverage = PayloadCoverage::source_envelope();
+            return message;
+        }
+    };
+    let mut residual = item.as_object().cloned().unwrap_or_default();
+    residual.remove("id");
+    residual.remove("type");
+    for field in fields {
+        if *field != "summary" && *field != "content" || item[field].is_array() {
+            residual.remove(*field);
+        }
+    }
+    message.coverage = PayloadCoverage::normalized(
+        (!residual.is_empty())
+            .then_some(Value::Object(residual))
+            .into_iter()
+            .collect(),
+    );
     message
 }
+
+mod hooks;
+mod hydration;
+mod invocation;
+mod notifications;
+pub(crate) use notifications::valid_thread_settings;
+mod observations;
+mod streaming;
+mod terminal;
+mod usage;
 
 #[cfg(test)]
 mod tests;

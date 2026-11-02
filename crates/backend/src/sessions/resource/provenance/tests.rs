@@ -167,6 +167,55 @@ fn api_transcript_snapshot_preserves_sparse_production_completion_and_epoch() {
 }
 
 #[test]
+fn producer_identity_survives_slot_switches_but_never_crosses_messages() {
+    let mut r = resource();
+    let identified = |id: &str| {
+        let mut message = message(
+            MessageRole::Assistant,
+            vec![ContentBlock::Thinking("same".into())],
+        );
+        message.producer_message_id = Some(id.into());
+        message
+    };
+    let start = |r: &mut SessionResource, id| {
+        r.apply_session_event(minipi_domain::session::event::SessionEvent::MessageStart {
+            message: identified(id),
+        })
+    };
+    start(&mut r, "a");
+    let a = r.transcript_revision().active.as_ref().unwrap().epoch;
+    start(&mut r, "b");
+    let b = r.transcript_revision().active.as_ref().unwrap().epoch;
+    assert_ne!(a, b);
+    start(&mut r, "a");
+    assert_eq!(r.transcript_revision().active.as_ref().unwrap().epoch, a);
+    r.apply_session_event(minipi_domain::session::event::SessionEvent::MessageEnd {
+        message: identified("b"),
+    });
+    assert!(
+        r.transcript_revision().completed.is_empty(),
+        "same block kind is not message identity"
+    );
+    assert_eq!(
+        r.transcript_revision().active.as_ref().unwrap().epoch,
+        a,
+        "an unrelated completion cannot consume the active identity"
+    );
+    start(&mut r, "a");
+    r.apply_session_event(minipi_domain::session::event::SessionEvent::MessageEnd {
+        message: identified("a"),
+    });
+    assert_eq!(r.transcript_revision().completed.len(), 1);
+    assert_eq!(
+        r.transcript_revision().completed[0]
+            .stream
+            .producer_message_id
+            .as_deref(),
+        Some("a")
+    );
+}
+
+#[test]
 fn revisions_classify_source_stream_and_noncontent_events() {
     let mut r = resource();
     let sources = r.transcript_revision().sources;
@@ -204,6 +253,34 @@ fn revisions_classify_source_stream_and_noncontent_events() {
     r.conversation_mut();
     assert_eq!(r.transcript_revision().sources, sources + 3);
     assert!(r.transcript_revision().completed.is_empty());
+}
+
+#[test]
+fn canonical_handoff_is_fenced_to_its_learned_source_record() {
+    let mut revision = super::super::TranscriptRevision::default();
+    let mut message = message(
+        MessageRole::Assistant,
+        vec![ContentBlock::Thinking("same".into())],
+    );
+    message.producer_message_id = Some("producer".into());
+    revision.start_message(Some(1), &message);
+    revision.complete(
+        Some(&std::collections::BTreeMap::from([(
+            0,
+            BlockIdentity::Thinking,
+        )])),
+        &[TimelineItem::Message(message.clone())],
+        0,
+        Some(1),
+    );
+    message.source_entry_id = Some("canonical-a".into());
+    revision.rebind(&[TimelineItem::Message(message.clone())]);
+    assert_eq!(revision.completed.len(), 1);
+    // The same opaque producer string is insufficient to inherit another
+    // canonical record's disclosure after that original record disappears.
+    message.source_entry_id = Some("canonical-b".into());
+    revision.rebind(&[TimelineItem::Message(message)]);
+    assert!(revision.completed.is_empty());
 }
 
 #[test]

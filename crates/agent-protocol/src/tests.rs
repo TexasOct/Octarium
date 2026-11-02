@@ -37,7 +37,7 @@ impl AgentRuntimeHost for FakeHost {
         AgentStatus::NotRunning
     }
 
-    fn start(&mut self, _request: AgentLaunchRequest) -> Result<Generation, AgentStartError> {
+    fn start(&mut self, _request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         Err(AgentStartError::Unavailable {
             reason: "fake".into(),
             hint: None,
@@ -278,7 +278,7 @@ impl AgentRuntimeHost for WakingHost {
         AgentStatus::NotRunning
     }
 
-    fn start(&mut self, _request: AgentLaunchRequest) -> Result<Generation, AgentStartError> {
+    fn start(&mut self, _request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         Err(AgentStartError::Unavailable {
             reason: "fake".into(),
             hint: None,

@@ -393,6 +393,12 @@ locked/offline testing policy.
 
 ## Subagents identity and owner restoration
 
+An Agent payload's `sessionId` routes to its logical MiniPi parent. The nested
+observed identity's `ownerSessionUuid` retains the native runtime owner, which
+may differ from that logical ID. Restore preserves both rather than rewriting
+one to match the other. Payload decoding grants no read or execution authority;
+Backend admission rechecks native ownership, runtime lease, epoch and exact node.
+
 Subagents leaves use `MiniPiSubagentsPanel` and
 `{"kind":"subagents","sessionId":"<owning session>"}`. Save the logical
 owner and Dock placement. Runtime trees, disclosure, inspection replies and

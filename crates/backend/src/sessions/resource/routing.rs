@@ -28,6 +28,17 @@ impl SessionResource {
 
         match event.kind {
             RuntimeEventKind::Session(session_event) => {
+                if self.foreign_native_owner(&session_event) {
+                    event.observation.trace(
+                        self.logger.as_ref(),
+                        &event.session_id.0,
+                        event.generation,
+                        "resource",
+                        "rejected",
+                        ("unknown", "unknown"),
+                    );
+                    return RoutedEvent::Rejected(EventRejection::ForeignSession);
+                }
                 self.apply_observed_session_event_at(
                     session_event,
                     std::time::Instant::now(),
@@ -145,15 +156,18 @@ impl SessionResource {
         self.apply_observed_session_event_at(event, now, &observation);
         observation
     }
+    fn foreign_native_owner(&self, event: &SessionEvent) -> bool {
+        matches!(event, SessionEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
+            if event.owner().is_some_and(|owner| self.native_session_id().is_none_or(|native| owner != native.0)))
+    }
+
     fn apply_observed_session_event_at(
         &mut self,
         mut pi_event: SessionEvent,
         now: std::time::Instant,
         observation: &minipi_agent_protocol::AgentObservation,
     ) {
-        if matches!(&pi_event, SessionEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
-                if event.owner().is_some_and(|owner| owner != self.summary.id.0))
-        {
+        if self.foreign_native_owner(&pi_event) {
             observation.trace(
                 self.logger.as_ref(),
                 &self.summary.id.0,
@@ -194,7 +208,8 @@ impl SessionResource {
             // Committed entries can replace prior live rows. Invalidate source
             // indices without completing or discarding the active stream epoch.
             self.transcript_revision.sources += 1;
-            self.transcript_revision.completed.clear();
+            self.transcript_revision.rebind(&self.conversation.timeline);
+            self.prompt_history_revision += 1;
             observation.trace(
                 self.logger.as_ref(),
                 &self.summary.id.0,
@@ -231,6 +246,18 @@ impl SessionResource {
             self.summary.unread_activity = !self.presentation.is_active();
         }
         self.observe_tool_clock(&pi_event, now);
+        // These normalized facts only update inspection/presentation rows. Domain
+        // retains them across authoritative Full history replay; neither raw
+        // payload keys nor native method names grant them history authority.
+        // Other source mutations remain conservative admission invalidations.
+        let presentation_only = matches!(
+            &pi_event,
+            SessionEvent::Diagnostic { .. }
+                | SessionEvent::Unknown { .. }
+                | SessionEvent::ExtensionNotification { .. }
+                | SessionEvent::HookObserved(_)
+                | SessionEvent::HookRetentionUpdated(_)
+        );
         let source_len = self.conversation.timeline.len();
         let generation = self.runtime_generation();
         match &pi_event {
@@ -249,13 +276,7 @@ impl SessionResource {
             }
             SessionEvent::MessageStart { message } => {
                 self.transcript_revision.stream += 1;
-                self.transcript_revision
-                    .start(generation, message.role.clone());
-                if let Some(active) = self.transcript_revision.active.as_mut() {
-                    active.tool_call_id = message.tool_call_id.clone();
-                    active.tool_name = message.tool_name.clone();
-                    active.is_error = message.is_error;
-                }
+                self.transcript_revision.start_message(generation, message);
             }
             SessionEvent::MessageUpdate { .. } => {
                 self.transcript_revision.stream += 1;
@@ -276,13 +297,19 @@ impl SessionResource {
             | SessionEvent::TurnEnd { .. }
             | SessionEvent::ToolStart { .. }
             | SessionEvent::ToolUpdate { .. }
+            | SessionEvent::ToolPresentationUpdated { .. }
+            | SessionEvent::ToolOutputUpdated { .. }
             | SessionEvent::ToolEnd { .. }
+            | SessionEvent::ToolStateUpdated { .. }
+            | SessionEvent::HookObserved(_)
+            | SessionEvent::HookRetentionUpdated(_)
             | SessionEvent::QueueUpdate { .. }
             | SessionEvent::RetryStart { .. }
             | SessionEvent::RetryEnd { .. }
             | SessionEvent::CompactionStart { .. }
             | SessionEvent::CompactionEnd { .. }
             | SessionEvent::ExtensionRequest(_)
+            | SessionEvent::ExtensionRequestResolved { .. }
             | SessionEvent::Subagents(_)
             | SessionEvent::SessionLiveness(_)
             | SessionEvent::ExtensionNotification { .. }
@@ -293,6 +320,9 @@ impl SessionResource {
             | SessionEvent::ExtensionError { .. }
             | SessionEvent::BashUpdate { .. }
             | SessionEvent::Diagnostic { .. }
+            | SessionEvent::PlanUpdated(_)
+            | SessionEvent::UsageUpdated(_)
+            | SessionEvent::CompactionObserved { .. }
             | SessionEvent::Unknown { .. } => {}
         }
         // Only completion needs the old block correspondence. Other events do
@@ -311,7 +341,14 @@ impl SessionResource {
         };
         let previous_phase = self.conversation.phase.clone();
         let compaction_end = matches!(pi_event, SessionEvent::CompactionEnd { .. });
-        let next_state = runtime_state_after(&pi_event, &self.summary.runtime_state);
+        let resolved_request = matches!(&pi_event, SessionEvent::ExtensionRequestResolved { id }
+            if self.conversation.pending_extension_request.as_ref().is_some_and(|request| request.id == *id));
+        let next_state =
+            if resolved_request && self.summary.runtime_state == RuntimeState::WaitingForInput {
+                RuntimeState::Running
+            } else {
+                runtime_state_after(&pi_event, &self.summary.runtime_state)
+            };
         if !compaction_end {
             self.summary.runtime_state = next_state.clone();
         }
@@ -346,6 +383,10 @@ impl SessionResource {
             } => Some((*aborted, *will_retry, error_message.is_some())),
             _ => None,
         };
+        let hook_update = matches!(
+            &pi_event,
+            SessionEvent::HookObserved(_) | SessionEvent::HookRetentionUpdated(_)
+        );
         let retry_event = matches!(&pi_event, SessionEvent::RetryEnd { .. });
         self.conversation.apply(pi_event);
         if compaction_end && self.conversation.phase != previous_phase {
@@ -391,8 +432,11 @@ impl SessionResource {
                 );
             }
         }
-        if source_len != self.conversation.timeline.len() || compaction.is_some() {
+        if source_len != self.conversation.timeline.len() || compaction.is_some() || hook_update {
             self.transcript_revision.sources += 1;
+            if !presentation_only {
+                self.prompt_history_revision += 1;
+            }
         }
         if let Some(old_blocks) = completion {
             self.transcript_revision.complete(
@@ -421,10 +465,10 @@ impl SessionResource {
         self.omit_running_tool_timings();
         if self.conversation.interrupt_compaction() {
             self.transcript_revision.sources += 1;
+            self.prompt_history_revision += 1;
         }
         self.conversation.subagent_observation.disconnect();
         self.conversation.subagents = None;
-        self.conversation.subagent_inspections.clear();
         self.conversation.session_liveness = None;
         self.conversation.subagent_status_uncertain = false;
         self.settings.invalidate_runtime();
@@ -441,11 +485,11 @@ impl SessionResource {
                     reason: format!("Agent exited with status {code:?}"),
                 }
             };
-        if !settled {
-            for activity in self.conversation.activities.values_mut() {
-                if activity.state == ActivityState::Running {
-                    activity.state = ActivityState::Interrupted;
-                }
+        // A settled parent may still own background tools. Losing the host
+        // ends live observation authority, not proof of process completion.
+        for activity in self.conversation.activities.values_mut() {
+            if activity.state == ActivityState::Running {
+                activity.state = ActivityState::Interrupted;
             }
         }
         if was_attached && let Some(logger) = &self.logger {
@@ -480,9 +524,11 @@ impl SessionResource {
             ),
         );
         self.runtime.attached = false;
+        self.conversation.retire_previews();
         self.transcript_revision.retire();
         if self.conversation.finish_work(std::time::Instant::now()) {
             self.transcript_revision.sources += 1;
+            self.prompt_history_revision += 1;
         }
     }
 
@@ -516,12 +562,25 @@ impl SessionResource {
                 tool_name,
                 ..
             } => (tool_call_id, tool_name, false),
-            SessionEvent::AgentSettled => {
-                self.omit_running_tool_timings();
-                return;
-            }
-            SessionEvent::MessageEnd { message } if message.was_aborted() => {
-                self.omit_running_tool_timings();
+            SessionEvent::ToolStateUpdated {
+                tool_call_id,
+                tool_name,
+                state: minipi_domain::ActivityState::Interrupted,
+            } => {
+                // An interruption supplies no observed execution interval.
+                // Omit only this exact clock.
+                if self
+                    .tool_clocks
+                    .get(tool_call_id)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|observed| {
+                        observed.tool_name == *tool_name
+                            && matches!(observed.timing, ActivityTiming::Running { .. })
+                    })
+                {
+                    self.tool_clocks.insert(tool_call_id.clone(), None);
+                    self.conversation.tool_timings.remove(tool_call_id);
+                }
                 return;
             }
             _ => return,
@@ -584,6 +643,7 @@ impl SessionResource {
             _ => {
                 if self.conversation.finish_work(now) {
                     self.transcript_revision.sources += 1;
+                    self.prompt_history_revision += 1;
                 }
             }
         }

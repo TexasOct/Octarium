@@ -1,3 +1,6 @@
+#[path = "capture/codex.rs"]
+mod codex;
+
 use std::time::Duration;
 
 use minipi_backend::{
@@ -140,8 +143,8 @@ fn original_nonempty_scoped_discovery_partitions_catalog_and_restores_prior_hist
             .sessions
             .iter()
             .map(|seed| seed.id.clone())
-            .collect::<Vec<_>>(),
-        vec![saved.clone()]
+            .collect::<std::collections::HashSet<_>>(),
+        std::collections::HashSet::from([saved.clone(), pathless.clone()])
     );
     let native = minipi_desktop::startup::NativeStartupResources::new(resources);
     let mut request = native.begin_discovery().unwrap().unwrap();

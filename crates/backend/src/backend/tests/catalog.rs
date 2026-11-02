@@ -36,6 +36,7 @@ impl AgentCatalog for MemoryCatalog {
                 unread_activity: false,
             },
             native: NativeSessionRef::opaque("memory", "exact/雪/handle"),
+            binding: None,
         }])
     }
     fn open_saved(
@@ -58,10 +59,14 @@ impl AgentCatalog for MemoryCatalog {
                 expected.clone()
             },
             native: native.clone(),
+            binding: None,
             history: SavedHistory {
                 batch: minipi_domain::session::history::HistoryBatch {
                     entries: vec![],
                     leaf_id: Some("independent-leaf".into()),
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
                 },
                 selection: minipi_agent_protocol::RecordedSelection {
                     model: Some(minipi_agent_protocol::ModelIdentity::new("p", "a")),

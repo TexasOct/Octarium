@@ -58,6 +58,9 @@ pub fn decode_history_wire(batch: HistoryBatchWire) -> HistoryBatch {
             .map(decode_session_entry)
             .collect(),
         leaf_id: batch.leaf_id,
+        usage: None,
+        hooks: vec![],
+        hook_retention: None,
     }
 }
 

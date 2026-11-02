@@ -26,6 +26,15 @@ pub enum SessionEvent {
         will_retry: bool,
     },
     AgentSettled,
+    PlanUpdated(super::plan::SessionPlan),
+    /// Absolute counters; replay and duplicate events never add usage.
+    UsageUpdated(super::usage::UsageSnapshot),
+    /// Exact source operation observation, independent of an optional summary.
+    CompactionObserved {
+        source_id: String,
+        state: super::activity::ActivityState,
+        raw: Value,
+    },
     TurnStart,
     TurnEnd {
         raw: Value,
@@ -43,6 +52,18 @@ pub enum SessionEvent {
     EntryAppended {
         entry: super::history::SessionEntry,
     },
+    ToolPresentationUpdated {
+        tool_call_id: String,
+        tool_name: String,
+        presentation: super::tool::ToolPresentation,
+    },
+    ToolOutputUpdated {
+        tool_call_id: String,
+        tool_name: String,
+        blocks: Vec<super::message::ContentBlock>,
+        /// Output observed at an actual tool-end boundary, not a history receipt.
+        final_output: bool,
+    },
     ToolStart {
         tool_call_id: String,
         tool_name: String,
@@ -53,7 +74,17 @@ pub enum SessionEvent {
         tool_name: String,
         partial_result: Value,
     },
+    /// A source observation without a completion receipt (for example a turn
+    /// ending while a tool remains incomplete). Does not create a result.
+    ToolStateUpdated {
+        tool_call_id: String,
+        tool_name: String,
+        state: super::activity::ActivityState,
+    },
+    HookObserved(super::hook::HookObservation),
+    HookRetentionUpdated(super::hook::HookRetention),
     ToolEnd {
+        state: super::activity::ActivityState,
         tool_call_id: String,
         tool_name: String,
         result: Value,
@@ -70,6 +101,7 @@ pub enum SessionEvent {
         raw: Value,
     },
     RetryEnd {
+        state: super::activity::ActivityState,
         success: bool,
         raw: Value,
     },
@@ -77,6 +109,7 @@ pub enum SessionEvent {
         raw: Value,
     },
     CompactionEnd {
+        state: super::activity::ActivityState,
         result: Option<NormalizedMessage>,
         aborted: bool,
         will_retry: bool,
@@ -84,6 +117,11 @@ pub enum SessionEvent {
         raw: Value,
     },
     ExtensionRequest(ExtensionRequest),
+    /// The producer cleared this exact blocking request without a host answer.
+    /// This does not end the turn or resolve a replacement request.
+    ExtensionRequestResolved {
+        id: String,
+    },
     Subagents(super::subagents::SubagentEvent),
     SessionLiveness(super::subagents::SessionLiveness),
     ExtensionNotification {

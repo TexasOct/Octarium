@@ -37,17 +37,20 @@ fn result(id: &str) -> TimelineItem {
     );
     message.tool_call_id = Some(id.into());
     message.tool_name = Some("read".into());
+    message.state = Some(ActivityState::Succeeded);
     TimelineItem::Message(message)
 }
 
 fn activity(id: &str, state: ActivityState, text: Option<&str>) -> ActivityItem {
-    ActivityItem::new(
+    let mut activity = ActivityItem::new(
         id.into(),
         "read".into(),
         ActivityKind::Tool,
         state,
         text.map(|text| json!({"content":[{"type":"text","text":text}]})),
-    )
+    );
+    activity.output = text.map(|text| vec![ContentBlock::Text(text.into())]);
+    activity
 }
 
 fn output(presentation: &Presentation) -> String {
@@ -69,11 +72,136 @@ fn output(presentation: &Presentation) -> String {
 const PROSE_EPOCH: StreamEpoch = StreamEpoch {
     epoch: 1,
     generation: Some(1),
+    producer_message_id: None,
     role: MessageRole::Assistant,
     tool_call_id: None,
     tool_name: None,
     is_error: false,
 };
+
+#[test]
+fn activity_invocation_with_conflicting_name_remains_visible() {
+    use minipi_domain::session::{event::SessionEvent, projection::ConversationState};
+    for source in ["call", "result", "stream"] {
+        let mut state = ConversationState::default();
+        match source {
+            "call" => state.timeline.push(call("shared")),
+            "result" => state.timeline.push(result("shared")),
+            _ => {
+                let TimelineItem::Message(message) = call("shared") else {
+                    unreachable!()
+                };
+                state.apply(SessionEvent::MessageStart { message });
+            }
+        }
+        let mut p = Presentation::default();
+        let mut input = read(&state.timeline, &state.activities);
+        input.streaming = state.streaming.as_ref();
+        p.update_read(input, |_, _| true);
+        let old_key = p.rows[0].key;
+        state.apply(SessionEvent::ToolStart {
+            tool_call_id: "shared".into(),
+            tool_name: "write".into(),
+            args: json!({"path":"new.rs"}),
+        });
+        state.apply(SessionEvent::ToolOutputUpdated {
+            tool_call_id: "shared".into(),
+            tool_name: "write".into(),
+            blocks: vec![ContentBlock::Text("new output".into())],
+            final_output: false,
+        });
+        let mut input = read(&state.timeline, &state.activities);
+        input.streaming = state.streaming.as_ref();
+        assert!(p.update_read(input, |_, _| true));
+        assert_eq!(p.rows.len(), 2, "{source}: preserve both identities");
+        let new = p.rows.iter().find(|row| matches!(&row.body, DisplayBody::Information(info) if info.label.as_deref()==Some("write"))).unwrap();
+        assert_ne!(new.key, old_key);
+        let DisplayBody::Information(info) = &new.body else {
+            unreachable!()
+        };
+        assert_eq!(info.state, Some(ActivityState::Running));
+        assert!(
+            info.sections
+                .iter()
+                .flat_map(|s| &s.contents)
+                .any(|c| c.text.contains("new.rs"))
+        );
+        assert!(
+            info.sections
+                .iter()
+                .flat_map(|s| &s.contents)
+                .any(|c| c.text.contains("new output"))
+        );
+        let old = p.rows.iter().find(|row| row.key == old_key).unwrap();
+        let DisplayBody::Information(info) = &old.body else {
+            unreachable!()
+        };
+        assert!(
+            !info
+                .sections
+                .iter()
+                .flat_map(|s| &s.contents)
+                .any(|c| c.text.contains("new output"))
+        );
+    }
+}
+
+#[test]
+fn new_tool_start_replaces_arguments_and_disclosure_even_for_equal_names_and_args() {
+    use minipi_domain::session::{event::SessionEvent, projection::ConversationState};
+    for (end_first, next_path) in [(false, "new.rs"), (true, "new.rs"), (false, "old.rs")] {
+        let mut state = ConversationState::default();
+        let start = |path: &str| SessionEvent::ToolStart {
+            tool_call_id: "reused".into(),
+            tool_name: "read".into(),
+            args: json!({"path":path}),
+        };
+        state.apply(start("old.rs"));
+        let mut p = Presentation::default();
+        p.update_read(read(&state.timeline, &state.activities), |_, _| true);
+        let old_key = p.rows[0].key;
+        if end_first {
+            state.apply(SessionEvent::ToolEnd {
+                tool_call_id: "reused".into(),
+                tool_name: "read".into(),
+                state: ActivityState::Succeeded,
+                result: json!({}),
+                is_error: false,
+                execution_duration: None,
+                projection: None,
+            });
+            p.update_read(read(&state.timeline, &state.activities), |_, _| true);
+        }
+        // Retaining old snapshots cannot make a subsequent start reuse their identity.
+        let _retained = state.clone();
+        state.apply(start(next_path));
+        let input = read(&state.timeline, &state.activities);
+        assert!(
+            p.tool_states_changed(input),
+            "new start must pass the host sync gate"
+        );
+        assert!(p.update_read(input, |_, _| true));
+        assert_eq!(p.rows.len(), 1);
+        assert_ne!(p.rows[0].key.disclosure(), old_key.disclosure());
+        let DisplayBody::Information(info) = &p.rows[0].body else {
+            unreachable!()
+        };
+        let input = info
+            .sections
+            .iter()
+            .filter(|s| s.kind == SectionKind::Input)
+            .flat_map(|s| &s.contents)
+            .map(|c| c.text.as_ref())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(input.contains(next_path));
+        if next_path != "old.rs" {
+            assert!(!input.contains("old.rs"));
+        }
+        assert!(!p.tool_states_changed(read(&state.timeline, &state.activities)));
+        assert!(!p.update_read(read(&state.timeline, &state.activities), |_, _| true));
+    }
+}
 
 fn stream_read<'a>(
     timeline: &'a [TimelineItem],
@@ -174,13 +302,13 @@ fn tool_outputs_live_membership_follows_latest_and_activity_state() {
     )]);
     let mut p = Presentation::default();
     p.update_read(read(&timeline, &activities), |_, _| true);
-    assert_eq!(p.observed_tool_outputs.get("live"), Some(&None));
+    assert_eq!(p.observed_tool_outputs.get("live"), Some(&(None, false)));
     let original_key = p.rows[0].key;
     let original_sources = p.rows[0].sources.clone();
     let formatted = p.formatted_atoms;
     for text in [Some("first partial"), Some("changed partial"), None] {
-        activities.get_mut("live").unwrap().latest = activity("live", ActivityState::Running, text)
-            .latest
+        activities.get_mut("live").unwrap().output = activity("live", ActivityState::Running, text)
+            .output
             .clone();
         assert!(p.tool_states_changed(read(&timeline, &activities)));
         assert!(p.update_read(read(&timeline, &activities), |_, _| true));
@@ -215,6 +343,34 @@ fn tool_outputs_live_membership_follows_latest_and_activity_state() {
     assert!(p.update_read(read(&timeline, &activities), |_, _| true));
     assert!(p.observed_tool_outputs.is_empty());
     assert_eq!(output(&p), "");
+}
+
+#[test]
+fn same_id_different_activity_identity_invalidates_cached_output_and_state() {
+    let timeline = vec![call("live")];
+    let mut activities = BTreeMap::from([(
+        "live".into(),
+        activity("live", ActivityState::Running, Some("original output")),
+    )]);
+    let mut p = Presentation::default();
+    p.update_read(read(&timeline, &activities), |_, _| true);
+    let original_key = p.rows[0].key;
+    assert_eq!(output(&p), "original output");
+    activities.get_mut("live").unwrap().label = "different-tool".into();
+    assert!(p.tool_states_changed(read(&timeline, &activities)));
+    assert!(p.update_read(read(&timeline, &activities), |_, _| true));
+    assert_eq!(p.rows[0].key, original_key);
+    assert_eq!(output(&p), "");
+    let DisplayBody::Information(info) = &p.rows[0].body else {
+        panic!("tool row")
+    };
+    assert_ne!(info.state, Some(ActivityState::Running));
+    assert!(!p.tool_states_changed(read(&timeline, &activities)));
+    assert!(!p.update_read(read(&timeline, &activities), |_, _| true));
+    activities.get_mut("live").unwrap().kind = ActivityKind::Bash;
+    assert!(p.tool_states_changed(read(&timeline, &activities)));
+    p.update_read(read(&timeline, &activities), |_, _| true);
+    assert!(!p.tool_states_changed(read(&timeline, &activities)));
 }
 
 #[test]
@@ -265,9 +421,9 @@ fn tool_outputs_deferred_pair_observes_the_unsettled_call_once() {
     assert!(p.pending);
     assert_eq!(p.observed_tool_outputs.len(), 1);
     let final_row = p.rows[1].clone();
-    activities.get_mut("live").unwrap().latest =
+    activities.get_mut("live").unwrap().output =
         activity("live", ActivityState::Running, Some("new partial"))
-            .latest
+            .output
             .clone();
     assert!(p.update_read(read(&timeline, &activities), |_, _| false));
     assert_eq!(
@@ -357,12 +513,16 @@ fn tool_outputs_deferred_stream_result_remains_authoritative_over_activity_lates
     let result_epoch = StreamEpoch {
         epoch: 2,
         generation: Some(1),
+        producer_message_id: None,
         role: MessageRole::ToolResult,
         tool_call_id: Some("live".into()),
         tool_name: Some("read".into()),
         is_error: false,
     };
-    let mut stream = StreamingMessage::default();
+    let mut stream = StreamingMessage {
+        state: Some(ActivityState::Running),
+        ..Default::default()
+    };
     stream
         .blocks
         .insert(0, ContentBlock::Text("stream result".into()));
@@ -373,12 +533,12 @@ fn tool_outputs_deferred_stream_result_remains_authoritative_over_activity_lates
     assert_eq!(p.rows.len(), 2);
     assert_eq!(p.observed_tool_outputs.len(), 1);
     let result_row = p.rows[1].clone();
-    activities.get_mut("live").unwrap().latest = activity(
+    activities.get_mut("live").unwrap().output = activity(
         "live",
         ActivityState::Running,
         Some("changed activity partial"),
     )
-    .latest
+    .output
     .clone();
     let mut input = stream_read(&timeline, &activities, &stream, 1);
     input.active = Some(&result_epoch);
@@ -393,6 +553,41 @@ fn tool_outputs_deferred_stream_result_remains_authoritative_over_activity_lates
     assert!(p.observed_tool_outputs.is_empty());
     assert_eq!(output(&p), "stream result");
 }
+#[test]
+fn tool_outputs_final_activity_output_and_facts_are_stable_across_stream_passes() {
+    use minipi_domain::session::tool::{ToolCategory, ToolPresentation};
+    for state in [ActivityState::Succeeded, ActivityState::Failed] {
+        let mut activity = activity("live", state, Some("observed final"));
+        activity.output_final = true;
+        let mut facts = ToolPresentation::default();
+        facts.category = ToolCategory::Execute;
+        facts.command = Some("fixture".into());
+        activity.presentation = Some(facts);
+        let activities = BTreeMap::from([("live".into(), activity)]);
+        let mut stream = StreamingMessage::default();
+        stream.blocks.insert(
+            0,
+            ContentBlock::ToolCall {
+                id: "live".into(),
+                name: "read".into(),
+                arguments: json!({"cwd":"/fixture"}),
+                argument_buffer: String::new(),
+            },
+        );
+        let mut p = Presentation::default();
+        assert!(p.update_read(stream_read(&[], &activities, &stream, 1), |_, _| true));
+        assert_eq!(output(&p), "observed final");
+        let rows = p.rows.clone();
+        let revision = p.revision;
+        assert!(
+            !p.update_read(stream_read(&[], &activities, &stream, 1), |_, _| true),
+            "identical final output must not re-notify observers"
+        );
+        assert_eq!(p.rows, rows);
+        assert_eq!(p.revision, revision);
+    }
+}
+
 #[test]
 fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
     use std::time::Instant;
@@ -447,4 +642,159 @@ fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
     assert_eq!(p.rows, rows);
     assert_eq!(p.revision, revision);
     assert_eq!(p.tool_state_refreshes, refreshes);
+}
+
+/// Real reducer events reach the shared presenter without a fake tool message stream.
+#[test]
+fn activity_only_tools_are_visible_during_reasoning_and_reconcile_once() {
+    use minipi_domain::session::{
+        event::SessionEvent,
+        projection::ConversationState,
+        tool::{ToolCategory, ToolPresentation},
+    };
+    fn sync(p: &mut Presentation, state: &ConversationState, revision: u64) -> bool {
+        let mut input = read(&state.timeline, &state.activities);
+        input.streaming = state.streaming.as_ref();
+        input.phase = &state.phase;
+        input.sources = TranscriptRevision::Canonical(revision);
+        input.stream = TranscriptRevision::Canonical(revision);
+        p.update_read(input, |_, _| true)
+    }
+    fn tool_key(p: &Presentation, id: &str) -> super::super::DisplayKey {
+        let index = p
+            .tool_rows
+            .iter()
+            .find(|(_, other, _, _)| other == id)
+            .unwrap()
+            .0;
+        p.rows[index].key
+    }
+    let mut state = ConversationState::default();
+    let mut p = Presentation::default();
+    state.apply(SessionEvent::MessageStart {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Thinking("still reasoning".into())],
+            json!({}),
+        ),
+    });
+    for id in ["one", "two"] {
+        state.apply(SessionEvent::ToolStart {
+            tool_call_id: id.into(),
+            tool_name: "read".into(),
+            args: json!({"path":id}),
+        });
+        let mut facts = ToolPresentation::default();
+        facts.category = ToolCategory::Read;
+        facts.target = Some(id.into());
+        state.apply(SessionEvent::ToolPresentationUpdated {
+            tool_call_id: id.into(),
+            tool_name: "read".into(),
+            presentation: facts,
+        });
+    }
+    assert!(state.timeline.is_empty());
+    assert!(sync(&mut p, &state, 0));
+    assert_eq!(p.rows.len(), 3);
+    let one = tool_key(&p, "one");
+    let two = tool_key(&p, "two");
+    assert_ne!(one, two);
+    assert_ne!(one.disclosure(), two.disclosure());
+    for id in ["one", "two"] {
+        let row = p
+            .rows
+            .iter()
+            .find(|row| row.key == tool_key(&p, id))
+            .unwrap();
+        let DisplayBody::Information(info) = &row.body else {
+            panic!("tool row")
+        };
+        assert_eq!(info.state, Some(ActivityState::Running));
+        assert_eq!(info.summary.target.as_deref(), Some(id));
+        assert!(
+            info.sections
+                .iter()
+                .flat_map(|section| &section.contents)
+                .any(|content| content.text.contains(id))
+        );
+    }
+    for (sequence, id) in ["two", "one", "two"].into_iter().enumerate() {
+        state.apply(SessionEvent::ToolUpdate {
+            tool_call_id: id.into(),
+            tool_name: "read".into(),
+            partial_result: json!({"notArguments":true}),
+        });
+        state.apply(SessionEvent::ToolOutputUpdated {
+            tool_call_id: id.into(),
+            tool_name: "read".into(),
+            blocks: vec![ContentBlock::Text(format!("{id} partial {sequence}"))],
+            final_output: false,
+        });
+        sync(&mut p, &state, 0);
+        assert_eq!(tool_key(&p, "one"), one);
+        assert_eq!(tool_key(&p, "two"), two);
+        let input = p
+            .rows
+            .iter()
+            .filter_map(|row| match &row.body {
+                DisplayBody::Information(info) => Some(info),
+                _ => None,
+            })
+            .flat_map(|info| &info.sections)
+            .filter(|section| section.kind == SectionKind::Input)
+            .flat_map(|section| &section.contents)
+            .map(|content| content.text.as_ref())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(input.contains("path"));
+        assert!(!input.contains("notArguments"));
+        assert!(output(&p).contains(&format!("{id} partial {sequence}")));
+        assert!(
+            !sync(&mut p, &state, 0),
+            "unchanged observations must quiesce"
+        );
+    }
+    // Canonical completion owns output; exact ID and name inherit disclosure.
+    for (revision, id, expected) in [(1, "one", one), (2, "two", two)] {
+        state.apply(SessionEvent::ToolEnd {
+            tool_call_id: id.into(),
+            tool_name: "read".into(),
+            state: ActivityState::Succeeded,
+            result: json!({}),
+            is_error: false,
+            execution_duration: None,
+            projection: None,
+        });
+        for (part, item) in [("call", call(id)), ("result", result(id))] {
+            let TimelineItem::Message(message) = item else {
+                unreachable!()
+            };
+            state.apply(SessionEvent::EntryAppended {
+                entry: minipi_domain::session::history::SessionEntry {
+                    meta: minipi_domain::session::history::EntryMeta::new(
+                        Some(format!("{id}:{part}")),
+                        None,
+                        None,
+                        json!({}),
+                    ),
+                    kind: minipi_domain::session::history::SessionEntryKind::Message(message),
+                },
+            });
+        }
+        sync(&mut p, &state, revision);
+        assert_eq!(tool_key(&p, id), expected);
+        assert_eq!(
+            p.tool_rows.len(),
+            2,
+            "canonical and activity rows must not duplicate"
+        );
+        assert_eq!(p.rows.len(), 3);
+        assert!(!sync(&mut p, &state, revision));
+    }
+    assert!(!output(&p).contains("partial"));
+    assert!(
+        state.streaming.as_ref().unwrap().blocks.values().any(
+            |block| matches!(block, ContentBlock::Thinking(text) if text == "still reasoning")
+        )
+    );
 }

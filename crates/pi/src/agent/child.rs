@@ -49,6 +49,7 @@ fn normalize_evidence(
     normalized.raw["toolCallId"] = serde_json::json!(message.tool_call_id);
     normalized.raw["toolName"] = serde_json::json!(message.name);
     normalized.raw["isError"] = serde_json::json!(message.is_error.unwrap_or(false));
+    crate::tools::annotate(&mut normalized);
     normalized
 }
 
@@ -103,8 +104,9 @@ pub fn normalize_child_message(message: &mut InspectionMessage) {
                     },
                 });
                 append_message = false;
-            } else {
+            } else if let Some(state) = normalized.state {
                 execution.push(SessionEvent::ToolEnd {
+                    state,
                     tool_call_id: id.clone(),
                     tool_name: name,
                     result: normalized.raw.clone(),
@@ -118,17 +120,15 @@ pub fn normalize_child_message(message: &mut InspectionMessage) {
             }
         }
     }
+    let execution = execution
+        .into_iter()
+        .flat_map(crate::tools::events)
+        .collect();
     message.normalized = Some(Box::new(ChildMessageEvidence {
         message: normalized,
         execution,
         append_message,
     }));
-}
-
-pub fn normalize_legacy_reply(reply: &mut SubagentInspectReply) {
-    for message in &mut reply.messages {
-        normalize_child_message(message);
-    }
 }
 
 /// Adjacent producer blocks are reassembled before normalization, with exact

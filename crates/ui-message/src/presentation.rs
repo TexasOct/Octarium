@@ -3,11 +3,13 @@ use std::{
     collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
     rc::Rc,
+    sync::Arc,
 };
 
 use minipi_domain::session::{
     activity::{ActivityTiming, ObservedToolTiming},
     provenance::BlockIdentity,
+    tool::{ToolCategory, ToolPresentation},
 };
 
 use super::{
@@ -26,6 +28,7 @@ use crate::{
 mod tests;
 
 mod execution;
+mod order;
 mod thinking;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -46,11 +49,20 @@ pub struct SourceRef {
     pub epoch: Option<u64>,
     pub block_index: usize,
 }
+#[derive(Clone, Copy)]
+struct BlockLocation {
+    timeline_index: Option<usize>,
+    epoch: Option<u64>,
+    block_index: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SectionKind {
     Input,
     Output,
     Detail,
+    /// Replaceable typed terminal observation, not invocation or output.
+    TerminalMetadata,
     /// Opaque adapter-supplied metadata, never interpreted to recover semantics.
     Source,
 }
@@ -69,6 +81,13 @@ pub enum InformationKind {
     CodePreview,
     Thinking,
     Compaction,
+    Hook {
+        state: minipi_domain::session::hook::HookState,
+        live: bool,
+    },
+    HookRetention {
+        omitted: u64,
+    },
     Terminal,
     Notice(crate::domain::session::message::ExtensionNotificationLevel),
     /// A failure record with its typed origin. The origin, not the message
@@ -94,9 +113,11 @@ impl InformationKind {
                 self,
                 Self::Thinking
                     | Self::Compaction
+                    | Self::Hook { .. }
                     | Self::ExecutionCode
                     | Self::CodePreview
                     | Self::Message(MessageRole::CompactionSummary)
+                    | Self::Raw
             )
     }
 }
@@ -194,6 +215,8 @@ enum Operation {
 }
 #[derive(Clone, Debug)]
 struct Atom {
+    /// A source observation, also carried by prose that has no status glyph.
+    source_state: Option<ActivityState>,
     row: DisplayRow,
     operation: Operation,
     identity: BlockIdentity,
@@ -205,12 +228,34 @@ struct CachedItem {
     atoms: Vec<Atom>,
 }
 
+struct ActivityCall {
+    arguments: Arc<serde_json::Value>,
+    atom: Atom,
+}
+
 struct ExecutionProjection {
     original: DisplayRow,
-    evidence: Vec<ContentBlock>,
-    workflow_blocks: Vec<ContentBlock>,
+    state: Option<ActivityState>,
+    evidence: Vec<String>,
+    designation: Option<(String, Vec<std::ops::Range<usize>>)>,
     children: Vec<Atom>,
 }
+
+/// Reading identities only; switched drafts must not retain a second copy of
+/// their source/output bodies. Eviction may lose disclosure continuity, never
+/// source data or lifecycle facts.
+struct ParkedStream {
+    epoch: (u64, Option<u64>),
+    producer: String,
+    blocks: Vec<(usize, BlockIdentity, SourceKey, DisplayKey)>,
+}
+
+type ObservedToolIdentity = (
+    String,
+    ActivityKind,
+    Option<Arc<serde_json::Value>>,
+    Option<u64>,
+);
 
 #[derive(Default)]
 #[non_exhaustive]
@@ -226,15 +271,20 @@ pub struct Presentation {
     committed: Vec<CachedItem>,
     live: Vec<(crate::input::LiveMessage, Vec<Atom>)>,
     stream: Vec<Atom>,
+    activity_calls: HashMap<(String, String), ActivityCall>,
     stream_epoch: Option<(u64, Option<u64>)>,
+    stream_producer: Option<String>,
+    parked_streams: Vec<ParkedStream>,
     pub rows: Vec<DisplayRow>,
     /// Current display indexes and their exact tool IDs. State-only events can
     /// refresh these headers without reformatting or rematching history.
-    tool_rows: Vec<(usize, String, Option<ActivityState>)>,
+    tool_rows: Vec<(usize, String, Option<ActivityState>, bool)>,
     observed_tool_states: HashMap<String, (ActivityState, Option<std::time::Duration>)>,
+    observed_tool_identities: HashMap<String, ObservedToolIdentity>,
     // Only rows that currently consume activity partial output retain latest.
     // Topology rebuilds force refresh; state/phase changes re-evaluate membership.
-    observed_tool_outputs: HashMap<String, Option<serde_json::Value>>,
+    observed_tool_outputs: HashMap<String, (Option<Vec<ContentBlock>>, bool)>,
+    observed_tool_presentations: HashMap<String, Option<ToolPresentation>>,
     observed_tool_timings: std::collections::BTreeMap<String, ObservedToolTiming>,
     observed_phase: Option<ConversationPhase>,
     pub revision: u64,
@@ -248,10 +298,12 @@ pub struct Presentation {
     pub changed_rows: Option<Vec<usize>>,
     stream_topology: Vec<(Operation, BlockIdentity, DisplayKey, bool)>,
     stream_call_ids: Vec<String>,
+    projected_observation_order: Vec<(String, Option<u64>, std::collections::BTreeMap<usize, u64>)>,
     projected_placeholder: bool,
     pending_pairs: Vec<(DisplayRow, DisplayRow)>,
     call_counts: HashMap<String, usize>,
     result_counts: HashMap<String, usize>,
+    represented_tools: HashMap<String, HashSet<String>>,
     committed_ids: HashSet<String>,
     stream_source_revision: Option<StoredRevision>,
     #[cfg(any(test, feature = "test-support"))]
@@ -276,7 +328,7 @@ fn message(item: &TimelineItem) -> Option<&NormalizedMessage> {
 fn message_content(message: &NormalizedMessage) -> impl std::fmt::Debug + PartialEq + '_ {
     (
         (
-            &message.role,
+            (&message.role, message.state, message.annotation),
             &message.visibility,
             &message.blocks,
             &message.tool_call_id,
@@ -295,6 +347,9 @@ fn message_content(message: &NormalizedMessage) -> impl std::fmt::Debug + Partia
             &message.detached_custom,
             &message.reported_duration,
             &message.compaction_boundary,
+            &message.tool_presentations,
+            &message.result_presentation,
+            &message.execution_ranges,
         ),
     )
 }
@@ -304,6 +359,10 @@ fn equivalent(a: &TimelineItem, b: &TimelineItem) -> bool {
             (a.source_entry_id.is_none()
                 || b.source_entry_id.is_none()
                 || a.source_entry_id == b.source_entry_id)
+                && a.producer_message_id == b.producer_message_id
+                && (a.observation_sequence.is_none()
+                    || b.observation_sequence.is_none()
+                    || a.observation_sequence == b.observation_sequence)
                 && message_content(a) == message_content(b)
         }
         _ => a == b,
@@ -330,41 +389,6 @@ fn fingerprint(item: &TimelineItem) -> u64 {
     hash.finish()
 }
 
-/// Standalone terminal records carry exit/cancellation metadata rather than a
-/// ToolResult's isError flag. This changes display only; original data is kept.
-fn terminal_state(message: &NormalizedMessage) -> ActivityState {
-    let field = |name: &str| {
-        message
-            .raw
-            .get(name)
-            .or_else(|| {
-                message
-                    .details
-                    .as_ref()
-                    .and_then(|details| details.get(name))
-            })
-            .or_else(|| {
-                message
-                    .raw
-                    .get("details")
-                    .and_then(|details| details.get(name))
-            })
-    };
-    if message.was_aborted()
-        || field("cancelled").and_then(serde_json::Value::as_bool) == Some(true)
-    {
-        ActivityState::Cancelled
-    } else if message.was_failed()
-        || field("exitCode")
-            .and_then(serde_json::Value::as_i64)
-            .is_some_and(|code| code != 0)
-    {
-        ActivityState::Failed
-    } else {
-        ActivityState::Succeeded
-    }
-}
-
 impl Presentation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_committed_source(&self, index: usize) -> (&TimelineItem, Vec<bool>) {
@@ -385,21 +409,89 @@ impl Presentation {
         self.projected_placeholder
     }
 
+    fn terminal_details(info: &mut InformationModel, facts: &ToolPresentation) {
+        info.sections
+            .retain(|section| section.kind != SectionKind::TerminalMetadata);
+        if let Some(terminal) = &facts.terminal {
+            // This neutral object is inspectable metadata, not command output.
+            // Do not interpret process handles as OS PIDs or polls as waiting.
+            let origin = terminal.origin.map(|origin| match origin {
+                crate::domain::session::tool::TerminalOrigin::Agent => "agent",
+                crate::domain::session::tool::TerminalOrigin::UserShell => "user-shell",
+                crate::domain::session::tool::TerminalOrigin::Startup => "startup",
+                crate::domain::session::tool::TerminalOrigin::Interaction => "interaction",
+            });
+            let metadata = serde_json::json!({
+                "processHandle": terminal.process_id,
+                "origin": origin,
+                "lastInput": terminal.last_input,
+            });
+            if terminal.process_id.is_some() || origin.is_some() || terminal.last_input.is_some() {
+                info.sections.push(DetailSection {
+                    kind: SectionKind::TerminalMetadata,
+                    sources: vec![],
+                    contents: vec![Content::json(&metadata)],
+                });
+            }
+        }
+    }
+
+    fn apply_tool_presentation(info: &mut InformationModel, facts: &ToolPresentation) {
+        Self::terminal_details(info, facts);
+        info.summary = tool_summary::presentation(Some(facts));
+        info.kind = if facts.category == ToolCategory::Execute {
+            InformationKind::Terminal
+        } else {
+            InformationKind::Tool
+        };
+        if facts.category == ToolCategory::Execute
+            && let Some(command) = facts.command.as_deref()
+            && let Some(input) = info
+                .sections
+                .iter_mut()
+                .find(|section| section.kind == SectionKind::Input)
+        {
+            // A command view supplements the original invocation, not a lossy
+            // replacement for opaque arguments or their original source spelling.
+            input
+                .contents
+                .retain(|content| content.kind != crate::content::ContentKind::Terminal);
+            input.contents.insert(0, Content::terminal(command));
+        }
+    }
+
     fn append_output(input: &mut InformationModel, output: &InformationModel) {
+        if input.label.as_deref().filter(|name| !name.is_empty()) != output.label.as_deref()
+            || input.label.is_none()
+        {
+            return;
+        }
         let mut sections = output.sections.clone();
+        // A result carries the authoritative latest terminal snapshot; do not
+        // append a second copy of invocation-time terminal metadata.
+        input
+            .sections
+            .retain(|section| section.kind != SectionKind::TerminalMetadata);
         if !output.error {
             for section in &mut sections {
                 if section.kind == SectionKind::Output {
                     for content in &mut section.contents {
-                        content
-                            .read_output(input.label.as_deref(), input.summary.target.as_deref());
+                        content.read_output(
+                            input.summary.category == ToolCategory::Read,
+                            input.summary.target.as_deref(),
+                        );
                     }
                 }
             }
         }
         input.sections.extend(sections);
+        // Invocation/output controls keep stable semantic order even when the
+        // source adapter contributes residual metadata to either message.
+        input
+            .sections
+            .sort_by_key(|section| section.kind == SectionKind::Source);
         input.error |= output.error;
-        input.state = output.state.or(input.state);
+        input.state = output.state;
         if input.label == output.label {
             input.execution_duration = output.execution_duration;
             input.timing = output.timing.or(input.timing);
@@ -444,6 +536,7 @@ impl Presentation {
             }
         }
         Atom {
+            source_state: None,
             row,
             operation,
             identity,
@@ -464,8 +557,8 @@ impl Presentation {
             kind,
             label,
             summary: ToolSummary {
-                target: None,
                 preview,
+                ..Default::default()
             },
             sections: vec![DetailSection {
                 kind: section,
@@ -484,10 +577,9 @@ impl Presentation {
         &mut self,
         block: &ContentBlock,
         role: &MessageRole,
-        index: Option<usize>,
-        epoch: Option<u64>,
-        position: usize,
+        location: BlockLocation,
         command: Option<&str>,
+        presentation: Option<&ToolPresentation>,
     ) -> Atom {
         let (body, operation) = match block {
             ContentBlock::Text(_) if matches!(role, MessageRole::Assistant | MessageRole::User) => {
@@ -536,16 +628,11 @@ impl Presentation {
                     SectionKind::Input,
                     true,
                 );
-                if let DisplayBody::Information(info) = &mut body {
-                    info.summary = tool_summary::input(name, arguments, argument_buffer);
-                    if matches!(name.as_str(), "bash" | "Bash" | "exec" | "functions.bash") {
-                        info.kind = InformationKind::Terminal;
-                        info.sections[0].contents = arguments
-                            .get("command")
-                            .and_then(serde_json::Value::as_str)
-                            .map(|command| vec![Content::terminal(command)])
-                            .unwrap_or_else(|| info.sections[0].contents.clone());
-                    }
+                if let DisplayBody::Information(info) = &mut body
+                    && let Some(facts) = presentation
+                {
+                    Self::apply_tool_presentation(info, facts);
+                    info.state = facts.state;
                 }
                 (body, Operation::Call(id.clone()))
             }
@@ -573,15 +660,63 @@ impl Presentation {
             ),
         };
         let mut atom = self.atom(
-            index,
-            epoch,
-            position,
+            location.timeline_index,
+            location.epoch,
+            location.block_index,
             body,
             operation,
             BlockIdentity::of(block),
         );
         atom.visible = !matches!(block, ContentBlock::Thinking(text) if text.trim().is_empty());
         atom
+    }
+
+    fn append_source_metadata(
+        &mut self,
+        atoms: &mut Vec<Atom>,
+        message: &NormalizedMessage,
+        index: usize,
+    ) {
+        if message.coverage.owns_payload() || message.coverage.additional().is_empty() {
+            return;
+        }
+        let contents = message
+            .coverage
+            .additional()
+            .iter()
+            .map(Content::json)
+            .collect();
+        if let Some(atom) = atoms
+            .iter_mut()
+            .find(|atom| matches!(atom.row.body, DisplayBody::Information(_)))
+        {
+            let DisplayBody::Information(info) = &mut atom.row.body else {
+                unreachable!()
+            };
+            info.sections.push(DetailSection {
+                kind: SectionKind::Source,
+                sources: atom.row.sources.clone(),
+                contents,
+            });
+            info.expandable = true;
+            atom.visible = true;
+        } else {
+            atoms.push(self.atom(
+                Some(index),
+                None,
+                message.blocks.len(),
+                Self::info(
+                    InformationKind::Raw,
+                    None,
+                    String::new(),
+                    contents,
+                    SectionKind::Source,
+                    true,
+                ),
+                Operation::Annotation,
+                BlockIdentity::Unknown,
+            ));
+        }
     }
 
     fn item(&mut self, item: &TimelineItem, index: usize) -> Vec<Atom> {
@@ -593,8 +728,9 @@ impl Presentation {
                 message.role,
                 MessageRole::ToolResult | MessageRole::BashExecution
             ) {
+                let facts = message.result_presentation.as_ref();
                 let terminal = message.role == MessageRole::BashExecution
-                    || matches!(message.tool_name.as_deref(), Some("bash" | "Bash" | "exec"));
+                    || facts.is_some_and(|facts| facts.category == ToolCategory::Execute);
                 let kind = if terminal {
                     InformationKind::Terminal
                 } else {
@@ -614,43 +750,7 @@ impl Presentation {
                 {
                     contents.push(Content::text(error.to_owned()));
                 }
-                let mut summary = message
-                    .blocks
-                    .iter()
-                    .find_map(|b| match b {
-                        ContentBlock::Text(t) => Some(
-                            if let Ok(value) = serde_json::from_str::<serde_json::Value>(t) {
-                                let mut summary = tool_summary::input(
-                                    message.tool_name.as_deref().unwrap_or_default(),
-                                    &value,
-                                    "",
-                                );
-                                if summary.preview.is_empty() && summary.target.is_none() {
-                                    summary.preview = tool_summary::value_preview(&value);
-                                }
-                                summary
-                            } else {
-                                ToolSummary {
-                                    target: None,
-                                    preview: tool_summary::bounded(t),
-                                }
-                            },
-                        ),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                if terminal
-                    && let Some(command) = message
-                        .raw
-                        .get("command")
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|command| !command.trim().is_empty())
-                {
-                    summary = ToolSummary {
-                        target: None,
-                        preview: tool_summary::bounded(command),
-                    };
-                }
+                let summary = tool_summary::presentation(facts);
                 let mut body = Self::info(
                     kind,
                     message.tool_name.clone(),
@@ -661,15 +761,12 @@ impl Presentation {
                 );
                 if let DisplayBody::Information(info) = &mut body {
                     info.summary = summary;
+                    if let Some(facts) = facts {
+                        Self::terminal_details(info, facts);
+                    }
                     info.error = message.is_error || message.was_failed();
-                    let state = if message.role == MessageRole::BashExecution {
-                        terminal_state(message)
-                    } else if info.error {
-                        ActivityState::Failed
-                    } else {
-                        ActivityState::Succeeded
-                    };
-                    info.state = Some(state);
+                    let state = message.state;
+                    info.state = state;
                     info.execution_duration = match message.reported_duration {
                         Some(crate::domain::session::message::MessageDuration::ToolExecution(
                             elapsed,
@@ -679,7 +776,7 @@ impl Presentation {
                     info.timing = info
                         .execution_duration
                         .map(|elapsed| ActivityTiming::Reported { elapsed });
-                    info.error |= state == ActivityState::Failed;
+                    info.error |= state == Some(ActivityState::Failed);
                     if !owns_payload && !message.coverage.additional().is_empty() {
                         info.sections.push(DetailSection {
                             kind: SectionKind::Source,
@@ -692,22 +789,17 @@ impl Presentation {
                                 .collect(),
                         });
                     }
-                    if message.role == MessageRole::BashExecution {
-                        info.label = Some("bash".into());
-                        if let Some(command) = message
-                            .raw
-                            .get("command")
-                            .and_then(serde_json::Value::as_str)
-                        {
-                            info.sections.insert(
-                                0,
-                                DetailSection {
-                                    kind: SectionKind::Input,
-                                    sources: vec![],
-                                    contents: vec![Content::terminal(command)],
-                                },
-                            );
-                        }
+                    if message.role == MessageRole::BashExecution
+                        && let Some(command) = facts.and_then(|facts| facts.command.as_deref())
+                    {
+                        info.sections.insert(
+                            0,
+                            DetailSection {
+                                kind: SectionKind::Input,
+                                sources: vec![],
+                                contents: vec![Content::terminal(command)],
+                            },
+                        );
                     }
                 }
                 let op = if message.role == MessageRole::ToolResult {
@@ -721,7 +813,10 @@ impl Presentation {
                     .map(BlockIdentity::of)
                     .unwrap_or(BlockIdentity::Unknown);
                 let mut atom = self.atom(Some(index), None, 0, body, op, identity);
-                if message.blocks.is_empty() && message.failure_message().is_none() && !owns_payload
+                if message.blocks.is_empty()
+                    && message.failure_message().is_none()
+                    && !owns_payload
+                    && message.coverage.additional().is_empty()
                 {
                     atom.visible = false;
                     atom.operation = Operation::Boundary;
@@ -746,9 +841,7 @@ impl Presentation {
             }
             // An adapter-declared unproven ordinary envelope must remain
             // inspectable too. Never recover this fact by reading its JSON keys.
-            if message.coverage.owns_payload()
-                && matches!(message.role, MessageRole::User | MessageRole::Assistant)
-            {
+            if message.coverage.owns_payload() {
                 return vec![self.atom(
                     Some(index),
                     None,
@@ -797,26 +890,45 @@ impl Presentation {
                         ..atom.row.sources[0].clone()
                     })
                     .collect();
-                return vec![atom];
+                let mut atoms = vec![atom];
+                self.append_source_metadata(&mut atoms, message, index);
+                return atoms;
             }
             let mut atoms: Vec<_> = message
                 .blocks
                 .iter()
                 .enumerate()
                 .map(|(position, block)| {
-                    self.block(
+                    let mut atom = self.block(
                         block,
                         &message.role,
-                        Some(index),
-                        None,
-                        position,
+                        BlockLocation {
+                            timeline_index: Some(index),
+                            epoch: None,
+                            block_index: position,
+                        },
                         (position == 0)
                             .then(|| message.command.as_deref())
                             .flatten(),
-                    )
+                        match block {
+                            ContentBlock::ToolCall { id, .. } => message.tool_presentations.get(id),
+                            _ => None,
+                        },
+                    );
+                    atom.source_state = message.state;
+                    if !matches!(block, ContentBlock::ToolCall { .. })
+                        && let DisplayBody::Information(info) = &mut atom.row.body
+                    {
+                        info.state = message.state;
+                    }
+                    atom
                 })
                 .collect();
-            if message.role != MessageRole::Assistant {
+            if message.annotation {
+                for atom in &mut atoms {
+                    atom.operation = Operation::Annotation;
+                }
+            } else if message.role != MessageRole::Assistant {
                 for atom in &mut atoms {
                     atom.operation = Operation::Boundary;
                 }
@@ -864,6 +976,7 @@ impl Presentation {
                     BlockIdentity::Unknown,
                 ));
             }
+            self.append_source_metadata(&mut atoms, message, index);
             if matches!(
                 message.role,
                 MessageRole::User | MessageRole::Assistant | MessageRole::System
@@ -976,6 +1089,44 @@ impl Presentation {
                     || message.chars().any(char::is_whitespace)
                         && tool_summary::bounded(message) != *message,
             ),
+            TimelineItem::Hook(hook) => {
+                let mut body = Self::info(
+                    InformationKind::Hook {
+                        state: hook.state,
+                        live: hook.live,
+                    },
+                    Some(hook.event_name.clone()),
+                    tool_summary::bounded(hook.status_message.as_deref().unwrap_or_else(|| {
+                        hook.entries.first().map_or("", |entry| entry.text.as_str())
+                    })),
+                    hook.entries
+                        .iter()
+                        .map(|entry| Content::text(entry.text.clone()))
+                        .collect(),
+                    SectionKind::Detail,
+                    true,
+                );
+                if let DisplayBody::Information(info) = &mut body {
+                    info.error = hook.state == minipi_domain::session::hook::HookState::Failed;
+                    info.execution_duration = hook.duration;
+                    info.sections.push(DetailSection {
+                        kind: SectionKind::Source,
+                        sources: vec![],
+                        contents: vec![Content::json(&hook.raw)],
+                    });
+                }
+                body
+            }
+            TimelineItem::HookRetention(retained) => Self::info(
+                InformationKind::HookRetention {
+                    omitted: retained.omitted_observations,
+                },
+                None,
+                String::new(),
+                vec![],
+                SectionKind::Detail,
+                false,
+            ),
             TimelineItem::Unknown(item) => Self::info(
                 InformationKind::Raw,
                 Some(item.label.clone()),
@@ -993,7 +1144,12 @@ impl Presentation {
             body,
             // A local timing annotation must not sever an ask/confirm tool's
             // call/result correlation when that tool pauses for user input.
-            if matches!(item, TimelineItem::WorkDuration(_)) {
+            if matches!(
+                item,
+                TimelineItem::WorkDuration(_)
+                    | TimelineItem::Hook(_)
+                    | TimelineItem::HookRetention(_)
+            ) {
                 Operation::Annotation
             } else {
                 Operation::Boundary
@@ -1019,6 +1175,55 @@ impl Presentation {
         }
     }
 
+    fn park_stream(&mut self) {
+        let (Some(epoch), Some(producer)) = (self.stream_epoch, &self.stream_producer) else {
+            return;
+        };
+        if self.stream.is_empty() || self.stream.len() > 1024 {
+            return;
+        }
+        // Native identity bytes are bounded too; this cache is not an evidence
+        // store. Large identities simply forgo reading-state reuse.
+        if producer.len() > 4096
+            || self
+                .stream
+                .iter()
+                .any(|atom| matches!(&atom.identity, BlockIdentity::Tool(id) if id.len() > 4096))
+        {
+            return;
+        }
+        let blocks: Vec<_> = self
+            .stream
+            .iter()
+            .filter_map(|atom| {
+                let source = atom.row.sources.first()?;
+                Some((
+                    source.block_index,
+                    atom.identity.clone(),
+                    source.key,
+                    atom.row.key,
+                ))
+            })
+            .collect();
+        self.parked_streams.retain(|entry| entry.epoch != epoch);
+        while self.parked_streams.len() >= 128
+            || self
+                .parked_streams
+                .iter()
+                .map(|entry| entry.blocks.len())
+                .sum::<usize>()
+                + blocks.len()
+                > 1024
+        {
+            self.parked_streams.remove(0);
+        }
+        self.parked_streams.push(ParkedStream {
+            epoch,
+            producer: producer.clone(),
+            blocks,
+        });
+    }
+
     fn refresh_sources(&mut self, revision: TranscriptRead<'_>) {
         if self
             .source_revision
@@ -1030,6 +1235,7 @@ impl Presentation {
         let timeline = revision.timeline;
         self.call_counts.clear();
         self.result_counts.clear();
+        self.represented_tools.clear();
         self.committed_ids.clear();
         for item in timeline {
             if let Some(id) = message(item).and_then(|message| message.source_entry_id.as_ref()) {
@@ -1039,14 +1245,24 @@ impl Presentation {
                 message(item).filter(|m| m.visibility == MessageVisibility::Visible)
             {
                 for block in &message.blocks {
-                    if let ContentBlock::ToolCall { id, .. } = block {
+                    if let ContentBlock::ToolCall { id, name, .. } = block {
                         *self.call_counts.entry(id.clone()).or_default() += 1;
+                        self.represented_tools
+                            .entry(id.clone())
+                            .or_default()
+                            .insert(name.clone());
                     }
                 }
                 if message.role == MessageRole::ToolResult
                     && let Some(id) = &message.tool_call_id
                 {
                     *self.result_counts.entry(id.clone()).or_default() += 1;
+                    if let Some(name) = &message.tool_name {
+                        self.represented_tools
+                            .entry(id.clone())
+                            .or_default()
+                            .insert(name.clone());
+                    }
                 }
             }
         }
@@ -1098,9 +1314,47 @@ impl Presentation {
             } else {
                 self.item(item, index)
             };
+            if matching.is_none()
+                && let Some(current) =
+                    message(item).filter(|message| message.producer_message_id.is_some())
+            {
+                let candidates = old
+                    .iter()
+                    .filter(|old| {
+                        message(&old.value).is_some_and(|previous| {
+                            previous.producer_message_id == current.producer_message_id
+                                && previous.role == current.role
+                                && previous.tool_call_id == current.tool_call_id
+                                && previous.tool_name == current.tool_name
+                                && previous.observation_sequence == current.observation_sequence
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if let [previous] = candidates.as_slice() {
+                    for atom in &mut atoms {
+                        if let Some(previous) = previous.atoms.iter().find(|previous| {
+                            previous.identity == atom.identity
+                                && previous.row.sources[0].block_index
+                                    == atom.row.sources[0].block_index
+                        }) {
+                            atom.row.key = previous.row.key;
+                            for source in &mut atom.row.sources {
+                                source.key = previous.row.sources[0].key;
+                            }
+                            if let DisplayBody::Information(info) = &mut atom.row.body {
+                                for section in &mut info.sections {
+                                    for source in &mut section.sources {
+                                        source.key = previous.row.sources[0].key;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if matching.is_none() && let TimelineItem::Compaction(current) = item
                 && let Some(previous) = old.iter().find(|old| matches!(old.value.as_ref(), TimelineItem::Compaction(previous)
-                    if previous.id == current.id || current.summary.as_ref().and_then(|m| m.source_entry_id.as_ref()).is_some_and(|id| previous.summary.as_ref().and_then(|m| m.source_entry_id.as_ref()) == Some(id))))
+                    if previous.id == current.id || current.producer_id().is_some_and(|id| previous.producer_id() == Some(id))))
                 && let ([atom], [previous]) = (atoms.as_mut_slice(), previous.atoms.as_slice())
             {
                 atom.row.key = previous.row.key;
@@ -1111,10 +1365,58 @@ impl Presentation {
                     }
                 }
             }
+            let observation_matches = |candidate: &TimelineItem| match (item, candidate) {
+                (TimelineItem::Hook(current), TimelineItem::Hook(previous)) => {
+                    current.id == previous.id
+                }
+                (TimelineItem::HookRetention(current), TimelineItem::HookRetention(previous)) => {
+                    current.source_id == previous.source_id
+                }
+                _ => false,
+            };
+            if matching.is_none()
+                && matches!(item, TimelineItem::Hook(_) | TimelineItem::HookRetention(_))
+            {
+                let mut candidates = old.iter().filter(|old| observation_matches(&old.value));
+                if let Some(previous) = candidates.next()
+                    && candidates.next().is_none()
+                    && timeline
+                        .iter()
+                        .filter(|item| observation_matches(item))
+                        .count()
+                        == 1
+                    && let ([atom], [previous]) = (atoms.as_mut_slice(), previous.atoms.as_slice())
+                {
+                    atom.row.key = previous.row.key;
+                    for source in &mut atom.row.sources {
+                        source.key = previous.row.sources[0].key;
+                    }
+                    if let DisplayBody::Information(info) = &mut atom.row.body {
+                        for section in &mut info.sections {
+                            for source in &mut section.sources {
+                                source.key = previous.row.sources[0].key;
+                            }
+                        }
+                    }
+                }
+            }
             if matching.is_none() {
                 for handoff in revision.completed.iter().filter(|h| {
                     h.timeline_index == index
-                        && self.stream_epoch == Some((h.stream.epoch, h.stream.generation))
+                        && message(item).is_some_and(|message| {
+                            message.producer_message_id == h.stream.producer_message_id
+                        })
+                        && ((self.stream_epoch == Some((h.stream.epoch, h.stream.generation))
+                            && self.stream_producer == h.stream.producer_message_id)
+                            || h.stream
+                                .producer_message_id
+                                .as_ref()
+                                .is_some_and(|producer| {
+                                    self.parked_streams.iter().any(|entry| {
+                                        entry.epoch == (h.stream.epoch, h.stream.generation)
+                                            && &entry.producer == producer
+                                    })
+                                }))
                 }) {
                     for atom in &mut atoms {
                         let position = atom.row.sources[0].block_index;
@@ -1137,9 +1439,93 @@ impl Presentation {
                         {
                             continue;
                         }
-                        if let Some(previous) = self.stream.iter().find(|s| {
-                            s.row.sources[0].block_index == position && s.identity == atom.identity
-                        }) {
+                        let keys = (self.stream_epoch
+                            == Some((handoff.stream.epoch, handoff.stream.generation))
+                            && self.stream_producer == handoff.stream.producer_message_id)
+                            .then(|| {
+                                self.stream.iter().find(|s| {
+                                    s.row.sources[0].block_index == position
+                                        && s.identity == atom.identity
+                                })
+                            })
+                            .flatten()
+                            .map(|previous| (previous.row.sources[0].key, previous.row.key))
+                            .or_else(|| {
+                                self.parked_streams
+                                    .iter()
+                                    .find(|entry| {
+                                        entry.epoch
+                                            == (handoff.stream.epoch, handoff.stream.generation)
+                                            && Some(&entry.producer)
+                                                == handoff.stream.producer_message_id.as_ref()
+                                    })
+                                    .and_then(|entry| {
+                                        entry.blocks.iter().find(|(index, identity, _, _)| {
+                                            *index == position && *identity == atom.identity
+                                        })
+                                    })
+                                    .map(|(_, _, source, display)| (*source, *display))
+                            });
+                        if let Some((source_key, display_key)) = keys {
+                            atom.row.key = display_key;
+                            for source in &mut atom.row.sources {
+                                source.key = source_key;
+                            }
+                            if let DisplayBody::Information(info) = &mut atom.row.body {
+                                for section in &mut info.sections {
+                                    for source in &mut section.sources {
+                                        source.key = source_key;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Native previews may finish before a committed entry ID exists.
+            // Exact producer ownership and compatible sparse slots authorize
+            // that handoff, never equal text or an adjacent message.
+            if let Some(current) =
+                message(item).filter(|message| message.producer_message_id.is_some())
+            {
+                let unique = timeline
+                    .iter()
+                    .filter_map(message)
+                    .filter(|other| {
+                        other.producer_message_id == current.producer_message_id
+                            && other.role == current.role
+                            && other.tool_call_id == current.tool_call_id
+                            && other.tool_name == current.tool_name
+                            && other.observation_sequence == current.observation_sequence
+                    })
+                    .count()
+                    == 1;
+                if unique {
+                    for atom in &mut atoms {
+                        let position = atom.row.sources[0].block_index;
+                        let candidates = self
+                            .live
+                            .iter()
+                            .filter(|(live, _)| {
+                                live.message.producer_message_id == current.producer_message_id
+                                    && live.message.role == current.role
+                                    && live.message.tool_call_id == current.tool_call_id
+                                    && live.message.tool_name == current.tool_name
+                                    && live.message.observation_sequence
+                                        == current.observation_sequence
+                                    && (live.block_offset == Some(position)
+                                        || (live.block_indices.is_some()
+                                            && matches!(
+                                                current.role,
+                                                MessageRole::ToolResult
+                                                    | MessageRole::BashExecution
+                                            )))
+                            })
+                            .collect::<Vec<_>>();
+                        if let [(_, previous)] = candidates.as_slice()
+                            && let Some(previous) =
+                                previous.iter().find(|old| old.identity == atom.identity)
+                        {
                             atom.row.key = previous.row.key;
                             for source in &mut atom.row.sources {
                                 source.key = previous.row.sources[0].key;
@@ -1192,6 +1578,29 @@ impl Presentation {
                     }
                 }
             }
+            for atom in &mut atoms {
+                if let Operation::Call(id) = &atom.operation
+                    && self.call_counts.get(id) == Some(&1)
+                    && let DisplayBody::Information(info) = &mut atom.row.body
+                    && let Some(name) = &info.label
+                    && let Some(previous) = self.activity_calls.get(&(id.clone(), name.clone()))
+                    && revision
+                        .activities
+                        .get(id)
+                        .and_then(|a| a.invocation_args.as_ref())
+                        .is_none_or(|args| Arc::ptr_eq(args, &previous.arguments))
+                {
+                    atom.row.key = previous.atom.row.key;
+                    for source in &mut atom.row.sources {
+                        source.key = previous.atom.row.sources[0].key;
+                    }
+                    for section in &mut info.sections {
+                        for source in &mut section.sources {
+                            source.key = previous.atom.row.sources[0].key;
+                        }
+                    }
+                }
+            }
             Self::remap(&mut atoms, index);
             self.committed.push(CachedItem {
                 value: matching
@@ -1215,6 +1624,7 @@ impl Presentation {
         self.stream_source_revision = self.source_revision.clone();
         let semantics = revision.active.or(revision.retained);
         let epoch = semantics.map(|s| (s.epoch, s.generation));
+        self.stream_producer = semantics.and_then(|s| s.producer_message_id.clone());
         let old = std::mem::take(&mut self.stream);
         if !revision.live_messages.is_empty() {
             let previous = std::mem::take(&mut self.live);
@@ -1237,8 +1647,7 @@ impl Presentation {
                     let local = atom.row.sources[0].block_index;
                     if let Some((_, old_atoms)) = old
                         && let Some(old) = old_atoms.iter().find(|old| {
-                            old.row.sources[0].block_index
-                                == local.saturating_add(live.block_offset.unwrap_or(0))
+                            old.row.sources[0].block_index == live.source_index(local)
                                 && old.identity == atom.identity
                         })
                     {
@@ -1249,14 +1658,9 @@ impl Presentation {
                     }
                     for source in &mut atom.row.sources {
                         source.timeline_index = None;
-                        source.block_index = source
-                            .block_index
-                            .saturating_add(live.block_offset.unwrap_or(0));
+                        source.block_index = live.source_index(source.block_index);
                     }
                     if let DisplayBody::Information(info) = &mut atom.row.body {
-                        if live.streaming && live.message.role == MessageRole::ToolResult {
-                            info.state = Some(ActivityState::Running);
-                        }
                         for section in &mut info.sections {
                             section.sources = atom.row.sources.clone();
                         }
@@ -1284,6 +1688,8 @@ impl Presentation {
                 message.tool_call_id = active.tool_call_id.clone();
                 message.tool_name = active.tool_name.clone();
                 message.is_error = active.is_error;
+                message.state = stream.state;
+                message.result_presentation = stream.result_presentation.clone();
                 let mut atom = self.item(&TimelineItem::Message(message), 0).remove(0);
                 let previous = (self.stream_epoch == epoch)
                     .then(|| old.first())
@@ -1316,11 +1722,7 @@ impl Presentation {
                     });
                 }
                 if let DisplayBody::Information(info) = &mut atom.row.body {
-                    info.state = Some(if active.is_error {
-                        ActivityState::Failed
-                    } else {
-                        ActivityState::Running
-                    });
+                    info.state = stream.state;
                     for section in &mut info.sections {
                         section.sources = atom.row.sources.clone();
                     }
@@ -1331,7 +1733,26 @@ impl Presentation {
                 return;
             }
             for (position, block) in &stream.blocks {
-                let mut atom = self.block(block, &role, None, epoch.map(|e| e.0), *position, None);
+                let mut atom = self.block(
+                    block,
+                    &role,
+                    BlockLocation {
+                        timeline_index: None,
+                        epoch: epoch.map(|e| e.0),
+                        block_index: *position,
+                    },
+                    None,
+                    match block {
+                        ContentBlock::ToolCall { id, .. } => stream.tool_presentations.get(id),
+                        _ => None,
+                    },
+                );
+                atom.source_state = stream.state;
+                if !matches!(block, ContentBlock::ToolCall { .. })
+                    && let DisplayBody::Information(info) = &mut atom.row.body
+                {
+                    info.state = stream.state;
+                }
                 if role != MessageRole::Assistant {
                     atom.operation = Operation::Boundary;
                 }
@@ -1354,6 +1775,28 @@ impl Presentation {
                         }
                     }
                 }
+                if unique
+                    && let Some(entry) = self.parked_streams.iter().find(|entry| {
+                        Some(entry.epoch) == epoch
+                            && Some(&entry.producer) == self.stream_producer.as_ref()
+                    })
+                    && let Some((_, _, source, display)) =
+                        entry.blocks.iter().find(|(index, identity, _, _)| {
+                            *index == *position && *identity == atom.identity
+                        })
+                {
+                    atom.row.key = *display;
+                    for reference in &mut atom.row.sources {
+                        reference.key = *source;
+                    }
+                    if let DisplayBody::Information(info) = &mut atom.row.body {
+                        for section in &mut info.sections {
+                            for reference in &mut section.sources {
+                                reference.key = *source;
+                            }
+                        }
+                    }
+                }
                 self.stream.push(atom);
             }
         }
@@ -1366,6 +1809,18 @@ impl Presentation {
         conversation: TranscriptRead<'_>,
         may_form: impl Fn(&DisplayRow, &DisplayRow) -> bool,
     ) -> bool {
+        // Native producers can interleave several identified drafts. Project
+        // sparse slots through the same producer-keyed live path used by child
+        // transcripts, without changing canonical history or losing old previews.
+        let native_live = Self::native_previews(conversation);
+        let conversation = TranscriptRead {
+            live_messages: if native_live.is_empty() {
+                conversation.live_messages
+            } else {
+                &native_live
+            },
+            ..conversation
+        };
         self.previous_rows = None;
         self.changed_rows = None;
         let previous_source_revision = self.source_revision.clone();
@@ -1378,10 +1833,32 @@ impl Presentation {
             // Canonical record IDs are session-local. A different child must
             // never inherit the previous child's disclosure through equal IDs.
             self.live.clear();
+            self.activity_calls.clear();
+            self.parked_streams.clear();
+            self.stream_producer = None;
+            self.stream.clear();
+            self.stream_epoch = None;
+            self.stream_revision = None;
         }
         // A commit receipt can arrive together with history. Update only its
         // metadata before refreshing sources, keeping the previous live rows.
         for (old, _) in &mut self.live {
+            if let Some(message) =
+                conversation
+                    .timeline
+                    .iter()
+                    .filter_map(message)
+                    .find(|message| {
+                        old.message.producer_message_id.is_some()
+                            && old.message.producer_message_id == message.producer_message_id
+                            && old.message.role == message.role
+                            && old.message.tool_call_id == message.tool_call_id
+                            && old.message.tool_name == message.tool_name
+                            && old.message.observation_sequence == message.observation_sequence
+                    })
+            {
+                old.canonical_id.clone_from(&message.source_entry_id);
+            }
             if let Some(incoming) = conversation
                 .live_messages
                 .iter()
@@ -1391,16 +1868,50 @@ impl Presentation {
                 old.block_offset = incoming.block_offset;
             }
         }
+        self.park_stream();
         self.refresh_sources(conversation);
         self.refresh_stream(conversation);
+        // Switched drafts retain keys, never their formatted bodies. Prune on
+        // stream-only changes as well as canonical source mutations.
+        let mut active_keys = self
+            .committed
+            .iter()
+            .flat_map(|item| &item.atoms)
+            .chain(&self.stream)
+            .map(|atom| atom.row.key)
+            .collect::<HashSet<_>>();
+        self.thinking_cache
+            .retain(|key, _| active_keys.contains(key));
+        let child_keys = self
+            .thinking_keys
+            .iter()
+            .filter(|((parent, _), _)| active_keys.contains(parent))
+            .map(|(_, (_, child))| *child)
+            .collect::<Vec<_>>();
+        active_keys.extend(child_keys);
+        self.execution_cache
+            .retain(|key, _| active_keys.contains(key));
+        // Evict derived identities together with their bounded parked owner,
+        // including when only the streaming revision advances.
+        let mut surviving = self
+            .committed
+            .iter()
+            .flat_map(|item| &item.atoms)
+            .chain(&self.stream)
+            .map(|atom| atom.row.key)
+            .collect::<HashSet<_>>();
+        surviving.extend(
+            self.parked_streams
+                .iter()
+                .flat_map(|entry| entry.blocks.iter().map(|(_, _, _, key)| *key)),
+        );
+        self.thinking_keys
+            .retain(|(key, _), _| surviving.contains(key));
+        surviving.extend(self.thinking_keys.values().map(|(_, key)| *key));
+        self.execution_keys
+            .retain(|(key, _), _| surviving.contains(key));
         let mut committed_fold_changed = false;
         if previous_source_revision != self.source_revision {
-            let mut surviving = self.committed.iter().flat_map(|item| &item.atoms).chain(&self.stream).map(|atom| atom.row.key).collect::<HashSet<_>>();
-            self.thinking_keys.retain(|(key, _), _| surviving.contains(key));
-            self.thinking_cache.retain(|key, _| surviving.contains(key));
-            surviving.extend(self.thinking_keys.values().map(|(_, key)| *key));
-            self.execution_keys.retain(|(key, _), _| surviving.contains(key));
-            self.execution_cache.retain(|key, _| surviving.contains(key));
             let atoms = self.committed.iter().flat_map(|item| item.atoms.iter().cloned()).collect();
             self.folded_committed = self.fold_execution(atoms, conversation);
         } else if let Some(last) = self.committed.last()
@@ -1415,7 +1926,58 @@ impl Presentation {
             self.folded_committed.truncate(tail_start);
             self.folded_committed.extend(folded);
         }
-        let stream = self.fold_execution(self.stream.clone(), conversation);
+        let mut stream = self.fold_execution(self.stream.clone(), conversation);
+        // ToolStart owns an invocation independently of the single message stream.
+        // Only original typed arguments authorize a row; progress JSON is opaque.
+        let previous_calls = std::mem::take(&mut self.activity_calls);
+        for (id, activity) in conversation.activities {
+            let Some(arguments) = &activity.invocation_args else {
+                continue;
+            };
+            if activity.kind != ActivityKind::Tool || activity.history_derived {
+                continue;
+            }
+            let identity = (id.clone(), activity.label.clone());
+            let represented = self.represented_tools.get(id).is_some_and(|names| names.contains(&activity.label))
+                || stream.iter().any(|atom| {
+                    matches!(&atom.operation, Operation::Call(other) | Operation::Result(other) if other == id)
+                        && matches!(&atom.row.body, DisplayBody::Information(info) if info.label.as_deref() == Some(activity.label.as_str()))
+                });
+            if represented {
+                continue;
+            }
+            let atom = if let Some(previous) = previous_calls
+                .get(&identity)
+                .filter(|previous| Arc::ptr_eq(&previous.arguments, arguments))
+            {
+                previous.atom.clone()
+            } else {
+                self.block(
+                    &ContentBlock::ToolCall {
+                        id: id.clone(),
+                        name: activity.label.clone(),
+                        arguments: arguments.as_ref().clone(),
+                        argument_buffer: String::new(),
+                    },
+                    &MessageRole::Assistant,
+                    BlockLocation {
+                        timeline_index: None,
+                        epoch: None,
+                        block_index: 0,
+                    },
+                    None,
+                    None,
+                )
+            };
+            self.activity_calls.insert(
+                identity,
+                ActivityCall {
+                    arguments: arguments.clone(),
+                    atom: atom.clone(),
+                },
+            );
+            stream.push(atom);
+        }
         let placeholder = !conversation.streaming_hidden
             && conversation.work_started_at.is_none()
             && *conversation.phase == ConversationPhase::Streaming
@@ -1447,8 +2009,9 @@ impl Presentation {
             .collect();
         // Count the actual input blocks, even when a boundary-role message
         // renders as one result atom. A nested duplicate still invalidates pairing.
-        let stream_call_ids: Vec<_> = conversation
+        let mut stream_call_ids: Vec<_> = conversation
             .streaming
+            .filter(|_| conversation.live_messages.is_empty())
             .filter(|_| !conversation.streaming_hidden)
             .into_iter()
             .flat_map(|stream| stream.blocks.values())
@@ -1462,6 +2025,24 @@ impl Presentation {
                 _ => None,
             })
             .collect();
+        let mut activity_call_ids: Vec<_> = self
+            .activity_calls
+            .keys()
+            .map(|(id, _)| id.clone())
+            .collect();
+        activity_call_ids.sort();
+        stream_call_ids.extend(activity_call_ids);
+        let observation_order = self
+            .live
+            .iter()
+            .map(|(live, _)| {
+                (
+                    live.key.clone(),
+                    live.message.observation_sequence,
+                    live.message.block_sequences.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
         // Text/argument token updates alter only the cached tail. Matching and
         // committed payloads are untouched until operation topology changes.
         if !committed_fold_changed
@@ -1471,6 +2052,12 @@ impl Presentation {
             && stream_call_ids == self.stream_call_ids
             && placeholder == self.projected_placeholder
             && work_timer == self.projected_work_timer
+            && observation_order == self.projected_observation_order
+            && conversation.activities.iter().all(|(id, activity)| {
+                self.observed_tool_identities
+                    .get(id)
+                    .is_none_or(|(_, _, _, sequence)| sequence == &activity.start_sequence)
+            })
             && (!self.pending
                 || self
                     .pending_pairs
@@ -1508,12 +2095,29 @@ impl Presentation {
                     let tool_row = self
                         .tool_rows
                         .iter()
-                        .find(|(row_index, _, _)| *row_index == index);
-                    if let Some((_, id, settled)) = tool_row
+                        .find(|(row_index, _, _, _)| *row_index == index);
+                    if let Some((_, id, settled, owns_output)) = tool_row
                         && let DisplayBody::Information(info) = &mut row.body
                     {
-                        let state = Self::tool_state(conversation, id, *settled);
-                        info.state = Some(state);
+                        let state = Self::tool_state(
+                            conversation,
+                            id,
+                            info.label.as_deref(),
+                            *settled,
+                            *owns_output,
+                        );
+                        if !owns_output
+                            && let Some(facts) = conversation
+                                .activities
+                                .get(id)
+                                .filter(|activity| {
+                                    info.label.as_deref() == Some(activity.label.as_str())
+                                })
+                                .and_then(|activity| activity.presentation.as_ref())
+                        {
+                            Self::apply_tool_presentation(info, facts);
+                        }
+                        info.state = state;
                         // The live atom is rebuilt from source blocks and never
                         // carries the observation-owned annotations that
                         // refresh_tool_states keeps on the row: local timing, the
@@ -1540,7 +2144,11 @@ impl Presentation {
                                     .collect();
                                 info.sections
                                     .retain(|section| section.kind != SectionKind::Output);
-                                if state == ActivityState::Running {
+                                if conversation.activities.get(id).is_some_and(|activity| {
+                                    info.label.as_deref() == Some(activity.label.as_str())
+                                        && (state == Some(ActivityState::Running)
+                                            || activity.output_final)
+                                }) {
                                     info.sections.extend(observed);
                                 }
                             }
@@ -1580,6 +2188,7 @@ impl Presentation {
                 self.placeholder_key = Some(self.allocate().1);
             }
             atoms.push(Atom {
+                source_state: None,
                 row: DisplayRow {
                     key: self.placeholder_key.unwrap(),
                     sources: vec![],
@@ -1594,26 +2203,6 @@ impl Presentation {
             self.placeholder_key = None;
         }
         atoms.extend(stopped_duration);
-        if work_timer {
-            let key = match self.work_timer_key {
-                Some(key) => key,
-                None => {
-                    let key = self.allocate().1;
-                    self.work_timer_key = Some(key);
-                    key
-                }
-            };
-            atoms.push(Atom {
-                row: DisplayRow {
-                    key,
-                    sources: vec![],
-                    body: DisplayBody::LiveWorkTimer,
-                },
-                operation: Operation::Boundary,
-                identity: BlockIdentity::Unknown,
-                visible: true,
-            });
-        }
         #[cfg(any(test, feature = "test-support"))]
         {
             self.matched_atoms += atoms.len();
@@ -1657,6 +2246,12 @@ impl Presentation {
             {
                 continue;
             }
+            if !matches!((&atoms[call[0]].row.body, &atoms[result[0]].row.body),
+                (DisplayBody::Information(input), DisplayBody::Information(output))
+                if input.label.as_deref().is_some_and(|name| !name.is_empty()) && input.label == output.label)
+            {
+                continue;
+            }
             let mut sources = atoms[call[0]]
                 .row
                 .sources
@@ -1674,7 +2269,13 @@ impl Presentation {
             }
         }
         let consumed: HashSet<_> = pairs.values().copied().collect();
+        let activity_keys: HashSet<_> = self
+            .activity_calls
+            .values()
+            .map(|call| call.atom.row.key)
+            .collect();
         let mut rows = Vec::with_capacity(atoms.len());
+        let mut row_segments = Vec::with_capacity(atoms.len());
         self.tool_rows.clear();
         for (i, atom) in atoms.iter().enumerate() {
             if !atom.visible || consumed.contains(&i) {
@@ -1691,17 +2292,114 @@ impl Presentation {
             }
             if let Operation::Call(id) | Operation::Result(id) = &atom.operation
                 && !id.trim().is_empty()
-                && self.call_counts.get(id).copied().unwrap_or_default()
+                && ((self.call_counts.get(id).copied().unwrap_or_default()
                     + stream_calls.get(id.as_str()).copied().unwrap_or_default()
                     <= 1
-                && results
-                    .get(id.as_str())
-                    .is_none_or(|results| results.len() <= 1)
+                    && results
+                        .get(id.as_str())
+                        .is_none_or(|results| results.len() <= 1))
+                    || activity_keys.contains(&atom.row.key))
                 && let DisplayBody::Information(info) = &row.body
             {
-                self.tool_rows.push((rows.len(), id.clone(), info.state));
+                self.tool_rows.push((
+                    rows.len(),
+                    id.clone(),
+                    info.state,
+                    matches!(atom.operation, Operation::Result(_)) || pairs.contains_key(&i),
+                ));
             }
             rows.push(row);
+            row_segments.push(segments[i]);
+        }
+        // Only parallel, explicitly observed invocations within the same
+        // uninterrupted action island may move. Canonical source positions,
+        // pairing and every authored/opaque boundary remain unchanged.
+        let mut ordered = Vec::new();
+        for (index, id, _, owns_output) in &self.tool_rows {
+            let row = &rows[*index];
+            let DisplayBody::Information(info) = &row.body else {
+                continue;
+            };
+            let Some(activity) = conversation.activities.get(id).filter(|activity| {
+                activity.kind == ActivityKind::Tool
+                    && info.label.as_deref() == Some(activity.label.as_str())
+                    && !activity.history_derived
+            }) else {
+                continue;
+            };
+            let Some(sequence) = activity.start_sequence else {
+                continue;
+            };
+            // Result-only receipts do not prove which reused invocation began
+            // them. A canonical call must carry the exact original arguments.
+            let has_input = info
+                .sections
+                .iter()
+                .any(|section| section.kind == SectionKind::Input);
+            let exact_input = self.activity_calls.get(&(id.clone(), activity.label.clone())).is_some_and(|call| {
+                call.atom.row.key == row.key && activity.invocation_args.as_ref().is_some_and(|args| Arc::ptr_eq(&call.arguments, args))
+            }) || row.sources.iter().any(|source| source.timeline_index.and_then(|position| conversation.timeline.get(position)).is_some_and(|item| {
+                let message = match item { TimelineItem::Message(message) | TimelineItem::HistoryMessage(message) => message, _ => return false };
+                message.blocks.iter().any(|block| matches!(block, ContentBlock::ToolCall { id: candidate, name, arguments, .. } if candidate == id && name == &activity.label && activity.invocation_args.as_ref().is_some_and(|args| args.as_ref() == arguments)))
+            }));
+            if has_input
+                && exact_input
+                && (!*owns_output || self.call_counts.get(id).copied().unwrap_or_default() == 1)
+            {
+                ordered.push((*index, sequence));
+            }
+        }
+        let mut begin = 0;
+        while begin < ordered.len() {
+            let mut end = begin + 1;
+            while end < ordered.len()
+                && ordered[end].0 == ordered[end - 1].0 + 1
+                && row_segments[ordered[end].0] == row_segments[ordered[begin].0]
+            {
+                end += 1;
+            }
+            let mut island = ordered[begin..end]
+                .iter()
+                .map(|(index, sequence)| (*sequence, *index, rows[*index].clone()))
+                .collect::<Vec<_>>();
+            island.sort_by_key(|(sequence, _, _)| *sequence);
+            let destinations = ordered[begin..end]
+                .iter()
+                .map(|(index, _)| *index)
+                .collect::<Vec<_>>();
+            let mapping = island
+                .iter()
+                .zip(&destinations)
+                .map(|((_, old, _), new)| (*old, *new))
+                .collect::<HashMap<_, _>>();
+            for ((_, _, row), destination) in island.into_iter().zip(destinations) {
+                rows[destination] = row;
+            }
+            for (index, _, _, _) in &mut self.tool_rows {
+                if let Some(new) = mapping.get(index) {
+                    *index = *new;
+                }
+            }
+            begin = end;
+        }
+        self.place_observed_rows(&mut rows, conversation);
+        if work_timer {
+            let key = match self.work_timer_key {
+                Some(key) => key,
+                None => {
+                    let key = self.allocate().1;
+                    self.work_timer_key = Some(key);
+                    key
+                }
+            };
+            // This footer describes current work, not a source observation.
+            // Append after placement so an older preview/tool cannot anchor it
+            // ahead of a newly committed user message.
+            rows.push(DisplayRow {
+                key,
+                sources: vec![],
+                body: DisplayBody::LiveWorkTimer,
+            });
         }
         self.stream_display = rows
             .iter()
@@ -1716,6 +2414,7 @@ impl Presentation {
         self.projected_sources = self.source_revision.clone();
         self.stream_topology = topology;
         self.stream_call_ids = stream_call_ids;
+        self.projected_observation_order = observation_order;
         self.projected_placeholder = placeholder;
         self.projected_work_timer = work_timer;
         // State is an observation of the existing activity owner. It neither
@@ -1767,7 +2466,13 @@ impl Presentation {
                                 .filter(|(position, _)| {
                                     candidate != index || *position > source.block_index
                                 })
-                                .map(|(_, block)| block),
+                                .filter_map(|(_, block)| match block {
+                                    ContentBlock::ToolCall { id, .. } => {
+                                        message.tool_presentations.get(id)
+                                    }
+                                    _ => None,
+                                })
+                                .flat_map(|facts| facts.execution_sources.iter().cloned()),
                         );
                     }
                 }
@@ -1775,7 +2480,12 @@ impl Presentation {
                     && !conversation.streaming_hidden
                     && let Some(stream) = conversation.streaming
                 {
-                    evidence.extend(stream.blocks.values());
+                    evidence.extend(
+                        stream
+                            .tool_presentations
+                            .values()
+                            .flat_map(|facts| facts.execution_sources.iter().cloned()),
+                    );
                 }
             } else if let Some(ix) = self.live.iter().position(|(_, atoms)| {
                 atoms
@@ -1794,7 +2504,13 @@ impl Presentation {
                                         || position.saturating_add(live.block_offset.unwrap_or(0))
                                             > source.block_index
                                 })
-                                .map(|(_, block)| block),
+                                .filter_map(|(_, block)| match block {
+                                    ContentBlock::ToolCall { id, .. } => {
+                                        live.message.tool_presentations.get(id)
+                                    }
+                                    _ => None,
+                                })
+                                .flat_map(|facts| facts.execution_sources.iter().cloned()),
                         );
                     }
                 }
@@ -1804,11 +2520,14 @@ impl Presentation {
                         .blocks
                         .iter()
                         .filter(|(position, _)| **position > source.block_index)
-                        .map(|(_, block)| block),
+                        .filter_map(|(_, block)| match block {
+                            ContentBlock::ToolCall { id, .. } => stream.tool_presentations.get(id),
+                            _ => None,
+                        })
+                        .flat_map(|facts| facts.execution_sources.iter().cloned()),
                 );
             }
-            evidence.retain(|block| matches!(block, ContentBlock::ToolCall { .. }));
-            let workflow_blocks = source
+            let source_message = source
                 .timeline_index
                 .and_then(|index| conversation.timeline.get(index))
                 .and_then(message)
@@ -1816,7 +2535,6 @@ impl Presentation {
                     message.role == MessageRole::Assistant
                         && message.visibility == MessageVisibility::Visible
                 })
-                .map(|message| message.blocks.as_slice())
                 .or_else(|| {
                     self.live
                         .iter()
@@ -1825,31 +2543,41 @@ impl Presentation {
                                 .iter()
                                 .any(|atom| atom.row.sources.iter().any(|s| s.key == source.key))
                         })
-                        .map(|(live, _)| live.message.blocks.as_slice())
-                })
-                .unwrap_or_default();
+                        .map(|(live, _)| &live.message)
+                });
+            let designation = source_message.and_then(|message| {
+                let ContentBlock::Text(original) = message.blocks.get(source.block_index)? else {
+                    return None;
+                };
+                let ranges = message.execution_ranges.get(&source.block_index)?;
+                Some((original.clone(), ranges.clone()))
+            });
             if let Some(cached) = self.execution_cache.get(&atom.row.key)
                 && cached.original == atom.row
-                && cached.workflow_blocks == workflow_blocks
-                && cached.evidence.iter().eq(evidence.iter().copied())
+                && cached.state == atom.source_state
+                && cached.designation == designation
+                && cached.evidence == evidence
             {
                 output.extend(cached.children.iter().cloned());
                 continue;
             }
             let mut ranges = execution::ranges(text, &evidence);
-            if let Some((block_index, range)) = execution::workflow_range(workflow_blocks)
-                && block_index == source.block_index
-                && let Some(ContentBlock::Text(original)) = workflow_blocks.get(block_index)
-            {
-                // Tagged reasoning can leave a prose slice of this source block.
-                // Translate original offsets only for an unambiguous exact slice.
+            if let Some((original, designated)) = &designation {
+                // Translate only an unambiguous exact slice of original source.
                 let mut matches = original.match_indices(text.as_ref());
                 if let Some((offset, _)) = matches.next()
                     && matches.next().is_none()
-                    && range.start >= offset
-                    && range.end <= offset + text.len()
                 {
-                    ranges.push(range.start - offset..range.end - offset);
+                    for range in designated {
+                        if range.start < range.end
+                            && range.start >= offset
+                            && range.end <= offset + text.len()
+                            && original.is_char_boundary(range.start)
+                            && original.is_char_boundary(range.end)
+                        {
+                            ranges.push(range.start - offset..range.end - offset);
+                        }
+                    }
                 }
             }
             let designated = ranges.clone();
@@ -1868,15 +2596,15 @@ impl Presentation {
                 }
             }
             let ranges = merged;
-            let cached_evidence = evidence.into_iter().cloned().collect();
-            let workflow_blocks = workflow_blocks.to_vec();
+            let cached_evidence = evidence;
             if ranges.is_empty() {
                 self.execution_cache.insert(
                     atom.row.key,
                     ExecutionProjection {
                         original: atom.row.clone(),
+                        state: atom.source_state,
                         evidence: cached_evidence,
-                        workflow_blocks,
+                        designation,
                         children: vec![atom.clone()],
                     },
                 );
@@ -1931,6 +2659,7 @@ impl Presentation {
                         true,
                     );
                     if let DisplayBody::Information(info) = &mut body {
+                        info.state = atom.source_state;
                         info.sections[0].sources = child.row.sources.clone();
                     }
                     body
@@ -1948,8 +2677,9 @@ impl Presentation {
                 original.key,
                 ExecutionProjection {
                     original,
+                    state: atom.source_state,
                     evidence: cached_evidence,
-                    workflow_blocks,
+                    designation,
                     children: output[output_start..].to_vec(),
                 },
             );
@@ -1975,30 +2705,79 @@ impl Presentation {
         {
             self.tool_state_refreshes += 1;
         }
+        self.observed_tool_identities = tool_activities()
+            .map(|(id, activity)| {
+                (
+                    id.clone(),
+                    (
+                        activity.label.clone(),
+                        activity.kind,
+                        activity.invocation_args.clone(),
+                        activity.start_sequence,
+                    ),
+                )
+            })
+            .collect();
         self.observed_tool_states = tool_activities()
             .map(|(id, activity)| (id.clone(), (activity.state, activity.execution_duration)))
             .collect();
         let mut outputs = HashMap::new();
-        for (_, id, settled) in &self.tool_rows {
-            if settled.is_none()
-                && Self::tool_state(conversation, id, *settled) == ActivityState::Running
+        for (index, id, settled, owns_output) in &self.tool_rows {
+            let label = match &self.rows[*index].body {
+                DisplayBody::Information(info) => info.label.as_deref(),
+                _ => None,
+            };
+            if !owns_output
                 && let Some(activity) = conversation.activities.get(id)
+                && label == Some(activity.label.as_str())
+                && (Self::tool_state(conversation, id, label, *settled, *owns_output)
+                    == Some(ActivityState::Running)
+                    || activity.output_final)
             {
                 // Deferred call/result pairs may share an ID. Clone its latest
                 // only once, and never let a settled row mask a live consumer.
                 outputs
                     .entry(id.clone())
-                    .or_insert_with(|| activity.latest.clone());
+                    .or_insert_with(|| (activity.output.clone(), activity.output_final));
             }
         }
         self.observed_tool_outputs = outputs;
+        self.observed_tool_presentations = self
+            .tool_rows
+            .iter()
+            .filter_map(|(_, id, _, _)| {
+                conversation
+                    .activities
+                    .get(id)
+                    .map(|activity| (id.clone(), activity.presentation.clone()))
+            })
+            .collect();
         self.observed_tool_timings = conversation.tool_timings.cloned().unwrap_or_default();
         self.observed_phase = Some(conversation.phase.clone());
-        for (index, id, settled) in &self.tool_rows {
+        for (index, id, settled, owns_output) in &self.tool_rows {
             let DisplayBody::Information(info) = &mut self.rows[*index].body else {
                 continue;
             };
-            let state = Self::tool_state(conversation, id, *settled);
+            let state = Self::tool_state(
+                conversation,
+                id,
+                info.label.as_deref(),
+                *settled,
+                *owns_output,
+            );
+            if !owns_output
+                && let Some(facts) = conversation
+                    .activities
+                    .get(id)
+                    .filter(|activity| info.label.as_deref() == Some(activity.label.as_str()))
+                    .and_then(|activity| activity.presentation.as_ref())
+            {
+                let before = info.clone();
+                Self::apply_tool_presentation(info, facts);
+                if *info != before {
+                    changed.push(*index);
+                }
+            }
             let timing = info
                 .execution_duration
                 .or_else(|| {
@@ -2024,36 +2803,20 @@ impl Presentation {
                 });
             // Partial output belongs to the actual invocation, before group caching.
             // A settled result remains the sole authority for completed output.
-            if settled.is_none() {
+            if !owns_output {
                 let mut sections = info.sections.clone();
                 sections.retain(|section| section.kind != SectionKind::Output);
-                if state == ActivityState::Running
-                    && let Some(content) = conversation
-                        .activities
-                        .get(id)
-                        .and_then(|activity| activity.latest.as_ref())
-                        .and_then(|latest| latest.get("content"))
-                        .and_then(|content| content.as_array())
+                if let Some(activity) = conversation.activities.get(id)
+                    && info.label.as_deref() == Some(activity.label.as_str())
+                    && (state == Some(ActivityState::Running) || activity.output_final)
+                    && let Some(blocks) = activity.output.as_ref()
                 {
-                    let blocks = content
-                        .iter()
-                        .map(|block| match block["type"].as_str() {
-                            Some("text") => ContentBlock::Text(
-                                block["text"].as_str().unwrap_or_default().into(),
-                            ),
-                            Some("image") => ContentBlock::Image {
-                                mime_type: block["mimeType"].as_str().map(str::to_owned),
-                                data: block["data"].as_str().map(str::to_owned),
-                            },
-                            _ => ContentBlock::Unknown(block.clone()),
-                        })
-                        .collect::<Vec<_>>();
                     sections.push(DetailSection {
                         kind: SectionKind::Output,
                         sources: info.sections[0].sources.clone(),
                         contents: Content::blocks(
-                            &blocks,
-                            matches!(info.label.as_deref(), Some("bash" | "Bash" | "exec")),
+                            blocks,
+                            info.summary.category == ToolCategory::Execute,
                         ),
                     });
                 }
@@ -2062,8 +2825,8 @@ impl Presentation {
                     changed.push(*index);
                 }
             }
-            if info.state != Some(state) || info.timing != timing {
-                info.state = Some(state);
+            if info.state != state || info.timing != timing {
+                info.state = state;
                 info.timing = timing;
                 changed.push(*index);
             }
@@ -2086,39 +2849,66 @@ impl Presentation {
             || activities().any(|(id, activity)| {
                 self.observed_tool_states.get(id)
                     != Some(&(activity.state, activity.execution_duration))
+                    || self.observed_tool_identities.get(id).is_none_or(
+                        |(name, kind, invocation, sequence)| {
+                            name != &activity.label
+                                || kind != &activity.kind
+                                || sequence != &activity.start_sequence
+                                || match (invocation, &activity.invocation_args) {
+                                    (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+                                    (None, None) => false,
+                                    _ => true,
+                                }
+                        },
+                    )
+            })
+            || self.tool_rows.iter().any(|(_, id, _, _)| {
+                conversation
+                    .activities
+                    .get(id)
+                    .map(|activity| &activity.presentation)
+                    != self.observed_tool_presentations.get(id)
             })
             || self.observed_tool_outputs.iter().any(|(id, previous)| {
                 conversation
                     .activities
                     .get(id)
-                    .map(|activity| &activity.latest)
-                    != Some(previous)
+                    .map(|activity| (&activity.output, activity.output_final))
+                    != Some((&previous.0, previous.1))
             })
     }
 
     fn tool_state(
         conversation: TranscriptRead<'_>,
         id: &str,
+        name: Option<&str>,
         settled: Option<ActivityState>,
-    ) -> ActivityState {
+        owns_output: bool,
+    ) -> Option<ActivityState> {
+        if owns_output {
+            return settled;
+        }
         settled
-            .filter(|state| matches!(state, ActivityState::Succeeded | ActivityState::Failed))
+            .filter(|state| {
+                matches!(
+                    state,
+                    ActivityState::Succeeded
+                        | ActivityState::Failed
+                        | ActivityState::Cancelled
+                        | ActivityState::Interrupted
+                )
+            })
             .or_else(|| {
                 conversation
                     .activities
                     .get(id)
                     .filter(|activity| {
                         matches!(activity.kind, ActivityKind::Tool | ActivityKind::Bash)
+                            && name == Some(activity.label.as_str())
                     })
                     .map(|activity| activity.state)
             })
             .or(settled)
-            .unwrap_or(match conversation.phase {
-                ConversationPhase::Queued | ConversationPhase::Streaming => ActivityState::Queued,
-                ConversationPhase::WaitingForInput => ActivityState::WaitingForInput,
-                ConversationPhase::Aborted => ActivityState::Cancelled,
-                _ => ActivityState::Interrupted,
-            })
     }
 
     pub fn source_location(

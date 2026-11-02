@@ -1,134 +1,58 @@
-//! MiniPi-owned descriptors, not Codex private rollout files. Native persistence
-//! and hydration use public App Server methods; this cache grants no execution.
+//! Native authority/thread locators and process-lifetime claims. No transcript
+//! descriptors or snapshots are written by MiniPi.
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
-use minipi_agent_protocol::{AgentCatalogError, NativeSessionRef};
+use minipi_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
 use minipi_domain::SessionId;
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-const MAX_DESCRIPTOR: u64 = 16 * 1024 * 1024;
-pub(crate) const KIND: &str = "minipi.codex.session";
+pub(crate) const NAMESPACE: &str = "codex-app-server";
 
-#[derive(Clone)]
-pub(crate) struct Descriptor {
-    pub(crate) path: PathBuf,
-    pub(crate) header: Value,
-    pub(crate) snapshot: Value,
-}
-fn io(error: impl ToString) -> AgentCatalogError {
-    AgentCatalogError::Io {
-        detail: error.to_string(),
-    }
-}
-fn corrupt(error: impl ToString) -> AgentCatalogError {
-    AgentCatalogError::Corrupt {
-        detail: error.to_string(),
-    }
-}
-
-pub(crate) fn path(root: &Path, id: &SessionId) -> Result<PathBuf, String> {
-    if id.0.is_empty()
-        || id.0.len() > 256
-        || !id
-            .0
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+pub(crate) fn identity(home: &Path, thread: &str) -> Result<NativeSessionIdentity, String> {
+    if !home.is_absolute()
+        || home.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+        || home.as_os_str().as_encoded_bytes().contains(&0)
+        || crate::protocol::token(&serde_json::json!(thread)).is_none()
     {
-        return Err("Codex local session identity cannot form a descriptor filename".into());
+        return Err("Invalid Codex native authority/thread identity".into());
     }
-    Ok(root.join(format!("{}.codex.jsonl", id.0)))
+    let value = serde_json::to_string(&(home, thread)).map_err(|error| error.to_string())?;
+    Ok(NativeSessionIdentity::new(
+        SessionId::new(thread),
+        NativeSessionRef::opaque(NAMESPACE, value),
+    )
+    .with_authority(home.to_path_buf()))
 }
-pub(crate) fn read(
-    path: &Path,
-    workspace: &Path,
-    expected: &SessionId,
-) -> Result<Descriptor, AgentCatalogError> {
-    let metadata = fs::symlink_metadata(path).map_err(io)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > MAX_DESCRIPTOR {
-        return Err(corrupt("Codex descriptor must be a bounded regular file"));
+pub(crate) fn decode(native: &NativeSessionRef) -> Result<NativeSessionIdentity, String> {
+    let NativeSessionRef::Opaque { namespace, value } = native else {
+        return Err("Codex requires a native authority/thread locator".into());
+    };
+    if namespace != NAMESPACE || value.len() > 16384 {
+        return Err("Invalid Codex native locator".into());
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let (home, thread): (PathBuf, String) =
+        serde_json::from_str(value).map_err(|error| error.to_string())?;
+    let identity = identity(&home, &thread)?;
+    if identity.locator != *native {
+        return Err("Non-canonical Codex native locator".into());
     }
-    let file = options.open(path).map_err(io)?;
-    let opened = file.metadata().map_err(io)?;
-    if !opened.is_file() || opened.len() > MAX_DESCRIPTOR {
-        return Err(corrupt(
-            "Codex descriptor handle is not a bounded regular file",
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if opened.dev() != metadata.dev() || opened.ino() != metadata.ino() {
-            return Err(corrupt("Codex descriptor changed during capture"));
-        }
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_DESCRIPTOR + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    decode(path, workspace, expected, &bytes)
+    Ok(identity)
 }
-pub(crate) fn decode(
-    path: &Path,
-    workspace: &Path,
-    expected: &SessionId,
-    bytes: &[u8],
-) -> Result<Descriptor, AgentCatalogError> {
-    if bytes.len() as u64 > MAX_DESCRIPTOR || !bytes.ends_with(b"\n") {
-        return Err(corrupt("Codex descriptor is overbound or incomplete"));
-    }
-    let mut lines = bytes.split(|byte| *byte == b'\n');
-    let header: Value =
-        serde_json::from_slice(lines.next().unwrap_or_default()).map_err(corrupt)?;
-    validate_header(&header, workspace, expected)?;
-    let snapshot: Value =
-        serde_json::from_slice(lines.next().unwrap_or_default()).map_err(corrupt)?;
-    if lines.any(|line| !line.is_empty()) || !snapshot.is_object() {
-        return Err(corrupt("Invalid Codex snapshot envelope"));
-    }
-    Ok(Descriptor {
-        path: path.into(),
-        header,
-        snapshot,
-    })
+pub(crate) fn claim_key(native: &NativeSessionIdentity) -> &[u8] {
+    let NativeSessionRef::Opaque { value, .. } = &native.locator else {
+        unreachable!("validated Codex locator")
+    };
+    value.as_bytes()
 }
-pub(crate) fn validate_header(
-    header: &Value,
-    workspace: &Path,
-    expected: &SessionId,
-) -> Result<(), AgentCatalogError> {
-    if header["type"] != KIND
-        || header["version"] != 1
-        || header["id"].as_str() != Some(&expected.0)
-        || crate::protocol::token(&header["threadId"]).is_none()
-        || !header["codexHome"].is_string()
-    {
-        return Err(corrupt("Codex descriptor identity/version is invalid"));
-    }
-    let cwd = header["cwd"]
-        .as_str()
-        .ok_or_else(|| corrupt("Codex descriptor has no cwd"))?;
-    if fs::canonicalize(cwd).map_err(io)? != fs::canonicalize(workspace).map_err(io)? {
-        return Err(AgentCatalogError::Denied {
-            detail: "Codex descriptor belongs to a different workspace".into(),
-        });
-    }
-    Ok(())
-}
-/// OS lock lifetime is independent of mutable descriptor inodes. Both fresh
-/// descriptor claims and native authority/thread claims survive atomic writes.
+/// Native (CODEX_HOME, threadId) exclusion, independent of transcript inodes.
 pub(crate) struct Claim(std::fs::File);
 impl Claim {
     #[cfg(unix)]
@@ -183,81 +107,6 @@ impl Drop for Claim {
             use std::os::unix::io::AsRawFd;
             unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
         }
-    }
-}
-
-pub(crate) fn create(
-    path: PathBuf,
-    workspace: &Path,
-    id: &SessionId,
-    thread: &str,
-    home: &str,
-) -> Result<Descriptor, String> {
-    if path.exists() {
-        return Err("Codex descriptor already exists; explicit resume is required".into());
-    }
-    let descriptor = Descriptor {
-        path,
-        header: json!({"type":KIND,"version":1,"id":id.0,
-        "cwd":fs::canonicalize(workspace).map_err(|e|e.to_string())?,"threadId":thread,"codexHome":home}),
-        snapshot: json!({"items":[],"selection":{},"updatedAt":0}),
-    };
-    descriptor.write()?;
-    Ok(descriptor)
-}
-impl Descriptor {
-    pub(crate) fn native(&self) -> NativeSessionRef {
-        NativeSessionRef::file(&self.path)
-    }
-    pub(crate) fn thread(&self) -> &str {
-        self.header["threadId"]
-            .as_str()
-            .expect("validated descriptor")
-    }
-    pub(crate) fn home(&self) -> &str {
-        self.header["codexHome"]
-            .as_str()
-            .expect("validated descriptor")
-    }
-    pub(crate) fn write(&self) -> Result<(), String> {
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let parent = self.path.parent().ok_or("Codex descriptor has no parent")?;
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let temp = parent.join(format!(
-            ".codex-{}-{}.tmp",
-            std::process::id(),
-            SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let result = (|| {
-            let mut file = options.open(&temp).map_err(|e| e.to_string())?;
-            let mut total = 0;
-            for value in [&self.header, &self.snapshot] {
-                let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-                total += bytes.len() + 1;
-                if total as u64 > MAX_DESCRIPTOR {
-                    return Err("Codex descriptor exceeds bound".into());
-                }
-                file.write_all(&bytes)
-                    .and_then(|_| file.write_all(b"\n"))
-                    .map_err(|e| e.to_string())?;
-            }
-            file.sync_all().map_err(|e| e.to_string())?;
-            fs::rename(&temp, &self.path).map_err(|e| e.to_string())?;
-            std::fs::File::open(parent)
-                .and_then(|directory| directory.sync_all())
-                .map_err(|e| e.to_string())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result
     }
 }
 

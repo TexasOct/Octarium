@@ -26,6 +26,7 @@ impl SessionResource {
             retained_owner: super::RetainedOwner(std::sync::Arc::new(())),
             settings: Default::default(),
             summary,
+            native_session_id: None,
             runtime: RuntimeSlot::default(),
             conversation: ConversationState::default(),
             prompt_commands: Default::default(),
@@ -33,6 +34,7 @@ impl SessionResource {
             command_labels: Default::default(),
             tool_clocks: Default::default(),
             transcript_revision: super::TranscriptRevision::default(),
+            prompt_history_revision: 0,
             presentation: PresentationState::default(),
             #[cfg(test)]
             scroll: TimelineScrollState::default(),
@@ -85,6 +87,14 @@ impl SessionResource {
     /// Owner identity of this resource. Events for another identity are rejected.
     pub fn session_id(&self) -> &SessionId {
         &self.summary.id
+    }
+
+    pub(crate) fn native_session_id(&self) -> Option<&SessionId> {
+        self.native_session_id.as_ref()
+    }
+
+    pub(crate) fn adopt_native_session_id(&mut self, native: SessionId) {
+        self.native_session_id = Some(native);
     }
 
     /// Lightweight catalog summary: name, runtime state, last activity, badge.
@@ -225,6 +235,7 @@ impl SessionResource {
         self.conversation.subagent_status_uncertain = false;
         self.conversation.subagents = None;
         self.settings.invalidate_runtime();
+        self.conversation.retire_previews();
         self.transcript_revision.retire();
         let before = crate::instrumentation::state(&self.summary.runtime_state);
         self.summary.runtime_state = RuntimeState::Starting;
@@ -242,6 +253,7 @@ impl SessionResource {
     pub(crate) fn detach_runtime(&mut self, lease: RuntimeLease) -> bool {
         if self.runtime.attached && self.runtime.generation == lease.generation {
             self.runtime.attached = false;
+            self.conversation.retire_previews();
             self.transcript_revision.retire();
             true
         } else {
@@ -256,7 +268,12 @@ impl SessionResource {
 
     pub fn conversation_mut(&mut self) -> &mut ConversationState {
         self.transcript_revision.invalidate();
+        self.prompt_history_revision += 1;
         &mut self.conversation
+    }
+
+    pub(crate) fn prompt_history_revision(&self) -> u64 {
+        self.prompt_history_revision
     }
 
     pub fn transcript_revision(&self) -> &super::TranscriptRevision {
@@ -513,12 +530,15 @@ impl SessionResource {
         self.close = ClosePhase::Closed;
         if self.conversation.interrupt_compaction() {
             self.transcript_revision.sources += 1;
+            self.prompt_history_revision += 1;
         }
         self.omit_running_tool_timings();
         if self.conversation.finish_work(Instant::now()) {
             self.transcript_revision.sources += 1;
+            self.prompt_history_revision += 1;
         }
         self.runtime.attached = false;
+        self.conversation.retire_previews();
         self.transcript_revision.retire();
         true
     }

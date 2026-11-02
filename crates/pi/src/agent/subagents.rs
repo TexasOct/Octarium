@@ -15,9 +15,6 @@ pub fn encode_action(action: &SubagentAction) -> Result<serde_json::Value, Agent
         SubagentAction::Refresh => {
             Ok(serde_json::json!({"type":"prompt","message":"/minipi-subagents-observe"}))
         }
-        SubagentAction::Inspect(SubagentInspectionRequest::Legacy(request)) => {
-            wire::inspection_command(request)
-        }
         SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
             wire::observation::inspection_command(request)
         }
@@ -30,11 +27,20 @@ fn dispatch(
     id: &SessionId,
     action: SubagentAction,
 ) -> Result<Receipt, AgentCommandError> {
+    let native = match host.status(id) {
+        crate::process::RuntimeStatus::Running { generation } => host
+            .native_sessions
+            .get(&(id.clone(), generation))
+            .map(|native| native.session_id.0.as_str()),
+        _ => None,
+    };
     let foreign = match &action {
         SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
-            request.target.identity.owner_session_uuid != id.0
+            native != Some(request.target.identity.owner_session_uuid.as_str())
         }
-        SubagentAction::Steer(request) => request.target.identity.owner_session_uuid != id.0,
+        SubagentAction::Steer(request) => {
+            native != Some(request.target.identity.owner_session_uuid.as_str())
+        }
         _ => false,
     };
     if foreign {
@@ -107,7 +113,6 @@ pub fn command_inventory(data: &serde_json::Value) -> Result<CommandInventory, S
         if active_valid && source == "extension" {
             match name {
                 "minipi-subagents-observe" => inventory.subagents.refresh = true,
-                "subagents-inspect-rpc" => inventory.subagents.legacy_inspect = true,
                 "minipi-subagents-inspect" => inventory.subagents.inspect = true,
                 "minipi-subagents-steer" => inventory.subagents.steer = true,
                 _ => {}
@@ -190,7 +195,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn actual_optional_port_dispatches_legacy_observed_refresh_and_probe() {
+    fn actual_optional_port_dispatches_observed_refresh_and_probe() {
         use std::{
             os::unix::fs::PermissionsExt,
             sync::{Arc, mpsc},
@@ -200,7 +205,7 @@ mod tests {
         let script = directory.path().join("echo-port");
         std::fs::write(
             &script,
-            "#!/bin/sh\nwhile IFS= read -r command; do\nprintf '%s\\n' \"$command\"\ndone\n",
+            format!("#!/usr/bin/env python3\nimport sys,json\nfor line in sys.stdin:\n command=json.loads(line)\n if command['type']=='get_state':\n  print(json.dumps({{'type':'response','id':command['id'],'success':True,'data':{{'sessionId':'owner','sessionFile':{}}}}}),flush=True)\n else: print(line.strip(),flush=True)\n", serde_json::json!(directory.path().join("native.jsonl").to_str().unwrap())),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -220,12 +225,6 @@ mod tests {
         let port =
             AgentRuntimeHost::subagents(&mut host).expect("declared active capability has a port");
         let discovery = port.discover(&id).unwrap();
-        let legacy = minipi_domain::session::subagents::SubagentInspectRequest {
-            request_id: "legacy-exact".into(),
-            async_id: "run".into(),
-            child_id: Some("step:0".into()),
-            lines: 3,
-        };
         let observed = minipi_domain::session::subagents::observation::ObservationInspectRequest {
             request_id: "observed-exact".into(),
             target: target(),
@@ -238,14 +237,11 @@ mod tests {
             receipt_only: true,
         };
         let expected = [
-            SubagentAction::Inspect(SubagentInspectionRequest::Legacy(legacy.clone())),
             SubagentAction::Inspect(SubagentInspectionRequest::Observation(observed.clone())),
             SubagentAction::Refresh,
             SubagentAction::Steer(probe.clone()),
         ];
         let receipts = [
-            port.inspect(&id, SubagentInspectionRequest::Legacy(legacy))
-                .unwrap(),
             port.inspect(&id, SubagentInspectionRequest::Observation(observed))
                 .unwrap(),
             port.refresh(&id).unwrap(),
@@ -259,7 +255,7 @@ mod tests {
         );
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut commands = Vec::new();
-        while commands.len() < 5 {
+        while commands.len() < 4 {
             for event in AgentRuntimeHost::poll(&mut host) {
                 if let minipi_agent_protocol::AgentEvent::Session(
                     minipi_domain::session::event::SessionEvent::Unknown { raw, .. },
@@ -268,7 +264,7 @@ mod tests {
                     commands.push(raw);
                 }
             }
-            if commands.len() < 5 {
+            if commands.len() < 4 {
                 rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
                     .expect("enqueued command wake");
             }

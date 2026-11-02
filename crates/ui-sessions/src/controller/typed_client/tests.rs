@@ -373,10 +373,6 @@ impl Backend for CommandBackend {
             SubagentInspectionRequest, SubagentInspectionTarget,
         };
         let request = match target {
-            SubagentInspectionTarget::Legacy { async_id, child_id } => {
-                crate::pi::protocol::subagents::new_inspection_request(async_id, child_id, lines)
-                    .map(SubagentInspectionRequest::Legacy)
-            }
             SubagentInspectionTarget::Observation(target) => {
                 crate::pi::protocol::subagents::observation::new_inspection_request(target, lines)
                     .map(SubagentInspectionRequest::Observation)

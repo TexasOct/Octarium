@@ -46,6 +46,7 @@ impl SessionResource {
                 .unwrap_or(self.runtime.latest)
                 .max(self.runtime.latest),
         };
+        self.prompt_history_revision += 1;
         self.conversation.replace_observation(snapshot.conversation);
         self.transcript_revision.sources = snapshot.transcript.sources;
         self.transcript_revision.stream = snapshot.transcript.stream;

@@ -340,6 +340,7 @@ pub struct SessionResource {
     retained_owner: RetainedOwner,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,
+    native_session_id: Option<SessionId>,
     runtime: RuntimeSlot,
     conversation: ConversationState,
     /// Prompt-template commands Pi reported for this session. Only those become
@@ -356,6 +357,8 @@ pub struct SessionResource {
         Option<minipi_domain::session::activity::ObservedToolTiming>,
     >,
     transcript_revision: provenance::TranscriptRevision,
+    /// Admission authority, separate from transcript row/cache invalidation.
+    prompt_history_revision: u64,
     presentation: PresentationState,
     #[cfg(test)]
     scroll: TimelineScrollState,

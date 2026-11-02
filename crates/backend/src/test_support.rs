@@ -28,6 +28,17 @@ use crate::{
     sessions::RuntimeAdapter,
 };
 
+pub(crate) fn native_identity(
+    request: &minipi_agent_protocol::AgentLaunchRequest,
+) -> minipi_agent_protocol::NativeSessionIdentity {
+    minipi_agent_protocol::NativeSessionIdentity::new(
+        request.session.clone(),
+        request.resume.clone().unwrap_or_else(|| {
+            minipi_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
+        }),
+    )
+}
+
 #[derive(Default)]
 pub(crate) struct Trace {
     pub(crate) events: VecDeque<RuntimeEvent>,
@@ -43,6 +54,7 @@ pub(crate) struct Trace {
     pub(crate) status_override: Option<RuntimeStatus>,
     pub(crate) status_reads: usize,
     pub(crate) next_generation: Option<u64>,
+    pub(crate) native_file: Option<PathBuf>,
 }
 
 pub(crate) struct Runtime {
@@ -89,7 +101,12 @@ impl RuntimeAdapter for Runtime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let mut native = native_identity(&request);
+        if let Some(path) = &self.trace.lock().unwrap().native_file {
+            native.locator = minipi_agent_protocol::NativeSessionRef::file(path);
+        }
         let id = request.session;
         let root = request.workspace.as_path();
         let sessions = request
@@ -102,7 +119,9 @@ impl RuntimeAdapter for Runtime {
             .push((id.clone(), root.to_owned(), sessions.to_owned()));
         let generation = trace.next_generation.take().unwrap_or(41);
         trace.running.insert(id, generation);
-        Ok(generation)
+        Ok(minipi_agent_protocol::AgentStartResult::new(
+            generation, native,
+        ))
     }
     fn send(
         &mut self,

@@ -7,6 +7,7 @@ use minipi_agent_protocol::{
 };
 
 mod catalog;
+mod content;
 mod protocol;
 mod runtime;
 mod storage;
@@ -22,6 +23,7 @@ pub struct CodexConfig {
     pub(crate) executable: PathBuf,
     pub(crate) startup_timeout: Duration,
     pub(crate) catalog_only: bool,
+    pub(crate) native_home: Option<PathBuf>,
     pub(crate) workspace_write: bool,
 }
 impl Default for CodexConfig {
@@ -32,7 +34,8 @@ impl Default for CodexConfig {
                 .unwrap_or_else(|| PathBuf::from("codex")),
             startup_timeout: Duration::from_secs(15),
             catalog_only: false,
-            workspace_write: false,
+            native_home: None,
+            workspace_write: true,
         }
     }
 }
@@ -43,10 +46,17 @@ impl CodexConfig {
             ..Self::default()
         }
     }
-    /// Allow native writes inside the selected workspace. Escalations require
-    /// an explicit confirmation through the existing extension UI channel.
+    /// Use the default native workspace-write policy (not unrestricted access).
+    /// No approval is generated automatically; unexpected requests stay scoped
+    /// to the existing explicit extension UI channel.
     pub fn with_workspace_write(mut self) -> Self {
         self.workspace_write = true;
+        self
+    }
+    /// Restrict this host to native read-only, including when resuming.
+    /// The default permits workspace writes; neither option auto-approves.
+    pub fn with_read_only(mut self) -> Self {
+        self.workspace_write = false;
         self
     }
     pub fn with_startup_timeout(mut self, timeout: Duration) -> Self {
@@ -58,6 +68,7 @@ impl CodexConfig {
 pub(crate) fn capabilities() -> AgentCapabilities {
     AgentCapabilities::none()
         .with(Capability::StreamingDeltas)
+        .with(Capability::UsageReporting)
         .with(Capability::SavedHistory)
         .with(Capability::ToolEvents)
         .with(Capability::ModelSwitch)

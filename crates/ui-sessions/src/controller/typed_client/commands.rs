@@ -386,12 +386,6 @@ impl CommandOwner {
                 }
             }
             Command::RespondToExtension { lease, .. } => Self::Extension(lease.clone()),
-            Command::InspectSubagent { lease, request } => Self::Inspection {
-                lease: lease.clone(),
-                request: minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(
-                    request.clone(),
-                ),
-            },
             Command::InspectSubagentObservation { lease, request } => Self::Inspection {
                 lease: lease.clone(),
                 request: minipi_domain::session::subagents::SubagentInspectionRequest::Observation(
@@ -518,16 +512,6 @@ impl CommandOwner {
                     request: original,
                 },
                 CommandResult::ChildSteeringDispatched { lease, request },
-            ) if original == request => {
-                expected.validate_current(lease)?;
-            }
-            (
-                Self::Inspection {
-                    lease: expected,
-                    request:
-                        minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(original),
-                },
-                CommandResult::InspectionDispatched { lease, request },
             ) if original == request => {
                 expected.validate_current(lease)?;
             }

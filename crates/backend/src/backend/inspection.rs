@@ -8,7 +8,7 @@ use minipi_api::{
     requests::{RequestPhase, RetainedOutcome},
 };
 use minipi_domain::session::subagents::{
-    SubagentInspectionRequest, SubagentNode, SubagentNodeKind,
+    SubagentInspectionRequest,
     observation::{
         ObservationNode, ObservationNodeKind, ObservationSteerRequest, ObservationTarget,
     },
@@ -145,6 +145,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "inspection owner is prepared",
             ));
         }
+        let native_owner = resource.native_session_id().map(|id| id.0.as_str());
         if let HiddenSubagentRequest::Steering(request) = request {
             fn find<'a>(
                 nodes: &'a [ObservationNode],
@@ -159,9 +160,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 })
             }
             let observed = &resource.conversation().subagent_observation;
-            let available = observed.connected && request.target.identity.owner_session_uuid == lease.session.session.0
+            let available = observed.connected && native_owner == Some(request.target.identity.owner_session_uuid.as_str())
                 && observed.snapshot.as_ref().is_some_and(|snapshot| {
-                    snapshot.owner_session_uuid == lease.session.session.0 && snapshot.epoch == request.target.epoch
+                    native_owner == Some(snapshot.owner_session_uuid.as_str()) && snapshot.epoch == request.target.epoch
                         && (request.receipt_only || find(&snapshot.roots, &request.target).is_some_and(|node| {
                             node.kind == ObservationNodeKind::Agent
                                 && node.controls.as_ref().is_some_and(|controls| controls.steer)
@@ -181,7 +182,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let HiddenSubagentRequest::Inspection(request) = request else {
             return Ok(());
         };
-        if let SubagentInspectionRequest::Observation(request) = request {
+        let SubagentInspectionRequest::Observation(request) = request;
+        {
             fn contains(nodes: &[ObservationNode], target: &ObservationTarget) -> bool {
                 nodes.iter().any(|node| {
                     node.identity == target.identity || contains(&node.children, target)
@@ -189,50 +191,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             let observed = &resource.conversation().subagent_observation;
             if observed.connected
-                && request.target.identity.owner_session_uuid == lease.session.session.0
+                && native_owner == Some(request.target.identity.owner_session_uuid.as_str())
                 && observed.snapshot.as_ref().is_some_and(|snapshot| {
-                    snapshot.owner_session_uuid == lease.session.session.0
+                    native_owner == Some(snapshot.owner_session_uuid.as_str())
                         && snapshot.epoch == request.target.epoch
                         && contains(&snapshot.roots, &request.target)
                 })
             {
                 return Ok(());
             }
-            return Err(BackendError::new(
+            Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "inspection target is unavailable",
-            ));
+            ))
         }
-        let SubagentInspectionRequest::Legacy(request) = request else {
-            unreachable!()
-        };
-        fn find<'a>(nodes: &'a [SubagentNode], id: &str) -> Option<&'a SubagentNode> {
-            nodes.iter().find_map(|node| {
-                if node.id == id {
-                    Some(node)
-                } else {
-                    find(&node.children, id)
-                }
-            })
-        }
-        let run = resource
-            .conversation()
-            .subagents
-            .as_ref()
-            .and_then(|s| s.runs.iter().find(|r| r.id == request.async_id));
-        let target = run.and_then(|run| {
-            request
-                .child_id
-                .as_ref()
-                .map_or(Some(run), |id| find(&run.children, id))
-        });
-        if target.is_none_or(|node| node.kind == SubagentNodeKind::HostStep) {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "inspection target is unavailable",
-            ));
-        }
-        Ok(())
     }
 
     fn finish_inspection(
@@ -386,12 +358,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.state.runtime.send_inspection_command(&pending.lease, pending.request.action(), pending.deadline)?;
                 Ok(match pending.request {
                     HiddenSubagentRequest::Rediscovery(_) => CommandResult::Applied { revision: 0 },
-                    HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Legacy(
-                        request,
-                    )) => CommandResult::InspectionDispatched {
-                        lease: pending.lease,
-                        request,
-                    },
                     HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Observation(
                         request,
                     )) => CommandResult::ObservationInspectionDispatched {

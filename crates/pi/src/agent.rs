@@ -7,7 +7,7 @@
 
 use minipi_agent_protocol::{
     AgentAvailability, AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, AgentUnavailable,
-    AgentVersion, Capability, ToolCategory, ToolDisplayProfile, UnavailableReason,
+    AgentVersion, Capability, ToolDisplayProfile, UnavailableReason,
 };
 
 /// Stable configuration key. Not a product version: upgrades keep it.
@@ -65,10 +65,6 @@ impl AgentProfile for PiAgent {
             SubagentInspectionRequest as R, SubagentInspectionTarget as T,
         };
         match target {
-            T::Legacy { async_id, child_id } => {
-                crate::protocol::subagents::new_inspection_request(async_id, child_id, limit)
-                    .map(R::Legacy)
-            }
             T::Observation(target) => {
                 crate::protocol::subagents::observation::new_inspection_request(target, limit)
                     .map(R::Observation)
@@ -85,18 +81,7 @@ impl AgentProfile for PiAgent {
     }
 
     fn tool_profile(&self) -> ToolDisplayProfile {
-        // Pi's own tool names, as the UI special-cases them today. Names from
-        // other agents belong in their own profiles, not here.
-        ToolDisplayProfile::new()
-            .exact("read", ToolCategory::Read)
-            .exact("write", ToolCategory::Edit)
-            .exact("edit", ToolCategory::Edit)
-            .exact("apply_patch", ToolCategory::Edit)
-            .exact("bash", ToolCategory::Execute)
-            .exact("glob", ToolCategory::Search)
-            .exact("grep", ToolCategory::Search)
-            .exact("task", ToolCategory::Delegate)
-            .exact("subagent", ToolCategory::Delegate)
+        crate::tools::profile()
     }
 }
 

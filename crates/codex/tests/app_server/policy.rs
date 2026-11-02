@@ -1,0 +1,404 @@
+//! Effective policy controls for both default write and explicit read-only.
+use super::*;
+
+#[test]
+fn unexpected_approval_requires_an_explicit_answer_never_autoaccepted() {
+    let (root, mut host, session, wake) = host("approval");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events.iter().any(|event| {
+            matches!(
+                &event.kind,
+                AgentEvent::Session(SessionEvent::ExtensionRequest(_))
+            )
+        })
+    });
+    assert!(
+        !root.path().join("approval-cancelled").exists(),
+        "no native answer before an explicit user decision"
+    );
+    let id = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEvent::Session(SessionEvent::ExtensionRequest(request)) => {
+                Some(request.id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    host.extension_response_typed(
+        &session,
+        ExtensionReply {
+            id,
+            answer: intent::ExtensionAnswer::Confirmed(false),
+        },
+    )
+    .unwrap();
+    wait(&mut host, &wake, settled);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("approval-cancelled")).unwrap(),
+        "yes"
+    );
+    host.stop(&session, Duration::from_secs(1));
+}
+
+#[test]
+fn restarted_runtime_cannot_reuse_an_old_approval_token() {
+    let (root, mut host, session, wake) = host("approval");
+    let mut previous = None;
+    let mut native = None;
+    for _ in 0..2 {
+        let mut launch = AgentLaunchRequest::new(session.clone(), root.path());
+        if let Some(locator) = native.take() {
+            launch = launch.resuming(locator);
+        }
+        let started = host.start(launch).unwrap();
+        native = Some(started.native.locator);
+        host.send(&session, prompt()).unwrap();
+        let events = wait(&mut host, &wake, |events| {
+            events.iter().any(|event| {
+                matches!(
+                    &event.kind,
+                    AgentEvent::Session(SessionEvent::ExtensionRequest(_))
+                )
+            })
+        });
+        let id = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                AgentEvent::Session(SessionEvent::ExtensionRequest(request)) => {
+                    Some(request.id.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        if let Some(old) = previous {
+            assert_ne!(id, old);
+            assert!(
+                host.extension_response_typed(
+                    &session,
+                    ExtensionReply {
+                        id: old,
+                        answer: intent::ExtensionAnswer::Confirmed(true),
+                    }
+                )
+                .is_err()
+            );
+        }
+        assert!(!root.path().join("approval-cancelled").exists());
+        host.extension_response_typed(
+            &session,
+            ExtensionReply {
+                id: id.clone(),
+                answer: intent::ExtensionAnswer::Confirmed(false),
+            },
+        )
+        .unwrap();
+        wait(&mut host, &wake, settled);
+        assert!(root.path().join("approval-cancelled").exists());
+        host.stop(&session, Duration::from_secs(1));
+        std::fs::remove_file(root.path().join("approval-cancelled")).unwrap();
+        previous = Some(id);
+    }
+}
+
+#[test]
+fn server_resolution_clears_only_exact_native_request_without_reply_or_settlement() {
+    for mode in ["resolved-number-approval", "resolved-string-approval"] {
+        let (root, mut host, session, wake) = host(mode);
+        host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+            .unwrap();
+        host.send(&session, prompt()).unwrap();
+        let events = wait(&mut host, &wake, |events| {
+            events.iter().any(|event| {
+                matches!(
+                    event.kind,
+                    AgentEvent::Session(SessionEvent::ExtensionRequest(_))
+                )
+            })
+        });
+        let id = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                AgentEvent::Session(SessionEvent::ExtensionRequest(request)) => {
+                    Some(request.id.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        std::fs::write(root.path().join("resolve-approval"), "yes").unwrap();
+        let events = wait(&mut host, &wake, |events| {
+            events.iter().any(|event| matches!(
+            &event.kind, AgentEvent::Session(SessionEvent::ExtensionRequestResolved { id: resolved }) if resolved == &id
+        ))
+        });
+        assert!(!settled(&events), "a resolved dialog must not end the turn");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event.kind,
+                    AgentEvent::Session(SessionEvent::ExtensionRequestResolved { .. })
+                ))
+                .count(),
+            1
+        );
+        assert!(!events.iter().any(|event| matches!(
+            event.kind,
+            AgentEvent::Session(SessionEvent::Unknown { .. }) | AgentEvent::Exited { .. }
+        )));
+        assert!(
+            host.extension_response_typed(
+                &session,
+                ExtensionReply {
+                    id,
+                    answer: intent::ExtensionAnswer::Confirmed(true),
+                }
+            )
+            .is_err(),
+            "late UI answer must not be admitted"
+        );
+        assert!(!root.path().join("approval-cancelled").exists());
+        host.stop(&session, Duration::from_secs(1));
+    }
+}
+
+#[test]
+fn old_turn_completion_does_not_cancel_current_approval() {
+    let (root, mut host, session, wake) = host("old-turn-approval");
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    host.send(&session, prompt()).unwrap();
+    let events = wait(&mut host, &wake, |events| {
+        events.iter().any(|event| matches!(
+        &event.kind, AgentEvent::Session(SessionEvent::ToolStart { tool_call_id, .. }) if tool_call_id == r#"["native-thread","turn-1","after-old-completion"]"#
+    ))
+    });
+    let id = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEvent::Session(SessionEvent::ExtensionRequest(request)) => {
+                Some(request.id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(!events.iter().any(|event| matches!(
+        event.kind,
+        AgentEvent::Session(SessionEvent::ExtensionRequestResolved { .. })
+    )));
+    assert!(!root.path().join("approval-cancelled").exists());
+    host.extension_response_typed(
+        &session,
+        ExtensionReply {
+            id,
+            answer: intent::ExtensionAnswer::Confirmed(false),
+        },
+    )
+    .unwrap();
+    wait(&mut host, &wake, settled);
+    assert!(root.path().join("approval-cancelled").exists());
+    host.stop(&session, Duration::from_secs(1));
+}
+
+#[test]
+fn explicit_read_only_start_resume_and_unexpected_approval_remain_restricted() {
+    let (root, mut host, session, wake) = host("read-only-approval");
+    let started = host
+        .start(AgentLaunchRequest::new(session.clone(), root.path()))
+        .unwrap();
+    host.send(&session, prompt()).unwrap();
+    wait(&mut host, &wake, settled);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("approval-cancelled")).unwrap(),
+        "yes"
+    );
+    let native = started.native.locator;
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+    host.start(AgentLaunchRequest::new(session.clone(), root.path()).resuming(native.clone()))
+        .unwrap();
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+    let requests =
+        std::fs::read_to_string(root.path().join("native-startup-requests.jsonl")).unwrap();
+    assert_eq!(requests.lines().count(), 2);
+    for line in requests.lines() {
+        let request: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(request["params"]["sandbox"], "read-only");
+        assert_eq!(request["params"]["approvalPolicy"], "never");
+    }
+    let saved = std::fs::read(root.path().join("native-fixture-history.json")).unwrap();
+    std::fs::write(
+        root.path().join("effective-policy.json"),
+        r#"{"sandbox":{"type":"workspaceWrite"}}"#,
+    )
+    .unwrap();
+    assert!(
+        host.start(AgentLaunchRequest::new(session.clone(), root.path()).resuming(native.clone()))
+            .is_err(),
+        "explicit read-only must not silently escalate on resume"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("native-fixture-history.json")).unwrap(),
+        saved
+    );
+    assert!(!root.path().join(".minipi").exists());
+}
+
+#[test]
+fn default_workspace_write_is_requested_on_start_and_resume() {
+    let (root, mut host, session, wake) = host("normal");
+    let selection = RecordedSelection {
+        model: Some(ModelIdentity::new("codex", "fixture-other")),
+        thinking: Some(ThinkingLevel::High),
+        ..Default::default()
+    };
+    let started = host
+        .start(
+            AgentLaunchRequest::new(session.clone(), root.path()).with_selection(selection.clone()),
+        )
+        .unwrap();
+    host.send(&session, prompt()).unwrap();
+    wait(&mut host, &wake, settled);
+    let native = started.native.locator;
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+    assert_eq!(
+        host.start(
+            AgentLaunchRequest::new(session.clone(), root.path())
+                .with_selection(selection)
+                .resuming(native)
+        )
+        .unwrap()
+        .generation,
+        2
+    );
+    assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+    let requests =
+        std::fs::read_to_string(root.path().join("native-startup-requests.jsonl")).unwrap();
+    let requests: Vec<serde_json::Value> = requests
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["method"], "thread/start");
+    assert_eq!(requests[1]["method"], "thread/resume");
+    for request in requests {
+        assert_eq!(request["params"]["sandbox"], "workspace-write");
+        assert_eq!(request["params"]["model"], "fixture-other");
+        assert_eq!(
+            request["params"]["config"]["model_reasoning_effort"],
+            "high"
+        );
+        assert_eq!(request["params"]["approvalPolicy"], "never");
+        assert_eq!(request["params"]["approvalsReviewer"], "user");
+    }
+}
+
+#[test]
+fn effective_write_policy_mismatches_are_refused_on_start_and_resume() {
+    let mismatches = [
+        serde_json::json!({"sandbox":{"type":"readOnly"}}),
+        serde_json::json!({"sandbox":{"type":"dangerFullAccess"}}),
+        serde_json::json!({"sandbox":{"type":"externalSandbox"}}),
+        serde_json::json!({"sandbox":{"type":"workspaceWrite","networkAccess":true}}),
+        serde_json::json!({"sandbox":{"type":"workspaceWrite","networkAccess":null}}),
+        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":null}}),
+        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["relative-root"]}}),
+        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["/"]}}),
+        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["/nonexistent-minipi-policy-root"]}}),
+        serde_json::json!({"approvalPolicy":"on-request"}),
+        serde_json::json!({"approvalsReviewer":"auto_review"}),
+        serde_json::json!({"approvalsReviewer":null}),
+        serde_json::json!({"sandbox":null}),
+        serde_json::json!({"thread":{"ephemeral":true}}),
+    ];
+    for resume in [false, true] {
+        for mismatch in &mismatches {
+            let (root, mut host, session, wake) = host("normal");
+            let mut native = None;
+            if resume {
+                native = Some(
+                    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+                        .unwrap()
+                        .native
+                        .locator,
+                );
+                host.send(&session, prompt()).unwrap();
+                wait(&mut host, &wake, settled);
+                assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
+                host.poll();
+            }
+            let saved = std::fs::read(root.path().join("native-fixture-history.json")).ok();
+            std::fs::write(
+                root.path().join("effective-policy.json"),
+                mismatch.to_string(),
+            )
+            .unwrap();
+            let mut launch = AgentLaunchRequest::new(session.clone(), root.path());
+            if resume {
+                launch = launch.resuming(native.unwrap());
+            }
+            let error = host
+                .start(launch)
+                .expect_err("effective policy mismatch must refuse startup");
+            assert!(
+                error.to_string().contains("policy"),
+                "resume={resume}, mismatch={mismatch}, error={error}"
+            );
+            assert_eq!(host.status(&session), AgentStatus::NotRunning);
+            assert_eq!(
+                std::fs::read(root.path().join("native-fixture-history.json")).ok(),
+                saved.or_else(|| Some(br#"{"history":[],"turnCount":0}"#.to_vec())),
+                "native fixture history is unchanged on policy refusal"
+            );
+            assert!(!root.path().join(".minipi").exists());
+        }
+    }
+}
+
+#[test]
+#[ignore = "explicit installed Codex isolated read-only/workspace-write thread smoke; no model turn"]
+fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy() {
+    for read_only in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("codex-home");
+        std::fs::create_dir(&home).unwrap();
+        // Hostile inherited write settings must be overridden for this thread,
+        // not accepted merely because the effective type is workspaceWrite.
+        let config_text = "approvals_reviewer = \"auto_review\"\n[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = [\"/\"]\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n";
+        std::fs::write(home.join("config.toml"), config_text).unwrap();
+        let launcher = root.path().join("codex-isolated");
+        let native = std::env::var("MINIPI_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+        let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+        std::fs::write(&launcher, format!("#!/bin/sh\nexport CODEX_HOME={}\nunset OPENAI_API_KEY CODEX_API_KEY CODEX_THREAD_ID\nexec {} \"$@\"\n", quote(home.to_str().unwrap()), quote(&native))).unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut config = CodexConfig::new(launcher);
+        if read_only {
+            config = config.with_read_only();
+        }
+        let mut host = CodexHost::new(config);
+        let session = SessionId::new("codex-installed-smoke");
+        let started = host
+            .start(AgentLaunchRequest::new(session.clone(), root.path()))
+            .unwrap();
+        assert!(host.status(&session).is_running());
+        assert_eq!(
+            started.native.authority.as_deref(),
+            Some(home.canonicalize().unwrap().as_path())
+        );
+        assert_ne!(started.native.session_id, session);
+        assert!(matches!(
+            started.native.locator,
+            NativeSessionRef::Opaque { .. }
+        ));
+        assert!(!root.path().join(".minipi").exists());
+        assert!(host.stop(&session, Duration::from_secs(2)).is_terminal());
+        // Never submit a model turn. New threads need not expose resumable items.
+        assert!(!started.native.session_id.0.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(home.join("config.toml")).unwrap(),
+            config_text
+        );
+    }
+}

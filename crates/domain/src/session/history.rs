@@ -11,6 +11,12 @@ use super::message::NormalizedMessage;
 pub struct HistoryBatch {
     pub entries: Vec<SessionEntry>,
     pub leaf_id: Option<String>,
+    /// Absolute non-transcript metadata; absence is not a usage-clear observation.
+    pub usage: Option<super::usage::UsageSnapshot>,
+    /// Read-only lifecycle observations, not native transcript entries/cursors.
+    /// An empty set does not erase newer live observations.
+    pub hooks: Vec<super::hook::HookObservation>,
+    pub hook_retention: Option<super::hook::HookRetention>,
 }
 
 impl HistoryBatch {
@@ -49,6 +55,9 @@ impl HistoryBatch {
         Ok(Self {
             entries: selected,
             leaf_id: self.leaf_id.clone(),
+            usage: self.usage.clone(),
+            hooks: self.hooks.clone(),
+            hook_retention: self.hook_retention.clone(),
         })
     }
 }
@@ -124,6 +133,8 @@ pub enum SessionEntryKind {
     },
     BranchSummary(NormalizedMessage),
     Compaction(NormalizedMessage),
+    /// Completed native compaction with no exposed summary. Not a chat message.
+    CompactionMarker,
     SessionHeader,
     Unknown {
         entry_type: Option<String>,

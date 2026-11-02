@@ -18,6 +18,7 @@ fn snapshot(owner: &str, epoch: &str) -> PiEvent {
 #[test]
 fn observation_owner_and_generation_gate_survive_exit_and_runtime_replacement() {
     let mut owned = resource("owner");
+    owned.adopt_native_session_id(minipi_domain::SessionId::new("native-owner"));
     owned.attach_runtime(1).unwrap();
     owned.drafts_mut().prompt = "keep".into();
     assert_eq!(
@@ -26,7 +27,9 @@ fn observation_owner_and_generation_gate_survive_exit_and_runtime_replacement() 
     );
     assert!(owned.conversation().subagent_observation.snapshot.is_none());
     assert_eq!(
-        owned.route_runtime_event((pi_event("owner", 1, snapshot("owner", "epoch-a"))).into()),
+        owned.route_runtime_event(
+            (pi_event("owner", 1, snapshot("native-owner", "epoch-a"))).into()
+        ),
         RoutedEvent::Applied
     );
     assert!(owned.conversation().subagent_observation.connected);
@@ -45,11 +48,15 @@ fn observation_owner_and_generation_gate_survive_exit_and_runtime_replacement() 
     );
     owned.attach_runtime(2).unwrap();
     assert_eq!(
-        owned.route_runtime_event((pi_event("owner", 1, snapshot("owner", "epoch-old"))).into()),
+        owned.route_runtime_event(
+            (pi_event("owner", 1, snapshot("native-owner", "epoch-old"))).into()
+        ),
         RoutedEvent::Rejected(EventRejection::StaleGeneration)
     );
     assert_eq!(
-        owned.route_runtime_event((pi_event("owner", 2, snapshot("owner", "epoch-b"))).into()),
+        owned.route_runtime_event(
+            (pi_event("owner", 2, snapshot("native-owner", "epoch-b"))).into()
+        ),
         RoutedEvent::Applied
     );
     assert_eq!(

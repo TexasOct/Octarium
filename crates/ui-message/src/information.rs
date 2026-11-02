@@ -232,8 +232,9 @@ fn semantic_kind(
             locale.text(MessageId::SessionPayloadCode),
         ),
         InformationKind::Tool => (
-            match info.label.as_deref() {
-                Some("edit" | "Edit" | "functions.edit" | "apply_patch") => IconName::Code,
+            match info.summary.category {
+                minipi_domain::session::tool::ToolCategory::Edit
+                | minipi_domain::session::tool::ToolCategory::Write => IconName::Code,
                 _ if info.summary.target.is_some() => IconName::FileText,
                 _ => IconName::Settings2,
             },
@@ -254,6 +255,33 @@ fn semantic_kind(
             IconName::SquareTerminal,
             tokens.on_surface_variant,
             locale.text(MessageId::SessionRoleBash),
+        ),
+        InformationKind::Hook { state, live } => (
+            match state {
+                minipi_domain::session::hook::HookState::Running => IconName::Clock,
+                minipi_domain::session::hook::HookState::Completed => IconName::Check,
+                minipi_domain::session::hook::HookState::Failed => IconName::CircleX,
+                minipi_domain::session::hook::HookState::Blocked => IconName::TriangleAlert,
+                minipi_domain::session::hook::HookState::Stopped => IconName::CircleMinus,
+            },
+            match state {
+                minipi_domain::session::hook::HookState::Failed => tokens.error,
+                minipi_domain::session::hook::HookState::Blocked => tokens.warning,
+                _ => tokens.on_surface_variant,
+            },
+            format!(
+                "{} · {}",
+                locale.text(MessageId::SessionHook),
+                locale.text(super::locale::hook_state(*state, *live))
+            ),
+        ),
+        InformationKind::HookRetention { omitted } => (
+            IconName::Info,
+            tokens.on_surface_variant,
+            locale.tr(
+                MessageId::SessionHookRetention,
+                &[("count", UiValue::Text(omitted.to_string()))],
+            ),
         ),
         InformationKind::Compaction => (
             IconName::Info,
@@ -631,6 +659,7 @@ pub(crate) fn render_with_file_host(
         None => match info.kind {
             InformationKind::Thinking
             | InformationKind::Compaction
+            | InformationKind::HookRetention { .. }
             | InformationKind::Raw
             | InformationKind::ExecutionCode
             | InformationKind::CodePreview
@@ -849,6 +878,22 @@ pub(crate) fn render_with_file_host(
                     .child(timer),
             )
         })
+        .when(matches!(info.kind, InformationKind::Hook { .. }), |line| {
+            let InformationKind::Hook { state, live } = info.kind else {
+                unreachable!()
+            };
+            let text = locale.text(super::locale::hook_state(state, live));
+            line.child(
+                div()
+                    .id("session-hook-state")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .flex_shrink_0()
+                    .text_size(theme::typography::LABEL_SMALL.size)
+                    .text_color(label_tone)
+                    .child(text),
+            )
+        })
         .when(!info.kind.is_tool(), |line| {
             line.when_some(info.state.zip(state_text), |line, (state, text)| {
                 if info.kind == InformationKind::Compaction {
@@ -924,12 +969,13 @@ pub(crate) fn render_with_file_host(
             .pb(theme::spacing::SM)
             .gap(theme::spacing::SM);
         let mut ordered_sections = info.sections.iter().enumerate().collect::<Vec<_>>();
-        if !matches!(
+        if matches!(
             info.state,
             Some(
-                crate::domain::ActivityState::Running
-                    | crate::domain::ActivityState::Queued
-                    | crate::domain::ActivityState::WaitingForInput
+                crate::domain::ActivityState::Succeeded
+                    | crate::domain::ActivityState::Failed
+                    | crate::domain::ActivityState::Cancelled
+                    | crate::domain::ActivityState::Interrupted
             )
         ) && info
             .sections
@@ -940,7 +986,7 @@ pub(crate) fn render_with_file_host(
             // reading order changes, not call/result pairing or canonical rows.
             ordered_sections.sort_by_key(|(_, section)| match section.kind {
                 SectionKind::Output => 0,
-                SectionKind::Detail => 1,
+                SectionKind::Detail | SectionKind::TerminalMetadata => 1,
                 SectionKind::Input => 2,
                 SectionKind::Source => 3,
             });

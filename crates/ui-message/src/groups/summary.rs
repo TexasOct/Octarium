@@ -85,20 +85,16 @@ impl Summary {
         let DisplayBody::Information(info) = &row.body else {
             return;
         };
-        let name = info.label.as_deref().unwrap_or_default();
         let action = match info.kind {
             InformationKind::Terminal => Action::Command,
             InformationKind::Thinking => Action::Think,
-            InformationKind::Tool => match name.rsplit('.').next().unwrap_or(name) {
-                "read" | "Read" => Action::Read,
-                "edit" | "Edit" | "apply_patch" => Action::Edit,
-                "write" | "Write" => Action::Write,
-                "grep" | "rg" | "find" | "search" | "symbol_search" | "ast_grep_search"
-                | "pi-worker-search" => Action::Search,
-                "bash" | "Bash" | "exec" | "execute" | "ctx_execute" | "ctx_batch_execute" => {
-                    Action::Command
-                }
-                "subagent" | "agent" | "task" | "pi-worker" | "jev-agents" => Action::Agent,
+            InformationKind::Tool => match info.summary.category {
+                minipi_domain::session::tool::ToolCategory::Read => Action::Read,
+                minipi_domain::session::tool::ToolCategory::Write => Action::Write,
+                minipi_domain::session::tool::ToolCategory::Edit => Action::Edit,
+                minipi_domain::session::tool::ToolCategory::Search => Action::Search,
+                minipi_domain::session::tool::ToolCategory::Execute => Action::Command,
+                minipi_domain::session::tool::ToolCategory::Delegate => Action::Agent,
                 _ => Action::Other,
             },
             _ => Action::Other,
@@ -109,13 +105,6 @@ impl Summary {
                 | ActivityState::Queued
                 | ActivityState::WaitingForInput),
             ) => Some(state),
-            None if row
-                .sources
-                .iter()
-                .any(|source| source.timeline_index.is_none()) =>
-            {
-                Some(ActivityState::Running)
-            }
             _ => None,
         };
         if let Some(old) = self.entries.insert(index, action) {
@@ -134,7 +123,7 @@ impl Summary {
     }
 
     pub(in super::super) fn text(&self, locale: &SessionLocale) -> String {
-        if let Some((index, _)) = self.active.last_key_value() {
+        if let Some((index, _)) = self.active.iter().next_back() {
             return locale.text(self.entries[index].copy().0);
         }
         let mut actions = Action::ALL

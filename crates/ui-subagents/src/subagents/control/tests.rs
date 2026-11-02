@@ -873,10 +873,7 @@ fn monitoring_stream_admission_rejects_regression_retired_attempt_and_foreign_ta
     let ((surface, mut source, _), cx) = setup(cx);
     source.backend.next();
     let SubagentInspectionRequest::Observation(request) =
-        surface.read_with(cx, |s, _| s.request.clone().unwrap())
-    else {
-        panic!("observation")
-    };
+        surface.read_with(cx, |s, _| s.request.clone().unwrap());
     let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
         "stream":{"attempt":"first","sequence":2,"sessionId":"child","messages":[{"key":"one","role":"assistant","kind":"text","text":"answer","phase":"streaming"}]}});
@@ -963,9 +960,7 @@ fn monitoring_dirty_in_flight_drains_once_and_idle_close_reconnect_are_event_dri
         "dirty pending requests coalesce"
     );
     let reply_for = |request: &SubagentInspectionRequest, revision| {
-        let SubagentInspectionRequest::Observation(request) = request else {
-            panic!("observation")
-        };
+        let SubagentInspectionRequest::Observation(request) = request;
         let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":revision,
             "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
             "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -1081,10 +1076,7 @@ fn execution_failure_remains_visible_when_canonical_history_recovers_projection_
 ) {
     let ((surface, mut source, _), cx) = setup(cx);
     let SubagentInspectionRequest::Observation(request) =
-        surface.read_with(cx, |s, _| s.request.clone().unwrap())
-    else {
-        panic!("observation");
-    };
+        surface.read_with(cx, |s, _| s.request.clone().unwrap());
     source.backend.next();
     let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "status":"failed","executionError":"Subagent timed out after 1800000ms.",
@@ -1170,10 +1162,7 @@ fn bounded_copy_keeps_answer_after_thinking_through_canonical_handoff(cx: &mut T
 fn assert_multiblock_copy_handoff(cx: &mut TestAppContext, thinking: bool) {
     let ((surface, mut source, _), cx) = setup(cx);
     let SubagentInspectionRequest::Observation(request) =
-        surface.read_with(cx, |s, _| s.request.clone().unwrap())
-    else {
-        panic!("observation");
-    };
+        surface.read_with(cx, |s, _| s.request.clone().unwrap());
     source.backend.next();
     let first_text = "first block **exact** 中文\n";
     let answer = "final answer tail *must survive* 🦀\n";
@@ -1305,10 +1294,7 @@ fn assert_multiblock_copy_handoff(cx: &mut TestAppContext, thinking: bool) {
 fn monitoring_canonical_id_merge_and_history_failure_keep_good_batch(cx: &mut TestAppContext) {
     let ((surface, mut source, _), cx) = setup(cx);
     let SubagentInspectionRequest::Observation(request) =
-        surface.read_with(cx, |s, _| s.request.clone().unwrap())
-    else {
-        panic!("observation")
-    };
+        surface.read_with(cx, |s, _| s.request.clone().unwrap());
     source.backend.next();
     let entry = json!({"type":"message","id":"canonical","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"committed"}]}});
     let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
@@ -1355,10 +1341,7 @@ fn monitoring_history_before_commit_mapping_keeps_coherent_capture_until_exact_i
     let ((surface, mut source, _), cx) = setup(cx);
     source.backend.next();
     let SubagentInspectionRequest::Observation(request) =
-        surface.read_with(cx, |s, _| s.request.clone().unwrap())
-    else {
-        panic!("observation")
-    };
+        surface.read_with(cx, |s, _| s.request.clone().unwrap());
     let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
         "history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
@@ -1398,11 +1381,7 @@ fn monitoring_history_before_commit_mapping_keeps_coherent_capture_until_exact_i
         let (cached, expected) = surface.read_with(cx, |s, _| {
             (
                 s.child_evidence.history_key.clone(),
-                crate::stream::ChildEvidenceCache::derive(
-                    s.observed_reply.as_ref(),
-                    s.reply.as_ref(),
-                )
-                .history_key,
+                crate::stream::ChildEvidenceCache::derive(s.observed_reply.as_ref()).history_key,
             )
         });
         assert_eq!(cached, expected, "adoption must refresh the evidence cache");
@@ -2164,10 +2143,7 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
     let ((surface, mut source, _), cx) = setup(cx);
     source.backend.next();
     let SubagentInspectionRequest::Observation(request) =
-        surface.read_with(cx, |s, _| s.request.clone().unwrap())
-    else {
-        panic!("observation")
-    };
+        surface.read_with(cx, |s, _| s.request.clone().unwrap());
     let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
         "stream":{"attempt":"mounted","sequence":1,"sessionId":"child","taskMessageKey":"delegated-task","messages":[

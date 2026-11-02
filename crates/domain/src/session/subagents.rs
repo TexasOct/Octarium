@@ -287,7 +287,8 @@ pub struct SubagentInspectReply {
     pub error: Option<InspectionError>,
 }
 
-/// Exact JSON after the widget prefix, including compatible unknown fields.
+/// Presentation adapter for admitted observation evidence and its original source.
+/// This is not an additional wire decoder or retained inspection store.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubagentInspection {
     pub history: Option<super::history::HistoryBatch>,
@@ -299,55 +300,27 @@ pub struct SubagentInspection {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SubagentEvent {
     Snapshot(Option<Box<SubagentSnapshot>>),
-    Inspection(Option<Box<SubagentInspection>>),
     Observation(observation::ObservationEvent),
     Malformed { widget_key: String, message: String },
 }
 
-/// One outstanding inspection. The containing resource/surface supplies session identity.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SubagentInspectRequest {
-    pub request_id: String,
-    pub async_id: String,
-    pub child_id: Option<String>,
-    pub lines: usize,
-}
-impl SubagentInspectRequest {
-    pub fn matches(&self, reply: &SubagentInspectReply) -> bool {
-        self.request_id == reply.request_id
-            && self.child_id == reply.child_id
-            && (reply.async_id.as_deref() == Some(self.async_id.as_str())
-                || (reply.async_id.is_none() && reply.error.is_some()))
-    }
-}
-
-/// The facade chooses the wire protocol; presentation identities are never parsed into targets.
+/// Exact observation target; presentation identities are never parsed into targets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubagentInspectionTarget {
-    Legacy {
-        async_id: String,
-        child_id: Option<String>,
-    },
     Observation(observation::ObservationTarget),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubagentInspectionRequest {
-    Legacy(SubagentInspectRequest),
     Observation(observation::ObservationInspectRequest),
 }
 impl SubagentInspectionRequest {
     pub fn request_id(&self) -> &str {
         match self {
-            Self::Legacy(request) => &request.request_id,
             Self::Observation(request) => &request.request_id,
         }
     }
     pub fn target(&self) -> SubagentInspectionTarget {
         match self {
-            Self::Legacy(request) => SubagentInspectionTarget::Legacy {
-                async_id: request.async_id.clone(),
-                child_id: request.child_id.clone(),
-            },
             Self::Observation(request) => {
                 SubagentInspectionTarget::Observation(request.target.clone())
             }

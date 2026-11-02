@@ -31,6 +31,7 @@ impl ConversationState {
         let id = self.compact_id();
         self.timeline.push(TimelineItem::Compaction(CompactionItem {
             id,
+            source_entry_id: None,
             state: ActivityState::Running,
             summary: None,
             error: None,
@@ -41,19 +42,9 @@ impl ConversationState {
     pub(super) fn finish_compaction(
         &mut self,
         summary: Option<NormalizedMessage>,
-        aborted: bool,
-        will_retry: bool,
+        state: ActivityState,
         error: Option<String>,
     ) -> bool {
-        let state = if aborted {
-            ActivityState::Cancelled
-        } else if error.is_none() && summary.is_some() {
-            ActivityState::Succeeded
-        } else if will_retry {
-            ActivityState::Queued
-        } else {
-            ActivityState::Failed
-        };
         let matched = summary.as_ref().and_then(|summary| self.timeline.iter().rposition(|item| matches!(item,
             TimelineItem::Compaction(c) if c.summary.as_ref().is_some_and(|saved| summary_matches(saved, summary)))));
         if let Some(index) = matched
@@ -139,11 +130,78 @@ impl ConversationState {
         };
         self.timeline.push(TimelineItem::Compaction(CompactionItem {
             id,
+            source_entry_id: summary.source_entry_id.clone(),
             state: ActivityState::Succeeded,
             summary: Some(summary),
             error: None,
             source,
         }));
+    }
+
+    /// Native operation observations have an explicit producer identity. They
+    /// update only that row, never the parent turn's execution state.
+    pub(super) fn observe_compaction(
+        &mut self,
+        source_id: String,
+        mut state: ActivityState,
+        raw: Value,
+    ) {
+        if let Some(TimelineItem::Compaction(item)) = self.timeline.iter_mut().find(|item|
+            matches!(item, TimelineItem::Compaction(item) if item.producer_id() == Some(source_id.as_str())))
+        {
+            // A delayed start cannot reopen a completed operation.
+            if matches!(item.state, ActivityState::Running | ActivityState::Queued) {
+                item.state = state;
+            }
+            state = item.state;
+        } else {
+            let id = self.compact_id();
+            self.timeline.push(TimelineItem::Compaction(CompactionItem {
+                id, source_entry_id: Some(source_id.clone()), state,
+                summary: None, error: None, source: TimelineSource::Live,
+            }));
+        }
+        self.activities.insert(
+            format!("compaction:{source_id}"),
+            ActivityItem::new(
+                format!("compaction:{source_id}"),
+                "Context compaction".into(),
+                ActivityKind::Compaction,
+                state,
+                Some(raw),
+            ),
+        );
+    }
+
+    pub(super) fn project_compaction_marker(&mut self, source_id: String, raw: Value) {
+        let key = format!("compaction:{source_id}");
+        let mut activity = ActivityItem::new(
+            key.clone(),
+            "Context compaction".into(),
+            ActivityKind::Compaction,
+            ActivityState::Succeeded,
+            Some(raw),
+        );
+        activity.history_derived = true;
+        self.activities.insert(key, activity);
+        let existing = self.timeline.iter().find_map(|item| match item {
+            TimelineItem::Compaction(item) if item.producer_id() == Some(source_id.as_str()) => {
+                Some(item.clone())
+            }
+            _ => None,
+        });
+        let mut item = existing.unwrap_or_else(|| CompactionItem {
+            id: self.compact_id(),
+            source_entry_id: Some(source_id),
+            state: ActivityState::Succeeded,
+            summary: None,
+            error: None,
+            source: TimelineSource::History,
+        });
+        item.state = ActivityState::Succeeded;
+        item.source = TimelineSource::History;
+        // Ordered append/full replay reconciles this exact producer identity.
+        self.timeline.push(TimelineItem::Compaction(item));
     }
 
     /// Correlated manual RPC result is a fallback when its final event was not
@@ -187,8 +245,16 @@ impl ConversationState {
                 changed = true;
             }
         }
-        if changed && let Some(activity) = self.activities.get_mut("compaction") {
-            activity.state = ActivityState::Interrupted;
+        if changed {
+            for activity in self.activities.values_mut().filter(|activity| {
+                activity.kind == ActivityKind::Compaction
+                    && matches!(
+                        activity.state,
+                        ActivityState::Running | ActivityState::Queued
+                    )
+            }) {
+                activity.state = ActivityState::Interrupted;
+            }
         }
         changed
     }

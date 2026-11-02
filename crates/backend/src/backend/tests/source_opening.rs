@@ -1,9 +1,15 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
 use minipi_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult, commands::SessionOpenSource,
     requests::RequestPoll,
 };
+use minipi_domain::SessionId;
 
-use super::{fs, harness};
+use super::{FakeRuntime, RuntimeService, WorkerSpawner, fs, harness, local_catalog};
 
 #[test]
 fn explicit_saved_source_is_read_outside_the_creation_directory() {
@@ -149,6 +155,10 @@ fn explicit_pathless_source_is_not_replaced_by_a_discovered_saved_file() {
     h.worker.run_once();
     assert!(
         matches!(discover.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::Sessions(ref records))) if records.iter().any(|record| record.key == key && record.summary.session_file.as_ref() == Some(&path)))
+    );
+    h.worker.state.opening.native.insert(
+        key.session.clone(),
+        minipi_agent_protocol::NativeSessionRef::file(&path),
     );
     let open = h
         .backend
@@ -346,4 +356,330 @@ fn close_preparation_refuses_reopened_identity_and_foreign_runtime_before_effect
     assert!(h.worker.state.sessions.contains_key(&key.session));
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
     assert!(h.trace.lock().unwrap().commands.is_empty());
+}
+
+#[test]
+fn staged_discovery_rejects_changed_or_duplicate_provenance_without_partial_publication() {
+    use minipi_agent_protocol::{
+        AgentKey, NativeSessionIdentity, NativeSessionRef, SavedSession, SavedSessionBinding,
+    };
+    let mut h = harness();
+    let key = h.session_key("staged-local");
+    let native = NativeSessionRef::opaque("first", "native");
+    let saved = SavedSession {
+        summary: minipi_domain::SessionSummary {
+            id: key.session.clone(),
+            session_file: None,
+            workspace_root: h.project_root.clone(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: Default::default(),
+            unread_activity: false,
+        },
+        native: native.clone(),
+        binding: Some(SavedSessionBinding {
+            agent: AgentKey::new("first"),
+            native: NativeSessionIdentity::new(minipi_domain::SessionId::new("native"), native),
+        }),
+    };
+    h.worker
+        .merge_catalog_sessions(vec![saved.clone()])
+        .unwrap();
+    let mut changed = saved.clone();
+    changed.summary.id = minipi_domain::SessionId::new("new-provisional");
+    changed.native = NativeSessionRef::opaque("first", "changed-locator");
+    changed.binding.as_mut().unwrap().native.locator = changed.native.clone();
+    assert!(h.worker.merge_catalog_sessions(vec![changed]).is_err());
+    assert!(
+        h.worker
+            .merge_catalog_sessions(vec![saved.clone(), saved.clone()])
+            .is_err()
+    );
+    assert_eq!(h.worker.state.opening.discovered.len(), 1);
+    assert_eq!(h.worker.state.opening.discovered[&key.session], saved);
+    assert_eq!(h.worker.state.catalog.sessions.len(), 1);
+    assert!(h.worker.state.opening.native.is_empty());
+    assert!(h.worker.state.sessions.is_empty());
+}
+
+/// A cold durable binding without an opening-cache entry or discovery fallback.
+struct ConfirmedSourceCatalog {
+    pi: minipi_pi::agent::catalog::PiCatalog,
+    confirmed: Option<minipi_agent_protocol::NativeSessionIdentity>,
+    refuse_admission: bool,
+}
+impl minipi_agent_protocol::AgentCatalog for ConfirmedSourceCatalog {
+    fn confirmed_identity(
+        &self,
+        _: &SessionId,
+    ) -> Option<minipi_agent_protocol::NativeSessionIdentity> {
+        self.confirmed.clone()
+    }
+    fn admit_sessions(
+        &self,
+        sessions: Vec<minipi_agent_protocol::SavedSession>,
+    ) -> Result<Vec<minipi_agent_protocol::SavedSession>, minipi_agent_protocol::AgentCatalogError>
+    {
+        if self.refuse_admission {
+            return Err(minipi_agent_protocol::AgentCatalogError::Conflict {
+                detail: "controlled admission failure".into(),
+            });
+        }
+        Ok(sessions)
+    }
+    fn storage_root(
+        &self,
+        workspace: &Path,
+    ) -> Result<PathBuf, minipi_agent_protocol::AgentCatalogError> {
+        self.pi.storage_root(workspace)
+    }
+    fn saved_sessions(
+        &self,
+        _: &Path,
+        _: &Path,
+    ) -> Result<Vec<minipi_agent_protocol::SavedSession>, minipi_agent_protocol::AgentCatalogError>
+    {
+        panic!("confirmed binding must bypass discovery")
+    }
+    fn open_saved(
+        &self,
+        workspace: &Path,
+        expected: &SessionId,
+        native: &minipi_agent_protocol::NativeSessionRef,
+    ) -> Result<minipi_agent_protocol::SavedOpening, minipi_agent_protocol::AgentCatalogError> {
+        self.pi.open_saved(workspace, expected, native)
+    }
+    fn model_catalog(
+        &self,
+        workspace: &Path,
+    ) -> Result<minipi_agent_protocol::ModelCatalog, minipi_agent_protocol::AgentCatalogError> {
+        self.pi.model_catalog(workspace)
+    }
+    fn read_captured(
+        &self,
+        workspace: &Path,
+        expected: &SessionId,
+        native: &minipi_agent_protocol::NativeSessionRef,
+        bytes: &[u8],
+    ) -> Result<minipi_agent_protocol::CapturedHistory, minipi_agent_protocol::AgentCatalogError>
+    {
+        self.pi.read_captured(workspace, expected, native, bytes)
+    }
+    fn retained_history(
+        &self,
+        entries: &[minipi_domain::session::history::EntryMeta],
+        leaf: Option<String>,
+    ) -> Result<
+        minipi_domain::session::history::HistoryBatch,
+        minipi_agent_protocol::AgentCatalogError,
+    > {
+        self.pi.retained_history(entries, leaf)
+    }
+    fn native_ref(
+        &self,
+        workspace: &Path,
+        path: &Path,
+    ) -> Option<minipi_agent_protocol::NativeSessionRef> {
+        self.pi.native_ref(workspace, path)
+    }
+}
+
+#[test]
+fn rejected_explicit_source_leaves_cold_binding_cache_unchanged_then_plain_open_restores() {
+    use minipi_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
+    let mut h = harness();
+    let key = h.session_key("cold-binding");
+    let (a, a_bytes) = h.saved_fixture(&key.session.0);
+    let b = h.project_root.join("wrong-source.jsonl");
+    fs::write(&b, &a_bytes).unwrap();
+    let catalog = Arc::new(ConfirmedSourceCatalog {
+        pi: minipi_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
+            Ok(local_catalog("a"))
+        })),
+        confirmed: Some(NativeSessionIdentity::new(
+            key.session.clone(),
+            NativeSessionRef::file(&a),
+        )),
+        refuse_admission: false,
+    });
+    let runtime = std::mem::replace(
+        &mut h.worker.state.runtime,
+        RuntimeService::with_runtime(
+            h.backend.identity(),
+            FakeRuntime::default(),
+            WorkerSpawner::queued(h.jobs.clone()),
+            h._dir.path().join("unused"),
+        ),
+    );
+    h.worker.state.runtime = runtime.with_agent_catalog(catalog);
+    let before = h.worker.state.opening.native.clone();
+    let result = h.worker.open_session_at(
+        key.clone(),
+        SessionOpenSource::SavedFile(b.clone()),
+        h.project_root.clone(),
+    );
+    assert!(
+        matches!(result, Err(ref error) if error.code == ErrorCode::Rejected),
+        "{result:?}"
+    );
+    assert_eq!(h.worker.state.opening.native, before);
+    assert!(h.worker.state.sessions.is_empty());
+    assert!(h.worker.state.opening.sessions.is_empty());
+    assert!(h.jobs.lock().unwrap().is_empty());
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    let open = h
+        .backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(
+        open.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    let opening = h.worker.state.opening.snapshot(&key.session).unwrap();
+    assert!(
+        !opening.history_loading && opening.history_error.is_none(),
+        "{opening:?}"
+    );
+    let history = h
+        .backend
+        .query(Query::History {
+            session: key.clone(),
+            since: None,
+        })
+        .unwrap();
+    h.worker.run_once();
+    let result = history.try_poll().unwrap();
+    assert!(
+        matches!(result, RequestPoll::Ready(Ok(QueryResult::History(ref batch))) if batch.entries.len() == 8),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(a).unwrap(), a_bytes);
+    assert_eq!(fs::read(b).unwrap(), a_bytes);
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+}
+
+#[test]
+fn failed_saved_admission_keeps_native_cache_and_resources_unchanged() {
+    use minipi_agent_protocol::{NativeSessionRef, SavedSession};
+    let mut h = harness();
+    let key = h.session_key("refused-admission");
+    let (path, bytes) = h.saved_fixture(&key.session.0);
+    let runtime = std::mem::replace(
+        &mut h.worker.state.runtime,
+        RuntimeService::with_runtime(
+            h.backend.identity(),
+            FakeRuntime::default(),
+            WorkerSpawner::queued(h.jobs.clone()),
+            h._dir.path().join("unused"),
+        ),
+    );
+    h.worker.state.runtime = runtime.with_agent_catalog(Arc::new(ConfirmedSourceCatalog {
+        pi: minipi_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
+            Ok(local_catalog("a"))
+        })),
+        confirmed: None,
+        refuse_admission: true,
+    }));
+    let summary = minipi_domain::SessionSummary {
+        id: key.session.clone(),
+        session_file: Some(path.clone()),
+        workspace_root: h.project_root.clone(),
+        name: None,
+        name_display: None,
+        first_message: None,
+        last_activity: 0,
+        runtime_state: Default::default(),
+        unread_activity: false,
+    };
+    h.worker.state.opening.discovered.insert(
+        key.session.clone(),
+        SavedSession {
+            summary,
+            native: NativeSessionRef::file(&path),
+            binding: None,
+        },
+    );
+    let before = h.worker.state.opening.native.clone();
+    let discovered = h.worker.state.opening.discovered.clone();
+    let result = h.worker.open_session_at(
+        key.clone(),
+        SessionOpenSource::SavedFile(path.clone()),
+        h.project_root.clone(),
+    );
+    assert!(
+        matches!(result, Err(ref error) if error.code == ErrorCode::WriteFailed),
+        "{result:?}"
+    );
+    assert_eq!(h.worker.state.opening.native, before);
+    assert_eq!(h.worker.state.opening.discovered, discovered);
+    assert!(h.worker.state.sessions.is_empty());
+    assert!(h.worker.state.catalog.sessions.is_empty());
+    assert!(h.worker.state.opening.sessions.is_empty());
+    assert!(h.jobs.lock().unwrap().is_empty());
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn discovered_source_requires_exact_staged_candidate_before_retention() {
+    let mut h = harness();
+    let key = h.session_key("exact-candidate");
+    let (path, bytes) = h.saved_fixture(&key.session.0);
+    let discover = h
+        .backend
+        .query(Query::DiscoverSessions {
+            workspace: h.workspace.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(QueryResult::Sessions(records))) = discover.try_poll().unwrap()
+    else {
+        panic!("discovery")
+    };
+    let expected = records
+        .iter()
+        .find(|record| record.key == key)
+        .unwrap()
+        .summary
+        .clone();
+    let before = h.worker.state.opening.native.clone();
+    for scenario in ["changed", "missing", "wrong-agent"] {
+        let mut summary = expected.clone();
+        if scenario == "changed" {
+            summary.name = Some("changed provenance".into());
+        }
+        let saved = if scenario == "missing" {
+            h.worker.state.opening.discovered.remove(&key.session)
+        } else {
+            None
+        };
+        let initial = minipi_api::commands::SessionInitialState {
+            agent: (scenario == "wrong-agent").then(|| "not-registered".into()),
+            ..Default::default()
+        };
+        let result = h.worker.open_session_initialized(
+            key.clone(),
+            SessionOpenSource::Discovered(summary),
+            h.project_root.clone(),
+            initial,
+        );
+        assert!(result.is_err(), "{scenario}: {result:?}");
+        if let Some(saved) = saved {
+            h.worker
+                .state
+                .opening
+                .discovered
+                .insert(key.session.clone(), saved);
+        }
+        assert_eq!(h.worker.state.opening.native, before);
+        assert!(h.worker.state.sessions.is_empty());
+        assert!(h.worker.state.opening.sessions.is_empty());
+        assert!(h.jobs.lock().unwrap().is_empty());
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
 }

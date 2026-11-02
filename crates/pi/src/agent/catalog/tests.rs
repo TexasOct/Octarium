@@ -103,4 +103,39 @@ fn captured_catalog_uses_supplied_bytes_and_rejects_foreign_identity_workspace_a
     );
 }
 
+#[test]
+fn native_identity_requires_pi_file_and_no_external_authority_without_touching_disk() {
+    use minipi_agent_protocol::NativeSessionIdentity;
+    let dir = tempfile::tempdir().unwrap();
+    let future = dir.path().join("not-yet-created.jsonl");
+    let catalog = PiCatalog::default();
+    let valid =
+        NativeSessionIdentity::new(SessionId::new("pi-native"), NativeSessionRef::file(&future));
+    catalog.validate_identity(&valid).unwrap();
+    for invalid in [
+        NativeSessionIdentity::new(
+            SessionId::new("pi-native"),
+            NativeSessionRef::opaque("foreign", "native"),
+        ),
+        valid.clone().with_authority(dir.path().to_path_buf()),
+        NativeSessionIdentity::new(SessionId::new(""), NativeSessionRef::file(&future)),
+        NativeSessionIdentity::new(
+            SessionId::new("bad\nidentity"),
+            NativeSessionRef::file(&future),
+        ),
+        NativeSessionIdentity::new(
+            SessionId::new("pi-native"),
+            NativeSessionRef::file("relative.jsonl"),
+        ),
+        NativeSessionIdentity::new(
+            SessionId::new("pi-native"),
+            NativeSessionRef::file(dir.path().join("../escape.jsonl")),
+        ),
+    ] {
+        assert!(catalog.validate_identity(&invalid).is_err());
+    }
+    assert!(!future.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
 mod child_history;

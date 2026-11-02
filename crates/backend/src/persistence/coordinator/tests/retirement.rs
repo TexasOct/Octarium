@@ -1,7 +1,7 @@
 use super::super::*;
 
 macro_rules! exercise_original_handle {
-    ($owner:ident, $command:ident, $outcome:ident, $already_stopping:expr, $expire:expr) => {{
+    ($owner:ident, $command:ident, $outcome:ident, $already_stopping:expr, $expire:expr $(, $field:ident: $value:expr)*) => {{
         let (commands, receiver) = mpsc::channel();
         let (_, events) = mpsc::channel();
         let (ready, acknowledged) = mpsc::channel();
@@ -21,6 +21,7 @@ macro_rules! exercise_original_handle {
             );
         });
         let mut owner = $owner {
+            $($field: $value,)*
             logger: Default::default(),
             commands: Some(commands),
             events,
@@ -69,7 +70,8 @@ fn original_client_and_metadata_handles_are_joined_before_success() {
         ClientPreferenceCommand,
         ClientPreferenceFinalizeOutcome,
         false,
-        false
+        false,
+        snapshot_registry: None
     );
     exercise_original_handle!(
         PersistenceCoordinator,
@@ -87,7 +89,8 @@ fn existing_shutdown_transfers_without_resubmission_and_late_join_cannot_change_
         ClientPreferenceCommand,
         ClientPreferenceFinalizeOutcome,
         true,
-        true
+        true,
+        snapshot_registry: None
     );
     exercise_original_handle!(
         PersistenceCoordinator,
@@ -99,7 +102,7 @@ fn existing_shutdown_transfers_without_resubmission_and_late_join_cannot_change_
 }
 
 macro_rules! exercise_send_failure {
-    ($owner:ident, $command:ident, $outcome:ident) => {{
+    ($owner:ident, $command:ident, $outcome:ident $(, $field:ident: $value:expr)*) => {{
         let (commands, receiver) = mpsc::channel::<$command>();
         let (_, events) = mpsc::channel();
         let (ready, stopped_receiving) = mpsc::channel();
@@ -113,6 +116,7 @@ macro_rules! exercise_send_failure {
             .recv_timeout(Duration::from_secs(1))
             .unwrap();
         let owner = $owner {
+            $($field: $value,)*
             logger: Default::default(),
             commands: Some(commands),
             events,
@@ -140,7 +144,8 @@ fn shutdown_send_failure_keeps_both_original_threads_until_actual_join() {
     exercise_send_failure!(
         ClientPreferenceCoordinator,
         ClientPreferenceCommand,
-        ClientPreferenceFinalizeOutcome
+        ClientPreferenceFinalizeOutcome,
+        snapshot_registry: None
     );
     exercise_send_failure!(
         PersistenceCoordinator,

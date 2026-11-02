@@ -30,7 +30,8 @@ impl RuntimeAdapter for Runtime {
     fn start(
         &mut self,
         _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
         self.0.lock().unwrap().starts += 1;
         panic!("opening a fresh retained view must not start a runtime")
     }

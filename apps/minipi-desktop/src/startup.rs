@@ -641,6 +641,9 @@ fn resolve_native(
         }
     });
     let mut selected = None;
+    if let (Some(activated), Some(owner)) = (&mut writer.activated, &owner) {
+        activated.set_snapshot_registry(owner.0.registry());
+    }
     writer.backend_id = owner.as_ref().map(|owner| owner.0.backend_id().clone());
     writer.layout_authority = owner.as_ref().and_then(|owner| {
         writer_authority.filter(|(paths, generation)| {

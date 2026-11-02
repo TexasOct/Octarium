@@ -15,6 +15,15 @@ use crate::{AgentCatalogError, ModelCatalog, NativeSessionRef, RecordedSelection
 pub struct SavedSession {
     pub summary: SessionSummary,
     pub native: NativeSessionRef,
+    /// Unpublished discovery provenance, carried with this result rather than
+    /// installed in shared routing caches by a background discovery worker.
+    pub binding: Option<SavedSessionBinding>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedSessionBinding {
+    pub agent: crate::AgentKey,
+    pub native: crate::NativeSessionIdentity,
 }
 
 #[derive(Clone, Debug)]
@@ -29,6 +38,7 @@ pub struct SavedHistory {
 pub struct SavedOpening {
     pub session: SessionId,
     pub native: NativeSessionRef,
+    pub binding: Option<SavedSessionBinding>,
     pub history: SavedHistory,
 }
 
@@ -64,6 +74,29 @@ pub enum ExecutionSource {
 }
 
 pub trait AgentCatalog: Send + Sync {
+    /// Called only after discovery request/workspace fences have been accepted.
+    fn admit_sessions(
+        &self,
+        sessions: Vec<SavedSession>,
+    ) -> Result<Vec<SavedSession>, AgentCatalogError> {
+        Ok(sessions)
+    }
+    /// Adopt verified opening provenance only after the caller's opening fences.
+    fn admit_opening(&self, opening: SavedOpening) -> Result<SavedOpening, AgentCatalogError> {
+        Ok(opening)
+    }
+    fn confirmed_identity(&self, _local: &SessionId) -> Option<crate::NativeSessionIdentity> {
+        None
+    }
+    fn saved_identity(
+        &self,
+        saved: &SavedSession,
+    ) -> Result<crate::NativeSessionIdentity, AgentCatalogError> {
+        Ok(crate::NativeSessionIdentity::new(
+            saved.summary.id.clone(),
+            saved.native.clone(),
+        ))
+    }
     /// Interpret a resume locator for execution, without launching a runtime.
     /// This validates adapter ownership; generic code still owns claim exclusion.
     fn execution_source(
@@ -108,6 +141,13 @@ pub trait AgentCatalog: Send + Sync {
     ) -> Result<SavedSourceIdentity, AgentCatalogError> {
         let _ = expected;
         self.source_identity(prefix)
+    }
+    /// Validate the complete adapter-owned native identity, without granting ownership.
+    fn validate_identity(
+        &self,
+        _identity: &crate::NativeSessionIdentity,
+    ) -> Result<(), AgentCatalogError> {
+        Ok(())
     }
     /// Default storage authority for this implementation, without creating it.
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError>;

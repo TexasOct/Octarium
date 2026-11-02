@@ -213,7 +213,7 @@ impl RuntimeDependencies {
                             BackendError::new(ErrorCode::WorkerFailed, error.to_string())
                         })?;
                     started = Some(runtime);
-                    Ok(generation)
+                    Ok(generation.generation)
                 })?;
         Ok((
             started.expect("successful reserved startup returned its adapter"),
@@ -257,6 +257,7 @@ impl RuntimeDependencies {
                         }),
                         selection: selection.clone(),
                     })
+                    .map(|started| started.generation)
                     .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))
             })
     }
@@ -321,7 +322,8 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
         self.0.start(request)
     }
 

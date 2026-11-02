@@ -100,16 +100,9 @@ fn public_feature_retains_original_entities_read_borrows_and_weak_lifetime(
     drop(read);
     assert_eq!(same.try_cancel_inspection(&id, "absent"), Ok(()));
     let sink = same.downgrade().inspection_sink();
+    let target = SubagentInspectionTarget::Observation(serde_json::from_value(serde_json::json!({"ownerSessionUuid":id.0,"providerId":"pi-subagents","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap());
     assert_eq!(
-        cx.update(|_, cx| sink(
-            &id,
-            &SubagentInspectionTarget::Legacy {
-                async_id: "run".into(),
-                child_id: None
-            },
-            100,
-            cx
-        )),
+        cx.update(|_, cx| sink(&id, &target, 100, cx)),
         Err(CommandFeedback::NotRunning)
     );
     assert_eq!(cx.read(|cx| handle.summary(&id, cx).unwrap().id), id);
@@ -127,15 +120,7 @@ fn public_feature_retains_original_entities_read_borrows_and_weak_lifetime(
         "retained painted panel cannot retain controller"
     );
     assert_eq!(
-        cx.update(|_, cx| sink(
-            &id,
-            &SubagentInspectionTarget::Legacy {
-                async_id: "run".into(),
-                child_id: None
-            },
-            100,
-            cx
-        )),
+        cx.update(|_, cx| sink(&id, &target, 100, cx)),
         Err(CommandFeedback::NotOpen)
     );
     assert_eq!(

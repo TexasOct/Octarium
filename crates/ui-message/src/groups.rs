@@ -77,6 +77,8 @@ impl ActivityGroups {
         let eligible = |row: &DisplayRow| {
             matches!(&row.body, DisplayBody::Information(info)
             if !matches!(info.kind, super::presentation::InformationKind::Compaction
+                | super::presentation::InformationKind::Hook { .. }
+                | super::presentation::InformationKind::HookRetention { .. }
                 | super::presentation::InformationKind::Message(crate::domain::session::message::MessageRole::CompactionSummary)))
         };
         let mut index = 0;

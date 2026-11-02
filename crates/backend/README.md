@@ -192,7 +192,12 @@ UI/provider behavior or acceptance of the broader logging catalog.
 Live-session sends now use `minipi_agent_protocol::SessionIntent`; runtime intake carries
 normalized domain events and typed correlated results. Pi owns their wire codecs.
 Saved opening, discovery, captured history previews and retained selection now use
-`minipi_agent_protocol::AgentCatalog` and semantic settings values. `RuntimeDependencies::from_catalog`
+`minipi_agent_protocol::AgentCatalog` and semantic settings values. Discovery stages
+full native provenance with stable local IDs in OpeningState, without durable
+membership writes or confirmed routing-cache mutation. Retaining a discovered
+session atomically claims only that exact candidate; the 512 membership cap does
+not limit enumeration. Confirmed native bindings reopen without discovery. See
+[discovery/retention regressions](src/agents/tests/discovery_retention.rs). `RuntimeDependencies::from_catalog`
 injects the same catalog into host storage policy, worker reads and project defaults;
 Pi composition owns the concrete implementation. Active child commands use the
 optional `SubagentObserver` port and typed discovered capabilities; passive facts

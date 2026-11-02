@@ -1,16 +1,18 @@
 use minipi_api::{BackendError, CommandResult};
 
 use super::*;
-use crate::domain::session::subagents::{SubagentEvent, SubagentSnapshot};
+use crate::domain::session::subagents::{
+    SubagentEvent, SubagentSnapshot, observation::ObservationInspection,
+};
 
 #[test]
-fn refresh_transfer_preserves_full_history_after_old_cancel_for_both_protocols() {
+fn refresh_transfer_preserves_full_history_after_old_cancel() {
     use serde_json::json;
 
     use crate::domain::session::subagents::{
         SubagentInspectionRequest, observation::ObservationInspectRequest,
     };
-    for observed in [false, true] {
+    {
         for failure in ["missing", "foreign", "partial"] {
             let mut h = harness();
             let key = open_and_attach(&mut h, "refresh-transfer");
@@ -31,41 +33,20 @@ fn refresh_transfer_preserves_full_history_after_old_cancel_for_both_protocols()
             std::fs::write(&path, text).unwrap();
             let mut old_id = String::new();
             for refresh in [false, true] {
-                let legacy = crate::pi::protocol::subagents::new_inspection_request(
-                    "run".into(),
-                    Some("step:0".into()),
-                    100,
-                )
-                .unwrap();
-                let request = if observed {
-                    SubagentInspectionRequest::Observation(ObservationInspectRequest {
-                        request_id: legacy.request_id.clone(),
-                        target: target.clone(),
-                        limit: 100,
-                    })
-                } else {
-                    SubagentInspectionRequest::Legacy(legacy.clone())
+                let q = ObservationInspectRequest {
+                    request_id: crate::pi::protocol::subagents::new_request_id().unwrap(),
+                    target: target.clone(),
+                    limit: 100,
                 };
-                let command = match &request {
-                    SubagentInspectionRequest::Legacy(q) => Command::InspectSubagent {
-                        lease: lease.clone(),
-                        request: q.clone(),
-                    },
-                    SubagentInspectionRequest::Observation(q) => {
-                        Command::InspectSubagentObservation {
-                            lease: lease.clone(),
-                            request: q.clone(),
-                        }
-                    }
+                let command = Command::InspectSubagentObservation {
+                    lease: lease.clone(),
+                    request: q.clone(),
                 };
+                let request = SubagentInspectionRequest::Observation(q);
                 let dispatch = h.backend.command(command).unwrap();
                 h.worker.run_once();
                 let receipt = h.issued("get_commands");
-                let name = if observed {
-                    "minipi-subagents-inspect"
-                } else {
-                    "subagents-inspect-rpc"
-                };
+                let name = "minipi-subagents-inspect";
                 h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":name,"source":"extension"}]}}))) });
                 h.drain_runtime();
@@ -89,29 +70,17 @@ session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::
                     match failure { "missing" => std::fs::remove_file(&path).unwrap(), "foreign" => std::fs::write(&path, "{\"type\":\"session\",\"version\":3,\"id\":\"foreign\",\"cwd\":\"/\"}\n").unwrap(), _ => std::fs::write(&path, format!("{}\n{{\"type\":",json!({"type":"session","version":3,"id":"child","cwd":h.project_root}))).unwrap() }
                 }
                 let history = json!({"version":1,"sessionId":"child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
-                let (widget, prefix, reply) = if observed {
-                    (
-                        "minipi-subagents-inspect",
-                        "MINIPI_SUBAGENTS_INSPECT_JSON:",
-                        json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id(),"target":target,"revision":1,"messages":[],"history":history,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}}),
-                    )
-                } else {
-                    (
-                        "subagent-inspect",
-                        "PI_SUBAGENT_INSPECT_JSON:",
-                        json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id(),"asyncId":"run","childId":"step:0","messages":[],"history":history}),
-                    )
-                };
+                let (widget, prefix, reply) = (
+                    "minipi-subagents-inspect",
+                    "MINIPI_SUBAGENTS_INSPECT_JSON:",
+                    json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id(),"target":target,"revision":1,"messages":[],"history":history,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}}),
+                );
                 h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"extension_ui_request","method":"setWidget","widgetKey":widget,"widgetLines":[format!("{prefix}{reply}")]}))) });
                 h.drain_runtime();
                 if refresh {
                     let c = h.worker.state.sessions[&key.session].conversation();
-                    let batch = if observed {
-                        &c.subagent_observation.inspections.back().unwrap().history
-                    } else {
-                        &c.subagent_inspections.back().unwrap().history
-                    };
+                    let batch = &c.subagent_observation.inspections.back().unwrap().history;
                     assert_eq!(
                         batch.as_ref().unwrap().entries.len(),
                         300,
@@ -124,16 +93,8 @@ session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::
                 }
                 h.drain_runtime();
                 let c = h.worker.state.sessions[&key.session].conversation();
-                let batch = if observed {
-                    &c.subagent_observation.inspections.back().unwrap().history
-                } else {
-                    &c.subagent_inspections.back().unwrap().history
-                };
-                assert_eq!(
-                    batch.as_ref().unwrap().entries.len(),
-                    300,
-                    "{observed}/{failure}"
-                );
+                let batch = &c.subagent_observation.inspections.back().unwrap().history;
+                assert_eq!(batch.as_ref().unwrap().entries.len(), 300, "{failure}");
                 old_id = request.request_id().to_owned();
             }
         }
@@ -174,7 +135,7 @@ session_id:key.session.clone(),generation:lease.generation,kind:crate::pi::proce
 // presentation reader rather than granting every cached reply a native watch.
 fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
     use crate::domain::session::subagents::{
-        SubagentInspectRequest, SubagentInspectionRequest, observation::ObservationInspectRequest,
+        SubagentInspectionRequest, observation::ObservationInspectRequest,
     };
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     // Fixtures cross the same Pi boundary as production before registration.
@@ -185,20 +146,6 @@ fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
         .get_mut(&key.session)
         .unwrap()
         .conversation_mut();
-    for inspection in &mut c.subagent_inspections {
-        let event = crate::pi::protocol::decode_record(
-            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"subagent-inspect", "widgetLines":[format!("PI_SUBAGENT_INSPECT_JSON:{}", inspection.source)]}),
-        );
-        let crate::pi::protocol::DecodedRecord::Event(event) = event else {
-            panic!("inspection fixture");
-        };
-        let crate::pi::protocol::PiEvent::Subagents(SubagentEvent::Inspection(Some(decoded))) =
-            *event
-        else {
-            panic!("validated inspection fixture");
-        };
-        inspection.reply = decoded.reply;
-    }
     for inspection in &mut c.subagent_observation.inspections {
         let event = crate::pi::protocol::decode_record(
             serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"minipi-subagents-inspect", "widgetLines":[format!("MINIPI_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
@@ -218,23 +165,16 @@ fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
     }
     let c = h.worker.state.sessions[&key.session].conversation();
     let requests: Vec<_> = c
-        .subagent_inspections
+        .subagent_observation
+        .inspections
         .iter()
         .map(|i| {
-            SubagentInspectionRequest::Legacy(SubagentInspectRequest {
-                request_id: i.reply.request_id.clone(),
-                async_id: i.reply.async_id.clone().unwrap(),
-                child_id: i.reply.child_id.clone(),
-                lines: 100,
-            })
-        })
-        .chain(c.subagent_observation.inspections.iter().map(|i| {
             SubagentInspectionRequest::Observation(ObservationInspectRequest {
                 request_id: i.reply.request_id.clone(),
                 target: i.reply.target.clone(),
                 limit: 100,
             })
-        }))
+        })
         .collect();
     for request in requests {
         h.worker.register_child_reader(&lease, &request).unwrap();
@@ -247,17 +187,17 @@ fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_read
     let key = open_and_attach(&mut h, "reader-withdrawal");
     seed(&mut h, &key);
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let target = seed_observation(&mut h, &key, "epoch");
     let mut requests = Vec::new();
     for _ in 0..2 {
-        let request = crate::pi::protocol::subagents::new_inspection_request(
-            "run".into(),
-            Some("step:0".into()),
+        let request = crate::pi::protocol::subagents::observation::new_inspection_request(
+            target.clone(),
             100,
         )
         .unwrap();
         let handle = h
             .backend
-            .command(Command::InspectSubagent {
+            .command(Command::InspectSubagentObservation {
                 lease: lease.clone(),
                 request: request.clone(),
             })
@@ -266,16 +206,16 @@ fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_read
         let receipt = h.issued("get_commands");
         h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
-            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}}))) });
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}}))) });
         h.drain_runtime();
         assert!(matches!(
             handle.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(CommandResult::InspectionDispatched { .. }))
+            RequestPoll::Ready(Ok(CommandResult::ObservationInspectionDispatched { .. }))
         ));
         requests.push(request);
     }
     let send = |h: &mut Harness, index: usize, text: &str| {
-        let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"subagent-inspect","widgetLines":[format!("PI_SUBAGENT_INSPECT_JSON:{}",serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"asyncId":"run","childId":"step:0","messages":[{"role":"assistant","kind":"text","text":text}]}))]});
+        let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"minipi-subagents-inspect","widgetLines":[format!("MINIPI_SUBAGENTS_INSPECT_JSON:{}",serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"target":requests[index].target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[{"role":"assistant","kind":"text","text":text}]}))]});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
             observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
@@ -302,15 +242,23 @@ session_id: key.session.clone(), generation: lease.generation,
     send(&mut h, 0, "late overwrite");
     send(&mut h, 1, "second reader");
     let c = h.worker.state.sessions[&key.session].conversation();
-    assert_eq!(c.subagent_inspections.len(), 2);
+    assert_eq!(c.subagent_observation.inspections.len(), 2);
     assert_eq!(
-        c.subagent_inspections[0].reply.messages[0].text,
+        c.subagent_observation.inspections[0].reply.messages[0].text,
         "good cached"
     );
     assert_eq!(
-        c.subagent_inspections[1].reply.messages[0].text,
+        c.subagent_observation.inspections[1].reply.messages[0].text,
         "second reader"
     );
+}
+
+fn inspection_request(
+    h: &mut Harness,
+    key: &minipi_api::SessionKey,
+) -> minipi_domain::session::subagents::observation::ObservationInspectRequest {
+    let target = seed_observation(h, key, "epoch");
+    crate::pi::protocol::subagents::observation::new_inspection_request(target, 100).unwrap()
 }
 
 fn seed(h: &mut Harness, key: &minipi_api::SessionKey) {
@@ -342,16 +290,11 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
     let key = open_and_attach(&mut h, "typed-inspection");
     seed(&mut h, &key);
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-    let request = crate::pi::protocol::subagents::new_inspection_request(
-        "run".into(),
-        Some("step:0".into()),
-        100,
-    )
-    .unwrap();
+    let request = inspection_request(&mut h, &key);
     let before = h.command_count("prompt");
     let handle = h
         .backend
-        .command(Command::InspectSubagent {
+        .command(Command::InspectSubagentObservation {
             lease: lease.clone(),
             request: request.clone(),
         })
@@ -362,7 +305,7 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
     let receipt = h.issued("get_commands");
     let duplicate = h
         .backend
-        .command(Command::InspectSubagent {
+        .command(Command::InspectSubagentObservation {
             lease: lease.clone(),
             request: request.clone(),
         })
@@ -375,7 +318,7 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
             ..
         }))
     ));
-    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}});
+    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
         observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
@@ -384,7 +327,7 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
     });
     h.drain_runtime();
     match handle.try_poll().unwrap() {
-        RequestPoll::Ready(Ok(CommandResult::InspectionDispatched {
+        RequestPoll::Ready(Ok(CommandResult::ObservationInspectionDispatched {
             lease: actual,
             request: original,
         })) => {
@@ -395,11 +338,8 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
     }
     assert_eq!(h.command_count("prompt"), before + 1);
     assert_eq!(
-        h.trace.lock().unwrap().commands.last().unwrap().2["message"],
-        format!(
-            "/subagents-inspect-rpc {} run step:0 --lines 100",
-            request.request_id
-        )
+        h.trace.lock().unwrap().commands.last().unwrap().2,
+        crate::pi::protocol::subagents::observation::inspection_command(&request).unwrap()
     );
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before + 1);
@@ -415,23 +355,18 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
     let key = open_and_attach(&mut h, "typed-inspection-errors");
     seed(&mut h, &key);
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-    let request = crate::pi::protocol::subagents::new_inspection_request(
-        "run".into(),
-        Some("step:0".into()),
-        100,
-    )
-    .unwrap();
+    let request = inspection_request(&mut h, &key);
     for stale in [true, false] {
         let mut captured = lease.clone();
         let mut target = request.clone();
         if stale {
             captured.generation += 1;
         } else {
-            target.child_id = Some("missing".into());
+            target.target.identity.node_id = "missing".into();
         }
         let handle = h
             .backend
-            .command(Command::InspectSubagent {
+            .command(Command::InspectSubagentObservation {
                 lease: captured,
                 request: target,
             })
@@ -445,7 +380,7 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
     assert_eq!(h.command_count("get_commands"), 0);
     let handle = h
         .backend
-        .command(Command::InspectSubagent { lease, request })
+        .command(Command::InspectSubagentObservation { lease, request })
         .unwrap();
     h.worker.run_once();
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
@@ -471,7 +406,7 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
     assert!(h.worker.state.inspections.is_empty());
     // Hold a real positive transport reply across the original deadline. It
     // cannot resurrect the original RequestId or manufacture a prompt.
-    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}});
+    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
         observation: minipi_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
@@ -490,15 +425,10 @@ fn typed_inspection_cancellation_and_stale_target_preserve_original_completion()
         let key = open_and_attach(&mut h, "inspection-withdrawal");
         seed(&mut h, &key);
         let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-        let request = crate::pi::protocol::subagents::new_inspection_request(
-            "run".into(),
-            Some("step:0".into()),
-            100,
-        )
-        .unwrap();
+        let request = inspection_request(&mut h, &key);
         let handle = h
             .backend
-            .command(Command::InspectSubagent {
+            .command(Command::InspectSubagentObservation {
                 lease: lease.clone(),
                 request: request.clone(),
             })
@@ -542,9 +472,10 @@ fn typed_inspection_cancellation_and_stale_target_preserve_original_completion()
                 .get_mut(&key.session)
                 .unwrap()
                 .conversation_mut()
-                .subagents = None;
+                .subagent_observation
+                .snapshot = None;
         }
-        let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"subagents-inspect-rpc","source":"extension"}]}});
+        let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
             observation: minipi_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
@@ -1422,20 +1353,15 @@ session_id: key.session.clone(),
 }
 
 #[test]
-fn legacy_inspection_wrong_command_runtime_event_retains_terminal_policy() {
+fn observation_inspection_wrong_command_runtime_event_retains_terminal_policy() {
     let mut h = harness();
-    let key = open_and_attach(&mut h, "legacy-runtime-correlation");
+    let key = open_and_attach(&mut h, "observation-runtime-correlation");
     seed(&mut h, &key);
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-    let request = crate::pi::protocol::subagents::new_inspection_request(
-        "run".into(),
-        Some("step:0".into()),
-        100,
-    )
-    .unwrap();
+    let request = inspection_request(&mut h, &key);
     let handle = h
         .backend
-        .command(Command::InspectSubagent {
+        .command(Command::InspectSubagentObservation {
             lease: lease.clone(),
             request,
         })
@@ -1718,13 +1644,13 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
 }
 
 #[test]
-fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
+fn full_history_refresh_retains_success_and_rejects_foreign_identity() {
     use std::io::Write;
 
-    use crate::domain::session::subagents::SubagentInspection;
     let mut h = harness();
     let key = open_and_attach(&mut h, "full-child-history");
     seed(&mut h, &key);
+    let target = seed_observation(&mut h, &key, "epoch");
     let path = h._dir.path().join("exact-child.jsonl");
     let mut file = std::fs::File::create(&path).unwrap();
     writeln!(
@@ -1736,8 +1662,8 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
     for n in 0..300usize {
         writeln!(file,"{}",serde_json::json!({"type":"message","id":format!("m{n}"),"parentId":n.checked_sub(1).map(|p|format!("m{p}")),"message":{"role":"user","content":"x".repeat(2048)}})).unwrap();
     }
-    let source = serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":"original","asyncId":"run","childId":"step:0","messages":[],"history":{"version":1,"sessionId":"exact-child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
-    let inspection = SubagentInspection {
+    let source = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"original","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"exact-child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let inspection = ObservationInspection {
         reply: serde_json::from_value(source.clone()).unwrap(),
         source: source.to_string(),
         history: None,
@@ -1748,7 +1674,8 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
         .get_mut(&key.session)
         .unwrap()
         .conversation_mut()
-        .subagent_inspections
+        .subagent_observation
+        .inspections
         .push_back(inspection);
     register_seeded_readers(&mut h, &key);
     let mut changed = Vec::new();
@@ -1763,20 +1690,19 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
     h.worker.tick_child_history(&mut changed);
     let current = &h.worker.state.sessions[&key.session]
         .conversation()
-        .subagent_inspections
+        .subagent_observation
+        .inspections
         .back()
         .unwrap()
         .history;
     assert_eq!(current.as_ref().unwrap().entries.len(), 300);
     let good = current.clone();
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-    let request = crate::pi::protocol::subagents::new_inspection_request(
-        "run".into(),
-        Some("step:0".into()),
-        100,
-    )
-    .unwrap();
-    let request = crate::domain::session::subagents::SubagentInspectionRequest::Legacy(request);
+    let request =
+        crate::pi::protocol::subagents::observation::new_inspection_request(target.clone(), 100)
+            .unwrap();
+    let request =
+        crate::domain::session::subagents::SubagentInspectionRequest::Observation(request);
     let mut foreign = lease.clone();
     foreign.generation += 1;
     assert!(
@@ -1784,17 +1710,16 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
             .validate_child_inspection(&foreign, &request)
             .is_err()
     );
-    let foreign_request = crate::pi::protocol::subagents::new_inspection_request(
-        "foreign-run".into(),
-        Some("step:0".into()),
-        100,
-    )
-    .unwrap();
+    let mut foreign_target = target.clone();
+    foreign_target.identity.run_id = "foreign-run".into();
+    let foreign_request =
+        crate::pi::protocol::subagents::observation::new_inspection_request(foreign_target, 100)
+            .unwrap();
     assert!(
         h.worker
             .validate_child_inspection(
                 &lease,
-                &crate::domain::session::subagents::SubagentInspectionRequest::Legacy(
+                &crate::domain::session::subagents::SubagentInspectionRequest::Observation(
                     foreign_request
                 )
             )
@@ -1804,7 +1729,8 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
     let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
     let mut refresh = resource
         .conversation()
-        .subagent_inspections
+        .subagent_observation
+        .inspections
         .back()
         .unwrap()
         .clone();
@@ -1813,7 +1739,8 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
     refresh.history = None;
     resource
         .conversation_mut()
-        .subagent_inspections
+        .subagent_observation
+        .inspections
         .push_back(refresh);
     register_seeded_readers(&mut h, &key);
     // Corrupt the header identity; failed read cannot replace successful evidence.
@@ -1826,7 +1753,8 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
     assert_eq!(
         h.worker.state.sessions[&key.session]
             .conversation()
-            .subagent_inspections
+            .subagent_observation
+            .inspections
             .back()
             .unwrap()
             .history,
@@ -1843,7 +1771,8 @@ fn legacy_full_history_refresh_retains_success_and_rejects_foreign_identity() {
     assert_eq!(
         h.worker.state.sessions[&key.session]
             .conversation()
-            .subagent_inspections
+            .subagent_observation
+            .inspections
             .back()
             .unwrap()
             .history,
@@ -1857,9 +1786,6 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
 
     use serde_json::json;
 
-    use crate::domain::session::subagents::{
-        SubagentInspection, observation::ObservationInspection,
-    };
     let mut h = harness();
     let key = open_and_attach(&mut h, "interleaved-child-history");
     seed(&mut h, &key);
@@ -1885,7 +1811,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
             .unwrap();
         }
         assert!(file.metadata().unwrap().len() > 256 * 1024);
-        let history = json!({"version":1,"sessionId":format!("child-{index}"),"session_file":path,"entries":[],"leafId":null,
+        let history = json!({"version":1,"sessionId":format!("child-{index}"),"sessionFile":path,"entries":[],"leafId":null,
             "truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
         let conversation = h
             .worker
@@ -1894,30 +1820,27 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
             .get_mut(&key.session)
             .unwrap()
             .conversation_mut();
-        if index < 2 {
-            let source = json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":format!("request-{index}"),
-                "asyncId":"run","childId":if index == 0 { None } else { Some("step:0") },"messages":[],"history":history});
-            conversation
-                .subagent_inspections
-                .push_back(SubagentInspection {
-                    reply: serde_json::from_value(source.clone()).unwrap(),
-                    source: source.to_string(),
-                    history: None,
-                });
-        } else {
-            let source = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"observed-request",
-                "target":target,"revision":1,"messages":[],"history":history,
-                "fields":{"task":"absent","transcript":"available","output":"absent"},
-                "truncated":{"task":false,"messages":0,"transcript":true,"finalOutput":false}});
-            conversation
-                .subagent_observation
-                .inspections
-                .push_back(ObservationInspection {
-                    reply: serde_json::from_value(source.clone()).unwrap(),
-                    source: source.to_string(),
-                    history: None,
-                });
+        let mut child_target = target.clone();
+        child_target.identity.node_id = format!("child:{index}");
+        let snapshot = conversation.subagent_observation.snapshot.as_mut().unwrap();
+        let mut node = snapshot.roots[0].clone();
+        node.identity = child_target.identity.clone();
+        if index == 0 {
+            snapshot.roots.clear();
         }
+        snapshot.roots.push(node);
+        let source = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":format!("request-{index}"),
+            "target":child_target,"revision":1,"messages":[],"history":history,
+            "fields":{"task":"absent","transcript":"available","output":"absent"},
+            "truncated":{"task":false,"messages":0,"transcript":true,"finalOutput":false}});
+        conversation
+            .subagent_observation
+            .inspections
+            .push_back(ObservationInspection {
+                reply: serde_json::from_value(source.clone()).unwrap(),
+                source: source.to_string(),
+                history: None,
+            });
         files.push(path);
     }
     register_seeded_readers(&mut h, &key);
@@ -1951,16 +1874,10 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
         }
         let conversation = h.worker.state.sessions[&key.session].conversation();
         let batches: Vec<_> = conversation
-            .subagent_inspections
+            .subagent_observation
+            .inspections
             .iter()
             .map(|i| i.history.as_ref().unwrap())
-            .chain(
-                conversation
-                    .subagent_observation
-                    .inspections
-                    .iter()
-                    .map(|i| i.history.as_ref().unwrap()),
-            )
             .collect();
         assert_eq!(batches.len(), 3);
         for (index, batch) in batches.iter().enumerate() {
@@ -2002,7 +1919,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
     let stale = h.worker.state.sessions[&key.session]
         .conversation()
         .subagent_observation
-        .inspections[0]
+        .inspections[2]
         .clone();
     seed_observation(&mut h, &key, "epoch-b");
     // Even a retained old inspection cannot admit a result in a replacement epoch.
@@ -2035,12 +1952,7 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
         let key = open_and_attach(&mut h, "PRIVATE_INSPECTION");
         seed(&mut h, &key);
         let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-        let inspection = crate::pi::protocol::subagents::new_inspection_request(
-            "run".into(),
-            Some("step:0".into()),
-            100,
-        )
-        .unwrap();
+        let inspection = inspection_request(&mut h, &key);
         let logs = tempdir().unwrap();
         let guard = minipi_logging::start(
             minipi_logging::LoggingOptions::new()
@@ -2056,7 +1968,7 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
         h.worker.state.runtime.set_test_logger(logger.clone());
         let request = h
             .backend
-            .command(Command::InspectSubagent {
+            .command(Command::InspectSubagentObservation {
                 lease: lease.clone(),
                 request: inspection,
             })
@@ -2112,13 +2024,13 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
 }
 
 #[test]
-fn legacy_exact_reference_hydrates_child_metadata_and_original_tool_messages() {
+fn exact_reference_hydrates_child_metadata_and_original_tool_messages() {
     use std::io::Write;
 
-    use crate::domain::session::subagents::SubagentInspection;
     let mut h = harness();
     let key = open_and_attach(&mut h, "original-child-schema");
     seed(&mut h, &key);
+    let target = seed_observation(&mut h, &key, "epoch");
     let path = h._dir.path().join("original-child.jsonl");
     let mut file = std::fs::File::create(&path).unwrap();
     let records = serde_json::json!([
@@ -2133,15 +2045,16 @@ fn legacy_exact_reference_hydrates_child_metadata_and_original_tool_messages() {
         writeln!(file, "{record}").unwrap();
     }
     drop(file);
-    let source = serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":"original-schema","asyncId":"run","childId":"step:0","messages":[],"history":{"version":1,"sessionId":"real-child","sessionFile":path,"taskEntryId":"task","entries":[],"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let source = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"original-schema","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"real-child","sessionFile":path,"taskEntryId":"task","entries":[],"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
     h.worker
         .state
         .sessions
         .get_mut(&key.session)
         .unwrap()
         .conversation_mut()
-        .subagent_inspections
-        .push_back(SubagentInspection {
+        .subagent_observation
+        .inspections
+        .push_back(ObservationInspection {
             reply: serde_json::from_value(source.clone()).unwrap(),
             source: source.to_string(),
             history: None,
@@ -2155,7 +2068,8 @@ fn legacy_exact_reference_hydrates_child_metadata_and_original_tool_messages() {
     h.worker.tick_child_history(&mut changed);
     let inspection = h.worker.state.sessions[&key.session]
         .conversation()
-        .subagent_inspections
+        .subagent_observation
+        .inspections
         .back()
         .unwrap();
     let batch = inspection
@@ -2219,15 +2133,11 @@ fn missing_active_port_refuses_without_discovery_and_keeps_passive_facts() {
         .unwrap()
         .subagents_unavailable = true;
     let before = h.trace.lock().unwrap().commands.len();
-    let request = minipi_domain::session::subagents::SubagentInspectRequest {
-        request_id: "exact-request".into(),
-        async_id: "run".into(),
-        child_id: Some("step:0".into()),
-        lines: 100,
-    };
+    let mut request = inspection_request(&mut h, &key);
+    request.request_id = "exact-request".into();
     let handle = h
         .backend
-        .command(Command::InspectSubagent { lease, request })
+        .command(Command::InspectSubagentObservation { lease, request })
         .unwrap();
     h.worker.run_once();
     assert!(matches!(
@@ -2257,15 +2167,11 @@ fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
         let key = open_and_attach(&mut h, "typed-capability");
         seed(&mut h, &key);
         let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-        let request = minipi_domain::session::subagents::SubagentInspectRequest {
-            request_id: "preserved-request".into(),
-            async_id: "run".into(),
-            child_id: Some("step:0".into()),
-            lines: 100,
-        };
+        let mut request = inspection_request(&mut h, &key);
+        request.request_id = "preserved-request".into();
         let handle = h
             .backend
-            .command(Command::InspectSubagent {
+            .command(Command::InspectSubagentObservation {
                 lease: lease.clone(),
                 request: request.clone(),
             })
@@ -2277,14 +2183,14 @@ fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
             session_id: key.session.clone(), generation: lease.generation, observation: minipi_agent_protocol::AgentObservation::synthetic(),
             kind: AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(receipt), command: Some(SessionOperation::DiscoverCommands), success: true, error: None, selection_metadata: None,
-                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: minipi_agent_protocol::SubagentCapabilities { legacy_inspect: supported, ..Default::default() }, ..Default::default() })),
+                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: minipi_agent_protocol::SubagentCapabilities { inspect: supported, ..Default::default() }, ..Default::default() })),
                 output: Some(serde_json::json!({"commands":[{"name": if supported { "foreign" } else { "subagents-inspect-rpc" }, "source":"extension"}]})),
             })),
         });
         h.drain_runtime();
         if supported {
             assert!(
-                matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::InspectionDispatched { request: returned, .. })) if returned == request)
+                matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::ObservationInspectionDispatched { request: returned, .. })) if returned == request)
             );
             assert_eq!(h.command_count("prompt"), before + 1);
         } else {
@@ -2305,6 +2211,7 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "raw-locator");
     seed(&mut h, &key);
+    let target = seed_observation(&mut h, &key, "epoch");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let path = h._dir.path().join("raw-child.jsonl");
     std::fs::write(
@@ -2315,7 +2222,7 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
         ),
     )
     .unwrap();
-    let raw = serde_json::json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":"raw-only","asyncId":"run","childId":"step:0","messages":[],"history":{"version":1,"sessionId":"child","sessionFile":path,"entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let raw = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"raw-only","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"child","sessionFile":path,"entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
     let reply = serde_json::from_value(raw.clone()).unwrap();
     h.worker
         .state
@@ -2323,18 +2230,18 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
         .get_mut(&key.session)
         .unwrap()
         .conversation_mut()
-        .subagent_inspections
-        .push_back(minipi_domain::session::subagents::SubagentInspection {
+        .subagent_observation
+        .inspections
+        .push_back(ObservationInspection {
             history: None,
             reply,
             source: raw.to_string(),
         });
-    let request = minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(
-        minipi_domain::session::subagents::SubagentInspectRequest {
+    let request = minipi_domain::session::subagents::SubagentInspectionRequest::Observation(
+        minipi_domain::session::subagents::observation::ObservationInspectRequest {
             request_id: "raw-only".into(),
-            async_id: "run".into(),
-            child_id: Some("step:0".into()),
-            lines: 100,
+            target,
+            limit: 100,
         },
     );
     h.worker.register_child_reader(&lease, &request).unwrap();
@@ -2343,7 +2250,8 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
     assert!(
         h.worker.state.sessions[&key.session]
             .conversation()
-            .subagent_inspections
+            .subagent_observation
+            .inspections
             .back()
             .unwrap()
             .history

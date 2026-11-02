@@ -29,13 +29,18 @@ pub enum ResponsePayload {
     Ack,
     Commands(Result<CommandInventory, String>),
     Compaction(Option<minipi_domain::session::message::NormalizedMessage>),
+    Bash {
+        blocks: Vec<minipi_domain::session::message::ContentBlock>,
+    },
     Selection(Result<SessionSelection, String>),
     Model(Result<AvailableModel, String>),
     Models(Result<Vec<AvailableModel>, String>),
     ThinkingLevels(Result<Vec<ThinkingLevel>, String>),
     History(Option<HistoryBatch>),
     ClearedQueue(ClearedQueue),
-    Prompt { queued: bool },
+    Prompt {
+        queued: bool,
+    },
     Other,
 }
 impl AgentResponse {

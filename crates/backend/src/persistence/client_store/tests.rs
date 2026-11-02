@@ -60,6 +60,13 @@ fn workspace_and_preference_patches_coalesce_in_either_order() {
             ClientPreferenceStore::new(paths.clone(), generation),
             Duration::from_secs(30),
         );
+        let registry = crate::workspaces::WorkspaceRegistryAdapter::open_published(
+            paths.clone(),
+            generation,
+            minipi_api::BackendId::parse("local-snapshot-test").unwrap(),
+        )
+        .unwrap();
+        coordinator.set_snapshot_registry(registry);
         let preferences = ClientPreferences::new(
             AppearancePreference::Light,
             ThemePreset::Amber,
@@ -137,6 +144,68 @@ fn workspace_and_preference_patches_coalesce_in_either_order() {
         assert_eq!(
             std::fs::read(paths.client_state_path(generation)).unwrap(),
             client_bytes
+        );
+    }
+}
+
+#[test]
+fn stale_snapshot_cannot_resurrect_or_overwrite_a_new_membership_incarnation() {
+    for recreate in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let metadata = UiMetadataStore::new(root.join("state.json"));
+        let backend_id = minipi_api::BackendId::parse("snapshot-fence").unwrap();
+        let registry = crate::workspaces::WorkspaceRegistryAdapter::migrate_and_open(
+            &metadata,
+            &DraftStore::for_metadata_path(metadata.path()),
+            "snapshot-fence",
+            backend_id,
+        )
+        .unwrap();
+        let minipi_api::CommandResult::ProjectRegistered(project) = registry
+            .register_project(root.clone(), "Project".into(), None)
+            .unwrap()
+        else {
+            panic!("project")
+        };
+        let workspace = minipi_domain::workspace::WorkspaceDefinition {
+            id: minipi_domain::workspace::WorkspaceId::new(),
+            project_id: project.id,
+            name: "Workspace".into(),
+            session_ids: vec![],
+        };
+        registry.register_workspace(workspace.clone()).unwrap();
+        let session = SessionId::new("retained-local");
+        registry
+            .bind_session_agent(&workspace.id, session.clone(), Some("pi"), "pi")
+            .unwrap();
+        let captured = registry.capture_current_authority().unwrap();
+        registry.update_workspace(workspace.clone()).unwrap();
+        if recreate {
+            registry
+                .bind_session_agent(&workspace.id, session.clone(), Some("pi"), "pi")
+                .unwrap();
+        }
+        let paths = paths_for_metadata_store(&metadata);
+        let store = ClientPreferenceStore::new(paths.clone(), "snapshot-fence");
+        let service = crate::files::WorkspaceService::new(&root).unwrap();
+        let mut snapshot = WorkspaceSnapshot::empty(&service).unwrap();
+        snapshot.workspace_id = workspace.id.clone();
+        let mut update = super::ClientStateUpdate::default();
+        update.snapshots.insert(
+            workspace.id.clone(),
+            (snapshot, vec![session.clone()], Some(captured)),
+        );
+        let backend = std::fs::read(paths.backend_state_path("snapshot-fence")).unwrap();
+        let client = std::fs::read(paths.client_state_path("snapshot-fence")).unwrap();
+        assert!(store.apply_update(&update).is_err());
+        assert_eq!(
+            std::fs::read(paths.backend_state_path("snapshot-fence")).unwrap(),
+            backend
+        );
+        assert_eq!(
+            std::fs::read(paths.client_state_path("snapshot-fence")).unwrap(),
+            client
         );
     }
 }

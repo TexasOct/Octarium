@@ -45,6 +45,7 @@ impl AgentCatalog for MemoryCatalog {
                 unread_activity: false,
             },
             native: NativeSessionRef::opaque("memory", "one-shared-record"),
+            binding: None,
         }])
     }
     fn open_saved(
@@ -56,10 +57,14 @@ impl AgentCatalog for MemoryCatalog {
         Ok(SavedOpening {
             session: id.clone(),
             native: native.clone(),
+            binding: None,
             history: SavedHistory {
                 batch: HistoryBatch {
                     entries: vec![],
                     leaf_id: Some("saved-leaf".into()),
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
                 },
                 selection: RecordedSelection::default(),
                 observation: Default::default(),
@@ -136,10 +141,14 @@ impl AgentRuntimeHost for MemoryHost {
             _ => AgentStatus::NotRunning,
         }
     }
-    fn start(&mut self, request: AgentLaunchRequest) -> Result<u64, AgentStartError> {
+    fn start(
+        &mut self,
+        request: AgentLaunchRequest,
+    ) -> Result<minipi_agent_protocol::AgentStartResult, AgentStartError> {
+        let native = crate::test_support::native_identity(&request);
         self.running = Some((request.session.clone(), 1));
         self.trace.lock().unwrap().starts.push(request);
-        Ok(1)
+        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
     }
     fn send(
         &mut self,
@@ -177,6 +186,9 @@ impl AgentRuntimeHost for MemoryHost {
                 ResponsePayload::History(Some(HistoryBatch {
                     entries,
                     leaf_id: self.replied.then(|| "reply".into()),
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
                 }))
             }
             SessionIntent::ReadModels => ResponsePayload::Models(Ok(vec![])),
@@ -361,10 +373,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
     assert_eq!(
         handles[0]
             .new_subagent_inspection(
-                minipi_domain::session::subagents::SubagentInspectionTarget::Legacy {
-                    async_id: "child".into(),
-                    child_id: None
-                },
+                minipi_domain::session::subagents::SubagentInspectionTarget::Observation(serde_json::from_value(serde_json::json!({"ownerSessionUuid":"record","providerId":"memory","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap()),
                 10
             )
             .unwrap_err()

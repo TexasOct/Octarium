@@ -143,7 +143,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | /usr/bin/sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   kind=$(printf '%s' "$line" | /usr/bin/sed -n 's/.*"type":"\([^"]*\)".*/\1/p')
   case "$kind" in
-    get_state) data='{"sessionId":"PRIVATE_daily","model":{"provider":"p","id":"m","name":"Model","reasoning":true},"thinkingLevel":"high"}';;
+    get_state) data='{"sessionId":"PRIVATE_daily","sessionFile":"/tmp/minipi-daily-native.jsonl","model":{"provider":"p","id":"m","name":"Model","reasoning":true},"thinkingLevel":"high"}';;
     get_available_thinking_levels) data='{"levels":["off","low","high"]}';;
     get_entries) data='{"entries":[],"leafId":null}';;
     prompt) data='{}';;

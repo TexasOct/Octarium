@@ -504,7 +504,9 @@ export default function subagentsBridge(pi, observer) {
         throw new Error("Invalid inspection limit.");
       const lease = generation,
         capabilityAtRequest = capabilityRevision;
-      const detail = observer?.available() && input.target.providerId === "pi-session-observer"
+      const captured =
+        observer?.available() && input.target.providerId === "pi-session-observer";
+      const detail = captured
         ? observer.inspect({ requestId: input.requestId, target: input.target, limit })
         : await request("inspect", { target: input.target, limit });
       if (
@@ -516,6 +518,9 @@ export default function subagentsBridge(pi, observer) {
       wire(DETAIL_KEY, "MINIPI_SUBAGENTS_INSPECT_JSON:", {
         ...detail,
         kind: "minipi.subagents.inspect-reply",
+        // MiniPi renders child evidence only from its own capture. A plugin
+        // reply describes status; its preview text is never a conversation.
+        producer: captured ? "capture" : "plugin",
         nodeKind: detail.kind,
         requestId: input.requestId,
       });

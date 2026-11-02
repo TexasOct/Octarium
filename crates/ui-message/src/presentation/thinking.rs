@@ -11,6 +11,7 @@ use crate::domain::session::message::ContentBlock;
 pub(super) struct ThinkingProjection {
     original: super::DisplayRow,
     streaming: bool,
+    state: Option<crate::domain::ActivityState>,
     children: Vec<Atom>,
 }
 
@@ -55,6 +56,7 @@ impl Presentation {
             if let Some(cached) = self.thinking_cache.get(&atom.row.key)
                 && cached.original == atom.row
                 && cached.streaming == streaming
+                && cached.state == atom.source_state
             {
                 output.extend(cached.children.iter().cloned());
                 continue;
@@ -66,6 +68,7 @@ impl Presentation {
                     ThinkingProjection {
                         original: atom.row.clone(),
                         streaming,
+                        state: atom.source_state,
                         children: vec![atom.clone()],
                     },
                 );
@@ -101,6 +104,7 @@ impl Presentation {
                     );
                     if let DisplayBody::Information(info) = &mut body {
                         info.sections[0].sources = child.row.sources.clone();
+                        info.state = atom.source_state;
                     }
                     body
                 } else {
@@ -118,6 +122,7 @@ impl Presentation {
                 ThinkingProjection {
                     original: atom.row,
                     streaming,
+                    state: atom.source_state,
                     children: children.clone(),
                 },
             );

@@ -145,7 +145,16 @@ fn composed_capture_attempt(attempt: usize) -> bool {
         )
         .unwrap();
     let script = root.path().join("PRIVATE_PATH_SENTINEL");
-    std::fs::write(&script, "#!/bin/sh\nprintf '%s\n' '{\"type\":\"agent_start\"}' '{not-json-PRIVATE_CONTENT_SENTINEL}'\nprintf '%s' '{\"type\":\"agent_settled\"}'\n").unwrap();
+    std::fs::write(&script, format!(r#"#!/usr/bin/env python3
+import sys,json
+command=json.loads(sys.stdin.readline())
+assert command['type']=='get_state'
+print(json.dumps({{'type':'response','id':command['id'],'success':True,'data':{{'sessionId':'PRIVATE_NATIVE_SENTINEL','sessionFile':{}}}}}),flush=True)
+print('{{"type":"agent_start"}}',flush=True)
+print('{{not-json-PRIVATE_CONTENT_SENTINEL}}',flush=True)
+sys.stdout.write('{{"type":"agent_settled"}}')
+sys.stdout.flush()
+"#, serde_json::json!(root.path().join("native.jsonl")))).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut supervisor = RuntimeSupervisor::new(script);
     supervisor.set_logger(Some(logger.clone()));
@@ -329,6 +338,30 @@ fn composed_capture_attempt(attempt: usize) -> bool {
         );
     }
     expected.push((direct_context, "resource", "rejected", "unknown", "unknown"));
+    // Startup identity is decoded by the producer but consumed privately by
+    // the adapter. It must have no service/resource delivery stages.
+    let handshake: Vec<_> = trace
+        .iter()
+        .filter(|record| {
+            record["fields"]["stage"] == "decoded"
+                && !expected.iter().any(|(context, stage, _, _, _)| {
+                    *stage == "decoded" && record["context"] == *context
+                })
+        })
+        .collect();
+    assert!(
+        handshake.len() <= 1,
+        "only the startup response may be consumed privately"
+    );
+    if let Some(record) = handshake.first() {
+        expected.push((
+            record["context"].clone(),
+            "decoded",
+            "received",
+            "unknown",
+            "unknown",
+        ));
+    }
     let artifacts = std::path::Path::new(
         "/tmp/minipi-logging-instrumentation-dispatch/rework-r6-final/backend-captures",
     )
@@ -369,7 +402,7 @@ fn composed_capture_attempt(attempt: usize) -> bool {
             .iter()
             .filter(|r| r["fields"]["stage"] == "decoded")
             .count(),
-        3
+        4 // includes the private startup identity response
     );
     assert_eq!(
         synthetic.len(),

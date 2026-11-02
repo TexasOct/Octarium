@@ -92,3 +92,9 @@ actual concrete boundaries. No module lazily starts a writer.
 See the [per-event matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending)
 for still-incomplete identities/fields, rather than treating every installed
 emitter as a fully accepted catalog row.
+
+Owned captured Saved and Pathless dock slots seed restoration before discovery;
+Unknown provenance remains conservative. Bound opaque Codex history restores
+from its persisted agent/native authority even when enumeration fails and the
+project default changes; [the cold-start regression](tests/capture/codex.rs) uses
+the native App Server fixture, not MiniPi transcript descriptors.

@@ -762,6 +762,30 @@ impl SelectedFeatures {
         let registration = self.subagent_registration(&key, window, cx)?;
         self.dock.open(registration, window, cx)
     }
+    /// One pane per child conversation. A producer reconnect rotates the capture
+    /// node id while the child stays the same conversation, so opening a second
+    /// capture of a presented child focuses that pane instead of adding one.
+    /// The exact capture still addresses the backend through the panel payload.
+    fn presented_agent_key(
+        &self,
+        id: &SessionId,
+        identity: &AgentIdentity,
+        cx: &App,
+    ) -> Option<PanelKey> {
+        self.registrations.iter().find_map(|(key, registration)| {
+            let WorkspacePanelPayload::Agent {
+                session_id,
+                identity: presented,
+            } = self.subagent_payload(key).ok()?
+            else {
+                return None;
+            };
+            (session_id == *id
+                && presented.same_presentation_child(identity)
+                && self.dock.is_mounted(registration, cx))
+            .then(|| key.clone())
+        })
+    }
     pub fn open_agent(
         &mut self,
         id: &SessionId,
@@ -769,7 +793,17 @@ impl SelectedFeatures {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<bool, String> {
-        let key = minipi_ui_subagents::host::agent_key(self.dock.registry().scope(), id, identity)?;
+        let identity: AgentIdentity = identity.clone().into();
+        if let Some(key) = self.presented_agent_key(id, &identity, cx) {
+            let registration = self
+                .registrations
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| "presented subagent registration is missing".to_owned())?;
+            return self.dock.open(registration, window, cx);
+        }
+        let key =
+            minipi_ui_subagents::host::agent_key(self.dock.registry().scope(), id, &identity)?;
         let registration = self.subagent_registration(&key, window, cx)?;
         self.dock.open(registration, window, cx)
     }
@@ -791,7 +825,14 @@ impl SelectedFeatures {
                         &id,
                         &identity,
                     )?;
-                    self.subagents.labels.insert(key, label);
+                    // The presented pane may be an earlier capture of the same child.
+                    let presented = self.presented_agent_key(&id, &identity, cx);
+                    self.subagents.labels.insert(key.clone(), label.clone());
+                    if let Some(presented) = presented
+                        && presented != key
+                    {
+                        self.subagents.labels.insert(presented, label);
+                    }
                     self.open_agent(&id, &identity, window, cx)?;
                 }
                 Intent::LegacyClose(id, incarnation) => {

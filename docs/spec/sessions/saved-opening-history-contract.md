@@ -40,7 +40,9 @@ pub(crate) fn session_root(&self) -> &Path // RuntimeService
 pub(crate) fn opening_workers(&self) -> WorkerSpawner // RuntimeService
 ```
 
-Public inputs remain `Command::OpenSession { session }`,
+Public inputs include `Command::OpenSession { session }`,
+`Command::OpenSessionAt` and `Command::OpenSessionInitialized` with explicit
+`SessionOpenSource::{Pathless, SavedFile, Discovered}`,
 `Command::Settings { session, intent: Refresh | Retry }`,
 `Query::DiscoverSessions { workspace }` and `Query::History { session, since }`.
 Preparation uses actual `Command::PrepareWorkspaceRelease { workspace }` and
@@ -49,22 +51,55 @@ Preparation uses actual `Command::PrepareWorkspaceRelease { workspace }` and
 ## 3. Ownership, completion and adoption contracts
 
 Discovery uses the registered workspace root and configured runtime session root
-on the existing WorkerSpawner. Preserve header SessionId, exact saved file path,
-workspace root, explicit/generated/unnamed titles and first-message facts before
-RuntimeService::open captures the summary. CreateSession remains provisional and
-pathless. Discovery populates rows without reopening a closed tab. Retention is
-idempotent; opening starts no Pi process, setter or rename.
+on the existing WorkerSpawner. Adapter summaries initially carry agent-native
+identity. OpeningState stages complete provenance in memory, preserving a stable
+local `SessionId` across rediscovery by `(agent, native session ID)` only when the
+complete native identity/locator agrees. Discovery never writes membership or
+confirmed routing caches; a catalog may exceed the 512 retained-session cap.
+Preserve native locator, workspace root, titles and first-message facts. A header
+ID alone never proves local workspace ownership. Actual retention claims only
+its selected candidate's exact local ID, membership, agent and native binding
+atomically, after source/agent preflight and before routing or worker publication.
+Conflicting local IDs, native locators, foreign ownership and capacity refusal
+leave the durable registry unchanged. CreateSession remains provisional and
+pathless. Discovery populates rows without reopening a closed tab. A confirmed
+native binding can reopen without enumeration; an owned captured Pathless dock
+slot is seeded before discovery, while Unknown provenance remains conservative.
+An explicit Pathless source without a confirmed binding stays fresh, never
+adopting a staged saved source or stale cached native locator. In contrast,
+`Discovered(expected_summary)` requires the exact currently staged candidate for
+that identity and workspace; missing/changed provenance or an incompatible
+initial agent is rejected before claiming anything, never retried as fresh.
+This distinct public source intent preserves initialized name/model/thinking
+inputs without weakening explicit Pathless or Create semantics. The retained UI
+controller selects it only from its own successful scoped discovery records,
+before presentation normalizes titles, and preserves that source across admission
+retries. New generations, failed results, workspace release and binding replacement
+clear eligibility for new selections. Matching only an opaque/pathless ID is
+insufficient. Native-cache
+updates occur only after source/agent preflight and durable admission succeed;
+failed explicit sources/admission preserve the prior cache and publish no resource.
+Retention is idempotent;
+opening starts no conversational runtime, setter or rename. Codex catalog reads
+use a bounded catalog-only App Server connection, never thread/start or resume.
+
+Bindings live beside membership and `session_agents` in activated
+`BackendStateV1`, not in workspace sidecars. An explicit legacy Pi source without
+a binding is captured read-only, checked by its adapter, and admitted only after
+the original opening incarnation/source fences and membership epoch still match.
+Pre-v3 history requiring native migration is refused. Codex locators encode the
+captured CODEX_HOME and thread ID; no MiniPi descriptor or snapshot is created.
 
 OpeningState owns actual admitted command/query completions. Pending discovery,
 dormant catalog commands and history queries retain `Pending(Executing)` outcomes;
 pump completes their handles and records typed terminal outcomes. Dropping an
 observer does not cancel their jobs or replay a command. SessionOpened means
-retention after discovery; saved-history hydration and catalog adoption can still
+retention (after discovery when needed); saved-history hydration and catalog adoption can still
 be pending. A History query waits for the matching pending hydration.
 
 Separate guards are discovery supersession, per-session open epoch/incarnation,
 catalog token, catalog settings context and transcript source revision. Outcomes
-carry `Discovery(token, result)`, `History(key, incarnation, revision, result)` or
+carry `Discovery(token, result)`, `History(key, incarnation, revision, opening, catalog)` or
 `Catalog(key, incarnation, token, result)`. Catalog refresh cannot replace history's
 incarnation. Adoption checks workspace, retained identity, open lifecycle, actual
 service-owned preparation, no start reservation/attached generation and source
@@ -92,8 +127,8 @@ independent pending catalog operation. Existing OfflineSettings policy retains
 registered virtual candidates, physical fallback and saved-message continuation
 thinking. Attached confirmation and accepted correlation retain their prior owner.
 
-History queries decode retained raw EntryMeta values through the existing Pi
-decoder. Preserve IDs, parents, append order, hidden/future raw entries and actual
+History queries use the registered agent's retained-history decoder. Preserve
+native entry IDs, parents, append order, hidden/future raw entries and actual
 leaf. The reducer owns deduplication and last_entry_id as append cursor; leaf_id
 remains independent. Query dispatch does not reread the saved file.
 

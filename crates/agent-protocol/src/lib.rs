@@ -41,11 +41,14 @@ pub use capability::{
 };
 pub use catalog::{
     AgentCatalog, CapturedHistory, CapturedHistorySource, SavedHistory, SavedOpening, SavedSession,
+    SavedSessionBinding,
 };
 pub use custody::QueueCustody;
 pub use error::{AgentCatalogError, AgentCommandError, AgentStartError, AgentStopOutcome};
 pub use event::{AgentDiagnostic, AgentEnvelope, AgentEvent, AgentObservation, ObservationOrigin};
-pub use identity::{AgentIdentity, AgentKey, AgentVersion, Generation, NativeSessionRef};
+pub use identity::{
+    AgentIdentity, AgentKey, AgentVersion, Generation, NativeSessionIdentity, NativeSessionRef,
+};
 pub use intent::{ExtensionReply, HistoryAnchor, PromptDelivery, Receipt, SessionIntent};
 pub use launch::AgentLaunchRequest;
 pub use model::{
@@ -55,5 +58,5 @@ pub use model::{
 pub use profile::{AgentProfile, ToolCategory, ToolDisplayProfile, ToolMatcher, ToolRule};
 pub use registry::{AgentFactory, AgentRegistration, AgentRegistry, RegistryError};
 pub use response::{AgentResponse, ClearedQueue, ResponsePayload, SessionOperation};
-pub use runtime::{AgentRuntimeHost, AgentStatus, AgentWake};
+pub use runtime::{AgentRuntimeHost, AgentStartResult, AgentStatus, AgentWake};
 pub use subagents::{SubagentAction, SubagentCapabilities, SubagentObserver};

@@ -51,7 +51,9 @@ impl RuntimeAdapter for Runtime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let native = crate::test_support::native_identity(&request);
         let id = request.session;
         let workspace = request.workspace.as_path();
         let root = request
@@ -70,7 +72,7 @@ impl RuntimeAdapter for Runtime {
             root.to_path_buf(),
         ));
         self.running.insert(id);
-        Ok(41)
+        Ok(minipi_agent_protocol::AgentStartResult::new(41, native))
     }
     fn send(
         &mut self,
@@ -577,7 +579,9 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         fn start(
             &mut self,
             request: minipi_agent_protocol::AgentLaunchRequest,
-        ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+        ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        {
+            let native = crate::test_support::native_identity(&request);
             let id = request.session;
             let workspace = request.workspace.as_path();
             let root = request
@@ -592,7 +596,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
             self.0.lock().unwrap().calls.push(format!(
                 "start:{id}:{workspace:?}:{root:?}:{file:?}:{selection:?}"
             ));
-            Ok(73)
+            Ok(minipi_agent_protocol::AgentStartResult::new(73, native))
         }
         fn send(
             &mut self,
@@ -681,7 +685,8 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
                 ))),
                 selection: selection.clone(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         73
     );
     let command = serde_json::json!({"type":"bash","command":"echo controlled"});

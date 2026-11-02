@@ -44,7 +44,7 @@ must be absent for agents that do not have them.
 | `AgentCatalog` | read-only, `Send + Sync`, worker threads | opening saved sessions, session list, model picker |
 | `AgentRuntimeHost` | mutable, single writer, `Send` | session service: start/send/stop/poll |
 | `QueueCustody` | optional, reached through the host | queue-control drain proof |
-| `SubagentObserver` | optional, reached through the host | fresh typed discovery, exact legacy/observed inspection, refresh and steering/probes |
+| `SubagentObserver` | optional, reached through the host | fresh typed discovery, exact observation inspection, refresh and steering/probes |
 
 `AgentRuntimeHost::start(AgentLaunchRequest)` and `send(SessionIntent) -> Receipt`
 are the required authoritative entrypoints. Compositions forward the full request
@@ -107,11 +107,22 @@ prompt, physical stop, reservation release/retry and explicit Pathless fresh
 start without a Pi codec. The typed-selection regression exercises summary
 projection and stale-context/generation fencing without supplemental metadata.
 
-Tool categories are descriptive profile data. Existing UI name-specific layouts
-are retained; this change does not claim the category enum can reproduce their
-arguments, icons or interaction affordances. Static capability presence describes
-an implemented feature/port; active extension controls still require fresh
-per-session discovery. Approvals have no typed channel and remain undeclared.
+Tool categories and invocation presentation use domain's `ToolPresentation`.
+Concrete adapters own their tool vocabulary, argument summaries, targets, command
+input and typed output. The UI maps neutral categories to localized labels/icons;
+it does not maintain agent tool-name lists or decode native arguments/results.
+Presentation annotations never prove execution, completion or capability support.
+Concrete implementations also normalize message and execution states before
+publishing events. Domain applies those explicit states; UI renders them without
+native-key, tool-name, result-presence or conversation-phase outcome inference.
+Hook observations use a distinct neutral state/retention model, not tool completion
+or approval authority.
+Static capability presence describes an implemented feature/port; active extension
+controls still require fresh per-session discovery. Codex's bounded typed approval
+channel is separate from execution policy. Codex now requests bounded
+workspace-write/never by default, with an explicit read-only opt-out and returned
+policy validation. This does not grant automatic approval or unrestricted access;
+see the [adapter's current verification limits](../codex/README.md).
 
 Earlier cross-agent protocol tables and ACP recommendations were unverified and
 have been withdrawn. The [Codex adapter](../codex/README.md) now supplies a bounded

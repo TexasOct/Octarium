@@ -2,7 +2,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, test::TestWindowExt as _};
 use minipi_domain::session::subagents::{
-    SubagentEvent, SubagentInspectRequest, SubagentInspection,
+    SubagentEvent,
+    observation::{ObservationEvent, ObservationInspectRequest, ObservationInspection},
 };
 use serde_json::json;
 
@@ -16,22 +17,25 @@ mod task_view;
 
 use support::{SessionSource, draw, setup, toggle_tree};
 
-fn reply(request: &SubagentInspectRequest, task: &str) -> SubagentInspection {
-    let value = json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id,
-        "asyncId":request.async_id,"childId":request.child_id,"task":task,"finalOutput":" exact output\n", "future":17});
+fn reply(request: &ObservationInspectRequest, task: &str) -> ObservationInspection {
+    let value = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,
+        "target":request.target,"revision":1,"fields":{"task":"available","transcript":"absent","output":"available"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "task":task,"finalOutput":" exact output\n", "future":17});
     let source = format!("  {value}\n");
-    SubagentInspection {
+    ObservationInspection {
         history: None,
         reply: serde_json::from_str(&source).unwrap(),
         source,
     }
 }
-fn emit(source: &mut SessionSource, inspection: SubagentInspection, cx: &mut VisualTestContext) {
+fn emit(source: &mut SessionSource, inspection: ObservationInspection, cx: &mut VisualTestContext) {
     source.update(cx, |authority| {
-        authority.apply_session_event(
-            (PiEvent::Subagents(SubagentEvent::Inspection(Some(Box::new(inspection))))).into(),
-        );
-        authority.apply_session_event((PiEvent::Subagents(SubagentEvent::Inspection(None))).into());
+        authority
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Inspection(Some(Box::new(inspection))),
+            )));
     });
     draw(cx);
 }
@@ -166,7 +170,11 @@ fn status_retraction_cancels_pending_inspection_and_rejects_late_reply(cx: &mut 
     draw(cx);
     let request = requests.borrow()[0].clone();
     source.update(cx, |authority| {
-        authority.apply_session_event((PiEvent::Subagents(SubagentEvent::Snapshot(None))).into());
+        authority
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(None),
+            )));
     });
     draw(cx);
     assert!(surface.read_with(cx, |surface, _| surface.request.is_none()
@@ -184,16 +192,16 @@ fn removed_transcript_tab_keeps_structured_evidence_without_presenting_it_in_tas
     cx.update(|window, cx| window.click("sa-node-/3:one", cx));
     draw(cx);
     let request = requests.borrow()[0].clone();
-    let value = json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id,
-    "asyncId":request.async_id,"messages":[
+    let mut value = serde_json::to_value(reply(&request, "").reply).unwrap();
+    value["messages"] = json!([
         {"role":"assistant","kind":"text","text":"  explanation 😀\n"},
         {"role":"assistant","kind":"toolCall","name":"read","text":" {\"path\":\"file.rs\"} "},
         {"role":"tool","kind":"toolResult","name":"read","isError":true,"text":" exact error\n  "}
-    ]});
+    ]);
     let source_text = format!(" {value}\n");
     emit(
         &mut source,
-        SubagentInspection {
+        ObservationInspection {
             history: None,
             reply: serde_json::from_str(&source_text).unwrap(),
             source: source_text,
@@ -223,12 +231,13 @@ fn failed_inspection_keeps_original_evidence_without_a_raw_tab(cx: &mut TestAppC
     cx.update(|window, cx| window.click("sa-node-/3:one", cx));
     draw(cx);
     let request = requests.borrow()[0].clone();
-    let value = json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id,
-        "asyncId":request.async_id,"error":{"code":"not_found","message":"gone"},"future":"retained"});
+    let mut value = serde_json::to_value(reply(&request, "").reply).unwrap();
+    value["error"] = json!({"code":"not_found","message":"gone"});
+    value["future"] = json!("retained");
     let source_text = format!("  {value}\n");
     emit(
         &mut source,
-        SubagentInspection {
+        ObservationInspection {
             history: None,
             reply: serde_json::from_str(&source_text).unwrap(),
             source: source_text.clone(),
@@ -259,8 +268,9 @@ fn nested_selection_and_disclosure_preserve_the_exact_inspection_target(cx: &mut
             .clone()),
         "/3:two/6:step:0"
     );
-    assert_eq!(requests.borrow()[0].async_id, "two");
-    assert_eq!(requests.borrow()[0].child_id.as_deref(), Some("step:0"));
+    assert_eq!(requests.borrow()[0].target.identity.run_id, "two");
+    assert_eq!(requests.borrow()[0].target.identity.node_id, "step:0");
+    assert_eq!(requests.borrow()[0].target.epoch, "epoch");
     for expanded in [false, true] {
         cx.update(|window, cx| window.click("sa-disclosure-/3:two", cx));
         draw(cx);
@@ -358,11 +368,12 @@ fn task_copies_exact_source_and_retains_state_across_rehosting(cx: &mut TestAppC
     draw(cx);
     let request = requests.borrow()[0].clone();
     let task = "retained task with preserved spaces 😀\n".repeat(300);
-    let value = json!({"kind":"pi-subagents.inspect-reply","version":1,"requestId":request.request_id,"asyncId":request.async_id,
-        "task":task, "messages":[{"role":"assistant","kind":"text","text":" transcript 😀  \n".repeat(300)}],
-        "future":"paragraph with preserved spaces 😀\n".repeat(300)});
+    let mut value = serde_json::to_value(reply(&request, &task).reply).unwrap();
+    value["messages"] =
+        json!([{"role":"assistant","kind":"text","text":" transcript 😀  \n".repeat(300)}]);
+    value["future"] = json!("paragraph with preserved spaces 😀\n".repeat(300));
     let exact = format!("  {value}\n");
-    let evidence = SubagentInspection {
+    let evidence = ObservationInspection {
         history: None,
         reply: serde_json::from_str(&exact).unwrap(),
         source: exact.clone(),
@@ -434,9 +445,7 @@ fn select_observation_phase(
     };
     surface.update(cx, |surface, _| {
         surface.sink = Rc::new(|_, target, lines, _| {
-            let SubagentInspectionTarget::Observation(target) = target else {
-                panic!("observation phase")
-            };
+            let SubagentInspectionTarget::Observation(target) = target;
             crate::pi::protocol::subagents::observation::new_inspection_request(
                 target.clone(),
                 lines,
@@ -446,12 +455,20 @@ fn select_observation_phase(
         });
     });
     source.update(cx, |authority| {
-        authority.apply_session_event(
-            (PiEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(
-                Some(Box::new(support::snapshot("negative-ui-phase", 1))),
-            ))))
-            .into(),
-        );
+        // This phase has observation authority only, with no companion inventory.
+        authority
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Snapshot(None)));
+        // A controlled projection fixture has no started native runtime. Keep
+        // native owner admission tests at the resource routing boundary.
+        authority
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(Some(Box::new(support::snapshot(
+                    "negative-ui-phase",
+                    1,
+                )))),
+            )));
     });
     draw(cx);
     let row = surface.read_with(cx, |surface, _| {
@@ -476,7 +493,7 @@ fn select_observation_phase(
 }
 
 #[gpui_kit::test]
-fn legacy_child_open_action_and_long_details_preserve_canvas(cx: &mut TestAppContext) {
+fn inventory_child_open_action_and_long_details_preserve_canvas(cx: &mut TestAppContext) {
     let (surface, mut source, requests, cx) = setup(cx);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(300.), gpui_kit::px(540.)));
     draw(cx);

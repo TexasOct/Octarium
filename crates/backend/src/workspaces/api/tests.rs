@@ -17,6 +17,62 @@ fn backend_id() -> BackendId {
 }
 
 #[test]
+fn native_launch_authority_survives_unrelated_writes_but_not_membership_aba() {
+    use minipi_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+
+    use crate::persistence::SessionBinding;
+    for recreate in [false, true] {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        let (adapter, paths) = open(dir.path(), "gen-native-launch");
+        let mut workspace = register_project_with_workspace(&adapter, root, "Original", None);
+        let id = SessionId::new("local-not-native");
+        let (_, epoch) = adapter
+            .bind_session_launch(&workspace.id, id.clone(), Some("pi"), "pi")
+            .unwrap();
+        workspace = adapter
+            .snapshot()
+            .workspaces
+            .into_iter()
+            .find(|value| value.id == workspace.id)
+            .unwrap();
+        workspace.name = "Renamed while launching".into();
+        adapter.update_workspace(workspace.clone()).unwrap();
+        let binding = SessionBinding::new(
+            id.clone(),
+            workspace.id.clone(),
+            AgentKey::new("pi"),
+            NativeSessionIdentity::new(
+                SessionId::new("native-id"),
+                NativeSessionRef::file(dir.path().join("native.jsonl")),
+            ),
+        );
+        adapter
+            .confirm_session_launch(binding.clone(), epoch)
+            .unwrap();
+        assert_eq!(adapter.session_binding(&id), Some(binding.clone()));
+        let (_, old_epoch) = adapter
+            .bind_session_launch(&workspace.id, id.clone(), Some("pi"), "pi")
+            .unwrap();
+        workspace.session_ids.clear();
+        adapter.update_workspace(workspace.clone()).unwrap();
+        if recreate {
+            adapter
+                .bind_session_launch(&workspace.id, id.clone(), Some("pi"), "pi")
+                .unwrap();
+        }
+        let before = fs::read(paths.backend_state_path("gen-native-launch")).unwrap();
+        assert!(adapter.confirm_session_launch(binding, old_epoch).is_err());
+        assert_eq!(
+            fs::read(paths.backend_state_path("gen-native-launch")).unwrap(),
+            before
+        );
+        assert!(adapter.session_binding(&id).is_none());
+    }
+}
+
+#[test]
 fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");
@@ -448,6 +504,7 @@ fn registry_mutations_and_flush_retain_client_added_session_membership() {
         paths.clone(),
         "gen-membership",
     ));
+    writer.set_snapshot_registry(adapter.clone());
     snapshot.workspace_root = root;
     writer
         .schedule_workspace_snapshot(snapshot, vec![session.clone()])

@@ -55,15 +55,9 @@ fn simultaneous_typed_readers_keep_independent_completions_and_cancel_only_the_s
         matches!(cancellation.payload, Command::CancelSubagentInspection { ref request_id, .. } if request_id == first.request_id())
     );
     let minipi_domain::session::subagents::SubagentInspectionRequest::Observation(first_request) =
-        first
-    else {
-        panic!()
-    };
+        first;
     let minipi_domain::session::subagents::SubagentInspectionRequest::Observation(second_request) =
-        second
-    else {
-        panic!()
-    };
+        second;
     first_command
         .completion
         .complete(Ok(CommandResult::ObservationInspectionDispatched {
@@ -121,10 +115,7 @@ fn child_control_and_receipt_query_keep_the_original_id_and_never_use_parent_del
     backend.publish_session(super::summary(&id.0), false, None);
     super::typed_seed(&backend, &probe, &id, cx);
     let SubagentInspectionTarget::Observation(target) =
-        typed_observed(&backend, &probe, &id, "epoch", cx)
-    else {
-        panic!()
-    };
+        typed_observed(&backend, &probe, &id, "epoch", cx);
     let request = probe
         .controller
         .borrow_mut()
@@ -165,12 +156,12 @@ fn child_control_and_receipt_query_keep_the_original_id_and_never_use_parent_del
 
 /// Reads the observed identity out of the retained conversation. The Backend
 /// owns observation reduction, so this fills the exact snapshot it publishes.
-fn observed_target(id: &SessionId, epoch: &str) -> SubagentInspectionTarget {
+pub(super) fn observed_target(id: &SessionId, epoch: &str) -> SubagentInspectionTarget {
     let target: ObservationTarget = serde_json::from_value(json!({"ownerSessionUuid":id.0,"providerId":"pi-subagents","runId":"opaque run / 空格","nodeId":"child:0","epoch":epoch})).unwrap();
     SubagentInspectionTarget::Observation(target)
 }
 
-fn typed_observed(
+pub(super) fn typed_observed(
     backend: &super::super::super::typed_client::tests::CommandBackend,
     probe: &super::Probe,
     id: &SessionId,
@@ -178,9 +169,7 @@ fn typed_observed(
     cx: &mut VisualTestContext,
 ) -> SubagentInspectionTarget {
     let target = observed_target(id, epoch);
-    let SubagentInspectionTarget::Observation(ref observed) = target else {
-        unreachable!()
-    };
+    let SubagentInspectionTarget::Observation(ref observed) = target;
     let snapshot = serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":epoch,"revision":1,
         "coverage":{"complete":false,"modes":[],"limitations":[]},"roots":[{"identity":observed.identity,"kind":"agent","label":"worker","state":"running","children":[]}],
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap();
@@ -197,17 +186,15 @@ fn typed_observed(
 }
 
 /// Publishes one observed subagent snapshot through the runtime producer.
-fn observed(
+pub(super) fn observed(
     probe: &super::Probe,
     id: &SessionId,
     epoch: &str,
     cx: &mut VisualTestContext,
 ) -> SubagentInspectionTarget {
     let target = observed_target(id, epoch);
-    let identity = match &target {
-        SubagentInspectionTarget::Observation(target) => target.identity.clone(),
-        SubagentInspectionTarget::Legacy { .. } => unreachable!("observation target"),
-    };
+    let SubagentInspectionTarget::Observation(ref observed) = target;
+    let identity = observed.identity.clone();
     let snapshot: minipi_domain::session::subagents::observation::ObservationSnapshot =
         serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":epoch,"revision":1,
             "coverage":{"complete":false,"modes":[],"limitations":[]},"roots":[{"identity":identity,"kind":"agent","label":"worker","state":"running","children":[]}],
@@ -228,6 +215,104 @@ fn observed(
         super::drain_all(probe, cx);
     }
     target
+}
+
+#[gpui_kit::test]
+fn observation_inspection_keeps_logical_parent_separate_from_native_owner(cx: &mut TestAppContext) {
+    use minipi_api::{Command, CommandResult};
+
+    use super::super::super::typed_client::tests::CommandBackend;
+    let backend = CommandBackend::new(8);
+    let (probe, cx) =
+        super::super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("logical-parent");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(super::summary(&id.0), false, None);
+    super::typed_seed(&backend, &probe, &id, cx);
+    let target: ObservationTarget = serde_json::from_value(json!({
+        "ownerSessionUuid":"native-parent-uuid", "providerId":"pi-session-observer",
+        "runId":"child-session-uuid", "nodeId":"capture-uuid", "epoch":"epoch-a"
+    }))
+    .unwrap();
+    let snapshot = serde_json::from_value(json!({
+        "kind":"minipi.subagents.snapshot", "version":1, "ownerSessionUuid":"native-parent-uuid",
+        "epoch":"epoch-a", "revision":1, "inventoryMode":"independent-companion",
+        "coverage":{"complete":false,"modes":[],"limitations":[]},
+        "roots":[{"identity":target.identity,"kind":"agent","label":"worker","state":"running","children":[]}],
+        "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
+    })).unwrap();
+    backend.mutate_session(&id, |session| {
+        // Replace the generic seed with this runtime's initial observation.
+        // Retained observations deliberately refuse a different owner's events.
+        session.conversation.subagent_observation = Default::default();
+        session
+            .conversation
+            .subagent_observation
+            .apply(ObservationEvent::Snapshot(Some(Box::new(snapshot))));
+    });
+    super::drain_all(&probe, cx);
+    let resource = super::resource_entity(&probe, &id);
+    resource.read_with(cx, |resource, _| {
+        let observed = &resource
+            .snapshot()
+            .unwrap()
+            .conversation
+            .subagent_observation;
+        assert!(observed.connected);
+        let snapshot = observed.snapshot.as_ref().unwrap();
+        assert_eq!(
+            snapshot.owner_session_uuid,
+            target.identity.owner_session_uuid
+        );
+        assert_eq!(snapshot.epoch, target.epoch);
+        assert_eq!(snapshot.roots[0].identity, target.identity);
+    });
+    for field in ["owner", "epoch", "node"] {
+        let mut foreign = target.clone();
+        match field {
+            "owner" => foreign.identity.owner_session_uuid = id.0.clone(),
+            "epoch" => foreign.epoch = "stale-epoch".into(),
+            _ => foreign.identity.node_id = "other-capture".into(),
+        }
+        assert_eq!(
+            probe.controller.borrow_mut().begin_subagent_inspection(
+                &id,
+                &SubagentInspectionTarget::Observation(foreign),
+                100,
+                cx
+            ),
+            Err(CommandFeedback::InvalidCommand)
+        );
+    }
+    let request = probe
+        .controller
+        .borrow_mut()
+        .begin_subagent_inspection(
+            &id,
+            &SubagentInspectionTarget::Observation(target.clone()),
+            100,
+            cx,
+        )
+        .expect("native observation owner need not equal the logical parent ID");
+    let original = backend.next();
+    assert!(
+        matches!(original.payload, Command::InspectSubagentObservation {ref lease, ref request}
+        if lease == &backend.lease(&id.0, 41) && request.target == target)
+    );
+    assert_eq!(
+        probe
+            .controller
+            .borrow()
+            .inspection_dispatch(&id, request.request_id()),
+        Some(&InspectionDispatchState::Discovering)
+    );
+    draft_parity(&probe, &id, cx);
+    assert_eq!(prompt_count(&probe), 0);
 }
 
 #[gpui_kit::test]
@@ -256,9 +341,7 @@ fn observation_inspection_uses_typed_backend_completion_without_legacy_runtime_w
         .borrow_mut()
         .begin_subagent_inspection(&id, &target, 100, cx)
         .unwrap();
-    let SubagentInspectionRequest::Observation(expected) = request else {
-        panic!("observation target chooses observation protocol");
-    };
+    let SubagentInspectionRequest::Observation(expected) = request;
     let original = backend.next();
     assert!(
         matches!(original.payload, Command::InspectSubagentObservation {ref lease, request:ref actual} if lease == &backend.lease(&id.0, 41) && actual == &expected)
@@ -399,9 +482,7 @@ fn observation_query_cannot_start_dormant_runtime_or_query_foreign_target(cx: &m
     attach(&probe, cx, &id);
     seed(&probe, &id, cx);
     observed(&probe, &id, "epoch-a", cx);
-    let SubagentInspectionTarget::Observation(mut foreign) = target else {
-        unreachable!()
-    };
+    let SubagentInspectionTarget::Observation(mut foreign) = target;
     foreign.identity.owner_session_uuid = "other-session".into();
     assert_eq!(
         probe.controller.borrow_mut().begin_subagent_inspection(

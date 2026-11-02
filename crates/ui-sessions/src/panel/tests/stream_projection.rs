@@ -2,7 +2,7 @@
 use projection::{DisplayBody, Presentation, SectionKind};
 use serde_json::json;
 
-use super::stream_adapters::LegacyPresentation;
+use super::stream_adapters::{LegacyPresentation, apply_pi_event, normalize_items};
 use crate::{
     domain::{
         DiagnosticOrigin, MarkerKind, RuntimeState, SessionId, SessionSummary, TimelineItem,
@@ -29,7 +29,7 @@ fn resource(items: Vec<TimelineItem>) -> SessionResource {
         runtime_state: RuntimeState::Idle,
         unread_activity: false,
     });
-    resource.conversation_mut().timeline = items;
+    resource.conversation_mut().timeline = normalize_items(items);
     resource
 }
 fn call(id: &str) -> TimelineItem {
@@ -92,7 +92,7 @@ fn tagged_thinking_survives_real_wire_stream_end_and_saved_history() {
         let DecodedRecord::Event(event) = decode_record(raw) else {
             panic!("expected event")
         };
-        r.apply_session_event((*event).into());
+        apply_pi_event(r, (*event).into());
     };
     apply_wire(
         &mut r,
@@ -181,13 +181,14 @@ fn provider_error_is_visible_after_empty_thinking_and_history_reconciliation() {
     let raw = json!({"role":"assistant","content":[{"type":"thinking","thinking":""}],
         "stopReason":"error","errorMessage":"\tUpstream HTTP/2 stream failed\n"});
     let mut r = resource(vec![]);
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageEnd {
             message: crate::pi::protocol::normalize_message(raw.clone()),
         })
         .into(),
     );
-    r.apply_session_event((PiEvent::AgentSettled).into());
+    apply_pi_event(&mut r, (PiEvent::AgentSettled).into());
     let mut p = Presentation::default();
     assert!(p.update(&r, |_, _| true));
     assert_eq!(
@@ -230,7 +231,7 @@ fn provider_error_retains_partial_output_and_never_pairs_an_unexecuted_tool() {
     assert_eq!(p.rows.len(), 3);
     assert!(matches!(&p.rows[0].body, DisplayBody::Prose { .. }));
     assert!(matches!(&p.rows[1].body, DisplayBody::Information(info)
-        if info.kind == InformationKind::Tool && info.state == Some(crate::domain::ActivityState::Interrupted)));
+        if info.kind == InformationKind::Tool && info.state.is_none()));
     assert!(matches!(&p.rows[2].body, DisplayBody::Information(info)
         if info.kind == InformationKind::MessageError && !info.expandable));
     assert_eq!(pairs(&p), 0);
@@ -288,6 +289,85 @@ fn empty_tool_result_displays_its_error_message_and_failed_state() {
 }
 
 #[test]
+fn typed_snapshot_keeps_interleaved_native_previews_and_tool_in_receive_order() {
+    use minipi_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+    use minipi_domain::{session::event::SessionEvent, workspace::WorkspaceId};
+
+    use crate::transcript_input::TranscriptRead;
+
+    let backend = BackendId::parse("chronology").unwrap();
+    let key = SessionKey {
+        workspace: WorkspaceKey {
+            backend: backend.clone(),
+            workspace: WorkspaceId::parse("chronology").unwrap(),
+        },
+        session: SessionId::new("projection"),
+    };
+    let service = ServiceId { backend, epoch: 1 };
+    let snapshot = |resource: &SessionResource| {
+        minipi_backend::backend::session_snapshot(resource, &key, &service, None, None, None, false)
+    };
+    let identified = |id: &str, block| {
+        let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![block], json!({}));
+        message.producer_message_id = Some(id.into());
+        message
+    };
+    let mut r = resource(vec![]);
+    let mut p = Presentation::default();
+    r.apply_session_event(SessionEvent::MessageStart {
+        message: identified("thinking", ContentBlock::Thinking("first".into())),
+    });
+    let first = snapshot(&r);
+    p.update_read(TranscriptRead::from_snapshot(&first), |_, _| true);
+    let thinking_key = p.rows[0].key;
+    r.apply_session_event(SessionEvent::ToolStart {
+        tool_call_id: "middle".into(),
+        tool_name: "read".into(),
+        args: json!({"path":"file"}),
+    });
+    r.apply_session_event(SessionEvent::MessageStart {
+        message: identified("commentary", ContentBlock::Text("after tool".into())),
+    });
+    let interleaved = snapshot(&r);
+    assert_eq!(interleaved.conversation.suspended_streams.len(), 1);
+    p.update_read(TranscriptRead::from_snapshot(&interleaved), |_, _| true);
+    let content_keys = |presentation: &Presentation| {
+        presentation
+            .rows
+            .iter()
+            .filter(|row| !matches!(row.body, DisplayBody::LiveWorkTimer))
+            .map(|row| row.key)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        p.rows
+            .iter()
+            .any(|row| matches!(row.body, DisplayBody::LiveWorkTimer))
+    );
+    assert_eq!(content_keys(&p).len(), 3);
+    assert_eq!(p.rows[0].key, thinking_key);
+    assert!(
+        matches!(&p.rows[1].body, DisplayBody::Information(info) if info.kind.is_tool()),
+        "actual tool stays between thinking and commentary"
+    );
+    let keys = content_keys(&p);
+    r.apply_session_event(SessionEvent::MessageEnd {
+        message: identified("commentary", ContentBlock::Text("final commentary".into())),
+    });
+    r.apply_session_event(SessionEvent::MessageEnd {
+        message: identified("thinking", ContentBlock::Thinking("final thinking".into())),
+    });
+    let completed = snapshot(&r);
+    p.update_read(TranscriptRead::from_snapshot(&completed), |_, _| true);
+    assert_eq!(content_keys(&p), keys);
+    assert!(matches!(&p.rows[1].body, DisplayBody::Information(info) if info.kind.is_tool()));
+    assert!(
+        matches!(&completed.conversation.timeline[0], TimelineItem::Message(message) if message.producer_message_id.as_deref() == Some("commentary")),
+        "presentation must not reorder stored completion receipts"
+    );
+}
+
+#[test]
 fn tool_activity_updates_headers_without_reformatting_history() {
     use crate::domain::ActivityState;
     let mut r = resource(vec![call("live")]);
@@ -300,8 +380,9 @@ fn tool_activity_updates_headers_without_reformatting_history() {
         DisplayBody::Information(info) => info.state,
         _ => panic!("expected a tool row"),
     };
-    assert_eq!(state(&p), Some(ActivityState::Interrupted));
-    r.apply_session_event(
+    assert_eq!(state(&p), None);
+    apply_pi_event(
+        &mut r,
         (PiEvent::ToolStart {
             tool_call_id: "live".into(),
             tool_name: "read".into(),
@@ -316,7 +397,8 @@ fn tool_activity_updates_headers_without_reformatting_history() {
         (p.formatted_atoms(), p.matched_atoms()),
         (formatted, matched)
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::ToolEnd {
             tool_call_id: "live".into(),
             tool_name: "read".into(),
@@ -402,8 +484,8 @@ fn standalone_terminal_status_uses_exit_code_and_cancellation_without_changing_s
             ActivityState::Failed,
         ),
         (
-            json!({"details":{"exitCode":3}}),
-            None,
+            json!({}),
+            Some(json!({"exitCode":3})),
             false,
             ActivityState::Failed,
         ),
@@ -424,6 +506,7 @@ fn standalone_terminal_status_uses_exit_code_and_cancellation_without_changing_s
         if aborted {
             message.stop_reason = Some("aborted".into());
         }
+        minipi_pi::tools::annotate(&mut message);
         let r = resource(vec![TimelineItem::HistoryMessage(message.clone())]);
         let mut p = Presentation::default();
         p.update(&r, |_, _| true);
@@ -667,10 +750,12 @@ fn streamed_boundary_duplicate_invalidates_pair_on_sparse_content_update() {
         json!({"role":"toolResult"}),
     );
     start.tool_call_id = Some("a".into());
-    r.apply_session_event((PiEvent::MessageStart { message: start }).into());
+    start.tool_name = Some("read".into());
+    apply_pi_event(&mut r, (PiEvent::MessageStart { message: start }).into());
     p.update(&r, |_, _| true);
     assert_eq!(pairs(&p), 1);
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolStart {
                 index: 7,
@@ -706,7 +791,7 @@ fn unique_history_correspondence_survives_insertion_and_live_history_origin() {
     let mut p = Presentation::default();
     p.update(&r, |_, _| true);
     let old: Vec<_> = p.rows.iter().map(|r| r.key).collect();
-    r.conversation_mut().timeline = vec![
+    r.conversation_mut().timeline = normalize_items(vec![
         TimelineItem::Diagnostic {
             message: "new".into(),
             origin: DiagnosticOrigin::Unspecified,
@@ -716,7 +801,7 @@ fn unique_history_correspondence_survives_insertion_and_live_history_origin() {
             _ => unreachable!(),
         },
         call("a"),
-    ];
+    ]);
     p.update(&r, |_, _| true);
     assert_eq!(p.rows[1].key, old[1]);
     assert_eq!(p.rows[2].key, old[0]);
@@ -734,7 +819,8 @@ fn repeated_replacement_candidates_get_fresh_collapsed_identities() {
     let mut p = Presentation::default();
     p.update(&r, |_, _| true);
     let keys: Vec<_> = p.rows.iter().map(|r| r.key).collect();
-    r.conversation_mut().timeline = vec![call("unique"), call("same"), call("same")];
+    r.conversation_mut().timeline =
+        normalize_items(vec![call("unique"), call("same"), call("same")]);
     p.update(&r, |_, _| true);
     assert_eq!(p.rows[0].key, keys[2]);
     assert!(!keys.contains(&p.rows[1].key));
@@ -746,8 +832,9 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
     let mut r = resource(vec![]);
     r.attach_runtime(1).unwrap();
     let mut p = Presentation::default();
-    r.apply_session_event((PiEvent::AgentStart).into());
-    r.apply_session_event(
+    apply_pi_event(&mut r, (PiEvent::AgentStart).into());
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::Thinking {
                 index: 3,
@@ -756,7 +843,8 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolStart {
                 index: 7,
@@ -771,7 +859,8 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
     assert_eq!(p.rows[1].sources[0].block_index, 7);
     let thinking = p.rows[0].key;
     let call_a = p.rows[1].key;
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolStart {
                 index: 7,
@@ -798,14 +887,15 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         ],
         json!({"role":"assistant"}),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageEnd {
             message: final_message,
         })
         .into(),
     );
-    r.apply_session_event((PiEvent::TurnEnd { raw: json!({}) }).into());
-    r.apply_session_event((PiEvent::AgentSettled).into());
+    apply_pi_event(&mut r, (PiEvent::TurnEnd { raw: json!({}) }).into());
+    apply_pi_event(&mut r, (PiEvent::AgentSettled).into());
     p.update(&r, |_, _| true);
     assert!(
         p.rows.iter().all(|r| !before.contains(&r.key)),
@@ -826,8 +916,9 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         preceding_rows[2].body,
         DisplayBody::WorkDuration(first_elapsed)
     );
-    r.apply_session_event((PiEvent::AgentStart).into());
-    r.apply_session_event(
+    apply_pi_event(&mut r, (PiEvent::AgentStart).into());
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,
@@ -843,17 +934,16 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
     p.update(&r, |_, _| true);
     assert_eq!(p.rows.len(), 6);
     assert!(matches!(p.rows[5].body, DisplayBody::LiveWorkTimer));
-    let mut active_prefix = preceding_rows.clone();
-    let DisplayBody::Information(tool) = &mut active_prefix[1].body else {
+    let active_prefix = preceding_rows.clone();
+    let DisplayBody::Information(tool) = &active_prefix[1].body else {
         unreachable!()
     };
-    assert_eq!(tool.state, Some(crate::domain::ActivityState::Interrupted));
-    tool.state = Some(crate::domain::ActivityState::Queued);
+    assert_eq!(tool.state, None);
     assert_eq!(&p.rows[..3], active_prefix.as_slice());
     let completed_thinking = p.rows[3].clone();
     let mut completed_text_sources = p.rows[4].sources.clone();
     let stream_key = p.rows[4].key;
-    let end = NormalizedMessage::new(
+    let mut end = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![
             ContentBlock::Thinking("visible".into()),
@@ -861,12 +951,14 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         ],
         json!({"role":"assistant"}),
     );
+    minipi_pi::tools::annotate(&mut end);
     let completed_index = r.conversation().timeline.len();
     let expected_end = end.clone();
-    r.apply_session_event((PiEvent::MessageEnd { message: end }).into());
-    r.apply_session_event((PiEvent::TurnEnd { raw: json!({}) }).into());
-    r.apply_session_event((PiEvent::AgentSettled).into());
-    r.apply_session_event(
+    apply_pi_event(&mut r, (PiEvent::MessageEnd { message: end }).into());
+    apply_pi_event(&mut r, (PiEvent::TurnEnd { raw: json!({}) }).into());
+    apply_pi_event(&mut r, (PiEvent::AgentSettled).into());
+    apply_pi_event(
+        &mut r,
         (PiEvent::ExtensionNotification {
             message: "later".into(),
             level: ExtensionNotificationLevel::Info,
@@ -879,10 +971,14 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
     assert_eq!(completed_index, 2);
     assert_eq!(timeline.len(), completed_index + 3);
     assert_eq!(&timeline[..completed_index], preceding.as_slice());
-    assert_eq!(
-        timeline[completed_index],
-        TimelineItem::Message(expected_end)
-    );
+    let TimelineItem::Message(actual_end) = &timeline[completed_index] else {
+        panic!("completed message");
+    };
+    assert!(actual_end.observation_sequence.is_some());
+    let mut source_message = actual_end.clone();
+    source_message.observation_sequence = None;
+    source_message.block_sequences.clear();
+    assert_eq!(source_message, expected_end);
     assert_eq!(
         timeline[completed_index + 2],
         TimelineItem::Notification {
@@ -911,6 +1007,8 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
     assert_eq!(thinking.sections.len(), 1);
     assert_eq!(thinking.sections[0].sources, completed_thinking.sources);
     thinking.sections[0].sources = sources.clone();
+    assert_eq!(thinking.state, Some(crate::domain::ActivityState::Running));
+    thinking.state = Some(crate::domain::ActivityState::Succeeded);
     assert_eq!(p.rows[3].sources, sources);
     assert_eq!(p.rows[3].body, body);
     assert_eq!(p.rows[4].sources, completed_text_sources);
@@ -985,7 +1083,8 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
 fn streaming_tokens_do_not_visit_or_format_committed_history() {
     let mut r = resource((0..2_000).map(|i| call(&i.to_string())).collect());
     let mut p = Presentation::default();
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::Text {
                 index: 4,
@@ -998,7 +1097,8 @@ fn streaming_tokens_do_not_visit_or_format_committed_history() {
     let visits = p.committed_visits();
     let formatted = p.formatted_atoms();
     for _ in 0..40 {
-        r.apply_session_event(
+        apply_pi_event(
+            &mut r,
             (PiEvent::MessageUpdate {
                 delta: MessageDelta::Text {
                     index: 4,
@@ -1025,7 +1125,8 @@ fn streamed_result_pairs_with_committed_input_and_hands_off_its_source() {
     );
     start.tool_call_id = Some("a".into());
     start.tool_name = Some("read".into());
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: start.clone(),
         })
@@ -1035,7 +1136,8 @@ fn streamed_result_pairs_with_committed_input_and_hands_off_its_source() {
     assert_eq!(pairs(&p), 1);
     let row_key = p.rows[0].key;
     let output_source = p.rows[0].sources.last().unwrap().key;
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::Text {
                 index: 0,
@@ -1048,8 +1150,8 @@ fn streamed_result_pairs_with_committed_input_and_hands_off_its_source() {
     assert_eq!(p.rows[0].key, row_key);
     assert!(recovered(&p).contains("first later"));
     start.blocks = vec![ContentBlock::Text("first later".into())];
-    r.apply_session_event((PiEvent::MessageEnd { message: start }).into());
-    r.apply_session_event((PiEvent::AgentSettled).into());
+    apply_pi_event(&mut r, (PiEvent::MessageEnd { message: start }).into());
+    apply_pi_event(&mut r, (PiEvent::AgentSettled).into());
     p.update(&r, |_, _| true);
     assert_eq!(p.rows[0].key, row_key);
     assert_eq!(p.rows[0].sources.last().unwrap().key, output_source);
@@ -1079,13 +1181,15 @@ fn paired_stream_output_tokens_do_not_rematch_committed_operations() {
         json!({"role":"toolResult"}),
     );
     start.tool_call_id = Some("a".into());
-    r.apply_session_event((PiEvent::MessageStart { message: start }).into());
+    start.tool_name = Some("read".into());
+    apply_pi_event(&mut r, (PiEvent::MessageStart { message: start }).into());
     p.update(&r, |_, _| true);
     let matched = p.matched_atoms();
     let visited = p.committed_visits();
     let key = p.rows.last().unwrap().key;
     for _ in 0..40 {
-        r.apply_session_event(
+        apply_pi_event(
+            &mut r,
             (PiEvent::MessageUpdate {
                 delta: MessageDelta::Text {
                     index: 0,
@@ -1115,7 +1219,8 @@ fn retained_partial_output_keeps_its_presentation_but_cannot_handoff_after_exit(
         json!({"role":"toolResult"}),
     );
     message.tool_call_id = Some("a".into());
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: message.clone(),
         })
@@ -1130,7 +1235,7 @@ fn retained_partial_output_keeps_its_presentation_but_cannot_handoff_after_exit(
         matches!(&p.rows[0].body,DisplayBody::Information(info) if info.sections[0].kind==SectionKind::Output)
     );
     assert!(r.transcript_revision().active.is_none());
-    r.apply_session_event((PiEvent::MessageEnd { message }).into());
+    apply_pi_event(&mut r, (PiEvent::MessageEnd { message }).into());
     p.update(&r, |_, _| true);
     assert_ne!(p.rows[0].key, key);
     assert!(r.transcript_revision().completed.is_empty());
@@ -1222,7 +1327,9 @@ fn empty_committed_thinking_keeps_original_blocks_and_only_visible_source_positi
             ContentBlock::Thinking("\u{2003}".into()),
         ];
         let raw = json!({"role":"assistant","content":"unchanged","signature":"retained"});
-        let message = NormalizedMessage::new(MessageRole::Assistant, blocks.clone(), raw.clone());
+        let mut message =
+            NormalizedMessage::new(MessageRole::Assistant, blocks.clone(), raw.clone());
+        minipi_pi::tools::annotate(&mut message);
         let item = if history {
             TimelineItem::HistoryMessage(message)
         } else {
@@ -1286,7 +1393,8 @@ fn empty_thinking_inside_a_message_keeps_call_and_result_unpaired() {
 #[test]
 fn mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes() {
     let mut r = resource(vec![call("committed")]);
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,
@@ -1310,7 +1418,7 @@ fn mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes() 
             content: "after".into(),
         },
     ] {
-        r.apply_session_event((PiEvent::MessageUpdate { delta }).into());
+        apply_pi_event(&mut r, (PiEvent::MessageUpdate { delta }).into());
     }
     let mut p = Presentation::default();
     p.update(&r, |_, _| true);
@@ -1318,7 +1426,8 @@ fn mixed_stream_thinking_visibility_rebuilds_rows_without_placeholder_changes() 
     let thought_key = p.test_stream_rows()[1].key;
     let visits = p.committed_visits();
     for text in ["  real\n\tthought", "", "thought again", " \n\t"] {
-        r.apply_session_event(
+        apply_pi_event(
+            &mut r,
             (PiEvent::MessageUpdate {
                 delta: MessageDelta::ThinkingEnd {
                     index: 7,
@@ -1434,8 +1543,9 @@ fn running_work_keeps_one_footer_while_content_visibility_changes() {
         (vec![ContentBlock::Unknown(json!({"raw":true}))], false),
     ] {
         let mut r = resource(vec![]);
-        r.apply_session_event((PiEvent::AgentStart).into());
-        r.apply_session_event(
+        apply_pi_event(&mut r, (PiEvent::AgentStart).into());
+        apply_pi_event(
+            &mut r,
             (PiEvent::MessageStart {
                 message: NormalizedMessage::new(
                     MessageRole::Assistant,
@@ -1482,7 +1592,7 @@ fn running_work_keeps_one_footer_while_content_visibility_changes() {
         assert_eq!(p.rows.len(), 1);
         assert!(matches!(p.rows[0].body, DisplayBody::LiveWorkTimer));
         assert_eq!(r.conversation().work_started_at, started);
-        r.apply_session_event((PiEvent::AgentSettled).into());
+        apply_pi_event(&mut r, (PiEvent::AgentSettled).into());
         p.update(&r, |_, _| true);
         assert_eq!(r.conversation().work_started_at, None);
         assert_eq!(p.rows.len(), 1);
@@ -1884,13 +1994,15 @@ fn execution_code_live_payload_arrival_and_history_converge() {
     let mut p = Presentation::default();
     p.update(&r, |_, _| true);
     assert!(code_rows(&p).is_empty());
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolStart {
                 index: 0,
@@ -1900,7 +2012,7 @@ fn execution_code_live_payload_arrival_and_history_converge() {
         })
         .into(),
     );
-    r.apply_session_event((PiEvent::MessageUpdate {
+    apply_pi_event(&mut r, (PiEvent::MessageUpdate {
         delta: MessageDelta::ToolArguments {
             index: 0,
             delta:
@@ -1917,7 +2029,7 @@ fn execution_code_live_payload_arrival_and_history_converge() {
     ) else {
         unreachable!()
     };
-    r.apply_session_event((PiEvent::MessageEnd { message: call }).into());
+    apply_pi_event(&mut r, (PiEvent::MessageEnd { message: call }).into());
     p.update(&r, |_, _| true);
     assert_eq!(code_rows(&p)[0].key, key);
     let mut history = Presentation::default();
@@ -1937,13 +2049,15 @@ fn execution_code_streaming_text_keeps_disclosure_key_on_completion() {
         "Leading prose.\n```js\nconst packaging = await runs.run({ task: 'package' });\n```\n";
     let mut r = resource(vec![]);
     let mut p = Presentation::default();
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::Text {
                 index: 0,
@@ -1954,7 +2068,8 @@ fn execution_code_streaming_text_keeps_disclosure_key_on_completion() {
     );
     p.update(&r, |_, _| true);
     assert!(code_rows(&p).is_empty());
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolStart {
                 index: 1,
@@ -1964,7 +2079,7 @@ fn execution_code_streaming_text_keeps_disclosure_key_on_completion() {
         })
         .into(),
     );
-    r.apply_session_event((PiEvent::MessageUpdate {
+    apply_pi_event(&mut r, (PiEvent::MessageUpdate {
         delta: MessageDelta::ToolArguments {
             index: 1,
             delta:
@@ -1974,7 +2089,8 @@ fn execution_code_streaming_text_keeps_disclosure_key_on_completion() {
     }).into());
     p.update(&r, |_, _| true);
     assert!(code_rows(&p).is_empty(), "incomplete metadata is not proof");
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolArguments {
                 index: 1,
@@ -1987,7 +2103,8 @@ fn execution_code_streaming_text_keeps_disclosure_key_on_completion() {
     let key = code_rows(&p)[0].key;
     let matched = p.matched_atoms();
     for _ in 0..10 {
-        r.apply_session_event(
+        apply_pi_event(
+            &mut r,
             (PiEvent::MessageUpdate {
                 delta: MessageDelta::ToolArguments {
                     index: 1,
@@ -2003,7 +2120,7 @@ fn execution_code_streaming_text_keeps_disclosure_key_on_completion() {
         matched,
         "valid script evidence does not force rematching on argument deltas"
     );
-    r.apply_session_event((PiEvent::MessageEnd {
+    apply_pi_event(&mut r, (PiEvent::MessageEnd {
         message: NormalizedMessage::new(
             MessageRole::Assistant,
             vec![
@@ -2049,13 +2166,14 @@ fn historical_execution_code_keeps_unrelated_stream_tokens_cached() {
         if output {
             message.tool_call_id = Some("a".into());
         }
-        r.apply_session_event((PiEvent::MessageStart { message }).into());
+        apply_pi_event(&mut r, (PiEvent::MessageStart { message }).into());
         p.update(&r, |_, _| true);
         assert_eq!(code_rows(&p).len(), 1);
         let matched = p.matched_atoms();
         let visited = p.committed_visits();
         for _ in 0..20 {
-            r.apply_session_event(
+            apply_pi_event(
+                &mut r,
                 (PiEvent::MessageUpdate {
                     delta: MessageDelta::Text {
                         index: 0,
@@ -2071,13 +2189,15 @@ fn historical_execution_code_keeps_unrelated_stream_tokens_cached() {
     }
     let mut r = resource(items);
     let mut p = Presentation::default();
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolStart {
                 index: 0,
@@ -2087,7 +2207,8 @@ fn historical_execution_code_keeps_unrelated_stream_tokens_cached() {
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolArguments {
                 index: 0,
@@ -2099,7 +2220,8 @@ fn historical_execution_code_keeps_unrelated_stream_tokens_cached() {
     p.update(&r, |_, _| true);
     let matched = p.matched_atoms();
     for _ in 0..20 {
-        r.apply_session_event(
+        apply_pi_event(
+            &mut r,
             (PiEvent::MessageUpdate {
                 delta: MessageDelta::ToolArguments {
                     index: 0,
@@ -2177,8 +2299,9 @@ fn completed_reply_designates_plain_boolean_workflow_without_script_arguments() 
             };
             assert_eq!(info.sections[0].contents[0].text.as_ref(), text);
             assert_eq!(
-                info.state, None,
-                "designation does not invent execution success"
+                info.state,
+                Some(minipi_domain::ActivityState::Succeeded),
+                "designation preserves Pi's completed message state, not a tool execution receipt"
             );
             let r = resource(vec![TimelineItem::HistoryMessage(NormalizedMessage::new(
                 MessageRole::Assistant,
@@ -2303,13 +2426,15 @@ fn reply_workflow_preview_preserves_key_and_does_not_use_neighbors() {
     let call = reply_workflow_call("native", json!({"workflow":true,"async":true}));
     let mut r = resource(vec![]);
     let mut p = Presentation::default();
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::Text {
                 index: 0,
@@ -2318,7 +2443,8 @@ fn reply_workflow_preview_preserves_key_and_does_not_use_neighbors() {
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolStart {
                 index: 1,
@@ -2328,7 +2454,8 @@ fn reply_workflow_preview_preserves_key_and_does_not_use_neighbors() {
         })
         .into(),
     );
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageUpdate {
             delta: MessageDelta::ToolArguments {
                 index: 1,
@@ -2342,7 +2469,8 @@ fn reply_workflow_preview_preserves_key_and_does_not_use_neighbors() {
     let text_key = p.rows[0].key;
     let matched = p.matched_atoms();
     for _ in 0..10 {
-        r.apply_session_event(
+        apply_pi_event(
+            &mut r,
             (PiEvent::MessageUpdate {
                 delta: MessageDelta::ToolArguments {
                     index: 1,
@@ -2355,7 +2483,8 @@ fn reply_workflow_preview_preserves_key_and_does_not_use_neighbors() {
     }
     assert_eq!(p.matched_atoms(), matched);
     let blocks = vec![ContentBlock::Text(text.into()), call.clone()];
-    r.apply_session_event(
+    apply_pi_event(
+        &mut r,
         (PiEvent::MessageEnd {
             message: NormalizedMessage::new(MessageRole::Assistant, blocks.clone(), json!({})),
         })
@@ -2383,7 +2512,8 @@ fn streaming_fences_preview_in_group_and_converge_after_completion() {
                 let mut r = resource(vec![]);
                 let mut p = Presentation::default();
                 let mut groups = minipi_ui_message::groups::ActivityGroups::default();
-                r.apply_session_event(
+                apply_pi_event(
+                    &mut r,
                     (PiEvent::MessageStart {
                         message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
                     })
@@ -2402,7 +2532,8 @@ fn streaming_fences_preview_in_group_and_converge_after_completion() {
                 }
                 for chunk in chunks {
                     text.push_str(&chunk);
-                    r.apply_session_event(
+                    apply_pi_event(
+                        &mut r,
                         (PiEvent::MessageUpdate {
                             delta: MessageDelta::Text {
                                 index: 0,
@@ -2425,7 +2556,11 @@ fn streaming_fences_preview_in_group_and_converge_after_completion() {
                     let DisplayBody::Information(info) = &preview.body else {
                         unreachable!()
                     };
-                    assert_eq!(info.state, None);
+                    assert_eq!(
+                        info.state,
+                        Some(minipi_domain::ActivityState::Running),
+                        "preview preserves the adapter's live message state"
+                    );
                     assert!(!info.error);
                     let displayed = p
                         .rows
@@ -2457,7 +2592,8 @@ fn streaming_fences_preview_in_group_and_converge_after_completion() {
                     // The existing workflow selector supports backtick JS fences only.
                     blocks.push(reply_workflow_call("workflow", json!({"workflow":true})));
                 }
-                r.apply_session_event(
+                apply_pi_event(
+                    &mut r,
                     (PiEvent::MessageEnd {
                         message: NormalizedMessage::new(
                             MessageRole::Assistant,

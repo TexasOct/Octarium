@@ -8,14 +8,16 @@ fn tagged_thinking_disclosure_and_copy_use_existing_controls(cx: &mut TestAppCon
     let text = format!("before<thinking>{THOUGHT}</thinking>after");
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     activate(&panel, true, cx);
+    let mut message = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text(text.clone())],
+        json!({"content":text}),
+    );
+    minipi_pi::tools::annotate(&mut message);
     install_source(
         &mut source,
         &resource,
-        vec![TimelineItem::Message(NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(text.clone())],
-            json!({"content":text}),
-        ))],
+        vec![TimelineItem::Message(message.clone())],
         cx,
     );
     for appearance in [
@@ -87,10 +89,6 @@ fn tagged_thinking_disclosure_and_copy_use_existing_controls(cx: &mut TestAppCon
     }
     assert_eq!(
         source.resource.conversation().timeline[0],
-        TimelineItem::Message(NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(text.clone())],
-            json!({"content":text}),
-        ))
+        TimelineItem::Message(message)
     );
 }

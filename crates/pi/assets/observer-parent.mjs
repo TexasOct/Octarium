@@ -21,6 +21,20 @@ const targetFields = [
 ];
 const sameTarget = (a, b) => targetFields.every((key) => a?.[key] === b?.[key]);
 
+function runtimeMetadata(value) {
+  if (value === undefined) return undefined;
+  const texts = ["model", "provider", "thinking"],
+    counts = ["contextTokens", "contextWindow"];
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).some((key) => !texts.includes(key) && !counts.includes(key)) ||
+      texts.some((key) => value[key] != null &&
+        (typeof value[key] !== "string" || [...value[key]].length > 256)) ||
+      counts.some((key) => value[key] != null &&
+        (!Number.isSafeInteger(value[key]) || value[key] < 0)))
+    throw new Error("Invalid observer runtime metadata.");
+  return value;
+}
+
 function privateDirectory(path) {
   try {
     fs.mkdirSync(path, { mode: 0o700 });
@@ -167,6 +181,10 @@ export default function parentObserver(pi, registerChildren) {
       !Number.isSafeInteger(frame.sequence) ||
       frame.sequence < 1 ||
       !["running", "paused"].includes(frame.state) ||
+      (frame.label !== undefined &&
+        (typeof frame.label !== "string" || [...frame.label].length > 160)) ||
+      (frame.currentTool !== undefined &&
+        (typeof frame.currentTool !== "string" || [...frame.currentTool].length > 160)) ||
       !Array.isArray(frame.messages) ||
       frame.messages.length > 32 ||
       frame.history?.sessionId !== frame.sessionId ||
@@ -174,6 +192,7 @@ export default function parentObserver(pi, registerChildren) {
       frame.history.entries.length > 200
     )
       throw new Error("Invalid observer frame.");
+    const metadata = runtimeMetadata(frame.metadata);
     const previous = captures.get(frame.capture);
     if (
       previous &&
@@ -218,6 +237,9 @@ export default function parentObserver(pi, registerChildren) {
       sessionId: frame.sessionId,
       sequence: frame.sequence,
       state: frame.state,
+      label: frame.label?.trim() || `Pi · ${frame.sessionId.slice(0, 8)}`,
+      currentTool: frame.currentTool,
+      metadata,
       history,
       messages: frame.messages,
       contentLoss: frame.contentLoss,
@@ -376,13 +398,13 @@ export default function parentObserver(pi, registerChildren) {
         roots: [...captures.values()].map((record) => ({
           identity: target(record),
           kind: "agent",
-          label: "Observed Pi session",
+          label: record.label,
           state: record.state,
           mode: "native-session",
           freshness: record.connected ? "live" : "disconnected",
           controls: { steer: false },
           updatedAt: record.updatedAt,
-          activity: { state: `observer:${record.sequence}` },
+          activity: { state: `observer:${record.sequence}`, currentTool: record.currentTool },
           children: [],
         })),
         activeExecutions: [...captures.values()].filter(
@@ -401,7 +423,7 @@ export default function parentObserver(pi, registerChildren) {
         target: input.target,
         revision,
         kind: "agent",
-        label: "Observed Pi session",
+        label: record.label,
         status: record.state,
         fields: {
           task: "unattributed",
@@ -420,6 +442,7 @@ export default function parentObserver(pi, registerChildren) {
           attempt: record.capture,
           sequence: record.sequence,
           sessionId: record.sessionId,
+          metadata: record.metadata,
           messages: record.messages,
           ...(record.contentLoss ? { contentLoss: record.contentLoss } : {}),
         },

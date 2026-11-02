@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn independent_observer_never_hides_or_guesses_links_to_native_inventory() {
+fn independent_observer_lists_only_captured_conversations_without_guessing_task_links() {
     let inventory: SubagentSnapshot = serde_json::from_value(serde_json::json!({
         "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":1,
         "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
@@ -15,18 +15,25 @@ fn independent_observer_never_hides_or_guesses_links_to_native_inventory() {
         "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-session-observer","runId":"session","nodeId":"capture"},
             "kind":"agent","label":"same","state":"paused","freshness":"disconnected","children":[]}]
     })).unwrap();
+    assert!(inventory_rows(Some(&inventory), None, &HashSet::new()).is_empty());
+    assert!(inventory_rows_with_tree(Some(&inventory), None, &HashSet::new(), true).is_empty());
     let rows = inventory_rows(Some(&inventory), Some(&observed), &HashSet::new());
     assert_eq!(
         rows.len(),
-        2,
-        "same labels are not execution correspondence"
+        1,
+        "native jobs are internal inventory, not extra conversations"
     );
-    assert!(rows[0].observation.is_none());
-    assert!(rows[1].observation.is_some());
+    assert!(rows[0].observation.is_some());
+    assert_eq!(
+        inventory_rows_with_tree(Some(&inventory), Some(&observed), &HashSet::new(), true).len(),
+        1,
+        "full tree must not reintroduce internal jobs"
+    );
     observed.roots.clear();
     assert_eq!(
         inventory_rows(Some(&inventory), Some(&observed), &HashSet::new()).len(),
-        1
+        0,
+        "an empty capture set must not expose internal jobs as conversations"
     );
 }
 
@@ -94,6 +101,30 @@ fn node(id: &str, label: &str, kind: SubagentNodeKind, nested: Vec<SubagentNode>
     }
 }
 #[test]
+fn redundant_step_folds_only_when_exact_observation_targets_match() {
+    let target: ObservationTarget = serde_json::from_value(serde_json::json!({
+        "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"step:0","epoch":"epoch"
+    })).unwrap();
+    let mut child = node("step:0", "Build", SubagentNodeKind::Step, vec![]);
+    child.observation_target = Some(target.clone());
+    let mut root = node("run", "Build", SubagentNodeKind::Subagent, vec![child]);
+    root.observation_target = Some(target.clone());
+    assert!(folded_step(&root).is_some());
+    let mut distinct = target;
+    distinct.identity.node_id = "different".into();
+    root.children[0].observation_target = Some(distinct);
+    assert!(
+        folded_step(&root).is_none(),
+        "different inspection targets must stay separate"
+    );
+    root.children[0].observation_target = None;
+    assert!(
+        folded_step(&root).is_none(),
+        "a missing link does not prove shared identity"
+    );
+}
+
+#[test]
 fn observation_copy_prefers_messages_and_preserves_literal_fallback() {
     let mut inspection: ObservationInspection = ObservationInspection {
         history: None,
@@ -121,6 +152,40 @@ fn observation_copy_prefers_messages_and_preserves_literal_fallback() {
     );
     inspection.reply.transcript = None;
     assert_eq!(observation_source(&inspection, DetailTab::Transcript), None);
+}
+
+#[test]
+fn explicit_plugin_reply_withholds_its_transcript_and_keeps_status() {
+    let inspection: ObservationInspection = ObservationInspection {
+        history: None,
+        source: "exact widget source".into(),
+        reply: serde_json::from_value(serde_json::json!({
+            "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"plugin",
+            "producer":"plugin",
+            "target":{"ownerSessionUuid":"owner", "providerId":"provider",
+                "runId":"run", "nodeId":"child", "epoch":"epoch"}, "revision":1,
+            "messages":[{"role":"tool", "kind":"toolCall",
+                "text":"[tool: read {\"path\":\"crates/app.rs\"}]"}],
+            "task":"report the surface",
+            "finalOutput":"done",
+            "fields":{"task":"available", "transcript":"available", "output":"available"},
+            "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}
+        }))
+        .unwrap(),
+    };
+    assert_eq!(
+        inspection.reply.evidence_producer(),
+        InspectProducer::Plugin
+    );
+    assert_eq!(observation_source(&inspection, DetailTab::Transcript), None);
+    assert_eq!(
+        observation_source(&inspection, DetailTab::Task).as_deref(),
+        Some("report the surface")
+    );
+    assert_eq!(
+        observation_source(&inspection, DetailTab::Output).as_deref(),
+        Some("done")
+    );
 }
 
 #[test]
@@ -272,4 +337,68 @@ fn native_companion_preserves_stock_inventory_even_without_optional_marker() {
         rows.iter()
             .any(|row| row.child.as_deref() == Some("uncaptured"))
     );
+}
+
+#[test]
+fn reconnect_of_one_capture_keeps_a_single_card() {
+    use serde_json::json;
+    let capture = |node: &str, freshness: &str, state: &str| {
+        json!({
+            "identity":{"ownerSessionUuid":"owner","providerId":"pi","runId":"session","nodeId":node},
+            "kind":"agent","label":"developer","state":state,"freshness":freshness
+        })
+    };
+    let snapshot: ObservationSnapshot = serde_json::from_value(json!({
+        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":2,
+        "inventoryMode":"independent-companion","coverage":{"complete":false,"modes":[],"limitations":[]},
+        "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0},
+        "roots":[capture("stale","disconnected","paused"), capture("live","live","running")]
+    }))
+    .unwrap();
+    let rows = inventory_rows(None, Some(&snapshot), &HashSet::new());
+    assert_eq!(rows.len(), 1, "one child conversation is one card");
+    assert_eq!(
+        rows[0].observation.as_ref().unwrap().identity.node_id,
+        "live",
+        "the current connection replaces the stale capture"
+    );
+    assert_eq!(rows[0].freshness, Some(ObservationFreshness::Live));
+}
+
+#[test]
+fn restored_epoch_still_links_the_same_capture_once() {
+    use serde_json::json;
+    let identity =
+        json!({"ownerSessionUuid":"owner","providerId":"pi","runId":"session","nodeId":"capture"});
+    let mut target = identity.clone();
+    target["epoch"] = json!("history:origin");
+    let inventory: SubagentSnapshot = serde_json::from_value(json!({
+        "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":1,
+        "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
+        "observationCompanion":{"version":1,"ownerSessionUuid":"owner","epoch":"origin"},
+        "omitted":{"runs":0,"children":0,"byteLimitExceeded":false},
+        "runs":[{"id":"run","kind":"subagent","label":"worker","state":"running","children":[
+            {"id":"capture","kind":"step","label":"worker","state":"running","observationTarget":target}]}]
+    }))
+    .unwrap();
+    let observed: ObservationSnapshot = serde_json::from_value(json!({
+        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"history:origin","revision":1,
+        "inventoryMode":"full-tree-companion","coverage":{"complete":false,"modes":[],"limitations":[]},
+        "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0},
+        "roots":[{"identity":identity,"kind":"agent","execution":"foreground","label":"worker","state":"running","freshness":"live"}]
+    }))
+    .unwrap();
+    let rows = inventory_rows(Some(&inventory), Some(&observed), &HashSet::new());
+    assert_eq!(
+        rows.len(),
+        2,
+        "a restored epoch must not append a second card for a linked capture"
+    );
+    let linked = rows
+        .iter()
+        .filter_map(|row| row.observation.as_ref())
+        .collect::<Vec<_>>();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].identity.node_id, "capture");
+    assert_eq!(linked[0].epoch, "history:origin");
 }

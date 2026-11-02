@@ -120,26 +120,92 @@ fn tool_timing_unmatched_end_reuse_and_foreign_generation_do_not_invent_duration
 }
 
 #[test]
-fn tool_timing_omits_unfinished_on_settlement_abort_exit_and_matching_stop_only() {
-    for terminal in [
-        PiEvent::AgentSettled,
-        PiEvent::MessageEnd {
-            message: {
-                let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}));
-                message.stop_reason = Some("aborted".into());
-                message
-            },
+fn background_tool_timing_survives_parent_settlement_and_another_turn_abort() {
+    let mut session = resource("timed");
+    session.attach_runtime(1).unwrap();
+    let now = Instant::now();
+    session.apply_session_event_at(start("a").into(), now);
+    session.apply_session_event_at(PiEvent::AgentSettled.into(), now + Duration::from_secs(2));
+    assert_eq!(
+        session.conversation().tool_timings["a"].timing,
+        ActivityTiming::Running { started_at: now }
+    );
+    session.apply_session_event_at(PiEvent::AgentStart.into(), now + Duration::from_secs(3));
+    let mut aborted = NormalizedMessage::new(MessageRole::Assistant, vec![], json!({}));
+    aborted.stop_reason = Some("aborted".into());
+    session.apply_session_event_at(
+        PiEvent::MessageEnd { message: aborted }.into(),
+        now + Duration::from_secs(4),
+    );
+    session.apply_session_event_at(PiEvent::AgentSettled.into(), now + Duration::from_secs(5));
+    session.apply_session_event_at(end("a", false).into(), now + Duration::from_secs(8));
+    assert_eq!(
+        session.conversation().tool_timings["a"].timing,
+        ActivityTiming::Completed {
+            elapsed: Duration::from_secs(8)
+        }
+    );
+    assert_eq!(
+        session.conversation().phase,
+        crate::domain::ConversationPhase::Settled
+    );
+}
+
+#[test]
+fn settled_parent_exit_interrupts_only_unfinished_tools_and_omits_their_clocks() {
+    let mut session = resource("timed");
+    session.attach_runtime(1).unwrap();
+    let now = Instant::now();
+    session.apply_session_event_at(start("done").into(), now);
+    session.apply_session_event_at(end("done", false).into(), now + Duration::from_secs(1));
+    session.apply_session_event_at(start("background").into(), now);
+    session.apply_session_event_at(PiEvent::AgentSettled.into(), now + Duration::from_secs(2));
+    session.note_exit(Some(0));
+    session.note_exit(Some(0));
+    assert_eq!(
+        session.conversation().phase,
+        crate::domain::ConversationPhase::Settled
+    );
+    assert_eq!(session.summary().runtime_state, RuntimeState::Dormant);
+    assert_eq!(
+        session.conversation().activities["background"].state,
+        crate::domain::ActivityState::Interrupted
+    );
+    assert_eq!(
+        session.conversation().activities["done"].state,
+        crate::domain::ActivityState::Succeeded
+    );
+    assert!(
+        !session
+            .conversation()
+            .tool_timings
+            .contains_key("background")
+    );
+    assert_eq!(
+        session.conversation().tool_timings["done"].timing,
+        ActivityTiming::Completed {
+            elapsed: Duration::from_secs(1)
+        }
+    );
+}
+
+#[test]
+fn tool_timing_omits_unfinished_on_exact_interruption_exit_and_matching_stop_only() {
+    let mut session = resource("timed");
+    session.attach_runtime(1).unwrap();
+    let now = Instant::now();
+    session.apply_session_event_at(start("a").into(), now);
+    session.apply_session_event_at(
+        minipi_domain::session::event::SessionEvent::ToolStateUpdated {
+            tool_call_id: "a".into(),
+            tool_name: "bash".into(),
+            state: crate::domain::ActivityState::Interrupted,
         },
-    ] {
-        let mut session = resource("timed");
-        session.attach_runtime(1).unwrap();
-        let now = Instant::now();
-        session.apply_session_event_at((start("a")).into(), now);
-        session.apply_session_event_at((terminal).into(), now + Duration::from_secs(2));
-        assert!(session.conversation().tool_timings.is_empty());
-        session.apply_session_event_at((end("a", false)).into(), now + Duration::from_secs(3));
-        assert!(session.conversation().tool_timings.is_empty());
-    }
+        now + Duration::from_secs(2),
+    );
+    assert!(session.conversation().tool_timings.is_empty());
+    session.apply_session_event_at(end("a", false).into(), now + Duration::from_secs(3));
+    assert!(session.conversation().tool_timings.is_empty());
     let mut session = resource("timed");
     session.attach_runtime(1).unwrap();
     session.apply_session_event_at((start("a")).into(), Instant::now());

@@ -26,6 +26,7 @@ impl BlockIdentity {
 pub struct StreamEpoch {
     pub epoch: u64,
     pub generation: Option<u64>,
+    pub producer_message_id: Option<String>,
     pub role: MessageRole,
     pub tool_call_id: Option<String>,
     pub tool_name: Option<String>,

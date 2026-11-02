@@ -22,6 +22,19 @@ pub struct ObservationIdentity {
     pub node_id: String,
 }
 
+impl ObservationIdentity {
+    /// One captured child conversation. `node_id` is the transport handle of a
+    /// single capture connection: a producer that reconnects after a restart
+    /// rotates it while the child stays the same conversation, so it never
+    /// separates two presentations of one child. Dispatch still addresses the
+    /// exact capture through the full identity.
+    pub fn same_child(&self, other: &Self) -> bool {
+        self.owner_session_uuid == other.owner_session_uuid
+            && self.provider_id == other.provider_id
+            && self.run_id == other.run_id
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ObservationTarget {
     #[serde(flatten)]
@@ -224,6 +237,17 @@ pub struct ObservationStreamMessage {
     pub phase: ObservationStreamPhase,
     pub canonical_id: Option<String>,
 }
+/// Who produced an inspect reply's message evidence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InspectProducer {
+    /// MiniPi's own capture of the child session: typed raw messages only.
+    Capture,
+    /// The subagents plugin's preview-only inspection: status metadata without
+    /// typed child evidence.
+    #[default]
+    Plugin,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationInspectReply {
@@ -231,6 +255,9 @@ pub struct ObservationInspectReply {
     pub stream: Option<ObservationStream>,
     #[serde(default)]
     pub history: Option<super::ChildSessionHistory>,
+    /// Explicit producer marker; legacy replies stay classified by typed evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<InspectProducer>,
     pub kind: String,
     pub version: u32,
     pub request_id: String,
@@ -252,6 +279,18 @@ pub struct ObservationInspectReply {
     pub field_errors: Option<ObservationFieldErrors>,
     pub truncated: ObservationTruncated,
     pub error: Option<InspectionError>,
+}
+impl ObservationInspectReply {
+    /// Explicit producer marker, or the typed evidence subagents never sends.
+    pub fn evidence_producer(&self) -> InspectProducer {
+        self.producer.unwrap_or({
+            if self.stream.is_some() || self.history.is_some() {
+                InspectProducer::Capture
+            } else {
+                InspectProducer::Plugin
+            }
+        })
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObservationInspection {
@@ -430,5 +469,33 @@ impl RetainedObservation {
         if let Some(snapshot) = &mut self.snapshot {
             mark(&mut snapshot.roots);
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unmarked_replies_classify_by_the_typed_evidence_only_capture_can_send() {
+        let raw = serde_json::json!({
+            "kind": "minipi.subagents.inspect-reply", "version": 1, "requestId": "request",
+            "target": {"ownerSessionUuid": "owner", "providerId": "pi-subagents",
+                "runId": "run", "nodeId": "node", "epoch": "epoch"},
+            "revision": 1, "messages": [],
+            "fields": {"task": "absent", "transcript": "available", "output": "absent"},
+            "truncated": {"task": false, "messages": 0, "finalOutput": false, "transcript": false}
+        });
+        let plugin: ObservationInspectReply = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(plugin.producer, None);
+        assert_eq!(plugin.evidence_producer(), InspectProducer::Plugin);
+        let mut marked = raw.clone();
+        marked["producer"] = serde_json::json!("capture");
+        let capture: ObservationInspectReply = serde_json::from_value(marked).unwrap();
+        assert_eq!(capture.evidence_producer(), InspectProducer::Capture);
+        let mut typed = raw;
+        typed["history"] = serde_json::json!({"version": 1, "entries": [],
+            "truncated": {"earlier": false, "oversizedRecords": 0, "malformedRecords": 0,
+                "partialRecords": 0}});
+        let legacy: ObservationInspectReply = serde_json::from_value(typed).unwrap();
+        assert_eq!(legacy.evidence_producer(), InspectProducer::Capture);
     }
 }

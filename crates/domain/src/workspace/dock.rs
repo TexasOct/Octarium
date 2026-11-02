@@ -177,7 +177,11 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
             };
             reject_unexpected_fields(fields.keys(), &allowed)?;
             if fields.len() != allowed.len()
-                || fields.get("ownerSessionUuid").and_then(Value::as_str) != Some(session_id)
+                // Legacy owners use the logical session namespace. Observed
+                // owners are native UUIDs; only Backend admission can bind
+                // those to the logical parent carried by this Dock payload.
+                || (fields.contains_key("asyncId")
+                    && fields.get("ownerSessionUuid").and_then(Value::as_str) != Some(session_id))
                 || fields.values().any(|value| {
                     value.as_str().is_none_or(|value| {
                         value.is_empty()

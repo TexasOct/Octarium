@@ -188,6 +188,7 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "level" => Some(UiValue::Text("high".into())),
         "percent" => Some(UiValue::Text("42%".into())),
         "used" => Some(UiValue::Text("42,232".into())),
+        "tokens" | "cached" | "writes" | "reasoning" => Some(UiValue::Text(number.to_string())),
         "window" => Some(UiValue::Text("100,000".into())),
         "method" => Some(UiValue::Text("input".into())),
         "title" => Some(UiValue::Text("title".into())),

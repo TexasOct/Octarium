@@ -102,7 +102,20 @@ impl RuntimeAdapter for Runtime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let native = minipi_agent_protocol::NativeSessionIdentity::new(
+            request.session.clone(),
+            request.resume.clone().unwrap_or_else(|| {
+                minipi_agent_protocol::NativeSessionRef::file(
+                    request
+                        .storage_root
+                        .as_ref()
+                        .expect("fixture storage authority")
+                        .join(format!("{}.jsonl", request.session.0)),
+                )
+            }),
+        );
         let id = request.session;
         let workspace = request.workspace.as_path();
         let root = request
@@ -129,6 +142,7 @@ impl RuntimeAdapter for Runtime {
             .lock()
             .unwrap()
             .start_selected(id, workspace, root, source, selection)
+            .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
             .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
                 detail: error.to_string(),
                 phase: "unknown",

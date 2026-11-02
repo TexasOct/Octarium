@@ -103,8 +103,8 @@ pub struct SubagentsSurface {
 
 pub type OpenAgentSink = Rc<dyn Fn(&SessionId, &AgentIdentity, String, &mut Window, &mut App)>;
 
-/// What the top-chrome launcher shows for one conversation: how many root
-/// agents its projection reports and whether any execution is still live.
+/// What the launcher shows: captured conversations when independently observed,
+/// otherwise inventory roots, plus whether any reported work is still live.
 ///
 /// The docked panel and the launcher read the same conversation snapshot through
 /// this one function, so the header count cannot disagree with the panel body.
@@ -258,6 +258,9 @@ impl SubagentsSurface {
         if let Some(target) = &row.observation {
             return Some(target.identity.clone().into());
         }
+        if model::independent(self.observed.as_ref()) {
+            return None;
+        }
         let child = row.child.clone().or_else(|| {
             let run = self
                 .snapshot
@@ -396,12 +399,6 @@ impl SubagentsSurface {
             }
             if let Some(request) = self.request.clone() {
                 let received = match &request {
-                    SubagentInspectionRequest::Legacy(request) => conversation
-                        .subagent_inspections
-                        .iter()
-                        .rev()
-                        .find(|reply| request.matches(&reply.reply))
-                        .cloned(),
                     SubagentInspectionRequest::Observation(request) => {
                         let reply = conversation
                             .subagent_observation
@@ -572,10 +569,8 @@ impl SubagentsSurface {
         if self.reply.is_none() && self.observed_reply.is_none() {
             self.child_observables = model::ChildObservables::default();
         }
-        self.child_evidence = crate::stream::ChildEvidenceCache::derive(
-            self.observed_reply.as_ref(),
-            self.reply.as_ref(),
-        );
+        self.child_evidence =
+            crate::stream::ChildEvidenceCache::derive(self.observed_reply.as_ref());
         if let Some(metadata) = self
             .observed_reply
             .as_ref()
@@ -594,9 +589,9 @@ impl SubagentsSurface {
                 .thinking
                 .clone()
                 .or(self.child_observables.thinking.take());
-            self.child_observables.context_tokens = metadata
-                .context_tokens
-                .or(self.child_observables.context_tokens);
+            // Runtime context is a current estimate. Unknown (for example
+            // after compaction) must not keep the previous token count alive.
+            self.child_observables.context_tokens = metadata.context_tokens;
         }
     }
 
@@ -674,7 +669,7 @@ impl SubagentsSurface {
             cx.notify();
             return;
         }
-        if row.host.is_some() && row.observation.is_none() {
+        if row.observation.is_none() {
             if let Some(request) = &previous_request {
                 self.withdraw_request(request, cx);
             }
@@ -682,12 +677,8 @@ impl SubagentsSurface {
             cx.notify();
             return;
         }
-        let target = row.observation.as_ref().map_or_else(
-            || SubagentInspectionTarget::Legacy {
-                async_id: row.run.clone(),
-                child_id: row.child.clone(),
-            },
-            |target| SubagentInspectionTarget::Observation(target.clone()),
+        let target = SubagentInspectionTarget::Observation(
+            row.observation.clone().expect("observation checked above"),
         );
         match (self.sink)(&self.id, &target, 100, cx) {
             Ok(request) => {
@@ -881,14 +872,20 @@ impl Render for SubagentsSurface {
         }
         let tokens = theme::MaterialTokens::current(cx);
         let rows = self.display_rows();
+        let independent = model::independent(self.observed.as_ref());
         let inventory = model::inventory_rows(
             self.snapshot.as_ref(),
             self.observed.as_ref(),
             &HashSet::new(),
         );
-        let count = model::task_count(&self.retain_live(inventory));
+        let inventory = self.retain_live(inventory);
+        let count = model::task_count(&inventory);
         let heading = self.i18n.tr(
-            MessageId::SubagentsTasksCount,
+            if independent {
+                MessageId::SubagentsConversationsCount
+            } else {
+                MessageId::SubagentsTasksCount
+            },
             &[("count", UiValue::Unsigned(count as u64))],
         );
         let total = self.i18n.tr(
@@ -903,7 +900,11 @@ impl Render for SubagentsSurface {
         let menu_owner = cx.weak_entity();
         let mut tree = div().v_flex().min_w_0().child(
             div()
-                .id("sa-task-heading")
+                .id(if independent {
+                    "sa-conversations-heading"
+                } else {
+                    "sa-task-heading"
+                })
                 .test_support()
                 .aria_label(heading)
                 .h_flex()
@@ -918,11 +919,19 @@ impl Render for SubagentsSurface {
                         .text_size(theme::typography::INTERFACE_PRIMARY.size)
                         .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
                         .text_color(tokens.on_surface_variant)
-                        .child(self.text(MessageId::SubagentsTask)),
+                        .child(self.text(if independent {
+                            MessageId::SubagentsConversations
+                        } else {
+                            MessageId::SubagentsTask
+                        })),
                 )
                 .child(
                     div()
-                        .id("sa-task-count")
+                        .id(if independent {
+                            "sa-conversations-count"
+                        } else {
+                            "sa-task-count"
+                        })
                         .test_support()
                         .aria_label(total.clone())
                         .text_size(theme::typography::INTERFACE_SECONDARY.size)

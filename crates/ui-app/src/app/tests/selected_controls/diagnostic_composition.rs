@@ -42,10 +42,19 @@ impl RuntimeAdapter for DiagnosticRuntime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, agent::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, agent::AgentStartError> {
+        let native = minipi_agent_protocol::NativeSessionIdentity::new(
+            request.session.clone(),
+            request.resume.unwrap_or_else(|| {
+                minipi_agent_protocol::NativeSessionRef::opaque(
+                    "fixture",
+                    request.session.0.clone(),
+                )
+            }),
+        );
         let id = request.session;
         self.running.insert(id, 1);
-        Ok(1)
+        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
     }
     fn send(
         &mut self,

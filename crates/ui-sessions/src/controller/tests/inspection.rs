@@ -1,4 +1,7 @@
-use minipi_domain::session::subagents::{SubagentEvent, SubagentInspectRequest, SubagentSnapshot};
+use minipi_domain::session::subagents::{
+    SubagentEvent, SubagentInspectionRequest, SubagentInspectionTarget, SubagentSnapshot,
+    observation::{ObservationEvent, ObservationInspectRequest},
+};
 
 use super::*;
 use crate::controller::InspectionDispatchState;
@@ -103,6 +106,9 @@ fn seed(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
     for _ in 0..4 {
         drain_all(probe, cx);
     }
+    if live_generation(probe, id).is_some() {
+        observation::observed(probe, id, "epoch", cx);
+    }
     resource_entity(probe, id).update(cx, |resource, _| {
         resource.drafts_mut().prompt = "unsent prompt".into();
         resource.drafts_mut().steer = "unsent steer".into();
@@ -139,13 +145,15 @@ fn typed_seed(
         Some(41)
     );
     seed(probe, id, cx);
+    observation::typed_observed(backend, probe, id, "epoch", cx);
 }
-fn inspect(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) -> SubagentInspectRequest {
+fn inspect(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) -> ObservationInspectRequest {
     let request = probe
         .controller
         .borrow_mut()
-        .inspect_subagent(id, "run", Some("step:0"), 100, cx)
+        .begin_subagent_inspection(id, &observation::observed_target(id, "epoch"), 100, cx)
         .unwrap();
+    let SubagentInspectionRequest::Observation(request) = request;
     for _ in 0..4 {
         drain_all(probe, cx);
     }
@@ -182,7 +190,7 @@ fn answer(
     }
 }
 fn positive() -> Value {
-    json!({"commands":[{"name":"subagents-inspect-rpc","source":"extension","description":"inspect","sourceInfo":{"path":"installed"}}]})
+    json!({"commands":[{"name":"minipi-subagents-inspect","source":"extension","description":"inspect","sourceInfo":{"path":"installed"}}]})
 }
 fn prompt_count(probe: &Probe) -> usize {
     probe
@@ -274,12 +282,10 @@ fn inspection_requires_fresh_positive_extension_registration(cx: &mut TestAppCon
         Some(&InspectionDispatchState::Sent)
     );
     let command = probe.owner.runtime.lock().unwrap().last_command().clone();
+    assert_eq!(command["type"], "prompt");
     assert_eq!(
         command["message"],
-        format!(
-            "/subagents-inspect-rpc {} run step:0 --lines 100",
-            request.request_id
-        )
+        crate::pi::protocol::subagents::observation::inspection_command(&request).unwrap()["message"]
     );
     assert!(command.get("streamingBehavior").is_none());
     draft_parity(&probe, &id, cx);
@@ -311,9 +317,12 @@ fn missing_malformed_failed_and_wrong_source_discovery_never_send_prompt(cx: &mu
         (false, positive()),
         (
             true,
-            json!({"commands":[{"name":"subagents-inspect-rpc","source":"prompt"}]}),
+            json!({"commands":[{"name":"minipi-subagents-inspect","source":"prompt"}]}),
         ),
-        (true, json!({"commands":[{"name":"subagents-inspect-rpc"}]})),
+        (
+            true,
+            json!({"commands":[{"name":"minipi-subagents-inspect"}]}),
+        ),
     ] {
         let request = inspect(&probe, &id, cx);
         let rpc = discovery(&probe);
@@ -339,10 +348,12 @@ fn dormant_host_step_and_invalid_identifier_inspection_are_observational(cx: &mu
     open(&probe, cx, &id.0);
     seed(&probe, &id, cx);
     assert_eq!(
-        probe
-            .controller
-            .borrow_mut()
-            .inspect_subagent(&id, "run", None, 100, cx),
+        probe.controller.borrow_mut().begin_subagent_inspection(
+            &id,
+            &observation::observed_target(&id, "epoch"),
+            100,
+            cx
+        ),
         Err(CommandFeedback::NotRunning)
     );
     assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
@@ -351,16 +362,21 @@ fn dormant_host_step_and_invalid_identifier_inspection_are_observational(cx: &mu
     attach(&probe, cx, &id);
     seed(&probe, &id, cx);
     let count = probe.owner.runtime.lock().unwrap().commands.len();
-    for (run, child, lines) in [
-        ("run", Some("ci"), 100),
-        ("--lines", None, 100),
-        ("run", None, 201),
+    for (node, epoch, lines) in [
+        ("missing", "epoch", 100),
+        ("child:0", "stale", 100),
+        ("child:0", "epoch", 201),
     ] {
+        let SubagentInspectionTarget::Observation(mut target) =
+            observation::observed_target(&id, epoch);
+        target.identity.node_id = node.into();
         assert_eq!(
-            probe
-                .controller
-                .borrow_mut()
-                .inspect_subagent(&id, run, child, lines, cx),
+            probe.controller.borrow_mut().begin_subagent_inspection(
+                &id,
+                &SubagentInspectionTarget::Observation(target),
+                lines,
+                cx
+            ),
             Err(CommandFeedback::InvalidCommand)
         );
     }
@@ -472,7 +488,11 @@ fn close_cancel_selection_and_reload_retire_discovery(cx: &mut TestAppContext) {
     let rpc = discovery(&probe);
     let live = generation(&probe, &id);
     probe.controller.borrow_mut().route_event(
-        pi_event(&id, live, PiEvent::Subagents(SubagentEvent::Snapshot(None))),
+        pi_event(
+            &id,
+            live,
+            PiEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(None))),
+        ),
         cx,
     );
     answer(&probe, &id, &rpc, true, positive(), cx);
@@ -575,10 +595,7 @@ fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestA
     drop(controller);
     assert!(weak.upgrade().is_none());
     cx.update(|_, cx| {
-        let target = minipi_domain::session::subagents::SubagentInspectionTarget::Legacy {
-            async_id: "run".into(),
-            child_id: Some("step:0".into()),
-        };
+        let target = observation::observed_target(&SessionId::new("inspection-sink"), "epoch");
         assert_eq!(
             sink(&SessionId::new("inspection-sink"), &target, 100, cx),
             Err(CommandFeedback::NotOpen)
@@ -742,8 +759,9 @@ fn earlier_registration_commands_block_discovery_until_confirmed_completion(
         let blocked = probe
             .controller
             .borrow_mut()
-            .inspect_subagent(&id, "run", None, 100, cx)
+            .begin_subagent_inspection(&id, &observation::observed_target(&id, "epoch"), 100, cx)
             .expect("typed inspection admission retains its original completion");
+        let SubagentInspectionRequest::Observation(blocked) = blocked;
         drain_all(&probe, cx);
         assert_eq!(
             probe
@@ -811,8 +829,9 @@ fn uncertain_reload_remains_a_barrier_and_failed_reload_requires_fresh_discovery
     let blocked = probe
         .controller
         .borrow_mut()
-        .inspect_subagent(&id, "run", None, 100, cx)
+        .begin_subagent_inspection(&id, &observation::observed_target(&id, "epoch"), 100, cx)
         .unwrap();
+    let SubagentInspectionRequest::Observation(blocked) = blocked;
     for _ in 0..4 {
         drain_all(&probe, cx);
     }
@@ -900,7 +919,7 @@ fn backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy
     let request = inspect(&probe, &id, cx);
     let original = backend.next();
     assert!(
-        matches!(original.payload, Command::InspectSubagent { ref lease, request: ref actual } if lease == &backend.lease(&id.0, 41) && actual == &request)
+        matches!(original.payload, Command::InspectSubagentObservation { ref lease, request: ref actual } if lease == &backend.lease(&id.0, 41) && actual == &request)
     );
     drain_all(&probe, cx);
     assert_eq!(
@@ -912,7 +931,7 @@ fn backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy
     );
     original
         .completion
-        .complete(Ok(CommandResult::InspectionDispatched {
+        .complete(Ok(CommandResult::ObservationInspectionDispatched {
             lease: backend.lease(&id.0, 41),
             request: request.clone(),
         }))
@@ -950,7 +969,7 @@ fn backend_inspection_deadline_completion_preserves_ui_drafts(cx: &mut TestAppCo
     let request = inspect(&probe, &id, cx);
     let original = backend.next();
     assert!(
-        matches!(original.payload, Command::InspectSubagent { request: ref actual, .. } if actual == &request)
+        matches!(original.payload, Command::InspectSubagentObservation { request: ref actual, .. } if actual == &request)
     );
     let error = BackendError::new(ErrorCode::DeadlineExceeded, "inspection discovery expired");
     let expected = CommandFeedback::StartFailed(error.to_string());

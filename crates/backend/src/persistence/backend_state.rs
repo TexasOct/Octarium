@@ -19,6 +19,33 @@ use super::validation::{
 
 pub const BACKEND_STATE_VERSION: u32 = 1;
 
+/// Durable association. Workspace membership remains the source of authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct SessionBinding {
+    pub session_id: minipi_domain::SessionId,
+    pub workspace_id: WorkspaceId,
+    pub agent: minipi_agent_protocol::AgentKey,
+    pub native: minipi_agent_protocol::NativeSessionIdentity,
+}
+
+impl SessionBinding {
+    pub fn new(
+        session_id: minipi_domain::SessionId,
+        workspace_id: WorkspaceId,
+        agent: minipi_agent_protocol::AgentKey,
+        native: minipi_agent_protocol::NativeSessionIdentity,
+    ) -> Self {
+        Self {
+            session_id,
+            workspace_id,
+            agent,
+            native,
+        }
+    }
+}
+
 /// Backend workspace/session authority, separate from any client preference.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -27,6 +54,10 @@ pub struct BackendStateV1 {
     pub generation: String,
     pub backend_id: BackendId,
     pub revision: u64,
+    /// Membership incarnation. Changes only when a local resource is admitted,
+    /// moved or re-admitted, never for unrelated registry writes.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_epochs: HashMap<minipi_domain::SessionId, u64>,
     pub projects: HashMap<ProjectId, ProjectMetadata>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
     /// Mutable project default. It never changes an existing session binding.
@@ -36,6 +67,8 @@ pub struct BackendStateV1 {
     /// explicitly injected legacy implementation, never today's project default.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_agents: HashMap<minipi_domain::SessionId, String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_bindings: HashMap<minipi_domain::SessionId, SessionBinding>,
 }
 
 impl BackendStateV1 {
@@ -45,10 +78,12 @@ impl BackendStateV1 {
             generation,
             backend_id,
             revision: 0,
+            session_epochs: HashMap::new(),
             projects: HashMap::new(),
             workspaces: HashMap::new(),
             project_agents: HashMap::new(),
             session_agents: HashMap::new(),
+            session_bindings: HashMap::new(),
         }
     }
 
@@ -124,7 +159,41 @@ impl BackendStateV1 {
         {
             return Err(BackendStateError::InvalidSessionId);
         }
+        if self
+            .session_epochs
+            .iter()
+            .any(|(session, epoch)| !owners.contains(session) || *epoch > self.revision)
+        {
+            return Err(BackendStateError::InvalidSessionBinding);
+        }
+        super::validation::validate_session_bindings(self)?;
         Ok(())
+    }
+
+    /// Confirm once; an identical retry is safe, a replacement is never allowed.
+    pub fn bind_native(&mut self, binding: SessionBinding) -> Result<(), BackendStateError> {
+        self.mutate(|candidate| {
+            if candidate.session_owner(&binding.session_id) != Some(&binding.workspace_id)
+                || candidate
+                    .session_agents
+                    .get(&binding.session_id)
+                    .map(String::as_str)
+                    != Some(binding.agent.as_str())
+            {
+                return Err(BackendStateError::InvalidSessionBinding);
+            }
+            if candidate
+                .session_bindings
+                .get(&binding.session_id)
+                .is_some_and(|old| old != &binding)
+            {
+                return Err(BackendStateError::ConflictingSessionBinding);
+            }
+            candidate
+                .session_bindings
+                .insert(binding.session_id.clone(), binding);
+            Ok(())
+        })
     }
 
     /// Publish a registry mutation and bump the document revision atomically:
@@ -151,10 +220,39 @@ impl BackendStateV1 {
             .session_agents
             .retain(|session, _| sessions.contains(session));
         candidate
+            .session_bindings
+            .retain(|session, _| sessions.contains(session));
+        candidate
+            .session_epochs
+            .retain(|session, _| sessions.contains(session));
+        for session in &sessions {
+            if self.session_owner(session) != candidate.session_owner(session)
+                || self.session_agents.get(session) != candidate.session_agents.get(session)
+            {
+                candidate.session_epochs.insert(session.clone(), revision);
+            } else {
+                match self.session_epochs.get(session) {
+                    Some(epoch) => {
+                        candidate.session_epochs.insert(session.clone(), *epoch);
+                    }
+                    None => {
+                        candidate.session_epochs.remove(session);
+                    }
+                }
+            }
+        }
+        for (session, binding) in &self.session_bindings {
+            if sessions.contains(session)
+                && candidate.session_bindings.get(session) != Some(binding)
+            {
+                return Err(BackendStateError::ConflictingSessionBinding);
+            }
+        }
+        candidate
             .project_agents
             .retain(|project, _| candidate.projects.contains_key(project));
-        candidate.validate()?;
         candidate.revision = revision;
+        candidate.validate()?;
         *self = candidate;
         Ok(result)
     }
@@ -394,6 +492,8 @@ pub enum BackendStateError {
     DuplicateWorkspaceName,
     DuplicateWorkspace,
     DuplicateSessionOwner,
+    InvalidSessionBinding,
+    ConflictingSessionBinding,
     ProjectHasWorkspaces,
     MissingWorkspace,
     WorkspaceIdentityMismatch,

@@ -56,6 +56,9 @@ pub enum ExtensionMethod {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MessageDelta {
+    /// Adapter annotations accompany the original delta in source order.
+    Batch(Vec<MessageDelta>),
+    ToolPresentations(std::collections::BTreeMap<String, super::tool::ToolPresentation>),
     Text {
         index: usize,
         delta: String,
@@ -187,12 +190,26 @@ pub struct NormalizedMessage(Arc<MessageData>);
 pub struct MessageData {
     /// Stable committed source entry identity, assigned by the source adapter.
     pub source_entry_id: Option<String>,
+    /// Opaque adapter identity shared by previews and the final message. This
+    /// identifies a producer message, not its mutable content or committed row.
+    /// It must be scoped to the source conversation/item, never reused for a
+    /// different message across runtime attachments of the same conversation.
+    pub producer_message_id: Option<String>,
+    /// First local observation, shared with hook and tool starts. Display-only;
+    /// never a producer timestamp or canonical history position.
+    pub observation_sequence: Option<u64>,
+    /// First appearance of sparse content slots within this message.
+    pub block_sequences: std::collections::BTreeMap<usize, u64>,
     pub model_identity: Option<(String, Option<String>)>,
     pub reported_duration: Option<MessageDuration>,
     /// Adapter-normalized prompt context occupancy from this message's usage.
     pub context_tokens: Option<u64>,
     pub compaction_boundary: Option<CompactionBoundary>,
     pub role: MessageRole,
+    /// Source-reported lifecycle; absence is unknown, never inferred from role.
+    pub state: Option<super::activity::ActivityState>,
+    /// Source-declared context/annotation, not a conversational action boundary.
+    pub annotation: bool,
     /// Whether normalized text represents real user content eligible for a
     /// first-turn title, rather than an adapter's summary/fallback projection.
     pub title_eligible: bool,
@@ -201,6 +218,10 @@ pub struct MessageData {
     pub blocks: Vec<ContentBlock>,
     pub tool_call_id: Option<String>,
     pub tool_name: Option<String>,
+    pub tool_presentations: std::collections::BTreeMap<String, super::tool::ToolPresentation>,
+    pub result_presentation: Option<super::tool::ToolPresentation>,
+    /// Adapter-validated original text-block offsets, never execution receipts.
+    pub execution_ranges: std::collections::BTreeMap<usize, Vec<std::ops::Range<usize>>>,
     pub is_error: bool,
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
@@ -235,6 +256,9 @@ impl NormalizedMessage {
     pub fn new(role: MessageRole, blocks: Vec<ContentBlock>, raw: Value) -> Self {
         Self(Arc::new(MessageData {
             source_entry_id: None,
+            producer_message_id: None,
+            observation_sequence: None,
+            block_sequences: Default::default(),
             model_identity: None,
             reported_duration: None,
             context_tokens: None,
@@ -244,10 +268,15 @@ impl NormalizedMessage {
             title_eligible: role == MessageRole::User,
             history_reconciliation: HistoryReconciliation::ExactSource,
             role,
+            state: None,
+            annotation: false,
             visibility: MessageVisibility::Visible,
             blocks,
             tool_call_id: None,
             tool_name: None,
+            tool_presentations: Default::default(),
+            result_presentation: None,
+            execution_ranges: Default::default(),
             is_error: false,
             stop_reason: None,
             error_message: None,

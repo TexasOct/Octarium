@@ -12,7 +12,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | --- | --- | --- |
 | `minipi-agent-protocol` | Neutral profile/registration, runtime, catalog and optional ports | [agent](../../../crates/agent-protocol/README.md) |
 | `minipi-api` | Typed commands, queries, identities, admission or observer delivery | [api](../../../crates/api/README.md) |
-| `minipi-codex` | Native App Server, persistent descriptors/resume, bounded protocol/process controls; Desktop-registered with provider/native acceptance still open | [codex](../../../crates/codex/README.md) |
+| `minipi-codex` | Native App Server, opaque native thread identities/public resume, bounded protocol/process controls; Desktop-registered with external-provider/native UI acceptance still open | [codex](../../../crates/codex/README.md) |
 | `minipi-backend` | Local service composition, retained sessions, files, persistence, workspace policy or PTYs | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |

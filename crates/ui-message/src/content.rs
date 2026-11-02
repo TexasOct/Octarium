@@ -295,8 +295,8 @@ impl Content {
         !matches!(self.kind, ContentKind::Text | ContentKind::Thinking)
     }
 
-    pub(crate) fn read_output(&mut self, tool: Option<&str>, target: Option<&str>) {
-        let source = matches!(tool, Some("read" | "Read" | "functions.read"))
+    pub(crate) fn read_output(&mut self, reading: bool, target: Option<&str>) {
+        let source = reading
             && target
                 .and_then(|path| std::path::Path::new(path).extension())
                 .and_then(|ext| ext.to_str())

@@ -4,6 +4,7 @@ use serde_json::json;
 use super::*;
 
 mod pending;
+mod tool_facts;
 
 // Production mounts the child under a bounded flex column; Root itself is not one.
 struct CanonicalTestFrame(gpui_kit::Entity<ChildTranscript>);
@@ -625,6 +626,9 @@ fn child_live_structured_pair_hands_off_to_history_without_duplicate(cx: &mut Te
                 &minipi_domain::session::history::HistoryBatch {
                     entries: vec![],
                     leaf_id: None,
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
                 },
                 &live,
                 SupportedLocale::EnUs,
@@ -673,16 +677,23 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
             json!({"role":"assistant","content":[call]}),
         ),
     });
-    normal.apply(SessionEvent::ToolStart {
-        tool_call_id: "running-real".into(),
-        tool_name: "bash".into(),
-        args: json!({"command":"printf partial"}),
-    });
-    normal.apply(SessionEvent::ToolUpdate {
-        tool_call_id: "running-real".into(),
-        tool_name: "bash".into(),
-        partial_result: partial.clone(),
-    });
+    for event in [
+        SessionEvent::ToolStart {
+            tool_call_id: "running-real".into(),
+            tool_name: "bash".into(),
+            args: json!({"command":"printf partial"}),
+        },
+        SessionEvent::ToolUpdate {
+            tool_call_id: "running-real".into(),
+            tool_name: "bash".into(),
+            partial_result: partial.clone(),
+        },
+    ]
+    .into_iter()
+    .flat_map(minipi_pi::tools::events)
+    {
+        normal.apply(event);
+    }
     let mut expected = messages::presentation::Presentation::default();
     expected.update_read(
         TranscriptRead::new(
@@ -707,7 +718,7 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
                 if path > 0 {
                     let batch = if path == 2 {
                         minipi_pi::history::entry::decode_history_batch(json!({"leafId":"committed-call","entries":[{"type":"message","id":"committed-call","parentId":null,"message":{"role":"assistant","content":live[0].content}}]}))
-                    } else { minipi_domain::session::history::HistoryBatch { entries:vec![], leaf_id:None } };
+                    } else { minipi_domain::session::history::HistoryBatch { entries:vec![], leaf_id:None, usage:None, hooks:vec![], hook_retention:None } };
                     view.sync_with_live(
                         "running".into(),
                         "first".into(),
@@ -837,6 +848,9 @@ fn producer_message_slots_preserve_the_main_conversation_bubble_structure(cx: &m
                 &HistoryBatch {
                     entries: vec![],
                     leaf_id: None,
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
                 },
                 &live,
                 SupportedLocale::EnUs,
@@ -1004,10 +1018,11 @@ fn observed_tool_progress_uses_main_event_path_without_an_extra_source_section(
     ])).unwrap();
     cx.update(|cx|{
         let child=cx.new(ChildTranscript::new);
-        child.update(cx,|view,cx|view.sync_with_live("exact".into(),"first".into(),&HistoryBatch {entries:vec![],leaf_id:None},&live,SupportedLocale::EnUs,cx));
+        child.update(cx,|view,cx|view.sync_with_live("exact".into(),"first".into(),&HistoryBatch { entries: vec![], leaf_id: None, usage: None, hooks: vec![], hook_retention: None },&live,SupportedLocale::EnUs,cx));
         let mut main=ConversationState::default();
         for raw in [json!({"type":"message_end","message":call}),json!({"type":"tool_execution_start","toolCallId":"progress","toolName":"read","args":{"path":"src/file.rs"}}),update.clone()] {
-            let DecodedRecord::Event(event)=decode_record(raw) else {panic!("event")};main.apply(*event);
+            let DecodedRecord::Event(event)=decode_record(raw) else {panic!("event")};
+            for event in minipi_pi::tools::events((*event).into()) { main.apply(event); }
         }
         let mut expected=messages::presentation::Presentation::default();
         expected.update_read(TranscriptRead::new(&main.timeline,None,false,&main.phase,&main.activities,TranscriptRevision::Canonical(1),TranscriptRevision::NoStream,None,None,&[],None),|_,_|true);
@@ -1045,10 +1060,11 @@ fn observed_tool_end_and_canonical_commit_preserve_main_payload_and_duration(
     ])).unwrap();
     cx.update(|cx| {
         let child=cx.new(ChildTranscript::new);
-        child.update(cx,|view,cx|view.sync_with_live("exact".into(),"end".into(),&HistoryBatch {entries:vec![],leaf_id:None},&live,SupportedLocale::EnUs,cx));
+        child.update(cx,|view,cx|view.sync_with_live("exact".into(),"end".into(),&HistoryBatch { entries: vec![], leaf_id: None, usage: None, hooks: vec![], hook_retention: None },&live,SupportedLocale::EnUs,cx));
         let mut main=ConversationState::default();
         for raw in [json!({"type":"message_end","message":call}),json!({"type":"tool_execution_start","toolCallId":"finish","toolName":"read","args":{"path":"src/file.rs"}}),event,json!({"type":"message_end","message":final_message})] {
-            let minipi_pi::protocol::DecodedRecord::Event(event)=minipi_pi::protocol::decode_record(raw) else {panic!("event")};main.apply(*event);
+            let minipi_pi::protocol::DecodedRecord::Event(event)=minipi_pi::protocol::decode_record(raw) else {panic!("event")};
+            for event in minipi_pi::tools::events((*event).into()) { main.apply(event); }
         }
         let mut expected=messages::presentation::Presentation::default();
         expected.update_read(TranscriptRead::new(&main.timeline,None,false,&main.phase,&main.activities,TranscriptRevision::Canonical(1),TranscriptRevision::NoStream,None,None,&[],None),|_,_|true);

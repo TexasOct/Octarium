@@ -30,8 +30,7 @@ pub(crate) fn model_catalog(
         let _ = tx.send(());
     })));
     let id = SessionId::new("codex-model-catalog");
-    host.start(AgentLaunchRequest::new(id.clone(), workspace))
-        .map_err(|error| error.to_string())?;
+    host.start_catalog(AgentLaunchRequest::new(id.clone(), workspace))?;
     let result = (|| {
         let receipt = host
             .send(&id, SessionIntent::ReadModels)
@@ -104,6 +103,76 @@ pub(crate) fn model_catalog(
         models,
         capabilities,
     })
+}
+
+/// Short-lived, initialized read-only RPC connection. Never starts/resumes a thread.
+pub(crate) struct CatalogConnection {
+    host: CodexHost,
+    session: SessionId,
+    pub(crate) home: std::path::PathBuf,
+}
+impl CatalogConnection {
+    pub(crate) fn open(
+        mut config: CodexConfig,
+        workspace: &std::path::Path,
+        home: Option<&std::path::Path>,
+    ) -> Result<Self, String> {
+        config.catalog_only = true;
+        config.native_home = home.map(Into::into);
+        let mut host = CodexHost::new(config);
+        let session = SessionId::new_provisional();
+        let actual = host.start_catalog(AgentLaunchRequest::new(session.clone(), workspace))?;
+        if home.is_some_and(|expected| expected != actual) {
+            let _ = host.stop(&session, Duration::from_secs(1));
+            return Err("Codex catalog native authority changed".into());
+        }
+        Ok(Self {
+            host,
+            session,
+            home: actual,
+        })
+    }
+    pub(crate) fn request(
+        &mut self,
+        method: &'static str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        if !matches!(
+            method,
+            "thread/list" | "thread/read" | "thread/turns/list" | "thread/items/list"
+        ) {
+            return Err("Unsupported read-only Codex catalog method".into());
+        }
+        let (reply, response) = mpsc::sync_channel(1);
+        let handle = self
+            .host
+            .handles
+            .get_mut(&self.session)
+            .ok_or("Codex catalog disconnected")?;
+        handle
+            .catalog_requests
+            .try_send(CatalogRequest {
+                method,
+                params,
+                reply,
+            })
+            .map_err(|_| "Codex catalog request admission failed")?;
+        handle.signal();
+        response
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "Codex catalog response timed out")?
+    }
+    pub(crate) fn close(mut self) -> Result<(), String> {
+        if self
+            .host
+            .stop(&self.session, Duration::from_secs(1))
+            .is_terminal()
+        {
+            Ok(())
+        } else {
+            Err("Codex catalog shutdown is unresolved".into())
+        }
+    }
 }
 
 const EVENT_CAPACITY: usize = 256;
@@ -190,6 +259,11 @@ impl Emitter {
         )
     }
 }
+struct CatalogRequest {
+    method: &'static str,
+    params: serde_json::Value,
+    reply: mpsc::SyncSender<Result<serde_json::Value, String>>,
+}
 struct Command {
     completion: Completion,
     intent: SessionIntent,
@@ -252,6 +326,8 @@ impl Physical {
 }
 struct Handle {
     generation: Generation,
+    native: Option<NativeSessionIdentity>,
+    catalog_requests: mpsc::SyncSender<CatalogRequest>,
     commands: mpsc::SyncSender<Command>,
     replies: mpsc::SyncSender<ExtensionReply>,
     physical: Arc<Physical>,
@@ -319,6 +395,33 @@ impl CodexHost {
             receipt: 0,
         }
     }
+    #[cfg(unix)]
+    fn start_catalog(&mut self, request: AgentLaunchRequest) -> Result<std::path::PathBuf, String> {
+        let session = request.session.clone();
+        let emitter = Emitter {
+            sink: self.sink.clone(),
+            session: session.clone(),
+            generation: 1,
+            producer: Default::default(),
+        };
+        let (handle, startup) =
+            worker::spawn(&self.config, request, emitter).map_err(|error| error.to_string())?;
+        self.handles.insert(session.clone(), handle);
+        match startup.recv_timeout(self.config.startup_timeout) {
+            Ok(Ok(ready)) => Ok(ready.home),
+            result => {
+                let _ = self.stop(&session, Duration::from_secs(1));
+                Err(match result {
+                    Ok(Err(error)) => error.to_string(),
+                    _ => "Codex catalog initialization timed out".into(),
+                })
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    fn start_catalog(&mut self, _: AgentLaunchRequest) -> Result<std::path::PathBuf, String> {
+        Err("Codex catalog requires Unix".into())
+    }
     fn reap(&mut self, session: &SessionId) {
         if self
             .handles
@@ -354,11 +457,17 @@ impl AgentRuntimeHost for CodexHost {
             _ => AgentStatus::NotRunning,
         }
     }
-    fn start(&mut self, request: AgentLaunchRequest) -> Result<Generation, AgentStartError> {
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
         for id in self.handles.keys().cloned().collect::<Vec<_>>() {
             self.reap(&id);
         }
         if let Some(handle) = self.handles.get(&request.session) {
+            if handle.physical.running.load(Ordering::Acquire)
+                && handle.physical.stop.lock().unwrap().is_none()
+                && let Some(native) = &handle.native
+            {
+                return Ok(AgentStartResult::new(handle.generation, native.clone()));
+            }
             return Err(AgentStartError::Stopping {
                 session_id: request.session,
                 generation: handle.generation,
@@ -366,7 +475,7 @@ impl AgentRuntimeHost for CodexHost {
         }
         if self.started_sessions.contains(&request.session) && request.resume.is_none() {
             return Err(AgentStartError::InvalidResume {
-                detail: "Codex context already exists; an explicit native descriptor is required"
+                detail: "Codex context already exists; an explicit native locator is required"
                     .into(),
             });
         }
@@ -438,9 +547,16 @@ impl AgentRuntimeHost for CodexHost {
                 }),
             };
             match initialized {
-                Ok(()) => {
+                Ok(ready) => {
+                    let native = ready.native.ok_or_else(|| AgentStartError::InvalidResume {
+                        detail: "Codex omitted native session identity".into(),
+                    })?;
+                    self.handles
+                        .get_mut(&session)
+                        .expect("owned startup")
+                        .native = Some(native.clone());
                     self.started_sessions.insert(session);
-                    Ok(generation)
+                    Ok(AgentStartResult::new(generation, native))
                 }
                 Err(error) => {
                     let terminal = self
@@ -577,6 +693,10 @@ impl AgentRuntimeHost for CodexHost {
         {
             return Err(AgentCommandError::InvalidCommand);
         }
+        let approval = handle.physical.approval.lock().unwrap();
+        if approval.as_deref() != Some(reply.id.as_str()) {
+            return Err(AgentCommandError::InvalidCommand);
+        }
         handle
             .replies
             .try_send(reply)
@@ -589,6 +709,7 @@ impl AgentRuntimeHost for CodexHost {
                     session_id: session.clone(),
                 },
             })?;
+        drop(approval);
         drop(admission);
         handle.signal();
         Ok(())

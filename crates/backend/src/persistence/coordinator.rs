@@ -420,6 +420,8 @@ enum ClientPreferenceCommand {
         revision: u64,
         snapshot: Box<WorkspaceSnapshot>,
         owned_sessions: Vec<minipi_domain::SessionId>,
+        authority: Option<minipi_api::commands::CapturedRegistryAuthority>,
+        registry: Option<crate::workspaces::WorkspaceRegistryAdapter>,
     },
     ScheduleNavigation {
         revision: u64,
@@ -438,6 +440,7 @@ enum ClientPreferenceCommand {
 /// every encode/write/fsync/rename runs on the worker thread rather than the
 /// GPUI thread.
 pub struct ClientPreferenceCoordinator {
+    snapshot_registry: Option<crate::workspaces::WorkspaceRegistryAdapter>,
     logger: std::sync::Arc<std::sync::Mutex<WriterEvidence>>,
     commands: Option<Sender<ClientPreferenceCommand>>,
     events: Receiver<PersistenceEvent>,
@@ -524,6 +527,11 @@ impl ClientFlushReceipt {
 }
 
 impl ClientPreferenceCoordinator {
+    /// Capture dormant-session admission authority before the asynchronous write.
+    pub fn set_snapshot_registry(&mut self, registry: crate::workspaces::WorkspaceRegistryAdapter) {
+        self.snapshot_registry = Some(registry);
+    }
+
     /// Memory-only admitted/receipt state, not a new persistence request.
     pub fn log_diagnostic_snapshot(
         &self,
@@ -699,6 +707,7 @@ impl ClientPreferenceCoordinator {
             })
             .expect("client preference worker thread must start");
         Self {
+            snapshot_registry: None,
             logger,
             commands: Some(command_tx),
             events: event_rx,
@@ -769,6 +778,15 @@ impl ClientPreferenceCoordinator {
         snapshot: WorkspaceSnapshot,
         owned_sessions: Vec<minipi_domain::SessionId>,
     ) -> Result<u64, String> {
+        let authority = self
+            .snapshot_registry
+            .as_ref()
+            .map(|registry| {
+                registry
+                    .capture_current_authority()
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()?;
         let revision = self.next_revision;
         self.commands
             .as_ref()
@@ -777,6 +795,8 @@ impl ClientPreferenceCoordinator {
                 revision,
                 snapshot: Box::new(snapshot),
                 owned_sessions,
+                authority,
+                registry: self.snapshot_registry.clone(),
             })
             .map_err(|_| "client preference worker is unavailable".to_owned())?;
         self.next_revision = self.next_revision.saturating_add(1);
@@ -1017,13 +1037,17 @@ fn client_preference_worker(
                 revision,
                 snapshot,
                 owned_sessions,
+                authority,
+                registry,
             }) => {
                 let (pending_revision, update) =
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
-                update
-                    .snapshots
-                    .insert(snapshot.workspace_id.clone(), (*snapshot, owned_sessions));
+                update.snapshots.insert(
+                    snapshot.workspace_id.clone(),
+                    (*snapshot, owned_sessions, authority),
+                );
+                update.snapshot_registry = registry;
                 deadline = Some(Instant::now() + debounce);
             }
             Some(ClientPreferenceCommand::ScheduleNavigation {
@@ -1085,7 +1109,14 @@ fn persist_client_preferences(
     let revision = *revision;
     let path = store.client_state_path();
     let started = Instant::now();
-    let result = store.apply_update(preferences);
+    let result = if let Some(registry) = &preferences.snapshot_registry {
+        registry
+            .with_client_write(|| store.apply_update(preferences))
+            .map_err(|error| super::ClientPreferenceError::Encoding(error.to_string()))
+            .and_then(|result| result)
+    } else {
+        store.apply_update(preferences)
+    };
     let evidence = logger.lock().unwrap_or_else(|p| p.into_inner()).clone();
     if let Some(logger) = &evidence.logger {
         logger.emit(

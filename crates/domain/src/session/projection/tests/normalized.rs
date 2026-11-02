@@ -69,6 +69,9 @@ fn generic_history_reconciles_only_adapter_authorized_saved_wrappers() {
                     kind: SessionEntryKind::CustomMessage(saved),
                 }],
                 leaf_id: Some("committed".into()),
+                usage: None,
+                hooks: vec![],
+                hook_retention: None,
             },
             HistoryApplyMode::Incremental,
         );

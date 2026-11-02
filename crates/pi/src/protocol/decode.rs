@@ -105,6 +105,7 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
     if message.role == MessageRole::ToolResult && !message.is_error && !message.was_failed() {
         message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
     }
+    crate::tools::annotate(&mut message);
     message
 }
 

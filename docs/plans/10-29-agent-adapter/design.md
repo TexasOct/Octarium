@@ -30,9 +30,10 @@ cached facts: no Node probe on the UI thread. Unprobed is Unknown; incompatible
 is a distinct cached refusal from missing installation. Static capabilities
 indicate implemented ports/features; active extension commands additionally need
 fresh per-session discovery. General Approvals capability remains undeclared;
-Codex has a bounded extension-confirmation reply path, but workspace-write policy
-and approval acceptance remain incomplete. Tool categories remain descriptive and do not
-replace existing argument-specific UI rendering.
+Codex has a bounded extension-confirmation reply path and implemented bounded
+workspace-write/never policy; broader approval acceptance remains open. Tool
+categories remain descriptive. Adapters own argument semantics; UI maps supplied
+`ToolPresentation` facts to layout.
 
 `AgentCatalog` owns native sources, offline models and history interpretation.
 `execution_source` validates adapter ownership and supplies a conflict identity.
@@ -114,8 +115,10 @@ A future adapter needs authoritative versioned evidence and an actual protocol
 exercise before its capabilities or lifecycle can extend this contract. The
 initial Codex App Server slice now has version-matched 0.165.0 schema evidence,
 actual installed initialize/thread smoke and deterministic Backend injection.
-It now uses persistent native threads, MiniPi-owned descriptors and public resume
-hydration, and is registered in Desktop. The explicit-release/native-resume control
+It now uses persistent native threads, Backend-owned immutable native bindings
+and public resume hydration, and is registered in Desktop. The earlier
+MiniPi-owned transcript descriptors have been removed; public history does not
+recover notification-only hook outcomes or usage observations. The explicit-release/native-resume control
 passes without changing production lifetime policy. Real provider/tool/approval
 acceptance remains separate; see the
 [Codex owner](../../../crates/codex/README.md) and

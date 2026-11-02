@@ -314,6 +314,9 @@ fn agent_without_reasoning_completes_settings_and_history_without_thinking_reads
                 minipi_domain::session::history::HistoryBatch {
                     entries: Vec::new(),
                     leaf_id: None,
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
                 },
             )),
             selection_metadata: None,
@@ -668,7 +671,8 @@ fn normalized_malformed_unknown_and_foreign_events_respect_original_generation_a
 
 #[test]
 fn typed_selection_without_supplemental_metadata_projects_summary_only_in_current_context() {
-    let (mut h, key, generation) = started_for_projection();
+    let (mut h, key, generation) =
+        super::started_for_projection_with_file(Some("/memory/typed-history"));
     h.settle_attached_settings(&key);
     let original = h.worker.state.sessions[&key.session].summary().clone();
     let request = h

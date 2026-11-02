@@ -19,7 +19,8 @@ impl RuntimeAdapter for ObservedRuntime {
     fn start(
         &mut self,
         _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
         panic!("construction control must not start a session")
     }
     fn send(

@@ -35,24 +35,14 @@ pub(super) struct PendingPrompt {
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
-    /// Settings diagnostics add presentation sources, not authoritative history.
-    /// Preserve only a still-current captured source across this exact append;
-    /// an earlier real history change must remain stale.
     pub(super) fn apply_settings_diagnostic(&mut self, id: &SessionId, message: String) {
         let Some(resource) = self.state.sessions.get_mut(id) else {
             return;
         };
-        let before = resource.transcript_revision().sources;
         resource.apply_session_event(minipi_domain::session::event::SessionEvent::Diagnostic {
             message,
             origin: crate::domain::DiagnosticOrigin::Unspecified,
         });
-        let after = resource.transcript_revision().sources;
-        if let Some(slot) = self.state.prompts.get_mut(id)
-            && slot.source == Some(before)
-        {
-            slot.source = Some(after);
-        }
     }
 
     pub(super) fn preparation_prompt_version(&self, id: &SessionId) -> Option<u64> {
@@ -269,7 +259,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 } else if slot.source.is_none() && slot.opening != self.prompt_opening_guard(&id) {
                     Some((ErrorCode::Rejected, "opening inputs were superseded"))
                 } else if slot.source.is_some_and(|revision| {
-                    revision != self.state.sessions[&id].transcript_revision().sources
+                    revision != self.state.sessions[&id].prompt_history_revision()
                 }) {
                     Some((
                         ErrorCode::StaleRevision,
@@ -364,7 +354,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Ok(true) => {}
                 }
             }
-            let source = self.state.sessions[&id].transcript_revision().sources;
+            let source = self.state.sessions[&id].prompt_history_revision();
             let generation = self.state.runtime.generation(&id);
             let slot = self.state.prompts.get_mut(&id).expect("pending prompt");
             slot.source = Some(source);

@@ -75,6 +75,18 @@ pub fn activity_state(state: ActivityState) -> MessageId {
     }
 }
 
+pub fn hook_state(state: minipi_domain::session::hook::HookState, live: bool) -> MessageId {
+    use minipi_domain::session::hook::HookState;
+    match state {
+        HookState::Running if !live => MessageId::SessionHookObservedRunning,
+        HookState::Running => MessageId::SessionHookRunning,
+        HookState::Completed => MessageId::SessionHookCompleted,
+        HookState::Failed => MessageId::SessionHookFailed,
+        HookState::Blocked => MessageId::SessionHookBlocked,
+        HookState::Stopped => MessageId::SessionHookStopped,
+    }
+}
+
 pub fn role(role: &MessageRole) -> Option<MessageId> {
     Some(match role {
         MessageRole::System => MessageId::SessionMessageRoleSystem,

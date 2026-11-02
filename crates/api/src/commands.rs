@@ -38,6 +38,9 @@ pub enum SettingsIntent {
 /// when unavailable; it never falls back to a new pathless Session.
 #[derive(Clone, Debug)]
 pub enum SessionOpenSource {
+    /// Exact candidate returned by this workspace's successful discovery.
+    /// Missing or changed staged provenance is rejected, never opened fresh.
+    Discovered(minipi_domain::SessionSummary),
     Pathless,
     SavedFile(PathBuf),
 }
@@ -145,10 +148,6 @@ pub enum Command {
     /// Clear queue acknowledgement precedes abort; does not release the process.
     StopWork {
         lease: RuntimeLease,
-    },
-    InspectSubagent {
-        lease: RuntimeLease,
-        request: minipi_domain::session::subagents::SubagentInspectRequest,
     },
     InspectSubagentObservation {
         lease: RuntimeLease,
@@ -291,6 +290,7 @@ pub struct CapturedRegistryAuthority {
     pub backend_id: crate::BackendId,
     pub generation: String,
     pub revision: u64,
+    pub session_epochs: std::collections::HashMap<minipi_domain::SessionId, u64>,
     pub projects: std::collections::HashMap<
         minipi_domain::workspace::ProjectId,
         minipi_domain::workspace::ProjectMetadata,
@@ -402,10 +402,6 @@ pub enum CommandResult {
     Delivered(DeliveryReceipt),
     QueueControlled(QueueControlReceipt),
     QueueItemChanged(QueueItemReceipt),
-    InspectionDispatched {
-        lease: RuntimeLease,
-        request: minipi_domain::session::subagents::SubagentInspectRequest,
-    },
     ObservationInspectionDispatched {
         lease: RuntimeLease,
         request: minipi_domain::session::subagents::observation::ObservationInspectRequest,

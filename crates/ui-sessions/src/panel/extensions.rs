@@ -5,8 +5,8 @@ use gpui_kit::{
 };
 
 use super::{
-    AnyElement, Context, ExtensionMethod, IconName, Instant, IntoElement, MaterialTokens,
-    SessionPanel, Value, Window, div, json, notices::SessionNotice, theme,
+    AnyElement, Context, ExtensionAnswer, ExtensionMethod, IconName, Instant, IntoElement,
+    MaterialTokens, SessionPanel, Window, div, notices::SessionNotice, theme,
 };
 use crate::i18n::message::{MessageId, UiText, UiValue};
 
@@ -48,7 +48,7 @@ impl SessionPanel {
     pub(super) fn answer_extension(
         &mut self,
         request_id: &str,
-        value: Value,
+        answer: ExtensionAnswer,
         cx: &mut Context<Self>,
     ) {
         if !self.extension_binding.answer_eligible(
@@ -75,7 +75,7 @@ impl SessionPanel {
             );
             return;
         };
-        let accepted = sink(&self.session_id, value, cx);
+        let accepted = sink(&self.session_id, answer, cx);
         self.extension_binding.answer_result(request_id, accepted);
         if accepted {
             self.set_notice(None, cx);
@@ -205,7 +205,7 @@ impl SessionPanel {
         match request.method {
             ExtensionMethod::Select => {
                 for (index, option) in request.options.iter().cloned().enumerate() {
-                    let payload = json!({ "value": option.clone() });
+                    let answer = ExtensionAnswer::Text(option.clone());
                     let reply_id = request_id.clone();
                     controls = controls.child(
                         minipi_component::controls::button(format!("extension-option-{index}"))
@@ -213,7 +213,7 @@ impl SessionPanel {
                             .compact()
                             .label(option)
                             .on_click(cx.listener(move |panel, _, _, cx| {
-                                panel.answer_extension(&reply_id, payload.clone(), cx);
+                                panel.answer_extension(&reply_id, answer.clone(), cx);
                                 cx.notify();
                             })),
                     );
@@ -231,7 +231,7 @@ impl SessionPanel {
                             .on_click(cx.listener(move |panel, _, _, cx| {
                                 panel.answer_extension(
                                     &confirm_id,
-                                    json!({ "confirmed": true }),
+                                    ExtensionAnswer::Confirm(true),
                                     cx,
                                 );
                                 cx.notify();
@@ -243,7 +243,7 @@ impl SessionPanel {
                             .on_click(cx.listener(move |panel, _, _, cx| {
                                 panel.answer_extension(
                                     &decline_id,
-                                    json!({ "confirmed": false }),
+                                    ExtensionAnswer::Confirm(false),
                                     cx,
                                 );
                                 cx.notify();
@@ -264,7 +264,7 @@ impl SessionPanel {
                             .label(self.text(MessageId::SessionSubmit))
                             .on_click(cx.listener(move |panel, _, _, cx| {
                                 let value = panel.extension_input.read(cx).value().to_string();
-                                panel.answer_extension(&input_id, json!({ "value": value }), cx);
+                                panel.answer_extension(&input_id, ExtensionAnswer::Text(value), cx);
                                 cx.notify();
                             })),
                     );
@@ -284,7 +284,11 @@ impl SessionPanel {
                             .label(self.text(MessageId::SessionSubmit))
                             .on_click(cx.listener(move |panel, _, _, cx| {
                                 let value = panel.extension_editor.read(cx).value().to_string();
-                                panel.answer_extension(&editor_id, json!({ "value": value }), cx);
+                                panel.answer_extension(
+                                    &editor_id,
+                                    ExtensionAnswer::Text(value),
+                                    cx,
+                                );
                                 cx.notify();
                             })),
                     );
@@ -297,7 +301,7 @@ impl SessionPanel {
                 .compact()
                 .label(self.text(MessageId::SessionCancel))
                 .on_click(cx.listener(move |panel, _, _, cx| {
-                    panel.answer_extension(&cancel_id, json!({ "cancelled": true }), cx);
+                    panel.answer_extension(&cancel_id, ExtensionAnswer::Cancel, cx);
                     cx.notify();
                 })),
         );

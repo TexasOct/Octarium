@@ -1,18 +1,44 @@
 use super::*;
 
 #[test]
-fn descriptor_is_workspace_and_identity_bound_and_requires_complete_bytes() {
+fn locator_captures_native_authority_and_thread_without_creating_files() {
     let temp = tempfile::tempdir().unwrap();
-    let id = SessionId::new("local");
-    let path = path(temp.path(), &id).unwrap();
-    let descriptor = create(path.clone(), temp.path(), &id, "thread", "/fixture-home").unwrap();
-    assert_eq!(read(&path, temp.path(), &id).unwrap().thread(), "thread");
-    assert_eq!(descriptor.native(), NativeSessionRef::file(&path));
-    assert!(read(&path, temp.path(), &SessionId::new("foreign")).is_err());
-    let other = tempfile::tempdir().unwrap();
-    assert!(read(&path, other.path(), &id).is_err());
-    let bytes = std::fs::read(&path).unwrap();
-    assert!(decode(&path, temp.path(), &id, &bytes[..bytes.len() - 1]).is_err());
-    assert!(create(path, temp.path(), &id, "replacement", "/fixture-home").is_err());
-    assert!(super::path(temp.path(), &SessionId::new("../escape")).is_err());
+    let native = identity(temp.path(), "native-thread").unwrap();
+    assert_eq!(native.session_id, SessionId::new("native-thread"));
+    assert_eq!(native.authority.as_deref(), Some(temp.path()));
+    assert_eq!(decode(&native.locator).unwrap(), native);
+    assert!(std::fs::read_dir(temp.path()).unwrap().next().is_none());
+    assert!(
+        decode(&NativeSessionRef::file(
+            temp.path().join("legacy.codex.jsonl")
+        ))
+        .is_err()
+    );
+    assert!(decode(&NativeSessionRef::opaque("foreign", "[]")).is_err());
+    assert!(
+        decode(&NativeSessionRef::opaque(
+            NAMESPACE,
+            r#"["relative","thread"]"#
+        ))
+        .is_err()
+    );
+    assert!(identity(Path::new("relative"), "thread").is_err());
+    assert!(identity(&temp.path().join("../escape"), "thread").is_err());
+    assert!(identity(temp.path(), "").is_err());
+    assert!(identity(temp.path(), "bad\nthread").is_err());
+}
+
+#[test]
+fn native_claim_is_scoped_to_home_and_thread_and_released_on_drop() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let native = identity(first.path(), "thread").unwrap();
+    let same_thread_other_home = identity(second.path(), "thread").unwrap();
+    let other_thread = identity(first.path(), "other").unwrap();
+    let claim = Claim::acquire(claim_key(&native)).unwrap();
+    assert!(Claim::acquire(claim_key(&native)).is_err());
+    let _other_home = Claim::acquire(claim_key(&same_thread_other_home)).unwrap();
+    let _other_thread = Claim::acquire(claim_key(&other_thread)).unwrap();
+    drop(claim);
+    assert!(Claim::acquire(claim_key(&native)).is_ok());
 }

@@ -277,7 +277,7 @@ impl Backend for ControlledBackend {
         lines: usize,
     ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
         use minipi_domain::session::subagents::{
-            SubagentInspectRequest, SubagentInspectionRequest, SubagentInspectionTarget,
+            SubagentInspectionRequest, SubagentInspectionTarget,
             observation::ObservationInspectRequest,
         };
         if !(1..=minipi_domain::session::subagents::MAX_INSPECTION_MESSAGES).contains(&lines) {
@@ -288,14 +288,6 @@ impl Backend for ControlledBackend {
         }
         let request_id = next_fixture_request();
         Ok(match target {
-            SubagentInspectionTarget::Legacy { async_id, child_id } => {
-                SubagentInspectionRequest::Legacy(SubagentInspectRequest {
-                    request_id,
-                    async_id,
-                    child_id,
-                    lines,
-                })
-            }
             SubagentInspectionTarget::Observation(target) => {
                 SubagentInspectionRequest::Observation(ObservationInspectRequest {
                     request_id,

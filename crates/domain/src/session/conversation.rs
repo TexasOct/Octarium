@@ -36,6 +36,8 @@ pub enum TimelineItem {
     Message(NormalizedMessage),
     HistoryMessage(NormalizedMessage),
     Compaction(CompactionItem),
+    Hook(super::hook::HookObservation),
+    HookRetention(super::hook::HookRetention),
     Marker(TimelineMarker),
     Notification {
         message: String,
@@ -54,16 +56,27 @@ pub enum TimelineItem {
 #[non_exhaustive]
 pub struct CompactionItem {
     pub id: u64,
+    /// Producer identity, independent of a summary and local presentation ID.
+    pub source_entry_id: Option<String>,
     pub state: ActivityState,
     pub summary: Option<NormalizedMessage>,
     pub error: Option<String>,
     pub source: TimelineSource,
 }
 
+impl CompactionItem {
+    pub fn producer_id(&self) -> Option<&str> {
+        self.source_entry_id
+            .as_deref()
+            .or_else(|| self.summary.as_ref()?.source_entry_id.as_deref())
+    }
+}
+
 impl TimelineItem {
     pub(super) fn is_history_derived(&self) -> bool {
         match self {
             Self::HistoryMessage(_) => true,
+            Self::Hook(_) | Self::HookRetention(_) => false,
             Self::Compaction(item) => item.source == TimelineSource::History,
             Self::Marker(marker) => marker.source == TimelineSource::History,
             Self::Unknown(item) => item.source == TimelineSource::History,
@@ -91,6 +104,11 @@ impl TimelineItem {
                     && history.blocks == live.blocks
                     && history.tool_call_id == live.tool_call_id
                     && history.tool_name == live.tool_name
+                    && history.tool_presentations == live.tool_presentations
+                    && history.result_presentation == live.result_presentation
+                    && history.execution_ranges == live.execution_ranges
+                    && history.state == live.state
+                    && history.annotation == live.annotation
                     && history.is_error == live.is_error
                     && history.stop_reason == live.stop_reason
                     && history.error_message == live.error_message

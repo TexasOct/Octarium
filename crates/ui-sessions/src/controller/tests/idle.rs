@@ -1,4 +1,4 @@
-use minipi_api::Backend as _;
+use minipi_api::{Backend as _, commands::ExtensionAnswer};
 
 use super::{
     CloseRequest, CommandFeedback, ConversationPhase, Duration, ExtensionMethod, ExtensionRequest,
@@ -539,13 +539,21 @@ fn explicit_restart_after_exact_idle_stop_failure_restores_original_slot(cx: &mu
     assert_eq!(failed.session, id);
     assert_eq!(failed.workspace, first.workspace);
     assert_eq!(failed.root, first.root);
-    assert_eq!(failed.source, first.source);
+    assert!(
+        first.source.is_none(),
+        "the original fixture starts a new native session"
+    );
     assert_eq!(failed.selection, first.selection);
     assert_eq!(failed.workspace, probe._session_root.path());
     assert_eq!(failed.root, probe._session_root.path());
     assert_eq!(
-        failed.source,
-        resource.read_with(cx, |r, _| r.summary().session_file.clone())
+        failed.source.as_ref(),
+        Some(&probe._session_root.path().join(format!("{}.jsonl", id.0))),
+        "retry keeps the exact native locator confirmed by the original fixture start"
+    );
+    assert!(
+        resource.read_with(cx, |r, _| r.summary().session_file.is_none()),
+        "the local summary is not the native identity authority"
     );
     assert_eq!(first.result, Ok(live));
     assert_eq!(failed.result.as_ref().unwrap_err(), "restart denied");
@@ -762,7 +770,7 @@ fn expired_extension_is_refused_at_response_without_idle_release(cx: &mut TestAp
         probe
             .controller
             .borrow_mut()
-            .respond_to_extension(&id, json!({"confirmed":true}), cx),
+            .respond_to_extension(&id, ExtensionAnswer::Confirm(true), cx),
         Ok(())
     );
     drain_all(&probe, cx);

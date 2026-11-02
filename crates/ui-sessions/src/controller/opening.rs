@@ -54,6 +54,20 @@ impl SessionController {
             let open_log_scope = restoring
                 .then(|| self.register_restore_open(&id, open_token))
                 .flatten();
+            let opening_source = self
+                .typed_client
+                .as_ref()
+                .map_or(Ok(None), |client| client.discovered_source(&summary))
+                .map(|source| {
+                    source.unwrap_or_else(|| {
+                        summary
+                            .session_file
+                            .clone()
+                            .map(minipi_api::commands::SessionOpenSource::SavedFile)
+                            .unwrap_or(minipi_api::commands::SessionOpenSource::Pathless)
+                    })
+                });
+            let opening_workspace_root = summary.workspace_root.clone();
             let resource = cx.new(|_| SessionResource::new(summary));
             let panel = cx.new(|cx| {
                 let mut panel = SessionPanel::new(id.clone(), resource.clone(), window, cx);
@@ -68,6 +82,8 @@ impl SessionController {
                     feedback: None,
                     open_token,
                     initial_state: initial,
+                    opening_source,
+                    opening_workspace_root,
                     history_loading: false,
                     history_loaded: false,
                     open_log_scope,

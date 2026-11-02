@@ -38,7 +38,7 @@ pub(crate) fn restored_with_catalog(
             let discovered = catalog.and_then(|catalog| catalog.get(id));
             let path = match &record.history {
                 SessionHistoryState::Saved(path) => Some(path.clone()),
-                SessionHistoryState::Pathless if catalog.is_some() => None,
+                SessionHistoryState::Pathless => None,
                 SessionHistoryState::Unknown
                     if catalog.is_some()
                         && id.0.strip_prefix("minipi-").is_some_and(|suffix| {

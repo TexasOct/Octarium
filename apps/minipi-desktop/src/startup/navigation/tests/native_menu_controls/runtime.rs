@@ -81,7 +81,10 @@ impl AgentRuntimeHost for MenuRuntime {
             })
     }
 
-    fn start(&mut self, request: AgentLaunchRequest) -> Result<u64, AgentStartError> {
+    fn start(
+        &mut self,
+        request: AgentLaunchRequest,
+    ) -> Result<minipi_agent_protocol::AgentStartResult, AgentStartError> {
         assert!(
             request.resume.is_none(),
             "menu fixture creates fresh sessions"
@@ -93,6 +96,10 @@ impl AgentRuntimeHost for MenuRuntime {
             .unwrap()
             .starts
             .push(request.session.clone());
+        let native = minipi_agent_protocol::NativeSessionIdentity::new(
+            request.session.clone(),
+            minipi_agent_protocol::NativeSessionRef::opaque("fixture", request.session.0.clone()),
+        );
         self.sessions.insert(
             request.session,
             Session {
@@ -101,7 +108,10 @@ impl AgentRuntimeHost for MenuRuntime {
                 name: None,
             },
         );
-        Ok(self.next_generation)
+        Ok(minipi_agent_protocol::AgentStartResult::new(
+            self.next_generation,
+            native,
+        ))
     }
 
     fn send(
@@ -130,6 +140,9 @@ impl AgentRuntimeHost for MenuRuntime {
             SessionIntent::ReadHistory { .. } => ResponsePayload::History(Some(HistoryBatch {
                 entries: vec![],
                 leaf_id: None,
+                usage: None,
+                hooks: vec![],
+                hook_retention: None,
             })),
             SessionIntent::ReadModels => ResponsePayload::Models(Ok(vec![])),
             SessionIntent::DiscoverCommands => ResponsePayload::Commands(Ok(Default::default())),

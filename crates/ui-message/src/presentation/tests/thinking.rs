@@ -12,6 +12,7 @@ fn epoch() -> StreamEpoch {
     StreamEpoch {
         epoch: 7,
         generation: Some(1),
+        producer_message_id: None,
         role: MessageRole::Assistant,
         tool_call_id: None,
         tool_name: None,
@@ -321,10 +322,10 @@ fn workflow_offsets_are_translated_after_a_tagged_thought() {
     let script = "```js workflow\nrun();\n```\n";
     let text = format!("<thinking>plan</thinking>\n{script}");
     let activities = BTreeMap::new();
-    let timeline = [TimelineItem::Message(NormalizedMessage::new(
+    let mut timeline = [TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![
-            ContentBlock::Text(text),
+            ContentBlock::Text(text.clone()),
             ContentBlock::ToolCall {
                 id: "workflow".into(),
                 name: "subagent".into(),
@@ -335,6 +336,13 @@ fn workflow_offsets_are_translated_after_a_tagged_thought() {
         json!({}),
     ))];
     let mut p = Presentation::default();
+    let TimelineItem::Message(message) = &mut timeline[0] else {
+        unreachable!()
+    };
+    let start = text.find(script).unwrap();
+    message
+        .execution_ranges
+        .insert(0, std::iter::once(start..start + script.len()).collect());
     p.update_read(read(&timeline, &activities), |_, _| true);
     assert!(
         matches!(&p.rows[0].body, DisplayBody::Information(info) if info.kind == InformationKind::Thinking)
@@ -362,6 +370,7 @@ fn native_completion_and_observed_history_keep_each_derived_disclosure() {
     let epoch = epoch();
     let stream = StreamingMessage {
         blocks: BTreeMap::from([(4, ContentBlock::Text(text.into()))]),
+        ..Default::default()
     };
     let mut p = Presentation::default();
     let mut input = read(&[], &activities);

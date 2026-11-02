@@ -56,6 +56,32 @@ pub struct AgentVersion {
 /// must never be applied to the session's projection.
 pub type Generation = u64;
 
+/// Agent-owned identity, separate from the local resource routing key.
+/// A locator is required even before its backing transcript is materialized.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct NativeSessionIdentity {
+    pub session_id: minipi_domain::SessionId,
+    pub locator: NativeSessionRef,
+    pub authority: Option<PathBuf>,
+}
+
+impl NativeSessionIdentity {
+    pub fn new(session_id: minipi_domain::SessionId, locator: NativeSessionRef) -> Self {
+        Self {
+            session_id,
+            locator,
+            authority: None,
+        }
+    }
+
+    pub fn with_authority(mut self, authority: PathBuf) -> Self {
+        self.authority = Some(authority);
+        self
+    }
+}
+
 /// How an implementation names a session in its own storage.
 ///
 /// Opaque to the rest of the application. A resuming launch passes a value the

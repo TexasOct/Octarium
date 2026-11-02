@@ -110,6 +110,112 @@ fn rich_v3(root: &Path) -> (UiStateV3, WorkspaceId, ProjectId) {
 }
 
 #[test]
+fn native_bindings_are_unique_immutable_owned_and_deleted_atomically() {
+    use minipi_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+
+    use crate::persistence::{BackendStateError, SessionBinding};
+    let dir = tempdir().unwrap();
+    let (source, workspace, _) = rich_v3(dir.path());
+    let mut state = plan_generation(&source, "gen-bindings", backend_id())
+        .unwrap()
+        .backend_state;
+    let first = SessionId::new("sess-1");
+    let second = SessionId::new("local-second");
+    state.assign_session(&workspace, second.clone()).unwrap();
+    state
+        .mutate(|candidate| {
+            candidate.session_agents.insert(first.clone(), "pi".into());
+            candidate.session_agents.insert(second.clone(), "pi".into());
+            Ok(())
+        })
+        .unwrap();
+    let native = NativeSessionIdentity::new(
+        SessionId::new("native-not-local"),
+        NativeSessionRef::file(dir.path().join("native.jsonl")),
+    );
+    let binding = SessionBinding::new(
+        first.clone(),
+        workspace.clone(),
+        AgentKey::new("pi"),
+        native.clone(),
+    );
+    state.bind_native(binding.clone()).unwrap();
+    state.bind_native(binding.clone()).unwrap();
+    let before = state.clone();
+    assert_eq!(
+        state.bind_native(SessionBinding::new(
+            second.clone(),
+            workspace.clone(),
+            AgentKey::new("pi"),
+            native.clone()
+        )),
+        Err(BackendStateError::ConflictingSessionBinding)
+    );
+    assert_eq!(state, before);
+    for change in ["id", "locator", "authority", "remove"] {
+        assert!(
+            state
+                .mutate(|candidate| {
+                    let saved = candidate.session_bindings.get_mut(&first).unwrap();
+                    match change {
+                        "id" => saved.native.session_id = SessionId::new("changed"),
+                        "locator" => {
+                            saved.native.locator =
+                                NativeSessionRef::file(dir.path().join("other.jsonl"))
+                        }
+                        "authority" => saved.native.authority = Some(dir.path().to_path_buf()),
+                        _ => {
+                            candidate.session_bindings.remove(&first);
+                        }
+                    }
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert_eq!(state, before);
+    }
+    let mut invalid = binding.clone();
+    invalid.session_id = SessionId::new("not-owned");
+    assert!(state.bind_native(invalid).is_err());
+    state
+        .mutate(|candidate| {
+            candidate
+                .session_agents
+                .insert(second.clone(), "codex".into());
+            Ok(())
+        })
+        .unwrap();
+    state
+        .bind_native(SessionBinding::new(
+            second.clone(),
+            workspace.clone(),
+            AgentKey::new("codex"),
+            native,
+        ))
+        .unwrap();
+    state
+        .mutate(|candidate| {
+            candidate
+                .workspaces
+                .get_mut(&workspace)
+                .unwrap()
+                .session_ids
+                .retain(|id| id != &first);
+            Ok(())
+        })
+        .unwrap();
+    assert!(!state.session_bindings.contains_key(&first));
+    assert!(!state.session_agents.contains_key(&first));
+    assert!(!state.session_epochs.contains_key(&first));
+    state.remove_workspace(&workspace).unwrap();
+    assert!(state.session_bindings.is_empty());
+    let restored: BackendStateV1 =
+        serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    restored.validate().unwrap();
+    assert_eq!(restored, state);
+}
+
+#[test]
 fn generation_names_are_bounded_single_segments() {
     assert!(valid_generation_name("gen-1a"));
     assert!(valid_generation_name("A1"));

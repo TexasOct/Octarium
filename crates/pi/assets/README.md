@@ -48,6 +48,11 @@ last-known state, never invents successful completion. Inline branch history has
 no `sessionFile` or final execution boundary. Canonical IDs come from public
 `turn_end` receipts checked against actual entries; no text/name/time joins.
 
+Each frame also samples bounded current metadata from the child context's public
+model, thinking-level and context-usage APIs. Inspection forwards it through
+`stream.metadata` even before the first assistant commit. Unknown context remains
+unknown, including after compaction; parent settings never fill child facts.
+
 The SDK helper resolves from the selected workspace/runtime; extraction must not
 become a new SDK/settings resolution root. See the
 [public extension contract](../../../docs/spec/sessions/subagent-observation-contract.md#public-extension-observation).
@@ -62,7 +67,7 @@ node --test --test-concurrency=1 crates/pi/tests/node/process-safety.test.mjs
 ```
 
 `observer-extension.test.mjs` covers public registration, receipts, bounded
-history, backpressure, framing, disconnects and stock notification refresh.
+history, runtime metadata, backpressure, framing, disconnects and stock notification refresh.
 The three installed scenarios exercise actual SDK extension loading through an
 unchanged stock producer: foreground, detached, and detached coordinator with a
 foreground grandchild. An offline fixture provider gates computation while tests

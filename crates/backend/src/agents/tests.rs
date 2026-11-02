@@ -1,5 +1,7 @@
 //! Two independent fake implementations through the real durable registry.
+mod discovery_retention;
 mod discovery_scope;
+mod legacy_opening;
 use std::{
     num::NonZeroUsize,
     sync::atomic::{AtomicUsize, Ordering},
@@ -24,6 +26,9 @@ struct Trace {
     validated: Mutex<Vec<(String, SessionId)>>,
     discoveries: Mutex<Vec<(String, PathBuf)>>,
     catalog_reads: AtomicUsize,
+    native: Mutex<Option<NativeSessionIdentity>>,
+    before_ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    stops: AtomicUsize,
 }
 struct Fake {
     key: &'static str,
@@ -67,6 +72,15 @@ impl AgentCatalog for Fake {
             format_version: Some(1),
         })
     }
+    fn source_identity_for(
+        &self,
+        expected: &SessionId,
+        prefix: &[u8],
+    ) -> Result<minipi_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+        let mut decoded = self.source_identity(prefix)?;
+        decoded.session = expected.clone();
+        Ok(decoded)
+    }
     fn storage_root(&self, root: &Path) -> Result<PathBuf, AgentCatalogError> {
         Ok(root.join(self.key))
     }
@@ -86,6 +100,7 @@ impl AgentCatalog for Fake {
             .map(|id| SavedSession {
                 summary: summary(id, root),
                 native: NativeSessionRef::opaque(self.key, &id.0),
+                binding: None,
             })
             .collect())
     }
@@ -112,10 +127,14 @@ impl AgentCatalog for Fake {
         Ok(SavedOpening {
             session: id.clone(),
             native: native.clone(),
+            binding: None,
             history: SavedHistory {
                 batch: HistoryBatch {
                     entries: vec![],
                     leaf_id: None,
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
                 },
                 selection: Default::default(),
                 observation: Default::default(),
@@ -145,14 +164,27 @@ impl AgentRuntimeHost for Host {
                 generation: *generation,
             })
     }
-    fn start(&mut self, request: AgentLaunchRequest) -> Result<u64, AgentStartError> {
+    fn start(
+        &mut self,
+        request: AgentLaunchRequest,
+    ) -> Result<minipi_agent_protocol::AgentStartResult, AgentStartError> {
+        let native = self
+            .trace
+            .native
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| crate::test_support::native_identity(&request));
+        if let Some(before_ready) = self.trace.before_ready.lock().unwrap().take() {
+            before_ready();
+        }
         self.running.insert(request.session.clone(), 1);
         self.trace
             .launches
             .lock()
             .unwrap()
             .push((self.key.into(), request));
-        Ok(1)
+        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
     }
     fn send(&mut self, _: &SessionId, _: SessionIntent) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
@@ -165,6 +197,7 @@ impl AgentRuntimeHost for Host {
         Ok(())
     }
     fn stop(&mut self, id: &SessionId, _: Duration) -> AgentStopOutcome {
+        self.trace.stops.fetch_add(1, Ordering::SeqCst);
         self.running.remove(id);
         AgentStopOutcome::NotRunning {
             session_id: id.clone(),
@@ -282,6 +315,111 @@ fn fixture() -> Fixture {
     }
 }
 #[test]
+fn startup_adopts_native_once_and_refuses_deleted_or_changed_bindings() {
+    for scenario in ["changed", "deleted"] {
+        let f = fixture();
+        let trace = Arc::new(Trace::default());
+        let native = NativeSessionIdentity::new(
+            SessionId::new("native-created-by-agent"),
+            NativeSessionRef::opaque("first", "native-created-by-agent"),
+        );
+        *trace.native.lock().unwrap() = Some(native.clone());
+        let directory = AgentDirectory::new(registry(&trace, [&[], &[]]), AgentKey::new("first"))
+            .unwrap()
+            .scoped(f.registry.clone(), f.workspace.clone());
+        let local = SessionId::new("local-resource-only");
+        directory.bind(&local).unwrap();
+        let mut host = directory.host();
+        let launch = || AgentLaunchRequest::new(local.clone(), f.root.clone());
+        let started = host.start(launch()).unwrap();
+        assert_eq!(started.native, native);
+        let original = f.registry.session_binding(&local).unwrap();
+        assert_eq!(original.native, native);
+        assert_ne!(original.session_id, original.native.session_id);
+        host.stop(&local, Duration::ZERO);
+        if scenario == "changed" {
+            *trace.native.lock().unwrap() = Some(NativeSessionIdentity::new(
+                SessionId::new("changed-native"),
+                NativeSessionRef::opaque("first", "changed-native"),
+            ));
+        } else {
+            let registry = f.registry.clone();
+            let workspace = f.workspace.workspace.clone();
+            *trace.before_ready.lock().unwrap() = Some(Box::new(move || {
+                let mut definition = registry
+                    .snapshot()
+                    .workspaces
+                    .into_iter()
+                    .find(|value| value.id == workspace)
+                    .unwrap();
+                definition.session_ids.clear();
+                registry.update_workspace(definition).unwrap();
+            }));
+        }
+        let stops = trace.stops.load(Ordering::SeqCst);
+        assert!(host.start(launch()).is_err());
+        assert_eq!(trace.stops.load(Ordering::SeqCst), stops + 1);
+        assert_eq!(
+            f.registry.session_binding(&local),
+            (scenario == "changed").then_some(original)
+        );
+    }
+}
+
+#[test]
+fn injected_directory_preserves_native_uniqueness_and_stable_admission() {
+    let f = fixture();
+    let trace = Arc::new(Trace::default());
+    let directory =
+        AgentDirectory::new(registry(&trace, [&["shared"], &[]]), AgentKey::new("first")).unwrap();
+    let catalog = directory.composite_catalog();
+    let discovered_before_start = catalog.saved_sessions(&f.root, &f.root).unwrap();
+    let native = NativeSessionIdentity::new(
+        SessionId::new("shared"),
+        NativeSessionRef::opaque("first", "shared"),
+    );
+    let local = SessionId::new("local-before-admission");
+    directory
+        .confirm_native(&local, &AgentKey::new("first"), native.clone(), None)
+        .unwrap();
+    assert!(
+        directory
+            .confirm_native(
+                &SessionId::new("another-local"),
+                &AgentKey::new("first"),
+                native.clone(),
+                None
+            )
+            .is_err()
+    );
+    assert!(catalog.admit_sessions(discovered_before_start).is_err());
+    let accepted = catalog
+        .admit_sessions(catalog.saved_sessions(&f.root, &f.root).unwrap())
+        .unwrap();
+    assert_eq!(accepted[0].summary.id, local);
+    let before = directory.native_bindings.lock().unwrap().clone();
+    assert!(
+        catalog
+            .admit_sessions(vec![accepted[0].clone(), accepted[0].clone()])
+            .is_err()
+    );
+    assert_eq!(*directory.native_bindings.lock().unwrap(), before);
+    let mut changed = accepted[0].clone();
+    changed.native = NativeSessionRef::opaque("first", "changed-locator");
+    changed.binding.as_mut().unwrap().native.locator = changed.native.clone();
+    assert!(catalog.admit_sessions(vec![changed]).is_err());
+    assert_eq!(*directory.native_bindings.lock().unwrap(), before);
+    directory
+        .confirm_native(
+            &SessionId::new("second-agent-local"),
+            &AgentKey::new("second"),
+            native,
+            None,
+        )
+        .unwrap();
+}
+
+#[test]
 fn project_preference_survives_restart_without_rebinding_legacy_or_discovered_sessions() {
     let f = fixture();
     let trace = Arc::new(Trace::default());
@@ -314,7 +452,9 @@ fn project_preference_survives_restart_without_rebinding_legacy_or_discovered_se
     directory
         .choose_project(&f.registry, &f.project, "first")
         .unwrap();
-    let saved_id = SessionId::new("saved-second");
+    let saved = directory.composite_catalog().admit_sessions(saved).unwrap();
+    let saved_id = saved[0].summary.id.clone();
+    assert_ne!(saved_id.0, "saved-second");
     assert_eq!(directory.bind(&saved_id).unwrap().as_str(), "second");
     let reopened = WorkspaceRegistryAdapter::open_published(
         f.paths.clone(),
@@ -357,7 +497,7 @@ fn duplicate_discovery_is_atomic_and_cannot_rebind_implicit_legacy_ownership() {
     let f = fixture();
     let trace = Arc::new(Trace::default());
     let directory = AgentDirectory::new(
-        registry(&trace, [&["duplicate"], &["duplicate"]]),
+        registry(&trace, [&["duplicate", "duplicate"], &[]]),
         AgentKey::new("first"),
     )
     .unwrap()
@@ -376,13 +516,29 @@ fn duplicate_discovery_is_atomic_and_cannot_rebind_implicit_legacy_ownership() {
         AgentDirectory::new(registry(&trace, [&[], &["legacy"]]), AgentKey::new("first"))
             .unwrap()
             .scoped(f.registry.clone(), f.workspace.clone());
-    assert!(
-        directory
-            .composite_catalog()
-            .saved_sessions(&f.root, &f.root)
-            .is_err()
+    let candidates = directory
+        .composite_catalog()
+        .saved_sessions(&f.root, &f.root)
+        .unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_ne!(candidates[0].summary.id.0, "legacy");
+    assert_eq!(
+        candidates[0].binding.as_ref().unwrap().native.session_id.0,
+        "legacy"
+    );
+    assert_eq!(
+        directory.key(&SessionId::new("legacy")).unwrap().as_str(),
+        "first"
     );
     assert!(directory.bindings.lock().unwrap().is_empty());
+    let accepted = directory
+        .composite_catalog()
+        .admit_sessions(candidates)
+        .unwrap();
+    assert_eq!(
+        directory.key(&accepted[0].summary.id).unwrap().as_str(),
+        "second"
+    );
 }
 #[test]
 fn dispatch_and_subagent_validation_use_exact_session_and_preserve_explicit_storage() {

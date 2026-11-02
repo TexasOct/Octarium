@@ -42,7 +42,7 @@ fn capabilities_match_behaviour_and_admit_the_one_gap() {
 fn tool_profile_presents_pis_own_tool_names() {
     let profile = PiAgent.tool_profile();
     assert_eq!(profile.resolve("read"), ToolCategory::Read);
-    assert_eq!(profile.resolve("write"), ToolCategory::Edit);
+    assert_eq!(profile.resolve("write"), ToolCategory::Write);
     assert_eq!(profile.resolve("bash"), ToolCategory::Execute);
     assert_eq!(profile.resolve("grep"), ToolCategory::Search);
     assert_eq!(profile.resolve("subagent"), ToolCategory::Delegate);

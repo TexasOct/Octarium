@@ -209,7 +209,7 @@ pub(crate) fn operation(command: &minipi_api::Command) -> &'static str {
         ClearQueue { .. } => "clear_queue",
         ChangeQueueItem { .. } => "queue_item",
         StopWork { .. } => "stop_work",
-        InspectSubagent { .. } | InspectSubagentObservation { .. } => "inspect",
+        InspectSubagentObservation { .. } => "inspect",
         RefreshSubagentObservation { .. } => "refresh_observation",
         SteerSubagentObservation { .. } => "steer",
         CancelSubagentInspection { .. } => "cancel_inspection",
@@ -274,9 +274,7 @@ pub(crate) fn result_kind(
             Delivered(_) => "delivered",
             QueueControlled(_) => "queue_controlled",
             QueueItemChanged(_) => "queue_item_changed",
-            InspectionDispatched { .. }
-            | ObservationInspectionDispatched { .. }
-            | ChildSteeringDispatched { .. } => "dispatched",
+            ObservationInspectionDispatched { .. } | ChildSteeringDispatched { .. } => "dispatched",
             Released { .. } => "released",
             FileSaved { .. } => "saved",
             ProjectRegistered(_) | WorkspaceRegistered(_) => "registered",

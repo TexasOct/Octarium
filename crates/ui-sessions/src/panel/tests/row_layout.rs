@@ -44,7 +44,8 @@ fn install(
     items: Vec<TimelineItem>,
     cx: &mut VisualTestContext,
 ) {
-    presentation_source.resource.conversation_mut().timeline = items;
+    presentation_source.resource.conversation_mut().timeline =
+        super::stream_adapters::normalize_items(items);
     presentation_source.publish(resource, cx);
     cx.run_until_parked();
 }

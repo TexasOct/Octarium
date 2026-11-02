@@ -24,7 +24,8 @@ impl RuntimeAdapter for DormantRuntime {
     fn start(
         &mut self,
         _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
         panic!("acquisition cannot start Pi")
     }
     fn send(

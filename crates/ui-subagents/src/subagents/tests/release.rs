@@ -3,7 +3,7 @@
 use super::*;
 
 fn publish(source: &mut SessionSource, cx: &mut VisualTestContext, build: &str) {
-    let snapshot: minipi_domain::session::subagents::SubagentSnapshot = serde_json::from_value(
+    let mut snapshot: minipi_domain::session::subagents::SubagentSnapshot = serde_json::from_value(
         json!({
             "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":2,
             "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},
@@ -17,10 +17,16 @@ fn publish(source: &mut SessionSource, cx: &mut VisualTestContext, build: &str) 
         }),
     )
     .unwrap();
+    let observed = super::support::link_companion(&mut snapshot);
     source.update(cx, |authority| {
         authority.apply_session_event(
             (PiEvent::Subagents(SubagentEvent::Snapshot(Some(Box::new(snapshot))))).into(),
         );
+        authority
+            .conversation_mut()
+            .apply(PiEvent::Subagents(SubagentEvent::Observation(
+                ObservationEvent::Snapshot(Some(Box::new(observed))),
+            )));
     });
     draw(cx);
 }

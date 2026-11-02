@@ -78,11 +78,23 @@ impl SessionResource {
         // empty after the first prompt captured its source. That confirmation
         // is not a source mutation. Keep reducing it (settings/cursor semantics
         // still belong to Domain), without retiring the unchanged source fence.
-        // Anything with prior history, a leaf, appended evidence or projected
-        // content remains conservative, including a full replay that clears it.
+        // Domain retains these live observation rows across Full replay. Their
+        // provenance, rather than the mere presence of timeline rows, matters.
+        // Messages, history-derived Unknown rows and non-live hooks still fence
+        // replacement; entry metadata below also catches hidden/appended facts.
         let empty_confirmation = batch.entries.is_empty()
             && batch.leaf_id.is_none()
-            && self.conversation.timeline.is_empty()
+            && batch.usage.is_none()
+            && self.conversation.timeline.iter().all(|item| {
+                use minipi_domain::session::conversation::{TimelineItem, TimelineSource};
+                match item {
+                    TimelineItem::Diagnostic { .. } | TimelineItem::Notification { .. } => true,
+                    TimelineItem::Unknown(item) => item.source == TimelineSource::Live,
+                    TimelineItem::Hook(hook) => hook.live,
+                    TimelineItem::HookRetention(retained) => retained.live,
+                    _ => false,
+                }
+            })
             && self.conversation.history_entries.is_empty()
             && self.conversation.hidden_history_entries.is_empty()
             && self.conversation.last_entry_id.is_none()
@@ -91,6 +103,8 @@ impl SessionResource {
             && self.conversation.current_model.is_none()
             && self.conversation.current_thinking_level.is_none()
             && self.conversation.context_tokens.is_none()
+            && self.conversation.usage.is_none()
+            && self.conversation.plan.is_none()
             && self.conversation.streaming.is_none()
             && !self.conversation.streaming_hidden
             && self.conversation.hidden_live_messages.is_empty()

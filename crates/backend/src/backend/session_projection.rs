@@ -246,15 +246,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return true;
         }
         // Identity checks precede selection-context checks, including stale reads.
+        let expected_native = self
+            .state
+            .runtime
+            .native_session_id(id)
+            .map(|id| id.0.clone());
         if kind == "get_state"
             && response.success
             && (response
                 .selection_metadata
                 .as_ref()
                 .and_then(|m| m.session_id.as_deref())
-                .is_some_and(|actual| actual != id.0)
+                .is_some_and(|actual| expected_native.as_deref() != Some(actual))
                 || matches!(&response.payload, ResponsePayload::Selection(Ok(selection))
-                    if selection.session_id != id.0))
+                    if expected_native.as_deref() != Some(selection.session_id.as_str())))
         {
             self.state.runtime.quarantine(id, generation);
             if let Some(resource) = self.state.sessions.get_mut(id) {
@@ -309,6 +314,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     crate::domain::ActivityState::Failed
                 };
                 activity.latest = response.output.clone();
+                if let ResponsePayload::Bash { blocks } = &response.payload {
+                    activity.output = Some(blocks.clone());
+                }
             }
             return true;
         }

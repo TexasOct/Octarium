@@ -16,16 +16,7 @@ pub(super) fn same_projection(history: &TimelineItem, candidate: &TimelineItem) 
             right.source_entry_id.as_deref(),
         ),
         (TimelineItem::Compaction(left), TimelineItem::Compaction(right)) => {
-            left.id == right.id
-                || same_id(
-                    left.summary
-                        .as_ref()
-                        .and_then(|m| m.source_entry_id.as_deref()),
-                    right
-                        .summary
-                        .as_ref()
-                        .and_then(|m| m.source_entry_id.as_deref()),
-                )
+            left.id == right.id || same_id(left.producer_id(), right.producer_id())
         }
         (TimelineItem::Unknown(left), TimelineItem::Unknown(right)) => same_id(
             left.source_entry_id.as_deref(),
@@ -49,12 +40,7 @@ pub(super) fn belongs_to_pending(item: &TimelineItem, pending: &[SessionEntry]) 
         match item {
             TimelineItem::HistoryMessage(message) => message.source_entry_id.as_ref() == Some(id),
             TimelineItem::Unknown(item) => item.source_entry_id.as_ref() == Some(id),
-            TimelineItem::Compaction(item) => {
-                item.summary
-                    .as_ref()
-                    .and_then(|m| m.source_entry_id.as_ref())
-                    == Some(id)
-            }
+            TimelineItem::Compaction(item) => item.producer_id() == Some(id.as_str()),
             TimelineItem::Marker(marker) if marker.source == TimelineSource::History => {
                 match &entry.kind {
                     SessionEntryKind::ModelChange { .. } => marker.id == format!("{id}:model"),
@@ -83,12 +69,14 @@ impl ConversationState {
     /// The producer can omit ordinary entries from this event stream. Keep the
     /// observation without advancing the last confirmed append cursor or leaf.
     pub fn apply_appended_entry(&mut self, entry: SessionEntry) -> Vec<HistoryEffect> {
+        let previous_order = self.capture_timeline_order();
         let durations = self.take_work_boundaries();
         let start = self.timeline.len();
         let mut effects = Vec::new();
         self.project_appended_entry(entry, &mut effects);
         self.reconcile_history_tail(start, false);
         self.restore_work_boundaries(durations);
+        self.restore_timeline_order(&previous_order);
         effects
     }
 
@@ -105,7 +93,9 @@ impl ConversationState {
         }
         self.history_entries.push(entry.meta.clone());
         self.pending_appended_entries.push(entry.clone());
+        let start = self.timeline.len();
         self.apply_history_entry(entry, effects, true);
+        self.stamp_timeline_tail(start);
     }
 
     /// Remove provisional metadata, keeping timeline positions as reconciliation
@@ -159,18 +149,27 @@ impl ConversationState {
     }
 
     pub(super) fn reconcile_history_tail(&mut self, start: usize, full: bool) {
-        let mut history_items = self.timeline.drain(start..).collect::<VecDeque<_>>();
+        self.timeline_sequences.resize(self.timeline.len(), None);
+        let sequences = self.timeline_sequences.drain(start..).collect::<Vec<_>>();
+        let mut history_items = self
+            .timeline
+            .drain(start..)
+            .zip(sequences)
+            .collect::<VecDeque<_>>();
         let mut floor = 0;
-        while let Some(history_item) = history_items.pop_front() {
+        while let Some((mut history_item, mut sequence)) = history_items.pop_front() {
             // A response owns append order even when provisional observations
             // were delivered out of order. Move an earlier exact-ID anchor,
             // rather than leaving it behind and inserting a second row.
             if let Some(index) = self.timeline[..floor].iter().position(|candidate| {
                 same_projection(&history_item, candidate) && candidate.is_history_derived()
             }) {
+                Self::inherit_message_order(&mut history_item, &self.timeline[index]);
+                sequence = self.timeline_sequences.remove(index).or(sequence);
                 self.timeline.remove(index);
                 floor -= 1;
                 self.timeline.insert(floor, history_item);
+                self.timeline_sequences.insert(floor, sequence);
                 floor += 1;
                 continue;
             }
@@ -185,7 +184,9 @@ impl ConversationState {
             {
                 // Replace in place: unrelated live rows between confirmed entries
                 // must not be pushed past the whole history batch.
+                Self::inherit_message_order(&mut history_item, &self.timeline[index]);
                 self.timeline[index] = history_item;
+                self.timeline_sequences[index] = self.timeline_sequences[index].or(sequence);
                 floor = index + 1;
             } else {
                 let insertion = self
@@ -196,11 +197,12 @@ impl ConversationState {
                     .find_map(|(index, candidate)| {
                         history_items
                             .iter()
-                            .any(|next| same_projection(next, candidate))
+                            .any(|(next, _)| same_projection(next, candidate))
                             .then_some(index)
                     })
                     .unwrap_or(if full { floor } else { self.timeline.len() });
                 self.timeline.insert(insertion, history_item);
+                self.timeline_sequences.insert(insertion, sequence);
                 floor = insertion + 1;
             }
         }

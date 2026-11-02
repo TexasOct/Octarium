@@ -149,14 +149,23 @@ impl SubagentsSurface {
         if self.loading {
             return;
         }
-        let Some(identity) = self.agent.as_ref().map(|agent| &agent.identity) else {
+        let Some(identity) = self.agent.as_ref().map(|agent| agent.identity.clone()) else {
             return;
         };
-        if let Some(row) = self
-            .rows(&HashSet::new())
-            .into_iter()
-            .find(|row| self.row_identity(row).as_ref() == Some(identity))
-        {
+        // A reconnect rotates the capture node id of the same child. Keep the pane
+        // on the child conversation and adopt the connection that is live now
+        // instead of emptying itself because its exact capture went away.
+        if let Some(row) = self.rows(&HashSet::new()).into_iter().find(|row| {
+            self.row_identity(row)
+                .is_some_and(|presented| presented.same_presentation_child(&identity))
+        }) {
+            let presented = self.row_identity(&row);
+            if presented.as_ref() != Some(&identity)
+                && let Some(presented) = presented
+                && let Some(agent) = self.agent.as_mut()
+            {
+                agent.identity = presented;
+            }
             if (identity.observed().is_none() || self.observation_connected)
                 && !self.agent.as_ref().is_some_and(|agent| agent.active)
             {
@@ -628,12 +637,7 @@ impl SubagentsSurface {
         let canonical = self
             .observed_reply
             .as_ref()
-            .and_then(|reply| reply.history.as_ref().zip(reply.reply.history.as_ref()))
-            .or_else(|| {
-                self.reply
-                    .as_ref()
-                    .and_then(|reply| reply.history.as_ref().zip(reply.reply.history.as_ref()))
-            });
+            .and_then(|reply| reply.history.as_ref().zip(reply.reply.history.as_ref()));
         if let Some((batch, history)) = canonical {
             let identity = format!(
                 "{:?}:{:?}:{}",
@@ -696,6 +700,9 @@ impl SubagentsSurface {
                         let batch = minipi_domain::session::history::HistoryBatch {
                             entries: vec![],
                             leaf_id: None,
+                            usage: None,
+                            hooks: vec![],
+                            hook_retention: None,
                         };
                         view.sync_observation(
                             identity,
@@ -717,10 +724,7 @@ impl SubagentsSurface {
         let has_canonical = canonical.is_some();
         let has_messages = self.observed_reply.as_ref().is_some_and(|reply| {
             !reply.reply.messages.is_empty() || !self.child_evidence.live.is_empty()
-        }) || self
-            .reply
-            .as_ref()
-            .is_some_and(|reply| !reply.reply.messages.is_empty());
+        });
         let error = self
             .agent
             .as_ref()
@@ -737,14 +741,6 @@ impl SubagentsSurface {
                         .or_else(|| reply.reply.field_errors.as_ref()?.transcript.clone())
                         .or_else(|| reply.reply.field_errors.as_ref()?.output.clone())
                 })
-            })
-            .or_else(|| {
-                self.reply
-                    .as_ref()?
-                    .reply
-                    .error
-                    .as_ref()
-                    .map(|error| error.message.clone())
             });
         let execution_error = self
             .observed_reply
@@ -758,7 +754,6 @@ impl SubagentsSurface {
             .observed_reply
             .as_ref()
             .and_then(|r| r.reply.history.as_ref())
-            .or_else(|| self.reply.as_ref().and_then(|r| r.reply.history.as_ref()))
             .and_then(|history| history.error.clone());
         let chrome = (error.is_some()
             || history_error.is_some()
@@ -833,13 +828,6 @@ impl SubagentsSurface {
             // A view-specific document namespace keeps selection/Markdown state
             // independent even for same-name siblings in separate Dock groups.
             content = content.child(crate::stream::render_observed_body(
-                &format!("agent-{}", cx.entity_id()),
-                inspection,
-                self.i18n.locale(),
-                cx,
-            ));
-        } else if let Some(inspection) = &self.reply {
-            content = content.child(crate::stream::render_legacy_stream(
                 &format!("agent-{}", cx.entity_id()),
                 inspection,
                 self.i18n.locale(),

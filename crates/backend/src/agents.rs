@@ -23,6 +23,7 @@ pub struct AgentDirectory {
     scope: Option<(WorkspaceRegistryAdapter, WorkspaceKey)>,
     bindings: Arc<Mutex<HashMap<SessionId, AgentKey>>>,
     storage_override: Option<PathBuf>,
+    native_bindings: Arc<Mutex<HashMap<SessionId, (AgentKey, NativeSessionIdentity)>>>,
 }
 impl AgentDirectory {
     pub fn new(registry: AgentRegistry, legacy: AgentKey) -> Result<Self, RegistryError> {
@@ -36,6 +37,7 @@ impl AgentDirectory {
             scope: None,
             bindings: Default::default(),
             storage_override: None,
+            native_bindings: Default::default(),
         })
     }
     pub(crate) fn scoped(
@@ -49,11 +51,105 @@ impl AgentDirectory {
             scope: Some((registry, workspace)),
             bindings: Default::default(),
             storage_override: self.storage_override.clone(),
+            native_bindings: Default::default(),
         }
     }
     pub(crate) fn with_storage_override(mut self, root: Option<PathBuf>) -> Self {
         self.storage_override = root;
         self
+    }
+    pub(crate) fn native_identity(&self, id: &SessionId) -> Option<NativeSessionIdentity> {
+        if let Some((registry, scope)) = &self.scope {
+            return registry
+                .session_binding(id)
+                .filter(|binding| {
+                    binding.workspace_id == scope.workspace
+                        && registry.registered(&scope.workspace).is_some()
+                })
+                .map(|binding| binding.native);
+        }
+        self.native_bindings
+            .lock()
+            .ok()?
+            .get(id)
+            .map(|(_, native)| native.clone())
+    }
+    fn native_id(&self, id: &SessionId) -> Result<SessionId, AgentCatalogError> {
+        self.native_identity(id)
+            .map(|native| native.session_id)
+            .or_else(|| {
+                // Explicit compatibility for injected single-adapter legacy hosts.
+                (self.scope.is_none() && self.registry.len() == 1).then(|| id.clone())
+            })
+            .ok_or_else(|| AgentCatalogError::Conflict {
+                detail: "Saved session has no confirmed native binding".into(),
+            })
+    }
+    pub(crate) fn bound_catalog(
+        &self,
+        id: &SessionId,
+    ) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
+        let key = self.key(id).map_err(|error| AgentCatalogError::Denied {
+            detail: error.to_string(),
+        })?;
+        let epoch = self
+            .scope
+            .as_ref()
+            .map(|(registry, _)| {
+                registry
+                    .capture_current_authority()
+                    .map(|authority| {
+                        (
+                            id.clone(),
+                            authority.session_epochs.get(id).copied().unwrap_or(0),
+                        )
+                    })
+                    .map_err(|error| AgentCatalogError::Denied {
+                        detail: error.to_string(),
+                    })
+            })
+            .transpose()?;
+        Ok(Arc::new(DirectoryCatalog(self.clone(), Some(key), epoch)))
+    }
+    fn confirm_native(
+        &self,
+        id: &SessionId,
+        key: &AgentKey,
+        native: NativeSessionIdentity,
+        revision: Option<u64>,
+    ) -> Result<(), BackendError> {
+        self.registry
+            .catalog(key)
+            .map_err(|e| BackendError::new(ErrorCode::Rejected, format!("{e:?}")))?
+            .validate_identity(&native)
+            .map_err(|e| BackendError::new(ErrorCode::Rejected, e.to_string()))?;
+        if let Some((registry, scope)) = &self.scope {
+            registry.confirm_session_launch(
+                crate::persistence::SessionBinding::new(
+                    id.clone(),
+                    scope.workspace.clone(),
+                    key.clone(),
+                    native.clone(),
+                ),
+                revision.expect("scoped launch authority"),
+            )?;
+        }
+        let mut bindings = self.native_bindings.lock().unwrap();
+        if self.scope.is_none()
+            && (bindings
+                .get(id)
+                .is_some_and(|(agent, old)| agent != key || old != &native)
+                || bindings.iter().any(|(local, (agent, old))| {
+                    local != id && agent == key && old.session_id == native.session_id
+                }))
+        {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "Native session identity changed",
+            ));
+        }
+        bindings.insert(id.clone(), (key.clone(), native));
+        Ok(())
     }
     pub(crate) fn resolution_known(&self, key: &str) -> bool {
         self.registry
@@ -113,7 +209,18 @@ impl AgentDirectory {
         } else {
             None
         };
-        let owner = durable.or(cached);
+        let native = self
+            .scope
+            .is_none()
+            .then(|| {
+                self.native_bindings
+                    .lock()
+                    .unwrap()
+                    .get(id)
+                    .map(|(agent, _)| agent.clone())
+            })
+            .flatten();
+        let owner = durable.or(native).or(cached);
         if requested
             .is_some_and(|requested| owner.as_ref().is_some_and(|key| key.as_str() != requested))
         {
@@ -172,16 +279,26 @@ impl AgentDirectory {
         Ok(key)
     }
     pub(crate) fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
-        if let Some(key) = self.bindings.lock().unwrap().get(id).cloned() {
-            return Ok(key);
+        if let Some((registry, workspace)) = &self.scope {
+            return registry
+                .session_agent(&workspace.workspace, id, self.legacy.as_str())?
+                .map(AgentKey::new)
+                .ok_or_else(|| {
+                    BackendError::new(ErrorCode::NotFound, "session is not registered")
+                });
         }
-        if let Some((registry, workspace)) = &self.scope
-            && let Some(key) =
-                registry.session_agent(&workspace.workspace, id, self.legacy.as_str())?
-        {
-            return Ok(AgentKey::new(key));
+        // Identity and its agent are published atomically in the native map.
+        // Prefer that pair over the provisional pre-start routing cache.
+        if let Some((agent, _)) = self.native_bindings.lock().unwrap().get(id) {
+            return Ok(agent.clone());
         }
-        Ok(self.legacy.clone())
+        Ok(self
+            .bindings
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| self.legacy.clone()))
     }
     pub(crate) fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
         self.key(id)
@@ -278,7 +395,7 @@ impl AgentDirectory {
         })
     }
     pub(crate) fn composite_catalog(&self) -> Arc<dyn AgentCatalog> {
-        Arc::new(DirectoryCatalog(self.clone()))
+        Arc::new(DirectoryCatalog(self.clone(), None, None))
     }
 }
 
@@ -409,14 +526,38 @@ impl AgentRuntimeHost for DirectoryHost {
             .and_then(|key| self.hosts.get(&key))
             .map_or(AgentStatus::NotRunning, |host| host.status(id))
     }
-    fn start(&mut self, mut request: AgentLaunchRequest) -> Result<Generation, AgentStartError> {
-        let key =
-            self.directory
-                .bind(&request.session)
-                .map_err(|e| AgentStartError::Unavailable {
-                    reason: e.to_string(),
-                    hint: None,
+    fn start(
+        &mut self,
+        mut request: AgentLaunchRequest,
+    ) -> Result<AgentStartResult, AgentStartError> {
+        let selected = self
+            .directory
+            .candidate_key(&request.session, None)
+            .map_err(|e| AgentStartError::InvalidResume {
+                detail: e.to_string(),
+            })?;
+        let (key, revision) = if let Some((registry, scope)) = &self.directory.scope {
+            let (agent, revision) = registry
+                .bind_session_launch(
+                    &scope.workspace,
+                    request.session.clone(),
+                    Some(selected.as_str()),
+                    self.directory.legacy.as_str(),
+                )
+                .map_err(|e| AgentStartError::InvalidResume {
+                    detail: e.to_string(),
                 })?;
+            (AgentKey::new(agent), Some(revision))
+        } else {
+            (
+                self.directory.bind(&request.session).map_err(|e| {
+                    AgentStartError::InvalidResume {
+                        detail: e.to_string(),
+                    }
+                })?,
+                None,
+            )
+        };
         if !self.hosts.contains_key(&key) {
             let registration = self.directory.registry.registration(&key).map_err(|e| {
                 AgentStartError::Unavailable {
@@ -438,11 +579,40 @@ impl AgentRuntimeHost for DirectoryHost {
                     })?,
             );
         }
+        if let Some(native) = self.directory.native_identity(&request.session) {
+            self.directory
+                .catalog(&request.session)
+                .and_then(|catalog| catalog.validate_identity(&native))
+                .map_err(|e| AgentStartError::InvalidResume {
+                    detail: e.to_string(),
+                })?;
+            if request
+                .resume
+                .as_ref()
+                .is_some_and(|locator| locator != &native.locator)
+            {
+                return Err(AgentStartError::InvalidResume {
+                    detail: "Native locator conflicts with session binding".into(),
+                });
+            }
+            request.resume = Some(native.locator);
+        }
+        let id = request.session.clone();
         let host = self.hosts.get_mut(&key).unwrap();
         if let Some(identity) = self.identities.remove(&request.session) {
             host.bind_session_identity(&request.session, identity);
         }
-        host.start(request)
+        let started = host.start(request)?;
+        if let Err(error) =
+            self.directory
+                .confirm_native(&id, &key, started.native.clone(), revision)
+        {
+            let _ = host.stop(&id, Duration::from_secs(1));
+            return Err(AgentStartError::InvalidResume {
+                detail: error.to_string(),
+            });
+        }
+        Ok(started)
     }
     fn send(
         &mut self,
@@ -553,7 +723,7 @@ impl SubagentObserver for DirectoryHost {
     }
 }
 
-struct DirectoryCatalog(AgentDirectory);
+struct DirectoryCatalog(AgentDirectory, Option<AgentKey>, Option<(SessionId, u64)>);
 impl AgentCatalog for DirectoryCatalog {
     fn execution_source(
         &self,
@@ -565,7 +735,30 @@ impl AgentCatalog for DirectoryCatalog {
                     .into(),
             });
         }
-        self.0.catalog(&request.session)?.execution_source(request)
+        let mut native_request = request.clone();
+        if let Some(native) = self.0.native_identity(&request.session) {
+            self.0
+                .catalog(&request.session)?
+                .validate_identity(&native)?;
+            if request
+                .resume
+                .as_ref()
+                .is_some_and(|locator| locator != &native.locator)
+            {
+                return Err(AgentCatalogError::Conflict {
+                    detail: "Native locator conflicts with session binding".into(),
+                });
+            }
+            native_request.session = native.session_id;
+            native_request.resume = Some(native.locator);
+        } else if request.resume.is_some() {
+            native_request.session = self.0.native_id(&request.session)?;
+        } else {
+            return Ok(None);
+        }
+        self.0
+            .catalog(&request.session)?
+            .execution_source(&native_request)
     }
     fn execution_file(
         &self,
@@ -577,9 +770,20 @@ impl AgentCatalog for DirectoryCatalog {
         if self.0.scope.is_none() && self.0.registry.len() > 1 {
             return Err(AgentCatalogError::Unsupported);
         }
-        self.0
-            .catalog(expected)?
-            .execution_file(workspace, storage, expected, explicit)
+        let bound = self.0.native_identity(expected);
+        let explicit = bound
+            .as_ref()
+            .and_then(|native| native.locator.as_file())
+            .or(explicit);
+        if explicit.is_none() && bound.is_none() {
+            return Ok(None);
+        }
+        self.0.catalog(expected)?.execution_file(
+            workspace,
+            storage,
+            &self.0.native_id(expected)?,
+            explicit,
+        )
     }
     fn source_identity_for(
         &self,
@@ -589,14 +793,24 @@ impl AgentCatalog for DirectoryCatalog {
         if self.0.scope.is_none() && self.0.registry.len() > 1 {
             return Err(AgentCatalogError::Unsupported);
         }
-        self.0
+        let identity = self
+            .0
             .catalog(expected)?
-            .source_identity_for(expected, prefix)
+            .source_identity_for(&self.0.native_id(expected)?, prefix)?;
+        if identity.session != self.0.native_id(expected)? {
+            return Err(AgentCatalogError::Conflict {
+                detail: "Native source identity changed".into(),
+            });
+        }
+        Ok(minipi_agent_protocol::catalog::SavedSourceIdentity {
+            session: expected.clone(),
+            ..identity
+        })
     }
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
         self.0
             .registry
-            .catalog(&self.0.legacy)
+            .catalog(self.1.as_ref().unwrap_or(&self.0.legacy))
             .map_err(|e| e.as_catalog_error())?
             .storage_root(workspace)
     }
@@ -606,7 +820,6 @@ impl AgentCatalog for DirectoryCatalog {
         storage: &Path,
     ) -> Result<Vec<SavedSession>, AgentCatalogError> {
         let mut sessions = vec![];
-        let mut discovered = HashMap::new();
         let mut ids = std::collections::HashSet::new();
         for key in self.0.registry.keys() {
             let catalog = self
@@ -618,46 +831,157 @@ impl AgentCatalog for DirectoryCatalog {
                 Some(_) => storage.to_path_buf(),
                 None => catalog.storage_root(workspace)?,
             };
-            for saved in catalog.saved_sessions(workspace, &root)? {
-                if let Some((registry, scope)) = &self.0.scope
-                    && registry.snapshot().workspaces.iter().any(|owner| {
-                        owner.id != scope.workspace && owner.session_ids.contains(&saved.summary.id)
-                    })
+            for mut saved in catalog.saved_sessions(workspace, &root)? {
+                let native = catalog.saved_identity(&saved)?;
+                catalog.validate_identity(&native)?;
+                let persisted = self.0.scope.as_ref().and_then(|(registry, _)| {
+                    registry.find_native_binding(key, &native.session_id)
+                });
+                if let Some(binding) = &persisted
+                    && self
+                        .0
+                        .scope
+                        .as_ref()
+                        .is_some_and(|(_, scope)| binding.workspace_id != scope.workspace)
                 {
                     continue;
                 }
-                if !ids.insert(saved.summary.id.clone()) {
+                if !ids.insert((key.clone(), native.session_id.clone())) {
                     return Err(AgentCatalogError::Conflict {
-                        detail: "Multiple agents reported the same session identity".into(),
+                        detail: "Duplicate native identity in discovery".into(),
                     });
                 }
-                if let Some((registry, scope)) = &self.0.scope {
-                    registry
-                        .validate_discovered_agent(
-                            &scope.workspace,
-                            &saved.summary.id,
-                            key.as_str(),
-                            self.0.legacy.as_str(),
-                        )
-                        .map_err(|e| AgentCatalogError::Conflict {
-                            detail: e.to_string(),
-                        })?;
+                if persisted
+                    .as_ref()
+                    .is_some_and(|binding| binding.native != native)
+                {
+                    return Err(AgentCatalogError::Conflict {
+                        detail: "Native locator changed during discovery".into(),
+                    });
                 }
-                discovered.insert(saved.summary.id.clone(), key.clone());
+                let confirmed = self.0.native_bindings.lock().unwrap();
+                let local = persisted
+                    .map(|binding| binding.session_id)
+                    .or_else(|| {
+                        confirmed
+                            .iter()
+                            .find(|(_, (agent, value))| agent == key && value == &native)
+                            .map(|(id, _)| id.clone())
+                    })
+                    .unwrap_or_else(SessionId::new_provisional);
+                saved.binding = Some(minipi_agent_protocol::catalog::SavedSessionBinding {
+                    agent: key.clone(),
+                    native,
+                });
+                saved.summary.id = local;
                 sessions.push(saved);
             }
         }
-        let mut bindings = self.0.bindings.lock().unwrap();
-        if discovered
-            .iter()
-            .any(|(id, key)| bindings.get(id).is_some_and(|current| current != key))
-        {
-            return Err(AgentCatalogError::Conflict {
-                detail: "Discovered agent changed a retained session".into(),
-            });
-        }
-        bindings.extend(discovered);
         Ok(sessions)
+    }
+    fn admit_sessions(
+        &self,
+        sessions: Vec<SavedSession>,
+    ) -> Result<Vec<SavedSession>, AgentCatalogError> {
+        let candidates = sessions
+            .iter()
+            .map(|saved| {
+                let binding =
+                    saved
+                        .binding
+                        .as_ref()
+                        .ok_or_else(|| AgentCatalogError::Conflict {
+                            detail: "Discovery provenance was lost".into(),
+                        })?;
+                self.0
+                    .registry
+                    .catalog(&binding.agent)
+                    .map_err(|error| error.as_catalog_error())?
+                    .validate_identity(&binding.native)?;
+                if saved.native != binding.native.locator {
+                    return Err(AgentCatalogError::Conflict {
+                        detail: "Discovery locator changed".into(),
+                    });
+                }
+                Ok((
+                    saved.summary.id.clone(),
+                    binding.agent.clone(),
+                    binding.native.clone(),
+                ))
+            })
+            .collect::<Result<Vec<_>, AgentCatalogError>>()?;
+        let mut memory = self
+            .0
+            .scope
+            .is_none()
+            .then(|| self.0.native_bindings.lock().unwrap());
+        let locals = if let Some((registry, scope)) = &self.0.scope {
+            registry
+                .admit_native_sessions(&scope.workspace, candidates.clone())
+                .map_err(|error| AgentCatalogError::Conflict {
+                    detail: error.to_string(),
+                })?
+        } else {
+            let mut proposed = memory.as_deref().expect("unscoped bindings").clone();
+            let mut seen = std::collections::HashSet::new();
+            let mut locals = Vec::with_capacity(candidates.len());
+            for (id, agent, native) in &candidates {
+                if !seen.insert((agent.clone(), native.session_id.clone())) {
+                    return Err(AgentCatalogError::Conflict {
+                        detail: "Duplicate native identity in discovery admission".into(),
+                    });
+                }
+                let existing = proposed.iter().find(|(_, (key, value))| {
+                    key == agent && value.session_id == native.session_id
+                });
+                let local = match existing {
+                    Some((local, (_, old))) if old == native && local == id => local.clone(),
+                    Some(_) => {
+                        return Err(AgentCatalogError::Conflict {
+                            detail: "Native locator changed during admission".into(),
+                        });
+                    }
+                    None => id.clone(),
+                };
+                if proposed
+                    .get(&local)
+                    .is_some_and(|old| old != &(agent.clone(), native.clone()))
+                {
+                    return Err(AgentCatalogError::Conflict {
+                        detail: "Local session binding changed during admission".into(),
+                    });
+                }
+                proposed.insert(local.clone(), (agent.clone(), native.clone()));
+                locals.push(local);
+            }
+            **memory.as_mut().expect("unscoped bindings") = proposed;
+            locals
+        };
+        let unscoped = memory.is_some();
+        drop(memory);
+        let mut accepted = Vec::with_capacity(sessions.len());
+        for ((mut saved, local), (_, agent, native)) in
+            sessions.into_iter().zip(locals).zip(candidates)
+        {
+            saved.summary.id = local.clone();
+            self.0
+                .bindings
+                .lock()
+                .unwrap()
+                .insert(local.clone(), agent.clone());
+            if !unscoped {
+                self.0
+                    .native_bindings
+                    .lock()
+                    .unwrap()
+                    .insert(local, (agent, native));
+            }
+            accepted.push(saved);
+        }
+        Ok(accepted)
+    }
+    fn confirmed_identity(&self, id: &SessionId) -> Option<NativeSessionIdentity> {
+        self.0.native_identity(id)
     }
     fn open_saved(
         &self,
@@ -665,12 +989,110 @@ impl AgentCatalog for DirectoryCatalog {
         id: &SessionId,
         native: &NativeSessionRef,
     ) -> Result<SavedOpening, AgentCatalogError> {
-        self.0.catalog(id)?.open_saved(workspace, id, native)
+        let catalog = self.0.catalog(id)?;
+        let bound = self.0.native_identity(id);
+        if let Some(identity) = &bound {
+            catalog.validate_identity(identity)?;
+            if &identity.locator != native {
+                return Err(AgentCatalogError::Conflict {
+                    detail: "Saved source differs from confirmed native binding".into(),
+                });
+            }
+        }
+        let mut opened = if bound.is_none() && self.0.scope.is_some() {
+            // An explicit legacy file is evidence of a native identity, never
+            // evidence of local ownership. Admission remains fenced by the
+            // original retained session and membership epoch below.
+            use std::io::Read as _;
+            let path = native
+                .as_file()
+                .filter(|path| path.is_absolute())
+                .ok_or(AgentCatalogError::Unsupported)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.custom_flags(libc::O_NONBLOCK);
+            }
+            let mut file = options.open(path).map_err(|error| AgentCatalogError::Io {
+                detail: error.to_string(),
+            })?;
+            if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+                return Err(AgentCatalogError::Corrupt {
+                    detail: "Saved source is not a regular file".into(),
+                });
+            }
+            let mut bytes = Vec::new();
+            (&mut file)
+                .take(16 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| AgentCatalogError::Io {
+                    detail: error.to_string(),
+                })?;
+            let prefix = bytes
+                .split(|byte| *byte == b'\n')
+                .next()
+                .unwrap_or_default();
+            if bytes.len() > 16 * 1024 * 1024 || prefix.len() > 8192 {
+                return Err(AgentCatalogError::Corrupt {
+                    detail: "Saved source exceeds capture bound".into(),
+                });
+            }
+            let source = catalog.source_identity(prefix)?;
+            let captured = catalog.read_captured(workspace, &source.session, native, &bytes)?;
+            let identity = NativeSessionIdentity::new(source.session, native.clone());
+            catalog.validate_identity(&identity)?;
+            SavedOpening {
+                session: id.clone(),
+                native: native.clone(),
+                history: captured.history,
+                binding: Some(SavedSessionBinding {
+                    agent: self.0.key(id).map_err(|error| AgentCatalogError::Denied {
+                        detail: error.to_string(),
+                    })?,
+                    native: identity,
+                }),
+            }
+        } else {
+            catalog.open_saved(workspace, &self.0.native_id(id)?, native)?
+        };
+        opened.session = id.clone();
+        Ok(opened)
+    }
+    fn admit_opening(&self, opening: SavedOpening) -> Result<SavedOpening, AgentCatalogError> {
+        if let Some(binding) = &opening.binding {
+            let key = self
+                .0
+                .key(&opening.session)
+                .map_err(|error| AgentCatalogError::Denied {
+                    detail: error.to_string(),
+                })?;
+            if binding.agent != key || binding.native.locator != opening.native {
+                return Err(AgentCatalogError::Conflict {
+                    detail: "Saved opening provenance changed".into(),
+                });
+            }
+            let epoch = self
+                .2
+                .as_ref()
+                .filter(|(id, _)| id == &opening.session)
+                .map(|(_, epoch)| *epoch)
+                .ok_or_else(|| AgentCatalogError::Conflict {
+                    detail: "Saved opening has no captured membership authority".into(),
+                })?;
+            self.0
+                .confirm_native(&opening.session, &key, binding.native.clone(), Some(epoch))
+                .map_err(|error| AgentCatalogError::Conflict {
+                    detail: error.to_string(),
+                })?;
+        }
+        Ok(opening)
     }
     fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {
         self.0
             .registry
-            .catalog(&self.0.legacy)
+            .catalog(self.1.as_ref().unwrap_or(&self.0.legacy))
             .map_err(|e| e.as_catalog_error())?
             .model_catalog(workspace)
     }
@@ -681,11 +1103,26 @@ impl AgentCatalog for DirectoryCatalog {
         native: &NativeSessionRef,
         bytes: &[u8],
     ) -> Result<CapturedHistory, AgentCatalogError> {
-        self.0
-            .catalog(id)?
-            .read_captured(workspace, id, native, bytes)
+        let catalog = self.0.catalog(id)?;
+        if let Some(identity) = self.0.native_identity(id) {
+            catalog.validate_identity(&identity)?;
+            if &identity.locator != native {
+                return Err(AgentCatalogError::Conflict {
+                    detail: "Captured source differs from confirmed native binding".into(),
+                });
+            }
+        }
+        catalog.read_captured(workspace, &self.0.native_id(id)?, native, bytes)
     }
     fn native_ref(&self, workspace: &Path, path: &Path) -> Option<NativeSessionRef> {
+        if let Some(key) = &self.1 {
+            return self
+                .0
+                .registry
+                .catalog(key)
+                .ok()?
+                .native_ref(workspace, path);
+        }
         let mut found = None;
         for key in self.0.registry.keys() {
             if let Some(native) = self

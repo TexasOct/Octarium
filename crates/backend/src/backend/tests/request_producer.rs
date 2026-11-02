@@ -22,28 +22,11 @@ fn target() -> ObservationTarget {
 fn typed_request_producers_preserve_exact_payloads_without_execution() {
     let h = harness();
     let api = h.backend.handle();
-    let legacy = api
-        .new_subagent_inspection(
-            SubagentInspectionTarget::Legacy {
-                async_id: "run".into(),
-                child_id: Some("child".into()),
-            },
-            100,
-        )
-        .unwrap();
-    let SubagentInspectionRequest::Legacy(legacy) = legacy else {
-        panic!("legacy request")
-    };
-    assert_eq!(legacy.async_id, "run");
-    assert_eq!(legacy.child_id.as_deref(), Some("child"));
-    assert_eq!(legacy.lines, 100);
     let original = target();
     let inspection = api
         .new_subagent_inspection(SubagentInspectionTarget::Observation(original.clone()), 100)
         .unwrap();
-    let SubagentInspectionRequest::Observation(inspection) = inspection else {
-        panic!("observation request")
-    };
+    let SubagentInspectionRequest::Observation(inspection) = inspection;
     assert_eq!(inspection.target, original);
     assert_eq!(inspection.limit, 100);
     let text = "  exact 😀\n";
@@ -53,13 +36,8 @@ fn typed_request_producers_preserve_exact_payloads_without_execution() {
     assert_eq!(steering.target, original);
     assert_eq!(steering.message, text);
     assert!(!steering.receipt_only);
-    assert_ne!(legacy.request_id, inspection.request_id);
     assert_ne!(inspection.request_id, steering.request_id);
-    for id in [
-        &legacy.request_id,
-        &inspection.request_id,
-        &steering.request_id,
-    ] {
+    for id in [&inspection.request_id, &steering.request_id] {
         assert!(id.starts_with("inspect_"));
         assert_eq!(id.len(), 40);
     }
@@ -72,19 +50,6 @@ fn typed_request_producers_preserve_exact_payloads_without_execution() {
 fn typed_request_producers_retain_canonical_validation_refusals() {
     let h = harness();
     for lines in [0, 201] {
-        assert_eq!(
-            h.backend
-                .new_subagent_inspection(
-                    SubagentInspectionTarget::Legacy {
-                        async_id: "run".into(),
-                        child_id: None,
-                    },
-                    lines
-                )
-                .unwrap_err()
-                .code,
-            ErrorCode::InvalidInput
-        );
         assert_eq!(
             h.backend
                 .new_subagent_inspection(SubagentInspectionTarget::Observation(target()), lines)

@@ -1,0 +1,421 @@
+//! Pi-owned tool vocabulary and invocation presentation. UI sees facts only.
+#[cfg(test)]
+mod tests;
+
+use minipi_domain::session::{
+    activity::ActivityState,
+    event::SessionEvent,
+    message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
+    tool::{ToolCategory, ToolPresentation},
+};
+use serde_json::Value;
+
+const CATEGORIES: &[(ToolCategory, &[&str])] = &[
+    (ToolCategory::Read, &["read", "Read", "ls"]),
+    (ToolCategory::Write, &["write", "Write"]),
+    (ToolCategory::Edit, &["edit", "Edit", "apply_patch"]),
+    (
+        ToolCategory::Search,
+        &[
+            "grep",
+            "glob",
+            "rg",
+            "find",
+            "search",
+            "symbol_search",
+            "ast_grep_search",
+            "pi-worker-search",
+        ],
+    ),
+    (
+        ToolCategory::Execute,
+        &[
+            "bash",
+            "Bash",
+            "exec",
+            "execute",
+            "ctx_execute",
+            "ctx_execute_file",
+            "ctx_batch_execute",
+        ],
+    ),
+    (
+        ToolCategory::Delegate,
+        &[
+            "agent",
+            "task",
+            "subagent",
+            "trellis_subagent",
+            "BranchAgent",
+            "pi-worker",
+            "jev-agents",
+        ],
+    ),
+    (
+        ToolCategory::Network,
+        &["fetch_content", "pi-worker-fetch", "web_search"],
+    ),
+];
+
+pub(crate) fn category(name: &str) -> ToolCategory {
+    let name = name.rsplit('.').next().unwrap_or(name);
+    CATEGORIES
+        .iter()
+        .find(|(_, names)| names.contains(&name))
+        .map_or(ToolCategory::Generic, |(category, _)| *category)
+}
+
+pub(crate) fn profile() -> minipi_agent_protocol::ToolDisplayProfile {
+    let mut profile = minipi_agent_protocol::ToolDisplayProfile::new();
+    for (category, names) in CATEGORIES {
+        for name in *names {
+            profile = profile
+                .exact(*name, *category)
+                .exact(format!("functions.{name}"), *category);
+        }
+    }
+    profile
+}
+fn scalar(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+        _ => None,
+    }
+}
+pub(crate) fn presentation(name: &str, arguments: &Value, buffer: &str) -> ToolPresentation {
+    let buffered = serde_json::from_str::<Value>(buffer).ok();
+    let arguments = buffered.as_ref().unwrap_or(arguments);
+    let category = category(name);
+    let file = matches!(
+        category,
+        ToolCategory::Read | ToolCategory::Write | ToolCategory::Edit
+    );
+    let mut facts = ToolPresentation::default();
+    facts.category = category;
+    if file {
+        facts.target = ["path", "filePath"]
+            .iter()
+            .find_map(|key| arguments[*key].as_str())
+            .map(Into::into);
+    }
+    let preferred: &[&str] = match category {
+        ToolCategory::Execute => &["command", "language", "intent"],
+        ToolCategory::Delegate => &["description", "task", "prompt"],
+        _ => &[],
+    };
+    let mut parts = preferred
+        .iter()
+        .filter_map(|key| scalar(&arguments[*key]))
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        if let Some(object) = arguments.as_object() {
+            parts = object
+                .iter()
+                .filter(|(key, _)| !(file && matches!(key.as_str(), "path" | "filePath")))
+                .filter_map(|(_, value)| scalar(value))
+                .collect();
+        } else if let Some(value) = scalar(arguments) {
+            parts.push(value);
+        }
+    }
+    facts.preview = if parts.is_empty() && !buffer.trim_start().starts_with(['{', '[']) {
+        buffer.into()
+    } else {
+        parts.join(" · ")
+    };
+    if category == ToolCategory::Execute {
+        facts.command = arguments["command"].as_str().map(Into::into);
+    }
+    let workflow = name == "subagent" && arguments["workflow"] == true;
+    if category == ToolCategory::Execute || workflow {
+        facts.execution_sources = ["code", "command", "script", "input"]
+            .iter()
+            .filter_map(|key| arguments[*key].as_str())
+            .map(Into::into)
+            .collect();
+    }
+    facts
+}
+
+/// One Pi-native outcome rule shared by live lifecycle and canonical replay.
+pub(crate) fn result_state(
+    raw: &Value,
+    details: Option<&Value>,
+    is_error: bool,
+    aborted: bool,
+) -> ActivityState {
+    if aborted
+        || raw["cancelled"] == true
+        || details.is_some_and(|value| value["cancelled"] == true)
+    {
+        ActivityState::Cancelled
+    } else if is_error
+        || raw["exitCode"].as_i64().is_some_and(|code| code != 0)
+        || details.is_some_and(|value| value["exitCode"].as_i64().is_some_and(|code| code != 0))
+    {
+        ActivityState::Failed
+    } else {
+        ActivityState::Succeeded
+    }
+}
+
+pub fn annotate(message: &mut NormalizedMessage) {
+    message.state = Some(if message.was_aborted() {
+        ActivityState::Cancelled
+    } else if message.is_error || message.was_failed() {
+        ActivityState::Failed
+    } else {
+        ActivityState::Succeeded
+    });
+    let facts = message
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+                argument_buffer,
+            } => Some((id.clone(), presentation(name, arguments, argument_buffer))),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    message.tool_presentations.extend(facts);
+    if matches!(
+        message.role,
+        MessageRole::ToolResult | MessageRole::BashExecution
+    ) {
+        if message.role == MessageRole::BashExecution {
+            message.tool_name.get_or_insert_with(|| "bash".into());
+        }
+        let name = message.tool_name.as_deref().unwrap_or_default();
+        let mut facts = presentation(name, &Value::Null, "");
+        facts.preview = message.plain_text();
+        if message.role == MessageRole::BashExecution {
+            facts.category = ToolCategory::Execute;
+            facts.command = message.raw["command"].as_str().map(Into::into);
+            facts.preview = facts.command.clone().unwrap_or_default();
+        }
+        facts.state = Some(result_state(
+            &message.raw,
+            message.details.as_ref(),
+            message.is_error || message.was_failed(),
+            message.was_aborted(),
+        ));
+        message.state = facts.state;
+        message.result_presentation = Some(facts);
+    }
+    message.execution_ranges.clear();
+    if message.role == MessageRole::Assistant
+        && let Some((index, range)) = workflow_range(&message.blocks)
+    {
+        message.execution_ranges.insert(index, vec![range]);
+    }
+}
+
+pub fn events(event: SessionEvent) -> Vec<SessionEvent> {
+    match &event {
+        SessionEvent::ToolStart {
+            tool_call_id,
+            tool_name,
+            args,
+        } => {
+            let annotation = SessionEvent::ToolPresentationUpdated {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                presentation: presentation(tool_name, args, ""),
+            };
+            vec![event, annotation]
+        }
+        SessionEvent::ToolUpdate {
+            tool_call_id,
+            tool_name,
+            partial_result,
+        } => {
+            let annotation = SessionEvent::ToolOutputUpdated {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                blocks: output(partial_result),
+                final_output: false,
+            };
+            vec![event, annotation]
+        }
+        SessionEvent::ToolEnd {
+            tool_call_id,
+            tool_name,
+            result,
+            ..
+        } => {
+            let annotation = SessionEvent::ToolOutputUpdated {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                blocks: output(result),
+                final_output: true,
+            };
+            // The annotation is admitted while the matching invocation is live;
+            // the actual end, not the annotation, then settles it.
+            vec![annotation, event]
+        }
+        _ => vec![event],
+    }
+}
+pub(crate) fn output(raw: &Value) -> Vec<ContentBlock> {
+    raw["content"]
+        .as_array()
+        .map(|content| {
+            content
+                .iter()
+                .cloned()
+                .map(crate::protocol::normalize_block)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The public Pi partial contains the current tool block, unlike the older
+/// synthetic top-level id/toolName fixture. Retain the original delta too.
+pub(crate) fn delta(raw: &Value, mut delta: MessageDelta) -> MessageDelta {
+    let partial = raw.get("partial");
+    let mut facts = std::collections::BTreeMap::new();
+    if let Some(blocks) = partial.and_then(|partial| partial["content"].as_array()) {
+        if let MessageDelta::ToolStart { index, .. } = &delta
+            && let Some(block) = blocks.get(*index)
+            && let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
+        {
+            delta = MessageDelta::ToolStart {
+                index: *index,
+                id: id.into(),
+                name: name.into(),
+            };
+        }
+        for block in blocks {
+            if block["type"] == "toolCall"
+                && let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
+            {
+                facts.insert(id.into(), presentation(name, &block["arguments"], ""));
+            }
+        }
+    }
+    if let MessageDelta::ToolEnd {
+        block:
+            ContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+                argument_buffer,
+            },
+        ..
+    } = &delta
+    {
+        facts.insert(id.clone(), presentation(name, arguments, argument_buffer));
+    }
+    if facts.is_empty() {
+        delta
+    } else {
+        MessageDelta::Batch(vec![delta, MessageDelta::ToolPresentations(facts)])
+    }
+}
+
+/// Pi-subagents reply-level source designation, not execution or success.
+fn workflow_range(blocks: &[ContentBlock]) -> Option<(usize, std::ops::Range<usize>)> {
+    let calls = blocks
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall {
+                id,
+                name,
+                arguments,
+                ..
+            } if name == "subagent"
+                && (arguments["workflow"] == true || arguments["workflow"] == "true") =>
+            {
+                Some((id, arguments))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(id, arguments)] = calls.as_slice() else {
+        return None;
+    };
+    if id.trim().is_empty()
+        || ["action", "agent", "task", "step"]
+            .iter()
+            .any(|field| arguments.get(field).is_some())
+        || blocks
+            .iter()
+            .filter(
+                |block| matches!(block, ContentBlock::ToolCall { id: other, .. } if other == *id),
+            )
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for (index, block) in blocks.iter().enumerate() {
+        if let ContentBlock::Text(source) = block {
+            if !spans.is_empty() {
+                text.push('\n');
+            }
+            let start = text.len();
+            text.push_str(source);
+            spans.push((index, start..text.len()));
+        }
+    }
+    let mut tagged = Vec::new();
+    let mut plain = Vec::new();
+    let mut fence: Option<(u8, usize, u8, usize, usize)> = None;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let raw = line.strip_suffix('\n').unwrap_or(line);
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let marker = raw.as_bytes().first().copied().unwrap_or_default();
+        let length = raw.bytes().take_while(|byte| *byte == marker).count();
+        if let Some((opening_marker, opening_length, kind, start, body_start)) = fence {
+            if marker == opening_marker
+                && length >= opening_length
+                && raw[length..]
+                    .bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t'))
+            {
+                if kind != 0 {
+                    let range = start..offset + line.strip_suffix('\n').unwrap_or(line).len();
+                    let empty = text[body_start..offset]
+                        .chars()
+                        .all(|ch| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}');
+                    if kind == 2 {
+                        tagged.push((range, empty));
+                    } else {
+                        plain.push((range, empty));
+                    }
+                }
+                fence = None;
+            }
+        } else if matches!(marker, b'`' | b'~') && length >= 3 {
+            let kind = match raw.trim_end_matches([' ', '\t']) {
+                "```js workflow" | "```javascript workflow" => 2,
+                "```js" | "```javascript" => 1,
+                _ => 0,
+            };
+            fence = Some((marker, length, kind, offset, offset + line.len()));
+        }
+        offset += line.len();
+    }
+    if fence.is_some_and(|(_, _, kind, _, _)| kind == 2 || (kind == 1 && tagged.is_empty())) {
+        return None;
+    }
+    let selected = if tagged.is_empty() { &plain } else { &tagged };
+    let [(range, false)] = selected.as_slice() else {
+        return None;
+    };
+    let (index, span) = spans
+        .iter()
+        .find(|(_, span)| range.start >= span.start && range.end <= span.end)?;
+    let mut local = range.start - span.start..range.end - span.start;
+    if let ContentBlock::Text(source) = &blocks[*index] {
+        local.end += source[local.end..].len() - source[local.end..].trim_start().len();
+    }
+    Some((*index, local))
+}

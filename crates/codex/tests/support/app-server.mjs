@@ -2,35 +2,103 @@
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-const mode = process.argv[2] ?? "normal";
+const requestedMode = process.argv[2] ?? "normal";
+const startupWarning = requestedMode === "rich-startup-warning";
+const mode = startupWarning ? "rich" : requestedMode;
 const send = value => process.stdout.write(JSON.stringify(value) + "\n");
 const reply = (request, result) => send({ id: request.id, result });
 let initialized = false, thread = false, turn, turnCount = 0, selectedModel="fixture-model",effort="medium",name=null;
-let history = [], stateFile;
-const remember = (turnId, item) => { history.push({ turnId, item }); fs.writeFileSync(stateFile, JSON.stringify({history,turnCount})); };
+let history = [], stateFile, effectiveSandbox;
+const remember = (turnId, item) => { history.push({ turnId, item, completedAtMs: Date.now() }); fs.writeFileSync(stateFile, JSON.stringify({history,turnCount})); };
+const loadHistory = () => {
+  stateFile ??= process.cwd() + "/native-fixture-history.json";
+  if (fs.existsSync(stateFile)) { const saved = JSON.parse(fs.readFileSync(stateFile, "utf8")); history = saved.history; turnCount = saved.turnCount; }
+};
 const read = createInterface({ input: process.stdin });
 for await (const line of read) {
   const request = JSON.parse(line);
   assert.equal(request.jsonrpc, undefined);
+  if (mode.startsWith("catalog-")) fs.appendFileSync(`${process.cwd()}/catalog-requests.jsonl`, JSON.stringify(request) + "\n");
+  if (mode.startsWith("settings-")) fs.appendFileSync(`${process.cwd()}/settings-requests.jsonl`, JSON.stringify(request) + "\n");
   if (request.method === "initialize") {
     if (mode === "silent") continue;
     reply(request, { userAgent: "fixture/0.165.0", codexHome: process.cwd(), platformFamily: "unix", platformOs: "fixture" });
   } else if (request.method === "initialized") {
     initialized = true;
   } else if (["thread/start", "thread/resume"].includes(request.method)) {
-    assert.ok(initialized); assert.equal(request.params.sandbox, "read-only");
+    assert.ok(initialized);
+    if (startupWarning) {
+      process.stderr.write("fixture startup warning\n");
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const readOnly = mode.includes("read-only");
+    assert.equal(request.params.sandbox, readOnly ? "read-only" : "workspace-write");
     assert.equal(request.params.approvalPolicy, "never");
+    assert.equal(request.params.approvalsReviewer, "user");
+    if (!readOnly) {
+      assert.equal(request.params.config["sandbox_workspace_write.network_access"], false);
+      assert.deepEqual(request.params.config["sandbox_workspace_write.writable_roots"], []);
+    }
+    fs.appendFileSync("native-startup-requests.jsonl", JSON.stringify(request) + "\n");
     stateFile = request.params.cwd + "/native-fixture-history.json";
     if (request.method === "thread/start") { assert.equal(request.params.ephemeral, false); history = []; turnCount = 0; }
     else { assert.equal(request.params.threadId, "native-thread"); const saved = JSON.parse(fs.readFileSync(stateFile,"utf8")); history=saved.history; turnCount=saved.turnCount; }
     fs.writeFileSync(stateFile, JSON.stringify({history,turnCount}));
     thread = true;
-    reply(request, { thread: { id: "native-thread", cwd: request.params.cwd, ephemeral: false, name }, cwd: request.params.cwd,
-      model: selectedModel=request.params.model??selectedModel, reasoningEffort:effort=request.params.config?.model_reasoning_effort??effort, modelProvider: "fixture", approvalPolicy: "never",
-      sandbox: { type: mode === "unsafe" ? "dangerFullAccess" : "readOnly" } });
+    send({ method: "remoteControl/status/changed", params: { installationId: "fixture", serverName: "local", status: "disabled", environmentId: null } });
+    send({ method: "thread/started", params: { thread: { id: "native-thread", cwd: request.params.cwd } } });
+    const effective = { thread: { id: "native-thread", cwd: request.params.cwd, ephemeral: false, name }, cwd: request.params.cwd,
+      model: selectedModel=(request.method === "thread/resume" && mode.startsWith("settings-") ? selectedModel : request.params.model??selectedModel), reasoningEffort:effort=(request.method === "thread/resume" && mode.startsWith("settings-") ? effort : request.params.config?.model_reasoning_effort??effort), modelProvider: "fixture", approvalPolicy: "never", approvalsReviewer: "user",
+      sandbox: { type: mode === "unsafe" ? "dangerFullAccess" : readOnly ? "readOnly" : "workspaceWrite", writableRoots: [], networkAccess: false } };
+    // Effective authority is independent of the requested policy.
+    if (fs.existsSync("effective-policy.json")) Object.assign(effective, JSON.parse(fs.readFileSync("effective-policy.json", "utf8")));
+    effectiveSandbox = effective.sandbox;
+    reply(request, effective);
     if (mode === "ignore-eof") { process.stdin.unref(); read.close(); setInterval(() => {}, 1000); break; }
+  } else if (request.method === "thread/settings/update") {
+    assert.equal(request.params.threadId, "native-thread");
+    if (mode === "settings-refused") { send({ id: request.id, error: { code: -32600, message: "fixture selection refused" } }); continue; }
+    const settingsMode = mode.replace(/-read-only$/, "");
+    const same = (request.params.model === undefined || request.params.model === selectedModel) && (request.params.effort === undefined || request.params.effort === effort);
+    if (settingsMode !== "settings-mismatch") { selectedModel = request.params.model ?? selectedModel; effort = request.params.effort ?? effort; }
+    if (settingsMode === "settings-model-no-effort" && request.params.model !== undefined) effort = null;
+    const params = { threadId: mode === "settings-foreign" ? "foreign" : "native-thread", threadSettings: {
+      model: mode === "settings-model-drift" ? "unexpected-model" : selectedModel, effort: mode === "settings-null-effort" ? null : effort, modelProvider: mode === "settings-provider" ? "foreign" : "fixture",
+      cwd: mode === "settings-cwd" ? "/" : process.cwd(), approvalPolicy: "never", approvalsReviewer: "user",
+      sandboxPolicy: mode === "settings-unsafe" ? { type: "dangerFullAccess" } : structuredClone(effectiveSandbox),
+      collaborationMode: { mode: "default", settings: { model: selectedModel, reasoning_effort: effort } }
+    } };
+    send({ method: "thread/goal/cleared", params: { threadId: "native-thread" } });
+    if (mode === "settings-event-only") send({ method: "thread/settings/updated", params });
+    else if ((settingsMode === "settings-event-first" && !same) || settingsMode === "settings-same-event-first") { send({ method: "thread/settings/updated", params }); reply(request, {}); }
+    else {
+      reply(request, {});
+      if (mode !== "settings-no-evidence" && !same) send({ method: "thread/settings/updated", params });
+    }
+  } else if (request.method === "thread/list") {
+    if (fs.existsSync("refuse-native-discovery")) { send({ id: request.id, error: { code: -32600, message: "fixture discovery refused" } }); continue; }
+    assert.equal(request.params.useStateDbOnly, true);
+    loadHistory();
+    reply(request, { data: fs.existsSync(stateFile) ? [{ id: "native-thread", cwd: process.cwd(), ephemeral: false, updatedAt: 1700000000, name, preview: "Fixture history" }] : [], nextCursor: null });
+  } else if (request.method === "thread/read") {
+    loadHistory();
+    assert.equal(request.params.threadId, "native-thread");
+    assert.equal(request.params.includeTurns, false);
+    reply(request, { thread: { id: "native-thread", model: selectedModel, reasoningEffort: ["settings-read-mismatch", "settings-same-event-first"].includes(mode.replace(/-read-only$/, "")) ? "low" : effort, modelProvider: "fixture", cwd: process.cwd(), ephemeral: false } });
   } else if(request.method === "thread/name/set") {name=request.params.name;reply(request,{});
+  } else if (request.method === "thread/turns/list") {
+    loadHistory();
+    reply(request, { data: Array.from({ length: turnCount }, (_, index) => ({ id: `turn-${index+1}`, status: mode === "active-resume" ? "inProgress" : "completed", items: [] })), nextCursor: null });
   } else if (request.method === "thread/items/list") {
+    loadHistory();
+    if (mode === "replay-resume") {
+      for (const { turnId, item } of history) {
+        send({ method: "turn/started", params: { threadId: "native-thread", turn: { id: turnId, status: "inProgress", items: [] } } });
+        send({ method: "item/started", params: { threadId: "native-thread", turnId, item } });
+        send({ method: "item/completed", params: { threadId: "native-thread", turnId, item } });
+        send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turnId, status: "completed", items: [] } } });
+      }
+    }
     reply(request, { data: history, nextCursor: null });
   } else if (request.method === "model/list") {
     reply(request, { data: ["fixture-model","fixture-other"].map(model=>({ id:model,model, displayName:model, isDefault:model==="fixture-model", defaultReasoningEffort:"medium",supportedReasoningEfforts:[{reasoningEffort:"medium",description:"Medium"},{reasoningEffort:"high",description:"High"}] })), nextCursor: null });
@@ -39,27 +107,135 @@ for await (const line of read) {
     if (mode === "malformed") { process.stdout.write("not-json\n"); continue; }
     if (mode === "pending") continue;
     turn = `turn-${++turnCount}`;
+    if (mode === "old-turn-approval") {
+      send({ method: "turn/started", params: { threadId: "native-thread", turn: { id: "older-turn", status: "inProgress", items: [] } } });
+      send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: "older-turn", status: "completed", items: [] } } });
+    }
     const notify = (method, params) => send({ method, params: { threadId: "native-thread", ...params } });
     notify("turn/started", { turn: { id: turn, status: "inProgress", items: [] } });
     reply(request, { turn: { id: turn, status: "inProgress", items: [] } });
     const user = { id: "user", type: "userMessage", content: request.params.input };
     remember(turn,user); notify("item/completed", { turnId: turn, item: user, completedAtMs: 1 });
+    if (mode === "rich") {
+      const complete = item => { remember(turn,item); notify("item/completed", { turnId: turn, item }); };
+      notify("item/started", { turnId: turn, item: { id: "reason", type: "reasoning", summary: [], content: [] } });
+      notify("item/reasoning/summaryTextDelta", { turnId: turn, itemId: "reason", summaryIndex: 0, delta: "Inspect the fixture" });
+      complete({ id: "reason", type: "reasoning", summary: ["Inspect the fixture"], content: [] });
+      notify("item/started", { turnId: turn, item: { id: "shell", type: "commandExecution", command: "fixture-command", cwd: process.cwd(), status: "inProgress" } });
+      notify("item/commandExecution/outputDelta", { turnId: turn, itemId: "shell", delta: "tool output" });
+      complete({ id: "shell", type: "commandExecution", command: "fixture-command", cwd: process.cwd(), status: "completed", aggregatedOutput: "tool output", exitCode: 0 });
+      notify("item/started", { turnId: turn, item: { id: "plan", type: "plan", text: "" } });
+      notify("item/plan/delta", { turnId: turn, itemId: "plan", delta: "Fixture plan" });
+      complete({ id: "plan", type: "plan", text: "Fixture plan" });
+      notify("turn/plan/updated", { turnId: turn, explanation: "Fixture plan state", plan: [
+        { step: "Inspect", status: "completed" }, { step: "Verify", status: "in_progress" }
+      ] });
+      notify("item/started", { turnId: turn, item: { id: "compact", type: "contextCompaction" } });
+      complete({ id: "compact", type: "contextCompaction" });
+    }
+    if (mode === "hooks") {
+      for (const eventName of ["preToolUse", "userPromptSubmit", "stop"]) {
+        const run = { id: `${eventName}:fixture`, eventName, handlerType: "command", executionMode: "sync",
+          scope: "turn", sourcePath: "/fixture/hooks.json", source: "user", displayOrder: 0, status: "running",
+          statusMessage: null, startedAt: 100, completedAt: null, durationMs: null, entries: [] };
+        notify("hook/started", { turnId: turn, run });
+        notify("hook/completed", { turnId: turn, run: { ...run, status: "failed", completedAt: 110, durationMs: 10001,
+          entries: [{ kind: "error", text: "hook timed out after 10s" }] } });
+        notify("hook/started", { turnId: turn, run: { ...run, status: "future", handlerType: "future" } });
+        notify("hook/completed", { turnId: turn, run: { ...run, status: "completed" } });
+      }
+      const command = { id: "shell", type: "commandExecution", command: "fixture-command", cwd: process.cwd(), status: "inProgress" };
+      notify("item/started", { turnId: turn, item: command });
+      const completed = { ...command, status: "completed", aggregatedOutput: "tool still ran", exitCode: 0 };
+      remember(turn, completed); notify("item/completed", { turnId: turn, item: completed });
+    }
+    if (mode.startsWith("terminal-")) {
+      const command = { id: "background", type: "commandExecution", command: "original invocation", cwd: process.cwd(),
+        source: "unifiedExecStartup", processId: "42", status: "inProgress" };
+      if (turnCount === 1) notify("item/started", { turnId: turn, item: command });
+      else {
+        notify("item/commandExecution/terminalInteraction", { turnId: turn, itemId: command.id, processId: "42", stdin: "yes\n" });
+        notify("item/commandExecution/outputDelta", { turnId: "turn-1", itemId: command.id, delta: "late output" });
+        const completed = { ...command, status: mode.slice("terminal-".length), exitCode: mode === "terminal-failed" ? 1 : 0,
+          durationMs: 12, aggregatedOutput: "final output" };
+        remember("turn-1", completed);
+        notify("item/completed", { turnId: "turn-1", item: completed });
+        notify("item/commandExecution/terminalInteraction", { turnId: turn, itemId: command.id, processId: "42", stdin: "" });
+      }
+    }
+    if (mode === "file-output") {
+      const started = { id: "patch", type: "fileChange", status: "inProgress", changes: [] };
+      notify("item/started", { turnId: turn, item: started });
+      notify("item/fileChange/outputDelta", { turnId: turn, itemId: "patch", delta: "first\n" });
+      notify("item/fileChange/outputDelta", { turnId: turn, itemId: "patch", delta: "second\n" });
+      notify("item/fileChange/patchUpdated", { turnId: turn, itemId: "patch", changes: [{ path: "fixture", diff: "+stale" }] });
+      const completed = { ...started, status: "completed", changes: [{ path: "fixture", kind: { type: "update", move_path: null }, diff: "+terminal" }] };
+      remember(turn, completed);
+      notify("item/completed", { turnId: turn, item: completed });
+    }
+    const usage = () => notify("thread/tokenUsage/updated", { turnId: turn, tokenUsage: {
+      last: { inputTokens: 20, cachedInputTokens: 5, outputTokens: 8, reasoningOutputTokens: 3, totalTokens: 28 },
+      total: { inputTokens: 20*turnCount, cachedInputTokens: 5*turnCount, outputTokens: 8*turnCount, reasoningOutputTokens: 3*turnCount, totalTokens: 28*turnCount },
+      modelContextWindow: 1000
+    } });
     notify("item/started", { turnId: turn, item: { id: "answer", type: "agentMessage", text: "" }, startedAtMs: 2 });
     notify("item/agentMessage/delta", { turnId: turn, itemId: "answer", delta: "Codex fixture reply" });
-    if (mode === "approval") {
-      send({ id: 99, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "command", startedAtMs: 1 } });
+    if (mode.endsWith("approval")) {
+      const id = mode.includes("string") ? "99" : 99;
+      send({ id, method: "item/commandExecution/requestApproval", params: { threadId: "native-thread", turnId: turn, itemId: "command", startedAtMs: 1 } });
+      if (mode.startsWith("resolved-")) {
+        // Neither a different native ID type nor a foreign thread owns this dialog.
+        send({ method: "serverRequest/resolved", params: { threadId: "other-thread", requestId: id } });
+        notify("serverRequest/resolved", { requestId: typeof id === "string" ? 99 : "99" });
+        const deadline = Date.now() + 10000;
+        while (!fs.existsSync("resolve-approval")) {
+          assert.ok(Date.now() < deadline, "test must release pending approval");
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        notify("serverRequest/resolved", { requestId: id });
+        notify("serverRequest/resolved", { requestId: id });
+        // Keep the turn active: resolving a request is not turn settlement.
+      }
+      if (mode === "old-turn-approval") {
+        notify("turn/completed", { turn: { id: "older-turn", status: "completed", items: [] } });
+        notify("item/started", { turnId: turn, item: { id: "after-old-completion", type: "commandExecution", command: "fixture-command", cwd: process.cwd(), status: "inProgress" } });
+      }
       continue;
     }
-    if (mode === "active") continue;
+    if (["active", "active-held", "active-refused"].includes(mode)) continue;
+    if (mode === "rich") usage();
+    if (mode === "rich" && turnCount === 1) {
+      const deadline = Date.now() + 10000;
+      while (!fs.existsSync(`${process.cwd()}/continue-turn-1`)) {
+        assert.ok(Date.now() < deadline, "Backend must inspect live projection before releasing fixture");
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    }
     const answer={ id: "answer", type: "agentMessage", text: "Codex fixture reply" };
     remember(turn,answer); notify("item/completed", { turnId: turn, item: answer, completedAtMs: 3 });
+    if (mode === "rich") usage();
     notify("turn/completed", { turn: { id: turn, status: "completed", items: [] } });
     if (mode === "exit") { process.stdout.write("", () => process.exit(0)); break; }
   } else if (request.method === "turn/interrupt") {
-    assert.equal(request.params.turnId, turn); reply(request, {});
+    assert.equal(request.params.threadId, "native-thread");
+    assert.equal(request.params.turnId, turn);
+    fs.appendFileSync("native-interrupt-requests.jsonl", JSON.stringify(request) + "\n");
+    if (mode === "active-held") {
+      const deadline = Date.now() + 10000;
+      while (!fs.existsSync("ack-interrupt")) {
+        assert.ok(Date.now() < deadline, "Backend must release the interrupt acknowledgement");
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    }
+    if (mode === "active-refused") {
+      send({ id: request.id, error: { code: -32600, message: "fixture interruption refused" } });
+      continue;
+    }
+    reply(request, {});
     send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "interrupted", items: [] } } });
-  } else if (request.id === 99) {
-    assert.deepEqual(request.result, { decision: "cancel" });
+  } else if (request.id === 99 || request.id === "99") {
+    assert.ok(!mode.startsWith("resolved-"), "resolved approval must not receive a reply");
+    assert.deepEqual(request.result, { decision: mode.includes("read-only") ? "cancel" : "decline" });
     fs.writeFileSync("approval-cancelled", "yes");
     send({ method: "turn/completed", params: { threadId: "native-thread", turn: { id: turn, status: "interrupted", items: [] } } });
   } else throw new Error("Unexpected fixture request");

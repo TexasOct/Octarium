@@ -40,37 +40,68 @@ fn apply_execution(
     use minipi_domain::session::{event::SessionEvent, message::ContentBlock};
     for event in &evidence.execution {
         if let SessionEvent::ToolUpdate {
-            tool_call_id: id, ..
+            tool_call_id: id,
+            tool_name: expected,
+            ..
         }
         | SessionEvent::ToolEnd {
-            tool_call_id: id, ..
+            tool_call_id: id,
+            tool_name: expected,
+            ..
+        }
+        | SessionEvent::ToolPresentationUpdated {
+            tool_call_id: id,
+            tool_name: expected,
+            ..
+        }
+        | SessionEvent::ToolOutputUpdated {
+            tool_call_id: id,
+            tool_name: expected,
+            ..
         } = event
             && !conversation.activities.contains_key(id)
         {
             // History may own the invocation while only its output is live.
-            // Reuse its exact typed ID/arguments, never a name or adjacent row.
-            let call = conversation.timeline.iter().find_map(|item| {
-                let (minipi_domain::TimelineItem::Message(message)
-                | minipi_domain::TimelineItem::HistoryMessage(message)) = item
-                else {
-                    return None;
-                };
-                message.blocks.iter().find_map(|block| match block {
-                    ContentBlock::ToolCall {
-                        id: actual,
-                        name,
-                        arguments,
-                        ..
-                    } if actual == id => Some((name.clone(), arguments.clone())),
+            // Admit one exact ID/name, never the first of duplicate invocations.
+            let mut calls = conversation
+                .timeline
+                .iter()
+                .filter_map(|item| match item {
+                    minipi_domain::TimelineItem::Message(message)
+                    | minipi_domain::TimelineItem::HistoryMessage(message) => Some(message),
                     _ => None,
                 })
-            });
-            if let Some((name, args)) = call {
+                .flat_map(|message| {
+                    message.blocks.iter().filter_map(move |block| match block {
+                        ContentBlock::ToolCall {
+                            id: actual,
+                            name,
+                            arguments,
+                            ..
+                        } if actual == id => Some((
+                            name.clone(),
+                            arguments.clone(),
+                            message.tool_presentations.get(id).cloned(),
+                        )),
+                        _ => None,
+                    })
+                });
+            let call = calls
+                .next()
+                .filter(|(name, _, _)| name == expected && calls.next().is_none());
+            if let Some((name, args, presentation)) = call {
                 conversation.apply(SessionEvent::ToolStart {
                     tool_call_id: id.clone(),
-                    tool_name: name,
+                    tool_name: name.clone(),
                     args,
                 });
+                if let Some(presentation) = presentation {
+                    conversation.apply(SessionEvent::ToolPresentationUpdated {
+                        tool_call_id: id.clone(),
+                        tool_name: name,
+                        presentation,
+                    });
+                }
             }
         }
         conversation.apply(event.clone());

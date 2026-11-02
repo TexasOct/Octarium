@@ -110,10 +110,19 @@ pub struct ActivityData {
     pub external_id: Option<String>,
     pub source_tool_call_id: Option<String>,
     pub latest: Option<Value>,
+    /// Immutable ToolStart evidence. Its shared allocation identifies one start,
+    /// even when a producer reuses the ID, name and arguments of an older call.
+    pub invocation_args: Option<Arc<Value>>,
+    /// Conversation-local ToolStart observation order, not producer chronology
+    /// or a canonical timeline position. Absent for history-only activities.
+    pub start_sequence: Option<u64>,
     pub history_derived: bool,
     /// Producer-reported tool execution only; not the local observation interval
     /// or the lifetime of any detached task launched by this invocation.
     pub execution_duration: Option<std::time::Duration>,
+    pub presentation: Option<super::tool::ToolPresentation>,
+    pub output: Option<Vec<super::message::ContentBlock>>,
+    pub output_final: bool,
 }
 
 impl ActivityItem {
@@ -130,10 +139,15 @@ impl ActivityItem {
             kind,
             state,
             latest,
+            invocation_args: None,
+            start_sequence: None,
             external_id: None,
             source_tool_call_id: None,
             history_derived: false,
             execution_duration: None,
+            presentation: None,
+            output: None,
+            output_final: false,
         }))
     }
 }

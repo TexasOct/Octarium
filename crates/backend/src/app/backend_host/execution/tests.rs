@@ -22,7 +22,11 @@ impl RuntimeAdapter for Runtime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> std::result::Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> std::result::Result<
+        minipi_agent_protocol::AgentStartResult,
+        minipi_agent_protocol::AgentStartError,
+    > {
+        let native = crate::test_support::native_identity(&request);
         let root = request
             .storage_root
             .as_deref()
@@ -41,6 +45,7 @@ impl RuntimeAdapter for Runtime {
             }
             Ok(generation)
         })()
+        .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
         .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",
@@ -136,7 +141,8 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         41
     );
     assert!(
@@ -165,7 +171,8 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         41
     );
     assert_eq!(first_trace.lock().unwrap().starts, 1);
@@ -195,7 +202,8 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         41
     );
     assert_eq!(first_trace.lock().unwrap().stops, 1);
@@ -271,7 +279,8 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
                 resume: Some(minipi_agent_protocol::NativeSessionRef::file(&hardlink)),
                 selection: RecordedSelection::default(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         41
     );
 }
@@ -359,7 +368,8 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         42
     );
     trace.lock().unwrap().status = RuntimeStatus::Running { generation: 99 };
@@ -423,7 +433,8 @@ fn relative_directory_uses_process_workspace_and_preserves_raw_arguments() {
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         41
     );
     assert!(
@@ -463,7 +474,8 @@ fn explicit_saved_source_survives_a_changed_creation_directory_policy() {
                 resume: Some(minipi_agent_protocol::NativeSessionRef::file(&file)),
                 selection: RecordedSelection::default(),
             })
-            .unwrap(),
+            .unwrap()
+            .generation,
         41
     );
     assert!(

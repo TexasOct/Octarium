@@ -1,3 +1,5 @@
+use minipi_api::commands::ExtensionAnswer;
+
 use super::{
     CommandFeedback, ComposerMode, ConversationPhase, ExtensionMethod, ExtensionRequest, Instant,
     OpenResult, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeState, SessionId,
@@ -1650,7 +1652,7 @@ fn extension_responses_are_delivered_once_and_expired_dialogs_are_rejected(
     probe
         .controller
         .borrow_mut()
-        .respond_to_extension(&id, json!({"confirmed":true}), cx)
+        .respond_to_extension(&id, ExtensionAnswer::Confirm(true), cx)
         .expect("answered");
     probe.controller.borrow_mut().advance(cx);
     probe.controller.borrow_mut().advance(cx);
@@ -1680,7 +1682,7 @@ fn extension_responses_are_delivered_once_and_expired_dialogs_are_rejected(
         probe
             .controller
             .borrow_mut()
-            .respond_to_extension(&id, json!({}), cx),
+            .respond_to_extension(&id, ExtensionAnswer::Cancel, cx),
         Err(CommandFeedback::NoExtensionRequest)
     );
 
@@ -1713,7 +1715,7 @@ fn extension_responses_are_delivered_once_and_expired_dialogs_are_rejected(
         probe
             .controller
             .borrow_mut()
-            .respond_to_extension(&id, json!({"confirmed":true}), cx);
+            .respond_to_extension(&id, ExtensionAnswer::Confirm(true), cx);
     assert_eq!(
         late,
         Ok(()),

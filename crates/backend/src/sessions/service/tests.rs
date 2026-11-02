@@ -502,7 +502,8 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
             resume: None,
             selection: RecordedSelection::default(),
         })
-        .unwrap();
+        .unwrap()
+        .generation;
     assert_ne!(replacement, generation);
     assert_eq!(
         h.service
@@ -919,6 +920,7 @@ struct FakeRuntime {
     startup_selections: Vec<(SessionId, RecordedSelection)>,
     launches: Vec<minipi_agent_protocol::AgentLaunchRequest>,
     start_error: Option<String>,
+    native_file: Option<std::path::PathBuf>,
     stop_outcome: Option<RuntimeStopOutcome>,
     stop_calls: Vec<(SessionId, u64)>,
     poll_batches: VecDeque<VecDeque<RuntimeEvent>>,
@@ -992,7 +994,12 @@ impl super::RuntimeAdapter for FakeRuntime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let mut native = crate::test_support::native_identity(&request);
+        if let Some(path) = &self.native_file {
+            native.locator = minipi_agent_protocol::NativeSessionRef::file(path);
+        }
         self.launches.push(request.clone());
         let session_id = request.session;
         let selection = &request.selection;
@@ -1015,6 +1022,7 @@ impl super::RuntimeAdapter for FakeRuntime {
             self.running.insert(session_id, self.next_generation);
             Ok(self.next_generation)
         })()
+        .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
         .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",
@@ -1301,7 +1309,13 @@ fn stale_start_completion_is_stopped_not_attached() {
     harness.service.apply_start_outcome(StartOutcome {
         session_id: id.clone(),
         token: 99,
-        result: Ok(5),
+        result: Ok(minipi_agent_protocol::AgentStartResult::new(
+            5,
+            minipi_agent_protocol::NativeSessionIdentity::new(
+                id.clone(),
+                minipi_agent_protocol::NativeSessionRef::opaque("fixture", "a"),
+            ),
+        )),
     });
     assert_eq!(harness.service.generation(&id), None);
     harness.run_jobs();

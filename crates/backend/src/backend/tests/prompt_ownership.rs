@@ -5,6 +5,8 @@ use super::*;
 use crate::pi::process::RuntimeEventKind;
 
 mod empty_bootstrap;
+mod observations;
+mod stderr;
 
 #[test]
 fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_delivery() {

@@ -91,6 +91,14 @@ pub(super) fn prepare(
                 && !represented_role.is_empty()
                 && value.as_str() == Some(represented_role)
             || key == "type" && value.as_str() == Some("message")
+            // These fields already have lossless neutral identity/outcome
+            // slots. Only schema-valid values are represented; malformed or
+            // future shapes remain inspectable residual evidence.
+            || matches!(key.as_str(), "toolCallId" | "toolName") && value.is_string()
+                && matches!(role, MessageRole::ToolResult)
+            || key == "isError" && value.is_boolean()
+            || key == "stopReason" && value.is_string()
+            || key == "errorMessage" && (value.is_string() || value.is_null())
         {
             continue;
         }
@@ -178,7 +186,7 @@ fn block_metadata(value: &Value, block: &ContentBlock) -> Option<Value> {
             && value.get("name").and_then(Value::as_str) == Some(name)
             && value.get("arguments") == Some(arguments) =>
         {
-            &["type", "name", "arguments"]
+            &["type", "id", "name", "arguments"]
         }
         ContentBlock::Image { mime_type, data }
             if value.get("type").and_then(Value::as_str) == Some("image")

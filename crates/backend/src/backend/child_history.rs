@@ -309,9 +309,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return true;
         };
         let matches = |request: &SubagentInspectionRequest| match (request, subagent) {
-            (SubagentInspectionRequest::Legacy(r), SubagentEvent::Inspection(Some(i))) => {
-                r.matches(&i.reply)
-            }
             (
                 SubagentInspectionRequest::Observation(r),
                 SubagentEvent::Observation(ObservationEvent::Inspection(Some(i))),
@@ -320,8 +317,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         };
         if !matches!(
             subagent,
-            SubagentEvent::Inspection(Some(_))
-                | SubagentEvent::Observation(ObservationEvent::Inspection(Some(_)))
+            SubagentEvent::Observation(ObservationEvent::Inspection(Some(_)))
         ) {
             return true;
         }
@@ -354,9 +350,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .is_some_and(|s| {
                     let c = s.conversation();
                     match &r.request {
-                        SubagentInspectionRequest::Legacy(q) => {
-                            c.subagent_inspections.iter().any(|i| q.matches(&i.reply))
-                        }
                         SubagentInspectionRequest::Observation(q) => c
                             .subagent_observation
                             .inspections
@@ -372,43 +365,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 continue;
             };
             let conversation = resource.conversation();
-            for inspection in &conversation.subagent_inspections {
-                let Some(source) = inspection
-                    .reply
-                    .history
-                    .as_ref()
-                    .and_then(|history| history.locator.as_ref())
-                else {
-                    continue;
-                };
-                let Some(async_id) = inspection.reply.async_id.clone() else {
-                    continue;
-                };
-                let request = minipi_domain::session::subagents::SubagentInspectRequest {
-                    request_id: inspection.reply.request_id.clone(),
-                    async_id,
-                    child_id: inspection.reply.child_id.clone(),
-                    lines: 100,
-                };
-                candidates.push(Candidate {
-                    owner: owner.clone(),
-                    lease: lease.clone(),
-                    request: SubagentInspectionRequest::Legacy(request),
-                    source: inspection.source.clone(),
-                    execution_leaf: inspection
-                        .reply
-                        .history
-                        .as_ref()
-                        .and_then(|h| h.execution_leaf_id.clone()),
-                    path: source.path.clone(),
-                    session: source.session.clone(),
-                    producer_error: inspection
-                        .reply
-                        .history
-                        .as_ref()
-                        .and_then(|history| history.error.clone()),
-                });
-            }
             for inspection in &conversation.subagent_observation.inspections {
                 let Some(source) = inspection
                     .reply
@@ -526,11 +482,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .unwrap()
                 .conversation_mut();
             let inspection = match &p.request {
-                SubagentInspectionRequest::Legacy(request) => conversation
-                    .subagent_inspections
-                    .iter_mut()
-                    .find(|i| request.matches(&i.reply) && i.source == p.source)
-                    .map(|i| (&mut i.history, &mut i.reply.history)),
                 SubagentInspectionRequest::Observation(request) => conversation
                     .subagent_observation
                     .inspections

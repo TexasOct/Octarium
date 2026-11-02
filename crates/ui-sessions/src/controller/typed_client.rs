@@ -49,6 +49,9 @@ pub(super) struct TypedSessionClient {
     _interest: Arc<()>,
     discovery: Option<Discovery>,
     outcome: Option<TypedCatalogOutcome>,
+    discovered: Vec<SessionRecord>,
+    catalog_generation: Option<u64>,
+    catalog_active: bool,
     buffered: Option<ClientObservation>,
     commands: commands::CommandRequests,
 }
@@ -105,6 +108,9 @@ impl TypedSessionClient {
             _interest: interest,
             discovery: None,
             outcome: None,
+            discovered: Vec::new(),
+            catalog_generation: None,
+            catalog_active: false,
             buffered: None,
             commands: commands::CommandRequests::default(),
         })
@@ -217,7 +223,19 @@ impl TypedSessionClient {
                 "catalog discovery is already retained",
             ));
         }
+        if self
+            .catalog_generation
+            .is_some_and(|previous| generation <= previous)
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "catalog generation did not advance",
+            ));
+        }
         let handle = self.discover()?;
+        self.discovered.clear();
+        self.catalog_generation = Some(generation);
+        self.catalog_active = true;
         let notified = self
             .wake
             .as_ref()
@@ -240,7 +258,11 @@ impl TypedSessionClient {
         {
             discovery.notified = discovery.handle.notify_when_complete(wake.clone()).is_ok();
         }
-        let result = match self.service.validate_request(discovery.handle.id()) {
+        let result = match self
+            .service
+            .validate_service(&self.backend.identity())
+            .and_then(|()| self.service.validate_request(discovery.handle.id()))
+        {
             Err(error) => Err(error),
             Ok(()) if discovery.handle.id().sequence == 0 => Err(BackendError::new(
                 ErrorCode::InvalidInput,
@@ -259,6 +281,11 @@ impl TypedSessionClient {
                 )),
             },
         };
+        self.discovered = if self.catalog_active {
+            result.as_ref().ok().cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let discovery = self.discovery.take().expect("discovery retained above");
         self.outcome = Some(TypedCatalogOutcome {
             workspace: self.workspace.clone(),
@@ -270,8 +297,47 @@ impl TypedSessionClient {
         true
     }
 
+    pub(super) fn discovered_source(
+        &self,
+        summary: &minipi_domain::SessionSummary,
+    ) -> Result<Option<minipi_api::commands::SessionOpenSource>, BackendError> {
+        self.service.validate_service(&self.backend.identity())?;
+        if !self.catalog_active {
+            return Ok(None);
+        }
+        let Some(record) = self
+            .discovered
+            .iter()
+            .find(|record| record.key.session == summary.id)
+        else {
+            return Ok(None);
+        };
+        if record.summary != *summary {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "discovered Session summary changed",
+            ));
+        }
+        Ok(Some(minipi_api::commands::SessionOpenSource::Discovered(
+            summary.clone(),
+        )))
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_discovered(&self, summary: &minipi_domain::SessionSummary) -> bool {
+        self.discovered_source(summary)
+            .is_ok_and(|source| source.is_some())
+    }
+
     fn validate_records(&self, records: &[SessionRecord]) -> Result<(), BackendError> {
+        let mut seen = std::collections::HashSet::new();
         for record in records {
+            if !seen.insert(&record.key) {
+                return Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "duplicate discovery record",
+                ));
+            }
             self.service.validate_workspace(&record.key.workspace)?;
             if record.key.workspace != self.workspace || record.key.session != record.summary.id {
                 return Err(BackendError::new(
@@ -305,6 +371,8 @@ impl TypedSessionClient {
         {
             SubscriptionPoll::Empty => Ok(ClientObservation::Empty),
             SubscriptionPoll::Closed => {
+                self.discovered.clear();
+                self.catalog_active = false;
                 self.closed = true;
                 Ok(ClientObservation::Closed)
             }
@@ -339,6 +407,11 @@ impl TypedSessionClient {
         // The hub currently delivers globally. Ignored resources still consume
         // their valid global cursor, so the next matching event remains ordered.
         self.cursor = Some(event.cursor.clone());
+        if matches!(&event.value, BackendEvent::WorkspaceReleased(workspace) if workspace == &self.workspace)
+        {
+            self.discovered.clear();
+            self.catalog_active = false;
+        }
         let matching = match &event.value {
             BackendEvent::QueueRecoveriesChanged => true,
             BackendEvent::RegistryChanged(_) => true,

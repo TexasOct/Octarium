@@ -1,7 +1,12 @@
 //! Private cache invariants use borrowed domain inputs without a session host.
+mod execution_state;
+mod hooks;
 mod live;
+mod order;
 mod source_duration;
+mod stream_identity;
 mod thinking;
+mod tool_facts;
 mod tool_outputs;
 
 use std::collections::BTreeMap;
@@ -23,6 +28,8 @@ fn read<'a>(
 ) -> TranscriptRead<'a> {
     TranscriptRead {
         timeline,
+        timeline_sequences: &[],
+        suspended_streams: &[],
         live_messages: &[],
         streaming: None,
         streaming_hidden: false,
@@ -153,7 +160,7 @@ fn compaction_summary_has_stable_disclosure_and_preserves_full_text() {
 }
 
 #[test]
-fn reply_workflow_sibling_text_invalidates_cached_designation() {
+fn source_designation_withdrawal_invalidates_cached_execution() {
     let first = "```js\nactual();\n```\n";
     let mut timeline = vec![TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
@@ -169,6 +176,12 @@ fn reply_workflow_sibling_text_invalidates_cached_designation() {
         ],
         json!({}),
     ))];
+    let TimelineItem::Message(message) = &mut timeline[0] else {
+        unreachable!()
+    };
+    message
+        .execution_ranges
+        .insert(0, std::iter::once(0..first.len()).collect());
     let activities = BTreeMap::new();
     let mut p = Presentation::default();
     p.update_read(read(&timeline, &activities), |_, _| true);
@@ -186,10 +199,11 @@ fn reply_workflow_sibling_text_invalidates_cached_designation() {
         unreachable!()
     };
     message.blocks[2] = ContentBlock::Text("```js\nsecond();\n```".into());
+    message.execution_ranges.clear();
     let folded = p.fold_execution(vec![atom], read(&timeline, &activities));
     assert!(
         matches!(folded[0].row.body, DisplayBody::Prose { .. }),
-        "same original row and calls cannot hide sibling ambiguity"
+        "source withdrawal must invalidate cached designation even when the original row and calls are unchanged"
     );
 }
 
@@ -232,6 +246,10 @@ fn tool_timing_only_transition_preserves_source_and_format_cache() {
             },
         )]);
         let mut input = read(&timeline, &activities);
+        // Only a streaming conversation keeps an unclosed observation live;
+        // the helper's default phase would freeze Running into Frozen.
+        let streaming = ConversationPhase::Streaming;
+        input.phase = &streaming;
         input.tool_timings = Some(&timings);
         assert!(p.tool_states_changed(input));
         assert!(p.update_read(input, |_, _| true));

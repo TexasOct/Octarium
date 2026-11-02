@@ -37,6 +37,9 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
     let backend = ClosingBackend::new(false);
     with_agents(&backend);
     let (root, _, spy, mut visual) = mounted_native_app(cx, backend.clone(), None);
+    root.update_in(&mut visual, |root, window, cx| {
+        root.enable_native(window, cx)
+    });
     poll_app(&root, &mut visual);
     let (source, area, group) = root.read_with(&visual, |root, cx| {
         let features = root.selected.as_ref().unwrap();
@@ -92,6 +95,74 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
             .lock()
             .unwrap()
             .contains(&Some("second".into()))
+    );
+    assert!(
+        spy.lock()
+            .unwrap()
+            .workspace_captures
+            .iter()
+            .any(|capture| capture
+                .sessions
+                .iter()
+                .any(|session| session.id == minipi_domain::SessionId::new("created"))),
+        "successful agent-session admission must persist its mounted Dock before close"
+    );
+    // Durable admission precedes native thread creation. Persist the descriptor
+    // when its original service observation arrives, without saving each token.
+    backend
+        .hub
+        .publish(|state| {
+            let mut created = state.sessions[0].as_ref().clone();
+            created.key.session = minipi_domain::SessionId::new("created");
+            created.summary.id = created.key.session.clone();
+            created.summary.session_file = None;
+            let created = Arc::new(created);
+            state.sessions.push(created.clone());
+            minipi_api::events::BackendEvent::SessionChanged(created)
+        })
+        .unwrap();
+    poll_app(&root, &mut visual);
+    visual.run_until_parked();
+    let before_locator = spy.lock().unwrap().workspace_captures.len();
+    for revision in 1..=2 {
+        backend
+            .hub
+            .publish(|state| {
+                let created = state
+                    .sessions
+                    .iter_mut()
+                    .find(|session| session.summary.id == minipi_domain::SessionId::new("created"))
+                    .unwrap();
+                let snapshot = Arc::make_mut(created);
+                snapshot.revision = revision;
+                snapshot.summary.session_file =
+                    Some("/selected/.minipi/codex/created.codex.jsonl".into());
+                minipi_api::events::BackendEvent::SessionChanged(created.clone())
+            })
+            .unwrap();
+        poll_app(&root, &mut visual);
+        visual.run_until_parked();
+        assert_eq!(
+            spy.lock().unwrap().workspace_captures.len(),
+            before_locator + 1,
+            "only the locator transition, not subsequent resource updates, persists the Dock"
+        );
+    }
+    assert!(
+        spy.lock()
+            .unwrap()
+            .workspace_captures
+            .last()
+            .unwrap()
+            .sessions
+            .iter()
+            .any(
+                |session| session.id == minipi_domain::SessionId::new("created")
+                    && session.summary.session_file.as_deref()
+                        == Some(std::path::Path::new(
+                            "/selected/.minipi/codex/created.codex.jsonl"
+                        ))
+            )
     );
     root.read_with(&visual, |root, cx| {
         let sessions = &root.selected.as_ref().unwrap().sessions;

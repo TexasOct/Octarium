@@ -32,8 +32,8 @@ use gpui_kit::{
     },
     div, px,
 };
+use minipi_api::commands::ExtensionAnswer;
 use minipi_domain::session::message::ExtensionMethod;
-use serde_json::{Value, json};
 
 use crate::{
     domain::{ConversationPhase, RuntimeState, SessionId, settings::locale::SupportedLocale},
@@ -59,11 +59,10 @@ pub(crate) type ImageSubmitSink =
 
 /// Delivers one extension-dialog reply to the shell's command path.
 ///
-/// The value is the raw Pi extension payload the dialog produced, such as
-/// `{"value": ...}`, `{"confirmed": ...}`, or `{"cancelled": true}`.
-/// `false` means the command path refused it, so the panel keeps the typed
-/// text and reports the refusal instead of pretending the dialog was answered.
-pub(crate) type ExtensionSink = Rc<dyn Fn(&SessionId, Value, &mut App) -> bool>;
+/// The answer is a typed Backend intent; native encoding belongs to the agent
+/// adapter. `false` means the command path refused admission, so the panel keeps
+/// the typed text and reports the refusal. Admission is not delivery confirmation.
+pub(crate) type ExtensionSink = Rc<dyn Fn(&SessionId, ExtensionAnswer, &mut App) -> bool>;
 
 /// Requests Stop for the owning session through the controller.
 ///

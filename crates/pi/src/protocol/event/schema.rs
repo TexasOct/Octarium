@@ -209,6 +209,7 @@ impl EventWire {
                 message: normalize_message(message),
             },
             KnownEventWire::MessageUpdate { delta } => {
+                let original_delta = delta.clone();
                 let delta = if delta.get("type").and_then(Value::as_str).is_some() {
                     serde_json::from_value::<MessageDeltaWire>(delta.clone())
                         .map(MessageDeltaWire::into_delta)
@@ -216,7 +217,9 @@ impl EventWire {
                 } else {
                     super::super::delta::unknown_delta(delta)
                 };
-                PiEvent::MessageUpdate { delta }
+                PiEvent::MessageUpdate {
+                    delta: crate::tools::delta(&original_delta, delta),
+                }
             }
             KnownEventWire::MessageEnd { message } => PiEvent::MessageEnd {
                 message: normalize_message(message),

@@ -10,6 +10,7 @@ use super::{
     RuntimeEventKind, RuntimeState, SessionPanel, SessionResource, TestAppContext, TimelineItem,
     TimelineMarker, activate, json, message, paint_revealed as paint, setup, setup_source,
     setup_with_source,
+    stream_adapters::{apply_pi_event, normalize_items},
 };
 use crate::{
     domain::{ConversationPhase, DiagnosticOrigin, StreamingMessage},
@@ -98,6 +99,8 @@ mod compaction;
 mod entry_appended;
 #[path = "transcript/groups.rs"]
 mod groups;
+#[path = "transcript/hooks.rs"]
+mod hooks;
 #[path = "transcript/payloads.rs"]
 mod payloads;
 #[path = "transcript/pending.rs"]
@@ -107,7 +110,7 @@ mod source_duration;
 #[path = "transcript/tagged_thinking.rs"]
 mod tagged_thinking;
 fn call(id: &str, arguments: serde_json::Value) -> TimelineItem {
-    TimelineItem::Message(NormalizedMessage::new(
+    let mut message = NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {
             id: id.into(),
@@ -116,7 +119,9 @@ fn call(id: &str, arguments: serde_json::Value) -> TimelineItem {
             argument_buffer: String::new(),
         }],
         json!({"role":"assistant"}),
-    ))
+    );
+    minipi_pi::tools::annotate(&mut message);
+    TimelineItem::Message(message)
 }
 
 fn install_source(
@@ -125,7 +130,7 @@ fn install_source(
     items: Vec<TimelineItem>,
     cx: &mut VisualTestContext,
 ) {
-    source.resource.conversation_mut().timeline = items;
+    source.resource.conversation_mut().timeline = normalize_items(items);
     source.publish(resource, cx);
     cx.run_until_parked();
 }
@@ -137,6 +142,7 @@ fn result(id: &str, text: &str) -> TimelineItem {
     );
     m.tool_call_id = Some(id.into());
     m.tool_name = Some("read".into());
+    minipi_pi::tools::annotate(&mut m);
     TimelineItem::Message(m)
 }
 fn thinking(text: &str) -> TimelineItem {
@@ -956,7 +962,8 @@ fn tool_only_stream_replaces_thinking_placeholder_when_action_arrives(cx: &mut T
     presentation_source.publish(&r, cx);
     paint(&p, cx);
     assert!(cx.update(|w, _| w.try_find("session-thinking-placeholder").is_some()));
-    presentation_source.resource.apply_session_event(
+    apply_pi_event(
+        &mut presentation_source.resource,
         (PiEvent::MessageUpdate {
             delta: minipi_domain::session::message::MessageDelta::ToolStart {
                 index: 7,
@@ -1702,9 +1709,7 @@ fn real_tool_events_repaint_status_without_body_changes_or_disclosure_loss(
             ActivityState::Failed,
         ),
     ] {
-        presentation_source
-            .resource
-            .apply_session_event((event).into());
+        apply_pi_event(&mut presentation_source.resource, (event).into());
         presentation_source.publish(&resource, cx);
         draw(&panel, cx);
         assert_eq!(key(&panel, 0, 0, cx), display);
@@ -2010,7 +2015,8 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 .timeline
                 .clear();
             cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
-            presentation_source.resource.apply_session_event(
+            apply_pi_event(
+                &mut presentation_source.resource,
                 (PiEvent::MessageStart {
                     message: NormalizedMessage::new(
                         MessageRole::Assistant,
@@ -2030,7 +2036,8 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 "another thought",
                 " \n\t",
             ] {
-                presentation_source.resource.apply_session_event(
+                apply_pi_event(
+                    &mut presentation_source.resource,
                     (PiEvent::MessageUpdate {
                         delta: minipi_domain::session::message::MessageDelta::ThinkingEnd {
                             index: 7,
@@ -2083,7 +2090,8 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                     });
                 }
             }
-            presentation_source.resource.apply_session_event(
+            apply_pi_event(
+                &mut presentation_source.resource,
                 (PiEvent::MessageStart {
                     message: NormalizedMessage::new(
                         MessageRole::Assistant,
@@ -2132,9 +2140,10 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                     assert!(w.try_find("session-working-time").is_some());
                 });
             }
-            presentation_source
-                .resource
-                .apply_session_event((PiEvent::AgentSettled).into());
+            apply_pi_event(
+                &mut presentation_source.resource,
+                (PiEvent::AgentSettled).into(),
+            );
             presentation_source.publish(&r, cx);
             draw(&p, cx);
             p.read_with(cx, |p, cx| {
@@ -4367,7 +4376,8 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     let TimelineItem::Message(mut start) = thinking("  first\n\tthought") else {
         unreachable!()
     };
-    presentation_source.resource.apply_session_event(
+    apply_pi_event(
+        &mut presentation_source.resource,
         (PiEvent::MessageStart {
             message: start.clone(),
         })
@@ -4390,7 +4400,8 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     cx.update(|w, cx| w.click(format!("{display}-header"), cx));
     draw(&p, cx);
     activate(&p, false, cx);
-    presentation_source.resource.apply_session_event(
+    apply_pi_event(
+        &mut presentation_source.resource,
         (PiEvent::MessageUpdate {
             delta: minipi_domain::session::message::MessageDelta::Thinking {
                 index: 0,
@@ -4421,12 +4432,14 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     start.blocks = vec![ContentBlock::Thinking(
         "  first\n\tthought\n  complete".into(),
     )];
-    presentation_source
-        .resource
-        .apply_session_event((PiEvent::MessageEnd { message: start }).into());
-    presentation_source
-        .resource
-        .apply_session_event((PiEvent::AgentSettled).into());
+    apply_pi_event(
+        &mut presentation_source.resource,
+        (PiEvent::MessageEnd { message: start }).into(),
+    );
+    apply_pi_event(
+        &mut presentation_source.resource,
+        (PiEvent::AgentSettled).into(),
+    );
     presentation_source.publish(&r, cx);
     draw(&p, cx);
     assert_eq!(key(&p, 0, 0, cx), display);
@@ -4452,7 +4465,8 @@ fn observed_stream_disclosure_survives_batched_completion_and_next_epoch(cx: &mu
     let TimelineItem::Message(start) = call("a", json!({"path":"file"})) else {
         unreachable!()
     };
-    presentation_source.resource.apply_session_event(
+    apply_pi_event(
+        &mut presentation_source.resource,
         (PiEvent::MessageStart {
             message: start.clone(),
         })
@@ -4489,9 +4503,7 @@ fn observed_stream_disclosure_survives_batched_completion_and_next_epoch(cx: &mu
             origin: DiagnosticOrigin::Unspecified,
         },
     ] {
-        presentation_source
-            .resource
-            .apply_session_event((event).into());
+        apply_pi_event(&mut presentation_source.resource, (event).into());
     }
     presentation_source.publish(&r, cx);
     draw(&p, cx);
@@ -4849,7 +4861,8 @@ fn valid_legacy_source_expansion_migrates_to_grouped_operation_and_stream_childr
     );
     activate(&old, false, cx);
     r.update(cx, |r, _| r.set_expanded("session-row-1", true));
-    presentation_source.resource.apply_session_event(
+    apply_pi_event(
+        &mut presentation_source.resource,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,

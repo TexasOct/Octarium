@@ -88,6 +88,395 @@ fn work_footer_is_a_stream_item_and_completed_time_precedes_the_next_user(cx: &m
 }
 
 #[gpui_kit::test]
+fn live_work_footer_stays_below_new_user_before_the_next_assistant_receipt(
+    cx: &mut TestAppContext,
+) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source
+        .resource
+        .apply_session_event(PiEvent::AgentStart.into());
+    for id in ["a", "b", "c"] {
+        let mut message = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Thinking(id.into())],
+            json!({}),
+        );
+        message.producer_message_id = Some(id.into());
+        source
+            .resource
+            .apply_session_event(PiEvent::MessageStart { message }.into());
+    }
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+    let footer_key = panel.read_with(cx, |panel, _| {
+        panel
+            .transcript
+            .presentation
+            .borrow()
+            .rows
+            .last()
+            .unwrap()
+            .key
+    });
+
+    let mut user = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("适配一下当前的 stop 能力".into())],
+        json!({}),
+    );
+    user.producer_message_id = Some("user".into());
+    source.resource.apply_session_event(
+        PiEvent::MessageStart {
+            message: user.clone(),
+        }
+        .into(),
+    );
+    source
+        .resource
+        .apply_session_event(PiEvent::MessageEnd { message: user }.into());
+    source.publish(&resource, cx);
+    paint(&panel, cx);
+    // Query the first rendered frame, without a later receipt or repeated draws.
+    cx.update(|window, _| {
+        let stream = window.within("session-conversation-list-viewport");
+        let user = stream.find("session-user-bubble").bounds();
+        let timer = stream.find("session-working-time").bounds();
+        assert!(
+            timer.top() >= user.bottom(),
+            "live footer must follow the new user bubble"
+        );
+        assert!(timer.bottom() < window.find("session-composer-column").bounds().top());
+    });
+    panel.read_with(cx, |panel, _| {
+        let presentation = panel.transcript.presentation.borrow();
+        let footer = presentation.rows.last().unwrap();
+        assert!(matches!(
+            footer.body,
+            crate::panel::presentation::DisplayBody::LiveWorkTimer
+        ));
+        assert_eq!(footer.key, footer_key);
+    });
+
+    let mut reply = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("正在适配".into())],
+        json!({}),
+    );
+    reply.producer_message_id = Some("reply".into());
+    source
+        .resource
+        .apply_session_event(PiEvent::MessageStart { message: reply }.into());
+    source.publish(&resource, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        let stream = window.within("session-conversation-list-viewport");
+        let user = stream.find("session-user-bubble").bounds();
+        let reply = stream.find("session-message-surface").bounds();
+        let timer = stream.find("session-working-time").bounds();
+        assert!(reply.top() >= user.bottom());
+        assert!(timer.top() >= reply.bottom());
+    });
+}
+
+#[gpui_kit::test]
+fn native_steering_user_stays_above_work_footer_at_every_receipt(cx: &mut TestAppContext) {
+    use minipi_pi::protocol::{DecodedRecord, decode_record};
+
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let assistant = json!({
+        "role": "assistant",
+        "content": [
+            {"type": "thinking", "thinking": "Checking the current implementation"},
+            {"type": "toolCall", "id": "read-a", "name": "read", "arguments": {"path": "a.rs"}},
+            {"type": "toolCall", "id": "read-b", "name": "read", "arguments": {"path": "b.rs"}},
+            {"type": "toolCall", "id": "read-c", "name": "read", "arguments": {"path": "c.rs"}}
+        ]
+    });
+    let user = json!({
+        "role": "user",
+        "content": [{"type": "text", "text": "适配一下当前的 stop 能力"}]
+    });
+    let apply = |source: &mut crate::resource::fixture::PresentationSource, record: Value| {
+        let DecodedRecord::Event(event) = decode_record(record) else {
+            panic!("expected a native Pi event")
+        };
+        source.resource.apply_session_event((*event).into());
+    };
+    for record in [
+        json!({"type": "agent_start"}),
+        json!({"type": "turn_start"}),
+        json!({"type": "message_start", "message": assistant}),
+        json!({"type": "queue_update", "steering": ["适配一下当前的 stop 能力"], "followUp": []}),
+        json!({"type": "message_end", "message": assistant}),
+    ] {
+        apply(&mut source, record);
+    }
+    for id in ["read-a", "read-b", "read-c"] {
+        let result = json!({
+            "role": "toolResult", "toolCallId": id, "toolName": "read",
+            "content": [{"type": "text", "text": "file contents"}], "isError": false
+        });
+        for record in [
+            json!({"type": "tool_execution_start", "toolCallId": id, "toolName": "read", "args": {"path": "file.rs"}}),
+            json!({"type": "tool_execution_end", "toolCallId": id, "toolName": "read", "result": {"content": [{"type": "text", "text": "file contents"}]}, "isError": false}),
+            json!({"type": "message_start", "message": result}),
+            json!({"type": "message_end", "message": result}),
+        ] {
+            apply(&mut source, record);
+        }
+    }
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    draw(&panel, cx);
+
+    for record in [
+        json!({"type": "turn_end", "message": assistant, "toolResults": []}),
+        json!({"type": "turn_start"}),
+        json!({"type": "queue_update", "steering": [], "followUp": []}),
+        json!({"type": "message_start", "message": user}),
+        json!({"type": "message_end", "message": user}),
+    ] {
+        let expects_user = matches!(
+            record["type"].as_str(),
+            Some("message_start" | "message_end")
+        );
+        apply(&mut source, record);
+        source.publish(&resource, cx);
+        // Consume only the resource's wake, without a later assistant receipt.
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        if expects_user {
+            panel.read_with(cx, |panel, _| {
+                use crate::panel::presentation::DisplayBody;
+                let projection = panel.transcript.activity_groups.borrow();
+                assert!(matches!(
+                    projection.rows.last().unwrap().body,
+                    DisplayBody::LiveWorkTimer
+                ));
+                assert!(matches!(
+                    projection.rows[projection.rows.len() - 2].body,
+                    DisplayBody::Prose {
+                        role: MessageRole::User,
+                        ..
+                    }
+                ));
+            });
+            cx.update(|window, _| {
+                let stream = window.within("session-conversation-list-viewport");
+                let user = stream.find("session-user-bubble").bounds();
+                let timer = stream.find("session-working-time").bounds();
+                assert!(
+                    timer.top() >= user.bottom(),
+                    "native steering footer must follow the user on its first frame"
+                );
+            });
+        }
+    }
+
+    let reply = json!({
+        "role": "assistant",
+        "content": [
+            {"type": "thinking", "thinking": "Checking the requested change"},
+            {"type": "text", "text": "I will update the stop behavior."}
+        ]
+    });
+    for record in [
+        json!({"type": "message_start", "message": reply}),
+        json!({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 1, "delta": " Then verify it."}}),
+        json!({"type": "message_end", "message": reply}),
+    ] {
+        apply(&mut source, record);
+        source.publish(&resource, cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let reply_index = panel.read_with(cx, |panel, _| {
+            use crate::panel::presentation::DisplayBody;
+            let projection = panel.transcript.activity_groups.borrow();
+            let user = projection
+                .rows
+                .iter()
+                .position(|row| {
+                    matches!(
+                        row.body,
+                        DisplayBody::Prose {
+                            role: MessageRole::User,
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            let reply = projection
+                .rows
+                .iter()
+                .rposition(|row| {
+                    matches!(
+                        row.body,
+                        DisplayBody::Prose {
+                            role: MessageRole::Assistant,
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            assert!(
+                user < reply,
+                "the steering request must precede its reply on the first frame"
+            );
+            reply
+        });
+        cx.update(|window, _| {
+            let mut stream = window.within("session-conversation-list-viewport");
+            let user = stream.find("session-user-bubble").bounds();
+            let reply = stream
+                .within(format!("session-reading-column-{reply_index}"))
+                .find("session-message-prose")
+                .bounds();
+            assert!(
+                user.bottom() <= reply.top(),
+                "the reply must not paint above its request"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn late_prompt_history_keeps_reply_below_user_on_the_first_frame(cx: &mut TestAppContext) {
+    use minipi_domain::session::{
+        conversation::HistoryApplyMode,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    };
+
+    use crate::panel::presentation::DisplayBody;
+
+    for identified in [false, true] {
+        let (mut source, resource, panel, visual) = setup_source(cx, 0);
+        let user = NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("request".into())],
+            json!({"role":"user","content":"request"}),
+        );
+        let mut reply = NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![
+                ContentBlock::Thinking("checking".into()),
+                ContentBlock::Text("reply".into()),
+            ],
+            json!({"role":"assistant","content":"reply"}),
+        );
+        if identified {
+            reply.producer_message_id = Some("reply".into());
+        }
+        source
+            .resource
+            .apply_session_event(PiEvent::AgentStart.into());
+        source.resource.apply_session_event(
+            PiEvent::MessageStart {
+                message: reply.clone(),
+            }
+            .into(),
+        );
+        source
+            .resource
+            .apply_session_event(minipi_domain::session::event::SessionEvent::Unknown {
+                event_type: Some("session_state".into()),
+                raw: json!({"type":"session_state"}),
+            });
+        source.publish(&resource, visual);
+        activate(&panel, true, visual);
+        draw(&panel, visual);
+        let saved = |id: &str, message| SessionEntry {
+            meta: EntryMeta::new(Some(id.into()), None, None, json!({})),
+            kind: SessionEntryKind::Message(message),
+        };
+        source.resource.apply_labeled_history_batch(
+            HistoryBatch {
+                entries: vec![saved("user", user.clone())],
+                leaf_id: Some("user".into()),
+                usage: None,
+                hooks: vec![],
+                hook_retention: None,
+            },
+            HistoryApplyMode::Incremental,
+        );
+        for step in 0..3 {
+            if step == 1 {
+                source.resource.apply_session_event(
+                    PiEvent::MessageEnd {
+                        message: reply.clone(),
+                    }
+                    .into(),
+                );
+            } else if step == 2 {
+                source.resource.apply_labeled_history_batch(
+                    HistoryBatch {
+                        entries: vec![saved("user", user.clone()), saved("reply", reply.clone())],
+                        leaf_id: Some("reply".into()),
+                        usage: None,
+                        hooks: vec![],
+                        hook_retention: None,
+                    },
+                    HistoryApplyMode::Full,
+                );
+            }
+            source.publish(&resource, visual);
+            // Assert the first scheduled frame, without another receipt or a
+            // forced multi-frame paint that could hide transient misplacement.
+            visual.update(|window, cx| window.simulate_next_frame(cx));
+            visual.run_until_parked();
+            let reply_index = panel.read_with(visual, |panel, _| {
+                let projection = panel.transcript.activity_groups.borrow();
+                let user = projection
+                    .rows
+                    .iter()
+                    .position(|row| {
+                        matches!(
+                            row.body,
+                            DisplayBody::Prose {
+                                role: MessageRole::User,
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                let reply = projection
+                    .rows
+                    .iter()
+                    .position(|row| {
+                        matches!(
+                            row.body,
+                            DisplayBody::Prose {
+                                role: MessageRole::Assistant,
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                assert!(
+                    user < reply,
+                    "identified={identified} step={step}: reply precedes prompt"
+                );
+                reply
+            });
+            visual.update(|window, _| {
+                let mut stream = window.within("session-conversation-list-viewport");
+                let user = stream.find("session-user-bubble").bounds();
+                let timer = stream.find("session-working-time").bounds();
+                let reply = stream
+                    .within(format!("session-reading-column-{reply_index}"))
+                    .find("session-message-prose")
+                    .bounds();
+                assert!(user.bottom() <= reply.top(), "reply painted before prompt");
+                assert!(
+                    reply.bottom() <= timer.top(),
+                    "work footer painted before reply"
+                );
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn settled_work_time_does_not_restart_for_late_notifications(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let start = cx.executor().now();

@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 
 use minipi_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestId, SessionKey, Wake,
-    WorkspaceKey,
+    WorkspaceKey, commands::ExtensionAnswer,
 };
 
 use super::{
@@ -321,12 +321,6 @@ impl SessionController {
             .cloned()
             .ok_or(CommandFeedback::NotRunning)?;
         let command = match &request {
-            minipi_domain::session::subagents::SubagentInspectionRequest::Legacy(request) => {
-                Command::InspectSubagent {
-                    lease,
-                    request: request.clone(),
-                }
-            }
             minipi_domain::session::subagents::SubagentInspectionRequest::Observation(request) => {
                 Command::InspectSubagentObservation {
                     lease,
@@ -422,18 +416,9 @@ impl SessionController {
             .expect("authority required")
             .refresh_observations();
         let result = self.backend_key(id).and_then(|session| {
-            let (source, workspace_root) =
-                self.resource(id)
-                    .expect("retained opening")
-                    .read_with(cx, |resource, _| {
-                        let source = resource
-                            .summary()
-                            .session_file
-                            .clone()
-                            .map(minipi_api::commands::SessionOpenSource::SavedFile)
-                            .unwrap_or(minipi_api::commands::SessionOpenSource::Pathless);
-                        (source, resource.summary().workspace_root.clone())
-                    });
+            let owned = &self.sessions[id];
+            let source = owned.opening_source.clone().map_err(feedback)?;
+            let workspace_root = owned.opening_workspace_root.clone();
             let command = match self.sessions[id].initial_state.clone() {
                 Some(initial) => Command::OpenSessionInitialized {
                     session,
@@ -650,10 +635,9 @@ impl SessionController {
     pub(super) fn respond_backend_extension<C: AppContext>(
         &mut self,
         id: &SessionId,
-        value: serde_json::Value,
+        answer: ExtensionAnswer,
         cx: &mut C,
     ) -> Result<(), CommandFeedback> {
-        use minipi_api::commands::ExtensionAnswer;
         if self
             .backend_authority
             .as_ref()
@@ -686,16 +670,6 @@ impl SessionController {
                 .clone();
             Ok::<_, CommandFeedback>((lease, version, request))
         })?;
-        let answer = if value.get("cancelled").and_then(serde_json::Value::as_bool) == Some(true) {
-            ExtensionAnswer::Cancel
-        } else if let Some(confirmed) = value.get("confirmed").and_then(serde_json::Value::as_bool)
-        {
-            ExtensionAnswer::Confirm(confirmed)
-        } else if let Some(text) = value.get("value").and_then(serde_json::Value::as_str) {
-            ExtensionAnswer::Text(text.into())
-        } else {
-            return Err(CommandFeedback::InvalidCommand);
-        };
         self.retain_backend_command(
             id,
             Command::RespondToExtension {
@@ -1150,10 +1124,9 @@ impl SessionController {
                         && inspection.request == *request
                     {
                         inspection.state = match result {
-                            Ok(
-                                CommandResult::InspectionDispatched { .. }
-                                | CommandResult::ObservationInspectionDispatched { .. },
-                            ) => super::inspection::InspectionDispatchState::Sent,
+                            Ok(CommandResult::ObservationInspectionDispatched { .. }) => {
+                                super::inspection::InspectionDispatchState::Sent
+                            }
                             Err(error) => super::inspection::InspectionDispatchState::Unavailable(
                                 feedback(error.clone()),
                             ),

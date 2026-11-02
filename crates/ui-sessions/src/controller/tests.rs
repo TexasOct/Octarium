@@ -1,3 +1,4 @@
+mod discovered_opening;
 mod driver;
 mod no_prompt_fixture;
 mod owner;
@@ -473,6 +474,7 @@ mod performance {
 mod close;
 mod commands;
 mod deferred;
+mod extension_answers;
 mod idle;
 mod inspection;
 mod opening;

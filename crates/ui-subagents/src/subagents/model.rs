@@ -5,8 +5,8 @@ use minipi_domain::session::subagents::{
     SubagentActivity, SubagentHostStep, SubagentInspection, SubagentNode, SubagentNodeKind,
     SubagentSnapshot, SubagentState,
     observation::{
-        ObservationFreshness, ObservationInspection, ObservationNode, ObservationNodeKind,
-        ObservationSnapshot, ObservationTarget,
+        InspectProducer, ObservationFreshness, ObservationIdentity, ObservationInspection,
+        ObservationNode, ObservationNodeKind, ObservationSnapshot, ObservationTarget,
     },
 };
 
@@ -35,8 +35,7 @@ fn folded_step(node: &SubagentNode) -> Option<&SubagentNode> {
         && child.state == node.state
         && child.host_step.is_none()
         && node.host_step.is_none()
-        && child.observation_target.is_none()
-        && node.observation_target.is_none()
+        && child.observation_target == node.observation_target
     {
         Some(child)
     } else {
@@ -137,22 +136,28 @@ pub(super) fn inventory_rows(
     inventory_rows_with_tree(inventory, observed, collapsed, false)
 }
 
+pub(super) fn independent(snapshot: Option<&ObservationSnapshot>) -> bool {
+    snapshot.is_some_and(|s| s.inventory_mode.as_deref() == Some("independent-companion"))
+}
+
 pub(super) fn inventory_rows_with_tree(
     inventory: Option<&SubagentSnapshot>,
     observed: Option<&ObservationSnapshot>,
     collapsed: &HashSet<String>,
     full_tree: bool,
 ) -> Vec<Row> {
-    // Independent captures deliberately have no execution-owned inventory link.
-    // Preserve both evidence sets without guessing which rows describe one run.
+    // A job without observation evidence is not a browsable child conversation,
+    // including before observer discovery or on unsupported runtimes.
+    if observed.is_none() {
+        return Vec::new();
+    }
+    // The browser lists conversations, not the producer's internal jobs. These
+    // independent captures have no execution-owned inventory link: only show
+    // their exact session identities, including when the capture set is empty.
     if let Some(snapshot) = observed
         && snapshot.inventory_mode.as_deref() == Some("independent-companion")
     {
-        let mut result = inventory
-            .map(|s| legacy_rows(s, collapsed, full_tree))
-            .unwrap_or_default();
-        result.extend(observation_rows(snapshot, collapsed, full_tree));
-        return result;
+        return observation_rows(snapshot, collapsed, full_tree);
     }
     let companion = observed.is_some_and(|s| {
         matches!(
@@ -172,35 +177,38 @@ pub(super) fn inventory_rows_with_tree(
     let advertised: std::collections::HashMap<_, _> = observed
         .into_iter()
         .flat_map(|s| observed_rows(s, &HashSet::new()))
-        .filter_map(|row| Some((row.observation?, row.freshness)))
+        .filter_map(|row| Some((row.observation?.identity, row.freshness)))
         .collect();
+    // Display correspondence follows the child conversation, never the capture
+    // connection: a rotated epoch must not drop a proven link and re-append the
+    // same child as a second card. Authority still revalidates the epoch.
     let marker_valid = inventory
         .and_then(|s| s.observation_companion.as_ref())
         .zip(observed)
         .is_some_and(|(marker, s)| {
-            marker.version == 1
-                && marker.owner_session_uuid == s.owner_session_uuid
-                && marker.epoch == s.epoch
+            marker.version == 1 && marker.owner_session_uuid == s.owner_session_uuid
         });
     for row in &mut result {
-        if !marker_valid
-            || !row
-                .observation
-                .as_ref()
-                .is_some_and(|t| advertised.contains_key(t))
-        {
+        let Some(identity) = row
+            .observation
+            .as_ref()
+            .filter(|_| marker_valid)
+            .map(|target| target.identity.clone())
+        else {
             row.observation = None;
-        } else {
-            row.freshness = row
-                .observation
-                .as_ref()
-                .and_then(|target| advertised.get(target).copied().flatten());
+            continue;
+        };
+        match advertised.get(&identity) {
+            Some(freshness) => row.freshness = *freshness,
+            // A link without a capture in the live snapshot grants no detail.
+            None => row.observation = None,
         }
     }
     let linked: HashSet<_> = inventory
         .into_iter()
         .flat_map(|s| rows(s, &HashSet::new()))
         .filter_map(|row| row.observation)
+        .map(|target| target.identity)
         .collect();
     if let Some(snapshot) = observed {
         use minipi_domain::session::subagents::observation::ObservationExecution;
@@ -211,20 +219,16 @@ pub(super) fn inventory_rows_with_tree(
             }
             fn unlinked(
                 mut node: ObservationNode,
-                epoch: &str,
-                linked: &HashSet<ObservationTarget>,
+                linked: &HashSet<ObservationIdentity>,
             ) -> Option<ObservationNode> {
-                if linked.contains(&ObservationTarget {
-                    identity: node.identity.clone(),
-                    epoch: epoch.to_owned(),
-                }) {
+                if linked.contains(&node.identity) {
                     return None;
                 }
                 let had_children = !node.children.is_empty();
                 node.children = node
                     .children
                     .into_iter()
-                    .filter_map(|child| unlinked(child, epoch, linked))
+                    .filter_map(|child| unlinked(child, linked))
                     .collect();
                 if node.kind == ObservationNodeKind::Run && had_children && node.children.is_empty()
                 {
@@ -232,7 +236,7 @@ pub(super) fn inventory_rows_with_tree(
                 }
                 Some(node)
             }
-            let Some(root) = unlinked(root.clone(), &snapshot.epoch, &linked) else {
+            let Some(root) = unlinked(root.clone(), &linked) else {
                 continue;
             };
             let mut foreground = snapshot.clone();
@@ -326,10 +330,38 @@ fn observation_rows(
         }
     }
     let mut rows = Vec::new();
-    for root in &snapshot.roots {
+    for root in presented_captures(&snapshot.roots) {
         visit(root, snapshot, 0, collapsed, &mut rows, full_tree);
     }
     rows
+}
+
+/// One child conversation is one card: a producer that reconnects reports the
+/// same `run_id` under a new capture node id, so the freshest connection
+/// replaces the stale one instead of repeating the child.
+fn presented_captures(roots: &[ObservationNode]) -> Vec<&ObservationNode> {
+    fn rank(node: &ObservationNode) -> u8 {
+        match node.freshness {
+            Some(ObservationFreshness::Live) => 3,
+            Some(ObservationFreshness::LastKnown) => 2,
+            Some(ObservationFreshness::Disconnected) => 1,
+            None => 0,
+        }
+    }
+    let mut kept: Vec<&ObservationNode> = Vec::new();
+    for root in roots {
+        match kept
+            .iter()
+            .position(|presented| presented.identity.same_child(&root.identity))
+        {
+            // Equal freshness keeps the later root: roots are published in
+            // capture order, so the later connection is the current one.
+            Some(index) if rank(root) >= rank(kept[index]) => kept[index] = root,
+            Some(_) => {}
+            None => kept.push(root),
+        }
+    }
+    kept
 }
 
 pub(super) fn adapt_inspection(inspection: &ObservationInspection) -> SubagentInspection {
@@ -376,6 +408,8 @@ pub(super) fn saved_inspection(
         reply: ObservationInspectReply {
             stream: None,
             history: None,
+            // Saved details are MiniPi's own retained evidence, not plugin previews.
+            producer: Some(InspectProducer::Capture),
             execution_error: None,
             kind: "minipi.subagents.saved-detail".into(),
             version: 1,
@@ -419,6 +453,12 @@ pub(super) fn observation_source(
     inspection: &ObservationInspection,
     tab: DetailTab,
 ) -> Option<String> {
+    // An explicit plugin reply describes status only; its preview blocks never
+    // stand in for this child's transcript. Unmarked legacy replies keep the
+    // documented literal fallback.
+    if tab == DetailTab::Transcript && inspection.reply.producer == Some(InspectProducer::Plugin) {
+        return None;
+    }
     if tab == DetailTab::Transcript
         && inspection.history.is_none()
         && inspection.reply.stream.is_some()

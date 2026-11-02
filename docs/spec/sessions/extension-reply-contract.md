@@ -89,6 +89,22 @@ Duplicate answers, observer drop, retained outcome lookup and resync cannot repl
 accepted sends. Pre-execution cancellation sends nothing. No environment key,
 persistence schema or client draft owner changes in this seam.
 
+### Producer-cleared request
+
+An adapter may publish `SessionEvent::ExtensionRequestResolved { id }` when its
+producer has withdrawn or finished the exact blocking request. Normal session and
+runtime-generation routing applies first. Only a matching current request ID clears
+the dialog and absolute deadline; Backend reconciles and retires its eligible
+reply version. Foreign, stale and replacement IDs cannot clear the current owner.
+Duplicate resolution is idempotent. This event carries no answer or expiry receipt,
+sends no native reply and does not mean the turn settled: only WaitingForInput
+returns to Streaming/Running. Adapters must use lifetime-unique local request IDs
+within a generation so an old resolution cannot target a replacement.
+
+Codex additionally matches native thread and the original JSON request ID type
+before publishing this neutral event. See the
+[version-matched protocol investigation](../../plans/10-29-agent-adapter/codex-startup-and-server-requests.md).
+
 ## 4. Validation and error matrix
 
 | Condition | Result and effects |

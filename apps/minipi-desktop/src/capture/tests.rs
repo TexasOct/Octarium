@@ -6,7 +6,7 @@ use minipi_ui_app::client::*;
 
 use super::*;
 #[test]
-fn initial_readback_preserves_slots_but_only_seeds_owned_saved_history() {
+fn initial_readback_seeds_owned_saved_and_pathless_history_without_discovery() {
     use minipi_domain::workspace::*;
     let root = std::env::current_dir().unwrap();
     let workspace = WorkspaceId::parse("readback").unwrap();
@@ -49,13 +49,20 @@ fn initial_readback_preserves_slots_but_only_seeds_owned_saved_history() {
     );
     let restored = restored_saved(&snapshot, &metadata);
     assert_eq!(dock_from_gpui(&restored.layout.dock), snapshot.dock);
-    assert_eq!(restored.sessions.len(), 1);
-    assert_eq!(restored.sessions[0].id, ids[0]);
-    assert_eq!(restored.sessions[0].prompt, "draft λ");
-    assert_eq!(
-        restored.sessions[0].summary.session_file,
-        Some(root.join("history.jsonl"))
+    assert_eq!(restored.sessions.len(), 2);
+    let saved = restored
+        .sessions
+        .iter()
+        .find(|seed| seed.id == ids[0])
+        .unwrap();
+    assert!(
+        restored
+            .sessions
+            .iter()
+            .any(|seed| seed.id == ids[1] && seed.summary.session_file.is_none())
     );
+    assert_eq!(saved.prompt, "draft λ");
+    assert_eq!(saved.summary.session_file, Some(root.join("history.jsonl")));
     assert_eq!(
         snapshot.sessions[&ids[1]].history,
         SessionHistoryState::Pathless

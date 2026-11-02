@@ -36,15 +36,25 @@ public `turn_end` message/result receipts supply canonical IDs; compacted result
 receipts are joined through their actual committed tool-call identity, not array
 position, text, timestamps or object equality. `getBranch()`/`getLeafId()` provide
 bounded inline active history (200 entries / 256 KiB), never an inferred delegated
-task, `sessionFile` read grant or final execution leaf. History can be incomplete
-until later turn/settlement snapshots. `agent_settled` means paused session work,
+task, `sessionFile` read grant or final execution leaf. The assistant
+`message_start` hook reads the committed branch before that assistant enters
+history: user `message_end` handlers precede SDK persistence and miss the first
+prompt. Frame sends retain that snapshot until the next safe lifecycle boundary,
+so an assistant awaiting its `turn_end` receipt does not appear in both history
+and the live stream. No provisional user entry ID is synthesized. History can be
+incomplete until assistant start or turn/settlement snapshots. `agent_settled`
+means paused session work,
 not successful plugin execution; disconnect retains state and retracts freshness.
 
 The capture namespace is `providerId:"pi-session-observer"`, with actual child
 session ID as `runId` and an observer-allocated capture ID as `nodeId`. These are
 not plugin run/node/attempt identities. Snapshot
 `inventoryMode:"independent-companion"` keeps the producer's bounded native tree
-and all independent captures visible side by side. No inventory link, parent
+as internal runtime evidence. The browser and its count expose only captured
+child conversations, including in the full-tree presentation. An empty or absent
+capture feed never falls back to plugin job rows. Child labels come from their
+own session name, first user request, or a short session ID; current tool names
+come from that child's tool lifecycle. No inventory link, parent
 relationship, foreground/async mode or deduplication is guessed from names,
 paths, labels or tool timing. Exact owner/epoch/capture fencing still applies.
 
@@ -67,10 +77,11 @@ on replacement/shutdown; a retained child cannot reconnect to a new owner.
 Coverage stays incomplete. External-runner streaming, exact execution joins and
 outcomes, delegated task/output attribution, steering of independent captures,
 exact fork/attempt boundaries, saved capture discovery and post-parent-exit
-streaming are unsupported. Session captures may appear separately from their
-unlinked inventory rows. The existing legacy/native inspection and validated
-producer observation decoders remain available; the detailed execution-owned
-identity, artifact, history handoff and control contracts below apply only when
+streaming are unsupported. Native async inventory remains available internally,
+but its unlinked job rows are not conversation-browser entries. Its former
+inspect RPC and preview-stream path are removed. Validated observation is the
+only detail transport; the detailed execution-owned identity, artifact, history
+handoff and control contracts below apply only when
 those producers actually supply the evidence, not automatically to the independent
 companion.
 
@@ -97,15 +108,15 @@ bytes stay unchanged. Local evidence currently uses Pi 1.4.0 / pi-subagents
 - Backend resource routing admits owner/session/runtime generation before
   projection. The controller facade chooses a typed inspection target. In the
   attached typed path the backend owns discovery, dispatch, cancellation and
-  deadline settlement for both protocols; it borrows the existing runtime lease.
+  deadline settlement for observation; it borrows the existing runtime lease.
 - The existing retained Subagents Entity renders the feed across Dock and sidebar
   placements. Display row keys are not command targets.
 
 Active transport crosses `minipi_agent_protocol::SubagentObserver`, independently of passive
 `SubagentEvents`. Pi exposes the optional port and normalizes bounded discovery
 into typed capabilities; an absent port or missing discovered operation refuses
-active work without suppressing passive facts. Legacy run/child IDs, observed
-identity/epoch, original request ID, limits and receipt-only uncertainty probes
+active work without suppressing passive facts. Exact observation identity/epoch,
+original request ID, limits and receipt-only uncertainty probes
 cross this seam unchanged. Dispatch receipts remain distinct from producer
 acceptance/delivery receipts. Boxed composition preserves `None`; reserved
 composition checks its current execution claim before every active send.
@@ -156,8 +167,8 @@ Decode these before legacy async-v1. With negotiated
 `eventMonitoring.inventory="full-tree"`, the observation snapshot declares
 `inventoryMode:"full-tree-companion"`: the complete legacy async inventory stays
 canonical, and the bounded observation feed supplies stream/detail companions.
-Preserve uncaptured historical, workflow, host and nested rows and their legacy
-inspection routes. The full snapshot may carry
+Preserve uncaptured historical, workflow, host and nested inventory rows, without
+restoring their retired inspection routes. The full snapshot may carry
 `observationCompanion:{version:1,ownerSessionUuid,epoch}`. A node may carry an
 optional full `observationTarget` only from the producer's actual execution-owned
 session/run/step/capture registration. Validate owner/provider/epoch and identity
@@ -167,9 +178,9 @@ budget, without removing inventory nodes. The companion's inventory mode still
 identifies canonical inventory when the optional full-frame marker is omitted.
 Union a foreground companion only when its exact target is absent from inventory;
 same-name executions are not duplicates. A link outside current admitted companion
-membership keeps the legacy read route. Legacy producers retain their existing
-decoders and commands. Compatible unknown JSON fields survive exact live detail
-source retention.
+membership cannot authorize a detail read. Native async producers retain their
+inventory decoder, not a separate inspect command or preview stream. Compatible
+unknown JSON fields survive exact live observation detail source retention.
 
 `ping.capabilities.eventMonitoring` advertises version 1, stream 1, inventory
 `full-tree`, transport `registered-atomic-snapshot` and the negotiated epoch.
@@ -199,13 +210,14 @@ there is no idle retry, dormant-runtime start or relaxed detail admission.
 
 ## Admission and retention
 
-The controller's `SubagentInspectionTarget` chooses the protocol without parsing
-display IDs. Live admission requires an already-running matching generation,
+The controller's `SubagentInspectionTarget` carries an exact observation target
+without parsing display IDs. Live admission requires an already-running matching generation,
 open owner resource, no registration/retirement barrier, current epoch and exact
 node membership. Recheck immediately before transport admission. The existing
-`InspectSubagent` command/result retain their legacy payload. Observation uses
-`InspectSubagentObservation` / `ObservationInspectionDispatched`, sharing the
+inspection command/result pair is
+`InspectSubagentObservation` / `ObservationInspectionDispatched`, using the
 backend's pending-discovery owner and `CancelSubagentInspection` withdrawal.
+There is no native async inspect command, legacy reply cache or preview renderer.
 The UI validates the original typed request and current lease on completion.
 Fresh command discovery must identify the actual extension command. New targets use
 `/minipi-subagents-inspect <unpadded-base64url-json>`; arbitrary separators in
@@ -258,7 +270,7 @@ or releasing a backend runtime; owner retirement and liveness keep that authorit
 Producer inventory caps are 50 roots, 1,024 nodes, depth 16 and 60 KiB JSON.
 Inventory/control widgets retain their 64 KiB native cap. Only exact observation
 inspection widgets have a 1 MiB cap (producer budget 1,000 KiB, leaving bridge
-metadata headroom); legacy inspection bounds are unchanged. Identity/epoch fields
+metadata headroom). No separate legacy inspection budget remains. Identity/epoch fields
 and counters are validated.
 Counter values stay in the JavaScript safe-integer range; presentation additions
 use saturation rather than trusting incoming omission sums.
@@ -327,6 +339,20 @@ coherent canonical batch until actual commit IDs reconcile them. Live evidence
 and manual Refresh remain readable; a broken commit adapter can delay canonical
 adoption. Temporary rows never become canonical history records.
 
+One observed child conversation owns one row and one pane. A capture node id
+names the connection that currently carries a child, so a reconnect replaces the
+presentation of that child instead of adding a second card, and a restored epoch
+keeps an existing link instead of appending the capture again. Presentation
+follows the child across captures; dispatch, inspection and steer still address
+the exact live capture.
+
+Child conversation content uses validated typed canonical history and MiniPi's
+own bounded capture frames. An inspect reply names its producer. A plugin may
+authorize canonical history through its validated locator, but its preview
+messages, task, final output and live projections never enter the conversation
+stream. A child without capture or admitted canonical history shows an explicit
+unavailable state instead of plugin text that would merely look like a conversation.
+
 Main and child conversations use the same borrowed `TranscriptRead` and row
 renderer. Observed messages enter its producer-keyed `LiveMessage` tail rather
 than being inserted into the canonical timeline. Canonical and live revisions
@@ -380,16 +406,16 @@ distinct from byte-exact live RPC source. Box observation history inside
 
 ### Complete local child conversations
 
-When a live legacy or observed inspection supplies an exact absolute
+When a live observation inspection supplies an exact absolute
 `history.sessionFile` and session ID, the backend hydrates its complete
 current-format session file on the existing opening worker pool. Verified file
 capture and header validation precede replay; owner, runtime lease, exact target
-and (for observed targets) epoch admission are checked before scheduling and
+and epoch admission are checked before scheduling and
 again before adopting results. No runtime is started for history loading.
 The producer authorizes the path against its artifact roots; the native reader
 uses that exact path and never infers a filename from an agent label.
 
-Legacy execution-owned observations may publish optional `history.executionLeafId`,
+Execution-owned observation producers may publish optional `history.executionLeafId`,
 captured from that child's SessionManager when its execution settles, including
 queued message commit reconciliation. Current independent public-extension
 captures supply neither this execution boundary nor `history.sessionFile`. This is distinct from the bounded wire tail's
@@ -425,8 +451,8 @@ manual inspection retries registration. A successful later read clears read
 failure without hiding a still-failed watcher. Terminal status alone does not
 unsubscribe: the final canonical commit must still be adopted while the reader
 remains registered. Close/withdrawal, eviction, lease/epoch invalidation and
-backend teardown release watches. Both child
-protocols use the shared session transcript renderer. Its update evidence and
+backend teardown release watches. Child conversations
+use the shared session transcript renderer. Its update evidence and
 Copy source include the actual validated batch, independently of the bounded
 wire tail. Replay selects the active ancestry and preserves original record IDs
 and JSON; it does not present abandoned branches as the current conversation.
@@ -504,7 +530,12 @@ are not offered as selectable main conversations.
 
 `WorkspaceTabKey::Agent { session_id, identity }` and `MiniPiAgentPanel` identify a
 Dock view. Its payload is `{kind:"agent", sessionId, identity}`; the nested identity
-contains only ownerSessionUuid/providerId/runId/nodeId. Owner must equal sessionId.
+contains only ownerSessionUuid/providerId/runId/nodeId. `sessionId` is the logical
+MiniPi parent; `ownerSessionUuid` is the native runtime owner and may differ.
+Dock decoding validates their shapes without granting runtime authority. UI read
+preflight compares the target with the adopted observation's owner, epoch and
+exact node. Backend admission binds that native owner to the logical resource's
+current runtime. Legacy async identities retain their logical-owner equality.
 Epoch, control routes, drafts and runtime leases are never restored from this wire.
 
 `Command::SteerSubagentObservation { lease, request }` returns
@@ -592,13 +623,16 @@ parent queues remain controlled by their original owner.
 
 The selected tree row's lower inspector shows a fixed child-facts block, not the
 delegated task prompt or a prompt expansion control. Transcript, Output and Raw
-remain without tabs. Model, provider, recorded thinking level and latest request
-context tokens keep stable labelled rows; validated active-ancestry history
-supplies their values. Missing values display the localized unavailable state;
-parent settings never supply child defaults. Context uses the main session's
-usage projection (prompt input plus cache reads/writes, total-token fallback),
-not a measurement of the currently assembled prompt. Compute these facts when
-history changes, not on every animation frame. An observed Agent leaf offers the
+remain without tabs. Model, provider, recorded thinking level and context usage
+keep stable labelled rows. Public captures send current child-owned runtime
+metadata from `ctx.model`, `pi.getThinkingLevel()` and `ctx.getContextUsage()` in
+bounded `stream.metadata`, refreshed on lifecycle events including model changes
+and compaction. Context usage is the SDK's estimated occupancy, not cumulative
+usage; an unknown reading clears the previous count. Validated active-ancestry
+history supplies recorded facts when runtime metadata is absent, using the main
+session's usage projection for recorded request tokens. Missing values display
+the localized unavailable state; parent settings never supply child defaults.
+Compute these facts when evidence changes, not on every animation frame. An observed Agent leaf offers the
 text-labelled “打开对话” / “Open conversation” action. Run/workflow/host wrappers and legacy rows
 without an exact observation identity do not invent a child target.
 
@@ -616,12 +650,13 @@ The button calls the exact-target `OpenAgentSink`, which routes through app UI
 `Intent::Agent` → `SelectedFeatures::open_agent` →
 `minipi_ui_subagents::host::agent_key` and the current workspace Dock, reusing
 `WorkspaceTabKey::Agent` with the full owner/provider/run/node identity.
-The child view renders returned structured messages directly, with user bubbles,
-assistant Markdown and attributed tool messages. Structured messages take
-precedence over an alternative plain transcript for both display and Copy.
-Plain transcript fallback remains literal. Without a transcript, show available
-task/output separately; never fabricate messages from final output or delivery
-receipts. Field errors remain visible; ordinary history-limit and truncation
+The child view uses the shared transcript renderer for admitted canonical history
+and capture evidence, with user bubbles, assistant Markdown and attributed tools.
+Capture-provided structured messages take precedence over an alternative plain
+transcript for display and Copy. Capture transcript fallback remains literal;
+available capture task/output stays separate. Plugin preview messages, transcript
+and task/output never substitute for conversation evidence. Never fabricate
+messages from final output or delivery receipts. Field errors remain visible; ordinary history-limit and truncation
 notices are omitted from the child window. During a correlated refresh, retain
 the last reply until the new reply arrives, including unrelated resource
 notifications between the two. The inspector retains its facts during refresh;
@@ -638,7 +673,7 @@ reduced motion; disconnected/last-known facts do not animate.
 | Reopen the same child | Focus its existing Dock surface and draft |
 | Same name, different full identity | Separate Dock surfaces and document namespaces |
 | Terminal/disconnected or missing control capability | Readable conversation evidence; no steer admission |
-| No full historical transcript | Available task/output only; no ordinary history-limit notice |
+| No full historical transcript | Render admitted capture evidence if available; otherwise show unavailable, never plugin previews |
 | Close child Dock | Withdraw reads only; preserve child execution and accepted steering |
 
 ### 5. Good/base/bad cases

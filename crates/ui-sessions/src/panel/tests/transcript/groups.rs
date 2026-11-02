@@ -49,13 +49,15 @@ fn streaming_thinking_header_does_not_inherit_an_earlier_tool_failure(cx: &mut T
         cx,
     );
     activate(&panel, true, cx);
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
         })
         .into(),
     );
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageUpdate {
             delta: crate::domain::session::message::MessageDelta::Thinking {
                 index: 0,
@@ -111,7 +113,8 @@ fn streaming_thinking_header_does_not_inherit_an_earlier_tool_failure(cx: &mut T
         click_group(&panel, cx);
     }
     // Token refresh must keep the same normal Thinking label as a full rebuild.
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageUpdate {
             delta: crate::domain::session::message::MessageDelta::Thinking {
                 index: 0,
@@ -154,7 +157,8 @@ fn thinking_header_stays_neutral_when_a_previous_tool_fails_during_state_refresh
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     install_source(&mut source, &resource, vec![call("live", json!({}))], cx);
     activate(&panel, true, cx);
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::ToolStart {
             tool_call_id: "live".into(),
             tool_name: "read".into(),
@@ -162,13 +166,15 @@ fn thinking_header_stays_neutral_when_a_previous_tool_fails_during_state_refresh
         })
         .into(),
     );
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
         })
         .into(),
     );
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageUpdate {
             delta: crate::domain::session::message::MessageDelta::Thinking {
                 index: 0,
@@ -180,7 +186,8 @@ fn thinking_header_stays_neutral_when_a_previous_tool_fails_during_state_refresh
     source.publish(&resource, cx);
     draw(&panel, cx);
     let group = group_key(&panel, cx);
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::ToolEnd {
             tool_call_id: "live".into(),
             tool_name: "read".into(),
@@ -240,7 +247,8 @@ fn action_chain_defaults_closed_updates_latest_and_retains_child_disclosure(
         .conversation_mut()
         .timeline
         .push(call("two", json!({"path":"latest.rs"})));
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::ToolStart {
             tool_call_id: "two".into(),
             tool_name: "read".into(),
@@ -377,7 +385,7 @@ fn action_header_tracks_live_tool_state_without_reformatting_history(cx: &mut Te
             "failed",
         ),
     ] {
-        source.resource.apply_session_event((event).into());
+        apply_pi_event(&mut source.resource, (event).into());
         source.publish(&resource, cx);
         draw(&panel, cx);
         assert_eq!(group_key(&panel, cx), group);
@@ -478,7 +486,8 @@ fn action_chain_stays_virtualized_and_open_when_new_actions_arrive(cx: &mut Test
         .conversation_mut()
         .timeline
         .push(call("appended", json!({"path":"newest.rs"})));
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::ToolStart {
             tool_call_id: "appended".into(),
             tool_name: "read".into(),
@@ -572,7 +581,8 @@ fn action_headers_stay_left_aligned_and_contain_long_targets(cx: &mut TestAppCon
             ],
             cx,
         );
-        source.resource.apply_session_event(
+        apply_pi_event(
+            &mut source.resource,
             (PiEvent::ToolStart {
                 tool_call_id: "layout".into(),
                 tool_name: "read".into(),
@@ -835,6 +845,10 @@ fn action_summary_ranks_operations_and_hides_settled_details(cx: &mut TestAppCon
         }],
         json!({"role":"assistant"}),
     ));
+    let mut command_result = result("command", "/workspace");
+    if let TimelineItem::Message(message) = &mut command_result {
+        message.tool_name = Some("functions.bash".into());
+    }
     install_source(
         &mut source,
         &resource,
@@ -844,7 +858,7 @@ fn action_summary_ranks_operations_and_hides_settled_details(cx: &mut TestAppCon
             call("two", json!({"path":"two.rs"})),
             result("two", "second"),
             command,
-            result("command", "/workspace"),
+            command_result,
         ],
         cx,
     );
@@ -1030,18 +1044,21 @@ fn execution_code_summary_expands_independently_and_retains_source(cx: &mut Test
     let code = "```js\nconst runtime = await runs.run({ task: 'build' });\n```\n";
     let invoke = TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
-        vec![ContentBlock::ToolCall {
-            id: "workflow".into(),
-            name: "subagent".into(),
-            arguments: json!({"workflow":true,"code":"const runtime = await runs.run({ task: 'build' });"}),
-            argument_buffer: String::new(),
-        }],
+        vec![
+            ContentBlock::Text(code.into()),
+            ContentBlock::ToolCall {
+                id: "workflow".into(),
+                name: "subagent".into(),
+                arguments: json!({"workflow":true,"code":"const runtime = await runs.run({ task: 'build' });"}),
+                argument_buffer: String::new(),
+            },
+        ],
         json!({}),
     ));
     install_source(
         &mut source,
         &resource,
-        vec![thinking("Inspecting build targets"), message(code), invoke],
+        vec![thinking("Inspecting build targets"), invoke],
         cx,
     );
     activate(&panel, true, cx);
@@ -1058,14 +1075,14 @@ fn execution_code_summary_expands_independently_and_retains_source(cx: &mut Test
     cx.update(|window, _| assert!(window.try_find("session-code-detail-content").is_none()));
     click_group(&panel, cx);
     assert!(!expanded(&panel, 1, 0, cx));
-    assert!(!expanded(&panel, 2, 0, cx));
+    assert!(!expanded(&panel, 1, 1, cx));
     click(&panel, 1, 0, cx);
     draw(&panel, cx);
     assert!(expanded(&panel, 1, 0, cx));
-    assert!(!expanded(&panel, 2, 0, cx));
+    assert!(!expanded(&panel, 1, 1, cx));
     cx.update(|window, _| assert!(window.try_find("session-code-detail-content").is_some()));
     let code_key = key(&panel, 1, 0, cx);
-    source.resource.apply_session_event((PiEvent::ToolStart {
+    apply_pi_event(&mut source.resource, (PiEvent::ToolStart {
         tool_call_id: "workflow".into(),
         tool_name: "subagent".into(),
         args: json!({"workflow":true,"code":"const runtime = await runs.run({ task: 'build' });"}),
@@ -1080,21 +1097,23 @@ fn execution_code_summary_expands_independently_and_retains_source(cx: &mut Test
     click(&panel, 1, 0, cx);
     draw(&panel, cx);
     assert!(!expanded(&panel, 1, 0, cx));
-    assert!(!expanded(&panel, 2, 0, cx));
-    source.resource.conversation_mut().timeline.push(result(
-        "workflow",
-        "original execution output\n\tcomplete bytes\n",
-    ));
+    assert!(!expanded(&panel, 1, 1, cx));
+    let mut output = result("workflow", "original execution output\n\tcomplete bytes\n");
+    if let TimelineItem::Message(message) = &mut output {
+        message.tool_name = Some("subagent".into());
+        minipi_pi::tools::annotate(message);
+    }
+    source.resource.conversation_mut().timeline.push(output);
     source.publish(&resource, cx);
     draw(&panel, cx);
-    click(&panel, 2, 0, cx);
+    click(&panel, 1, 1, cx);
     draw(&panel, cx);
-    assert!(expanded(&panel, 2, 0, cx));
+    assert!(expanded(&panel, 1, 1, cx));
     assert!(!expanded(&panel, 1, 0, cx));
     click(&panel, 1, 0, cx);
     draw(&panel, cx);
     assert!(expanded(&panel, 1, 0, cx));
-    assert!(expanded(&panel, 2, 0, cx));
+    assert!(expanded(&panel, 1, 1, cx));
 }
 
 #[gpui_kit::test]
@@ -1102,13 +1121,15 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     install_source(&mut source, &resource, vec![], cx);
     activate(&panel, true, cx);
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageStart {
             message: NormalizedMessage::new(MessageRole::Assistant, vec![], json!({})),
         })
         .into(),
     );
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageUpdate {
             delta: crate::domain::session::message::MessageDelta::Thinking {
                 index: 0,
@@ -1117,7 +1138,8 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
         })
         .into(),
     );
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageUpdate {
             delta: crate::domain::session::message::MessageDelta::Text {
                 index: 1,
@@ -1164,7 +1186,7 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
             thought.kind,
             crate::panel::presentation::InformationKind::Thinking
         );
-        assert_eq!(thought.state, None);
+        assert_eq!(thought.state, Some(crate::domain::ActivityState::Running));
         let row = &group.children[1];
         let crate::panel::presentation::DisplayBody::Information(info) = &row.body else {
             panic!("expected preview")
@@ -1173,7 +1195,7 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
             info.kind,
             crate::panel::presentation::InformationKind::CodePreview
         );
-        assert_eq!(info.state, None);
+        assert_eq!(info.state, Some(crate::domain::ActivityState::Running));
         row.key
     });
     click_group(&panel, cx);
@@ -1209,7 +1231,8 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
         assert!(window.try_find("session-code-detail-content").is_some());
     });
 
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageUpdate {
             delta: crate::domain::session::message::MessageDelta::TextEnd {
                 index: 1,
@@ -1218,7 +1241,8 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
         })
         .into(),
     );
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageUpdate {
             delta: crate::domain::session::message::MessageDelta::ToolEnd {
                 index: 2,
@@ -1235,7 +1259,8 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
     source.publish(&resource, cx);
     draw(&panel, cx);
 
-    source.resource.apply_session_event(
+    apply_pi_event(
+        &mut source.resource,
         (PiEvent::MessageEnd {
             message: NormalizedMessage::new(
                 MessageRole::Assistant,
@@ -1254,9 +1279,7 @@ fn streaming_code_preview_uses_code_group_and_disclosure(cx: &mut TestAppContext
         })
         .into(),
     );
-    source
-        .resource
-        .apply_session_event((PiEvent::AgentSettled).into());
+    apply_pi_event(&mut source.resource, (PiEvent::AgentSettled).into());
     source.publish(&resource, cx);
     draw(&panel, cx);
     panel.read_with(cx, |panel, _| {

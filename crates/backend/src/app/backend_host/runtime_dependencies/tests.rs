@@ -72,12 +72,16 @@ impl RuntimeAdapter for Recording {
     fn start(
         &mut self,
         _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let native = crate::test_support::native_identity(&_request);
         let mut trace = self.0.lock().unwrap();
         trace.starts += 1;
         let generation = trace.starts;
         trace.generation = Some(generation);
-        Ok(generation)
+        Ok(minipi_agent_protocol::AgentStartResult::new(
+            generation, native,
+        ))
     }
     fn send(
         &mut self,
@@ -158,7 +162,8 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap();
+            .unwrap()
+            .generation;
         assert!(
             !runtime
                 .queue_custody()
@@ -242,7 +247,8 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap();
+            .unwrap()
+            .generation;
         assert_ne!(replacement, original);
         let frames = runtime.poll();
         assert_eq!(frames.len(), 1);
@@ -296,7 +302,8 @@ impl RuntimeAdapter for Unsupported {
     fn start(
         &mut self,
         _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
         unreachable!("no physical source")
     }
     fn send(
@@ -364,7 +371,7 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
         // A real local pipe/process owner, with no Pi SDK, model or network.
         std::fs::write(
             &script,
-            "#!/bin/sh\nwhile IFS= read -r command; do :; done\n",
+            format!("#!/usr/bin/env python3\nimport sys,json\nfor line in sys.stdin:\n command=json.loads(line)\n if command['type']=='get_state': print(json.dumps({{'type':'response','id':command['id'],'success':True,'data':{{'sessionId':'native-custody','sessionFile':{}}}}}),flush=True)\n", serde_json::json!(directory.path().join("native.jsonl"))),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -390,7 +397,8 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
                 resume: None,
                 selection: RecordedSelection::default(),
             })
-            .unwrap();
+            .unwrap()
+            .generation;
         let wrong_generation = runtime
             .queue_custody()
             .expect("custody port")
@@ -497,9 +505,11 @@ impl RuntimeAdapter for CanonicalHost {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let native = crate::test_support::native_identity(&request);
         self.0.lock().unwrap().launches.push(request);
-        Ok(91)
+        Ok(minipi_agent_protocol::AgentStartResult::new(91, native))
     }
     fn send(
         &mut self,
@@ -588,7 +598,7 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
             // Keep the raw captured root, including its spelling, for the host.
             request.storage_root = Some(directory.path().join("raw/../storage"));
         }
-        assert_eq!(host.start(request.clone()).unwrap(), 91);
+        assert_eq!(host.start(request.clone()).unwrap().generation, 91);
         assert_eq!(trace.lock().unwrap().launches, [request.clone()]);
         let intent = SessionIntent::Compact {
             instructions: Some("preserve exact intent".into()),
@@ -674,7 +684,7 @@ impl CanonicalHost {
 fn optional_child_port_composition_preserves_absence_claims_and_exact_requests() {
     use minipi_agent_protocol::{AgentLaunchRequest, Receipt, SubagentAction};
     use minipi_domain::session::subagents::{
-        SubagentInspectRequest, SubagentInspectionRequest,
+        SubagentInspectionRequest,
         observation::{
             ObservationIdentity, ObservationInspectRequest, ObservationSteerRequest,
             ObservationTarget,
@@ -730,12 +740,6 @@ fn optional_child_port_composition_preserves_absence_claims_and_exact_requests()
             },
             epoch: "exact-epoch".into(),
         };
-        let legacy = SubagentInspectionRequest::Legacy(SubagentInspectRequest {
-            request_id: "legacy-original".into(),
-            async_id: "run".into(),
-            child_id: Some("step".into()),
-            lines: 8,
-        });
         let observed = SubagentInspectionRequest::Observation(ObservationInspectRequest {
             request_id: "observed-original".into(),
             target: target.clone(),
@@ -749,10 +753,6 @@ fn optional_child_port_composition_preserves_absence_claims_and_exact_requests()
         };
         let port = host.subagents().unwrap();
         assert_eq!(port.discover(&id).unwrap(), Receipt::new("child:discovery"));
-        assert_eq!(
-            port.inspect(&id, legacy.clone()).unwrap(),
-            Receipt::new("child:exact-receipt")
-        );
         assert_eq!(
             port.inspect(&id, observed.clone()).unwrap(),
             Receipt::new("child:exact-receipt")
@@ -773,7 +773,6 @@ fn optional_child_port_composition_preserves_absence_claims_and_exact_requests()
         assert_eq!(
             trace.children,
             [
-                SubagentAction::Inspect(legacy),
                 SubagentAction::Inspect(observed),
                 SubagentAction::Steer(probe),
                 SubagentAction::Refresh

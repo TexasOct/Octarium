@@ -1,8 +1,6 @@
 //! Retained inspection presentation over Backend-owned admission and discovery.
-#[cfg(test)]
-use minipi_domain::session::subagents::SubagentInspectRequest;
 use minipi_domain::session::subagents::{
-    SubagentInspectionRequest, SubagentInspectionTarget, SubagentNode, SubagentNodeKind,
+    SubagentInspectionRequest, SubagentInspectionTarget,
     observation::{ObservationNode, ObservationTarget},
 };
 
@@ -41,25 +39,6 @@ impl SessionController {
                 .map_err(|_| CommandFeedback::Busy)?
                 .begin_subagent_inspection(id, target, lines, cx)
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn inspect_subagent<C: AppContext>(
-        &mut self,
-        id: &SessionId,
-        async_id: &str,
-        child_id: Option<&str>,
-        lines: usize,
-        cx: &mut C,
-    ) -> Result<SubagentInspectRequest, CommandFeedback> {
-        let target = SubagentInspectionTarget::Legacy {
-            async_id: async_id.into(),
-            child_id: child_id.map(str::to_owned),
-        };
-        match self.begin_subagent_inspection(id, &target, lines, cx)? {
-            SubagentInspectionRequest::Legacy(request) => Ok(request),
-            _ => unreachable!("legacy target constructs a legacy request"),
-        }
     }
 
     pub(crate) fn begin_subagent_inspection<C: AppContext>(
@@ -175,9 +154,6 @@ impl SessionController {
         cx: &mut C,
     ) -> Result<(), CommandFeedback> {
         match target {
-            SubagentInspectionTarget::Legacy { async_id, child_id } => {
-                self.inspection_target(id, async_id, child_id.as_deref(), cx)
-            }
             SubagentInspectionTarget::Observation(target) => {
                 self.observation_target(id, target, cx)
             }
@@ -199,14 +175,16 @@ impl SessionController {
             .ok_or(CommandFeedback::NotOpen)?
             .read_with(cx, |resource, _| {
                 let observed = &resource
-                    .conversation()
+                    .snapshot()
                     .ok_or(CommandFeedback::NotRunning)?
+                    .conversation
                     .subagent_observation;
                 if !observed.connected
-                    || target.identity.owner_session_uuid != id.0
                     || !observed.snapshot.as_ref().is_some_and(|snapshot| {
                         snapshot.epoch == target.epoch
-                            && snapshot.owner_session_uuid == id.0
+                            // The Backend admitted this native owner under the
+                            // logical resource; these IDs need not be equal.
+                            && snapshot.owner_session_uuid == target.identity.owner_session_uuid
                             && contains(&snapshot.roots, target)
                     })
                 {
@@ -214,46 +192,5 @@ impl SessionController {
                 }
                 Ok(())
             })
-    }
-
-    fn inspection_target<C: AppContext>(
-        &self,
-        id: &SessionId,
-        async_id: &str,
-        child_id: Option<&str>,
-        cx: &mut C,
-    ) -> Result<(), CommandFeedback> {
-        fn find<'a>(nodes: &'a [SubagentNode], id: &str) -> Option<&'a SubagentNode> {
-            nodes.iter().find_map(|node| {
-                if node.id == id {
-                    Some(node)
-                } else {
-                    find(&node.children, id)
-                }
-            })
-        }
-        let owned = self.sessions.get(id).ok_or(CommandFeedback::NotOpen)?;
-        owned.resource.read_with(cx, |resource, _| {
-            let snapshot = resource
-                .conversation()
-                .ok_or(CommandFeedback::NotRunning)?
-                .subagents
-                .as_ref()
-                .ok_or(CommandFeedback::InvalidCommand)?;
-            let run = snapshot
-                .runs
-                .iter()
-                .find(|run| run.id == async_id)
-                .ok_or(CommandFeedback::InvalidCommand)?;
-            let node = match child_id {
-                Some(id) => find(&run.children, id).ok_or(CommandFeedback::InvalidCommand)?,
-                None => run,
-            };
-            if node.kind == SubagentNodeKind::HostStep {
-                Err(CommandFeedback::InvalidCommand)
-            } else {
-                Ok(())
-            }
-        })
     }
 }

@@ -48,27 +48,7 @@ pub trait AgentProfile: Send + Sync {
     }
 }
 
-/// Presentation category for a tool call. Deliberately small: it drives layout
-/// and affordances, not agent behaviour.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ToolCategory {
-    /// Reads or lists existing content.
-    Read,
-    /// Creates or modifies content.
-    Edit,
-    /// Searches content or symbols.
-    Search,
-    /// Runs a command or process.
-    Execute,
-    /// Reaches the network.
-    Network,
-    /// Delegates work to another agent or subtask.
-    Delegate,
-    /// Plans, todos, or other structured bookkeeping.
-    Plan,
-    #[default]
-    Generic,
-}
+pub use minipi_domain::session::tool::ToolCategory;
 
 /// One matching rule.
 #[derive(Clone, Debug, PartialEq, Eq)]

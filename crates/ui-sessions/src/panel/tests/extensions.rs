@@ -1,12 +1,14 @@
 use gpui_kit::test::TestWindowExt as _;
+use minipi_api::commands::ExtensionAnswer;
 
 use super::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, ExtensionMethod, ExtensionSink,
-    ExtensionWidgetState, Rc, RefCell, RuntimeState, TestAppContext, Value, activate,
-    extension_request, focus_extension_input, json, render_frame, set_extension_request, setup_ab,
-    setup_source,
+    ExtensionWidgetState, Rc, RefCell, RuntimeState, TestAppContext, activate, extension_request,
+    focus_extension_input, json, render_frame, set_extension_request, setup_ab, setup_source,
 };
 use crate::resource::fixture::PresentationSource;
+
+mod typed_answers;
 
 #[gpui_kit::test]
 fn two_panels_keep_independent_extension_dialogs_and_drafts(cx: &mut TestAppContext) {
@@ -147,7 +149,7 @@ fn two_panels_keep_independent_extension_dialogs_and_drafts(cx: &mut TestAppCont
 fn extension_dialog_controls_route_replies_through_the_injected_sink(cx: &mut TestAppContext) {
     let (source, resource, panel, cx) = super::setup_source(cx, 0);
     let source = Rc::new(RefCell::new(source));
-    let replies: Rc<RefCell<Vec<(String, Value)>>> = Rc::new(RefCell::new(Vec::new()));
+    let replies: Rc<RefCell<Vec<(String, ExtensionAnswer)>>> = Rc::new(RefCell::new(Vec::new()));
     let log = replies.clone();
     let sink_resource = resource.clone();
     let sink_source = source.clone();
@@ -176,7 +178,7 @@ fn extension_dialog_controls_route_replies_through_the_injected_sink(cx: &mut Te
     cx.update(|window, cx| window.click("extension-option-1", cx));
     assert_eq!(
         replies.borrow().last().map(|(_, value)| value.clone()),
-        Some(json!({ "value": "beta" }))
+        Some(ExtensionAnswer::Text("beta".into()))
     );
 
     set_extension_request(
@@ -189,7 +191,7 @@ fn extension_dialog_controls_route_replies_through_the_injected_sink(cx: &mut Te
     cx.update(|window, cx| window.click("extension-confirm", cx));
     assert_eq!(
         replies.borrow().last().map(|(_, value)| value.clone()),
-        Some(json!({ "confirmed": true }))
+        Some(ExtensionAnswer::Confirm(true))
     );
 
     set_extension_request(
@@ -202,7 +204,7 @@ fn extension_dialog_controls_route_replies_through_the_injected_sink(cx: &mut Te
     cx.update(|window, cx| window.click("extension-decline", cx));
     assert_eq!(
         replies.borrow().last().map(|(_, value)| value.clone()),
-        Some(json!({ "confirmed": false }))
+        Some(ExtensionAnswer::Confirm(false))
     );
 
     set_extension_request(
@@ -217,7 +219,7 @@ fn extension_dialog_controls_route_replies_through_the_injected_sink(cx: &mut Te
     cx.update(|window, cx| window.click("extension-input-submit", cx));
     assert_eq!(
         replies.borrow().last().map(|(_, value)| value.clone()),
-        Some(json!({ "value": "typed answer" }))
+        Some(ExtensionAnswer::Text("typed answer".into()))
     );
 
     set_extension_request(
@@ -242,7 +244,7 @@ fn extension_dialog_controls_route_replies_through_the_injected_sink(cx: &mut Te
     cx.update(|window, cx| window.click("extension-editor-submit", cx));
     assert_eq!(
         replies.borrow().last().map(|(_, value)| value.clone()),
-        Some(json!({ "value": "multi line" }))
+        Some(ExtensionAnswer::Text("multi line".into()))
     );
 }
 

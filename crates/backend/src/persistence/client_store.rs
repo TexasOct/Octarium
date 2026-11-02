@@ -123,9 +123,17 @@ pub struct ClientRemovalFailure {
 
 #[derive(Default)]
 pub(super) struct ClientStateUpdate {
+    pub snapshot_registry: Option<crate::workspaces::WorkspaceRegistryAdapter>,
     pub preferences: Option<ClientPreferences>,
     pub navigation: Option<ClientNavigation>,
-    pub snapshots: HashMap<WorkspaceId, (WorkspaceSnapshot, Vec<SessionId>)>,
+    pub snapshots: HashMap<
+        WorkspaceId,
+        (
+            WorkspaceSnapshot,
+            Vec<SessionId>,
+            Option<minipi_api::commands::CapturedRegistryAuthority>,
+        ),
+    >,
     pub syntax_light: Option<Option<String>>,
     pub syntax_dark: Option<Option<String>>,
     pub fonts: Option<minipi_domain::settings::fonts::FontPreferences>,
@@ -563,18 +571,50 @@ impl ClientPreferenceStore {
                 .iter_mut()
                 .find(|entry| entry.backend_id == backend.backend_id)
                 .ok_or(ClientStateError::UnknownActiveBackend)?;
-            for (id, (snapshot, owned_sessions)) in &update.snapshots {
+            for (id, (snapshot, owned_sessions, authority)) in &update.snapshots {
                 if removed(id) {
                     continue;
                 }
-                // The legacy UI can create a dormant session before typed
-                // registry mutation is wired. Admit only new membership in an
-                // existing workspace through the backend's validated owner.
+                // Layout patches never move another workspace's resources or
+                // resurrect membership after their admission authority changed.
                 for session in owned_sessions {
-                    if backend.session_owner(session) != Some(id) {
-                        backend
-                            .assign_session(id, session.clone())
-                            .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
+                    match backend.session_owner(session) {
+                        Some(owner) if owner == id => {
+                            if let Some(captured) = authority.as_ref()
+                                && (captured.backend_id != original_backend.backend_id
+                                    || captured.generation != original_backend.generation
+                                    || captured.session_epochs.get(session).copied().unwrap_or(0)
+                                        != original_backend
+                                            .session_epochs
+                                            .get(session)
+                                            .copied()
+                                            .unwrap_or(0))
+                            {
+                                return Err(ClientPreferenceError::Encoding(
+                                    "snapshot membership incarnation changed".into(),
+                                ));
+                            }
+                        }
+                        Some(_) => return Err(ClientStateError::WorkspaceKeyMismatch.into()),
+                        None => {
+                            let current = authority.as_ref().is_some_and(|captured| {
+                                captured.backend_id == original_backend.backend_id
+                                    && captured.generation == original_backend.generation
+                                    && captured.revision == original_backend.revision
+                                    && captured.projects == original_backend.projects
+                                    && captured.workspaces == original_backend.workspaces
+                            });
+                            if !current {
+                                return Err(ClientPreferenceError::Encoding(
+                                    "snapshot admission authority changed".into(),
+                                ));
+                            }
+                            backend
+                                .assign_session(id, session.clone())
+                                .map_err(|error| {
+                                    ClientPreferenceError::Encoding(error.to_string())
+                                })?;
+                        }
                     }
                 }
                 entry.snapshots.insert(id.clone(), snapshot.clone());
@@ -649,6 +689,18 @@ impl ClientPreferenceStore {
         backend
             .validate()
             .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
+        let activation = super::migration::load_activation(&self.paths)?
+            .ok_or(ClientPreferenceError::NotActivated)?;
+        if activation
+            != super::activation::ActivationV1::new(
+                self.generation.clone(),
+                backend.backend_id.clone(),
+            )
+        {
+            return Err(ClientPreferenceError::Encoding(
+                "addressed generation is no longer active".into(),
+            ));
+        }
         Ok(backend)
     }
 }

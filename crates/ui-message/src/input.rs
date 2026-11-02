@@ -92,6 +92,8 @@ pub struct LiveMessage {
     pub(crate) canonical_id: Option<String>,
     pub(crate) streaming: bool,
     pub(crate) block_offset: Option<usize>,
+    /// Sparse native source slots for an aggregated result, not display offsets.
+    pub(crate) block_indices: Option<Vec<usize>>,
 }
 
 impl LiveMessage {
@@ -102,6 +104,7 @@ impl LiveMessage {
             canonical_id: None,
             streaming: false,
             block_offset: None,
+            block_indices: None,
         }
     }
     pub fn with_canonical_id(mut self, id: Option<String>) -> Self {
@@ -111,6 +114,13 @@ impl LiveMessage {
     pub fn with_block_offset(mut self, offset: Option<usize>) -> Self {
         self.block_offset = offset;
         self
+    }
+    pub(crate) fn source_index(&self, local: usize) -> usize {
+        self.block_indices
+            .as_ref()
+            .and_then(|indices| indices.get(local))
+            .copied()
+            .unwrap_or_else(|| local.saturating_add(self.block_offset.unwrap_or(0)))
     }
     pub fn with_streaming(mut self, streaming: bool) -> Self {
         self.streaming = streaming;
@@ -122,6 +132,8 @@ impl LiveMessage {
 #[non_exhaustive]
 pub struct TranscriptRead<'a> {
     pub timeline: &'a [TimelineItem],
+    pub timeline_sequences: &'a [Option<u64>],
+    pub suspended_streams: &'a [StreamingMessage],
     pub live_messages: &'a [LiveMessage],
     pub streaming: Option<&'a StreamingMessage>,
     pub streaming_hidden: bool,
@@ -143,6 +155,8 @@ impl<'a> TranscriptRead<'a> {
         let revision = &snapshot.transcript;
         Self {
             timeline: &conversation.timeline,
+            timeline_sequences: &conversation.timeline_sequences,
+            suspended_streams: &conversation.suspended_streams,
             live_messages: &[],
             streaming: conversation.streaming.as_ref(),
             streaming_hidden: conversation.streaming_hidden,
@@ -162,6 +176,8 @@ impl<'a> TranscriptRead<'a> {
         let conversation = &preview.conversation;
         Self {
             timeline: &conversation.timeline,
+            timeline_sequences: &[],
+            suspended_streams: &[],
             live_messages: &[],
             streaming: None,
             streaming_hidden: false,
@@ -182,6 +198,17 @@ impl<'a> TranscriptRead<'a> {
 }
 
 impl<'a> TranscriptRead<'a> {
+    /// Add reducer-owned placement and switched native previews.
+    pub fn with_observation_order(
+        mut self,
+        sequences: &'a [Option<u64>],
+        suspended: &'a [StreamingMessage],
+    ) -> Self {
+        self.timeline_sequences = sequences;
+        self.suspended_streams = suspended;
+        self
+    }
+
     /// Borrow an absolute live tail instead of the native single-message stream.
     /// Keys must remain stable within this transcript's retained identity.
     pub fn with_live_messages(mut self, messages: &'a [LiveMessage]) -> Self {
@@ -205,6 +232,8 @@ impl<'a> TranscriptRead<'a> {
     ) -> Self {
         Self {
             timeline,
+            timeline_sequences: &[],
+            suspended_streams: &[],
             live_messages: &[],
             streaming,
             streaming_hidden,

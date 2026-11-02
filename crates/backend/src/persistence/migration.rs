@@ -299,7 +299,7 @@ pub fn read_generation(
         return Err(MigrationError::InvalidGeneration);
     }
     client_state
-        .validate(&backend_state)
+        .validate_against_registry(&backend_state)
         .map_err(MigrationError::ClientValidation)?;
     Ok(PublishedGeneration {
         generation: activation.generation.clone(),

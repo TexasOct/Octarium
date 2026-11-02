@@ -235,11 +235,11 @@ impl SessionsHandle {
             })
         });
         let extension_owner = Rc::downgrade(&self.controller);
-        let extension: super::panel::ExtensionSink = Rc::new(move |id, value, cx| {
+        let extension: super::panel::ExtensionSink = Rc::new(move |id, answer, cx| {
             extension_owner.upgrade().is_some_and(|owner| {
                 owner
                     .borrow_mut()
-                    .respond_to_extension(id, value, cx)
+                    .respond_to_extension(id, answer, cx)
                     .is_ok()
             })
         });

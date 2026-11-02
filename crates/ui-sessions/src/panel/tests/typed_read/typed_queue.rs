@@ -120,6 +120,162 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
+fn steering_receipts_keep_the_footer_after_the_user_through_backend_observations(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    for coalesced in [false, true] {
+        let mut fixture = Fixture::new_queue();
+        fixture.open();
+        let initial = fixture.snapshot().summary;
+        let controller = fixture.retained_sessions();
+        let owner = controller.clone();
+        let captured = Rc::new(RefCell::new(None));
+        let capture = captured.clone();
+        let (_, visual) = cx.add_window_view(|window, cx| {
+            owner.open_retained_initialized(initial.clone(), None, window, cx);
+            let panel = owner.panel(&initial.id).unwrap();
+            let resource = panel.read(cx).resource.clone();
+            owner.bind_panel_actions(&panel, cx);
+            *capture.borrow_mut() = Some(panel.clone());
+            let host = cx.new(|_| Harness {
+                resource,
+                panel: Some(panel),
+                right_pane: false,
+            });
+            gpui_kit::component::Root::new(host, window, cx)
+        });
+        let panel = captured.borrow_mut().take().unwrap();
+        let drain_observations = |visual: &mut gpui_kit::VisualTestContext| {
+            let deadline = Instant::now() + BOUND;
+            while controller.drain(visual).deferred > 0 {
+                assert!(
+                    Instant::now() < deadline,
+                    "backend observations did not drain"
+                );
+            }
+        };
+        fixture.queue_send("start", PromptMode::Prompt);
+        let assistant = json!({
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "Inspecting the implementation"},
+                {"type": "toolCall", "id": "a", "name": "read", "arguments": {"path": "a.rs"}},
+                {"type": "toolCall", "id": "b", "name": "read", "arguments": {"path": "b.rs"}},
+                {"type": "toolCall", "id": "c", "name": "read", "arguments": {"path": "c.rs"}}
+            ]
+        });
+        for record in [
+            json!({"type": "agent_start"}),
+            json!({"type": "turn_start"}),
+            json!({"type": "message_start", "message": assistant}),
+            json!({"type": "message_end", "message": assistant}),
+        ] {
+            fixture.queue_record(record);
+        }
+        drain_observations(visual);
+        activate(&panel, true, visual);
+        for _ in 0..4 {
+            paint(&panel, visual);
+        }
+        fixture.queue_send("适配当前的 stop 能力", PromptMode::Steer);
+        let command = fixture.trace.lock().unwrap().commands.len() - 1;
+        fixture.queue_reply(command, true, json!({"disposition": "queued"}));
+        fixture.queue_record(
+            json!({"type": "queue_update", "steering": ["适配当前的 stop 能力"], "followUp": []}),
+        );
+        drain_observations(visual);
+        visual.update(|window, cx| window.simulate_next_frame(cx));
+        visual.run_until_parked();
+        let user = json!({
+            "role": "user",
+            "content": [{"type": "text", "text": "适配当前的 stop 能力"}]
+        });
+        for (index, record) in [
+            json!({"type": "turn_end", "message": assistant, "toolResults": []}),
+            json!({"type": "turn_start"}),
+            json!({"type": "queue_update", "steering": [], "followUp": []}),
+            json!({"type": "message_start", "message": user}),
+            json!({"type": "message_end", "message": user}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // Keep these receipts in the producer until the chosen worker
+            // boundary, rather than bypassing Backend's observation transport.
+            fixture.trace.lock().unwrap().events.push(RuntimeEvent {
+                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                session_id: fixture.key.session.clone(),
+                generation: 1,
+                kind: RuntimeEventKind::Record(minipi_pi::protocol::decode_record(record)),
+            });
+            if coalesced && index < 4 {
+                continue;
+            }
+            let deadline = Instant::now() + BOUND;
+            loop {
+                fixture.worker.pump();
+                let snapshot = fixture.snapshot();
+                let ready = match index {
+                    3 => snapshot
+                        .conversation
+                        .streaming
+                        .as_ref()
+                        .and_then(|draft| draft.message.as_ref())
+                        .is_some_and(|message| message.role == MessageRole::User),
+                    4 => snapshot.conversation.timeline.last().is_some_and(|item| {
+                        matches!(item, TimelineItem::Message(message) if message.role == MessageRole::User)
+                    }),
+                    _ => fixture.trace.lock().unwrap().events.is_empty(),
+                };
+                if ready {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "runtime did not publish receipt {index}"
+                );
+                std::thread::yield_now();
+            }
+            // Root alone has no AppView host timer. Drain the controller's
+            // bounded lookahead as the host would, without another receipt.
+            drain_observations(visual);
+            visual.update(|window, cx| window.simulate_next_frame(cx));
+            visual.run_until_parked();
+            if index < 3 {
+                continue;
+            }
+            let timer_index = panel.read_with(visual, |panel, _| {
+                let groups = panel.transcript.activity_groups.borrow();
+                let timer_index = groups.rows.len() - 1;
+                assert!(matches!(
+                    groups.rows[timer_index].body,
+                    DisplayBody::LiveWorkTimer
+                ));
+                assert!(
+                    matches!(
+                        groups.rows[timer_index - 1].body,
+                        DisplayBody::Prose {
+                            role: MessageRole::User,
+                            ..
+                        }
+                    ),
+                    "coalesced={coalesced} receipt={index} rows={:?}",
+                    groups.rows
+                );
+                timer_index
+            });
+            visual.update(|window, _| {
+                let mut stream = window.within("session-conversation-list-viewport");
+                let timer = stream.find("session-working-time").bounds();
+                let user = stream.within(format!("session-reading-column-{}", timer_index - 1));
+                assert!(timer.top() >= user.find("session-user-bubble").bounds().bottom());
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn ordinary_stop_after_settled_root_appends_independent_payloads_once(cx: &mut TestAppContext) {
     use crate::domain::session::DraftMode;
     for mode in [PromptMode::Steer, PromptMode::FollowUp] {

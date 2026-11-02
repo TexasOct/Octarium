@@ -159,7 +159,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: &SessionKey,
         summary: SessionSummary,
     ) -> Result<bool, BackendError> {
-        self.retain_session_initialized(key, summary, Default::default())
+        self.retain_session_initialized(key, summary, Default::default(), true)
     }
 
     fn retain_session_initialized(
@@ -167,6 +167,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: &SessionKey,
         mut summary: SessionSummary,
         initial: minipi_api::commands::SessionInitialState,
+        use_discovered: bool,
     ) -> Result<bool, BackendError> {
         if summary.name.is_none() {
             summary.name = initial.name;
@@ -201,21 +202,51 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             });
             resource.settings.local_explicit = true;
         }
+        let discovered = self
+            .state
+            .opening
+            .discovered
+            .get(&key.session)
+            .filter(|saved| {
+                use_discovered
+                    || summary
+                        .session_file
+                        .as_ref()
+                        .is_some_and(|path| saved.native.as_file() == Some(path.as_path()))
+            })
+            .cloned();
+        let discovered_agent = discovered
+            .as_ref()
+            .and_then(|saved| saved.binding.as_ref())
+            .map(|binding| binding.agent.as_str());
+        if initial
+            .agent
+            .as_deref()
+            .is_some_and(|requested| discovered_agent.is_some_and(|agent| agent != requested))
+        {
+            return Err(super::opening::session_error(
+                key,
+                ErrorCode::Rejected,
+                "session agent cannot be changed",
+            ));
+        }
         let (agent, catalog) = self
             .state
             .runtime
-            .opening_catalog(&key.session, initial.agent.as_deref())?;
-        let native = self
-            .state
-            .opening
-            .native
-            .get(&key.session)
-            .cloned()
+            .opening_catalog(&key.session, initial.agent.as_deref().or(discovered_agent))?;
+        let native = discovered
+            .as_ref()
+            .map(|saved| saved.native.clone())
             .or_else(|| {
                 summary
                     .session_file
                     .as_ref()
                     .and_then(|path| catalog.native_ref(&summary.workspace_root, path))
+            })
+            .or_else(|| {
+                use_discovered
+                    .then(|| self.state.opening.native.get(&key.session).cloned())
+                    .flatten()
             });
         if native.is_none() && summary.session_file.is_some() {
             return Err(super::opening::session_error(
@@ -224,9 +255,43 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "saved file locator is unsupported by this agent",
             ));
         }
+        if let Some(confirmed) = self
+            .state
+            .runtime
+            .agent_catalog()
+            .confirmed_identity(&key.session)
+            && native
+                .as_ref()
+                .is_some_and(|native| native != &confirmed.locator)
+        {
+            return Err(super::opening::session_error(
+                key,
+                ErrorCode::Rejected,
+                "saved source differs from confirmed native binding",
+            ));
+        }
+        if let Some(saved) = discovered {
+            // Claim exactly this retained identity, before routing/resource/worker
+            // publication. The registry refuses aliases and capacity atomically.
+            self.state
+                .runtime
+                .agent_catalog()
+                .admit_sessions(vec![saved])
+                .map_err(|error| {
+                    super::opening::session_error(key, ErrorCode::WriteFailed, error.to_string())
+                })?;
+        }
         self.state
             .runtime
             .bind_selected_agent(&key.session, agent.as_deref())?;
+        if let Some(native) = &native {
+            self.state
+                .opening
+                .native
+                .insert(key.session.clone(), native.clone());
+        } else {
+            self.state.opening.native.remove(&key.session);
+        }
         self.state
             .runtime
             .open_with_native(key.workspace.clone(), summary.clone(), native);
@@ -296,7 +361,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.validate_session(&key)?;
         self.ensure_opening_workspace(&key.workspace)?;
         let summary = self.dormant_summary(&key)?;
-        self.retain_session_initialized(&key, summary, initial)?;
+        self.retain_session_initialized(&key, summary, initial, false)?;
         self.publish_registry()?;
         Ok(CommandResult::SessionCreated(key))
     }
@@ -335,7 +400,33 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "opening workspace root must be absolute",
             ));
         }
+        let discovered_summary = match &source {
+            minipi_api::commands::SessionOpenSource::Discovered(expected) => {
+                let saved = self
+                    .state
+                    .opening
+                    .discovered
+                    .get(&key.session)
+                    .filter(|saved| {
+                        saved.summary == *expected
+                            && expected.id == key.session
+                            && expected.workspace_root == workspace_root
+                    })
+                    .ok_or_else(|| {
+                        super::opening::session_error(
+                            &key,
+                            ErrorCode::Rejected,
+                            "discovered Session source is missing or changed",
+                        )
+                    })?;
+                Some(saved.summary.clone())
+            }
+            _ => None,
+        };
         let session_file = match source {
+            minipi_api::commands::SessionOpenSource::Discovered(ref summary) => {
+                summary.session_file.clone()
+            }
             minipi_api::commands::SessionOpenSource::Pathless => None,
             minipi_api::commands::SessionOpenSource::SavedFile(path) if path.is_absolute() => {
                 Some(path)
@@ -375,34 +466,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             runtime_state: crate::domain::RuntimeState::Dormant,
             unread_activity: false,
         };
-        // An explicit source replaces discovery authority, including an explicit
-        // pathless choice. Later discovery cannot rewrite this retained capture.
-        let (_, catalog) = self
-            .state
-            .runtime
-            .opening_catalog(&key.session, initial.agent.as_deref())?;
-        let native = match summary.session_file.as_ref() {
-            Some(path) => Some(
-                catalog
-                    .native_ref(&summary.workspace_root, path)
-                    .ok_or_else(|| {
-                        super::opening::session_error(
-                            &key,
-                            ErrorCode::Unsupported,
-                            "saved file locator is unsupported by this agent",
-                        )
-                    })?,
-            ),
-            None => None,
-        };
-        self.state.opening.native.remove(&key.session);
-        if let Some(native) = native {
-            self.state
-                .opening
-                .native
-                .insert(key.session.clone(), native);
-        }
-        self.retain_session_initialized(&key, summary, initial)?;
+        let use_discovered = discovered_summary.is_some();
+        self.retain_session_initialized(
+            &key,
+            discovered_summary.unwrap_or(summary),
+            initial,
+            use_discovered,
+        )?;
         Ok(CommandResult::SessionOpened(key))
     }
 

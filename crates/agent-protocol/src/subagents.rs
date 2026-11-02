@@ -18,7 +18,6 @@ pub enum SubagentAction {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SubagentCapabilities {
     pub refresh: bool,
-    pub legacy_inspect: bool,
     pub inspect: bool,
     pub steer: bool,
 }
@@ -26,7 +25,6 @@ impl SubagentCapabilities {
     pub fn supports(&self, action: &SubagentAction) -> bool {
         match action {
             SubagentAction::Refresh => self.refresh,
-            SubagentAction::Inspect(SubagentInspectionRequest::Legacy(_)) => self.legacy_inspect,
             SubagentAction::Inspect(SubagentInspectionRequest::Observation(_)) => self.inspect,
             SubagentAction::Steer(_) => self.steer,
         }

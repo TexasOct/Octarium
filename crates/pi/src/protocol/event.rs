@@ -137,6 +137,7 @@ impl PiEvent {
 }
 
 pub(super) fn prepare_message(message: &mut NormalizedMessage) {
+    crate::tools::annotate(message);
     if message.role == MessageRole::ToolResult
         && !message.is_error
         && message.detached_tool.is_none()
@@ -169,6 +170,7 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
         PiEvent::TurnEnd { raw } => SessionEvent::TurnEnd { raw },
         PiEvent::MessageStart { mut message } => {
             prepare_message(&mut message);
+            message.state = Some(crate::domain::session::activity::ActivityState::Running);
             SessionEvent::MessageStart { message }
         }
         PiEvent::MessageUpdate { delta } => SessionEvent::MessageUpdate { delta },
@@ -205,7 +207,9 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             let projection = (!is_error)
                 .then(|| adapt_tool_result(&result, Some(&tool_call_id)))
                 .flatten();
+            let state = crate::tools::result_state(&result, result.get("details"), is_error, false);
             SessionEvent::ToolEnd {
+                state,
                 tool_call_id,
                 tool_name,
                 result,
@@ -229,7 +233,15 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             },
             raw,
         },
-        PiEvent::RetryEnd { success, raw } => SessionEvent::RetryEnd { success, raw },
+        PiEvent::RetryEnd { success, raw } => SessionEvent::RetryEnd {
+            state: if success {
+                crate::domain::ActivityState::Succeeded
+            } else {
+                crate::domain::ActivityState::Failed
+            },
+            success,
+            raw,
+        },
         PiEvent::CompactionStart { raw } => SessionEvent::CompactionStart { raw },
         PiEvent::CompactionEnd {
             result,
@@ -237,13 +249,26 @@ pub(super) fn into_session_event(event: PiEvent) -> SessionEvent {
             will_retry,
             error_message,
             raw,
-        } => SessionEvent::CompactionEnd {
-            result: result.and_then(super::normalize_compaction_result),
-            aborted,
-            will_retry,
-            error_message,
-            raw,
-        },
+        } => {
+            let result = result.and_then(super::normalize_compaction_result);
+            let state = if aborted {
+                crate::domain::ActivityState::Cancelled
+            } else if will_retry {
+                crate::domain::ActivityState::Queued
+            } else if error_message.is_some() || result.is_none() {
+                crate::domain::ActivityState::Failed
+            } else {
+                crate::domain::ActivityState::Succeeded
+            };
+            SessionEvent::CompactionEnd {
+                state,
+                result,
+                aborted,
+                will_retry,
+                error_message,
+                raw,
+            }
+        }
         PiEvent::ExtensionRequest(request) => SessionEvent::ExtensionRequest(request),
         PiEvent::Subagents(event) => SessionEvent::Subagents(event),
         PiEvent::SessionLiveness { value, .. } => SessionEvent::SessionLiveness(value),

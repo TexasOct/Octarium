@@ -15,7 +15,7 @@ fn quiet_payload_disclosures_are_leading_compact_and_multiblock_copy_has_no_empt
     let second = "✓ Markdown clean · constructed fixture\n";
     let empty = "";
     let message = crate::pi::protocol::normalize_message(json!({
-        "role":"toolResult", "toolCallId":"style", "toolName":"edit",
+        "role":"toolResult", "toolCallId":"style", "toolName":"read",
         "content":[{"type":"text","text":first},{"type":"text","text":second},{"type":"text","text":empty}],
         "details":{"opaque":"inspection only"}
     }));
@@ -281,7 +281,7 @@ fn mixed_json_text_image_text_uses_local_format_and_independent_copy_without_emp
     let json_source = "{\"count\":2}\n";
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     let message = crate::pi::protocol::normalize_message(json!({
-        "role":"toolResult","toolCallId":"mixed","toolName":"inspect",
+        "role":"toolResult","toolCallId":"mixed","toolName":"read",
         "content":[{"type":"text","text":json_source},{"type":"text","text":"before image\n"},
             {"type":"image","mimeType":"image/png","data":png},{"type":"text","text":"after image\n"}]
     }));

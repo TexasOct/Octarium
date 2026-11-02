@@ -104,7 +104,7 @@ fn neutral_host_correlates_commandless_process_responses_and_wakes_after_enqueue
     };
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("runtime");
-    std::fs::write(&script, "#!/bin/sh\nwhile IFS= read -r command; do\nprintf '%s\\n' '{\"type\":\"response\",\"id\":\"gui-1\",\"success\":true,\"data\":{\"sessionId\":\"owner\",\"model\":{\"provider\":\"p\",\"id\":\"m\",\"name\":\"M\",\"reasoning\":false},\"thinkingLevel\":\"off\",\"isStreaming\":false}}'\ndone\n").unwrap();
+    std::fs::write(&script, format!("#!/usr/bin/env python3\nimport sys,json\nfor line in sys.stdin:\n command=json.loads(line)\n print(json.dumps({{'type':'response','id':command['id'],'success':True,'data':{{'sessionId':'native-owner','sessionFile':{},'model':{{'provider':'p','id':'m','name':'M','reasoning':False}},'thinkingLevel':'off','isStreaming':False}}}}),flush=True)\n", json!(directory.path().join("native.jsonl").to_str().unwrap()))).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut host = RuntimeSupervisor::new(script);
     let (wake, ready) = mpsc::channel();
@@ -117,6 +117,7 @@ fn neutral_host_correlates_commandless_process_responses_and_wakes_after_enqueue
     let mut launch = AgentLaunchRequest::new(SessionId::new("owner"), directory.path());
     launch.storage_root = Some(directory.path().join("sessions"));
     let generation = AgentRuntimeHost::start(&mut host, launch).unwrap();
+    assert_eq!(generation.native.session_id.0, "native-owner");
     let receipt = AgentRuntimeHost::send(
         &mut host,
         &SessionId::new("owner"),
@@ -136,7 +137,7 @@ fn neutral_host_correlates_commandless_process_responses_and_wakes_after_enqueue
             break result;
         }
     };
-    assert_eq!(result.0, generation);
+    assert_eq!(result.0, generation.generation);
     assert_eq!(result.1.id.as_deref(), Some(receipt.as_str()));
     assert!(result.1.command.is_none());
     assert!(
@@ -172,7 +173,7 @@ fn canonical_pi_start_refuses_foreign_native_reference_before_process_start() {
 }
 
 #[test]
-fn command_inventory_is_typed_and_foreign_observation_is_rejected_before_conversion() {
+fn command_inventory_is_typed_and_observation_preserves_native_owner_for_routing() {
     let result = normalize_response(
         response(
             json!({"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}}),
@@ -193,8 +194,11 @@ fn command_inventory_is_typed_and_foreign_observation_is_rejected_before_convers
         incoming.kind,
         RuntimeEventKind::Record(DecodedRecord::Event(_))
     ));
-    assert_eq!(
-        AgentEnvelope::from(incoming).kind,
-        AgentEvent::ForeignSession
-    );
+    assert!(matches!(AgentEnvelope::from(incoming).kind,
+        AgentEvent::Session(minipi_domain::session::event::SessionEvent::Subagents(
+            minipi_domain::session::subagents::SubagentEvent::Observation(
+                minipi_domain::session::subagents::observation::ObservationEvent::Control(Some(receipt))
+            )
+        )) if receipt.target.identity.owner_session_uuid == "foreign"
+    ));
 }

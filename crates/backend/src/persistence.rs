@@ -17,7 +17,7 @@ pub use activation::{
     BACKEND_STATE_FILE_NAME, CLIENT_DRAFTS_DIR_NAME, CLIENT_STATE_FILE_NAME, GENERATIONS_DIR_NAME,
     SplitStorePaths, hex_digest, valid_generation_name,
 };
-pub use backend_state::{BACKEND_STATE_VERSION, BackendStateError, BackendStateV1};
+pub use backend_state::{BACKEND_STATE_VERSION, BackendStateError, BackendStateV1, SessionBinding};
 pub use client_drafts::{
     DraftAdapterError, DraftScope, FilesClientPersistence, GenerationDraftStore,
     MemorySessionDrafts, SessionClientPersistence, copy_workspace_drafts, prepare_client_draft_dir,

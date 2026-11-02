@@ -982,36 +982,12 @@ fn selected_startup_passes_separate_arguments_before_the_first_prompt() {
 
 #[cfg(unix)]
 #[test]
-fn session_file_identity_is_checked_before_spawning_pi() {
+fn session_file_native_header_is_validated_without_using_the_local_key() {
     let directory = tempfile::tempdir().unwrap();
     let script = fake_process::graceful_script(directory.path());
     let file = directory.path().join("history.jsonl");
     let requested = SessionId::new("requested");
     let mut supervisor = RuntimeSupervisor::new(&script);
-
-    std::fs::write(
-        &file,
-        format!(
-            "{{\"type\":\"session\",\"id\":\"other\",\"cwd\":{}}}\n",
-            json!(directory.path().to_str().unwrap())
-        ),
-    )
-    .unwrap();
-    let error = supervisor
-        .start(
-            requested.clone(),
-            directory.path(),
-            directory.path(),
-            Some(&file),
-        )
-        .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("other does not match requested session requested")
-    );
-    assert!(!fake_process::ready_path(directory.path()).exists());
-    assert!(supervisor.generations.is_empty());
 
     std::fs::write(&file, "{\"type\":\"message\"}\n").unwrap();
     let error = supervisor
@@ -1040,7 +1016,7 @@ fn session_file_identity_is_checked_before_spawning_pi() {
     std::fs::write(
         &file,
         format!(
-            "{{\"type\":\"session\",\"id\":\"requested\",\"cwd\":{}}}\n",
+            "{{\"type\":\"session\",\"id\":\"native-other\",\"cwd\":{}}}\n",
             json!(directory.path().to_str().unwrap())
         ),
     )

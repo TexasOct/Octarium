@@ -70,6 +70,16 @@ through today's project default. Changing a default freezes legacy ownership
 before publishing the new value; unknown registered-agent keys are refused.
 The additive fields default empty when reading existing version-1 state.
 
+`session_bindings` stores local session/workspace/agent plus agent-native ID,
+locator and optional authority atomically in the same backend document. Local
+IDs route UI, drafts, dock and resources only; Pi creates its own native ID and
+Codex creates a thread ID. Native bindings require registered ownership, a valid
+agent/locator/authority, and uniqueness of both local ID and `(agent, native ID)`.
+Existing bindings are immutable. Deleting membership prunes its binding, agent
+and membership epoch together; native agent stores remain untouched. Epochs
+fence delayed startup/opening/snapshot adoption against delete-and-recreate.
+Codex validates the complete opaque locator against its recorded authority.
+
 Project catalog reads are side-effect-free and run off the foreground/Backend
 pump. Explicit preference writes have a separate completion. Dropping a page or
 observer does not undo an admitted preference write. Page/project/request fences
@@ -117,6 +127,30 @@ guards. A direct host lacking a profile retains the historical mandatory model/
 thinking bootstrap and adapter-owned refusals; it does not advertise full support.
 Pi's registered profile declares these features, so its confirmation sequence and
 validation remain unchanged. Test-only Pi codec/process dependencies are permitted.
+
+### Codex live-settings authority
+
+Codex normalizes its own installed-version protocol rather than translating Pi
+wire verbs. For App Server 0.165.0, live model/reasoning mutation uses the
+experimental `thread/settings/update` endpoint; initialization declares that API
+capability. Its empty acknowledgement alone does not confirm effective selection.
+Admit one settled-session mutation at a time, correlate its request receipt, then
+validate fresh `thread/settings/updated` authority and the actual selection. A
+same-value mutation requires a post-acknowledgement `thread/read` of the same
+persistent thread even if an earlier matching event was observed. Do not resume,
+rebind, start a hidden turn or invent local confirmation to force a setter through.
+
+Preserve initialized provider, canonical workspace, complete sandbox policy,
+approval policy/reviewer and permission profile. Default workspace-write and
+explicit read-only sessions retain their respective effective policy through
+settings changes and public resume. SetModel may confirm a model whose effective
+reasoning effort is null; SetThinking still requires the requested known level
+and unchanged model. Native settings notifications have no mutation ID, so these
+checks do not claim attribution against independent concurrent native writers.
+Errors, missing acknowledgements, stale/foreign facts or changed authority cannot
+publish requested values as confirmed success. See the
+[Codex verification record](../../plans/10-29-agent-adapter/codex-verification.md)
+for the installed/deterministic evidence boundary.
 
 ### Payloads and identity
 

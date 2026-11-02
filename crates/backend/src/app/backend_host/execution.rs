@@ -362,7 +362,10 @@ impl RuntimeAdapter for ReservedRuntime {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> std::result::Result<u64, minipi_agent_protocol::AgentStartError> {
+    ) -> std::result::Result<
+        minipi_agent_protocol::AgentStartResult,
+        minipi_agent_protocol::AgentStartError,
+    > {
         let source = self
             .reservations
             .1
@@ -416,7 +419,7 @@ impl RuntimeAdapter for ReservedRuntime {
         }
         let result = self.runtime.start(request);
         let generation = match &result {
-            Ok(generation) => Some(*generation),
+            Ok(started) => Some(started.generation),
             Err(_) => match self.runtime.status(&session) {
                 RuntimeStatus::Running { generation } | RuntimeStatus::Stopping { generation } => {
                     Some(generation)

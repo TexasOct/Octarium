@@ -67,6 +67,11 @@ fn context_tokens_consume_only_normalized_facts_not_native_usage_keys() {
     );
 }
 
+mod extension_resolution;
+mod hooks;
 mod normalized;
+mod order;
 mod sharing;
+mod tool_facts;
 mod tool_timing;
+mod usage;

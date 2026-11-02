@@ -22,6 +22,9 @@ with their adapters.
 | [session/identity](src/session/identity.rs), [catalog](src/session/catalog.rs) | Session identity, runtime summary state, catalog and display-title extraction | [Session titles](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [message](src/session/message.rs), [coverage](src/session/message/coverage.rs), [event](src/session/event.rs), [history](src/session/history.rs) | Normalized content/events, adapter-proved source coverage and history entries independent of RPC envelopes | [Pi/domain boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [conversation](src/session/conversation.rs), [projection](src/session/projection.rs), [projection/read](src/session/projection/read.rs) | Timeline, phase, draft state, reducer/snapshots and shared immutable predicates | [Replay and stream](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| [tool](src/session/tool.rs) | Source-owned tool presentation categories, invocation summaries, targets and exact command/fence presentation facts; no execution authority | [Agent boundary](../agent-protocol/README.md#composition-and-evidence) |
+| [usage](src/session/usage.rs), [plan](src/session/plan.rs) | Absolute token snapshots, provider-normalized context occupancy and reported plan steps; no billing or execution authority | [Session settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [hook](src/session/hook.rs) | Adapter-reported hook observations, exact opaque run identity and bounded retention metadata; separate from tool outcomes | [Hook research and boundary](../../docs/plans/10-29-agent-adapter/hook-observations.md) |
 | [activity](src/session/activity.rs), [subagents](src/session/subagents.rs), [observation](src/session/subagents/observation.rs) | Detached activity and producer-assigned subagent facts/identities without execution authority | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [prompt](src/session/prompt.rs) | Neutral prompt images and draft-slot values; no native command or image encoding | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [first-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [presentation](src/session/presentation.rs), [provenance](src/session/provenance.rs) | Neutral composer/close values and transient transcript/stream correspondence | [Retained resource boundary](../../docs/spec/ui/ui-module-guidelines.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
@@ -51,7 +54,50 @@ eligible by default, while native decoders explicitly exclude fallback content.
 `HistoryReconciliation::ExactSource` is the default; only adapter-authorized saved
 wrappers opt into `NormalizedContent`. Original raw equality remains an opaque
 correspondence proof, not a schema decoder. `context_tokens` is normalized by the
-adapter, including its provider usage policy; the reducer only adopts Some.
+adapter, including its provider usage policy; message projection only adopts Some.
+`UsageUpdated` and `HistoryBatch::usage` instead carry absolute latest/cumulative
+breakdowns and optional occupancy/capacity. They replace, never add, counters.
+An adapter observation source/sequence rejects older same-source snapshots;
+omitted history metadata does not erase a live observation. Explicit history
+reset clears usage. Raw usage remains opaque, and overlapping cache/reasoning
+counts are not summed or converted into invented billing costs.
+
+`PlanUpdated` carries reported steps and statuses outside the transcript. A new
+turn clears the previous plan; turn completion does not invent completed steps.
+
+`ToolPresentation` arrives from adapters on canonical messages, streaming deltas
+and typed activity annotations. Tool names and native argument/result schemas are
+not interpreted here. Activity annotations require an existing invocation with
+the exact call ID and tool name. Running invocations accept annotations. A
+succeeded tool with a retained typed process association also accepts output and
+terminal observations after its invocation returns, without reopening its state;
+this association is not proof of process liveness. Neither presentation status
+nor a final-output flag settles an invocation. Final output cannot be overwritten
+by later partial or conflicting output, including for returned processes.
+Original `ToolStart` arguments remain in `ActivityData::invocation_args`, separate
+from mutable `latest` progress/result evidence. Each start creates a shared
+immutable allocation: ordinary updates retain it, while a repeated start has a
+fresh identity even when the producer reuses equal IDs, names and arguments.
+Shared presentation can expose an
+activity-only invocation before canonical call/result entries arrive, without
+occupying or replacing the assistant message stream.
+Typed output remains separate from retained opaque source evidence. Message states,
+`ToolEnd`, `ToolStateUpdated`, retry and compaction outcomes are supplied by the
+concrete adapter. Projection applies those facts; it does not promote an error
+flag, missing result or turn settlement into a tool outcome. Absent state remains
+unspecified, while confirmed host exit retains its distinct lifecycle authority.
+See the [reducer identity controls](src/session/projection/tests/tool_facts.rs).
+
+`HookObserved` updates one independent observation by its exact adapter-assigned
+identity. Failed, blocked and stopped hook states are not tool states. Hook entries,
+reported timing and opaque source evidence remain inspectable. `HistoryBatch`
+carries hook observations and source/revision retention metadata outside native
+history entries/cursors. A newer live observation cannot be rolled back by saved
+metadata; saved Running means last observed, not currently executing. Bounded
+retention prunes only explicitly omitted observations and exposes an omission
+notice, never a count of failed tools. Hook observations and retention notices do
+not interrupt tool-presentation correspondence. See the
+[hook replay controls](src/session/projection/tests/hooks.rs).
 
 `RetryInfo`, unknown-delta indices, direct-command activity IDs and unknown event
 type labels also arrive as normalized facts. Raw events remain exact inspection
@@ -82,7 +128,10 @@ cover this boundary without introducing a Pi dependency into domain.
 Saved source identity/boundary proof links history without textual-similarity
 merging. A matched manual RPC can confirm only its observed operation; parent
 phase and once-terminal request custody remain separate. Exit/stop interrupts
-unfinished items rather than manufacturing success.
+unfinished items rather than manufacturing success. A `CompactionMarker` can
+represent a real native completion without an exposed summary: exact producer
+identity reconciles its live/history row and activity, without a fake message
+or inference from a deprecated status notification.
 
 ## Tests and check entrypoints
 

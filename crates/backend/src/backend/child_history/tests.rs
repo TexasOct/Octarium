@@ -198,9 +198,11 @@ fn pending(path: PathBuf) -> Pending {
             },
             generation: 1,
         },
-        request: SubagentInspectionRequest::Legacy(
-            crate::pi::protocol::subagents::new_inspection_request("run".into(), None, 100)
-                .unwrap(),
+        request: SubagentInspectionRequest::Observation(
+            crate::pi::protocol::subagents::observation::new_inspection_request(
+                serde_json::from_value(json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap(),
+                100,
+            ).unwrap(),
         ),
         session: SessionId("child".into()),
         execution_leaf: None,
@@ -503,6 +505,9 @@ impl minipi_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
         Ok(HistoryBatch {
             entries: vec![],
             leaf_id: None,
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
         })
     }
 }

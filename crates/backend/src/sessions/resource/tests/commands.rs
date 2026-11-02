@@ -166,6 +166,9 @@ fn replayed_history_restores_paired_labels_without_consuming_new_submissions() {
             },
         ],
         leaf_id: Some("e2".into()),
+        usage: None,
+        hooks: vec![],
+        hook_retention: None,
     };
     resource.apply_labeled_history_batch(batch, HistoryApplyMode::Full);
     assert_eq!(

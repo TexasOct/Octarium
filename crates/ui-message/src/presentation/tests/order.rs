@@ -1,0 +1,541 @@
+//! Live receive order is independent of canonical completion order.
+use minipi_domain::session::{
+    event::SessionEvent, message::MessageDelta, projection::ConversationState,
+};
+
+use super::*;
+
+fn identified(id: &str, block: ContentBlock) -> NormalizedMessage {
+    let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![block], json!({}));
+    message.producer_message_id = Some(id.into());
+    message
+}
+
+fn observed(state: &ConversationState, revision: u64) -> TranscriptRead<'_> {
+    let mut input = read(&state.timeline, &state.activities)
+        .with_observation_order(&state.timeline_sequences, &state.suspended_streams);
+    input.streaming = state.streaming.as_ref();
+    input.streaming_hidden = state.streaming_hidden;
+    input.phase = &state.phase;
+    input.work_started_at = state.work_started_at;
+    input.sources = TranscriptRevision::Canonical(revision);
+    input.stream = TranscriptRevision::Canonical(revision);
+    input
+}
+
+#[test]
+fn interleaved_thinking_tool_and_commentary_keep_positions_and_keys_on_completion() {
+    let mut state = ConversationState::default();
+    let mut presentation = Presentation::default();
+    state.apply(SessionEvent::MessageStart {
+        message: identified("a", ContentBlock::Thinking("first".into())),
+    });
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    let thinking = presentation.rows[0].key;
+    state.apply(SessionEvent::ToolStart {
+        tool_call_id: "tool".into(),
+        tool_name: "read".into(),
+        args: json!({"path":"file"}),
+    });
+    state.apply(SessionEvent::MessageStart {
+        message: identified("b", ContentBlock::Text("commentary".into())),
+    });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    assert_eq!(presentation.rows.len(), 3);
+    assert_eq!(presentation.rows[0].key, thinking);
+    assert_eq!(presentation.tool_rows[0].0, 1);
+    let keys = presentation
+        .rows
+        .iter()
+        .map(|row| row.key)
+        .collect::<Vec<_>>();
+    state.apply(SessionEvent::MessageEnd {
+        message: identified("b", ContentBlock::Text("final commentary".into())),
+    });
+    presentation.update_read(observed(&state, 3), |_, _| true);
+    assert_eq!(
+        presentation
+            .rows
+            .iter()
+            .map(|row| row.key)
+            .collect::<Vec<_>>(),
+        keys
+    );
+    state.apply(SessionEvent::MessageEnd {
+        message: identified("a", ContentBlock::Thinking("final first".into())),
+    });
+    presentation.update_read(observed(&state, 4), |_, _| true);
+    assert_eq!(
+        presentation
+            .rows
+            .iter()
+            .map(|row| row.key)
+            .collect::<Vec<_>>(),
+        keys
+    );
+    assert!(
+        matches!(&state.timeline[0], TimelineItem::Message(message) if message.producer_message_id.as_deref() == Some("b")),
+        "display order must not rewrite completion order"
+    );
+}
+
+#[test]
+fn sparse_native_result_is_one_row_and_keeps_its_key_on_completion() {
+    let mut state = ConversationState::default();
+    let mut result = NormalizedMessage::new(MessageRole::ToolResult, vec![], json!({}));
+    result.producer_message_id = Some("result".into());
+    result.tool_call_id = Some("call".into());
+    result.tool_name = Some("read".into());
+    state.apply(SessionEvent::MessageStart {
+        message: result.clone(),
+    });
+    for index in [2, 7] {
+        state.apply(SessionEvent::MessageUpdate {
+            delta: MessageDelta::Text {
+                index,
+                delta: format!("part {index}"),
+            },
+        });
+    }
+    let mut presentation = Presentation::default();
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    assert_eq!(presentation.rows.len(), 1);
+    assert_eq!(
+        presentation.rows[0]
+            .sources
+            .iter()
+            .map(|source| source.block_index)
+            .collect::<Vec<_>>(),
+        vec![2, 7]
+    );
+    let key = presentation.rows[0].key;
+    result.blocks = vec![
+        ContentBlock::Text("part 2".into()),
+        ContentBlock::Text("part 7".into()),
+    ];
+    result.state = Some(minipi_domain::ActivityState::Succeeded);
+    state.apply(SessionEvent::MessageEnd { message: result });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    assert_eq!(presentation.rows.len(), 1);
+    assert_eq!(presentation.rows[0].key, key);
+}
+
+#[test]
+fn final_payload_enrichment_keeps_exact_producer_reading_identity() {
+    let mut state = ConversationState::default();
+    let mut presentation = Presentation::default();
+    state.apply(SessionEvent::MessageStart {
+        message: identified("a", ContentBlock::Thinking("preview".into())),
+    });
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    let key = presentation.rows[0].key;
+    state.apply(SessionEvent::MessageEnd {
+        message: identified("a", ContentBlock::Thinking("final".into())),
+    });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    assert_eq!(presentation.rows[0].key, key);
+    let TimelineItem::Message(mut message) = state.timeline[0].clone() else {
+        panic!("message")
+    };
+    message.blocks = vec![ContentBlock::Thinking("canonical enriched final".into())];
+    message.source_entry_id = Some("canonical".into());
+    state.timeline[0] = TimelineItem::HistoryMessage(message);
+    presentation.update_read(observed(&state, 3), |_, _| true);
+    assert_eq!(presentation.rows[0].key, key);
+    let TimelineItem::HistoryMessage(mut foreign) = state.timeline[0].clone() else {
+        panic!("message")
+    };
+    foreign.producer_message_id = Some("foreign".into());
+    state.timeline[0] = TimelineItem::HistoryMessage(foreign);
+    presentation.update_read(observed(&state, 4), |_, _| true);
+    assert_ne!(presentation.rows[0].key, key);
+}
+
+#[test]
+fn live_work_timer_stays_after_new_user_when_earlier_previews_remain() {
+    let mut state = ConversationState::default();
+    state.start_work(std::time::Instant::now());
+    let mut presentation = Presentation::default();
+    for id in ["a", "b", "c"] {
+        state.apply(SessionEvent::MessageStart {
+            message: identified(id, ContentBlock::Thinking(id.into())),
+        });
+    }
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    let timer_key = presentation.rows.last().unwrap().key;
+    let mut user = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("new user message".into())],
+        json!({}),
+    );
+    user.producer_message_id = Some("user".into());
+    state.apply(SessionEvent::MessageStart {
+        message: user.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd { message: user });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    assert_eq!(state.suspended_streams.len(), 3);
+    assert!(matches!(
+        presentation.rows[3].body,
+        DisplayBody::Prose {
+            role: MessageRole::User,
+            ..
+        }
+    ));
+    assert!(matches!(
+        presentation.rows[4].body,
+        DisplayBody::LiveWorkTimer
+    ));
+    assert_eq!(presentation.rows[4].key, timer_key);
+
+    // The order must already be correct before another assistant receipt arrives.
+    state.apply(SessionEvent::MessageStart {
+        message: identified("reply", ContentBlock::Text("reply".into())),
+    });
+    presentation.update_read(observed(&state, 3), |_, _| true);
+    assert!(matches!(
+        presentation.rows[3].body,
+        DisplayBody::Prose {
+            role: MessageRole::User,
+            ..
+        }
+    ));
+    assert!(matches!(
+        presentation.rows[5].body,
+        DisplayBody::LiveWorkTimer
+    ));
+    assert_eq!(presentation.rows[5].key, timer_key);
+}
+
+#[test]
+fn live_work_timer_stays_after_new_user_when_earlier_tools_remain() {
+    let mut state = ConversationState::default();
+    state.start_work(std::time::Instant::now());
+    let mut presentation = Presentation::default();
+    for id in ["a", "b", "c"] {
+        state.apply(SessionEvent::ToolStart {
+            tool_call_id: id.into(),
+            tool_name: "read".into(),
+            args: json!({"path": id}),
+        });
+    }
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    let timer_key = presentation.rows.last().unwrap().key;
+    state.apply(SessionEvent::MessageEnd {
+        message: NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("new user message".into())],
+            json!({}),
+        ),
+    });
+    presentation.update_read(observed(&state, 2), |_, _| true);
+    assert!(matches!(
+        presentation.rows[3].body,
+        DisplayBody::Prose {
+            role: MessageRole::User,
+            ..
+        }
+    ));
+    assert!(matches!(
+        presentation.rows[4].body,
+        DisplayBody::LiveWorkTimer
+    ));
+    assert_eq!(presentation.rows[4].key, timer_key);
+}
+
+#[test]
+fn user_precedes_streaming_reply_during_history_handoff() {
+    use minipi_domain::session::{
+        conversation::HistoryApplyMode,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    };
+
+    for identified in [false, true] {
+        for mode in [HistoryApplyMode::Full, HistoryApplyMode::Incremental] {
+            for history_at in 2..=5 {
+                for unknown_at in 0..=5 {
+                    let mut state = ConversationState::default();
+                    let mut presentation = Presentation::default();
+                    let mut user = NormalizedMessage::new(
+                        MessageRole::User,
+                        vec![ContentBlock::Text("request".into())],
+                        json!({"role": "user", "content": "request"}),
+                    );
+                    let mut reply = NormalizedMessage::new(
+                        MessageRole::Assistant,
+                        vec![
+                            ContentBlock::Thinking("checking".into()),
+                            ContentBlock::Text("reply".into()),
+                        ],
+                        json!({"role": "assistant", "content": "reply"}),
+                    );
+                    if identified {
+                        user.producer_message_id = Some("user".into());
+                        reply.producer_message_id = Some("reply".into());
+                    }
+                    let events = [
+                        SessionEvent::MessageStart {
+                            message: user.clone(),
+                        },
+                        SessionEvent::MessageEnd {
+                            message: user.clone(),
+                        },
+                        SessionEvent::MessageStart {
+                            message: reply.clone(),
+                        },
+                        SessionEvent::MessageUpdate {
+                            delta: MessageDelta::Text {
+                                index: 1,
+                                delta: " more".into(),
+                            },
+                        },
+                        SessionEvent::MessageEnd {
+                            message: reply.clone(),
+                        },
+                    ];
+                    for step in 0..=5 {
+                        if step == unknown_at {
+                            state.apply(SessionEvent::Unknown {
+                                event_type: Some("session_state".into()),
+                                raw: json!({"type":"session_state"}),
+                            });
+                        }
+                        if step == history_at {
+                            let mut saved_user = user.clone();
+                            saved_user.raw = json!({"role":"user", "content":[{"type":"text","text":"request"}],"timestamp":1});
+                            saved_user.history_reconciliation = minipi_domain::session::message::HistoryReconciliation::NormalizedContent;
+                            let mut entries = vec![SessionEntry {
+                                meta: EntryMeta::new(
+                                    Some("user-entry".into()),
+                                    None,
+                                    None,
+                                    json!({}),
+                                ),
+                                kind: SessionEntryKind::Message(saved_user),
+                            }];
+                            if step == 5 {
+                                entries.push(SessionEntry {
+                                    meta: EntryMeta::new(
+                                        Some("reply-entry".into()),
+                                        Some("user-entry".into()),
+                                        None,
+                                        json!({}),
+                                    ),
+                                    kind: SessionEntryKind::Message(reply.clone()),
+                                });
+                            }
+                            state.apply_history_batch(
+                                HistoryBatch {
+                                    entries,
+                                    leaf_id: None,
+                                    usage: None,
+                                    hooks: vec![],
+                                    hook_retention: None,
+                                },
+                                mode,
+                            );
+                        }
+                        if let Some(event) = events.get(step) {
+                            state.apply(event.clone());
+                        }
+                        presentation.update_read(observed(&state, step as u64 + 1), |_, _| true);
+                        let user_index = presentation.rows.iter().position(|row| {
+                            matches!(
+                                row.body,
+                                DisplayBody::Prose {
+                                    role: MessageRole::User,
+                                    ..
+                                }
+                            )
+                        });
+                        let reply_index = presentation.rows.iter().position(|row| {
+                            matches!(
+                                row.body,
+                                DisplayBody::Prose {
+                                    role: MessageRole::Assistant,
+                                    ..
+                                }
+                            )
+                        });
+                        if let (Some(user), Some(reply)) = (user_index, reply_index) {
+                            assert!(
+                                user < reply,
+                                "identified={identified} mode={mode:?} history_at={history_at} unknown_at={unknown_at} step={step}; timeline={:?}",
+                                state.timeline_sequences
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn incremental_user_history_is_a_boundary_for_an_already_observed_reply() {
+    use minipi_domain::session::{
+        conversation::HistoryApplyMode,
+        history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
+    };
+
+    for blocks in [
+        vec![ContentBlock::Text("request".into())],
+        vec![ContentBlock::Image {
+            mime_type: Some("image/png".into()),
+            data: None,
+        }],
+        vec![
+            ContentBlock::Text("request".into()),
+            ContentBlock::Image {
+                mime_type: Some("image/png".into()),
+                data: None,
+            },
+        ],
+        vec![ContentBlock::Thinking("request".into())],
+        vec![ContentBlock::Unknown(json!({"future":[1,2]}))],
+        vec![],
+    ] {
+        for identified_reply in [false, true] {
+            let mut state = ConversationState::default();
+            let mut presentation = Presentation::default();
+            let mut user = NormalizedMessage::new(
+                MessageRole::User,
+                blocks.clone(),
+                json!({"role":"user","content":"request"}),
+            );
+            if blocks.is_empty() {
+                user.coverage = minipi_domain::session::message::PayloadCoverage::source_envelope();
+            }
+            let mut reply = NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![
+                    ContentBlock::Thinking("checking".into()),
+                    ContentBlock::Text("reply".into()),
+                ],
+                json!({"role":"assistant","content":"reply"}),
+            );
+            if identified_reply {
+                reply.producer_message_id = Some("reply".into());
+            }
+            // A retained reader can observe the running assistant before the
+            // requested history containing its user prompt has been delivered.
+            state.apply(SessionEvent::MessageStart {
+                message: reply.clone(),
+            });
+            state.apply(SessionEvent::Unknown {
+                event_type: Some("session_state".into()),
+                raw: json!({"type":"session_state"}),
+            });
+            presentation.update_read(observed(&state, 1), |_, _| true);
+            let saved = |id: &str, message| SessionEntry {
+                meta: EntryMeta::new(Some(id.into()), None, None, json!({})),
+                kind: SessionEntryKind::Message(message),
+            };
+            state.apply_history_batch(
+                HistoryBatch {
+                    entries: vec![saved("user", user.clone())],
+                    leaf_id: Some("user".into()),
+                    usage: None,
+                    hooks: vec![],
+                    hook_retention: None,
+                },
+                HistoryApplyMode::Incremental,
+            );
+            for step in 2..=5 {
+                if step == 3 {
+                    state.apply(SessionEvent::MessageUpdate {
+                        delta: MessageDelta::Text {
+                            index: 1,
+                            delta: " more".into(),
+                        },
+                    });
+                } else if step == 4 {
+                    state.apply(SessionEvent::MessageEnd {
+                        message: reply.clone(),
+                    });
+                } else if step == 5 {
+                    state.apply_history_batch(
+                        HistoryBatch {
+                            entries: vec![
+                                saved("user", user.clone()),
+                                saved("reply", reply.clone()),
+                            ],
+                            leaf_id: Some("reply".into()),
+                            usage: None,
+                            hooks: vec![],
+                            hook_retention: None,
+                        },
+                        HistoryApplyMode::Full,
+                    );
+                }
+                presentation.update_read(observed(&state, step), |_, _| true);
+                let user = presentation
+                    .rows
+                    .iter()
+                    .rposition(|row| {
+                        row.sources.iter().any(|source| {
+                            source
+                                .timeline_index
+                                .and_then(|index| state.timeline.get(index))
+                                .and_then(super::super::message)
+                                .is_some_and(|message| message.role == MessageRole::User)
+                        })
+                    })
+                    .unwrap();
+                let reply = presentation
+                    .rows
+                    .iter()
+                    .position(|row| {
+                        matches!(
+                            row.body,
+                            DisplayBody::Prose {
+                                role: MessageRole::Assistant,
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                assert!(
+                    user < reply,
+                    "blocks={blocks:?} identified_reply={identified_reply} step={step}: reply={reply} precedes user={user}; sequences={:?}",
+                    state.timeline_sequences
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn same_topology_with_new_local_order_repositions_rows() {
+    let mut state = ConversationState::default();
+    state.apply(SessionEvent::MessageStart {
+        message: identified("a", ContentBlock::Text("a".into())),
+    });
+    state.apply(SessionEvent::MessageStart {
+        message: identified("b", ContentBlock::Text("b".into())),
+    });
+    let mut presentation = Presentation::default();
+    presentation.update_read(observed(&state, 1), |_, _| true);
+    let keys = presentation
+        .rows
+        .iter()
+        .map(|row| row.key)
+        .collect::<Vec<_>>();
+    state.suspended_streams[0]
+        .message
+        .as_mut()
+        .unwrap()
+        .block_sequences
+        .insert(0, 100);
+    let mut input = observed(&state, 1);
+    input.stream = TranscriptRevision::Canonical(2);
+    presentation.update_read(input, |_, _| true);
+    assert_eq!(
+        presentation
+            .rows
+            .iter()
+            .map(|row| row.key)
+            .collect::<Vec<_>>(),
+        vec![keys[1], keys[0]]
+    );
+}

@@ -5,6 +5,12 @@ mod clearing;
 
 #[test]
 fn empty_history_confirmation_cannot_reject_an_unsent_prompt() {
+    for diagnostic_before_history in [None, Some(true), Some(false)] {
+        assert_empty_confirmation(diagnostic_before_history);
+    }
+}
+
+fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
     let mut h = harness();
     let key = open_and_attach(&mut h, "empty-history-confirmation");
     let generation = h.worker.attached_generation(&key).unwrap();
@@ -15,6 +21,17 @@ fn empty_history_confirmation_cannot_reject_an_unsent_prompt() {
             .history_entries
             .is_empty()
     );
+    // A retained startup diagnostic is not authoritative history. This order
+    // used to invalidate the slot when the following empty read was projected.
+    let diagnostic = || RuntimeEvent {
+        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        session_id: key.session.clone(),
+        generation,
+        kind: RuntimeEventKind::Stderr("startup around empty history".into()),
+    };
+    if diagnostic_before_history == Some(true) {
+        h.trace.lock().unwrap().events.push(diagnostic());
+    }
     let request = h
         .worker
         .state
@@ -35,6 +52,9 @@ fn empty_history_confirmation_cannot_reject_an_unsent_prompt() {
             "data":{"entries":[],"leafId":null}
         }))),
     });
+    if diagnostic_before_history == Some(false) {
+        h.trace.lock().unwrap().events.push(diagnostic());
+    }
     h.worker.state.runtime.request_poll();
     h.run_jobs(); // correlated batch is ready, but not yet projected
     let runtime = h.worker.state.runtime.test_runtime();
@@ -50,5 +70,13 @@ fn empty_history_confirmation_cannot_reject_an_unsent_prompt() {
         matches!(outcome, RequestPoll::Ready(Ok(CommandResult::Delivered(_)))),
         "empty confirmation rejected unchanged source: {outcome:?}"
     );
+    assert_eq!(h.command_count("prompt"), before + 1);
+    if diagnostic_before_history.is_some() {
+        assert!(h.worker.state.sessions[&key.session].conversation().timeline.iter().any(
+            |item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == "startup around empty history")
+        ));
+    }
+    h.worker.inner.pump();
+    h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before + 1);
 }

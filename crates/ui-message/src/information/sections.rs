@@ -74,7 +74,7 @@ pub(super) fn render(
     let label = match section.kind {
         SectionKind::Input => Some(MessageId::SessionInput),
         SectionKind::Output => Some(MessageId::SessionOutput),
-        SectionKind::Detail => None,
+        SectionKind::Detail | SectionKind::TerminalMetadata => None,
         SectionKind::Source => Some(MessageId::SessionPayloadSourceValue),
     };
     let labelled = style.labels && label.is_some();
@@ -359,7 +359,7 @@ pub(super) fn render(
         .into_any_element();
     let settled_input = section.kind == SectionKind::Input
         && matches!(&row.body, DisplayBody::Information(info)
-            if !matches!(info.state, Some(crate::domain::ActivityState::Running | crate::domain::ActivityState::Queued | crate::domain::ActivityState::WaitingForInput))
+            if matches!(info.state, Some(crate::domain::ActivityState::Succeeded | crate::domain::ActivityState::Failed | crate::domain::ActivityState::Cancelled | crate::domain::ActivityState::Interrupted))
                 && info.sections.iter().any(|section| section.kind == SectionKind::Output));
     if settled_input || section.kind == SectionKind::Source {
         div()

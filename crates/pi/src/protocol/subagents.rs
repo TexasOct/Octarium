@@ -6,8 +6,6 @@ pub mod observation;
 
 pub const STATUS_WIDGET_KEY: &str = "subagent-async";
 pub const STATUS_WIDGET_PREFIX: &str = "PI_SUBAGENT_ASYNC_JSON:";
-pub const INSPECT_WIDGET_KEY: &str = "subagent-inspect";
-pub const INSPECT_WIDGET_PREFIX: &str = "PI_SUBAGENT_INSPECT_JSON:";
 const MAX_NODES: usize = 1024;
 const MAX_DEPTH: usize = 16;
 
@@ -16,18 +14,11 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
         return Some(event);
     }
     let key = raw.get("widgetKey")?.as_str()?;
-    let prefix = match key {
-        STATUS_WIDGET_KEY => STATUS_WIDGET_PREFIX,
-        INSPECT_WIDGET_KEY => INSPECT_WIDGET_PREFIX,
-        _ => return None,
-    };
-    let retract = || {
-        if key == STATUS_WIDGET_KEY {
-            SubagentEvent::Snapshot(None)
-        } else {
-            SubagentEvent::Inspection(None)
-        }
-    };
+    if key != STATUS_WIDGET_KEY {
+        return None;
+    }
+    let prefix = STATUS_WIDGET_PREFIX;
+    let retract = || SubagentEvent::Snapshot(None);
     let Some(lines) = raw.get("widgetLines").filter(|lines| !lines.is_null()) else {
         return Some(retract());
     };
@@ -40,16 +31,10 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
             .as_str()
             .and_then(|line| line.strip_prefix(prefix))
             .ok_or("missing protocol prefix")?;
-        if source.len()
-            > if key == STATUS_WIDGET_KEY {
-                4 * 1024 * 1024
-            } else {
-                MAX_INSPECTION_BYTES
-            }
-        {
+        if source.len() > 4 * 1024 * 1024 {
             return Err("payload exceeds 64KB".into());
         }
-        if key == STATUS_WIDGET_KEY {
+        {
             let value: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
             if value.get("projectionError").is_some() {
                 return Err("producer rejected full projection".into());
@@ -73,18 +58,6 @@ pub(super) fn decode_widget(raw: &Value) -> Option<SubagentEvent> {
                 serde_json::from_value(value).map_err(|error| error.to_string())?;
             validate_snapshot(&snapshot, full)?;
             Ok(SubagentEvent::Snapshot(Some(Box::new(snapshot))))
-        } else {
-            let mut reply: SubagentInspectReply = parse(source, INSPECT_KIND)?;
-            validate_reply(&reply)?;
-            crate::agent::child::normalize_legacy_reply(&mut reply);
-            crate::agent::child::locate_history(reply.history.as_mut(), source);
-            Ok(SubagentEvent::Inspection(Some(Box::new(
-                SubagentInspection {
-                    history: decode_child_history(reply.history.as_mut())?,
-                    reply,
-                    source: source.to_owned(),
-                },
-            ))))
         }
     };
     Some(decode().unwrap_or_else(|message| SubagentEvent::Malformed {
@@ -229,78 +202,8 @@ fn request_id_valid(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
-fn validate_reply(reply: &SubagentInspectReply) -> Result<(), String> {
-    if !request_id_valid(&reply.request_id) || reply.messages.len() > MAX_INSPECTION_MESSAGES {
-        return Err("invalid request ID or message count".into());
-    }
-    optional(&reply.async_id, 256)?;
-    optional(&reply.child_id, 256)?;
-    optional(&reply.label, 160)?;
-    optional(&reply.task, 2000)?;
-    optional(&reply.final_output, 8000)?;
-    if let Some(error) = &reply.error {
-        bounded(&error.message, 1024)?;
-    }
-    for message in &reply.messages {
-        observation::original_evidence(
-            message.raw_message.as_ref(),
-            message.tool_event.as_ref(),
-            &message.role,
-            message.tool_call_id.as_deref(),
-            message.kind,
-            message.phase,
-        )?;
-        observation::evidence_correspondence(
-            message.raw_message.as_ref(),
-            message.tool_event.as_ref(),
-            message.content.as_ref(),
-            message.name.as_deref(),
-            message.is_error,
-        )?;
-        bounded(&message.role, 32)?;
-        bounded(&message.text, 1000)?;
-        optional(&message.name, 96)?;
-    }
-    Ok(())
-}
-
-/// Encode only identifiers the installed whitespace/flag parser can round-trip.
-/// The registered slash command is intercepted by Pi before model/transcript work.
-pub fn inspection_command(request: &SubagentInspectRequest) -> Result<Value, String> {
-    fn identifier(id: &str) -> bool {
-        !id.is_empty()
-            && id.encode_utf16().count() <= 256
-            && !id.starts_with("--")
-            && !id
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || c == '\u{feff}')
-    }
-    if !request_id_valid(&request.request_id)
-        || !identifier(&request.async_id)
-        || request
-            .child_id
-            .as_deref()
-            .is_some_and(|id| !identifier(id))
-        || !(1..=MAX_INSPECTION_MESSAGES).contains(&request.lines)
-    {
-        return Err("inspection identifiers or line limit cannot round-trip".into());
-    }
-    let child = request
-        .child_id
-        .as_ref()
-        .map(|id| format!(" {id}"))
-        .unwrap_or_default();
-    Ok(serde_json::json!({"type":"prompt", "message":format!(
-        "/subagents-inspect-rpc {} {}{child} --lines {}", request.request_id, request.async_id, request.lines
-    )}))
-}
-
 /// Allocate a process-independent 128-bit request identity through the OS RNG.
-pub fn new_inspection_request(
-    async_id: String,
-    child_id: Option<String>,
-    lines: usize,
-) -> Result<SubagentInspectRequest, String> {
+pub fn new_request_id() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     #[cfg(unix)]
     {
@@ -311,27 +214,16 @@ pub fn new_inspection_request(
     }
     #[cfg(not(unix))]
     return Err("inspection identity allocation is unsupported on this platform".into());
-    let request = SubagentInspectRequest {
-        request_id: format!(
-            "inspect_{}",
-            bytes
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        ),
-        async_id,
-        child_id,
-        lines,
-    };
-    inspection_command(&request)?;
-    Ok(request)
+    Ok(format!(
+        "inspect_{}",
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
 }
 
-/// Installed get_commands replies contain {commands:[{name,source,...}]}.
 /// Templates and skills with a matching name do not register an extension command.
-pub fn has_inspection_command(data: &Value) -> Result<bool, String> {
-    has_extension_command(data, "subagents-inspect-rpc")
-}
 pub(super) fn has_extension_command(data: &Value, expected: &str) -> Result<bool, String> {
     let commands = data
         .get("commands")
@@ -357,13 +249,6 @@ pub(super) fn has_extension_command(data: &Value, expected: &str) -> Result<bool
 
 #[cfg(test)]
 mod tests;
-
-/// Select and validate original active ancestry before invoking the parent decoder.
-pub(super) fn decode_child_history(
-    history: Option<&mut ChildSessionHistory>,
-) -> Result<Option<minipi_domain::session::history::HistoryBatch>, String> {
-    select_child_history(history, true)
-}
 
 fn select_child_history(
     history: Option<&mut ChildSessionHistory>,

@@ -143,23 +143,22 @@ fn ordinary_output_routes_inline_references_setext_and_optional_pipe_tables(
 fn execution_split_preserves_cross_fence_reference_activation(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let text = "[guide][g]\n\n```js\nrunBuild();\n```\n\n[g]: https://example.com\n";
-    source.resource.conversation_mut().timeline = vec![
-        TimelineItem::Message(NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::Text(text.into())],
-            json!({}),
-        )),
-        TimelineItem::Message(NormalizedMessage::new(
-            MessageRole::Assistant,
-            vec![ContentBlock::ToolCall {
-                id: "build".into(),
-                name: "execute".into(),
-                arguments: json!({"code":"runBuild();"}),
-                argument_buffer: String::new(),
-            }],
-            json!({}),
-        )),
-    ];
+    source.resource.conversation_mut().timeline =
+        super::stream_adapters::normalize_items(vec![TimelineItem::Message(
+            NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![
+                    ContentBlock::Text(text.into()),
+                    ContentBlock::ToolCall {
+                        id: "build".into(),
+                        name: "subagent".into(),
+                        arguments: json!({"workflow":true,"code":"runBuild();"}),
+                        argument_buffer: String::new(),
+                    },
+                ],
+                json!({}),
+            ),
+        )]);
     source.publish(&resource, cx);
     activate(&panel, true, cx);
     for _ in 0..4 {

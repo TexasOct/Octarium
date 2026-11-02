@@ -79,6 +79,28 @@ fn header(
     Ok((cwd, version))
 }
 impl AgentCatalog for PiCatalog {
+    fn validate_identity(
+        &self,
+        identity: &minipi_agent_protocol::NativeSessionIdentity,
+    ) -> Result<(), AgentCatalogError> {
+        let path = file(&identity.locator)?;
+        if identity.authority.is_some()
+            || identity.session_id.0.is_empty()
+            || identity.session_id.0.len() > 512
+            || identity.session_id.0.chars().any(char::is_control)
+            || !path.is_absolute()
+            || path.as_os_str().as_encoded_bytes().contains(&0)
+            || path.components().any(|part| {
+                matches!(
+                    part,
+                    std::path::Component::ParentDir | std::path::Component::CurDir
+                )
+            })
+        {
+            return Err(corrupt("invalid native Pi identity or authority"));
+        }
+        Ok(())
+    }
     fn execution_source(
         &self,
         request: &minipi_agent_protocol::AgentLaunchRequest,
@@ -206,6 +228,7 @@ impl AgentCatalog for PiCatalog {
                                 .expect("Pi discovery has file authority"),
                         ),
                         summary,
+                        binding: None,
                     })
                     .collect()
             })
@@ -218,19 +241,21 @@ impl AgentCatalog for PiCatalog {
         native: &NativeSessionRef,
     ) -> Result<SavedOpening, AgentCatalogError> {
         let path = file(native)?;
-        // Validate the same file identity/workspace before SDK legacy normalization.
+        // Native storage is read-only; never migrate legacy histories.
         let bytes = std::fs::read(path).map_err(io)?;
         let (_, version) = header(workspace, expected, &bytes, false)?;
-        let history = if version >= 3 {
-            crate::history::saved::read_saved_history_snapshot(path, expected, &bytes)
-        } else {
-            crate::history::saved::read_saved_history(path, expected)
+        if version < 3 {
+            return Err(AgentCatalogError::UnsupportedFormat {
+                detail: format!("Pi history version {version} requires native migration"),
+            });
         }
-        .map_err(corrupt)?
-        .into();
+        let history = crate::history::saved::read_saved_history_snapshot(path, expected, &bytes)
+            .map_err(corrupt)?
+            .into();
         Ok(SavedOpening {
             session: expected.clone(),
             native: native.clone(),
+            binding: None,
             history,
         })
     }

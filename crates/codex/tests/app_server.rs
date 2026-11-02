@@ -1,4 +1,21 @@
 #![cfg(unix)]
+#[path = "app_server/hooks.rs"]
+mod hooks;
+#[path = "app_server/hydration.rs"]
+mod hydration;
+#[path = "app_server/installed.rs"]
+mod installed;
+#[path = "app_server/installed_tools.rs"]
+mod installed_tools;
+#[path = "app_server/policy.rs"]
+mod policy;
+#[path = "app_server/resume_home.rs"]
+mod resume_home;
+#[path = "app_server/settings.rs"]
+mod settings;
+#[path = "app_server/terminal.rs"]
+mod terminal;
+
 use std::{
     os::unix::fs::PermissionsExt as _,
     sync::{Arc, mpsc},
@@ -23,8 +40,11 @@ fn host(mode: &str) -> (tempfile::TempDir, CodexHost, SessionId, mpsc::Receiver<
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut host =
-        CodexHost::new(CodexConfig::new(launcher).with_startup_timeout(Duration::from_secs(2)));
+    let mut config = CodexConfig::new(launcher).with_startup_timeout(Duration::from_secs(2));
+    if mode.contains("read-only") {
+        config = config.with_read_only();
+    }
+    let mut host = CodexHost::new(config);
     let (tx, rx) = mpsc::channel();
     host.set_event_ready_wake(Some(Arc::new(move || {
         let _ = tx.send(());
@@ -63,10 +83,22 @@ fn settled(events: &[AgentEnvelope]) -> bool {
 #[test]
 fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer() {
     let (root, mut host, session, wake) = host("normal");
-    let generation = host
+    let started = host
         .start(AgentLaunchRequest::new(session.clone(), root.path()))
         .unwrap();
+    let generation = started.generation;
     assert_eq!(generation, 1);
+    assert_eq!(started.native.session_id.0, "native-thread");
+    assert_ne!(started.native.session_id, session);
+    assert!(matches!(
+        started.native.locator,
+        NativeSessionRef::Opaque { .. }
+    ));
+    assert_eq!(
+        host.start(AgentLaunchRequest::new(session.clone(), root.path()))
+            .unwrap(),
+        started
+    );
     let receipt = host.send(&session, prompt()).unwrap();
     let events = wait(&mut host, &wake, settled);
     assert!(
@@ -123,21 +155,15 @@ fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer(
         ),
         "never silently replace lost ephemeral context with a fresh thread"
     );
-    let native = events
-        .iter()
-        .find_map(|event| match &event.kind {
-            AgentEvent::Response(response) => match &response.payload {
-                ResponsePayload::Selection(Ok(selection)) => {
-                    selection.session_file.as_ref().map(NativeSessionRef::file)
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-        .expect("confirmed persistent descriptor");
+    let native = started.native.locator.clone();
+    assert!(
+        !root.path().join(".minipi").exists(),
+        "no descriptor or transcript sidecar"
+    );
     assert_eq!(
         host.start(AgentLaunchRequest::new(session.clone(), root.path()).resuming(native.clone()))
-            .unwrap(),
+            .unwrap()
+            .generation,
         2
     );
     host.send(&session, prompt()).unwrap();
@@ -155,18 +181,20 @@ fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer(
     });
     assert!(restored.iter().any(|event|matches!(&event.kind,AgentEvent::Response(response) if matches!(&response.payload,ResponsePayload::History(Some(batch)) if batch.entries.len()==6))), "resume hydrates and extends the same native thread");
     host.stop(&session, Duration::from_secs(1));
-    let registration = minipi_codex::registration(CodexConfig::default());
+    let registration =
+        minipi_codex::registration(CodexConfig::new(root.path().join("codex fixture")));
     let saved = registration
         .catalog
         .as_ref()
         .unwrap()
-        .open_saved(root.path(), &session, &native)
+        .open_saved(root.path(), &started.native.session_id, &native)
         .unwrap();
     assert_eq!(saved.history.batch.entries.len(), 6);
     let fresh = SessionId::new("new-local-session");
     assert_eq!(
         host.start(AgentLaunchRequest::new(fresh.clone(), root.path()))
-            .unwrap(),
+            .unwrap()
+            .generation,
         1
     );
     host.stop(&fresh, Duration::from_secs(1));
@@ -201,20 +229,6 @@ fn interrupt_uses_exact_turn_and_does_not_claim_queue_or_approval_support() {
     ));
     assert!(host.queue_custody().is_none());
     assert!(host.subagents().is_none());
-    host.stop(&session, Duration::from_secs(1));
-}
-
-#[test]
-fn unexpected_approval_is_cancelled_never_accepted() {
-    let (root, mut host, session, wake) = host("approval");
-    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
-        .unwrap();
-    host.send(&session, prompt()).unwrap();
-    wait(&mut host, &wake, settled);
-    assert_eq!(
-        std::fs::read_to_string(root.path().join("approval-cancelled")).unwrap(),
-        "yes"
-    );
     host.stop(&session, Duration::from_secs(1));
 }
 
@@ -326,28 +340,4 @@ fn stop_forces_only_the_owned_process_when_stdin_close_does_not_exit() {
         "{outcome:?}"
     );
     assert!(start.elapsed() < Duration::from_secs(2));
-}
-
-#[test]
-#[ignore = "explicit installed Codex initialize/thread smoke; no model turn"]
-fn installed_codex_initializes_a_read_only_persistent_thread() {
-    let root = tempfile::tempdir().unwrap();
-    let session = SessionId::new("codex-installed-smoke");
-    let mut host = CodexHost::new(CodexConfig::default());
-    host.start(AgentLaunchRequest::new(session.clone(), root.path()))
-        .unwrap();
-    assert!(host.status(&session).is_running());
-    let native = root
-        .path()
-        .join(".minipi/codex")
-        .join(format!("{}.codex.jsonl", session.0));
-    assert!(host.stop(&session, Duration::from_secs(2)).is_terminal());
-    // This smoke never submits a model turn. The descriptor proves the native
-    // thread is persistent; brand-new threads need not expose resumable items.
-    let descriptor = std::fs::read_to_string(native).expect("persistent descriptor was published");
-    let header: serde_json::Value =
-        serde_json::from_str(descriptor.lines().next().unwrap()).unwrap();
-    assert_eq!(header["type"], "minipi.codex.session");
-    assert_eq!(header["id"], session.0);
-    assert!(header["threadId"].as_str().is_some_and(|id| !id.is_empty()));
 }

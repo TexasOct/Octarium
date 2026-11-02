@@ -59,12 +59,25 @@ impl RuntimeAdapter for FakeRuntime {
 
     fn start(
         &mut self,
-        _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, minipi_agent_protocol::AgentStartError> {
+        request: minipi_agent_protocol::AgentLaunchRequest,
+    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+    {
+        let native = minipi_agent_protocol::NativeSessionIdentity::new(
+            request.session.clone(),
+            request.resume.clone().unwrap_or_else(|| {
+                minipi_agent_protocol::NativeSessionRef::file(
+                    request
+                        .storage_root
+                        .as_ref()
+                        .expect("fixture storage authority")
+                        .join(format!("{}.jsonl", request.session.0)),
+                )
+            }),
+        );
         let mut trace = self.0.lock().unwrap();
         trace.running = true;
         trace.starts += 1;
-        Ok(1)
+        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
     }
 
     fn send(

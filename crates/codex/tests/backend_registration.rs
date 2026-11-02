@@ -10,13 +10,35 @@ use minipi_api::{
 };
 use minipi_backend::{
     app::{LocalBackendHost, RuntimeDependencies, activate_for_desktop},
-    persistence::{DraftStore, UiMetadataStore, UiStateV3},
+    persistence::{ActivationV1, DraftStore, UiMetadataStore, UiStateV3, read_generation},
 };
 use minipi_codex::CodexConfig;
 use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
 
+#[path = "backend_registration/installed.rs"]
+mod installed;
+
 #[test]
 fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
+    assert_backend_first_send("rich");
+}
+
+#[test]
+fn actual_backend_stop_interrupts_codex_without_queue_custody() {
+    assert_backend_first_send("active-held");
+}
+
+#[test]
+fn actual_backend_stop_retains_codex_interrupt_rejection() {
+    assert_backend_first_send("active-refused");
+}
+
+#[test]
+fn startup_stderr_cannot_reject_codex_first_send_as_stale_revision() {
+    assert_backend_first_send("rich-startup-warning");
+}
+
+fn assert_backend_first_send(mode: &str) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
@@ -64,18 +86,18 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/app-server.mjs");
     std::fs::write(
         &launcher,
-        format!("#!/bin/sh\nexec node '{}' normal\n", script.display()),
+        format!("#!/bin/sh\nexec node '{}' {mode}\n", script.display()),
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let dependencies = RuntimeDependencies::from_registration(minipi_codex::registration(
-        CodexConfig::new(launcher),
-    ))
-    .unwrap();
-    assert_eq!(
-        dependencies.profile().unwrap().identity().key.as_str(),
-        "codex"
-    );
+    let registration = minipi_codex::registration(CodexConfig::new(launcher));
+    assert_eq!(registration.profile.identity().key.as_str(), "codex");
+    let mut registry = minipi_agent_protocol::AgentRegistry::new();
+    registry.register(registration).unwrap();
+    assert_eq!(registry.len(), 1, "no Pi implementation is composed");
+    let dependencies =
+        RuntimeDependencies::from_registry(registry, minipi_agent_protocol::AgentKey::new("codex"))
+            .unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
         &store,
         &drafts,
@@ -124,6 +146,182 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
             matches!(outcome, RequestPoll::Ready(Ok(CommandResult::Delivered(_)))),
             "prompt outcome: {outcome:?}"
         );
+        if mode.starts_with("active") {
+            let until = Instant::now() + Duration::from_secs(3);
+            let lease = loop {
+                let query = retry(|| {
+                    handle.query(Query::Session {
+                        session: session.clone(),
+                    })
+                });
+                let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
+                if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
+                    && snapshot.settings.operation.is_none()
+                    && snapshot.conversation.streaming.as_ref().is_some_and(|stream| stream.blocks.values().any(|block|
+                        matches!(block, minipi_domain::session::message::ContentBlock::Text(text) if text == "Codex fixture reply")))
+                    && let Some(lease) = snapshot.settings.confirmed_lease.clone()
+                {
+                    break lease;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "active turn not projected: {snapshot:?}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            let clear = retry(|| {
+                handle.command(Command::ClearQueue {
+                    lease: lease.clone(),
+                })
+            });
+            assert!(
+                matches!(clear.wait_timeout(Duration::from_secs(3)).unwrap(),
+                RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Unsupported),
+                "explicit queue clearing must remain unsupported"
+            );
+            let stop = retry(|| {
+                handle.command(Command::StopWork {
+                    lease: lease.clone(),
+                })
+            });
+            if mode == "active-held" {
+                let until = Instant::now() + Duration::from_secs(3);
+                while !root.join("native-interrupt-requests.jsonl").exists() {
+                    assert!(Instant::now() < until, "native interrupt was never sent");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                assert!(
+                    matches!(
+                        stop.wait_timeout(Duration::from_millis(30)).unwrap(),
+                        RequestPoll::Pending
+                    ),
+                    "transport acceptance is not Stop completion"
+                );
+                std::fs::write(root.join("ack-interrupt"), "release").unwrap();
+            }
+            let outcome = stop.wait_timeout(Duration::from_secs(3)).unwrap();
+            if mode == "active-refused" {
+                assert!(
+                    matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt)))
+                    if receipt.clear.is_ok() && matches!(&receipt.abort, Some(Err(error))
+                        if error.code == minipi_api::ErrorCode::Rejected && error.detail.contains("fixture interruption refused"))),
+                    "native interruption refusal must remain an abort error: {outcome:?}"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(root.join("native-interrupt-requests.jsonl"))
+                        .unwrap()
+                        .lines()
+                        .count(),
+                    1
+                );
+                return;
+            }
+            assert!(
+                matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt)))
+                if receipt.kind == minipi_api::QueueControlKind::StopWork
+                    && receipt.lease == lease && receipt.clear.is_ok() && receipt.abort == Some(Ok(()))),
+                "Codex Stop must acknowledge interruption without queue support: {outcome:?}"
+            );
+            let until = Instant::now() + Duration::from_secs(3);
+            loop {
+                let query = retry(|| {
+                    handle.query(Query::Session {
+                        session: session.clone(),
+                    })
+                });
+                let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
+                if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
+                    && snapshot.conversation.phase == minipi_domain::ConversationPhase::Settled
+                    && snapshot.conversation.timeline.iter().any(|row| matches!(row,
+                        minipi_domain::TimelineItem::Message(message) | minipi_domain::TimelineItem::HistoryMessage(message)
+                            if message.was_aborted() && message.plain_text() == "Codex fixture reply"))
+                {
+                    assert_eq!(snapshot.generation, Some(lease.generation), "Stop must not dispose the process");
+                    break;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "interrupted turn not projected: {snapshot:?}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let interrupts: Vec<serde_json::Value> =
+                std::fs::read_to_string(root.join("native-interrupt-requests.jsonl"))
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+            assert_eq!(
+                interrupts.len(),
+                1,
+                "one native interruption, no queue commands"
+            );
+            assert_eq!(interrupts[0]["params"]["threadId"], "native-thread");
+            assert_eq!(interrupts[0]["params"]["turnId"], "turn-1");
+            // A settled Stop is acknowledged locally and must not interrupt a stale turn.
+            let idle = retry(|| {
+                handle.command(Command::StopWork {
+                    lease: lease.clone(),
+                })
+            });
+            let outcome = idle.wait_timeout(Duration::from_secs(3)).unwrap();
+            assert!(
+                matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt)))
+                if receipt.clear.is_ok() && receipt.abort == Some(Ok(()))),
+                "idle Stop: {outcome:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(root.join("native-interrupt-requests.jsonl"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                1
+            );
+            return;
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let query = retry(|| {
+                handle.query(Query::Session {
+                    session: session.clone(),
+                })
+            });
+            let result = query.wait_timeout(Duration::from_secs(2)).unwrap();
+            if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &result
+                && snapshot.conversation.usage.as_ref().is_some_and(|usage| usage.last.total == 28)
+                && snapshot.conversation.plan.is_some()
+                && snapshot.conversation.streaming.as_ref().is_some_and(|stream| stream.blocks.values().any(|block|
+                    matches!(block, minipi_domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply")))
+            {
+                if mode == "rich-startup-warning" {
+                    assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
+                        minipi_domain::TimelineItem::Diagnostic { message, .. } if message.contains("fixture startup warning"))), "startup stderr must remain visible");
+                }
+                assert!(snapshot.conversation.activities.values().any(|activity|
+                    activity.kind==minipi_domain::ActivityKind::Tool && activity.state==minipi_domain::ActivityState::Succeeded));
+                assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row, minipi_domain::TimelineItem::HistoryMessage(message)
+                    if message.blocks.iter().any(|block| matches!(block, minipi_domain::session::message::ContentBlock::Thinking(text) if text=="Inspect the fixture")))));
+                assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, minipi_domain::TimelineItem::Unknown(_))), "known Codex notifications leaked into transcript");
+                let usage = snapshot.conversation.usage.as_ref().unwrap();
+                assert_eq!(snapshot.conversation.context_tokens, Some(28));
+                assert_eq!(usage.total.total, 28);
+                assert_eq!(usage.context_window, Some(1000));
+                assert_eq!(usage.last.cached_input, 5);
+                assert_eq!(usage.last.reasoning_output, 3);
+                let plan = snapshot.conversation.plan.as_ref().unwrap();
+                assert_eq!(plan.steps.len(), 2);
+                assert_eq!(plan.steps[1].status, minipi_domain::session::plan::PlanStepStatus::Running);
+                assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
+                    minipi_domain::TimelineItem::Compaction(item) if item.summary.is_none() && item.state == minipi_domain::ActivityState::Succeeded)));
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "live neutral projection not visible: {result:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::fs::write(root.join("continue-turn-1"), "release").unwrap();
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             let query = retry(|| {
@@ -146,7 +344,7 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
         // for automatic disposal. Confirm readiness, then explicitly release the
         // physical generation before proving native continuation.
         let until = Instant::now() + Duration::from_secs(3);
-        let (lease, native) = loop {
+        let lease = loop {
             let query = retry(|| {
                 handle.query(Query::Session {
                     session: session.clone(),
@@ -157,9 +355,12 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
                 && snapshot.settings.operation.is_none()
                 && snapshot.conversation.phase == minipi_domain::ConversationPhase::Settled
                 && let Some(lease) = snapshot.settings.confirmed_lease.clone()
-                && let Some(native) = snapshot.summary.session_file.clone()
             {
-                break (lease, native);
+                assert!(
+                    snapshot.summary.session_file.is_none(),
+                    "opaque native identity is not a legacy file"
+                );
+                break lease;
             }
             assert!(
                 Instant::now() < until,
@@ -167,6 +368,24 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
             );
             std::thread::sleep(Duration::from_millis(10));
         };
+        let activation = ActivationV1::new(host.generation().into(), host.backend_id().clone());
+        let binding = || {
+            read_generation(host.paths(), &activation)
+                .unwrap()
+                .backend_state
+                .session_bindings[&session.session]
+                .clone()
+        };
+        let native = binding();
+        assert_eq!(native.session_id, session.session);
+        assert_eq!(native.workspace_id, workspace.workspace);
+        assert_eq!(native.agent.as_str(), "codex");
+        assert_eq!(
+            native.native.session_id,
+            minipi_domain::SessionId::new("native-thread")
+        );
+        assert_ne!(native.session_id, native.native.session_id);
+        assert!(native.native.locator.as_file().is_none());
         let release = retry(|| {
             handle.command(Command::ReleaseSession {
                 lease: lease.clone(),
@@ -188,7 +407,8 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
             panic!("released snapshot unavailable")
         };
         assert_eq!(snapshot.generation, None);
-        assert_eq!(snapshot.summary.session_file.as_ref(), Some(&native));
+        assert!(snapshot.summary.session_file.is_none());
+        assert_eq!(binding(), native);
         let request = retry(|| {
             handle.command(Command::Prompt {
                 session: session.clone(),
@@ -210,9 +430,14 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
             });
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot)))=&snapshot
+                && snapshot.conversation.usage.as_ref().is_some_and(|usage| usage.total.total == 56)
                 && snapshot.conversation.timeline.iter().filter(|row|matches!(row,minipi_domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Codex fixture reply")).count()==2 {
                     assert!(snapshot.generation.is_some_and(|generation| generation > lease.generation));
-                    assert_eq!(snapshot.summary.session_file.as_ref(), Some(&native));
+                    assert!(snapshot.summary.session_file.is_none());
+                    assert_eq!(binding(), native);
+                    assert_eq!(snapshot.conversation.context_tokens, Some(28));
+                    assert_eq!(snapshot.conversation.timeline.iter().filter(|row| matches!(row, minipi_domain::TimelineItem::Compaction(_))).count(), 2);
+                    assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, minipi_domain::TimelineItem::Unknown(_))));
                     break;
                 }
             assert!(
@@ -221,6 +446,20 @@ fn actual_backend_accepts_codex_registration_and_normalized_reply_without_pi() {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+        let startup: Vec<serde_json::Value> =
+            std::fs::read_to_string(root.join("native-startup-requests.jsonl"))
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+        assert_eq!(
+            startup
+                .iter()
+                .map(|request| request["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["thread/start", "thread/resume"]
+        );
+        assert_eq!(startup[1]["params"]["threadId"], "native-thread");
         assert_eq!(
             std::fs::read(store.path()).unwrap(),
             rollback,

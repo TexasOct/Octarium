@@ -1,21 +1,17 @@
-//! Read-only MiniPi descriptor discovery; never guesses native Codex rollout paths.
+//! Public, read-only native thread discovery and history hydration.
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 
 use minipi_agent_protocol::{
-    AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, NativeSessionRef,
-    RecordedSelection, SavedHistory, SavedOpening, SavedSession,
-    catalog::{ExecutionSource, SavedSourceIdentity},
+    AgentCatalog, AgentCatalogError, ModelCatalog, NativeSessionIdentity, NativeSessionRef,
+    RecordedSelection, SavedHistory, SavedOpening, SavedSession, catalog::ExecutionSource,
 };
 use minipi_domain::{RuntimeState, SessionId, SessionSummary};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::{
-    protocol::Projection,
-    storage::{self, Descriptor},
-};
+use crate::{protocol::Projection, runtime::CatalogConnection, storage};
 
 pub(crate) struct CodexCatalog(pub(crate) crate::CodexConfig);
 fn corrupt(error: impl ToString) -> AgentCatalogError {
@@ -23,40 +19,119 @@ fn corrupt(error: impl ToString) -> AgentCatalogError {
         detail: error.to_string(),
     }
 }
-fn file(native: &NativeSessionRef) -> Result<&Path, AgentCatalogError> {
-    native
-        .as_file()
-        .filter(|path| {
-            path.extension().is_some_and(|ext| ext == "jsonl")
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().ends_with(".codex.jsonl"))
-        })
-        .ok_or(AgentCatalogError::Unsupported)
+fn unavailable(error: impl ToString) -> AgentCatalogError {
+    AgentCatalogError::Unavailable {
+        reason: error.to_string(),
+        hint: None,
+    }
 }
-fn history(descriptor: &Descriptor, id: &SessionId) -> Result<SavedHistory, AgentCatalogError> {
-    let selection = &descriptor.snapshot["selection"];
-    let model = selection["model"]["id"].as_str().unwrap_or("unknown");
-    let mut projection = Projection::new(&id.0, &serde_json::json!({"thread":{"id":descriptor.thread(),"name":selection["name"]},"model":model,"reasoningEffort":selection["thinking"]})).map_err(corrupt)?;
-    projection.restore(&descriptor.snapshot).map_err(corrupt)?;
+fn validate_thread(
+    thread: &Value,
+    workspace: &Path,
+    expected: Option<&SessionId>,
+) -> Result<(), AgentCatalogError> {
+    let id =
+        crate::protocol::token(&thread["id"]).ok_or_else(|| corrupt("missing native thread ID"))?;
+    if expected.is_some_and(|expected| expected.0 != id)
+        || thread["ephemeral"].as_bool() != Some(false)
+        || thread["cwd"]
+            .as_str()
+            .and_then(|cwd| std::fs::canonicalize(cwd).ok())
+            != Some(std::fs::canonicalize(workspace).map_err(corrupt)?)
+    {
+        return Err(corrupt(
+            "native Codex thread identity or workspace mismatch",
+        ));
+    }
+    Ok(())
+}
+/// Bound every native page, total page count, and cursor independently.
+fn pages(
+    connection: &mut CatalogConnection,
+    method: &'static str,
+    mut params: Value,
+    mut admit: impl FnMut(&Value) -> Result<(), AgentCatalogError>,
+) -> Result<(), AgentCatalogError> {
+    let mut cursors = HashSet::new();
+    for _ in 0..100 {
+        let result = connection
+            .request(method, params.clone())
+            .map_err(unavailable)?;
+        let data = result["data"]
+            .as_array()
+            .filter(|data| data.len() <= 100)
+            .ok_or_else(|| corrupt("invalid native Codex page"))?;
+        for row in data {
+            admit(row)?;
+        }
+        match result.get("nextCursor") {
+            None | Some(Value::Null) => return Ok(()),
+            Some(Value::String(cursor))
+                if !cursor.is_empty() && cursor.len() <= 8192 && cursors.insert(cursor.clone()) =>
+            {
+                params["cursor"] = json!(cursor)
+            }
+            _ => return Err(corrupt("invalid or repeated native Codex cursor")),
+        }
+    }
+    Err(corrupt("native Codex pagination exceeds bound"))
+}
+fn history(
+    connection: &mut CatalogConnection,
+    workspace: &Path,
+    expected: &SessionId,
+) -> Result<SavedHistory, AgentCatalogError> {
+    let read = connection
+        .request(
+            "thread/read",
+            json!({"threadId":expected.0,"includeTurns":false}),
+        )
+        .map_err(unavailable)?;
+    let thread = &read["thread"];
+    validate_thread(thread, workspace, Some(expected))?;
+    let mut projection = Projection::from_saved_thread(thread).map_err(corrupt)?;
+    pages(
+        connection,
+        "thread/turns/list",
+        json!({"threadId":expected.0,"sortDirection":"asc","itemsView":"notLoaded","limit":100}),
+        |turn| projection.hydrate_terminal_turn(turn).map_err(corrupt),
+    )?;
+    pages(
+        connection,
+        "thread/items/list",
+        json!({"threadId":expected.0,"sortDirection":"asc","limit":100}),
+        |record| {
+            projection
+                .hydrate_saved_record(record, None)
+                .map_err(corrupt)
+        },
+    )?;
+    let batch = projection.history(None).map_err(corrupt)?;
     Ok(SavedHistory {
-        batch: projection.history(None).map_err(corrupt)?,
         selection: RecordedSelection {
-            model: serde_json::from_value(selection["model"].clone())
-                .ok()
-                .map(|model: minipi_agent_protocol::AvailableModel| model.identity()),
-            thinking: selection["thinking"].as_str().map(Into::into),
-            has_messages: descriptor.snapshot["items"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty()),
+            model: projection
+                .selection
+                .model
+                .as_ref()
+                .map(minipi_agent_protocol::AvailableModel::identity),
+            thinking: projection.selection.thinking_level.clone(),
+            has_messages: !batch.entries.is_empty(),
             ..Default::default()
         },
+        batch,
         observation: Default::default(),
     })
 }
 impl AgentCatalog for CodexCatalog {
+    fn validate_identity(&self, identity: &NativeSessionIdentity) -> Result<(), AgentCatalogError> {
+        if storage::decode(&identity.locator).map_err(corrupt)? != *identity {
+            return Err(corrupt("native Codex identity or authority mismatch"));
+        }
+        Ok(())
+    }
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        Ok(workspace.join(".minipi/codex"))
+        // A routing hint only: discovery uses the public app-server, not this directory.
+        Ok(workspace.to_path_buf())
     }
     fn execution_source(
         &self,
@@ -65,145 +140,116 @@ impl AgentCatalog for CodexCatalog {
         request
             .resume
             .as_ref()
-            .map(|native| {
-                let path = file(native)?;
-                let descriptor = storage::read(path, &request.workspace, &request.session)?;
+            .map(|locator| {
+                let native = storage::decode(locator).map_err(corrupt)?;
+                if native.session_id != request.session {
+                    return Err(corrupt("native Codex identity mismatch"));
+                }
+                let NativeSessionRef::Opaque { namespace, value } = native.locator else {
+                    unreachable!()
+                };
                 Ok(ExecutionSource::Opaque {
-                    namespace: "codex-app-server".into(),
-                    key: serde_json::to_string(&serde_json::json!([
-                        descriptor.home(),
-                        descriptor.thread()
-                    ]))
-                    .map_err(corrupt)?,
+                    namespace,
+                    key: value,
                 })
             })
             .transpose()
     }
-    fn source_identity(&self, prefix: &[u8]) -> Result<SavedSourceIdentity, AgentCatalogError> {
-        let header: Value = serde_json::from_slice(prefix).map_err(corrupt)?;
-        let id = crate::protocol::token(&header["id"])
-            .ok_or_else(|| corrupt("missing descriptor session ID"))?;
-        let cwd = header["cwd"]
-            .as_str()
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or_else(|| corrupt("missing descriptor workspace"))?;
-        storage::validate_header(&header, &cwd, &SessionId::new(id))?;
-        Ok(SavedSourceIdentity {
-            session: SessionId::new(id),
-            workspace: cwd,
-            format_version: Some(1),
-        })
+    fn saved_identity(
+        &self,
+        saved: &SavedSession,
+    ) -> Result<NativeSessionIdentity, AgentCatalogError> {
+        let native = storage::decode(&saved.native).map_err(corrupt)?;
+        if native.session_id != saved.summary.id {
+            return Err(corrupt("native Codex identity mismatch"));
+        }
+        Ok(native)
     }
     fn saved_sessions(
         &self,
         workspace: &Path,
-        root: &Path,
+        _: &Path,
     ) -> Result<Vec<SavedSession>, AgentCatalogError> {
-        let files = match std::fs::read_dir(root) {
-            Ok(files) => files,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-            Err(error) => {
-                return Err(AgentCatalogError::Io {
-                    detail: error.to_string(),
+        let mut connection =
+            CatalogConnection::open(self.0.clone(), workspace, None).map_err(unavailable)?;
+        let home = connection.home.clone();
+        let mut saved = Vec::new();
+        let result = pages(
+            &mut connection,
+            "thread/list",
+            json!({"cwd":workspace,"modelProviders":[],"sourceKinds":["cli","vscode","exec","appServer"],"sortKey":"updated_at","sortDirection":"desc","limit":100,"useStateDbOnly":true}),
+            |thread| {
+                validate_thread(thread, workspace, None)?;
+                if saved.len() >= 4096 {
+                    return Err(corrupt("Codex saved session count exceeds bound"));
+                }
+                let native =
+                    storage::identity(&home, thread["id"].as_str().expect("validated identity"))
+                        .map_err(corrupt)?;
+                let name = thread["name"].as_str().map(str::to_owned);
+                saved.push(SavedSession {
+                    summary: SessionSummary {
+                        id: native.session_id,
+                        session_file: None,
+                        workspace_root: workspace.into(),
+                        name: name.clone(),
+                        name_display: name.map(Into::into),
+                        first_message: thread["preview"]
+                            .as_str()
+                            .filter(|value| !value.is_empty())
+                            .map(Into::into),
+                        last_activity: thread["updatedAt"]
+                            .as_u64()
+                            .ok_or_else(|| corrupt("invalid native thread timestamp"))?,
+                        runtime_state: RuntimeState::Dormant,
+                        unread_activity: false,
+                    },
+                    native: native.locator,
+                    binding: None,
                 });
-            }
-        };
-        let mut saved = vec![];
-        for candidate in files.take(4097) {
-            if saved.len() >= 4096 {
-                return Err(corrupt("Codex saved session count exceeds bound"));
-            }
-            let path = candidate
-                .map_err(|e| AgentCatalogError::Io {
-                    detail: e.to_string(),
-                })?
-                .path();
-            let Some(name) = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_suffix(".codex.jsonl"))
-            else {
-                continue;
-            };
-            let id = SessionId::new(name);
-            let descriptor = storage::read(&path, workspace, &id)?;
-            let history = history(&descriptor, &id)?;
-            let first = history
-                .batch
-                .entries
-                .iter()
-                .find_map(|entry| match &entry.kind {
-                    minipi_domain::session::history::SessionEntryKind::Message(message)
-                        if message.role == minipi_domain::session::message::MessageRole::User =>
-                    {
-                        Some(message.plain_text())
-                    }
-                    _ => None,
-                });
-            let name = descriptor.snapshot["selection"]["name"]
-                .as_str()
-                .map(str::to_owned);
-            let last_activity = std::fs::metadata(&path)
-                .and_then(|meta| meta.modified())
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |time| time.as_secs());
-            saved.push(SavedSession {
-                native: descriptor.native(),
-                summary: SessionSummary {
-                    id,
-                    session_file: Some(path),
-                    workspace_root: workspace.into(),
-                    name: name.clone(),
-                    name_display: name.map(Into::into),
-                    first_message: first.map(Into::into),
-                    last_activity,
-                    runtime_state: RuntimeState::Dormant,
-                    unread_activity: false,
-                },
-            });
-        }
+                Ok(())
+            },
+        );
+        let closed = connection.close().map_err(unavailable);
+        result?;
+        closed?;
         Ok(saved)
     }
     fn open_saved(
         &self,
         workspace: &Path,
         expected: &SessionId,
-        native: &NativeSessionRef,
+        locator: &NativeSessionRef,
     ) -> Result<SavedOpening, AgentCatalogError> {
-        let descriptor = storage::read(file(native)?, workspace, expected)?;
+        let native = storage::decode(locator).map_err(corrupt)?;
+        if native.session_id != *expected {
+            return Err(corrupt("native Codex identity mismatch"));
+        }
+        let mut connection =
+            CatalogConnection::open(self.0.clone(), workspace, native.authority.as_deref())
+                .map_err(unavailable)?;
+        let result = history(&mut connection, workspace, expected);
+        let closed = connection.close().map_err(unavailable);
+        let history = result?;
+        closed?;
         Ok(SavedOpening {
             session: expected.clone(),
-            native: native.clone(),
-            history: history(&descriptor, expected)?,
-        })
-    }
-    fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {
-        crate::runtime::model_catalog(self.0.clone(), workspace).map_err(|detail| {
-            AgentCatalogError::Unavailable {
-                reason: detail,
-                hint: None,
-            }
+            native: locator.clone(),
+            binding: None,
+            history,
         })
     }
     fn read_captured(
         &self,
-        workspace: &Path,
-        expected: &SessionId,
-        native: &NativeSessionRef,
-        bytes: &[u8],
-    ) -> Result<CapturedHistory, AgentCatalogError> {
-        let descriptor = storage::decode(file(native)?, workspace, expected, bytes)?;
-        Ok(CapturedHistory {
-            recorded_workspace: workspace.into(),
-            format_version: 1,
-            history: history(&descriptor, expected)?,
-        })
+        _: &Path,
+        _: &SessionId,
+        _: &NativeSessionRef,
+        _: &[u8],
+    ) -> Result<minipi_agent_protocol::CapturedHistory, AgentCatalogError> {
+        // Opaque native threads have no MiniPi-owned file to capture.
+        Err(AgentCatalogError::Unsupported)
     }
-    fn native_ref(&self, _: &Path, path: &Path) -> Option<NativeSessionRef> {
-        file(&NativeSessionRef::file(path))
-            .ok()
-            .map(|_| NativeSessionRef::file(path))
+    fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {
+        crate::runtime::model_catalog(self.0.clone(), workspace).map_err(unavailable)
     }
 }

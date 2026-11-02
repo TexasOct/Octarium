@@ -42,7 +42,39 @@ the user's own text when present and fall back to the invocation marker.
 For large-file work, distinguish `presentation.rs` (what rows exist),
 `information.rs` (how information rows render) and `lib.rs` (synchronization,
 virtual-list changes and anchor restoration). Protocol adaptation belongs in
-[Pi](../pi/README.md); replayable semantic state belongs in [domain](../domain/README.md).
+[Pi](../pi/README.md) and [Codex](../codex/README.md); replayable semantic state
+belongs in [domain](../domain/README.md).
+
+Tool headers consume adapter-supplied `ToolPresentation`: category, target,
+preview and optional command input. Concrete tool lists, argument extraction,
+result decoding and Pi workflow designation stay in the adapters. This crate owns
+layout truncation, category-to-icon/localized group mapping and exact presentation
+correspondence, not execution authority. Original arguments, typed output and
+residual Source payloads remain independently inspectable. Canonical pairing and
+live activity updates require the exact invocation ID and tool name. Metadata and
+identity-only changes invalidate display caches without reformatting history.
+Activity-only invocations with original typed start arguments render through the
+same tool rows independently of the assistant stream. Exact call ID and name
+retain row/disclosure identity when the canonical invocation arrives; existing
+canonical or streamed calls/results with that exact ID and name suppress the
+temporary activity row. A conflicting name remains independently inspectable;
+ID ambiguity still forbids pairing. Repeated ToolStart evidence retires the old
+temporary input/disclosure identity, and passes the host synchronization gate
+even if state and arguments are equal. Progress retains the original identity.
+Message, tool, retry and compaction outcome states come from the adapter/session
+projection. Missing state remains unspecified: this crate does not infer success
+from result presence, failure from a raw flag, or interruption from turn phase.
+Result-owned output remains authoritative even when its state is unspecified;
+activity progress cannot overwrite it. Source states also survive ordinary and
+tagged Thinking projection.
+
+Typed hook observations render as standalone information rows with their reported
+state, duration, details and Source. They are not tool executions or generic
+“other activity” groups. Exact run identity retains disclosure across status-only
+updates. Hook annotations do not break an otherwise exact tool call/result pair;
+unknown opaque events still retain conservative boundary behavior. Bounded hook
+retention has a separate observation-loss notice, not a tool outcome. See
+[hook projection controls](src/presentation/tests/hooks.rs).
 
 The private [tagged-thinking projection](src/presentation/thinking.rs) also routes
 assistant text containing `<thinking>…</thinking>` or `<think>…</think>` through
@@ -134,7 +166,7 @@ is historical and uses earlier crate names; follow current facade links above.
 | Deferred-pair frame convergence | [main pending tests](../ui-sessions/src/panel/tests/transcript/pending.rs), [child pending tests](../ui-subagents/src/stream/canonical/tests/pending.rs), [typography invalidation](src/tests/pairing.rs): stable intent, natural-input wake and restore-budget recovery |
 | Image memory, geometry and original click payload | [image_memory/tests.rs](src/image_memory/tests.rs), [image_tile/tests.rs](src/image_tile/tests.rs) |
 | Quiet payload commands | [native payload style controls](../ui-sessions/src/panel/tests/transcript/payloads/style.rs): leading disclosures, single reading toolbar, multiblock/empty Copy, mixed formats and native keyboard/pressed semantics |
-| Main-host pairing, rows and geometry | [stream_presentation.rs](../ui-sessions/src/panel/tests/stream_presentation.rs), [stream_adapters.rs](../ui-sessions/src/panel/tests/stream_adapters.rs), [transcript tests](../ui-sessions/src/panel/tests/transcript.rs), [scroll_layout.rs](../ui-sessions/src/panel/tests/scroll_layout.rs) |
+| Main-host pairing, rows and geometry | [stream_projection.rs](../ui-sessions/src/panel/tests/stream_projection.rs), [stream_adapters.rs](../ui-sessions/src/panel/tests/stream_adapters.rs), [transcript tests](../ui-sessions/src/panel/tests/transcript.rs), [scroll_layout.rs](../ui-sessions/src/panel/tests/scroll_layout.rs) |
 | Typed borrowing and child replay | [typed_read.rs](../ui-sessions/src/panel/tests/typed_read.rs), [canonical/tests.rs](../ui-subagents/src/stream/canonical/tests.rs) |
 
 The [root README](../../README.md) is command authority. Its serial locked/offline

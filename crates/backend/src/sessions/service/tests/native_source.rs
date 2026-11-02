@@ -5,8 +5,9 @@ fn native_source_confirmation_is_exact_generation_idempotent_and_conflict_safe()
     let mut h = Harness::new();
     let id = SessionId::new("native-source");
     h.open(&id.0);
-    let generation = h.run_start(&id);
     let first = h._root.path().join("first.jsonl");
+    h.service.test_runtime().lock().unwrap().native_file = Some(first.clone());
+    let generation = h.run_start(&id);
     let second = h._root.path().join("second.jsonl");
     std::fs::write(&first, "fixture").unwrap();
     std::fs::write(&second, "fixture").unwrap();
@@ -15,7 +16,10 @@ fn native_source_confirmation_is_exact_generation_idempotent_and_conflict_safe()
             .confirm_native_source(&id, generation + 1, &first)
             .is_err()
     );
-    assert!(h.service.sessions[&id].native.is_none());
+    assert_eq!(
+        h.service.sessions[&id].native,
+        Some(minipi_agent_protocol::NativeSessionRef::file(&first))
+    );
     h.service
         .confirm_native_source(&id, generation, &first)
         .unwrap();

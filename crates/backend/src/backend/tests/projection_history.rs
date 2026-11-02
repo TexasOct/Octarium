@@ -15,24 +15,7 @@ mod neutral_runtime;
 mod response_lifecycle;
 
 fn attached() -> (Harness, minipi_api::SessionKey, u64) {
-    let mut h = harness();
-    let key = h.session_key("session-1");
-    h.worker.open_session(key.clone()).unwrap();
-    h.worker
-        .state
-        .runtime
-        .test_runtime()
-        .lock()
-        .unwrap()
-        .running
-        .insert(key.session.clone(), 1);
-    h.worker
-        .state
-        .runtime
-        .attach_started_runtime(&key.session, 1)
-        .unwrap();
-    h.worker.inner.pump();
-    (h, key, 1)
+    started_for_projection()
 }
 
 fn event(key: &minipi_api::SessionKey, generation: u64, event: PiEvent) -> RuntimeEvent {
@@ -106,7 +89,11 @@ fn startup_history(h: &mut Harness, key: &minipi_api::SessionKey, generation: u6
 /// No Prompt or synthetic attachment: execute the registered startup job and
 /// claim its original completion before reading the real generation.
 fn started_for_projection() -> (Harness, minipi_api::SessionKey, u64) {
+    started_for_projection_with_file(None)
+}
+fn started_for_projection_with_file(file: Option<&str>) -> (Harness, minipi_api::SessionKey, u64) {
     let mut h = harness();
+    h.trace.lock().unwrap().native_file = file.map(Into::into);
     let key = h.session_key("session-1");
     h.worker.open_session(key.clone()).unwrap();
     h.worker
@@ -266,7 +253,8 @@ fn a_response_id_is_correlated_with_the_command_that_was_actually_sent() {
 
 #[test]
 fn get_state_updates_the_session_name_and_file() {
-    let (mut h, key, runtime_generation) = started_for_projection();
+    let (mut h, key, runtime_generation) =
+        started_for_projection_with_file(Some("/sessions/session-1.jsonl"));
     let request = h.issued("get_state");
     deliver(
         &mut h,

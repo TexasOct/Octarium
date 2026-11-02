@@ -129,6 +129,16 @@ pub fn normalize_response(
         }
     });
     let payload = match operation {
+        Some("bash") => ResponsePayload::Bash {
+            blocks: data["output"]
+                .as_str()
+                .map(|text| {
+                    vec![minipi_domain::session::message::ContentBlock::Text(
+                        text.into(),
+                    )]
+                })
+                .unwrap_or_else(|| crate::tools::output(&data)),
+        },
         Some("get_commands") => {
             ResponsePayload::Commands(super::subagents::command_inventory(&data))
         }
@@ -185,10 +195,17 @@ impl From<protocol::RpcResponse> for AgentResponse {
 /// Foreign liveness carries identity which SessionEvent intentionally omits.
 /// Validate before From<PiEvent>, preserving the rejection as an explicit fact.
 pub fn normalize_event(event: RuntimeEvent, accepted: Option<&str>) -> AgentEnvelope {
+    let native = event.session_id.0.clone();
+    normalize_native_event(event, accepted, &native)
+}
+fn normalize_native_event(
+    event: RuntimeEvent,
+    accepted: Option<&str>,
+    native: &str,
+) -> AgentEnvelope {
     let kind = match event.kind {
         RuntimeEventKind::Record(DecodedRecord::Event(pi)) => {
-            if matches!(pi.as_ref(), PiEvent::SessionLiveness { session_id, .. } if session_id != &event.session_id.0)
-                || matches!(pi.as_ref(), PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(value)) if value.owner().is_some_and(|owner| owner != event.session_id.0))
+            if matches!(pi.as_ref(), PiEvent::SessionLiveness { session_id, .. } if session_id != native)
             {
                 AgentEvent::ForeignSession
             } else {
@@ -236,7 +253,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     fn start(
         &mut self,
         request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<u64, AgentStartError> {
+    ) -> Result<minipi_agent_protocol::AgentStartResult, AgentStartError> {
         let file = request
             .resume
             .as_ref()
@@ -299,7 +316,17 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         })?;
         self.agent_pending
             .retain(|(session, live, _), _| session != &id || *live == generation);
-        Ok(generation)
+        match self.confirm_native_start(&id, generation, file) {
+            Ok(native) => Ok(minipi_agent_protocol::AgentStartResult::new(
+                generation, native,
+            )),
+            Err(error) => {
+                RuntimeSupervisor::stop(self, &id, Duration::from_secs(1));
+                Err(AgentStartError::InvalidResume {
+                    detail: error.to_string(),
+                })
+            }
+        }
     }
     fn send(
         &mut self,
@@ -374,7 +401,33 @@ impl AgentRuntimeHost for RuntimeSupervisor {
                         id != &event.session_id || *generation != event.generation
                     });
                 }
-                normalize_event(event, accepted.as_deref())
+                let native = self
+                    .native_sessions
+                    .get(&(event.session_id.clone(), event.generation))
+                    .map(|native| native.session_id.0.clone())
+                    .unwrap_or_else(|| event.session_id.0.clone());
+                normalize_native_event(event, accepted.as_deref(), &native)
+            })
+            .flat_map(|envelope| {
+                let AgentEnvelope {
+                    session_id,
+                    generation,
+                    observation,
+                    kind,
+                } = envelope;
+                let kinds = match kind {
+                    AgentEvent::Session(event) => crate::tools::events(event)
+                        .into_iter()
+                        .map(AgentEvent::Session)
+                        .collect(),
+                    kind => vec![kind],
+                };
+                kinds.into_iter().map(move |kind| AgentEnvelope {
+                    session_id: session_id.clone(),
+                    generation,
+                    observation: observation.clone(),
+                    kind,
+                })
             })
             .collect()
     }

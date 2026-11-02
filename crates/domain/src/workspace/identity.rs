@@ -239,6 +239,16 @@ impl AgentIdentity {
     pub fn matches_legacy(&self, owner: &SessionId, run: &str, child: Option<&str>) -> bool {
         matches!(self, Self::Legacy(identity) if identity.owner_session_uuid == owner.0 && identity.async_id == run && Some(identity.child_id.as_str()) == child)
     }
+    /// Presentation identity of the child conversation a pane shows. A producer
+    /// reconnect rotates the capture node id of one child, so two captures never
+    /// justify two panes. Legacy identities keep their exact run/child pair: the
+    /// two namespaces have no proven correspondence.
+    pub fn same_presentation_child(&self, other: &Self) -> bool {
+        match (self.observed(), other.observed()) {
+            (Some(left), Some(right)) => left.same_child(right),
+            _ => self == other,
+        }
+    }
 }
 impl From<crate::session::subagents::observation::ObservationIdentity> for AgentIdentity {
     fn from(identity: crate::session::subagents::observation::ObservationIdentity) -> Self {

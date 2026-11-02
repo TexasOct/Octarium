@@ -1,5 +1,7 @@
 //! Composer intents are admitted and executed by Backend.
-use super::{AppContext, CommandFeedback, SessionController, SessionId, Value};
+use minipi_api::commands::ExtensionAnswer;
+
+use super::{AppContext, CommandFeedback, SessionController, SessionId};
 
 impl SessionController {
     pub(crate) fn submit_prompt<C: AppContext>(
@@ -25,9 +27,9 @@ impl SessionController {
     pub(crate) fn respond_to_extension<C: AppContext>(
         &mut self,
         id: &SessionId,
-        value: Value,
+        answer: ExtensionAnswer,
         cx: &mut C,
     ) -> Result<(), CommandFeedback> {
-        self.respond_backend_extension(id, value, cx)
+        self.respond_backend_extension(id, answer, cx)
     }
 }

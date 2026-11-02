@@ -46,9 +46,27 @@ historical controller/reader evidence may describe predecessor runtime owners.
 
 For command bugs, follow handle → thin adapter → `authority.rs` →
 `typed_client/commands.rs`, then the [API](../api/README.md) and
-[Backend](../backend/README.md) owners. For stale observations, start with
+[Backend](../backend/README.md) owners. Extension dialog controls pass API
+`ExtensionAnswer::{Text, Confirm, Cancel}` unchanged through that chain; UI does
+not construct or decode native reply JSON. Backend owns method, lease, version
+and deadline validation; each agent adapter owns native encoding. The panel sink
+reports command admission, not terminal delivery confirmation.
+For stale observations, start with
 `typed_client.rs` and `resource/client.rs`. Close sequencing has its own large
 implementation in `controller/authority/close.rs`.
+
+The typed controller remembers exact records only from its successful scoped
+catalog request. Retained opens of those records use
+`SessionOpenSource::Discovered(expected_summary)` (with or without cached initial
+state); changed summaries are refused, not inferred from a pathless ID. Backend
+revalidates the staged candidate before a singleton durable claim. The controller
+captures the original source before presentation title normalization and preserves
+it across admission retries; adopted snapshots cannot rewrite opening intent.
+Pending newer catalog generations, failure, workspace release and a new Backend
+binding remove eligibility for new selections. Explicit saved captures and Pathless fresh openings retain their
+separate authority. Desktop seed discovery currently has a separate owner and
+no unowned global-history row-click route; this does not claim GUI coverage.
+See [the actual-controller opaque-candidate regression](src/controller/tests/discovered_opening.rs).
 
 ## Panel and composer branches
 
@@ -56,10 +74,10 @@ implementation in `controller/authority/close.rs`.
 | --- | --- | --- |
 | Docked view and subscriptions | [panel.rs](src/panel.rs): retained state and subscriptions; [panel/dock.rs](src/panel/dock.rs): activation, title/menu and rename; [panel/view.rs](src/panel/view.rs): frame composition; [panel/notices.rs](src/panel/notices.rs): expiring feedback | [Stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [UI modules](../../docs/spec/ui/ui-module-guidelines.md) |
 | Main transcript host adapter | [panel/transcript.rs](src/panel/transcript.rs), [panel/view_state.rs](src/panel/view_state.rs): shared-message events, frame scheduling, disclosure/scroll probes and exact Copy | [Borrowed reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
-| Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/view.rs](src/panel/composer/view.rs), [panel/composer/draft_binding.rs](src/panel/draft_binding.rs): draft submission and exact editor synchronization, then the shared `minipi_ui_composer` region, attachment rail, round actions, trigger chrome and model/thinking `Picker` | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/view.rs](src/panel/composer/view.rs), [panel/draft_binding.rs](src/panel/draft_binding.rs): draft submission and exact editor synchronization, then the shared `minipi_ui_composer` region, attachment rail, round actions, trigger chrome and model/thinking `Picker` | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Image input | [panel/attachments.rs](src/panel/attachments.rs), [panel/image_viewer.rs](src/panel/image_viewer.rs): import jobs, previews and re-export of the shared viewer; resource retains draft payloads | [Pending images](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
 | Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): backend completion reads, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
-| Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extensions/binding.rs](src/panel/extension_binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
+| Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extension_binding.rs](src/panel/extension_binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
 | Model/thinking popup | [panel/settings.rs](src/panel/settings.rs): eligibility and admission; [panel/settings/picker.rs](src/panel/settings/picker.rs): retained picker construction; [model.rs](src/panel/settings/model.rs), [thinking.rs](src/panel/settings/thinking.rs), [context_usage.rs](src/panel/settings/context_usage.rs): trigger values and context ring | [Session settings](../../docs/spec/sessions/session-settings-contract.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |

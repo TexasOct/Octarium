@@ -8,7 +8,10 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_domain::session::subagents::{InspectionMessage, observation::ObservationInspection};
+use minipi_domain::session::subagents::{
+    InspectionMessage,
+    observation::{InspectProducer, ObservationInspection},
+};
 use minipi_ui_text::markdown;
 
 /// Streams `Debug` output directly into a hasher.
@@ -79,31 +82,18 @@ pub(crate) struct ChildEvidenceCache {
 }
 
 impl ChildEvidenceCache {
-    /// Mirrors the render path's source precedence exactly: observed canonical
-    /// history first, then the legacy reply's history; live projections always
-    /// come from the observed inspection.
-    pub(crate) fn derive(
-        observed: Option<&ObservationInspection>,
-        legacy: Option<&minipi_domain::session::subagents::SubagentInspection>,
-    ) -> Self {
+    /// Derive canonical history and live projections from the observed inspection.
+    pub(crate) fn derive(observed: Option<&ObservationInspection>) -> Self {
         let live = observed.map(live_projections).unwrap_or_default();
         let messages = observed.map(live_messages).unwrap_or_default();
         let batch = observed
             .and_then(|reply| reply.history.as_ref().zip(reply.reply.history.as_ref()))
-            .or_else(|| {
-                legacy.and_then(|reply| reply.history.as_ref().zip(reply.reply.history.as_ref()))
-            })
             .map(|(batch, _)| batch);
         let task_entry_id = observed
             .and_then(|reply| reply.reply.stream.as_ref())
             .and_then(|stream| stream.task_entry_id.clone())
             .or_else(|| {
                 observed
-                    .and_then(|reply| reply.reply.history.as_ref())
-                    .and_then(|history| history.task_entry_id.clone())
-            })
-            .or_else(|| {
-                legacy
                     .and_then(|reply| reply.reply.history.as_ref())
                     .and_then(|history| history.task_entry_id.clone())
             });
@@ -200,6 +190,24 @@ pub fn render_subagent_stream(
         .into_any_element()
 }
 
+/// Plugin previews are not conversation evidence. Without capture or typed history there is no
+/// conversation to render, and its preview text is never mirrored as one.
+fn render_uncaptured_body(id: &str, locale: SupportedLocale, cx: &App) -> AnyElement {
+    let tokens = theme::MaterialTokens::current(cx);
+    div()
+        .id(format!("{id}-uncaptured"))
+        .test_support()
+        .v_flex()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .text_sm()
+        .text_color(tokens.on_surface_variant)
+        .child(I18n::new(locale).tr(MessageId::SubagentsCaptureUnavailable, &[]))
+        .into_any_element()
+}
+
 /// Retained agent windows own their error chrome separately.
 pub(crate) fn render_observed_body(
     id: &str,
@@ -207,6 +215,13 @@ pub(crate) fn render_observed_body(
     locale: SupportedLocale,
     cx: &App,
 ) -> AnyElement {
+    // A plugin reply describes status unless it carries typed child records.
+    // Its preview blocks are never a conversation, so a plugin reply without
+    // records shows the explicit unavailable state instead.
+    let captured = inspection.reply.evidence_producer() == InspectProducer::Capture;
+    if !captured && inspection.reply.history.is_none() {
+        return render_uncaptured_body(id, locale, cx);
+    }
     if let Some(batch) = &inspection.history {
         let live = live_projections(inspection);
         return canonical::ChildEvidence {
@@ -235,6 +250,9 @@ pub(crate) fn render_observed_body(
         let batch = minipi_domain::session::history::HistoryBatch {
             entries: vec![],
             leaf_id: None,
+            usage: None,
+            hooks: vec![],
+            hook_retention: None,
         };
         let live = live_projections(inspection);
         return canonical::ChildEvidence {
@@ -304,6 +322,9 @@ pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<Inspectio
 pub(crate) fn live_projections(
     inspection: &ObservationInspection,
 ) -> Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> {
+    if inspection.reply.evidence_producer() == InspectProducer::Plugin {
+        return vec![];
+    }
     let Some(stream) = &inspection.reply.stream else {
         return vec![];
     };
@@ -493,52 +514,6 @@ fn render_stream(
         }
     }
     stream.into_any_element()
-}
-
-/// Legacy replies pass the same request/run/child correlation before rendering.
-pub(crate) fn render_legacy_stream(
-    id: &str,
-    inspection: &minipi_domain::session::subagents::SubagentInspection,
-    locale: SupportedLocale,
-    cx: &App,
-) -> AnyElement {
-    if let Some(batch) = &inspection.history {
-        return canonical::ChildEvidence {
-            id: format!(
-                "{id}:{:?}:{:?}",
-                inspection.reply.async_id, inspection.reply.child_id
-            ),
-            batch: batch.clone(),
-            evidence: history_evidence(batch, &[]),
-            history_key: evidence_key(&(
-                batch,
-                inspection
-                    .reply
-                    .history
-                    .as_ref()
-                    .and_then(|history| history.task_entry_id.as_ref()),
-            )),
-            task_entry_id: inspection
-                .reply
-                .history
-                .as_ref()
-                .and_then(|history| history.task_entry_id.clone()),
-            live: Vec::new(),
-            locale,
-        }
-        .into_any_element();
-    }
-    render_stream(
-        id,
-        StreamEvidence {
-            messages: &inspection.reply.messages,
-            transcript: None,
-            task: inspection.reply.task.as_deref(),
-            final_output: inspection.reply.final_output.as_deref(),
-        },
-        locale,
-        cx,
-    )
 }
 
 /// Retains disclosure without parsing or rewriting the producer's task text.
@@ -755,7 +730,7 @@ mod live_revision_tests {
                     "contentLoss":{"canonicalIds":["lost"],"unidentified":false},"messages":[]}
             })).unwrap(), history: None, source: String::new(),
         };
-        assert!(ChildEvidenceCache::derive(Some(&inspection), None).unrecovered_content_loss);
+        assert!(ChildEvidenceCache::derive(Some(&inspection)).unrecovered_content_loss);
         let entries = json!([
             {"type":"message","id":"lost","parentId":null,"message":{"role":"assistant","content":"same"}},
             {"type":"message","id":"other","parentId":null,"message":{"role":"assistant","content":"same"}}
@@ -768,7 +743,7 @@ mod live_revision_tests {
             "equal text and abandoned branches do not recover loss"
         );
         inspection.history.as_mut().unwrap().leaf_id = Some("lost".into());
-        assert!(!ChildEvidenceCache::derive(Some(&inspection), None).unrecovered_content_loss);
+        assert!(!ChildEvidenceCache::derive(Some(&inspection)).unrecovered_content_loss);
         inspection
             .reply
             .stream
@@ -797,14 +772,11 @@ mod live_revision_tests {
         })).unwrap();
         let key =
             |reply: &minipi_domain::session::subagents::observation::ObservationInspectReply| {
-                ChildEvidenceCache::derive(
-                    Some(&ObservationInspection {
-                        history: None,
-                        source: String::new(),
-                        reply: reply.clone(),
-                    }),
-                    None,
-                )
+                ChildEvidenceCache::derive(Some(&ObservationInspection {
+                    history: None,
+                    source: String::new(),
+                    reply: reply.clone(),
+                }))
                 .messages_key
             };
         let first = key(&reply);

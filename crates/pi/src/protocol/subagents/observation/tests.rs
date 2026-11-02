@@ -5,6 +5,36 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn plugin_replies_cannot_claim_captured_typed_evidence() {
+    let inspect = |value: Value| {
+        decode_widget(&json!({"widgetKey": OBSERVATION_INSPECT_WIDGET_KEY,
+            "widgetLines":[format!("{OBSERVATION_INSPECT_WIDGET_PREFIX}{value}")]}))
+        .unwrap()
+    };
+    let value = json!({"kind": OBSERVATION_INSPECTION_KIND, "version":1,"requestId":"inspect",
+        "target":{"epoch":"epoch","ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
+        "revision":1,"messages":[],"producer":"plugin",
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[]}});
+    assert!(matches!(
+        inspect(value.clone()),
+        SubagentEvent::Malformed { .. }
+    ));
+    let mut captured = value;
+    captured["producer"] = json!("capture");
+    let SubagentEvent::Observation(ObservationEvent::Inspection(Some(inspection))) =
+        inspect(captured)
+    else {
+        panic!("a captured reply must decode");
+    };
+    assert_eq!(
+        inspection.reply.evidence_producer(),
+        InspectProducer::Capture
+    );
+}
+
+#[test]
 fn independent_session_observer_retains_its_namespace_and_partial_coverage() {
     let value = json!({"kind": OBSERVATION_KIND, "version":1, "ownerSessionUuid":"owner",
         "epoch":"epoch", "revision":1, "inventoryMode":"independent-companion",

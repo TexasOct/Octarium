@@ -9,7 +9,6 @@ use std::{
 };
 
 use gpui_kit::{AppContext, Entity, Window};
-use serde_json::Value;
 
 use crate::{
     domain::{SessionId, SessionSummary},
@@ -60,6 +59,9 @@ struct OwnedSession {
     feedback: Option<CommandFeedback>,
     open_token: u64,
     initial_state: Option<minipi_api::commands::SessionInitialState>,
+    // Capture once: presentation adoption or catalog refresh cannot change retry intent.
+    opening_source: Result<minipi_api::commands::SessionOpenSource, minipi_api::BackendError>,
+    opening_workspace_root: std::path::PathBuf,
     history_loading: bool,
     history_loaded: bool,
     open_log_scope: Option<minipi_logging::LogScope>,

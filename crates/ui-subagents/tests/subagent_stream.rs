@@ -33,7 +33,21 @@ fn inspection(messages: serde_json::Value) -> ObservationInspection {
     let raw = json!({
         "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"request-one",
         "target":{"ownerSessionUuid":"owner", "providerId":"pi-subagents", "runId":"one", "nodeId":"child:0", "epoch":"epoch"},
-        "revision":1, "messages":messages,
+        "revision":1, "producer":"capture", "messages":messages,
+        "fields":{"task":"available", "transcript":"available", "output":"available"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}
+    });
+    ObservationInspection {
+        history: None,
+        reply: normalized_reply(raw.clone()),
+        source: raw.to_string(),
+    }
+}
+fn plugin_inspection(messages: serde_json::Value) -> ObservationInspection {
+    let raw = json!({
+        "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"request-one",
+        "target":{"ownerSessionUuid":"owner", "providerId":"pi-subagents", "runId":"one", "nodeId":"child:0", "epoch":"epoch"},
+        "revision":1, "producer":"plugin", "messages":messages,
         "fields":{"task":"available", "transcript":"available", "output":"available"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}
     });
@@ -243,6 +257,30 @@ fn task_output_fallback_discloses_original_task_without_hiding_output(cx: &mut T
     });
     draw(cx);
     cx.update(|window, _| assert!(window.try_find("child-one-task-source").is_some()));
+}
+
+#[gpui_kit::test]
+fn plugin_preview_is_status_only_and_never_becomes_a_conversation(cx: &mut TestAppContext) {
+    init(cx);
+    let mut data = plugin_inspection(json!([
+        {"role":"assistant", "kind":"toolCall", "name":"read",
+         "text":"[tool: read {\"path\":\"crates/app.rs\"}]"},
+        {"role":"tool", "kind":"toolResult", "name":"read", "isError":false,
+         "text":"✓ Successfully replaced 1 block(s)"}
+    ]));
+    data.reply.task = Some("plugin task text".into());
+    data.reply.final_output = Some("plugin final output".into());
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        Root::new(cx.new(|_| StreamFixture { inspection: data }), window, cx)
+    });
+    draw(cx);
+    cx.update(|window, _| {
+        assert!(window.find("child-one-uncaptured").visible());
+        assert!(window.try_find("child-canonical-conversation").is_none());
+        assert!(window.try_find("session-message-prose").is_none());
+        assert!(window.try_find("child-one-subagents-output").is_none());
+        assert!(window.try_find("child-task-disclosure").is_none());
+    });
 }
 
 fn normalized_reply(

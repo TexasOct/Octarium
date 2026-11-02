@@ -1,5 +1,6 @@
 //! Executable-owned take-once guard. Handles never initialize a writer.
 use std::sync::{Arc, Mutex};
+
 #[derive(Clone)]
 pub struct LoggingLifetime(Arc<Mutex<Option<minipi_logging::LoggingGuard>>>);
 impl LoggingLifetime {
@@ -12,6 +13,7 @@ impl LoggingLifetime {
         guard.map(|guard| guard.shutdown(std::time::Duration::from_millis(500)))
     }
 }
+
 #[cfg(test)]
 mod tests {
     #[test]

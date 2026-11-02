@@ -9,7 +9,7 @@ use crate::client::{
 
 pub(super) struct Resident {
     pub(super) features: crate::client::SelectedFeatures,
-    scope: std::rc::Rc<()>,
+    pub(super) scope: std::rc::Rc<()>,
     catalog: minipi_domain::SessionCatalog,
     unowned: Vec<minipi_domain::SessionSummary>,
     pub(super) panels: minipi_ui_shell::ShellPanelPreferences,
