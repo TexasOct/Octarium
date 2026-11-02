@@ -1,0 +1,301 @@
+# 现代工作区预览 · 组件与样式清单
+
+本文只盘点 [`modern.html`](modern.html)。它是**未列入预览入口**的独立设计稿：
+`docs/previews/README.md` 的正式入口仍是 `index.html`。本文把预览拆成可复用组件，
+逐项标注预览契约、生产实现位置和两者差异；浏览器通过不代表原生 GPUI 验收。
+
+- 预览：单文件，内联 CSS / JS / SVG，无构建、无外部请求。
+- Git 相关条目对应另一 worktree `minipi-ui-git-files-ui`（分支 `feat/git-files-ui`）；
+  本 checkout 的生产源码尚未合入这些文件，其余条目仍对应当前 `main`。
+- 生产依据：`crates/ui-theme`、`ui-component`、`ui-composer`、`ui-sessions`、
+  `ui-shell`、`ui-files`、`ui-subagents`、`ui-settings` 及其 README 与
+  [UI 模块约定](../spec/ui/ui-module-guidelines.md)。
+- 状态标记：**✅ 对齐**＝语义和几何接近；**◐ 差异**＝同一角色但参数或结构
+  有意不同；**○ 预览专有**＝生产中不存在，仅用于设计探索。
+
+采纳边界：[现代工作区样式迁移](../plans/10-30-modern-ui-adoption/README.md)
+规定**功能跟随现有实现，样式以本预览为主要参考**。预览新增的工作区平铺、
+场景 Dock、工作状态行不自动成为产品行为；Git 为未注册样式组件。
+
+## 0. 映射基线（最近校对）
+
+- 生产基线：`main` 为 `3cdeb61`；Git 适配在独立 worktree
+  `/Users/texas/Workspace/minipi-ui-git-files-ui`，分支 `feat/git-files-ui`，
+  HEAD `4dea515`。
+- 路径存在性：本表 40 条生产路径中 37 条在当前 checkout，3 条属于 Git
+  worktree（`ui-files/src/git.rs`、`ui-files/src/git/`、`ui-files/src/git/context.rs`）。
+- **Git 当前不接入**：worktree 尚未合入；本预览只保留 Git 的 CSS 与隐藏结构
+  （`#git-panel[data-style-kit="git"]`、`template#scene-commit`），不注册抽屉标签、
+  场景目录、标题栏上下文、文件状态色或 URL 路由。
+- 结构归属：
+
+| 预览区域 | 生产归属 |
+| --- | --- |
+| 外壳、导航、抽屉入口 | `ui-shell/src/view.rs`；App 导航与创建页 |
+| Dock 标签与会话面板 | `ui-component/src/pane_tabs.rs`；`ui-sessions/src/panel/dock.rs` |
+| 输入、队列、补全 | `ui-composer`；`ui-sessions/src/panel/{composer,queue,completion}.rs` |
+| 选择器、弹层 | `ui-component/src/{picker,overlay}.rs` |
+| 文件树与编辑视图 | `ui-files/src/{navigator,editor}.rs` |
+| Git 状态、历史、上下文、Diff | worktree `ui-files/src/git*`；**未注册样式组件**，无预览入口 |
+| 子代理列表与会话 | `ui-subagents` |
+| 设置 | `ui-settings` ＋ `domain/settings` |
+| `scene-*` 场景页 | 预览专有；生产没有对应路由或 Dock 页面 |
+
+- 校对结论：工作区平铺列表、场景 Dock、工作状态行是预览新增的交互/构图；
+  生产仍是项目分组的导航、会话/文件/Agent 的真实 Dock 页面与标签状态。Git 样式
+  保留但未注册。相应条目已标为 ◐ 或 ○，不把预览能力算作已实现功能。
+
+### Git 注册清单（当前全部关闭）
+
+- 抽屉第三段 `#git-tab`
+- 场景目录的 `git-status`、`git-log`、`commit`
+- 标题栏分支/Worktree 上下文
+- 文件树的 `data-git` 状态色
+- `?scene=commit`、`?scene=git-status` 等 URL 入口
+- Git 交互检查（暂存、历史、Diff、上下文）
+
+worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与隐藏结构。
+
+## 1. 分层与共享原语
+
+预览 CSS 按四层组织，新增组件必须落在正确层，不能把场景样式塞进原语：
+
+| 层 | 内容 | 约束 |
+| --- | --- | --- |
+| Token | `:root` / `[data-theme="light"]` 的颜色、间距、圆角、字号、阴影 | 只在此处出现原始色值；组件只用语义变量 |
+| Shell | `.application`、`.titlebar`、`.sidebar`、`.workspace-card`、`.inspector` | 外壳连续；只有一张卡片有外框与阴影 |
+| Primitive | `.icon-button`、`.label-button`、`.primary-action`、`select`、`.quiet-select`、`.segmented`、`.dialog`、`.toast` | 状态齐全，尺寸固定，不绑定业务 |
+| Component | 会话、活动链、输入区、选择器、文件、子代理、设置 | 组合原语，只表达一个对象 |
+| Scene | `.scene-*`、`.task-*`、`.result-line`、`.error-note` | 仅用于场景演示，不进入产品组件 |
+
+### Token 对照
+
+| Token | 预览浅色 | 预览深色 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- |
+| `--shell` | `#f2f2f7` | `#1c1c1e` | `cx.theme().background` / `sidebar` | ◐ 预览为中性的 Apple 灰 |
+| `--surface` | `#ffffff` | `#242426` | `surface` / `surface_container_low` | ✅ 语义一致 |
+| `--chrome` | `#fafafa` | `#29292b` | `surface_container_high` | ✅ 语义一致 |
+| `--inset` | `#f2f2f7` | `#323234` | `surface_container` | ✅ 语义一致 |
+| `--accent` | `#0066cc` | `#64aaff` | `primary`（来自主题 preset） | ◐ 生产有 8 套 preset，预览只固定蓝色 |
+| `--success` / `--warning` / `--danger` | `#226a34` / `#8a5a00` / `#b93830` | `#84c994` / `#e0b25a` / `#ff9993` | `success` / `warning` / `error` | ✅ 只用于状态；预览在四个底色上 ≥4.5:1 |
+| `--line` / `--soft-line` / `--input-line` | 三档灰 | 三档灰 | `outline_variant` / `outline` / `input` | ◐ 预览多一档细分 |
+| 圆角 `--r-small/medium/large` | 8 / 12 / 16px | 同左 | `shape`：4 / 6 / 8 / 10 / 12 | ◐ 预览整体更圆 |
+| 阅读宽度 `--reading-width` | 52rem | 同左 | `SESSION_CONTENT_MAX_WIDTH = 760px` | ◐ 预览更宽 |
+| 抬升 `--workspace-shadow` | 双层柔影 | 双层柔影 | 生产禁用新增阴影（`DESIGN.md`） | ○ 仅预览的单卡片表达 |
+
+生产 token 位置：`crates/ui-theme/src/lib.rs`（`sizing`、`shape`、`typography`）；
+颜色规则见 `DESIGN.md`「No raw hex / no new shadow」。
+
+## 2. 组件清单
+
+### 2.1 外壳与导航
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C01 | 窗口标题栏 | `.titlebar`、`.brand`、`.wordmark`、`.traffic-lights` | 56px 高，外壳同色，无分隔线；品牌区与导航同宽 | `crates/ui-shell/src/view.rs` `conversation-chrome`、`window-brand-allocation` | ◐ 原生灯组与拖拽区由系统提供 |
+| C02 | 面包屑与标题动作 | `.breadcrumb`、`.title-actions`、`.preview-label`、`.settings-title` | 项目／工作区弱化，当前项常规字重；设置态改为分类标题；新建工作区页隐藏工作区上下文；Git 分支上下文未注册 | 同上；标题栏点击不改名 | ✅ 语义一致 |
+| C03 | 导航按钮 | `.icon-button` | 32px 方形，悬停填充，焦点 2px 外环 | `ui-component/src/controls.rs` `icon_action` | ✅ |
+| C04 | 工作区侧栏 | `.sidebar`、`.sidebar-heading`、`#workspace-view-toggle`、`.project-list`、`#workspace-flat`、`.sidebar-footer` | 与外壳同色；搜索行、底部设置；默认按项目分组，可切为无分组工作区列表；新建工作区页不保留导航选中行 | `ui-shell` 导航列；`⌘K` 搜索 | ◐ 分组与搜索为生产；平铺切换为预览新增 |
+| C05 | 项目组 | `.project-group`、`.project-heading`、`.disclosure` | 40px 行高，折叠箭头旋转 | `ui-shell` 项目展开 | ◐ 预览省略项目图标框 |
+| C06 | 工作区行 | `.workspace`、`.status-dot`、`.workspace-text`、`.project-badge` | 选中＝强调色文字＋浅底；状态点 6px；平铺视图为双行：工作区名在上、所属项目在下（长名省略并保留完整 tooltip） | `ui-sessions/src/panel/activity.rs` `tab_status` | ◐ 状态点未分阶段；平铺双行为预览新增 |
+| C07 | 唯一内容卡片 | `.workspace-card` | 外框 1px、16px 圆角、单层阴影；内含会话与抽屉；抽屉不可用时内容占满 | `ui-shell/README.md` 连续表面；生产无卡片抬升 | ○ 用户确认的预览构图 |
+| C08 | 分栏 | `.workspace-area`、`.conversation-pane`、`+` 相邻边框 | 零间距、1px 分隔线，无独立圆角 | Dock 组与 `pane_tabs.rs` | ✅ 分栏语义一致 |
+| C09 | 辅助抽屉 | `.inspector`、`.inspector-header`、`.inspector-toolbar` | 当前为文件 / 子代理两段；按内容定宽、不等分；抽屉内不放 ×，关闭由标题栏入口与 Esc 承担；新建工作区页不显示抽屉与入口；Git 段为未注册样式 | `ui-shell/src/view.rs` `render_drawer_menu`；worktree 增加 `DrawerPane::Git` | ◐ 预览未注册 Git |
+| C10 | 分段控件 | `.segmented` | 8px 容器、5px 选项，选项选中用 `--raised` | `ui-component/src/controls.rs` `segmented_choice` | ✅ |
+| C11 | 空状态 | `.empty-state` | 图标＋标题＋两行说明，居中 | `ui-subagents/src/empty.rs` | ✅ |
+
+### 2.2 会话与消息
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C12 | 面板头与标签 | `.pane-header`、`.tabs`、`.tab`、`.tab-name`、`.new-tab`、`.pane-options` | 51px 带底色；标签 12px 圆角；选中用 `--raised` | `ui-component/src/pane_tabs.rs` `pane_band`/`pane_header`/`pane_tab`（40px 带、24px 标签、5px 圆角） | ◐ 预览更高更圆 |
+| C13 | 标签状态 | `.tab .status-dot`、`data-running` | 运行中强调色，静止时灰色 | `tab_status`：7px 圆点、按阶段变色、1400ms 呼吸 | ◐ 预览只有两种状态且无脉冲 |
+| C14 | 阅读列 | `.transcript`、`.messages`、`--reading-width` | 居中、52rem 上限、16–32px 内边距 | `ui-theme` `session_content_box()`（760px） | ◐ 宽度差异 |
+| C15 | 用户消息 | `.user-message` | 右对齐气泡，最大 90%，大圆角 | `ui-message` 用户结果体；会话输入区 | ✅ 语义一致 |
+| C16 | 附件与示意图 | `.attachment-message`、`.window-study`、`.attachment-caption` | 仅名称与构造示意图，不读取文件 | 会话图片附件；预览构造 | ○ 示意图为场景专用 |
+| C17 | 活动折叠组 | `.activity`、`summary`、`.activity-count`、`.chevron` | 36px 行、计数右对齐、展开后 inset 列表 | `ui-message` 投影分组；预览 README 的 36px 收起行 | ✅ 核心一致 |
+| C18 | 工具行 | `.tool-list`、`.tool-row`、`.verb`、`.target`、`.time`、`.detail-note` | 图标＋命令＋耗时；思考行弱化 | `ui-message` 信息行（状态在行首） | ◐ 预览缺输入／输出二级展开 |
+| C19 | 工作状态 | `.working`、`.spinner`、`.working-label` | 运行中＝spinner＋耗时，标签仅读屏；停止后＝方形＋“已停止”＋耗时；无胶囊与边框 | 标签状态与流式状态；生产无同款行 | ○ 预览专有 |
+| C20 | 消息内代码与差异 | `.code-output`、`.diff-add`、`.diff-remove` | 等宽、行内色块、可折行 | `ui-message` diff / 代码结果体 | ◐ 预览为静态着色 |
+
+### 2.3 输入区
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C21 | 输入框 | `.composer`、`.composer textarea`、`.composer-hint` | 1px 边界、16px 圆角、聚焦强调色；默认高度 5.1rem | `ui-composer/src/composer.rs` `InputArea`、`frame()`（INPUT 圆角 10px、最小 5.5rem） | ◐ 预览更圆；高度参数不同 |
+| C22 | 输入动作 | `.composer-bottom`、`.attach-button`、`.stop-button`、`.send-button` | 发送始终主色，无文本时禁用；停止仅在运行时出现；运行中提交进入队列 | `round_action()`（2rem）、`session-stop`＋`session-composer-send` | ✅ 两个控件已拆开 |
+| C23 | 模型与思考选择器 | `.composer-picker`、原生 `select[hidden]` | 触发器只显示当前值；真实状态存在隐藏 select 中，按标签页保留 | `ui-sessions/src/panel/settings/model.rs`；`ui-component/src/picker.rs` | ✅ 状态归属一致 |
+| C24 | 上下文指示 | `.context-ring` | 静音图标，悬停标题说明百分比 | 会话模型设置区 | ◐ 生产中由 runtime 数据驱动，预览为构造值 |
+| C25 | 队列 | `.queue-list`、`.queue-item`、`.queue-ordinal`、`.queue-actions` | 序号、文本、置顶/编辑/删除；运行中提交入队；上限约 25% 面板高 | `ui-sessions/src/panel/queue.rs` `render_queue_cards`（图片计数、批量与忙时禁用） | ◐ 无图片计数与批量 |
+| C26 | 附件条 | `.attachments`、`.attachment-input` | 只显示文件名，声明不上传 | 会话附件 | ✅ |
+
+### 2.4 弹层、选择与补全
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C27 | 选择器面板 | `.picker-surface`、`.picker-options`、`.picker-group`、`.picker-option`、`.check-slot`、`.picker-hint` | 细边框、无阴影、无标题栏；模型 21rem／思考 13.5rem；键盘行＝`--raised`＋1px 内环，选中＝勾选＋加粗 | `picker.rs` `PickerOptions`/`PickerChoice`、`overlay.rs` `framed_popover`（24rem、列表 240px） | ◐ 预览更窄、更轻，无 loading/empty/unavailable 状态 |
+| C28 | 模型搜索 | `.picker-search-field`、`.picker-search` | 组合框语义、按提供方分组、无结果文案 | `PickerOptions.searchable`、`search_placeholder`、`empty` | ✅ 语义一致 |
+| C29 | `@` 文件补全 | `.completion`、`.completion-list`、`.completion-option`、`.completion-description` | 输入框上方卡片；↑↓/Tab/Enter；IME 安全 | `ui-sessions/src/panel/completion.rs` `composer-completion` | ◐ 生产为单卡＋状态行／重试；预览单卡简化 |
+| C30 | `/` 命令补全 | 同上，`kind === command` | 仅草稿开头触发；显示命令说明 | 同上 `kind == '/' && start == 0`；生产为说明卡＋列表两张 | ◐ 预览合并为一张 |
+| C31 | 对话框 | `.dialog`、`.dialog-header`、`.dialog-content`、`.search-field`、`.search-results` | 34rem、80dvh，Escape 关闭并回焦 | Root 托管的原生对话框；`framed_popover` 无阴影 | ✅ 交互契约一致 |
+| C32 | 场景目录 | `.gallery-dialog`、`.scene-directory`、`.scene-entry` | 两列可滚动列表，13 个入口；Git 场景未注册 | 无对应 | ○ 预览专有 |
+| C33 | 提示条 | `.toast` | 底部居中、3.5s 自动消失 | 通知／notice | ○ 位置为预览选择 |
+
+### 2.5 文件
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C34 | 文件树 | `.file-tree`、`details`、`summary` | 目录可折叠；选中用 inset 底；Git 状态色样式保留但未注册（当前无 `data-git`、无颜色） | `ui-files/src/navigator.rs` `render_row`；worktree 另有 `GitDecoration` | ○ 状态色未注册 |
+| C35 | 文件页头 | `.scene-header`（文件场景） | 文件名＋返回；无保存与脏标记 | `ui-files/src/editor.rs`：文件名、`*`、状态徽标、保存、语言、预览切换 | ◐ 缺保存／脏状态 |
+| C36 | 视图切换 | `.file-mode`、`[data-file-mode]` | 源文件／预览，`aria-pressed` | `file-toggle-preview` | ✅ |
+| C37 | 源码与预览 | `.file-source`、`.file-footer`、`#file-preview` | 行号、等宽、只读；预览列复用阅读宽度 | 编辑器与 Markdown 预览（`session_content_box`） | ◐ 预览无搜索计数、无编辑 |
+
+### 2.6 子代理
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C38 | 子代理列表 | `.agent-list`、`.agent-row` | 名称＋状态，`aria-pressed` 表示当前项 | `ui-subagents/src/browser.rs`（分组、会话选择器） | ◐ 预览无分组与刷新 |
+| C39 | 详情头 | `.agent-detail h3`、`.agent-open` | 任务名＋“打开 Agent 会话 →” | `details.rs` 标题＋`sa-open-agent` | ✅ |
+| C40 | 事实行 | `.agent-facts`、`dt`/`dd` | 角色／来源／模型／提供方／思考／上下文，固定六行，缺失显示“暂无数据” | `details.rs` 六项固定事实行 | ✅ |
+| C41 | 步骤状态 | `.agent-step`、`.sr-only` | 完成／进行中／等待输入，含读屏文本 | `sa-detail-steps`（完成/失败/运行中） | ◐ 预览步骤为构造数据 |
+
+### 2.7 设置（整窗）
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C42 | 设置导航 | `#settings-sidebar`、`.settings-nav`、`.settings-nav-group`、`.settings-nav-label` | 210px 侧栏、分组标题、选中项强调浅底 | `ui-settings/src/view.rs` `settings-categories`（920×800 对话框、210px 栏） | ○ 整窗为目标形态，原生仍是对话框 |
+| C43 | 设置搜索 | `.settings-search`、`#settings-search`、`#settings-empty` | 只过滤分类名，无结果提示 | `settings-search`、`settings-search-empty` | ✅ |
+| C44 | 分类按钮 | `[data-setting]`、`[aria-current="page"]` | 选中＝浅底＋强调色；键盘 Tab/Enter | 原生 navigation 项 | ◐ 预览用 `aria-current` |
+| C45 | 设置页容器 | `.settings-page`、`.settings-content`、`.settings-intro`、`.settings-group`、`.settings-note` | 单滚动区、48rem 内容上限、分组细分隔线 | `settings-content` 单滚动区；`settings-category-title` | ✅ 容器语义一致 |
+| C46 | 设置行 | `.settings-row`、`.settings-row small` | 左标签＋说明，右控件；行间 1px | `value_select` 行、`settings` 组件 | ✅ |
+| C47 | 外观预览块 | `.appearance-options`、`.appearance-mini`、`.appearance-name` | 三张模式卡（浅／深／系统），选中显示 ✓ | `view/appearance.rs` `selection_tile`（108px 预览）＋8 套色板 | ◐ 预览缺色板 grid |
+| C48 | 字体行 | `.font-row`、`.font-sample`、`[data-font-effective]` | 四个目标，显示“实际生效”与样例 | `view/fonts.rs`；`domain/settings/fonts.rs` `FontPreferences` | ✅ |
+| C49 | 代码高亮 | `.syntax-preview`、`.syntax-caption`、`.syntax-keyword`、`.syntax-string` | 浅／深独立选择；示例 5 行；说明不是真实高亮引擎 | `view/syntax.rs` `settings-syntax-preview`；`ui-syntax/src/bundled.rs` 默认 Catppuccin Latte/Mocha | ◐ 预览用 CSS 着色 |
+| C50 | 资源块 | `#import-syntax`、`#reload-syntax`、`.resource-status` | 只校验扩展名，显示文件名，不读取内容 | `syntax-settings-panel`、`.sublime-syntax`/`.tmTheme`、revision 状态 | ◐ 预览为构造反馈 |
+| C51 | 快捷键表 | `.shortcut-list`、`.shortcut-row` | 只读参考：`ui-component` 的全局键位＋输入框 Enter／Shift+Enter；不可重绑定 | `ui-component/src/shortcuts.rs`；`ui-composer` `SubmitOnEnter` | ○ 预览专有页面 |
+| C52 | 恢复行 | `.settings-reset-row`、`#reset-setting-page` | 按当前页恢复；快捷键页隐藏 | `view.rs` `reset_page()`、`settings-reset` | ✅ 作用域一致 |
+
+### 2.8 场景演示（不进入组件库）
+
+| 编号 | 组件 | 预览选择器 | 用途 | 生产参照 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C53 | 场景页壳与 Dock | `.scene-page`、`.scene-dock`、`.scene-tab`、`.tab-close`、`[data-new-session]`、`[data-scene-options]`、`.scene-scroll` | 除新建工作区外，每个场景使用 Dock 标签栏：选中标签、关闭、新建会话、场景操作；关闭/新建/选项为 `pane_tabs` 交互的预览近似；新建页无前台工作区，保留普通页头 | `pane_tabs` 交互；场景内容不在生产 Dock 中 | ○ 预览专有 |
+| C54 | 新建工作区 | `.scene-welcome`、`.new-project-row`、`.project-picker`、`.suggestion-grid`、`.welcome-footnote` | 标题／说明、自绘项目选择器（锚定菜单、勾选、键盘）、输入框、三张建议卡与脚注；无前台工作区时不显示抽屉/面板入口/分支上下文，并清空导航选中 | `ui-app/src/app/creation.rs`（项目选择与首条消息宿主）；README “drawer is detached” | ○ 预览简化；选择器为自绘 |
+| C55 | 结果摘要 | `.result-line`、`.success-text` | 验证结果列表 | 消息结果体 | ○ |
+| C56 | 错误块 | `.error-note` | 连接中断、错误详情、重试 | 会话错误／设置保存失败 | ○ |
+| C57 | 任务列表 | `.task-list`、`.task-row`、`.task-status` | 子代理并行任务概览 | 子代理会话列表 | ○ |
+| C58 | 队列卡 | `.queue-list` 在运行场景 | 引导／后续消息排队 | `queue.rs` | ◐ |
+
+### 2.9 Git 样式组件（未注册；worktree `feat/git-files-ui`）
+
+以下只保留样式与隐藏结构，不注册任何入口；worktree 合入后再接回抽屉、场景、上下文与文件状态。
+
+| 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| C59 | 抽屉三段样式 | `.segmented`（文件／Git／子代理） | 样式保留；当前只注册文件／子代理两段 | worktree `ui-shell/src/view.rs` `DrawerPane::Git` | ○ 未注册 |
+| C60 | Git 模式栏 | `.git-toolbar`、`.git-modes`、`.git-mode`、`#git-refresh` | 状态／历史／分支＋刷新；无独立“Git”标题行 | worktree `ui-files/src/git.rs` `git-toolbar`、`segmented_choice`、`git-refresh` | ○ 未注册 |
+| C61 | 分支头 | `.git-head`、`.git-branch-row`、`.git-tracking` | 分支＋短 OID＋上游与领先/落后 | `git.rs` `git-head` | ○ 未注册 |
+| C62 | 变更分组 | `.git-section-title`、`.git-change-group` | 冲突／未暂存／已暂存＋计数；磁盘说明在列表上方 | `git/changes.rs` 分组标题、`render_section_header` | ○ 未注册 |
+| C63 | 变更行 | `.git-change`、`.git-change-name`、`.git-change-symbol`、`.git-change-actions` | 文件名状态色＋A/M/U 字母；打开、暂存/取消暂存；冲突禁止操作 | `git/changes.rs` `render_item`（`INTERFACE_CONTROL_HEIGHT`、File/Plus/Minus） | ○ 未注册 |
+| C64 | 提交入口 | `.git-footer`、`#git-commit` | 已暂存计数＋禁用“提交…”及原因提示 | `git.rs` `git-commit-footer`、`action("git-commit").disabled(true)` | ○ 未注册 |
+| C65 | 提交历史行 | `.git-log-row`、`.git-log-subject`、`.git-log-meta`、`.git-log-date` | 主题＋HEAD、短 OID/作者、UTC 时间、查看与复制 | `git/details.rs` `render_log` | ○ 未注册 |
+| C66 | 分支行 | `.git-ref-row`、`.git-ref-name`、`.git-ref-meta` | 本地先于远程；当前标记、上游、复制完整 ref | `git/details.rs` `render_branches` | ○ 未注册 |
+| C67 | 分支/Worktree 触发器 | `#git-context-trigger`、`.git-context-label` | 标题栏中性触发器，显示分支＋worktree 短名，最长 20rem | worktree `git/context.rs` `quiet_action` trigger | ○ 未注册 |
+| C68 | 上下文弹层 | `.git-context-popover`、`.git-context-head`、`.git-context-section`、`.git-context-row` | 分支／Worktree／Remote 分组、当前标记、复制、固定刷新脚注；28rem | `context.rs` `framed_popover` ＋ details | ○ 未注册 |
+| C69 | 提交对比页 | `.commit-page`、`.commit-tree`、`.commit-file-head`、`.commit-meta` | 只读页头、左侧变更树、模式切换/关闭、原始补丁复制 | worktree `git/diff.rs` `CommitDiffWindow` | ○ 未注册 |
+| C70 | 只读 Diff | `.diff-scroll`、`.diff-row`、`.diff-cell`、`.diff-unified` | 左右对齐、固定行号、增删底色、空白占位、统一视图、同步横向 | `git/diff/sides.rs` `render_sides` ＋ `alignment` | ○ 未注册 |
+
+## 3. 交互状态契约
+
+所有可复用组件必须覆盖下列状态；缺少任一状态视为未完成，而不是“以后再补”：
+
+| 状态 | 预览表达 | 检查点 |
+| --- | --- | --- |
+| Rest | 无边框或 1px 细边 | 不靠悬停才能发现 |
+| Hover | `--hover` 填充或边界加深 | 不改变布局 |
+| Pressed | `--raised` 填充 | 与 hover 可区分 |
+| Focus visible | 2px `--focus` 外环；列表行改用内环 | 不被裁切、不溢出相邻行 |
+| Selected | `--raised` 或 `--accent-surface`＋勾选 | 不单靠颜色，含字形或勾选 |
+| Disabled | 45% 不透明且不可聚焦 | 不使用禁用色表达状态 |
+| Loading | `.spinner`＋文案 | 保留上下文，可停止 |
+| Error | `--danger` 文案与图标 | 说明原因与恢复动作 |
+
+键盘路径：`⌘/Ctrl K` 搜索、`⌘/Ctrl ,` 设置、输入框 `Enter` 发送、`Shift+Enter`
+换行、`Esc` 关闭最上层、方向键切换标签与列表、弹层关闭后回到触发点。
+
+## 4. 已知差异与待决项
+
+| 主题 | 预览 | 生产 | 影响 |
+| --- | --- | --- | --- |
+| 阅读宽度 | 52rem | 760px | 长文行长不同，需确认目标 |
+| 标签栏高度 | 51px | 40px（24px 标签） | 预览更松，密度不同 |
+| 圆角 | 8/12/16 | 4/6/8/10/12 | 预览整体更圆 |
+| 卡片抬升 | 单卡片阴影 | 生产禁止新增阴影 | 仅能作为视觉提案 |
+| 设置形态 | 整窗＋返回工作区 | 920×800 对话框 | 需产品决策后才能落地 |
+| 强调色 | 固定系统蓝 | 8 套主题 preset | 预览未展示色板 |
+| 队列 | 序号＋置顶/编辑/删除 | 另有图片计数、批量操作、忙时禁用与失败提示 | 预览未覆盖忙时与批量 |
+| 模型选择器 | 静态三项 | 可搜索、按提供方分组，含加载／空／不可用 | 预览未覆盖失败态 |
+| 代码高亮 | CSS 示意 | `ui-syntax` registry | 不得当作真实高亮 |
+| 设置项 | 字号、动态效果、换行、行距、快捷键页 | 生产无这些偏好 | 界面已不附预览标注，需产品确认保留或移除 |
+| 搜索 | 会话＋文件＋场景 | 已注册工作区与已挂载标签 | 预览范围更广 |
+| Git 接入 | 未注册：仅保留 CSS 与隐藏结构，无标签/场景/上下文/状态色 | worktree 已有抽屉、状态、历史、上下文与 Diff | 合入后才能注册并验收 |
+
+## 5. 抽成正式组件的顺序
+
+按依赖与复用收益排序，前一步稳定后再做下一步：
+
+1. **Token 与基础控件**：按钮三态、图标按钮、选择器（含统一箭头）、复选、输入框。
+2. **导航与标签**：项目／工作区行、Dock 标签、分段控件、状态点。
+3. **活动链**：折叠组、工具行、二级结果、复制与折行。
+4. **输入区**：frame、动作区、附件、队列、`@`／`/` 补全。
+5. **选择器与弹层**：模型／思考、对话框、提示条。
+6. **检查器**：文件树、文件页头、Git 状态与提交对比、子代理事实与步骤。
+7. **设置**：导航、搜索、行、外观／字体／高亮页。
+8. **场景层**：保留在预览，不进入组件库。
+
+抽取时保留预览的选择器命名（`C01`–`C70` 可作设计条目编号），生产侧以现有
+组件命名为准，不为一比一复刻而重命名原生 API。
+
+## 6. 反向索引：生产模块 → 预览组件
+
+改某个 crate 时，用这张表快速定位需要同步检查的预览条目。
+
+| 生产模块 | 预览条目 | 关注点 |
+| --- | --- | --- |
+| `ui-theme`（`sizing`/`shape`/`typography`） | Token、C07、C08、C14、C21 | 阅读宽度、标签栏高度、圆角与字号 |
+| `ui-component`（`controls`/`picker`/`overlay`） | C03、C10、C27、C28、C31 | 按钮与分段几何、弹层宽度与关闭 |
+| `ui-composer` | C21、C22 | 输入框 frame、动作区、Enter 提交 |
+| `ui-sessions` | C12、C13、C17、C18、C23、C25、C26、C29、C30 | 标签状态、活动链、队列、补全 |
+| `ui-shell` | C01、C02、C04、C05、C09、C67 | 标题栏、导航、抽屉、Git 上下文入口 |
+| `ui-files` | C34–C37 | 文件树行高、页头状态、预览切换 |
+| `ui-files/src/git`（worktree，未注册） | C59–C66、C69–C70 | 样式保留；合入后再注册 |
+| `ui-files/src/git/context.rs`（worktree，未注册） | C67–C68 | 分支与 Worktree 上下文样式 |
+| `ui-subagents` | C11、C38–C41 | 列表、事实行、步骤状态 |
+| `ui-settings` + `domain/settings` | C42–C52 | 导航搜索、外观、字体、高亮、恢复范围 |
+| `ui-syntax` | C49、C50 | 默认高亮主题与资源状态 |
+| `ui-app`（`creation`） | C54 | 新建工作区流程 |
+| `ui-component/src/shortcuts.rs` | C51 | 键位参考，不是可重绑定设置 |
+| `DESIGN.md` + `ui-module-guidelines.md` | Token、C07 | 禁新增阴影、圆角层级、表面语义 |
+
+## 7. 维护规则
+
+- 新增组件先登记到本表，再写样式；一行必须能回答“预览类名、契约、生产位置、状态”。
+- 原始色值只允许出现在 Token 层；组件新增颜色前先确认语义角色是否存在。
+- 文件/Git 状态不得只靠颜色：必须同时有字母、勾选、文案或完整 tooltip／`aria-label`。
+- 只有 `.workspace-card` 允许阴影；其余层级用底色与 1px 边界。
+- 场景专用样式不得被组件复用；需要复用时先降级为 Primitive 或 Component。
+- 每次改动至少在 390 / 900 / 1600px 与深浅两套主题下检查；键盘焦点、IME、
+  焦点恢复和 `prefers-reduced-motion` 属于完成条件。
+- 预览与生产不一致时，在本表第 4 节登记，而不是静默改成“看起来一样”。
+
+## 8. 当前验证范围
+
+- 三套浏览器检查共 53 项（场景 18、输入 19、设置 16）：原有场景、输入、设置与
+  子代理检查，Enter／Shift+Enter、运行中入队与队列操作、发送＋停止双控件、
+  工作区分组/平铺切换，以及 Git 未注册的存在性检查（无标签、无路由、无上下文、
+  无文件状态色）、390／900／1600px 与深浅主题。
+- Git 交互套件在 worktree 合入前停用；当前不运行暂存、提交历史、Diff 或上下文交互检查。
+- 未覆盖：`prefers-reduced-motion` 与 `prefers-contrast` 的浏览器仿真、Safari／
+  WebKit 的 IME 提交差异、真实字体枚举、真实语法 registry、真实 Git 观察/写入
+  （当前未注册）、原生 GPUI 渲染。
+- 这些检查只证明静态预览的行为，不构成原生验收。
