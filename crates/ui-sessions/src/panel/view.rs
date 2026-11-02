@@ -181,6 +181,9 @@ impl Render for SessionPanel {
                 self.render_extension_widgets(&tokens, cx),
                 |panel, widgets| panel.child(widgets),
             )
+            .when_some(self.render_plan(&tokens, cx), |panel, plan| {
+                panel.child(plan)
+            })
             .child(self.render_composer(&tokens, window, cx));
         if let Some(viewer) = self.image_viewer.clone() {
             let close: image_viewer::ViewerClose = Rc::new(cx.listener(|panel, _, _, cx| {

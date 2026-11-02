@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::decode_agent_model as decode_model;
 
+mod observations;
 mod search_field;
 
 use super::{

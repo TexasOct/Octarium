@@ -79,6 +79,7 @@ See [the actual-controller opaque-candidate regression](src/controller/tests/dis
 | Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): backend completion reads, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extension_binding.rs](src/panel/extension_binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
 | Model/thinking popup | [panel/settings.rs](src/panel/settings.rs): eligibility and admission; [panel/settings/picker.rs](src/panel/settings/picker.rs): retained picker construction; [model.rs](src/panel/settings/model.rs), [thinking.rs](src/panel/settings/thinking.rs), [context_usage.rs](src/panel/settings/context_usage.rs): trigger values and context ring | [Session settings](../../docs/spec/sessions/session-settings-contract.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
+| Read-only plan | [panel/plan.rs](src/panel/plan.rs): bounded, localized shelf for adapter-reported steps; turn completion never auto-checks unfinished steps | [Neutral plan](../domain/src/session/plan.rs) |
 | Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
@@ -98,6 +99,16 @@ Its popup width clamps to the viewport and scales with the interface; a short
 level list fits its rows instead of reserving the full catalog height.
 [Search-field tests](src/panel/tests/settings/search_field.rs) cover adoption and
 retained-query geometry; the other settings tests keep original commit/focus rules.
+
+The context control consumes only neutral occupancy and usage snapshots. An
+observed capacity is used only for the same effective model; changing models
+cannot reuse the old window. Latest/cumulative input/cache/output/reasoning counts
+and context capacity use the same integer-safe lowercase `k`/`m` formatter for Pi
+and Codex (for example `1.2k`, `2m`). Internal counters remain exact integers, and
+overlapping categories are never summed.
+When capacity or occupancy is unknown, an information glyph still exposes the
+reported totals. [Painted observation tests](src/panel/tests/settings/observations.rs)
+cover that fallback, model isolation and the bounded read-only plan shelf.
 
 Attachment import reads/validation/conversion use a process-wide FIFO admission
 pool with two worker slots (`panel/attachments/import.rs`). Each `ImportJob` owns

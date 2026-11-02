@@ -197,6 +197,7 @@ mod extensions;
 mod image_viewer;
 mod native_commands;
 use minipi_ui_text::markdown;
+mod plan;
 mod queue;
 pub use markdown::{FileOpenSink, FileTarget};
 mod settings;
