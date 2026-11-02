@@ -1,6 +1,103 @@
 # Codex App Server — verification record
 
+## Commit preparation — 2026-11-02
+
+The frozen combined source snapshot passed workspace format-check, all-target
+`cargo check` and all-target/all-feature Clippy with `-D warnings`. Workspace
+tests were interrupted and are **not green acceptance**. The partial rerun
+reported failures in Desktop navigator rename/snapshot retention, repaired-store
+writer authority, and UI-app foreign-owner rejection. The known cross-row table
+Copy regression remains open; its earlier baseline reproduction is not a pass
+for this snapshot. No opt-in installed or real-provider controls were run during
+commit preparation. Subsequent changes remove diagnostic-only test printing and
+clarify documentation provenance; they do not fix these failures. The records
+below remain scoped to their original snapshots, including superseded migration
+compile errors, and do not constitute current full-workspace acceptance.
+
 ## Current integration status
+
+The adapter now uses opaque native home/thread identity and public native catalog,
+resume and history APIs. Backend persists the immutable local agent/session/native
+binding; the adapter no longer writes transcript descriptors or projection snapshots.
+Older descriptor/cache results below are **historical**, not current persistence
+claims.
+
+The current hook/state/settings/policy batch establishes:
+
+- `hook/started` and `hook/completed` have typed independent observations, not raw
+  action boundaries or inferred tool outcomes. Exact identities, bounded retention,
+  omission notices and unknown/future fallback remain explicit.
+- Message/tool/retry/compaction outcomes originate in adapters. Result-owned state
+  and payload survive activity updates, and derived execution-code previews retain
+  source state through cache refreshes. UI does not infer success, failure or
+  interruption from missing output or conversation settlement.
+- Default Codex policy requests workspace-write/never/user with network disabled;
+  explicit read-only remains available. Returned effective authority is checked.
+  Native temporary roots do not imply unrestricted filesystem access.
+- Live model/reasoning setters require the correlated native acknowledgement and
+  fresh effective selection. Same-value changes require a post-acknowledgement
+  public read. Provider, cwd and security authority cannot drift; no hidden turn,
+  resume or replacement thread is used.
+- The shared usage tooltip uses an aligned latest/cumulative grid and separate
+  context occupancy, retaining lowercase `k`/`m` and exact internal counters.
+  Painted controls cover both locales, light/dark themes and unknown capacity.
+
+Current scoped validation:
+
+| Batch | Result | Evidence |
+| --- | --- | --- |
+| Domain, agent-protocol, Pi, Codex, UI-message, UI-sessions, UI-subagents and i18n combined suites | 1191 passed; 4 default installed controls skipped in this batch | `/tmp/minipi-hooks-owned-combined-final.log` |
+| Explicit installed Codex 0.165.0 controls, before subsequent independent catalog API edit | 4 passed; 24 unrelated tests filtered | `/tmp/minipi-hook-final-installed2.log` |
+| Related-package all-target/all-feature strict Clippy | Passed | `/tmp/minipi-hooks-owned-clippy-final.log` |
+| Full conventional workspace suite, earlier snapshot | 2804 passed, 11 failed, 4 default ignored; not a green workspace | `/tmp/minipi-hooks-final-workspace-tests.log` |
+| Follow-up for eight of those failures | 8 passed: source-state expectations, observation projection fixtures and corrected native-owner/logging fixtures | `/tmp/minipi-hook-ui-final-fixtures2.log` |
+| Focused read-only hook/state/settings/policy review | No concrete introduced bug found in bounded scope | Source review, not runtime acceptance |
+
+The four installed controls check returned read-only/default-write policy, live
+model/effort mutation on the same thread, native stream/public resume, and a real
+workspace command's canonical/public-history output. They use isolated local
+Responses peers, not user credentials or hooks. They do not establish external
+provider behavior, real-hook execution or native Desktop interaction.
+
+**Recovery limitation:** public native history does not expose past hook run
+outcomes, token-usage notifications or file output seen only in live notifications.
+A fresh host does not reconstruct these observations from labels, private rollout
+files or guessed identities. It restores the native conversation/tool records
+that the public APIs actually return; unavailable observations remain unknown.
+Hook context items are distinct from hook lifecycle outcomes. Superseded snapshot
+restore algorithms and their restore-only tests were removed; live bounds, native
+injection rejection and historical replay controls remain.
+
+Validation is snapshot-scoped: the 1191-test batch and related-package Clippy
+completed before the next independent catalog API change. The subsequent installed
+rerun, remaining-failure probe and workspace doctests stopped at
+`crates/codex/src/catalog.rs:128`: `error[E0063]: missing field binding in initializer
+of SavedOpening`. See `/tmp/minipi-hook-owned-installed-final.log`,
+`/tmp/minipi-hook-current-other-blockers.log` and
+`/tmp/minipi-hook-owned-doctests-final.log`. Those attempts executed no tests and do
+not supersede or extend the earlier installed pass. A later readiness check
+(`/tmp/minipi-hooks-handoff-readiness.log`) then stopped at
+`crates/backend/src/agents.rs:753:31`: `error[E0422]: cannot find struct, variant or
+union type SavedSessionBinding in this scope`. The moving migration was still not
+buildable at that check; neither error was bypassed or assigned a fabricated binding.
+
+The earlier full-suite failures still requiring native-identity/persistence owner
+follow-through are the Desktop capture fixture's obsolete `.codex.jsonl`/SavedFile
+opening and the recovery fixture's success expectation for an inactive generation's
+writer. The longstanding cross-cell table-copy failure remains separate. The
+follow-up eight-test batch does not claim these three passed. Full-workspace strict
+Clippy was also interrupted by the independent `SessionId: Ord` test change in
+`crates/backend/src/agents/tests/discovery_scope.rs`; related packages passed their
+own strict check. Full format-check still reports independent migration files;
+owned hook/state/settings/policy files were formatted explicitly without rewriting
+those files. A clean current workspace hand-off requires the other writer's
+migration to settle, followed by fresh full gates.
+
+## Prior restart/tool/token milestone (historical; superseded storage scope)
+
+All statements and counts until the next historical milestone describe that
+source snapshot. In particular, descriptor snapshots, saved usage and live-only
+file-output recovery no longer describe the current adapter.
 
 The sections headed **Initial-slice evidence** below retain their original scope;
 their passes do not certify subsequent feature expansion. Current source uses
@@ -10,16 +107,26 @@ channel. Desktop now registers Pi and Codex. Backend owns per-project defaults,
 immutable session bindings and agent-first model access. See the
 [session settings contract](../../spec/sessions/session-settings-contract.md#project-agent-selection-and-immutable-session-ownership).
 
-Latest explicit Codex run: **14 passed, none skipped**, including the installed
-read-only persistent-thread smoke with descriptor checks and no model turn.
-`actual_backend_accepts_codex_registration_and_normalized_reply_without_pi` now
-waits for completed settings/history synchronization, explicitly releases its
-exact lease, and verifies a new generation resumes the same descriptor with both
-turns retained. The previous five-second automatic-disposal assumption was not
-the current application lifetime contract. A temporary trace confirmed that
-settlement arrived while attached settings/history were still pending; the
-conservative idle seam did not arm. Production lifetime/retirement rules were
-not weakened to satisfy the test.
+Latest explicit Codex run: **61 passed, none skipped**, including three installed
+controls. The installed Codex **0.165.0** tests drive native reasoning and text
+through an isolated local Responses peer, check neutral streaming and exact
+live-to-canonical reconciliation, stop the original process, resume its native
+thread through public history, then send a second turn to the same peer. They also
+check native latest/cumulative usage, saved usage after resume, and a newer
+observation on the second turn. A separate installed control verifies a real
+command's live result, exact canonical output and public-history resume. This
+establishes installed protocol translation and process-restart continuation, not
+external model quality, authenticated provider behavior or native Desktop parity.
+No real credentials or user configuration participate; the local peer is not an
+OS network sandbox.
+
+`actual_backend_accepts_codex_registration_and_normalized_reply_without_pi` also
+checks live text, canonical thinking, completed tool activity, absolute usage,
+reported plan steps and a summary-less canonical compaction before permitting
+its deterministic peer to finish. It waits for settings/history synchronization,
+explicitly releases its exact lease, and verifies a new generation resumes the
+same descriptor with both turns retained. Production lifetime/retirement rules
+were not weakened; settlement alone does not authorize disposal.
 
 New architecture/selection controls passed: six Backend directory/ownership tests,
 creation agent/model isolation, original preference-success/refusal, same-group
@@ -28,11 +135,144 @@ These use real GPUI components and real Backend ownership where identified;
 they are not native Desktop or authenticated provider acceptance.
 
 Default Codex execution remains read-only/never. Workspace-write effective-policy
-negotiation, real setting overrides, tool/image/approval interaction acceptance,
-real provider turns, host/app restart continuation and native Desktop remain open.
-No capability is certified merely because its path or declaration exists.
+negotiation, installed setting overrides, full tool/image/approval interaction,
+external provider turns and native whole-app restart/interaction remain open. Active
+native-turn rejoin is explicitly refused until authoritative live restoration is
+implemented. Common observations described below are implemented, but they do
+not imply manual compaction, plan execution, billing estimates or broader request
+support. No capability is certified merely because its path or declaration exists.
 
-### Latest agent-boundary and observer validation
+### Prior restart, tool presentation and token-display validation
+
+- Newly admitted tabs are captured in their original workspace/Dock scope. A weak,
+  exact-entity observer captures the eventual native locator, not every token;
+  deferred publication revalidates the mounted registration and scope. Restored
+  pathless tabs also observe locator arrival without overwriting incomplete
+  startup layout. A cold two-owner Desktop-resource regression restores Codex
+  messages and drafts after the project default changes to Pi, without starting
+  a native process or rewriting its descriptor.
+- A deterministic fresh-process regression changes ambient `CODEX_HOME` between
+  create and resume. Resume now launches with the captured descriptor home and
+  retains native initialization identity checks. The original wrong-home failure
+  was reproduced before the fix; no PID-only cleanup or identity bypass was used.
+- `minipi-domain::session::tool` owns neutral presentation facts. Pi/Codex own tool
+  vocabulary, argument extraction, command facts and typed output. Generic
+  `ui-message` owns category-to-layout mapping, not concrete tool lists or native
+  JSON codecs. History, live partials and child streams use the same facts.
+  Sidecars require exact tool ID/name and a running activity; they cannot start,
+  settle or rewrite a completed execution. UI cache identity includes name/kind.
+- Pi public partial tool-call records retain their actual ID/name, argument
+  fragments and evolving presentation. Unknown/namespaced tools keep conservative
+  scalar previews; Pi workflow designation remains source-owned and exact.
+  Child history only reconstructs a missing invocation from one exact ID/name
+  match; duplicate or conflicting calls refuse reconstruction.
+- Codex common tools retain file targets, command input, terminal/error semantics,
+  embedded images and distinct nested metadata. Output-only function results do
+  not invent a start or join key. File output chunks accumulate independently of
+  patch snapshots. Successful completion retains execution output plus the final
+  diff; bounded MiniPi sidecars reattach on public hydration only to one unchanged
+  native thread/turn/item record. Capacity refusal preserves active evidence for
+  exact retry. Offline reopening and two public resumes preserve both channels.
+- All Pi/Codex token counts in the shared usage UI use lowercase `k`/`m` (including
+  latest, cumulative and context capacity); integer counters remain exact. Boundary,
+  rounding and `u64::MAX` controls avoid overflow. Unknown capacity/model changes
+  retain the information tooltip instead of inventing a context percentage.
+- Latest conventional-harness workspace run: **2776 passed, 1 failed, 3 default
+  ignored** in 212.8 seconds. All three installed Codex controls passed in the
+  explicit **61 passed, none skipped** run. The sole failure is the existing
+  cross-cell table Copy assertion (`"ther"` versus `"ther\nalp"`); it remains
+  visible, not weakened or ignored. The earlier native-menu timeout did not recur
+  in this batch; this is not a claim that every timing sensitivity was repaired.
+- Format, workspace all-target compilation and all-feature strict Clippy passed.
+  Component/theme libraries passed separately (**40 tests**); all three native
+  targets and all four workspace doctests passed. External Cargo.lock entries and both
+  staged/unstaged whitespace checks remain unchanged/clean.
+- Latest logs: `/tmp/minipi-agent-tool-final-{codex2,fmt2,workspace-check2,clippy2,workspace-tests2,excluded2,native-input2,native-markdown2,native-width2,doctests2}.log`.
+  Deterministic red/green logs include `/tmp/minipi-codex-home-{red,green}.log`,
+  `/tmp/minipi-codex-file-complete-{red,green}.log` and
+  `/tmp/minipi-codex-observed-budget-red.log`. They are ephemeral evidence, not
+  persisted user conversation data. No native Desktop/external-provider parity
+  claim follows from these bounded controls.
+
+### Prior usage and common-observation validation
+
+- Text, reasoning summary/content and plan deltas become neutral messages. Exact
+  native thread/turn/item/projection tuples reconcile canonical entries once;
+  interleaved previews and repeated identical items from another turn stay
+  distinct. Prose is not duplicated as an additional Source payload.
+- Known thread/remote-control/account/MCP lifecycle facts no longer become Unknown
+  transcript rows. Warnings are neutral notifications; malformed/future facts
+  remain evidence. Native retry/error reasons do not invent attempt counts.
+- `thread/tokenUsage/updated` crosses the neutral Domain → Backend → UI route as
+  a bounded absolute snapshot, not a chat row or per-event history entry. Latest
+  and cumulative input/cache/output/reasoning counts remain separate; they are
+  replaced rather than accumulated on replay. Codex context occupancy uses
+  `last.totalTokens`; cumulative totals and overlapping subsets are not added.
+  Capacity is associated with the effective turn model. Unknown capacity or a
+  changed model leaves reported totals available through an information tooltip.
+- Saved usage is read-only metadata. Exact native item/turn correspondence and
+  the observed boundary gate restored occupancy; stale or historical subscription
+  frames cannot regain it. Same-source observation ordering prevents older
+  history from rolling newer live snapshots back. Omitted history usage is not
+  a clear observation, while an explicit projection reset still clears usage.
+- `turn/plan/updated` becomes a bounded, localized read-only plan shelf, separate
+  from the transcript. Reported statuses are not auto-completed at turn end.
+  Native `contextCompaction` produces an exact-identity live/history row and
+  activity even without an exposed summary; no message or summary is fabricated.
+  Deprecated `thread/compacted` cannot settle the current operation.
+- Command output accumulates rather than replacing earlier chunks. Interrupted
+  command/patch/MCP activities retain observed progress, but do not fabricate
+  successful or canonical tool receipts. Native nonzero exits, MCP error facts
+  and interrupted collaboration stay failures. Images never trigger unrequested
+  remote fetches or native-path reads.
+- Resume first validates paginated terminal turns, then item history. Duplicate
+  buffered lifecycle/deltas do not resurrect hydrated turns. Unfinished tools and
+  status-less items without recorded completion evidence are not committed merely
+  because their containing turn ended.
+- Red/green controls demonstrated the original startup Unknown rows, missing
+  reasoning/retry translation, cross-turn false reconciliation, interleaving loss,
+  historical replay restart, discarded tool output and unsupported completion
+  inference before their fixes. New usage regressions also demonstrated missing
+  occupancy, absent-history rollback and stale restoration after an item-less
+  turn before their fixes. All **48 Codex tests** now pass, with installed
+  controls explicitly enabled. Painted UI tests cover exact usage details,
+  unknown-capacity/model-switch fallback and bounded plan geometry. Domain tests
+  cover absolute replacement, history ordering and compaction activity handoff.
+- That batch's workspace validation: format, all-target compilation and all-feature
+  strict Clippy passed. Conventional-harness nextest: **2746 passed, 2 failed,
+  2 default ignored** in 208.3 seconds. Both ignored installed Codex controls
+  passed in the explicit **48 passed, none skipped** run above. Failures remain:
+  the existing cross-cell table Copy assertion (`"ther"` versus `"ther\nalp"`),
+  and `navigation_real_native_empty_menu_registers_renames_and_selects_original_activated_store`
+  timing out while waiting for native-menu persistence. The menu control passed
+  one isolated repeat and failed the next; it is unresolved, not counted as a
+  pass. Neither assertion was weakened or ignored.
+- An earlier affected-package batch exposed a missing i18n fixture argument for
+  the new token strings; the strict fixture was extended, and all 21 i18n tests
+  then passed. Its unrelated Backend admission `Busy` failure passed three
+  isolated repeats and the final workspace run; no admission policy was changed.
+- Component/theme libraries passed separately: **40 tests**. All three native
+  targets exited successfully, including 384 CoreText single-line checks;
+  workspace doctests passed. Those targets are separate because nextest cannot
+  enumerate their `harness=false` entrypoints.
+- Logs: `/tmp/minipi-codex-usage-final-{codex,fmt,workspace-check,clippy,workspace-tests,excluded-libs,native-input,native-markdown,native-width,doctests}.log`,
+  `/tmp/minipi-codex-usage-final-menu-repeat-{1,2}.log` and
+  `/tmp/minipi-codex-usage-i18n-binding.log`. Counts describe these batches, not a
+  completely green workspace.
+
+### Sources for usage and common observations
+
+- [Official App Server documentation](https://developers.openai.com/codex/app-server/)
+  supplies transport/lifecycle rules and recommends version-matched generated
+  schemas. The installed **0.165.0** schemas define `ThreadTokenUsage`,
+  `TokenUsageBreakdown`, `TurnPlanUpdatedNotification` and `contextCompaction`.
+- [Version-matched native protocol source](https://github.com/openai/codex/blob/rust-v0.165.0/codex-rs/protocol/src/protocol.rs):
+  `TokenUsage::tokens_in_context_window` returns `total_tokens` of the latest
+  usage; `TokenUsageInfo` keeps that latest observation separate from cumulative
+  consumption. Its CLI-specific percentage baseline is not copied into generic
+  MiniPi UI policy. These sources do not authorize invented monetary costs.
+
+### Prior agent-boundary and observer validation
 
 - Backend/UI production dependency graphs remain concrete-adapter-free. Shared
   message/history/activity values now use domain directly; model catalogs,
