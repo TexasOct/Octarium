@@ -23,3 +23,14 @@ fn summaries_preserve_punctuation_and_unicode() {
     );
     assert_eq!(bounded(&"界".repeat(61)), format!("{}…", "界".repeat(60)));
 }
+
+#[test]
+fn ansi_summaries_clean_before_truncating_and_preserve_literal_brackets() {
+    let source = format!("\x1b[2m\x1b[31m{}\x1b[0m", "界".repeat(61));
+    assert_eq!(bounded(&source), format!("{}…", "界".repeat(60)));
+    assert_eq!(
+        bounded("\x1b]52;c;secret\x07\x1b[31mERROR\x1b[0m\n detail"),
+        "ERROR detail"
+    );
+    assert_eq!(bounded(r"[31m literal \x1b[0m"), r"[31m literal \x1b[0m");
+}

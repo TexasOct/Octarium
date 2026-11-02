@@ -174,3 +174,79 @@ fn payload_original_and_wrap_controls_are_retained_and_do_not_mutate_source(
     assert!(wrapped.size.height > unwrapped.size.height);
     host.read_with(cx, |host, _| assert_eq!(host.content.text.as_ref(), long));
 }
+
+#[gpui_kit::test]
+fn ansi_diagnostic_and_terminal_payloads_share_visible_copy_and_exact_source_copy(
+    cx: &mut TestAppContext,
+) {
+    minipi_test_support::app::init_themed_app(cx);
+    cx.update(|cx| {
+        cx.bind_keys([gpui_kit::KeyBinding::new(
+            "cmd-c",
+            gpui_kit::base::input::Copy,
+            None,
+        )])
+    });
+    let source = "\x1b[2m时间\x1b[0m \x1b[31mERROR\x1b[0m 中文";
+    let saved = Rc::new(RefCell::new(None));
+    let capture = saved.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let host = cx.new(|_| Host {
+            content: Content::text(source),
+        });
+        *capture.borrow_mut() = Some(host.clone());
+        Root::new(host, window, cx)
+    });
+    let host = saved.borrow_mut().take().unwrap();
+    for terminal in [false, true] {
+        host.update(cx, |host, cx| {
+            host.content = if terminal {
+                Content::terminal(source)
+            } else {
+                Content::text(source)
+            };
+            cx.notify();
+        });
+        draw(cx);
+        let bounds = cx.update(|window, _| window.find("payload-view-text-area").bounds());
+        let from = gpui_kit::point(bounds.left() + px(1.), bounds.top() + px(1.));
+        let to = gpui_kit::point(bounds.right() - px(1.), bounds.bottom() - px(1.));
+        cx.simulate_mouse_down(
+            from,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            to,
+            Some(gpui_kit::MouseButton::Left),
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            to,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+        draw(cx);
+        assert_eq!(
+            cx.update(gpui_kit::base::TextSelection::selected_text),
+            "时间 ERROR 中文"
+        );
+        cx.simulate_keystrokes("cmd-c");
+        draw(cx);
+        assert_eq!(
+            cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .as_deref(),
+            Some("时间 ERROR 中文")
+        );
+        cx.simulate_keystrokes("cmd-a");
+        draw(cx);
+        cx.simulate_keystrokes("cmd-c");
+        draw(cx);
+        assert_eq!(
+            cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .as_deref(),
+            Some(source)
+        );
+        host.read_with(cx, |host, _| assert_eq!(host.content.text.as_ref(), source));
+    }
+}

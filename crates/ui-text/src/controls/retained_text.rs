@@ -495,3 +495,160 @@ fn unmount_releases_the_keyed_retained_state(cx: &mut TestAppContext) {
         "unmounting the retained leaf must release its keyed state"
     );
 }
+
+#[gpui_kit::test]
+fn ansi_drag_copy_uses_visible_geometry_but_select_all_copies_exact_source(
+    cx: &mut TestAppContext,
+) {
+    let source = "\x1b[2m时间\x1b[0m \x1b[31mERROR\x1b[0m 尾部\n";
+    let (host, cx) = setup(cx, source, 400.);
+    cx.update(|_, cx| {
+        cx.bind_keys([gpui_kit::KeyBinding::new(
+            "cmd-c",
+            gpui_kit::base::input::Copy,
+            None,
+        )]);
+    });
+    assert_eq!(select_text(cx, "retained-host"), "时间 ERROR 尾部\n");
+    cx.simulate_keystrokes("cmd-c");
+    draw(cx);
+    assert_eq!(
+        cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .as_deref(),
+        Some("时间 ERROR 尾部\n")
+    );
+    cx.simulate_keystrokes("cmd-a");
+    draw(cx);
+    cx.simulate_keystrokes("cmd-c");
+    draw(cx);
+    assert_eq!(
+        cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .as_deref(),
+        Some(source)
+    );
+    let constructions = crate::retained_text::constructions();
+    draw(cx);
+    assert_eq!(crate::retained_text::constructions(), constructions);
+    // A cumulative update ending inside CSI withholds the pending control;
+    // completion reparses the full source and cannot inherit another row's SGR.
+    host.update(cx, |host, cx| {
+        host.source = "next \x1b[3".into();
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(select_text(cx, "retained-host"), "next ");
+    host.update(cx, |host, cx| {
+        host.source = "next \x1b[32m绿\x1b[0m!".into();
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(select_text(cx, "retained-host"), "next 绿!");
+}
+
+#[gpui_kit::test]
+fn ansi_foreground_reaches_indexed_and_selection_fallback_painters(cx: &mut TestAppContext) {
+    let source = "\x1b[31mERROR\x1b[0m plain \x1b[2mtime\x1b[0m";
+    let (_, cx) = setup(cx, source, 400.);
+    let mut dark = None;
+    for mode in [
+        crate::theme::AppearancePreference::Dark,
+        crate::theme::AppearancePreference::Light,
+    ] {
+        // A selected payload deliberately uses the fallback painter. Clear the
+        // previous drag before checking the next theme's indexed painter.
+        cx.update(TextSelection::clear);
+        let expected = cx.update(|window, cx| {
+            crate::theme::apply_theme(crate::theme::ThemePreset::Teal, mode, window, cx);
+            crate::ansi::test_highlights(
+                source,
+                crate::theme::MaterialTokens::current(cx).on_surface,
+                cx,
+            )[0]
+            .1
+            .color
+            .unwrap()
+        });
+        crate::retained_text::COLORED_PAINT.lock().unwrap().clear();
+        draw(cx);
+        let paint = crate::retained_text::COLORED_PAINT.lock().unwrap().clone();
+        assert!(
+            paint
+                .iter()
+                .any(|(byte, color)| *byte == 0 && *color == expected),
+            "{mode:?}: expected {expected:?}, painted {paint:?}"
+        );
+        if let Some(dark) = dark {
+            assert_ne!(
+                dark, expected,
+                "the same mounted ANSI leaf must recolor on theme switch"
+            );
+        } else {
+            dark = Some(expected);
+        }
+        let before =
+            crate::retained_text::COLORED_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(select_text(cx, "retained-host"), "ERROR plain time");
+        assert!(
+            crate::retained_text::COLORED_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed)
+                > before
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn ansi_palette_has_readable_contrast_for_every_product_theme_and_payload_surface(
+    cx: &mut TestAppContext,
+) {
+    let (_, cx) = setup(cx, "ANSI", 400.);
+    let mut source = (0..=255)
+        .map(|index| format!("\x1b[38;5;{index}mcolor\x1b[2mdim\x1b[0m"))
+        .collect::<String>();
+    source.push_str("\x1b[2mdefault dim\x1b[0m\x1b[38;2;1;2;3mRGB\x1b[2mdim\x1b[0m");
+    for preset in [
+        crate::theme::ThemePreset::Teal,
+        crate::theme::ThemePreset::Cyan,
+        crate::theme::ThemePreset::Blue,
+        crate::theme::ThemePreset::Indigo,
+        crate::theme::ThemePreset::Violet,
+        crate::theme::ThemePreset::Rose,
+        crate::theme::ThemePreset::Amber,
+        crate::theme::ThemePreset::Green,
+    ] {
+        for mode in [
+            crate::theme::AppearancePreference::Dark,
+            crate::theme::AppearancePreference::Light,
+        ] {
+            cx.update(|window, cx| {
+                crate::theme::apply_theme(preset, mode, window, cx);
+                let tokens = crate::theme::MaterialTokens::current(cx);
+                let highlights = crate::ansi::test_highlights(&source, tokens.on_surface, cx);
+                for (_, style) in highlights.iter() {
+                    let foreground = style.color.unwrap().to_rgb();
+                    for surface in [tokens.surface, tokens.surface_container_low, tokens.surface_container,
+                        tokens.surface_container_high, tokens.question_surface, tokens.outer_canvas] {
+                        let background = surface.to_rgb();
+                        let contrast = ansi_contrast(background.blend(foreground), background);
+                        assert!(contrast >= 4.5, "{preset:?}/{mode:?}: contrast {contrast}, color {foreground:?}, background {background:?}");
+                    }
+                }
+            });
+        }
+    }
+}
+
+fn ansi_contrast(a: gpui_kit::Rgba, b: gpui_kit::Rgba) -> f64 {
+    let luminance = |color: gpui_kit::Rgba| {
+        let linear = |value: f32| {
+            let value = f64::from(value);
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    let a = luminance(a);
+    let b = luminance(b);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}

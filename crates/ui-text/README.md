@@ -20,6 +20,7 @@ selection/Copy, chunk layout, text containment or Files preview anchors.
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
 | [document.rs](src/document.rs) | Immutable source request identity shared by caller-prepared payloads | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
+| [ansi.rs](src/ansi.rs) | Cached source-to-visible terminal projection and foreground/dim spans shared by literal/code/Markdown leaves; `visible_text` cleans summaries | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
 | [retained_text.rs](src/retained_text.rs), [commands](src/retained_text/commands.rs) | Independent retained plain-text leases, original-source fallback Copy and scoped desktop commands | [UI text ownership](../../docs/spec/ui/ui-module-guidelines.md) |
 | [viewport](src/retained_text/viewport.rs), [index](src/retained_text/viewport/index.rs) | Complete shaped selection geometry, constraint caching and current-mask glyph painting | [Text/source geometry](../../docs/spec/ui/markdown-rendering-contract.md) |
 | [markdown.rs](src/markdown.rs), [updates](src/markdown/updates.rs) | Retained rich renderer, cumulative source/definition freshness, shared and preview render entrypoints | [Markdown contract](../../docs/spec/ui/markdown-rendering-contract.md) |
@@ -60,6 +61,33 @@ Ready/Pending diagram behavior is unchanged. Parsing runs on an owner-local
 worker only for code/language/accepted syntax changes; palette changes reuse
 scopes. No syntax resource discovery, file I/O or network work is added here.
 
+## ANSI-bearing payloads
+
+Actual ESC/C1 controls select a safe literal retained leaf, including through
+Markdown entrypoints; ANSI-free Markdown (including CRLF, brackets and textual
+`\\x1b` escapes) keeps the existing rich renderer. SGR supports reset/default,
+standard/bright foreground, dim/normal intensity and semicolon-form indexed/RGB
+foreground. Colors are payload data, not semantic status tokens. Background,
+bold, cursor movement and other terminal operations are not emulated. OSC
+(including hyperlinks/clipboard), DCS and other control strings are consumed,
+never executed. Truncated strings withhold their remaining bytes until a
+cumulative source update completes them; malformed controls use UTF-8 boundaries.
+
+Each owner caches the projection by exact source. Foreground and payload-surface
+changes recolor cached spans without reparsing text. [Contrast correction](src/ansi/contrast.rs)
+keeps ANSI foregrounds and dim text at a 4.5:1 contrast floor against the active
+product pane, sidebar, nested, chrome, question and outer-canvas surfaces in both
+light and dark modes. Already-readable colors remain unchanged; otherwise paint
+moves minimally toward white/black and raises dim opacity only as needed. Parsed
+palette values and original bytes do not change. Conflicting custom surfaces
+that have no common readable foreground use the better black/white endpoint,
+without claiming that floor. Parsing starts in default state for each source, so
+unrelated rows never inherit terminal state. Geometry and drag/word Copy use
+visible UTF-8 text, while document SelectAll/Copy and explicit caller Source Copy
+preserve the exact original source, including controls. ANSI colors replace syntax
+colors on ANSI-bearing code leaves; ANSI-free syntax highlighting is unchanged.
+This is safe display, not a terminal emulator or a Markdown+ANSI span compositor.
+
 ## Tests and scoped checks
 
 Locked Base 0.8.1 emits a two-newline structural terminator for a table-cell drag;
@@ -70,6 +98,14 @@ to the anchor cell, and the public API has no opt-out. Preserve the original
 cross-row assertion until a reviewed table-selection integration restores it;
 changing the expected result to the truncated cell would hide the defect.
 
+- [ANSI projection tests](src/ansi/tests.rs) cover palettes, resets, hostile and
+  truncated controls, Unicode/cumulative updates, source/theme cache reuse and
+  basic/indexed/RGB plus dim contrast. Retained controls test all eight product
+  presets in both appearance modes across the six payload surfaces, and a mounted
+  text leaf recoloring through a dark/light switch. ANSI cases in
+  [retained controls](src/controls/retained_text.rs) and
+  [Markdown tests](src/markdown/tests.rs) exercise real visible drag Copy, exact
+  source SelectAll and indexed/selection-fallback foreground painting.
 - [Markdown tests](src/markdown/tests.rs),
   [reference tests](src/markdown/references/tests.rs),
   [HTML literal tests](src/markdown/html_literals/tests.rs)

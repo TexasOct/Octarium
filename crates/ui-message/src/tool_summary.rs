@@ -9,7 +9,8 @@ pub struct ToolSummary {
 }
 
 pub fn bounded(text: &str) -> String {
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let visible = minipi_ui_text::ansi::visible_text(text);
+    let normalized = visible.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = normalized.chars();
     let prefix: String = chars.by_ref().take(60).collect();
     if chars.next().is_some() {

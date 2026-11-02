@@ -1083,3 +1083,38 @@ fn table_cells_wrap_inside_their_column(cx: &mut TestAppContext) {
         }
     });
 }
+
+#[gpui_kit::test]
+fn ansi_markdown_entry_uses_safe_literal_leaf_and_source_copy(cx: &mut TestAppContext) {
+    let source = "\x1b[31m**ERROR** [31m 中文\x1b[0m";
+    let (host, cx) = setup(cx, source, 400.);
+    production(&host, cx);
+    let bounds = cx.update(|window, _| window.find("document-a").bounds());
+    let from = point(bounds.left() + px(1.), bounds.top() + px(1.));
+    let to = point(bounds.right() - px(1.), bounds.bottom() - px(1.));
+    cx.simulate_mouse_down(
+        from,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    cx.simulate_mouse_move(
+        to,
+        Some(gpui_kit::MouseButton::Left),
+        gpui_kit::Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    draw(cx);
+    assert_eq!(
+        cx.update(gpui_kit::base::TextSelection::selected_text),
+        "**ERROR** [31m 中文"
+    );
+    assert_eq!(copy_production_at(from, cx), source);
+    // A revision removing real controls returns to the existing rich renderer,
+    // not a permanently flattened literal document.
+    replace(&host, "**bold** and `code`", cx);
+    assert_eq!(copy_production_at(from, cx), "**bold** and `code`");
+}

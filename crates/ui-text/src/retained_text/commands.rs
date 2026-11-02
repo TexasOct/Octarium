@@ -28,16 +28,17 @@ pub(super) fn install_copy(slot: &Rc<RefCell<Slot>>, cx: &mut App) {
             let Some(slot) = owner.upgrade() else {
                 return String::new();
             };
-            let (source, handle, geometry) = {
+            let (source, copy_source, handle, geometry) = {
                 let slot = slot.borrow();
                 (
                     slot.source.clone(),
+                    slot.copy_source.clone(),
                     slot.handle.clone(),
                     slot.copy_geometry.clone(),
                 )
             };
             if handle.has_local_selection(cx) {
-                return source.to_string();
+                return copy_source.to_string();
             }
             let Some((layout, bounds)) = geometry else {
                 return String::new();

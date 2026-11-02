@@ -67,6 +67,7 @@ struct Slot {
     instance: Option<viewport::Payload>,
     leased: bool,
     source: SharedString,
+    copy_source: SharedString,
     style: TextStyle,
     rem: Pixels,
     scale: f32,
@@ -100,6 +101,7 @@ impl RetainedTextState {
         identity: Option<&GlobalElementId>,
         source: &SharedString,
         highlights: &minipi_ui_syntax::ForegroundHighlights,
+        copy_source: &SharedString,
         window: &mut Window,
         cx: &mut App,
     ) -> (viewport::Payload, Rc<RefCell<Slot>>) {
@@ -122,6 +124,7 @@ impl RetainedTextState {
                     instance: None,
                     leased: false,
                     source: source.clone(),
+                    copy_source: copy_source.clone(),
                     style: style.clone(),
                     rem,
                     scale,
@@ -159,6 +162,7 @@ impl RetainedTextState {
         }
         // Adopt equal-byte allocations too: the next frame compares pointers.
         retained.source = source.clone();
+        retained.copy_source = copy_source.clone();
         retained.style = style;
         retained.rem = rem;
         retained.scale = scale;
@@ -234,6 +238,7 @@ pub(super) fn test_shared_state(
 ) -> impl IntoElement {
     RetainedTextElement {
         key: key.into(),
+        copy_source: source.clone(),
         source,
         state,
         highlights: std::sync::Arc::from([]),
@@ -257,7 +262,14 @@ impl RetainedText {
 }
 
 impl RenderOnce for RetainedText {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let copy_source = self.source.clone();
+        if let Some((visible, colors)) =
+            crate::ansi::cached_projection(&self.key, self.source.clone(), window, cx)
+        {
+            self.source = visible;
+            self.highlights = colors;
+        }
         let key = self.key.clone();
         let source = self.source.clone();
         let state = window.use_keyed_state(format!("{key}-retained"), cx, move |_, cx| {
@@ -266,6 +278,7 @@ impl RenderOnce for RetainedText {
         RetainedTextElement {
             key: self.key,
             source: self.source,
+            copy_source,
             state,
             highlights: self.highlights,
         }
@@ -275,6 +288,7 @@ impl RenderOnce for RetainedText {
 struct RetainedTextElement {
     key: String,
     source: SharedString,
+    copy_source: SharedString,
     state: Entity<RetainedTextState>,
     highlights: minipi_ui_syntax::ForegroundHighlights,
 }
@@ -308,7 +322,8 @@ impl Element for RetainedTextElement {
     ) -> (LayoutId, AnyElement) {
         let source = self.source.clone();
         let (selectable, handle, focus, slot) = cx.update_entity(&self.state, |state, cx| {
-            let (selectable, slot) = state.checkout(id, &source, &self.highlights, window, cx);
+            let (selectable, slot) =
+                state.checkout(id, &source, &self.highlights, &self.copy_source, window, cx);
             let (handle, focus) = {
                 let retained = slot.borrow();
                 (retained.handle.clone(), retained.focus.clone())

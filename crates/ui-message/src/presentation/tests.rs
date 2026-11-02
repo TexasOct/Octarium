@@ -290,3 +290,27 @@ fn tool_timing_rejects_wrong_name_and_unknown_history_and_clears_removed_sidecar
     p.update_read(input, |_, _| true);
     assert!(matches!(&p.rows[0].body, DisplayBody::Information(info) if info.timing.is_none()));
 }
+
+#[test]
+fn ansi_diagnostic_preview_is_visible_but_prepared_source_stays_exact() {
+    let source = "\x1b[2m时间\x1b[0m \x1b[31mERROR\x1b[0m detail";
+    let timeline = vec![TimelineItem::Diagnostic {
+        message: source.into(),
+        origin: crate::domain::DiagnosticOrigin::Unspecified,
+    }];
+    let activities = BTreeMap::new();
+    let mut presentation = Presentation::default();
+    presentation.update_read(read(&timeline, &activities), |_, _| true);
+    let DisplayBody::Information(info) = &presentation.rows[0].body else {
+        panic!("diagnostic information row")
+    };
+    assert_eq!(info.summary.preview, "时间 ERROR detail");
+    assert_eq!(info.sections[0].contents[0].text.as_ref(), source);
+    assert_eq!(
+        timeline[0],
+        TimelineItem::Diagnostic {
+            message: source.into(),
+            origin: crate::domain::DiagnosticOrigin::Unspecified,
+        }
+    );
+}

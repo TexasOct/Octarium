@@ -1722,6 +1722,18 @@ impl RenderOnce for MarkdownView {
     #[allow(clippy::too_many_lines)]
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.typography = body_typography_at_rem(self.typography, window.rem_size());
+        // ANSI-bearing payloads are safe literal styled text, not Markdown.
+        // The cached source projection leaves every ANSI-free rich path intact.
+        if crate::ansi::cached_projection(&self.id, self.source.clone(), window, cx).is_some() {
+            return div()
+                .w_full()
+                .min_w_0()
+                .text_color(self.tokens.on_surface)
+                .text_size(self.typography.size)
+                .line_height(self.typography.line_height)
+                .child(crate::retained_text::render(self.id, self.source))
+                .into_any_element();
+        }
         let navigation = self.preview_scroll.clone().map(|scroll| {
             let pending = window.use_keyed_state(format!("{}-anchor", self.id), cx, |_, _| {
                 std::sync::Arc::new(std::sync::Mutex::new(None))
@@ -1903,7 +1915,8 @@ impl RenderOnce for MarkdownView {
                     )
                     .file_host(self.file_host.clone())
                     .markdown_extensions(extensions),
-                );
+                )
+                .into_any_element();
         }
         // Chunked document: SelectAll belongs to one hidden participant whose
         // copy callback returns the complete source. Each visible chunk keeps
@@ -2053,6 +2066,6 @@ impl RenderOnce for MarkdownView {
                     handle.register(TextSelectionRegistration::new(hitbox, empty), window, cx);
                 }
             });
-        root.child(stack)
+        root.child(stack).into_any_element()
     }
 }

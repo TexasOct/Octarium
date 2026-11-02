@@ -60,6 +60,22 @@ Its original summary/error uses existing disclosure, reading and Copy controls;
 no compact-specific card or timer is invented. Active Thinking group summaries
 omit the redundant second Thinking label. See [archived compaction UI evidence](../../.archive/10-15-extensible-information-bodies/research/compaction-visual-design.md).
 
+## Generic terminal color display
+
+Diagnostic text and terminal/tool payloads keep their original prepared source
+and use [ui-text's ANSI projection](../ui-text/README.md#ansi-bearing-payloads),
+without adapter/backend name checks. Actual control-bearing leaves render safe
+foreground/dim text; unsupported terminal actions are consumed, never executed.
+ANSI-free Markdown, JSON and literal bracket/textual escape syntax are unchanged.
+`tool_summary::bounded` projects controls before whitespace folding and its
+60-character Unicode truncation, so headers never spend their visible budget on
+escape bytes. Summaries remain plain text, not a second terminal style owner.
+
+Visible partial selections copy projected text with matching UTF-8 geometry;
+SelectAll and explicit Source Copy retain exact original payload bytes. Payload
+view controls and summary regressions cover both diagnostic/plain and terminal
+paths; they do not establish native compositor/system clipboard acceptance.
+
 ## Image memory policy
 
 Chat galleries, tool thumbnails and draft attachments decode on the background
