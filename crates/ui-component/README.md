@@ -73,7 +73,9 @@ page is introduced by this consolidation.
 
 `ui-framework/tests/ui_architecture.rs` rejects production `bind_keys` and
 `KeyBinding` declarations outside the shortcuts owner. Test-only fixture bindings
-are excluded. New application commands go here rather than feature `init`s.
+are excluded. It also rejects `#[path]` module registration outside
+`#[cfg(test)]`, so a module's name must equal its file name. New application
+commands go here rather than feature `init`s.
 
 ## Quiet recipe adoption
 

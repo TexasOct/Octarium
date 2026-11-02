@@ -64,7 +64,7 @@
 代表源码：
 [Files 导航](../../../crates/ui-files/src/navigator.rs)、
 [Files 编辑器](../../../crates/ui-files/src/editor.rs)、
-[模型目录](../../../crates/ui-sessions/src/panel/settings/model_list.rs)、
+[模型目录](../../../crates/ui-sessions/src/panel/settings/model.rs)、
 [会话状态](../../../crates/ui-message/src/information.rs)、
 [Markdown](../../../crates/ui-text/src/markdown.rs)、
 [终端绘制](../../../crates/ui-terminal/src/panel/paint.rs)。
