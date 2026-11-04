@@ -9,7 +9,7 @@ use alacritty_terminal::{
 use gpui_kit::{
     App, Context, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    Styled, Task, TestSupportExt as _, UTF16Selection, Window,
+    StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _, UTF16Selection, Window,
     component::{
         StyledExt as _,
         dock::{BasePanel, Panel, PanelEvent, PanelState},
@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod input;
+mod mouse;
 mod paint;
 #[cfg(test)]
 mod tests;
@@ -53,6 +54,8 @@ pub struct TerminalPanel<R: TerminalRuntime> {
     composing: String,
     composing_selection: Range<usize>,
     selecting: bool,
+    mouse: mouse::MouseState,
+    paint: paint::PaintState,
     /// An observed shell exit already owes one dock close request; repeated
     /// polls must not request it again.
     exit_close_claimed: bool,
@@ -134,6 +137,8 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
             composing: String::new(),
             composing_selection: 0..0,
             selecting: false,
+            mouse: mouse::MouseState::default(),
+            paint: paint::PaintState::default(),
             exit_close_claimed: false,
             _binding_shield: binding_shield,
         }
@@ -300,6 +305,7 @@ impl<R: TerminalRuntime> Panel for TerminalPanel<R> {
             .map(|runtime| runtime.title())
             .filter(|title| !title.trim().is_empty());
         SharedString::from(title.unwrap_or_else(|| copy(MessageId::TerminalTitle, &[])))
+            .into_any_element()
     }
 }
 
@@ -356,66 +362,15 @@ impl<R: TerminalRuntime> Render for TerminalPanel<R> {
                     panel.paste_clipboard(cx);
                 },
             ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|panel, event: &gpui_kit::MouseDownEvent, window, cx| {
-                    panel.focus_panel(window, cx);
-                    let point = panel.term_point(event.position);
-                    if let Some(runtime) = &panel.runtime {
-                        runtime.with_term(|term| {
-                            let kind = match event.click_count {
-                                2 => SelectionType::Semantic,
-                                3.. => SelectionType::Lines,
-                                _ => SelectionType::Simple,
-                            };
-                            term.selection = Some(Selection::new(kind, point, Side::Left));
-                        });
-                    }
-                    panel.selecting = true;
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(|panel, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                    if panel.selecting && event.pressed_button == Some(MouseButton::Left) {
-                        let point = panel.term_point(event.position);
-                        if let Some(runtime) = &panel.runtime {
-                            runtime.with_term(|term| {
-                                if let Some(selection) = &mut term.selection {
-                                    selection.update(point, Side::Right);
-                                }
-                            });
-                        }
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|panel, _, _, _| panel.selecting = false),
-            )
-            .on_scroll(cx.listener(|panel, event: &gpui_kit::ScrollEvent, _, cx| {
-                let lines = match event.delta {
-                    gpui_kit::ScrollDelta::Lines(delta) => delta.y,
-                    gpui_kit::ScrollDelta::Pixels(delta) => delta.y / panel.cell_height,
-                };
-                if let Some(runtime) = &panel.runtime {
-                    runtime.with_term(|term| {
-                        if term.mode().contains(TermMode::ALT_SCREEN)
-                            && term.mode().contains(TermMode::ALTERNATE_SCROLL)
-                        {
-                            let key = if lines > 0. { b"\x1b[A" } else { b"\x1b[B" };
-                            for _ in 0..lines.abs().ceil().min(20.) as usize {
-                                let _ = runtime.write(key.to_vec());
-                            }
-                        } else {
-                            term.scroll_display(Scroll::Delta(lines.round() as i32));
-                        }
-                    });
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
+            .on_any_mouse_down(cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_scroll(cx.listener(Self::scroll))
             .child(
                 div()
                     .flex_1()

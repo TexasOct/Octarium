@@ -82,8 +82,18 @@ separate 10-second stop budget is unchanged.
 | [workspaces facade](src/workspaces.rs), [api](src/workspaces/api.rs), [registry](src/workspaces/registry.rs), [service](src/workspaces/service.rs) | Durable registry mutations, canonical project roots, tab deduplication and registered-target lookup | [Workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [dock](src/workspaces/dock.rs), [restore](src/workspaces/restore.rs), [mount](src/workspaces/mount.rs), [switch](src/workspaces/switch.rs) | Neutral saved layout validation, prepared mount descriptors and retained switch phase | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [settings](src/settings.rs), [locale](src/settings/locale.rs), [os_locale](src/settings/os_locale.rs) | Preference/OS locale resolution policy | [Locale boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
-| [terminal](src/terminal.rs), [environment](src/terminal/environment.rs) | Retained PTY process/I/O ownership and login environment | [Terminal tabs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
+| [terminal](src/terminal.rs), [environment](src/terminal/environment.rs), [wait](src/terminal/wait.rs) | Retained PTY process/I/O ownership, coalesced readiness wake and login environment | [Terminal tabs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
 
+Unix PTY I/O waits for input wake or PTY readiness rather than a fixed 8 ms
+poll. Enqueue precedes wake; bounded command/read turns, FIFO partial writes and
+input backpressure remain in the same physical worker. VTE synchronized-update
+deadlines also run without subsequent output and during continuous output;
+EOF flushes a final buffered frame. Child-status checks, close escalation and
+reaping remain independent obligations. Closing wakes even a saturated input
+queue; persistent poll failure retires that wait path, and shutdown lock
+contention is included in the caller's deadline. See the
+[real-PTY latency/lifecycle controls](src/terminal/tests/latency.rs) and
+[scroll latency evidence](../../docs/plans/11-02-terminal-agent-adaptation/scroll-latency.md).
 
 `StructureWatch` is an owned, active-tree-only service. Its worker uses the
 existing `notify = 7.0.0`; `take_changes` only drains memory. FSEvents and Windows

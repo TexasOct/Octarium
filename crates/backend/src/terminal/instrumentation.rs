@@ -5,7 +5,7 @@ const FIELDS: &[FieldSpec] = &[
     FieldSpec::new(
         "stage",
         FieldKind::Label(&[
-            "spawn", "read", "write", "resize", "wait", "join", "deadline",
+            "spawn", "read", "write", "resize", "wait", "poll", "join", "deadline",
         ]),
     ),
     FieldSpec::new(

@@ -1,0 +1,285 @@
+//! Diagnostic controls for native TUI input/output latency. No agent or network required.
+use super::*;
+
+fn python_fixture(source: &str) -> (tempfile::TempDir, Arc<TerminalRuntime>) {
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("native-tui.py");
+    std::fs::write(&script, source).unwrap();
+    let mut command = portable_pty::CommandBuilder::new("/usr/bin/python3");
+    command.args(["-u", script.to_str().unwrap()]);
+    command.cwd(root.path());
+    let runtime = TerminalRuntime::spawn_command(command).unwrap();
+    (root, runtime)
+}
+
+#[test]
+#[ignore = "diagnostic real-time PTY measurement; run explicitly with --nocapture"]
+fn native_mouse_round_trip_latency_control() {
+    let (_root, runtime) = python_fixture(
+        r#"
+import os, tty
+tty.setraw(0)
+os.write(1, b'\x1b[?1049h\x1b[?1002h\x1b[?1006hready')
+for i in range(80):
+    while os.read(0, 1) != b'M': pass
+    os.write(1, ('\x1b[?2026h\x1b[Hframe-%03d\x1b[?2026l' % i).encode())
+"#,
+    );
+    wait_for(&runtime, "ready");
+    let mut samples = Vec::new();
+    for index in 0..80 {
+        let start = Instant::now();
+        runtime.write(b"\x1b[<64;5;4M".to_vec()).unwrap();
+        let expected = format!("frame-{index:03}");
+        while !visible(&runtime).contains(&expected) {
+            assert!(start.elapsed() < Duration::from_secs(1));
+            thread::sleep(Duration::from_micros(200));
+        }
+        samples.push(start.elapsed().as_secs_f64() * 1000.);
+        thread::sleep(Duration::from_millis((index % 4) as u64));
+    }
+    samples.sort_by(f64::total_cmp);
+    eprintln!(
+        "PTY native mouse -> parsed synchronized frame: n={}, p50={:.3}ms p95={:.3}ms max={:.3}ms",
+        samples.len(),
+        samples[40],
+        samples[76],
+        samples[79]
+    );
+    runtime
+        .shutdown_until(Instant::now() + Duration::from_secs(2))
+        .unwrap();
+}
+
+// Ordinary regression: no subsequent bytes are required to settle the frame.
+#[test]
+fn synchronized_frame_without_end_marker_eventually_becomes_visible() {
+    let (_root, runtime) = python_fixture(
+        r#"
+import os, time, tty
+tty.setraw(0)
+os.write(1, b'ready')
+os.read(0, 1)
+os.write(1, b'\x1b[?2026h\x1b[Hdelayed-frame')
+time.sleep(10)
+"#,
+    );
+    wait_for(&runtime, "ready");
+    runtime.write(b"x".to_vec()).unwrap();
+    let start = Instant::now();
+    while !visible(&runtime).contains("delayed-frame")
+        && start.elapsed() < Duration::from_millis(500)
+    {
+        thread::sleep(Duration::from_millis(1));
+    }
+    let visible = visible(&runtime).contains("delayed-frame");
+    runtime
+        .shutdown_until(Instant::now() + Duration::from_secs(2))
+        .unwrap();
+    assert!(
+        visible,
+        "a synchronized frame stayed hidden beyond the native 150ms fallback deadline"
+    );
+}
+
+#[test]
+fn synchronized_frame_flushes_on_eof_without_an_end_marker() {
+    let (_root, runtime) = python_fixture(
+        r#"
+import os, tty
+tty.setraw(0)
+os.write(1, b'ready')
+os.read(0, 1)
+os.write(1, b'\x1b[?2026h\x1b[Hfinal-frame')
+"#,
+    );
+    wait_for(&runtime, "ready");
+    runtime.write(b"x".to_vec()).unwrap();
+    wait_for(&runtime, "final-frame");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !runtime.cleanup_finished() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(runtime.exited());
+    assert_eq!(runtime.exit_code(), Some(0));
+    runtime.shutdown_until(deadline).unwrap();
+}
+
+#[test]
+fn synchronized_deadline_is_checked_during_continuous_output() {
+    let (_root, runtime) = python_fixture(
+        r#"
+import os, time, tty
+tty.setraw(0)
+os.write(1, b'ready')
+os.read(0, 1)
+os.write(1, b'\x1b[?2026h\x1b[Hbusy-frame')
+end = time.monotonic() + 2
+while time.monotonic() < end:
+    # Keep receiving data, but stay below VTE's 2 MiB automatic buffer
+    # flush during the assertion window. Otherwise this would pass without
+    # the worker ever checking the synchronization deadline.
+    os.write(1, b'\0' * 1024)
+    time.sleep(0.001)
+time.sleep(10)
+"#,
+    );
+    wait_for(&runtime, "ready");
+    runtime.write(b"x".to_vec()).unwrap();
+    let start = Instant::now();
+    while !visible(&runtime).contains("busy-frame") {
+        assert!(start.elapsed() < Duration::from_secs(1));
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(start.elapsed() >= Duration::from_millis(100));
+    runtime
+        .shutdown_until(Instant::now() + Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn burst_larger_than_a_work_turn_preserves_fifo_and_parser_replies() {
+    let root = tempfile::tempdir().unwrap();
+    let received = root.path().join("received");
+    let script = root.path().join("burst.py");
+    std::fs::write(
+        &script,
+        r#"
+import os, sys, tty
+tty.setraw(0)
+os.write(1, b'ready')
+os.read(0, 1)
+# Reply is generated by the emulator, not another UI write.
+os.write(1, b'\x1b[6n')
+reply = b''
+while not reply.endswith(b'R'):
+    reply += os.read(0, 1)
+os.write(1, b'query-done')
+result = b''
+while len(result) < 100:
+    result += os.read(0, 100 - len(result))
+with open(sys.argv[1], 'wb') as f: f.write(result)
+os.write(1, b'burst-done')
+"#,
+    )
+    .unwrap();
+    let mut command = portable_pty::CommandBuilder::new("/usr/bin/python3");
+    command.args(["-u", script.to_str().unwrap(), received.to_str().unwrap()]);
+    command.cwd(root.path());
+    let faults = Arc::new(WorkerIoFaults::default());
+    let runtime = TerminalRuntime::spawn_command_with_io(
+        command,
+        None,
+        minipi_logging::LogContext::new(),
+        Some(faults.clone()),
+    )
+    .unwrap();
+    wait_for(&runtime, "ready");
+    runtime.write(b"x".to_vec()).unwrap();
+    wait_for(&runtime, "query-done");
+    // Park the real worker immediately before intake, then enqueue >64 writes
+    // through the production entry point. This cannot accidentally pass with
+    // several undersized turns due to thread scheduling.
+    faults.intake_paused.store(true, Ordering::Release);
+    runtime.input.wake.notify().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !faults.intake_parked.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    }
+    for index in 0..100_u8 {
+        runtime.write(vec![index]).unwrap();
+    }
+    faults.intake_paused.store(false, Ordering::Release);
+    wait_for(&runtime, "burst-done");
+    assert_eq!(
+        std::fs::read(received).unwrap(),
+        (0..100_u8).collect::<Vec<_>>()
+    );
+    runtime
+        .shutdown_until(Instant::now() + Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn persistent_poll_failure_is_latched_and_reaped_without_repolling() {
+    let root = tempfile::tempdir().unwrap();
+    let faults = Arc::new(WorkerIoFaults::default());
+    let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+    command.args(["-c", "trap '' HUP; printf ready; while :; do sleep 1; done"]);
+    command.cwd(root.path());
+    let runtime = TerminalRuntime::spawn_command_with_io(
+        command,
+        None,
+        minipi_logging::LogContext::new(),
+        Some(faults.clone()),
+    )
+    .unwrap();
+    wait_for(&runtime, "ready");
+    // The worker may currently be inside poll. Wake it, then fail every future
+    // poll call: a repeated-descriptor-error loop would increment this counter.
+    faults.poll_failed.store(true, Ordering::Release);
+    runtime.input.wake.notify().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while runtime.error().is_none() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    }
+    let calls = faults.poll_calls.load(Ordering::Acquire);
+    while !runtime.cleanup_finished() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(faults.poll_calls.load(Ordering::Acquire), calls);
+    assert!(runtime.error().unwrap().contains("PRIVATE_PTY_IO_SENTINEL"));
+    assert!(runtime.exited());
+    runtime.shutdown_until(deadline).unwrap();
+}
+
+#[test]
+fn shutdown_deadline_includes_another_callers_worker_lock() {
+    let (_root, runtime) = python_fixture("import os,time; os.write(1,b'ready'); time.sleep(30)");
+    wait_for(&runtime, "ready");
+    let guard = runtime.worker.lock().unwrap();
+    let supplied = runtime.clone();
+    let (send, receive) = mpsc::channel();
+    let contender = thread::spawn(move || {
+        let start = Instant::now();
+        let outcome = supplied.shutdown_until(start + Duration::from_millis(30));
+        send.send((outcome, start.elapsed())).unwrap();
+    });
+    let (outcome, elapsed) = receive.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(outcome.is_err());
+    assert!(elapsed < Duration::from_secs(1));
+    drop(guard);
+    contender.join().unwrap();
+    runtime
+        .shutdown_until(Instant::now() + Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn close_wakes_a_saturated_queue() {
+    let (_root, runtime) = python_fixture(
+        r#"
+import os, time, tty
+tty.setraw(0)
+os.write(1, b'ready')
+time.sleep(30)
+"#,
+    );
+    wait_for(&runtime, "ready");
+    let mut full = false;
+    for _ in 0..1024 {
+        if runtime.write(vec![b'x'; 64 * 1024]).is_err() {
+            full = true;
+            break;
+        }
+    }
+    assert!(full, "fixture must actually exercise input backpressure");
+    runtime
+        .shutdown_until(Instant::now() + Duration::from_secs(2))
+        .unwrap();
+    assert!(runtime.cleanup_finished());
+}

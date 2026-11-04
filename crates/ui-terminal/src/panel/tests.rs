@@ -3,6 +3,9 @@ use gpui_kit::{AppContext as _, TestAppContext};
 use super::*;
 use crate::test_support::Fixture;
 
+mod mouse;
+mod paint;
+
 struct Factory(Arc<Fixture>);
 struct FailedFactory;
 impl TerminalFactory for FailedFactory {

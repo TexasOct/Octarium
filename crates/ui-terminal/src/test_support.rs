@@ -27,6 +27,7 @@ pub(crate) struct Fixture {
     reaped: AtomicBool,
     requests: AtomicUsize,
     changed: AtomicBool,
+    term_time: std::sync::atomic::AtomicU64,
     shutdown_deadlines: Mutex<Vec<Instant>>,
     shutdown_failure: Mutex<Option<String>>,
     writes: Mutex<Vec<Vec<u8>>>,
@@ -44,6 +45,7 @@ impl Fixture {
             reaped: AtomicBool::new(false),
             requests: AtomicUsize::new(0),
             changed: AtomicBool::new(false),
+            term_time: std::sync::atomic::AtomicU64::new(0),
             shutdown_deadlines: Mutex::new(Vec::new()),
             shutdown_failure: Mutex::new(None),
             writes: Mutex::new(Vec::new()),
@@ -61,6 +63,9 @@ impl Fixture {
     pub(crate) fn requests(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
     }
+    pub(crate) fn take_term_time(&self) -> std::time::Duration {
+        std::time::Duration::from_nanos(self.term_time.swap(0, Ordering::SeqCst))
+    }
     pub(crate) fn mark_changed(&self) {
         self.changed.store(true, Ordering::SeqCst);
     }
@@ -77,7 +82,12 @@ impl Fixture {
 impl TerminalRuntime for Fixture {
     type Events = Events;
     fn with_term<T>(&self, read: impl FnOnce(&mut Term<Events>) -> T) -> T {
-        read(&mut self.term.lock().unwrap())
+        let mut term = self.term.lock().unwrap();
+        let start = Instant::now();
+        let result = read(&mut term);
+        self.term_time
+            .fetch_add(start.elapsed().as_nanos() as u64, Ordering::SeqCst);
+        result
     }
     fn take_changed(&self) -> bool {
         self.changed.swap(false, Ordering::SeqCst)

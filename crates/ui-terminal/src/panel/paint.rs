@@ -1,17 +1,109 @@
+use std::collections::{HashMap, VecDeque};
+
 use alacritty_terminal::{
-    term::cell::Flags,
+    grid::Indexed,
+    selection::SelectionRange,
+    term::{
+        RenderableCursor,
+        cell::{Cell, Flags},
+        color::Colors,
+    },
     vte::ansi::{Color, CursorShape, NamedColor, Rgb},
 };
 use gpui_kit::{
-    Bounds, ElementInputHandler, FontStyle, FontWeight, Hsla, Pixels, ShapedLine, TextAlign,
+    Bounds, ElementInputHandler, Font, FontStyle, FontWeight, Hsla, Pixels, ShapedLine, TextAlign,
     TextRun, canvas, fill, point, rgb, size,
 };
 
 use super::*;
 
+mod glyph;
+
+// Per-panel, content-addressed cache: position is deliberately absent so a
+// glyph can move during scrolling. Every shaping/decoration input is in the
+// key. Both entry count and individual retained text are bounded.
+const GLYPH_CACHE_CAPACITY: usize = 2048;
+const MAX_CACHED_TEXT_BYTES: usize = 1024;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct GlyphKey {
+    text: SharedString,
+    font: Font,
+    font_size: u32,
+    color: Hsla,
+}
+
+#[derive(Default)]
+pub(super) struct PaintState {
+    glyphs: HashMap<GlyphKey, ShapedLine>,
+    order: VecDeque<GlyphKey>,
+    #[cfg(test)]
+    pub(super) shapes: usize,
+}
+
+impl PaintState {
+    fn shape(&mut self, key: GlyphKey, window: &Window) -> ShapedLine {
+        if let Some(line) = self.glyphs.get(&key) {
+            return line.clone();
+        }
+        #[cfg(test)]
+        {
+            self.shapes += 1;
+        }
+        let line = window.text_system().shape_line(
+            key.text.clone(),
+            px(f32::from_bits(key.font_size)),
+            &[TextRun {
+                len: key.text.len(),
+                font: key.font.clone(),
+                color: key.color,
+                underline: None,
+                strikethrough: None,
+                background_color: None,
+            }],
+            None,
+        );
+        if key.text.len() <= MAX_CACHED_TEXT_BYTES {
+            if self.glyphs.len() == GLYPH_CACHE_CAPACITY
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.glyphs.remove(&oldest);
+            }
+            self.order.push_back(key.clone());
+            self.glyphs.insert(key, line.clone());
+        }
+        line
+    }
+}
+
+// Only copying the visible grid holds the PTY parser's mutex. Font resolution,
+// shaping, selection colors and painting must never happen inside that lock.
+struct Snapshot {
+    cells: Vec<Indexed<Cell>>,
+    cursor: RenderableCursor,
+    selection: Option<SelectionRange>,
+    display_offset: usize,
+    colors: Colors,
+}
+
 struct Glyph {
     origin: gpui_kit::Point<Pixels>,
     line: ShapedLine,
+    // Grid cells already have independent positioning and decorations. IME
+    // composition retains the full line-paint path.
+    color: Option<Hsla>,
+}
+
+impl Glyph {
+    fn paint(&self, line_height: Pixels, window: &mut Window, cx: &mut App) {
+        let Some(color) = self.color else {
+            let _ = self
+                .line
+                .paint(self.origin, line_height, TextAlign::Left, None, window, cx);
+            return;
+        };
+        glyph::paint_cell(&self.line, self.origin, line_height, color, window);
+    }
 }
 struct Frame {
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
@@ -68,8 +160,23 @@ pub(super) fn viewport<R: TerminalRuntime>(cx: &mut Context<TerminalPanel<R>>) -
                 let foreground = hsla_rgb(tokens.on_surface);
                 let background = hsla_rgb(tokens.surface);
                 runtime.set_default_colors(foreground, background);
-                runtime.with_term(|term| {
+                let content = runtime.with_term(|term| {
                     let content = term.renderable_content();
+                    Snapshot {
+                        cursor: content.cursor,
+                        selection: content.selection,
+                        display_offset: content.display_offset,
+                        colors: *content.colors,
+                        cells: content
+                            .display_iter
+                            .map(|indexed| Indexed {
+                                point: indexed.point,
+                                cell: indexed.cell.clone(),
+                            })
+                            .collect(),
+                    }
+                });
+                {
                     let cursor = &content.cursor;
                     let row = cursor.point.line.0 + content.display_offset as i32;
                     let cursor_origin = bounds.origin
@@ -99,7 +206,7 @@ pub(super) fn viewport<R: TerminalRuntime>(cx: &mut Context<TerminalPanel<R>>) -
                             tokens.primary.alpha(if focused { 0.45 } else { 0.2 }),
                         ));
                     }
-                    for indexed in content.display_iter {
+                    for indexed in content.cells {
                         let row = indexed.point.line.0 + content.display_offset as i32;
                         if row < 0
                             || row >= panel.size.rows as i32
@@ -214,25 +321,21 @@ pub(super) fn viewport<R: TerminalRuntime>(cx: &mut Context<TerminalPanel<R>>) -
                         if cell.flags.contains(Flags::ITALIC) {
                             cell_font.style = FontStyle::Italic;
                         }
-                        let run = TextRun {
-                            len: text.len(),
-                            font: cell_font,
-                            color: foreground,
-                            underline: None,
-                            strikethrough: None,
-                            background_color: None,
-                        };
                         frame.glyphs.push(Glyph {
                             origin,
-                            line: window.text_system().shape_line(
-                                text.into(),
-                                font_size,
-                                &[run],
-                                None,
+                            color: Some(foreground),
+                            line: panel.paint.shape(
+                                GlyphKey {
+                                    text: text.into(),
+                                    font: cell_font,
+                                    font_size: font_size.as_f32().to_bits(),
+                                    color: foreground,
+                                },
+                                window,
                             ),
                         });
                     }
-                });
+                }
                 if !panel.composing.is_empty() {
                     let run = TextRun {
                         len: panel.composing.len(),
@@ -258,6 +361,7 @@ pub(super) fn viewport<R: TerminalRuntime>(cx: &mut Context<TerminalPanel<R>>) -
                     frame.glyphs.push(Glyph {
                         origin: panel.cursor_bounds.origin,
                         line,
+                        color: None,
                     });
                 }
                 frame
@@ -277,14 +381,7 @@ pub(super) fn viewport<R: TerminalRuntime>(cx: &mut Context<TerminalPanel<R>>) -
                 window.paint_quad(fill(bounds, color));
             }
             for glyph in frame.glyphs {
-                let _ = glyph.line.paint(
-                    glyph.origin,
-                    frame.line_height,
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
+                glyph.paint(frame.line_height, window, cx);
             }
         },
     )
@@ -294,6 +391,9 @@ pub(super) fn viewport<R: TerminalRuntime>(cx: &mut Context<TerminalPanel<R>>) -
 fn rgb_color(color: Rgb) -> Hsla {
     rgb((color.r as u32) << 16 | (color.g as u32) << 8 | color.b as u32).into()
 }
+#[cfg(test)]
+mod tests;
+
 fn hsla_rgb(color: Hsla) -> Rgb {
     let color: gpui_kit::Rgba = color.into();
     Rgb {

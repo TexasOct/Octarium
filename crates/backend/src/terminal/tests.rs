@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use super::*;
 
+mod latency;
+
 fn fixture() -> (tempfile::TempDir, Arc<TerminalRuntime>) {
     let home = tempfile::tempdir().unwrap();
     // macOS's bash is available without relying on the developer's shell config.
@@ -47,6 +49,36 @@ fn wait_for(runtime: &TerminalRuntime, expected: &str) {
         );
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn real_pty_delivers_native_mouse_press_drag_wheel_and_release_bytes_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let reports = b"\x1b[<0;4;3M\x1b[<32;5;4M\x1b[<64;5;4M\x1b[<0;5;4m";
+    let received = directory.path().join("mouse-reports");
+    let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+    command.args([
+        "-c",
+        r#"stty raw -echo; printf '\033[?1049h\033[?1002h\033[?1006hmouse-ready'; dd bs=1 count="$1" of="$2" 2>/dev/null; printf '\r\nmouse-received'; sleep 30"#,
+        "mouse-fixture",
+    ]);
+    command.arg(reports.len().to_string());
+    command.arg(&received);
+    command.cwd(directory.path());
+    let runtime = TerminalRuntime::spawn_command(command).unwrap();
+    wait_for(&runtime, "mouse-ready");
+    assert!(runtime.with_term(|term| term.mode().contains(
+        alacritty_terminal::term::TermMode::ALT_SCREEN
+            | alacritty_terminal::term::TermMode::MOUSE_DRAG
+            | alacritty_terminal::term::TermMode::SGR_MOUSE
+    )));
+    runtime.write(reports.to_vec()).unwrap();
+    wait_for(&runtime, "mouse-received");
+    assert_eq!(std::fs::read(received).unwrap(), reports);
+    runtime
+        .shutdown_until(Instant::now() + Duration::from_secs(2))
+        .unwrap();
+    assert!(runtime.cleanup_finished());
 }
 
 #[test]
@@ -269,7 +301,9 @@ fn logged_pty_lifecycle_and_typed_spawn_failure_preserve_context_and_privacy() {
 
 #[test]
 fn actual_pty_worker_failures_keep_original_context_once_and_cleanup_custody() {
-    for stage in ["read", "write", "wait", "resize", "join", "deadline"] {
+    for stage in [
+        "read", "write", "wait", "poll", "resize", "join", "deadline",
+    ] {
         let root = tempfile::tempdir().unwrap();
         let logs = tempfile::tempdir().unwrap();
         let guard = minipi_logging::start(

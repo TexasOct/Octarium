@@ -350,7 +350,13 @@ A selected Dock mounts those retained entities. Replacing the Dock,
 FilesSurface, or SessionController during a workspace switch must not drop the
 Terminal owner. Remount a saved Terminal slot with the same panel and PTY, and
 restore focus when that slot was active. PTY reads and ANSI parsing run in the
-backend worker, including while the workspace is hidden.
+backend worker, including while the workspace is hidden. On Unix, accepted
+input wakes that worker after queue publication, and PTY readiness drives reads
+and pending writes. Preserve bounded turns, partial-write FIFO and backpressure;
+wake coalescing must not strand a queue larger than one work turn. Synchronized
+output deadlines must flush without another byte, during continuous output and
+before EOF retirement. Close wakes independently of queue capacity; wait errors
+must not busy-spin, and lock contention counts toward shutdown deadlines.
 
 `minipi_backend::terminal::LoginEnvironment` resolves the current Unix account's
 shell, home and user through `getpwuid_r`. Use portable-pty's default-program
@@ -363,6 +369,32 @@ A focused terminal owns its PTY keys (Tab, Shift+Tab, function, escape and
 application-encoded control keys) before key bindings resolve, so ancestor
 contexts such as `Root` focus navigation cannot consume them. Commands declared
 in the terminal's own key context stay on the keymap path.
+
+Pointer input is scoped to the painted terminal grid, excluding padding and
+status chrome. Requested mouse tracking takes priority over alternate-scroll
+arrow keys: report wheel, button press, drag and release using viewport-relative
+cell coordinates and the requested SGR, UTF-8 or legacy protocol. Never subtract
+the scrollback offset from wire coordinates or treat mouse input as typed text
+that clears selection and scrolls to the bottom. Retain press ownership until
+release, including release outside the panel. Shift bypasses native reporting
+for local selection/scrollback. When tracking is disabled, preserve ordinary
+scrollback and alternate-scroll behavior, including application cursor mode.
+Accumulate fractional trackpad deltas before generating whole wheel steps.
+Virtual pointer tests and a real PTY byte-receipt control establish separate
+parts of this path; they do not establish every agent's native scroll policy.
+
+Batch reports within a wheel event without dropping or reordering them. Native
+input and fractional no-ops must not invalidate an unchanged viewport; parsed
+PTY output drives that refresh. Local scrolling invalidates only when the
+history offset changes. Rendering may copy the visible grid under the PTY mutex,
+but styling, shaping and painting happen after releasing it. Retained glyph
+layouts must be bounded and keyed by all relevant style inputs. Preserve cell
+positions, fallback, combining characters, emoji and clipping when optimizing
+the draw path; do not place overlapping sprites into a shared ordering layer
+that allows renderer texture sorting to change their order. Same-window native
+pixel equivalence and synthetic timing are separate evidence from interactive
+frame rate.
+
 
 A shell that reports exit claims the same owner close request as its title
 control; keep the tab and its settlement retained until physical cleanup
