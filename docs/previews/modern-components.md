@@ -1,7 +1,7 @@
 # 现代工作区预览 · 组件与样式清单
 
-本文只盘点 [`modern.html`](modern.html)。它是**未列入预览入口**的独立设计稿：
-`docs/previews/README.md` 的正式入口仍是 `index.html`。本文把预览拆成可复用组件，
+本文只盘点 [`modern.html`](modern.html)。它是 README 中单独列出的 **Rex 方向材质提案**：
+`docs/previews/README.md` 的正式 Quiet 入口仍是 `index.html`。本文把预览拆成可复用组件，
 逐项标注预览契约、生产实现位置和两者差异；浏览器通过不代表原生 GPUI 验收。
 
 - 预览：单文件，内联 CSS / JS / SVG，无构建、无外部请求。
@@ -17,7 +17,18 @@
 规定**功能跟随现有实现，样式以本预览为主要参考**。预览新增的工作区平铺、
 场景 Dock、工作状态行不自动成为产品行为；Git 为未注册样式组件。
 
-## 0. 映射基线（最近校对）
+## Rex 材质迭代 · 2026-11-04
+
+- 保留 MiniPi 的工作区、双会话、标签、草稿、队列和辅助面板，不复制 Rex 的终端内容或品牌。
+- 采用暖石墨色、42px 窗口栏、39px 面板头（15px 默认字号）。工作区采用合并内容容器：会话与辅助面板共用 1px 外框和 10px 外圆角，内部零间隙、单条细线分隔；不增加面板阴影。
+- 按 [GPUI 能力调研](../plans/10-30-modern-ui-adoption/gpui-material-feasibility.md) 收敛为三档整窗背景：`?material=opaque|transparent|blurred`；默认 `blurred`，旧 `glass` 链接兼容为 `blurred`。透明保留背景细节，背景模糊柔化整窗后方；不模拟逐面板模糊、模糊半径或 Liquid Glass 折射。
+- 单层外壳染色不透明度默认 72%，可调 50–95%，不设置父级文字透明度。工作区内容底色固定 92%／浅色 94%，由容器统一绘制；会话、场景、设置与右侧辅助内容不重复铺底。面板头、输入和弹层使用实底；窄窗口覆盖式辅助面板也使用实底，避免内容穿透。
+- 背景为 `assets/modern-landscape.svg` 的本地静态绘图。`backdrop-filter` 仅在背景模糊模式作用于窗口容器；原生强度由系统决定，浏览器数值不作为原生承诺。
+- 通过 `data-material` 与 `data-effective-material` 分离所选材质和有效背景。「减少透明效果」仅模拟不透明降级，不读取系统设置；浏览器不支持模糊时也降级为不透明。降级不丢失所选模式和强度。
+- **预览专有例外**：没有改动生产 `DESIGN.md`，没有接入系统壁纸、原生透明窗口或 Vibrancy。材质同步 URL，强度与降级选项不持久化。
+- 页面级状态由 `setMaterial()` / `setMaterialOpacity()` 与 `updateMaterial()` 同步；不重建会话，不改变草稿与阅读位置。顶部入口打开实底材质对话框，其选择器、滑块和降级控件与设置 → 外观共享状态，支持键盘与 Escape 回焦。
+
+## 0. 映射基线（历史生产校对，非本轮重新验收）
 
 - 生产基线：`main` 为 `3cdeb61`；Git 适配在独立 worktree
   `/Users/texas/Workspace/minipi-ui-git-files-ui`，分支 `feat/git-files-ui`，
@@ -63,7 +74,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | 层 | 内容 | 约束 |
 | --- | --- | --- |
 | Token | `:root` / `[data-theme="light"]` 的颜色、间距、圆角、字号、阴影 | 只在此处出现原始色值；组件只用语义变量 |
-| Shell | `.application`、`.titlebar`、`.sidebar`、`.workspace-card`、`.inspector` | 外壳连续；只有一张卡片有外框与阴影 |
+| Shell | `.application`、`.titlebar`、`.sidebar`、`.workspace-card`、`.inspector` | 外壳统一材质；工作区容器拥有唯一阅读底色、外框和外圆角；内部单线分隔，仅模拟窗口有阴影 |
 | Primitive | `.icon-button`、`.label-button`、`.primary-action`、`select`、`.quiet-select`、`.segmented`、`.dialog`、`.toast` | 状态齐全，尺寸固定，不绑定业务 |
 | Component | 会话、活动链、输入区、选择器、文件、子代理、设置 | 组合原语，只表达一个对象 |
 | Scene | `.scene-*`、`.task-*`、`.result-line`、`.error-note` | 仅用于场景演示，不进入产品组件 |
@@ -72,16 +83,16 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 | Token | 预览浅色 | 预览深色 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- |
-| `--shell` | `#f2f2f7` | `#1c1c1e` | `cx.theme().background` / `sidebar` | ◐ 预览为中性的 Apple 灰 |
-| `--surface` | `#ffffff` | `#242426` | `surface` / `surface_container_low` | ✅ 语义一致 |
-| `--chrome` | `#fafafa` | `#29292b` | `surface_container_high` | ✅ 语义一致 |
-| `--inset` | `#f2f2f7` | `#323234` | `surface_container` | ✅ 语义一致 |
-| `--accent` | `#0066cc` | `#64aaff` | `primary`（来自主题 preset） | ◐ 生产有 8 套 preset，预览只固定蓝色 |
-| `--success` / `--warning` / `--danger` | `#226a34` / `#8a5a00` / `#b93830` | `#84c994` / `#e0b25a` / `#ff9993` | `success` / `warning` / `error` | ✅ 只用于状态；预览在四个底色上 ≥4.5:1 |
+| `--shell`（不透明） | `#eeefea` | `#1b1d1c` | `cx.theme().background` / `sidebar` | ◐ 暖中性石墨色；通透模式覆盖为 alpha 材质 |
+| `--surface`（不透明） | `#fbfcf8` | `#121413` | `surface` / `surface_container_low` | ◐ 通透阅读面保持高不透明度 |
+| `--chrome`（不透明） | `#fafafa` | `#1e211f` | `surface_container_high` | ◐ 面板头保持实底，独立于可调外壳 |
+| `--inset` | `#f2f2f7` | `#272b28` | `surface_container` | ✅ 实底控件与弹层 |
+| `--accent` | `#0066cc` | `#9bbfe0` | `primary`（来自主题 preset） | ◐ 深色低饱和蓝；保留 MiniPi 强调色语言 |
+| `--success` / `--warning` / `--danger` | `#226a34` / `#8a5a00` / `#b93830` | `#9bc79d` / `#e0b25a` / `#ff9993` | `success` / `warning` / `error` | ◐ 只用于状态；旧版不透明对比度证据不覆盖新材质 |
 | `--line` / `--soft-line` / `--input-line` | 三档灰 | 三档灰 | `outline_variant` / `outline` / `input` | ◐ 预览多一档细分 |
-| 圆角 `--r-small/medium/large` | 8 / 12 / 16px | 同左 | `shape`：4 / 6 / 8 / 10 / 12 | ◐ 预览整体更圆 |
+| 圆角 `--r-small/medium/large` | 5 / 7.5 / 10px | 同左 | `shape`：4 / 6 / 8 / 10 / 12 | ◐ 默认 15px 字号下更紧凑 |
 | 阅读宽度 `--reading-width` | 52rem | 同左 | `SESSION_CONTENT_MAX_WIDTH = 760px` | ◐ 预览更宽 |
-| 抬升 `--workspace-shadow` | 双层柔影 | 双层柔影 | 生产禁用新增阴影（`DESIGN.md`） | ○ 仅预览的单卡片表达 |
+| 材质 / 抬升 | 整窗不透明／透明／背景模糊、窗口柔影 | 同左 | 生产不透明、禁止新增阴影（`DESIGN.md`） | ○ 浏览器模拟三档与降级，非已实现原生设置 |
 
 生产 token 位置：`crates/ui-theme/src/lib.rs`（`sizing`、`shape`、`typography`）；
 颜色规则见 `DESIGN.md`「No raw hex / no new shadow」。
@@ -92,15 +103,15 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 | 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C01 | 窗口标题栏 | `.titlebar`、`.brand`、`.wordmark`、`.traffic-lights` | 56px 高，外壳同色，无分隔线；品牌区与导航同宽 | `crates/ui-shell/src/view.rs` `conversation-chrome`、`window-brand-allocation` | ◐ 原生灯组与拖拽区由系统提供 |
-| C02 | 面包屑与标题动作 | `.breadcrumb`、`.title-actions`、`.preview-label`、`.settings-title` | 项目／工作区弱化，当前项常规字重；设置态改为分类标题；新建工作区页隐藏工作区上下文；Git 分支上下文未注册 | 同上；标题栏点击不改名 | ✅ 语义一致 |
+| C01 | 窗口标题栏 | `.titlebar`、`.brand`、`.wordmark`、`.traffic-lights` | 42px 高，继承外壳材质，无分隔线；品牌区与导航同宽 | `crates/ui-shell/src/view.rs` `conversation-chrome`、`window-brand-allocation` | ◐ 原生灯组与拖拽区由系统提供 |
+| C02 | 面包屑与标题动作 | `.breadcrumb`、`.title-actions`、`.preview-label`、`.settings-title`、`.material-toggle`、`#material-dialog` | 项目／工作区弱化；设置态显示分类标题；材质按钮打开实底对话框，三档材质、外壳强度与降级控件同步外观设置；新建页隐藏工作区上下文；Git 未注册 | 同上；标题栏点击不改名；原生材质入口未实现 | ◐ 材质控制为预览专有 |
 | C03 | 导航按钮 | `.icon-button` | 32px 方形，悬停填充，焦点 2px 外环 | `ui-component/src/controls.rs` `icon_action` | ✅ |
 | C04 | 工作区侧栏 | `.sidebar`、`.sidebar-heading`、`#workspace-view-toggle`、`.project-list`、`#workspace-flat`、`.sidebar-footer` | 与外壳同色；搜索行、底部设置；默认按项目分组，可切为无分组工作区列表；新建工作区页不保留导航选中行 | `ui-shell` 导航列；`⌘K` 搜索 | ◐ 分组与搜索为生产；平铺切换为预览新增 |
 | C05 | 项目组 | `.project-group`、`.project-heading`、`.disclosure` | 40px 行高，折叠箭头旋转 | `ui-shell` 项目展开 | ◐ 预览省略项目图标框 |
 | C06 | 工作区行 | `.workspace`、`.status-dot`、`.workspace-text`、`.project-badge` | 选中＝强调色文字＋浅底；状态点 6px；平铺视图为双行：工作区名在上、所属项目在下（长名省略并保留完整 tooltip） | `ui-sessions/src/panel/activity.rs` `tab_status` | ◐ 状态点未分阶段；平铺双行为预览新增 |
-| C07 | 唯一内容卡片 | `.workspace-card` | 外框 1px、16px 圆角、单层阴影；内含会话与抽屉；抽屉不可用时内容占满 | `ui-shell/README.md` 连续表面；生产无卡片抬升 | ○ 用户确认的预览构图 |
-| C08 | 分栏 | `.workspace-area`、`.conversation-pane`、`+` 相邻边框 | 零间距、1px 分隔线，无独立圆角 | Dock 组与 `pane_tabs.rs` | ✅ 分栏语义一致 |
-| C09 | 辅助抽屉 | `.inspector`、`.inspector-header`、`.inspector-toolbar` | 当前为文件 / 子代理两段；按内容定宽、不等分；抽屉内不放 ×，关闭由标题栏入口与 Esc 承担；新建工作区页不显示抽屉与入口；Git 段为未注册样式 | `ui-shell/src/view.rs` `render_drawer_menu`；worktree 增加 `DrawerPane::Git` | ◐ 预览未注册 Git |
+| C07 | 工作区容器 | `.workspace-card` | 合并会话与抽屉，唯一阅读底色、1px 外框、10px 外圆角，无自身阴影；场景／设置复用此框 | `ui-shell/README.md` 连续表面 | ◐ 恢复合并容器，材质为预览提案 |
+| C08 | 分栏 | `.workspace-area`、`.conversation-pane` | 零间隙、无独立圆角／外框，仅后栏绘制 1px 左分隔线；双栏等宽；单栏时去除分隔线 | Dock 组与 `pane_tabs.rs` | ◐ 分栏保持独立状态，共用视觉容器 |
+| C09 | 辅助内容区 | `.inspector`、`.inspector-header`、`.inspector-toolbar` | 与会话共用内容底色和外框，仅保留左侧单线分隔；窄窗口覆盖态使用实底；当前为文件 / 子代理两段；关闭由标题栏入口与 Esc 承担；新建页隐藏；Git 未注册 | `ui-shell/src/view.rs` `render_drawer_menu`；worktree 增加 `DrawerPane::Git` | ◐ 预览未注册 Git |
 | C10 | 分段控件 | `.segmented` | 8px 容器、5px 选项，选项选中用 `--raised` | `ui-component/src/controls.rs` `segmented_choice` | ✅ |
 | C11 | 空状态 | `.empty-state` | 图标＋标题＋两行说明，居中 | `ui-subagents/src/empty.rs` | ✅ |
 
@@ -108,7 +119,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 | 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C12 | 面板头与标签 | `.pane-header`、`.tabs`、`.tab`、`.tab-name`、`.new-tab`、`.pane-options` | 51px 带底色；标签 12px 圆角；选中用 `--raised` | `ui-component/src/pane_tabs.rs` `pane_band`/`pane_header`/`pane_tab`（40px 带、24px 标签、5px 圆角） | ◐ 预览更高更圆 |
+| C12 | 面板头与标签 | `.pane-header`、`.tabs`、`.tab`、`.tab-name`、`.new-tab`、`.pane-options` | 39px 带材质底；标签 7.5px 圆角；选中用 `--raised` | `ui-component/src/pane_tabs.rs` `pane_band`/`pane_header`/`pane_tab`（40px 带、24px 标签、5px 圆角） | ◐ 密度接近，材质和圆角不同 |
 | C13 | 标签状态 | `.tab .status-dot`、`data-running` | 运行中强调色，静止时灰色 | `tab_status`：7px 圆点、按阶段变色、1400ms 呼吸 | ◐ 预览只有两种状态且无脉冲 |
 | C14 | 阅读列 | `.transcript`、`.messages`、`--reading-width` | 居中、52rem 上限、16–32px 内边距 | `ui-theme` `session_content_box()`（760px） | ◐ 宽度差异 |
 | C15 | 用户消息 | `.user-message` | 右对齐气泡，最大 90%，大圆角 | `ui-message` 用户结果体；会话输入区 | ✅ 语义一致 |
@@ -122,7 +133,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 | 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C21 | 输入框 | `.composer`、`.composer textarea`、`.composer-hint` | 1px 边界、16px 圆角、聚焦强调色；默认高度 5.1rem | `ui-composer/src/composer.rs` `InputArea`、`frame()`（INPUT 圆角 10px、最小 5.5rem） | ◐ 预览更圆；高度参数不同 |
+| C21 | 输入框 | `.composer`、`.composer textarea`、`.composer-hint` | 1px 边界、10px 圆角、实底、聚焦强调色；默认高度 5.1rem | `ui-composer/src/composer.rs` `InputArea`、`frame()`（INPUT 圆角 10px、最小 5.5rem） | ◐ 高度参数不同 |
 | C22 | 输入动作 | `.composer-bottom`、`.attach-button`、`.stop-button`、`.send-button` | 发送始终主色，无文本时禁用；停止仅在运行时出现；运行中提交进入队列 | `round_action()`（2rem）、`session-stop`＋`session-composer-send` | ✅ 两个控件已拆开 |
 | C23 | 模型与思考选择器 | `.composer-picker`、原生 `select[hidden]` | 触发器只显示当前值；真实状态存在隐藏 select 中，按标签页保留 | `ui-sessions/src/panel/settings/model.rs`；`ui-component/src/picker.rs` | ✅ 状态归属一致 |
 | C24 | 上下文指示 | `.context-ring` | 静音图标，悬停标题说明百分比 | 会话模型设置区 | ◐ 生产中由 runtime 数据驱动，预览为构造值 |
@@ -228,9 +239,9 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | 主题 | 预览 | 生产 | 影响 |
 | --- | --- | --- | --- |
 | 阅读宽度 | 52rem | 760px | 长文行长不同，需确认目标 |
-| 标签栏高度 | 51px | 40px（24px 标签） | 预览更松，密度不同 |
-| 圆角 | 8/12/16 | 4/6/8/10/12 | 预览整体更圆 |
-| 卡片抬升 | 单卡片阴影 | 生产禁止新增阴影 | 仅能作为视觉提案 |
+| 标签栏高度 | 39px | 40px（24px 标签） | 密度接近，仍需真实窗口确认 |
+| 圆角 | 5/7.5/10 | 4/6/8/10/12 | 更接近原生层级，非精确映射 |
+| 材质与抬升 | 三档整窗背景、单层可调外壳与不透明降级；面板无阴影 | 生产不透明、禁止新增阴影 | GPUI 可行性不等于原生实施；需协调 Root、Shell、Dock 填充与多窗口设置 |
 | 设置形态 | 整窗＋返回工作区 | 920×800 对话框 | 需产品决策后才能落地 |
 | 强调色 | 固定系统蓝 | 8 套主题 preset | 预览未展示色板 |
 | 队列 | 序号＋置顶/编辑/删除 | 另有图片计数、批量操作、忙时禁用与失败提示 | 预览未覆盖忙时与批量 |
@@ -282,13 +293,42 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 - 新增组件先登记到本表，再写样式；一行必须能回答“预览类名、契约、生产位置、状态”。
 - 原始色值只允许出现在 Token 层；组件新增颜色前先确认语义角色是否存在。
 - 文件/Git 状态不得只靠颜色：必须同时有字母、勾选、文案或完整 tooltip／`aria-label`。
-- 只有 `.workspace-card` 允许阴影；其余层级用底色与 1px 边界。
+- 只有模拟窗口 `.application` 允许阴影和背景模糊；内部面板只用底色与 1px 边界。材质例外不扩大到生产。
 - 场景专用样式不得被组件复用；需要复用时先降级为 Primitive 或 Component。
 - 每次改动至少在 390 / 900 / 1600px 与深浅两套主题下检查；键盘焦点、IME、
   焦点恢复和 `prefers-reduced-motion` 属于完成条件。
 - 预览与生产不一致时，在本表第 4 节登记，而不是静默改成“看起来一样”。
 
-## 8. 当前验证范围
+## 8. 验证记录
+
+### 2026-11-04 · 单一工作区容器
+
+- Chromium 本地 HTTP 检查 **892 项通过**：深浅色 × 三档材质 × 390／900／1600px，九个场景。新增断言要求工作区只有一个背景与 1px 外框，内部面板均无底色、圆角与上／右／下边线，内容贴齐共享框且面板间零间隙，每个可见边界只有一条左分隔线；窄窗口覆盖式辅助面板保持实底并落在共享框内。
+- 复验材质切换、滑块夹限、URL 规范化、降级、键盘与回焦、草稿／滚动／模型保留、无运行时与资源错误；几何带宽保持 42／39px。截图核对深浅桌面与 390px 覆盖面板；报告 `/tmp/minipi-merged-workspace-check-report.json`、脚本 `/tmp/minipi-merged-workspace-check.cjs`、截图 `/tmp/minipi-merged-*.png`。
+- 本轮 workspace 验证：check、clippy 通过；fmt 报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs` 格式差异；全量测试仅未改动的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` 失败（`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`）。“合并容器修正前”一节的 Rust 缺失模块与未使用字段阻塞已随仓库改动消失，故该段仅作历史记录。日志 `/tmp/minipi-merged-workspace-{fmt,check,clippy,test}.log`、结果 `/tmp/minipi-merged-workspace-validation.json`；未修改任何 Rust 文件，也未证明该失败属于基线。
+- 以下材质记录早于合并容器，几何与分栏断言不代表当前实现。
+
+### 2026-11-04 · GPUI 可行材质模型（合并容器修正前 · 历史）
+
+- Chromium 本地 HTTP 检查 **304 项通过**：深浅色 × 三档材质 × 390／900／1600px，九个场景无页面溢出；材质对话框在全部组合内适配窗口。
+- 验证整窗单一模糊层、单层外壳 alpha、实底面板头／辅助面板／输入、阅读区固定 alpha；材质切换保留草稿、滚动和模型。设置／快捷面板状态同步、滑块键盘操作、夹限、恢复默认、Escape 回焦均通过。
+- 验证减少透明效果和不支持模糊时的不透明降级，保留所选材质与强度；旧 `glass`／未知 URL 规范化、无运行时／资源错误。模拟不支持模糊通过注入能力检测结果，不等于已测试所有旧浏览器。
+- 截图核对深／浅色桌面与 390px 材质对话框；报告 `/tmp/minipi-gpui-material-check-report.json`、脚本 `/tmp/minipi-gpui-material-check.cjs`、截图 `/tmp/minipi-gpui-*.png`。内联脚本与九个 `.mjs` 语法检查、`git diff --check` 通过。
+- 本轮重跑 workspace 验证未通过，阻塞位于未改动的 Rust 文件：fmt 报告已有格式差异；check／test 遇到 `crates/ui-files/src/git/changes.rs:5` 缺失测试模块与 `crates/ui-files/src/git/tests/controls.rs:303` 引用不存在的 `GitPane.list`；clippy 遇到 `crates/backend/src/backend/prompt.rs:43–48` 的未使用字段／方法。结果见 `/tmp/minipi-gpui-material-workspace.json` 与同前缀日志；没有为通过检查而修改这些文件，也未证明其基线是否失败。
+- 该轮仅修改 HTML 与说明；原生 GPUI／macOS、系统减少透明效果、WebKit／Safari 与真实输入法仍未验收。首次 Rex 检查及其 workspace 结果同样仅作历史记录。
+
+### 2026-11-04 · 首次 Rex 材质预览（历史）
+
+- Chromium 本地 HTTP 检查 **173 项通过**，无运行时／资源加载错误：深浅色 × 通透／不透明 × 390／900／1600px，九个工作区／设置场景的页面溢出检查。
+- 验证了 42px 标题栏、39px 面板头、等宽双会话、6px 间隙与面板顶边对齐；对六张深浅色与窗口宽度截图做了目视检查。
+- 验证键盘切换材质、URL 同步、滑块键盘调整与数值夹限、设置恢复、草稿／滚动位置保留、Escape 关闭与回焦、移动端面板入口，以及系统减少动态效果。
+- `modern.html` 内联脚本和九个 `.mjs` 的 `node --check`、`git diff --check` 通过。HTML 诊断仅保留原有的 `keyCode === 229` 告警：这是 Safari IME 提交保护，未在本轮删除。
+- 仓库要求的 fmt／check／clippy 全部通过。全量测试**未全绿**：未改动的 Desktop 导航测试 `navigation_real_native_empty_menu_registers_renames_and_selects_original_activated_store` 与 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` 失败，分别涉及原生菜单持久化等待及会话标签快照断言；本轮没有调整这些 Rust 逻辑，也未证明其基线是否已失败。
+- 本轮未验证原生 GPUI／macOS 材质、WebKit／Safari、真实输入法或全背景像素级对比度；页面级材质不得作为原生透明窗口的验收证据。
+
+### 历史行为检查
+
+下面 53 项为本轮 Rex 材质迭代之前的历史记录，不自动代表新材质通过：
 
 - 三套浏览器检查共 53 项（场景 18、输入 19、设置 16）：原有场景、输入、设置与
   子代理检查，Enter／Shift+Enter、运行中入队与队列操作、发送＋停止双控件、

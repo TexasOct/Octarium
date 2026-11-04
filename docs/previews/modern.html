@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-material="blurred" data-effective-material="blurred">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>MiniPi</title>
+<title>MiniPi · 通透工作区预览</title>
 <style>
 /* Standalone visual proposal. Semantic tokens are intentionally local to this
    preview; no production theme, runtime, or persisted preference is changed.
@@ -15,21 +15,26 @@
    this preview. See docs/plans/10-30-modern-ui-adoption/README.md. */
 :root {
   color-scheme: dark;
-  /* Opaque, neutral surfaces with a blue accent, inspired by Apple system UI.
-     These are product-owned web colors, not native dynamic system colors. */
-  --shell: #1c1c1e;
-  --canvas: var(--shell); --sidebar: var(--shell); --surface: #242426;
-  --chrome: #29292b; --inset: #323234; --raised: #3a3a3c; --hover: #353537;
-  --text: #f5f5f7; --body: #dedee3; --muted: #aeaeb2; --quiet: #a0a0a8;
-  --line: #414144; --soft-line: #38383b; --input-line: #545458;
-  --accent: #64aaff; --accent-surface: #20354f; --accent-border: #365d8b; --focus: #64aaff;
-  --on-accent: #101b29; --success: #84c994; --success-surface: #253b2b; --danger: #ff9993;
+  /* Rex-inspired warm graphite; MiniPi keeps its blue focus and UI typography.
+     All material effects below are browser-only, not native window settings. */
+  --shell: #1b1d1c;
+  --canvas: #25332f; --sidebar: var(--shell); --surface: #121413;
+  --chrome: #1e211f; --inset: #272b28; --raised: #343935; --hover: #2d322f;
+  --text: #eef0ec; --body: #d3d7d1; --muted: #afb6ad; --quiet: #a0a99c;
+  --shell-muted: #afb6ad; --shell-quiet: #a0a99c;
+  --line: #3e453f; --soft-line: #2f3530; --input-line: #586154;
+  --accent: #9bbfe0; --accent-surface: #273b46; --accent-border: #4f6a7c; --focus: #9bbfe0;
+  --on-accent: #14232c; --success: #9bc79d; --success-surface: #253b2b; --danger: #ff9993;
   --warning: #e0b25a;
   --danger-surface: #462c2c; --code: var(--body); --scrim: #00000080;
-  --message-surface: #333336; --message-border: #444447;
-  --composer-surface: #2c2c2e; --composer-toolbar: #28282a;
-  --workspace-edge: #48484c; --workspace-top-edge: #56565b;
-  --workspace-shadow: 0 .125rem .375rem rgb(0 0 0 / .26), 0 .5rem 1.25rem -.5rem rgb(0 0 0 / .28);
+  --message-surface: #292d29; --message-border: #3c433c;
+  --composer-surface: #202521; --composer-toolbar: #1e231f;
+  --overlay-surface: #1e211f;
+  --workspace-edge: #40483f; --workspace-top-edge: #586052;
+  --window-edge: rgb(210 225 200 / .24);
+  --workspace-shadow: 0 1.25rem 4rem rgb(0 0 0 / .32), 0 .15rem .5rem rgb(0 0 0 / .18);
+  --desktop-image: url("assets/modern-landscape.svg");
+  --window-blur: 0px; --material-opacity: .72;
   /* Preserve the accepted surface hierarchy, with colors owned by the theme.
      Aliases resolve against the active light or dark theme. */
   --activity-surface: var(--chrome); --activity-header: var(--inset); --activity-line: var(--soft-line);
@@ -39,10 +44,10 @@
   /* Native select arrows differ by platform; one quiet chevron matches the icon set. */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aeaeb2' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E");
   --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s6: 1.5rem; --s8: 2rem;
-  --r-small: .5rem; --r-medium: .75rem; --r-large: 1rem;
+  --r-small: .333rem; --r-medium: .5rem; --r-large: .667rem;
   --nav-width: clamp(12rem, 12.7vw, 17.5rem);
   --inspector-width: clamp(14rem, 16.4vw, 21rem);
-  --header-height: 3.2rem; --tab-height: 3.2rem; --pane-inset: clamp(1rem, 1.5vw, 2rem);
+  --header-height: 2.8rem; --tab-height: 2.6rem; --pane-inset: clamp(1rem, 1.35vw, 1.7rem);
   --reading-width: 52rem;
   --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --file-font: ui-monospace, "SFMono-Regular", Menlo, monospace;
@@ -51,10 +56,11 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --shell: #f2f2f7;
-  --canvas: var(--shell); --sidebar: var(--shell); --surface: #ffffff;
+  --shell: #eeefea;
+  --canvas: #d6ddd3; --sidebar: var(--shell); --surface: #fbfcf8;
   --chrome: #fafafa; --inset: #f2f2f7; --raised: #e5e5ea; --hover: #ebebf0;
   --text: #1d1d1f; --body: #3a3a3c; --muted: #636366; --quiet: #68686d;
+  --shell-muted: #636366; --shell-quiet: #68686d;
   --line: #d9d9de; --soft-line: #e5e5ea; --input-line: #c7c7cc;
   --accent: #0066cc; --accent-surface: #e5f0ff; --accent-border: #a8c9ef; --focus: #007aff;
   --on-accent: #ffffff; --success: #226a34; --success-surface: #e7f3ea; --danger: #b93830;
@@ -62,11 +68,36 @@
   --danger-surface: #fce9e7; --scrim: #00000050;
   --message-surface: #f2f2f7; --message-border: #e0e0e5;
   --composer-surface: #fafafa; --composer-toolbar: #f5f5f7;
-  --workspace-edge: #d1d1d6; --workspace-top-edge: #e5e5ea;  --workspace-shadow: 0 .125rem .375rem rgb(0 0 0 / .06), 0 .5rem 1.25rem -.5rem rgb(0 0 0 / .10);
+  --overlay-surface: #fafafa;
+  --workspace-edge: #c7cec2; --workspace-top-edge: #d7ddd2;
+  --window-edge: rgb(255 255 255 / .6);
+  --workspace-shadow: 0 1.25rem 4rem rgb(28 42 28 / .16), 0 .15rem .5rem rgb(28 42 28 / .10);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23636366' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E");
 }
+/* Browser simulation of GPUI's whole-window backing, not per-pane glass.
+   Exactly one shell tint owns the adjustable alpha. Reading has fixed high
+   opacity shared by conversations and auxiliary content; chrome, inputs and
+   overlays keep separate solid semantic roles.
+   Effective material may fall back to opaque without losing the user's choice. */
+:root[data-effective-material="transparent"],
+:root[data-effective-material="blurred"] {
+  --shell: rgb(24 27 25 / var(--material-opacity));
+  --surface: rgb(16 19 17 / .92);
+  --shell-muted: #d7dfd0; --shell-quiet: #d7dfd0;
+}
+:root[data-theme="light"][data-effective-material="transparent"],
+:root[data-theme="light"][data-effective-material="blurred"] {
+  --shell: rgb(239 243 234 / var(--material-opacity));
+  --surface: rgb(252 253 248 / .94);
+  --shell-muted: #252b23; --shell-quiet: #252b23;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  /* Illustrative only: the installed GPUI uses a system-owned blur, not a
+     configurable CSS radius. No internal surface applies backdrop-filter. */
+  :root[data-effective-material="blurred"] { --window-blur: 28px; }
+}
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--canvas); color: var(--text); }
+body { margin: 0; background: var(--canvas) var(--desktop-image) center / cover fixed; color: var(--text); }
 button, input, textarea, select { font: inherit; }
 button, summary, select { cursor: default; }
 button { color: inherit; border: 0; background: none; }
@@ -87,8 +118,11 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .label-button:hover { background: var(--hover); }
 .primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .primary:hover { background: var(--accent); filter: brightness(1.05); }
-.application { height: 100dvh; min-height: 36rem; display: grid; grid-template: var(--header-height) minmax(0, 1fr) / var(--nav-width) minmax(0, 1fr) var(--inspector-width); overflow: hidden; background: var(--shell); }
-.titlebar { grid-column: 1 / -1; display: grid; grid-template-columns: var(--nav-width) 1fr auto; align-items: center; background: var(--shell); user-select: none; }
+.application { height: calc(100dvh - 2.4rem); min-height: 32rem; margin: 1.2rem; display: grid; grid-template: var(--header-height) minmax(0, 1fr) / var(--nav-width) minmax(0, 1fr) var(--inspector-width); overflow: hidden; background: var(--shell); border: 1px solid var(--window-edge); border-radius: 1rem; box-shadow: var(--workspace-shadow); -webkit-backdrop-filter: blur(var(--window-blur)); backdrop-filter: blur(var(--window-blur)); }
+/* The adjustable shell needs stronger secondary text at 50% opacity;
+   reading surfaces retain the quieter content hierarchy. */
+.titlebar, .sidebar { --muted: var(--shell-muted); --quiet: var(--shell-quiet); }
+.titlebar { grid-column: 1 / -1; display: grid; grid-template-columns: var(--nav-width) 1fr auto; align-items: center; background: transparent; user-select: none; }
 .brand { display: flex; align-items: center; gap: 1.4rem; padding-inline: 1.25rem; }
 .traffic-lights { display: flex; gap: .55rem; }
 .traffic-lights i { width: .72rem; height: .72rem; border-radius: 50%; background: var(--traffic-red); }
@@ -102,7 +136,17 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .title-actions { display: flex; align-items: center; gap: var(--s2); padding-inline: 1rem; }
 .preview-label { font-size: .75rem; color: var(--muted); border: 1px solid transparent; border-radius: var(--r-small); padding: .3rem .65rem; }
 .preview-label:hover { color: var(--text); background: var(--hover); }
-.sidebar { grid-column: 1; grid-row: 2; min-height: 0; display: flex; flex-direction: column; background: var(--shell); }
+.material-toggle[data-active="true"] { color: var(--accent); background: var(--accent-surface); }
+.material-control { display: flex; align-items: center; gap: .7rem; flex-shrink: 0; }
+.material-control output { min-width: 4ch; text-align: right; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.settings-row .material-control input[type="range"] { width: clamp(5rem, 12vw, 9rem); height: auto; accent-color: var(--accent); }
+.material-dialog { width: min(32rem, calc(100vw - 2rem)); }
+.material-dialog .dialog-content { padding-block: .25rem 1rem; }
+.material-note { margin: .75rem 0 0; color: var(--muted); font-size: .8rem; line-height: 1.75; }
+.material-note strong { color: var(--body); font-weight: 500; }
+.material-status { color: var(--muted); font-size: .8rem; line-height: 1.75; margin: .75rem 0 0; }
+.material-status:empty { display: none; }
+.sidebar { grid-column: 1; grid-row: 2; min-height: 0; display: flex; flex-direction: column; background: transparent; }
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; height: var(--tab-height); padding-left: 1.25rem; padding-right: .55rem; font-size: .8rem; font-weight: 550; color: var(--muted); }
 .workspace-view-toggle { width: 1.7rem; height: 1.7rem; }
 .workspace-flat { flex: 1; min-height: 0; overflow: auto; padding: .1rem .7rem; }
@@ -113,7 +157,7 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .project-badge { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); font-size: .7rem; font-weight: 400; line-height: 1.4; }
 .workspace-flat .workspace .status-dot { margin-top: .35rem; }
 .workspace-flat .workspace[aria-current="page"] .project-badge { color: var(--accent); opacity: .8; }
-.search-button { margin: .5rem .85rem 1.35rem; display: flex; align-items: center; gap: .6rem; padding: .7rem .75rem; border: 1px solid var(--line); border-radius: var(--r-medium); color: var(--muted); text-align: left; background: var(--chrome); font-size: .88rem; }
+.search-button { margin: .35rem .8rem .85rem; display: flex; align-items: center; gap: .6rem; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: var(--r-medium); color: var(--muted); text-align: left; background: var(--chrome); font-size: .88rem; }
 .search-button kbd { margin-left: auto; white-space: nowrap; padding: .1rem .3rem; font-size: .7rem; }
 .search-button:hover { border-color: var(--input-line); background: var(--hover); }
 .project-list { padding-inline: .7rem; flex: 1; min-height: 0; overflow: auto; }
@@ -133,16 +177,16 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .settings-button { display: flex; align-items: center; gap: .7rem; width: 100%; padding: .45rem .1rem; color: var(--muted); font-size: .88rem; }
 .settings-button kbd { margin-left: auto; }
 .settings-button:hover { color: var(--text); }
-/* One card encloses conversations and the auxiliary drawer. Only this outer
-   frame has rounded corners and elevation; all inner divisions are flat. */
-.workspace-card { grid-column: 2 / 4; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) var(--inspector-width); margin: .6rem; min-height: 0; min-width: 0; position: relative; background: var(--surface); border: 1px solid var(--workspace-edge); border-top-color: var(--workspace-top-edge); border-radius: var(--r-large); box-shadow: var(--workspace-shadow); overflow: hidden; }
-.workspace-area { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; min-width: 0; background: var(--surface); overflow: hidden; }
-.conversation-pane { display: grid; grid-template-rows: var(--tab-height) minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--surface); overflow: hidden; }
-.conversation-pane + .conversation-pane { border-left: 1px solid var(--line); }
+/* One merged workspace owns the reading surface, outer frame and corners.
+   Adjacent panes draw a single separator, never a gutter or nested frame. */
+.workspace-card { grid-column: 2 / 4; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) var(--inspector-width); gap: 0; margin: .05rem .5rem .5rem .1rem; min-height: 0; min-width: 0; position: relative; background: var(--surface); border: 1px solid var(--workspace-edge); border-top-color: var(--workspace-top-edge); border-radius: var(--r-large); overflow: hidden; }
+.workspace-area { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; min-height: 0; min-width: 0; background: transparent; overflow: hidden; }
+.conversation-pane { display: grid; grid-template-rows: var(--tab-height) minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: transparent; overflow: hidden; }
+.conversation-pane + .conversation-pane { border-left: 1px solid var(--soft-line); }
 .transcript:focus-visible { outline-offset: -3px; }
-.pane-header { display: flex; align-items: center; gap: .3rem; padding: .4rem .6rem; border-bottom: 1px solid var(--soft-line); background: var(--chrome); min-width: 0; }
+.pane-header { display: flex; align-items: center; gap: .25rem; padding: .2rem .4rem; border-bottom: 1px solid var(--soft-line); background: var(--chrome); min-width: 0; }
 .tabs { display: flex; gap: .3rem; flex: 1; min-width: 0; overflow: auto; scrollbar-width: none; padding: 2px; }
-.tab { display: inline-flex; align-items: center; gap: .6rem; flex: 0 0 auto; max-width: 18rem; padding: .55rem .8rem; font-size: .86rem; border: 1px solid transparent; border-radius: var(--r-medium); color: var(--muted); white-space: nowrap; }
+.tab { display: inline-flex; align-items: center; gap: .6rem; flex: 0 0 auto; max-width: 18rem; padding: .35rem .6rem; font-size: .8rem; border: 1px solid transparent; border-radius: var(--r-medium); color: var(--muted); white-space: nowrap; }
 .tab:hover { color: var(--text); background: var(--hover); }
 .tab[aria-selected="true"] { background: var(--raised); color: var(--text); font-weight: 500; }
 .conversation-pane:has(.composer-wrap[data-running="false"]) .tab[aria-selected="true"] .status-dot { background: var(--quiet); }
@@ -150,7 +194,7 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .tab .status-dot { width: .35rem; height: .35rem; }
 .tab:not([aria-selected="true"]) .status-dot { background: var(--quiet); }
 .transcript { overflow: auto; min-height: 0; scrollbar-gutter: stable; }
-.messages { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 1.5rem var(--pane-inset) 1rem; color: var(--body); font-size: 1rem; line-height: 1.9; }
+.messages { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 1.25rem var(--pane-inset) 1rem; color: var(--body); font-size: .94rem; line-height: 1.85; }
 .messages > :first-child { margin-top: 0; }
 p { margin: 0 0 1.2rem; }
 .user-message { width: fit-content; max-width: 90%; margin: .35rem 0 1.9rem auto; background: var(--message-surface); border: 1px solid var(--message-border); border-radius: var(--r-large) var(--r-large) var(--r-small) var(--r-large); padding: 1rem 1.15rem; color: var(--text); }
@@ -191,7 +235,7 @@ summary::-webkit-details-marker { display: none; }
 .working:not(:has(.spinner)) .working-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
 .spinner { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: var(--accent); animation: spin 1.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.composer-wrap { width: min(100%, var(--reading-width)); margin-inline: auto; padding: .85rem 1rem 1rem; background: var(--surface); }
+.composer-wrap { width: min(100%, var(--reading-width)); margin-inline: auto; padding: .75rem .8rem .65rem; background: transparent; }
 .composer { border: 1px solid var(--line); border-radius: var(--r-large); background: var(--composer-surface); overflow: hidden; }
 .composer:hover { border-color: var(--input-line); }
 .composer:focus-within { border-color: var(--focus); }
@@ -215,10 +259,10 @@ summary::-webkit-details-marker { display: none; }
 .send-button .icon { width: 1rem; height: 1rem; }
 .attachments { padding: 0 1rem; font-size: .75rem; color: var(--accent); overflow-wrap: anywhere; }
 .composer-hint { font-size: .7rem; color: var(--quiet); margin: .45rem .35rem 0; display: flex; justify-content: space-between; }
-.inspector { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); }
+.inspector { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: transparent; border-left: 1px solid var(--soft-line); overflow: hidden; }
 .inspector-header { display: flex; align-items: center; height: var(--tab-height); flex-shrink: 0; padding: .4rem .85rem; background: var(--chrome); border-bottom: 1px solid var(--soft-line); }
 .segmented { display: flex; gap: .15rem; padding: .2rem; border: 1px solid transparent; border-radius: var(--r-medium); background: var(--chrome); }
-.segmented button { display: flex; align-items: center; gap: .45rem; padding: .4rem .65rem; border-radius: var(--r-small); color: var(--muted); font-size: .85rem; }
+.segmented button { display: flex; align-items: center; gap: .4rem; padding: .3rem .5rem; border-radius: var(--r-small); color: var(--muted); font-size: .85rem; }
 .segmented button[aria-selected="true"] { background: var(--raised); color: var(--text); }
 .segmented button:hover { color: var(--text); }
 .segmented .icon { width: 1rem; height: 1rem; }
@@ -241,7 +285,7 @@ summary::-webkit-details-marker { display: none; }
 .application.inspector-hidden .inspector { display: none; }
 .application.inspector-hidden .workspace-card { grid-template-columns: minmax(0, 1fr); }
 .application.nav-hidden.inspector-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
-.dialog { padding: 0; color: var(--text); border: 1px solid var(--input-line); border-radius: var(--r-large); background: var(--surface); width: min(34rem, calc(100vw - 2rem)); max-height: 80dvh; }
+.dialog { padding: 0; color: var(--text); border: 1px solid var(--input-line); border-radius: var(--r-large); background: var(--inset); width: min(34rem, calc(100vw - 2rem)); max-height: 80dvh; }
 .dialog::backdrop { background: var(--scrim); }
 .dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--line); }
 .dialog-header h2 { margin: 0; font-size: 1rem; font-weight: 550; }
@@ -267,17 +311,19 @@ summary::-webkit-details-marker { display: none; }
   .application.nav-hidden, .application.nav-hidden.inspector-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
   .inspector { display: none; }
   .workspace-card { grid-template-columns: minmax(0, 1fr); }
-  .application.inspector-overlay .inspector { display: flex; position: absolute; right: 0; top: 0; bottom: 0; width: min(19rem, calc(100vw - 1rem)); z-index: 5; border-left: 1px solid var(--input-line); }
+  .application.inspector-overlay .inspector { display: flex; position: absolute; right: 0; top: 0; bottom: 0; width: min(19rem, calc(100vw - 1rem)); z-index: 5; background: var(--inset); border-left: 1px solid var(--input-line); }
 }
 @media (max-width: 800px) {
   .workspace-area { grid-template-columns: minmax(0, 1fr); }
-  .conversation-pane + .conversation-pane { border-left: 0; }
   .conversation-pane[data-mobile-hidden="true"] { display: none; }
+  .conversation-pane + .conversation-pane { border-left: 0; }
   .mobile-pane-switch { display: inline-flex; }
   .preview-label { display: none; }
 }
 @media (max-width: 560px) {
-  :root { --header-height: 3.4rem; }
+  :root { --header-height: 3.2rem; }
+  .application { height: 100dvh; min-height: 32rem; margin: 0; border: 0; border-radius: 0; }
+  .application.nav-overlay .sidebar { background: var(--inset); }
   .application, .application.inspector-hidden, .application.nav-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
   .sidebar { display: none; }
   .application.nav-overlay .sidebar { display: flex; position: fixed; left: 0; top: var(--header-height); bottom: 0; width: 17rem; z-index: 6; border-right: 1px solid var(--input-line); }
@@ -286,6 +332,7 @@ summary::-webkit-details-marker { display: none; }
   .traffic-lights { display: none; }
   .breadcrumb { gap: .45rem; }
   .breadcrumb .project-name, .breadcrumb .slash { display: none; }
+  .breadcrumb .workspace-context { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title-actions { padding-inline: .4rem; gap: .1rem; }
   .attachment-message { max-width: 90%; }
   .workspace-card { margin: .4rem; }
@@ -296,7 +343,7 @@ summary::-webkit-details-marker { display: none; }
 /* Scenario previews reuse the same shell, shared frame and quiet controls. */
 .workspace-area.single-scene { grid-template-columns: minmax(0, 1fr); }
 .single-scene > .conversation-pane { display: none; }
-.scene-host { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.scene-host { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: transparent; overflow: hidden; }
 .scene-page { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .scene-header { height: var(--tab-height); flex-shrink: 0; padding: .4rem 1.1rem; display: flex; align-items: center; gap: .7rem; border-bottom: 1px solid var(--soft-line); background: var(--chrome); font-size: .88rem; }
 .scene-header h1 { font-size: inherit; font-weight: 500; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -413,8 +460,8 @@ summary::-webkit-details-marker { display: none; }
 .scene-entry > span { color: var(--quiet); font: .8rem/1.8 ui-monospace, monospace; }
 .scene-entry strong { display: block; font-weight: 500; font-size: .95rem; margin-bottom: .35rem; }
 .scene-entry small { color: var(--muted); line-height: 1.6; font-size: .8rem; }
-/* Settings is a window destination, not an overlay. It shares the shell and
-   elevated card; only the reading column is capped, never the scroll region. */
+/* Settings is a window destination, not an overlay. It reuses the merged
+   workspace frame; only the reading column is capped, not the scroll region. */
 .workspace-context { display: inline-flex; align-items: center; gap: .8rem; min-width: 0; }
 .settings-title { font-size: .95rem; font-weight: 550; margin: 0; }
 /* Destination focus announces the heading; it is not a focusable command. */
@@ -435,7 +482,7 @@ summary::-webkit-details-marker { display: none; }
 .settings-return { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .5rem .1rem; color: var(--muted); font-size: .88rem; text-align: left; border-radius: var(--r-small); }
 .settings-return:hover { color: var(--text); background: var(--hover); }
 .settings-return .icon { transform: rotate(180deg); }
-.settings-page { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; }
+.settings-page { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; background: transparent; }
 .settings-content { max-width: 48rem; width: 100%; margin-inline: auto; padding: 3rem 2.5rem; }
 .settings-intro { color: var(--muted); font-size: .9rem; line-height: 1.8; margin: 0 0 2rem; }
 .settings-content h2 { font-size: 1rem; font-weight: 550; margin: 0 0 1rem; }
@@ -493,7 +540,7 @@ summary::-webkit-details-marker { display: none; }
 .composer-picker:hover, .composer-picker[aria-expanded="true"] { background: var(--hover); }
 /* Anchored composer menus share one quiet surface: hairline boundary, no
    elevation, one fixed check lane, and a keyboard hint that explains dismissal. */
-.picker-surface { position: fixed; z-index: 12; width: min(21rem, calc(100vw - 1.5rem)); padding: .35rem; border: 1px solid var(--line); border-radius: var(--r-medium); background: var(--surface); color: var(--text); }
+.picker-surface { position: fixed; z-index: 12; width: min(21rem, calc(100vw - 1.5rem)); padding: .35rem; border: 1px solid var(--line); border-radius: var(--r-medium); background: var(--overlay-surface); color: var(--text); }
 .picker-surface[data-kind="thinking"] { width: 13.5rem; }
 .picker-search-field { display: flex; align-items: center; gap: .5rem; margin: .15rem .15rem .25rem; padding: .55rem .6rem; border: 1px solid transparent; border-radius: var(--r-small); background: var(--inset); }
 .picker-search-field:focus-within { border-color: var(--input-line); }
@@ -521,7 +568,7 @@ summary::-webkit-details-marker { display: none; }
 .picker-option .check-slot .icon { width: .95rem; height: .95rem; }
 .picker-hint { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .2rem; padding: .45rem .65rem .2rem; border-top: 1px solid var(--soft-line); color: var(--quiet); font-size: .7rem; }
 .picker-hint kbd { padding: .05rem .3rem; border: 1px solid var(--soft-line); border-radius: .25rem; font-size: .68rem; color: var(--muted); }
-.completion { border: 1px solid var(--line); border-radius: var(--r-small); background: var(--chrome); margin-bottom: .65rem; overflow: hidden; font-size: .82rem; }
+.completion { border: 1px solid var(--line); border-radius: var(--r-small); background: var(--overlay-surface); margin-bottom: .65rem; overflow: hidden; font-size: .82rem; }
 .completion-head { display: flex; justify-content: space-between; padding: .65rem .8rem; color: var(--muted); border-bottom: 1px solid var(--soft-line); }
 .completion-list { max-height: min(12rem, 23dvh); overflow: auto; padding: .25rem; }
 .completion-option { width: 100%; display: flex; align-items: center; gap: .6rem; padding: .6rem; text-align: left; border-radius: .3rem; color: var(--body); }
@@ -672,6 +719,8 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
   .settings-content { padding: 2rem 1.5rem; }
 }
 @media (max-width: 560px) {
+  .title-actions .preview-label { width: 2rem; min-width: 2rem; padding: 0; font-size: 0; justify-content: center; }
+  .title-actions .preview-label::before { content: '⋯'; font-size: 1.3rem; line-height: 2rem; }
   .scene-directory { grid-template-columns: 1fr; }
   .application.settings-mode { grid-template-columns: 0 minmax(0, 1fr) 0; }
   .settings-row { flex-wrap: wrap; gap: .75rem; }
@@ -715,6 +764,7 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
 <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
 <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a4 4 0 0 0-5 6 4 4 0 0 0 1 7 4 4 0 0 0 7 3V5a3 3 0 0 0-3-1Zm6 0a4 4 0 0 1 5 6 4 4 0 0 1-1 7 4 4 0 0 1-7 3M8 9l4 2M16 9l-4 2"/></symbol>
 <symbol id="i-columns-2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
 <symbol id="i-message-square" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6.2l-4.4 3.4A1 1 0 0 1 5.8 19.6V17A3 3 0 0 1 3 14V7a3 3 0 0 1 3-3Z"/></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 6.8"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 13.2A8.5 8.5 0 0 1 10.8 3.5 8.5 8.5 0 1 0 20.5 13.2Z"/></symbol>
@@ -732,8 +782,9 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
             <h1 class="settings-title" id="settings-heading" tabindex="-1" hidden>外观</h1>
     </div>
     <div class="title-actions">
-      <button class="preview-label" id="scene-picker" data-open="scenes-dialog" title="切换场景">场景 · 双会话</button>
+      <button class="preview-label" id="scene-picker" data-open="scenes-dialog" aria-label="切换预览场景" title="切换场景">场景 · 双会话</button>
       <button class="icon-button mobile-pane-switch" id="switch-pane" aria-label="切换到另一个会话" title="切换到另一个会话"><svg class="icon"><use href="#i-columns-2"/></svg></button>
+      <button class="icon-button material-toggle" id="toggle-material" data-open="material-dialog" data-active="true" aria-label="窗口材质：背景模糊…" aria-haspopup="dialog" aria-controls="material-dialog" title="窗口材质：背景模糊…"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg></button>
       <button class="icon-button" id="toggle-theme" aria-label="切换为浅色" title="切换为浅色"><svg class="icon"><use href="#i-sun"/></svg></button>
       <button class="icon-button" id="toggle-inspector" aria-label="切换辅助面板" title="切换辅助面板" aria-controls="inspector" aria-expanded="true"><svg class="icon"><use href="#i-panel-right-close"/></svg></button>
     </div>
@@ -890,7 +941,12 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
         <div class="settings-group"><h2 id="appearance-label">主题</h2><div class="appearance-options" role="group" aria-labelledby="appearance-label"><button data-appearance="light" aria-pressed="false"><span class="appearance-mini preview-light" aria-hidden="true"><span></span></span><span class="appearance-name">浅色</span></button><button data-appearance="dark" aria-pressed="true"><span class="appearance-mini preview-dark" aria-hidden="true"><span></span></span><span class="appearance-name">深色</span></button><button data-appearance="system" aria-pressed="false"><span class="appearance-mini preview-system" aria-hidden="true"><span></span></span><span class="appearance-name">跟随系统</span></button></div></div>
         <div class="settings-group">
           <label class="settings-row"><span>界面字号<small>同时调整导航、正文和控件</small></span><select class="quiet-select" id="ui-size"><option value="14">紧凑 · 14</option><option value="15" selected>默认 · 15</option><option value="16">舒适 · 16</option></select></label>
+          <label class="settings-row" for="window-material"><span>窗口材质<small>仅外壳透出背景；阅读区保持高不透明度，输入与菜单使用实底</small></span><select class="quiet-select" id="window-material" data-material-select><option value="opaque">不透明</option><option value="transparent">透明</option><option value="blurred" selected>背景模糊</option></select></label>
+          <label class="settings-row" for="material-opacity"><span>外壳不透明度<small>只调整背景填充，不改变文字、光标或模糊强度</small></span><span class="material-control"><input type="range" id="material-opacity" data-material-opacity min="50" max="95" value="72" step="1"><output id="material-opacity-value" data-material-output for="material-opacity">72%</output></span></label>
+          <label class="settings-row" for="reduce-transparency"><span>减少透明效果<small>在本页模拟不透明降级，保留所选材质；不读取系统设置</small></span><input type="checkbox" id="reduce-transparency" data-reduce-transparency></label>
           <label class="settings-row"><span>减少动态效果<small>停止状态图标的循环动画</small></span><input type="checkbox" id="reduce-motion"></label>
+          <p class="material-status" data-material-status aria-live="polite"></p>
+          <p class="material-note">浏览器模拟 · 不修改原生设置。背景模糊对应整窗材质，原生效果由系统决定；不提供逐面板模糊、模糊半径或 Liquid Glass 折射。</p>
         </div>
         <div class="setting-sample">清晰的层级，让注意力回到内容。<br><span class="subtle">次要信息保持可读，操作只在需要时强调。</span></div>
       </section>
@@ -939,6 +995,16 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
   </main>
   </div>
 </div>
+<dialog class="dialog material-dialog" id="material-dialog" aria-labelledby="material-title" aria-describedby="material-preview-note">
+  <div class="dialog-header"><h2 id="material-title">窗口材质</h2><button class="icon-button" data-close aria-label="关闭窗口材质"><svg class="icon"><use href="#i-x"/></svg></button></div>
+  <div class="dialog-content">
+    <label class="settings-row" for="quick-window-material"><span>材质<small>透明保留背景细节，背景模糊柔化窗口后方</small></span><select class="quiet-select" id="quick-window-material" data-material-select><option value="opaque">不透明</option><option value="transparent">透明</option><option value="blurred" selected>背景模糊</option></select></label>
+    <label class="settings-row" for="quick-material-opacity"><span>外壳不透明度<small>文字、阅读区与输入不受滑块影响</small></span><span class="material-control"><input type="range" id="quick-material-opacity" data-material-opacity min="50" max="95" value="72" step="1"><output data-material-output for="quick-material-opacity">72%</output></span></label>
+    <label class="settings-row" for="quick-reduce-transparency"><span>减少透明效果<small>模拟不透明降级，不读取系统设置</small></span><input type="checkbox" id="quick-reduce-transparency" data-reduce-transparency></label>
+    <p class="material-status" data-material-status aria-live="polite"></p>
+    <p class="material-note" id="material-preview-note"><strong>浏览器模拟 · 未接入原生窗口</strong><br>本地山景只作背景对照。模糊仅作用于整窗后方；原生强度由系统决定，不模拟逐面板模糊或玻璃折射。</p>
+  </div>
+</dialog>
 <dialog class="dialog" id="search-dialog" aria-labelledby="search-title"><div class="dialog-header"><h2 id="search-title">搜索会话</h2><button class="icon-button" data-close aria-label="关闭搜索"><svg class="icon"><use href="#i-x"/></svg></button></div><label class="search-field"><svg class="icon"><use href="#i-search"/></svg><input id="session-search" type="search" placeholder="搜索名称或项目…" aria-label="搜索名称或项目" autocomplete="off"></label><div class="search-results" id="search-results"></div></dialog>
 <dialog class="dialog" id="info-dialog" aria-labelledby="info-title"><div class="dialog-header"><h2 id="info-title">会话操作</h2><button class="icon-button" data-close aria-label="关闭说明"><svg class="icon"><use href="#i-x"/></svg></button></div><div class="dialog-content" id="info-content"></div></dialog>
 <dialog class="dialog gallery-dialog" id="scenes-dialog" aria-labelledby="scenes-title">
@@ -978,7 +1044,7 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
   <section class="scene-page" aria-label="子代理协作"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><span class="status-dot" aria-label="运行中"></span><span class="tab-name">检查工作区的界面一致性</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-show-agents>查看子代理</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">并行检查窗口布局、键盘操作和主题对比，汇总需要改进的地方。</div><p>任务已拆成三个独立检查。每个子代理都有自己的会话，结果会在这里汇总。</p><div class="task-list"><div class="task-row"><svg class="icon"><use href="#i-bot"/></svg><div><strong>窗口布局</strong><small>检查标题栏、split 和侧栏边界</small></div><span class="task-status">运行中 · 1m 32s</span><button class="label-button" data-agent="layout">查看</button></div><div class="task-row"><svg class="icon success-text"><use href="#i-check"/></svg><div><strong>键盘操作</strong><small>已检查焦点顺序与标签切换</small></div><span class="task-status success-text">已完成</span><button class="label-button" data-agent="keyboard">查看</button></div><div class="task-row"><svg class="icon"><use href="#i-message-square"/></svg><div><strong>主题对比</strong><small>需要确认是否包含高对比外观</small></div><span class="task-status">等待输入</span><button class="label-button" data-agent="contrast">查看</button></div></div><h2>已经收到的结果</h2><p>键盘检查没有发现焦点丢失。标签切换和弹层关闭后都能回到原来的操作位置。</p><p class="subtle">右侧选择任务可查看原始指令，或打开独立的 Agent 会话。</p></div></div><div class="composer-wrap"><div data-composer="agents"></div></div></section>
 </template>
 <template id="scene-agent-chat">
-  <section class="scene-page" aria-label="子代理会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span class="tab-name" id="agent-chat-title">Agent · 窗口布局</span><button type="button" class="tab-close" data-close-scene="agents" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="agents">返回主会话</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><p class="subtle">来自「检查工作区的界面一致性」</p><div class="user-message" id="agent-task-text">检查标题栏、split 和侧栏边界，记录不同宽度下的表现。</div><p id="agent-response">已确认外壳背景连续，双会话共用一个内容外框。正在检查窄窗口下的侧栏展开和收起。</p><details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg>检查记录<span class="activity-count">3 个操作</span></summary><div class="detail-note">读取布局约定<br>检查工作区与分栏边界<br>记录窄窗口表现</div></details><p class="subtle">这里的输入只属于此子代理，不会覆盖主会话草稿。</p></div></div><div class="composer-wrap"><div data-composer="agent-chat"></div></div></section>
+  <section class="scene-page" aria-label="子代理会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span class="tab-name" id="agent-chat-title">Agent · 窗口布局</span><button type="button" class="tab-close" data-close-scene="agents" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="agents">返回主会话</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><p class="subtle">来自「检查工作区的界面一致性」</p><div class="user-message" id="agent-task-text">检查标题栏、split 和侧栏边界，记录不同宽度下的表现。</div><p id="agent-response">已确认外壳材质统一，双会话和辅助面板共用工作区外框。正在检查窄窗口下的侧栏展开和收起。</p><details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg>检查记录<span class="activity-count">3 个操作</span></summary><div class="detail-note">读取布局约定<br>检查工作区与分栏边界<br>记录窄窗口表现</div></details><p class="subtle">这里的输入只属于此子代理，不会覆盖主会话草稿。</p></div></div><div class="composer-wrap"><div data-composer="agent-chat"></div></div></section>
 </template>
 <!-- Unregistered Git style kit: commit comparison is not part of the current preview routes. -->
 <template id="scene-commit" data-style-kit="git">
@@ -1024,6 +1090,53 @@ function setTheme(mode) { appearanceMode = mode; let theme = mode; if (mode === 
 systemTheme.addEventListener('change', () => { if (appearanceMode === 'system') setTheme('system'); });
 setTheme(new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark');
 $('#toggle-theme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+// Material is page-local; no storage, native settings or OS accessibility API.
+// Requested mode and effective backing are distinct so fallback is reversible.
+const materialNames = { opaque: '不透明', transparent: '透明', blurred: '背景模糊' };
+const supportsWindowBlur = CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)');
+let materialMode = 'blurred', reduceTransparency = false;
+function updateMaterial() {
+  const unavailable = materialMode === 'blurred' && !supportsWindowBlur;
+  const effective = reduceTransparency || unavailable ? 'opaque' : materialMode;
+  document.documentElement.dataset.material = materialMode;
+  document.documentElement.dataset.effectiveMaterial = effective;
+  $$('[data-material-select]').forEach(select => { select.value = materialMode; });
+  $$('[data-reduce-transparency]').forEach(input => { input.checked = reduceTransparency; });
+  $$('[data-material-opacity]').forEach(input => { input.disabled = effective === 'opaque'; });
+  const label = `窗口材质：${materialNames[effective]}…`;
+  $('#toggle-material').setAttribute('aria-label', label);
+  $('#toggle-material').title = label;
+  $('#toggle-material').dataset.active = String(effective !== 'opaque');
+  let status = '';
+  if (reduceTransparency) {
+    status = `已减少透明效果，当前使用不透明背景；所选「${materialNames[materialMode]}」已保留。`;
+  } else if (unavailable) {
+    status = '当前浏览器不支持背景模糊，已降级为不透明；支持时将使用所选材质。';
+  } else if (effective === 'opaque') {
+    status = '当前使用不透明背景，外壳不透明度暂不生效。';
+  }
+  $$('[data-material-status]').forEach(element => { element.textContent = status; });
+}
+function setMaterial(mode) {
+  // Keep old shared ?material=glass links working; normalize to the new model.
+  materialMode = Object.hasOwn(materialNames, mode) ? mode : 'blurred';
+  updateMaterial();
+  try {
+    const url = new URL(location.href); url.searchParams.set('material', materialMode);
+    history.replaceState({}, '', url);
+  } catch { /* Sandboxed/file previews may deny URL updates; controls still work. */ }
+}
+function setMaterialOpacity(value) {
+  const number = Number(value);
+  const opacity = Math.round(Math.min(95, Math.max(50, Number.isFinite(number) ? number : 72)));
+  document.documentElement.style.setProperty('--material-opacity', String(opacity / 100));
+  $$('[data-material-opacity]').forEach(input => { input.value = String(opacity); });
+  $$('[data-material-output]').forEach(output => { output.value = `${opacity}%`; });
+}
+setMaterial(new URLSearchParams(location.search).get('material'));
+$$('[data-material-select]').forEach(select => select.addEventListener('change', event => setMaterial(event.target.value)));
+$$('[data-material-opacity]').forEach(input => input.addEventListener('input', event => setMaterialOpacity(event.target.value)));
+$$('[data-reduce-transparency]').forEach(input => input.addEventListener('change', event => { reduceTransparency = event.target.checked; updateMaterial(); }));
 const dialogTriggers = new WeakMap();
 function openDialog(dialog, trigger = document.activeElement) { const returnTrigger = trigger?.closest('dialog') ? $('#scene-picker') : trigger; for (const other of $$('dialog[open]')) { dialogTriggers.delete(other); other.close(); } dialogTriggers.set(dialog, returnTrigger); dialog.showModal(); if (dialog.id === 'search-dialog') { $('#session-search').value = ''; renderSearch(''); $('#session-search').focus(); } }
 $$('[data-open]').forEach(button => button.addEventListener('click', () => openDialog(document.getElementById(button.dataset.open), button)));
@@ -1522,7 +1635,7 @@ $('#return-workspace').addEventListener('click', () => {
   if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true }); else $('#scene-picker').focus();
 });
 const agentData = {
-  layout: { name: '窗口布局', status: '运行中', task: '检查标题栏、split 和侧栏边界，记录不同宽度下的表现。', response: '已确认外壳背景连续，会话和右侧面板共用一个内容外框。正在检查窄窗口下的侧栏展开和收起。' },
+  layout: { name: '窗口布局', status: '运行中', task: '检查标题栏、split 和侧栏边界，记录不同宽度下的表现。', response: '已确认外壳材质统一，会话和右侧面板共用工作区外框。正在检查窄窗口下的侧栏展开和收起。' },
   keyboard: { name: '键盘操作', status: '已完成', task: '检查标签切换、弹层焦点恢复和键盘操作顺序。', response: '检查已完成。标签支持方向键切换，弹层关闭后会恢复原操作位置，没有发现焦点丢失。' },
   contrast: { name: '主题对比', status: '等待输入', task: '检查深色和浅色主题中的正文、次要信息及选中状态。', response: '常规深浅主题已记录。请确认本轮是否也需要检查高对比外观？' }
 };
@@ -1808,7 +1921,7 @@ $('#ui-size').addEventListener('change', event => document.documentElement.style
 $('#reading-spacing').addEventListener('change', event => document.documentElement.style.setProperty('--reading-spacing', event.target.value));
 $('#code-wrap').addEventListener('change', event => document.documentElement.classList.toggle('wrap-code', event.target.checked));
 $('#reduce-motion').addEventListener('change', event => document.documentElement.classList.toggle('no-motion', event.target.checked));
-$('#reset-preview-settings').addEventListener('click', () => { document.documentElement.style.removeProperty('font-size'); document.documentElement.style.removeProperty('--reading-spacing'); document.documentElement.classList.remove('wrap-code', 'no-motion'); $('#ui-size').value = '15'; $('#reading-spacing').value = '1.85'; $('#code-wrap').checked = false; $('#reduce-motion').checked = false; setTheme('dark'); notify('已恢复默认偏好'); });
+$('#reset-preview-settings').addEventListener('click', () => { setMaterial(true); setMaterialOpacity(72); document.documentElement.style.removeProperty('font-size'); document.documentElement.style.removeProperty('--reading-spacing'); document.documentElement.classList.remove('wrap-code', 'no-motion'); $('#ui-size').value = '15'; $('#reading-spacing').value = '1.85'; $('#code-wrap').checked = false; $('#reduce-motion').checked = false; setTheme('dark'); notify('已恢复默认偏好'); });
 // Settings controls retain real ownership distinctions; all effects stay in-page.
 const fontFamilies = { sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', serif: 'Georgia, "Songti SC", serif', mono: 'ui-monospace, "SFMono-Regular", Menlo, monospace' };
 function updateFonts() {
@@ -1860,7 +1973,7 @@ $('#settings-search').addEventListener('input', event => {
   $('#settings-empty').hidden = count !== 0;
 });
 $('#reset-setting-page').addEventListener('click', () => {
-  if (activeSetting === 'appearance') { setTheme('system'); $('#ui-size').value = '15'; document.documentElement.style.removeProperty('font-size'); $('#reduce-motion').checked = false; document.documentElement.classList.remove('no-motion'); }
+  if (activeSetting === 'appearance') { reduceTransparency = false; setMaterial('blurred'); setMaterialOpacity(72); setTheme('system'); $('#ui-size').value = '15'; document.documentElement.style.removeProperty('font-size'); $('#reduce-motion').checked = false; document.documentElement.classList.remove('no-motion'); }
   if (activeSetting === 'fonts') { $$('[data-font-target]').forEach(select => select.value = ''); updateFonts(); }
   if (activeSetting === 'syntax') { $('#syntax-light').value = 'default'; $('#syntax-dark').value = 'default'; updateSyntaxPreview(); }
   if (activeSetting === 'reading') { $('#code-wrap').checked = false; $('#reading-spacing').value = '1.85'; document.documentElement.classList.remove('wrap-code'); document.documentElement.style.removeProperty('--reading-spacing'); }

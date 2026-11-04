@@ -7,6 +7,7 @@
 
 - 视觉稿：[`docs/previews/modern.html`](../../previews/modern.html)
 - 组件与生产映射：[`modern-components.md`](../../previews/modern-components.md)
+- Rex 通透材质：[GPUI 原生可行性调查](gpui-material-feasibility.md)（2026-11-04，仅源码调查，未实施／未原生验收）
 - 生产视觉基础：[`DESIGN.md`](../../../DESIGN.md)、
   [`ui-module-guidelines.md`](../../spec/ui/ui-module-guidelines.md)
 
