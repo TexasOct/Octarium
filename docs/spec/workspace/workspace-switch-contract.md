@@ -6,7 +6,7 @@
 > checkpoint. Current ordinary selection retains workspace owners; follow
 > [current B3 disposition](../../plans/current-status.md#后端当前完成到哪里),
 > [App resident selection](../../../crates/ui-app/src/app/navigation.rs) and
-> [Desktop retained selection](../../../apps/minipi-desktop/src/startup/navigation.rs).
+> [Desktop retained selection](../../../apps/minipi-desktop/src/app/startup/navigation.rs).
 > The exact-release and host-binding sections retain their bounded scope;
 > ordinary selection and explicit close/rebind are separate routes. The original
 > proposal and verification wording below is preserved, not a fresh test result.

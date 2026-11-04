@@ -9,10 +9,10 @@
 
 [Desktop main](../../apps/minipi-desktop/src/main.rs) →
 [bootstrap](../../apps/minipi-desktop/src/composition/bootstrap.rs) →
-[native composition](../../apps/minipi-desktop/src/native.rs) →
+[native composition](../../apps/minipi-desktop/src/windows/native.rs) →
 [ui-app launch](../../crates/ui-app/src/launch.rs) →
 [AppView](../../crates/ui-app/src/app.rs)。后台 store/resource 建立从
-[Desktop startup](../../apps/minipi-desktop/src/startup.rs) 进入
+[Desktop startup](../../apps/minipi-desktop/src/app/startup.rs) 进入
 [Backend construction](../../crates/backend/README.md#construction-and-host-ownership)，
 通过 app ports 发布到保留的 feature owners；Shell 只挂载 supplied slots。
 
@@ -69,7 +69,7 @@ saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs)
 
 普通选择：[workspace navigation intents](../../crates/ui-workspace/src/navigation.rs) →
 [App residents/foreground mounting](../../crates/ui-app/src/app/navigation.rs) ↔
-[Desktop retained navigation](../../apps/minipi-desktop/src/startup/navigation.rs) →
+[Desktop retained navigation](../../apps/minipi-desktop/src/app/startup/navigation.rs) →
 [Backend workspace owners](../../crates/backend/src/app/backend_host/owner.rs)。
 当前普通选择保留 resident owners，不调用旧 stop-before-mount 路线替代前台选择。
 
@@ -78,13 +78,13 @@ saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs)
 [Sessions exact close](../../crates/ui-sessions/src/controller/authority/close.rs) →
 [Backend release](../../crates/backend/src/backend/release.rs)。原生窗口关闭由
 [App native close](../../crates/ui-app/src/app/native.rs) 另行协调 feature 与 writer，
-具体 adapter 在 [Desktop persistence](../../apps/minipi-desktop/src/persistence.rs)。
+具体 adapter 在 [Desktop persistence](../../apps/minipi-desktop/src/app/persistence.rs)。
 这些路线共享资源身份约束，但普通选择、tab close、window close、headless rebind 不是同一个动作。
 
 规范：[workspace 索引](../spec/workspace/README.md)、[retained owner](../spec/sessions/retained-runtime-owner-contract.md)。
 状态：[当前 B3](../plans/current-status.md#后端当前完成到哪里)。
 验证：[App navigation controls](../../crates/ui-app/src/app/tests/selected_controls/navigation_controls.rs)、
-[Desktop navigation controls](../../apps/minipi-desktop/src/startup/navigation/tests/native_menu_controls.rs)、
+[Desktop navigation controls](../../apps/minipi-desktop/src/app/startup/navigation/tests/native_menu_controls.rs)、
 [Backend host tests](../../crates/backend/src/app/backend_host/tests.rs)。
 
 ## Dock 页面接入与恢复
@@ -94,7 +94,7 @@ saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs)
 [App feature hosting](../../crates/ui-app/src/hosting.rs) → 各 feature 的 host/codec。
 持久化由 [Backend neutral dock](../../crates/backend/src/workspaces/dock.rs) 定义数据，
 [Framework snapshot](../../crates/ui-framework/src/snapshot.rs) 负责 UI 转换，
-[Desktop capture](../../apps/minipi-desktop/src/capture.rs) 连接实际保存/恢复。
+[Desktop capture](../../apps/minipi-desktop/src/loader/capture.rs) 连接实际保存/恢复。
 host key 不是 Backend 操作权限。
 
 规范：[Dock snapshot](../spec/workspace/workspace-dock-snapshot-contract.md)；

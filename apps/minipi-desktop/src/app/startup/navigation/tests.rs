@@ -92,7 +92,7 @@ fn navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_
             .schedule_workspace_capture(WorkspaceCapture {
                 layout: WorkspaceLayoutCapture {
                     workspace: key.workspace.clone(),
-                    dock: crate::dock_to_gpui(&dock),
+                    dock: crate::loader::capture::dock_to_gpui(&dock),
                     expanded_paths: vec![],
                     session_width: 330.,
                     session_visible: true,

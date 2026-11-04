@@ -8,7 +8,7 @@ use std::{
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, Window};
 use minipi_ui_app::{client::*, ports::StartupPort};
 
-use crate::startup::{LocalStartup, NativeSelectedDescriptor, NativeStartupResources};
+use crate::app::startup::{LocalStartup, NativeSelectedDescriptor, NativeStartupResources};
 
 pub struct NativeStartup(pub LocalStartup);
 impl StartupPort for NativeStartup {
@@ -100,7 +100,7 @@ impl minipi_ui_app::RootStartupResources for NativeStartupResources {
     }
 }
 impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
-    type TerminalFactory = crate::ScopedTerminalFactory;
+    type TerminalFactory = crate::workspaces::ScopedTerminalFactory;
     fn workspace_root(&self) -> &std::path::Path {
         self.workspace_root()
     }
@@ -143,6 +143,15 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
             cx,
         )
         .map_err(|e| e.to_string())?;
+        files.attach_git(
+            self.workspace().clone(),
+            Arc::new(crate::files::git::LocalGit::new(
+                self.workspace().clone(),
+                self.workspace_root().to_path_buf(),
+            )),
+            window,
+            cx,
+        );
         files.restore_drafts(&resources.draft_source(self.workspace())?, None, window, cx)?;
         let view = resources.workspaces();
         let rows = view
@@ -348,7 +357,7 @@ impl NativeWindowResources for NativeStartupResources {
         deadline: Instant,
     ) -> mpsc::Receiver<Result<(), CloseFailure>> {
         let (send, receive) = mpsc::channel();
-        let crate::startup::LocalStartupResources { owner, writer, .. } = self.0;
+        let crate::app::startup::LocalStartupResources { owner, writer, .. } = self.0;
         let flush = writer.retire_close_writers(executor.clone(), deadline);
         let worker = executor.clone();
         executor
@@ -456,7 +465,7 @@ pub fn open(
     cx: &mut App,
 ) -> gpui_kit::Result<(
     minipi_ui_app::launch::WindowHost,
-    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
+    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::workspaces::LocalTerminalRuntime>>,
 )> {
     open_with_logger(cx, None)
 }
@@ -465,7 +474,7 @@ pub fn open_with_logger(
     logger: Option<minipi_logging::Logger>,
 ) -> gpui_kit::Result<(
     minipi_ui_app::launch::WindowHost,
-    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
+    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::workspaces::LocalTerminalRuntime>>,
 )> {
     open_with_logging_lifetime(cx, logger, None)
 }
@@ -476,9 +485,10 @@ pub fn open_with_logging_lifetime(
     shutdown_logging: Option<Box<dyn FnOnce() -> minipi_ui_app::LoggingShutdownStatus + Send>>,
 ) -> gpui_kit::Result<(
     minipi_ui_app::launch::WindowHost,
-    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>>,
+    Entity<minipi_ui_app::AppView<NativeStartupResources, crate::workspaces::LocalTerminalRuntime>>,
 )> {
-    type NativeApp = minipi_ui_app::AppView<NativeStartupResources, crate::LocalTerminalRuntime>;
+    type NativeApp =
+        minipi_ui_app::AppView<NativeStartupResources, crate::workspaces::LocalTerminalRuntime>;
     let original = Rc::new(std::cell::RefCell::new(
         None::<(
             minipi_ui_app::launch::WindowHost,
@@ -532,7 +542,7 @@ pub fn open_with_logging_lifetime(
                 app.enable_native(window, cx);
             });
             let mut services =
-                minipi_backend::app::AppServices::from_environment(crate::agent::dependencies());
+                minipi_backend::app::AppServices::from_environment(crate::agents::dependencies());
             if let Some(logger) = &logger {
                 services.runtime_dependencies =
                     services.runtime_dependencies.with_logger(logger.clone());

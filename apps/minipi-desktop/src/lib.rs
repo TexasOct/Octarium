@@ -1,18 +1,18 @@
-//! Concrete native adapters consumed by application composition.
-mod terminal;
-pub use terminal::{LocalTerminalFactory, LocalTerminalRuntime, ScopedTerminalFactory};
-mod capture;
-pub use capture::dock_to_gpui;
-pub mod discovery;
-pub mod draft_delivery;
-pub mod file_drafts;
+//! Concrete native adapters grouped by the application capability they compose.
+pub mod agents;
+pub mod app;
 pub mod files;
 pub mod instrumentation;
-pub mod logging_lifetime;
-pub mod native;
-pub mod persistence;
-pub mod project_validation;
-pub mod startup;
+mod loader;
+pub mod logging;
+pub mod windows;
 pub mod workspaces;
 
-pub mod agent;
+// Retain established imports while implementations live with their owners.
+pub use agents as agent;
+pub use app::{persistence, project_validation, startup};
+pub use files::drafts::{delivery as draft_delivery, store as file_drafts};
+pub use loader::{capture::dock_to_gpui, discovery};
+pub use logging as logging_lifetime;
+pub use windows as native;
+pub use workspaces::{LocalTerminalFactory, LocalTerminalRuntime, ScopedTerminalFactory};

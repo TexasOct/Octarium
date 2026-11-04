@@ -13,6 +13,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-agent-protocol` | Neutral profile/registration, runtime, catalog and optional ports | [agent](../../../crates/agent-protocol/README.md) |
 | `minipi-api` | Typed commands, queries, identities, admission or observer delivery | [api](../../../crates/api/README.md) |
 | `minipi-codex` | Native App Server, opaque native thread identities/public resume, bounded protocol/process controls; Desktop-registered with external-provider/native UI acceptance still open | [codex](../../../crates/codex/README.md) |
+| `minipi-acp` | Official ACP SDK connection, shared domain stream projection and experimental Codex ACP runtime registration | [acp](../../../crates/acp/README.md) |
 | `minipi-backend` | Local service composition, retained sessions, files, persistence, workspace policy or PTYs | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |
@@ -49,7 +50,7 @@ is historical and superseded for typed continuation by the successor contracts
 linked on the crate pages. For implemented workspace selection retention, follow
 [current B3 status](../../plans/current-status.md#后端当前完成到哪里),
 [application residents](../../../crates/ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../../apps/minipi-desktop/src/startup/navigation.rs).
+[desktop retained selection](../../../apps/minipi-desktop/src/app/startup/navigation.rs).
 The [workspace-switch contract](../../spec/workspace/workspace-switch-contract.md)
 records the older proposal and stop-before-mount/rebind evidence; its pending-policy
 wording predates the implemented selection route.

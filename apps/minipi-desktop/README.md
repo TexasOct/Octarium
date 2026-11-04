@@ -3,98 +3,95 @@
 [Desktop composition](../../docs/code-index/desktop/README.md) · [Code index](../../docs/code-index/README.md)
 
 Owns the `minipi-ui` executable and concrete native adapters for the application
-ports. Read this package for startup store activation, native window construction,
-local files/drafts, scoped session discovery, PTY factories or writer adaptation.
-Application coordination continues in [ui-app](../../crates/ui-app/README.md); Backend owns the
-underlying persistence, workspace validation and runtime services.
+ports. Read this package for process initialization, startup store activation,
+native window construction, local files/drafts, scoped discovery and PTY adaptation.
+[ui-app](../../crates/ui-app/README.md) owns application coordination;
+[Backend](../../crates/backend/README.md) owns persistence, workspace policy and
+runtime services.
 
 ## Entrypoints
 
 - [Cargo manifest](Cargo.toml): package `minipi-desktop`, binary `minipi-ui`.
-- [Binary main](src/main.rs) → [composition facade](src/composition.rs) → [bootstrap](src/composition/bootstrap.rs).
-- [Library facade](src/lib.rs): concrete adapters registered as crate-root modules whose names match their files.
-- [Agent registration](src/agent.rs): selects the real Pi profile/catalog/factory in `AgentRegistry`, then injects one captured registration into Backend startup. No agent discovery occurs during registration.
-- [Native open](src/native.rs): builds the real Shell, Settings and AppView through `ui-app::launch::open_app`.
+- [Binary main](src/main.rs) → [composition facade](src/composition.rs) → [bootstrap](src/composition/bootstrap.rs). The terminal hook helper exits before GPUI initialization.
+- [Library facade](src/lib.rs): capability modules and compatibility exports for existing consumers. Internal composition uses the owning modules directly.
+- [Agent registration](src/agents/registration.rs): registers Pi, native Codex and experimental Codex ACP in one `AgentRegistry`, defaults to Pi, and injects the captured dependencies into Backend startup. Registration performs no agent discovery.
+- [Native open](src/windows/native.rs): builds Shell, Settings and AppView through `ui-app::launch::open_app`.
 
-The library keeps adapters at the crate root (`src/startup.rs`, `src/native.rs`,
-…) so each module name equals its file name; only the binary's own facade stays
-nested at [composition.rs](src/composition.rs) / `src/composition/bootstrap.rs`.
-The binary initializes Kit/assets/themes and application search/settings
-shortcuts before window creation (and before any future native menu assembly).
-The library allows composition tests to exercise the same adapters without
-running `main`.
+The binary initializes logging, Kit, shortcuts and themes before window creation.
+The library exposes the same adapters to composition tests without running `main`.
+Each production module uses a matching file name and ordinary `mod` declarations.
 
 ## Module groups
 
-| Responsibility | Current source | Contract routing |
+| Owner | Implementation and responsibility | Contract routing |
 | --- | --- | --- |
-| Process initialization and native window/application assembly | [bootstrap.rs](src/composition/bootstrap.rs), [native.rs](src/native.rs) | [Directory/launch ownership](../../docs/spec/architecture/directory-structure.md), [window chrome](../../docs/spec/ui/gpui-window-chrome.md) |
-| Background startup, captured dependency/store recovery, selected resource descriptors | [startup.rs](src/startup.rs) | [Runtime dependency composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| Original request admission/observation with bounded deadlines | [startup/request_wait.rs](src/startup/request_wait.rs) | [Workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md) |
-| Concrete navigator edits and confirmed project/workspace removal | [startup/navigation.rs](src/startup/navigation.rs), [startup/removal.rs](src/startup/removal.rs), [project_validation.rs](src/project_validation.rs) | [Registration after activation](../../docs/spec/workspace/client-preference-persistence-contract.md), [switch/close sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
-| Session-free creation model discovery via the owner's captured semantic catalog reader; project defaults and exact model capabilities, without workspace acquisition | [discovery.rs](src/discovery.rs), `project_settings_tests` | [Composer settings](../../docs/spec/sessions/session-settings-contract.md) |
-| Discovery receipts, saved/live dock capture and restoration eligibility | [discovery.rs](src/discovery.rs), [capture.rs](src/capture.rs) | [Dock snapshot boundary](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
-| Local editor policy, exact-root directory service and native structure-watch adaptation | [files.rs](src/files.rs) | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [workspace sequencing](../../docs/spec/workspace/workspace-switch-contract.md) |
-| Original draft captures, persistence receipts and factory-local delivery tickets | [file_drafts.rs](src/file_drafts.rs), [draft_delivery.rs](src/draft_delivery.rs) | [Dock/file restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| Original writer/finalizer and workspace-owner port adapters | [persistence.rs](src/persistence.rs), [workspaces.rs](src/workspaces.rs) | [Activated writer lifecycle](../../docs/spec/workspace/client-preference-persistence-contract.md), [workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md) |
-| Scoped terminal admission and concrete Backend PTY cleanup | [terminal.rs](src/terminal.rs) | [Terminal tabs and retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| `agents` | [registration](src/agents/registration.rs): concrete Pi, native Codex and experimental Codex ACP dependencies | [Agent protocol](../../crates/agent-protocol/README.md) |
+| `app` | [startup](src/app/startup.rs), [persistence](src/app/persistence.rs): captured stores, recovery, selected descriptors and writer/finalizer adaptation | [Dependency composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| `app::startup` | [navigation](src/app/startup/navigation.rs), [removal](src/app/startup/removal.rs), [request wait](src/app/startup/request_wait.rs), [project validation](src/app/project_validation.rs): concrete navigator operations and bounded observation of original receipts | [Workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md) |
+| `files` | [editor](src/files/editor.rs), [draft store](src/files/drafts/store.rs), [draft delivery](src/files/drafts/delivery.rs): local editor policies, exact-root directory watching, original draft captures and delivery tickets | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [draft restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| `files::git` (private) | [Git jobs](src/files/git.rs), [job tests](src/files/git/tests.rs): memory-only admission and blocking exact-root jobs injected into the selected Files owner | [Git GUI slice](../../docs/plans/git-files-ui/README.md) |
+| `loader` (private) | [capture](src/loader/capture.rs), [discovery](src/loader/discovery.rs): saved/live dock capture, restore eligibility and scoped session/model discovery. Project model discovery needs no workspace acquisition. | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [composer settings](../../docs/spec/sessions/session-settings-contract.md) |
+| `workspaces` | [owner adapter](src/workspaces.rs), [terminal](src/workspaces/terminal.rs): opaque Backend acquisition/retirement tokens, scoped terminal admission and actual PTY cleanup | [Workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md), [retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
+| `windows` | [native](src/windows/native.rs): application-port implementations and native root construction | [Launch ownership](../../docs/spec/architecture/directory-structure.md), [window chrome](../../docs/spec/ui/gpui-window-chrome.md) |
+| `logging` | [lifetime](src/logging/lifetime.rs), [event inventory](src/instrumentation.rs): take-once process guard and concrete Desktop instrumentation | [Logging](../../crates/logging/README.md) |
+
+The public compatibility exports in `lib.rs` preserve `agent`, `startup`,
+`persistence`, `project_validation`, `native`, `logging_lifetime`, `discovery`,
+`draft_delivery`, `file_drafts`, `dock_to_gpui` and the terminal adapter types.
+They refer to the owning implementation; there are no duplicate source trees.
 
 ## Tests and checks
 
-Start with the integration target matching the concrete boundary:
-
-| Boundary | Test entrypoints |
+| Behavior | Test entrypoints |
 | --- | --- |
-| Activation, recovery and original owner/writer admission | [tests/startup.rs](tests/startup.rs), [tests/recovery.rs](tests/recovery.rs) |
-| Real paired writer finalization, deadlines and client events | [tests/writers.rs](tests/writers.rs), [tests/client_events.rs](tests/client_events.rs) |
-| Scoped discovery and persisted geometry capture | [tests/capture.rs](tests/capture.rs), [capture unit tests](src/capture/tests.rs) |
-| Draft restoration, save/discard races, production file input, readonly images and real project structure monitoring | [tests/files.rs](tests/files.rs), [tests/files_surface.rs](tests/files_surface.rs), [tests/file_images.rs](tests/file_images.rs), [tests/file_tree_watch.rs](tests/file_tree_watch.rs), [delivery tests](src/draft_delivery/tests.rs) |
-| Canonical folder identity, menus and removal | [tests/project_validation.rs](tests/project_validation.rs), [native menu controls](src/startup/navigation/tests/native_menu_controls.rs), [removal tests](src/startup/removal/tests.rs) |
-| Bounded request retries and actual PTY cleanup | [request wait tests](src/startup/request_wait/tests.rs), [terminal tests](src/terminal/tests.rs) |
+| Built-in agent choices | [registration](src/agents/registration/tests.rs) |
+| Activation, recovery and original owner/writer admission | [startup](tests/startup.rs), [recovery](tests/recovery.rs) |
+| Paired writer finalization, deadlines and client events | [writers](tests/writers.rs), [client events](tests/client_events.rs) |
+| Scoped discovery, saved history and persisted geometry capture | [capture](tests/capture.rs), [capture unit tests](src/loader/capture/tests.rs), [project settings](src/loader/discovery/tests/project_settings.rs) |
+| Draft restoration, save/discard races, file input, readonly images and structure monitoring | [files](tests/files.rs), [file surface](tests/files_surface.rs), [images](tests/file_images.rs), [tree watch](tests/file_tree_watch.rs), [delivery](src/files/drafts/delivery/tests.rs) |
+| Canonical folder identity, menus and removal | [project validation](tests/project_validation.rs), [native menu controls](src/app/startup/navigation/tests/native_menu_controls.rs), [removal](src/app/startup/removal/tests.rs) |
+| Bounded retries, PTY cleanup and take-once logging shutdown | [request wait](src/app/startup/request_wait/tests.rs), [terminal](src/workspaces/terminal/tests.rs), [logging lifetime](src/logging/lifetime/tests.rs) |
 
-The [root README](../../README.md) is command authority. Scoped examples:
+The [root README](../../README.md) is command authority. Use the package checks
+in the edit loop, then run the relevant tests:
 
 ```sh
-cargo check -p minipi-desktop --all-targets --locked --offline
-cargo test -p minipi-desktop --all-targets --locked --offline -- --test-threads=1
+cargo ck -p minipi-desktop --locked --offline
+cargo ckt -p minipi-desktop --locked --offline
+cargo nextest run -p minipi-desktop --locked --offline
+cargo nextest run -p minipi-ui-framework --test ui_architecture --locked --offline
 ```
 
-For interactive launch use the README command `cargo run --locked --bin minipi-ui`.
-Offline checks require cached dependencies. Package tests exercise concrete
-adapters and virtual UI; they do not establish every native OS interaction.
+Run the root README workspace validation before hand-off. Interactive launch uses
+`cargo run --locked --bin minipi-ui`. Offline checks require cached dependencies.
+Package tests exercise concrete adapters and virtual UI; native OS interaction
+requires separate verification.
 
-## Related routes and status
+## Lifecycle details
+
+Bootstrap creates the only logger guard before GPUI and services. Native close
+and bootstrap fallback share its take-once lifetime. Normal root close retains
+its original request through business cleanup and a separate bounded logging
+phase off the UI thread. No adapter lazily starts a writer. Application-level
+OS quit/kill coverage is separate.
+
+Owned Saved and Pathless dock slots seed restoration before discovery. Unknown
+provenance stays conservative. Bound opaque Codex history restores from its
+persisted agent/native authority even when enumeration fails and the project
+default changes. The [cold-start regression](tests/capture/codex.rs) uses the
+native App Server fixture.
+
+## Related routes
 
 - [ui-app](../../crates/ui-app/README.md) owns retained feature coordination, publication and close decisions.
 - [ui-shell](../../crates/ui-shell/README.md) owns native chrome options; [ui-workspace](../../crates/ui-workspace/README.md) owns mounted layout/navigation.
-- [Backend](../../crates/backend/README.md) owns canonical services and stores; [Files](../../crates/ui-files/README.md) and [Terminal](../../crates/ui-terminal/README.md) own feature surfaces.
-- [Packaging runbook](../../docs/plans/desktop-distribution/packaging.md) and [macOS release](../../docs/plans/desktop-distribution/macos-release.md) route distribution work outside this package.
+- [Files](../../crates/ui-files/README.md) and [Terminal](../../crates/ui-terminal/README.md) own feature surfaces.
+- [Packaging](../../docs/plans/desktop-distribution/packaging.md) and [macOS release](../../docs/plans/desktop-distribution/macos-release.md) cover distribution and native acceptance.
 
-[Current status](../../docs/plans/current-status.md) records accepted local B1–B5 work.
-The composition contract preserves earlier bounded evidence; its historical test
-inventory is not a fresh checkout-wide result. Remote plans and native release
-acceptance remain separately scoped. This index performs no runtime verification.
+[Current status](../../docs/plans/current-status.md) records earlier local B1-B5
+acceptance. Historical receipts apply to their original source and scope; this
+index records no fresh runtime result.
 
-Before GPUI implementation read the [Kit skill](../../.agents/skills/gpui-kit/SKILL.md);
-for layout, styling, interaction states or UI review also read the
+Before GPUI implementation read the [Kit skill](../../.agents/skills/gpui-kit/SKILL.md).
+For layout, styling, interaction states or UI review also read the
 [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md).
-
-## Logging composition (candidate)
-
-`composition/bootstrap.rs` initializes/owns the only logger guard before GPUI and
-services. `logging_lifetime.rs` supplies take-once shutdown shared with the final
-native close callback and bootstrap fallback. The normal root close keeps its
-original request through business cleanup and a separate bounded off-UI logging
-phase. No application-level OS quit/kill coverage is claimed.
-`instrumentation.rs` is the Desktop inventory; startup/navigation/removal, saved
-restore, explicit file origin/drafts and terminal factories emit/inject at their
-actual concrete boundaries. No module lazily starts a writer.
-See the [per-event matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending)
-for still-incomplete identities/fields, rather than treating every installed
-emitter as a fully accepted catalog row.
-
-Owned captured Saved and Pathless dock slots seed restoration before discovery;
-Unknown provenance remains conservative. Bound opaque Codex history restores
-from its persisted agent/native authority even when enumeration fails and the
-project default changes; [the cold-start regression](tests/capture/codex.rs) uses
-the native App Server fixture, not MiniPi transcript descriptors.

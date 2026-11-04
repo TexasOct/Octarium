@@ -11,7 +11,7 @@ use minipi_backend::{
 };
 use minipi_ui_app::ports::{StartupPort, StartupResources, StartupScope};
 
-use crate::{persistence::LocalClientWriter, workspaces::LocalWorkspaces};
+use crate::{app::persistence::LocalClientWriter, workspaces::LocalWorkspaces};
 
 pub struct LocalStartup(pub AppServices);
 fn available_session_id(
@@ -209,7 +209,7 @@ impl StartupWriters {
         minipi_ui_app::persistence::retire_close_writers(
             executor,
             self.activated
-                .map(crate::persistence::LocalPreferenceWriter),
+                .map(crate::app::persistence::LocalPreferenceWriter),
             self.legacy,
             deadline,
         )
@@ -297,7 +297,7 @@ impl NativeSelectedDescriptor {
         &self,
         resources: &NativeStartupResources,
         terminal: &minipi_domain::workspace::WorkspaceTerminalId,
-    ) -> Result<crate::terminal::ScopedTerminalFactory, String> {
+    ) -> Result<crate::workspaces::ScopedTerminalFactory, String> {
         self.validate(resources)?;
         resources.terminal_factory(&self.workspace, terminal.clone())
     }
@@ -454,7 +454,7 @@ pub struct LocalStartupView {
     pub(crate) log_context: minipi_logging::LogContext,
     syntax_directory: std::path::PathBuf,
     pub(crate) file_service: Option<minipi_backend::files::WorkspaceService>,
-    pub(crate) file_delivery: crate::draft_delivery::DraftDelivery,
+    pub(crate) file_delivery: crate::files::drafts::delivery::DraftDelivery,
     restored: std::collections::HashMap<
         minipi_domain::workspace::WorkspaceId,
         minipi_ui_app::client::RestoredWorkspace,
@@ -593,7 +593,7 @@ fn resolve_native(
         .map(|snapshot| {
             (
                 snapshot.workspace_id.clone(),
-                crate::capture::restored_saved(snapshot, &restored.load.metadata),
+                crate::loader::capture::restored_saved(snapshot, &restored.load.metadata),
             )
         })
         .into_iter()
@@ -781,7 +781,7 @@ impl minipi_ui_app::client::WorkspaceCaptureWriter for StartupWriters {
         if self.layout_authority.is_none() || self.backend_id.is_none() {
             return Err("activated workspace layout owner is unavailable".into());
         }
-        let snapshot = crate::capture::capture(&self.metadata, capture)?;
+        let snapshot = crate::loader::capture::capture(&self.metadata, capture)?;
         let owned = self
             .metadata
             .workspaces

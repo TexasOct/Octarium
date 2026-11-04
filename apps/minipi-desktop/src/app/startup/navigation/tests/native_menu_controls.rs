@@ -1,6 +1,7 @@
 use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
 
 use super::super::*;
+use crate::workspaces::LocalTerminalRuntime;
 
 mod runtime;
 /// Creates a workspace the way the UI does: the add action opens the guided
@@ -173,7 +174,7 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
             )
         });
         let root = cx.new(|cx| {
-            minipi_ui_app::AppView::<NativeStartupResources, crate::LocalTerminalRuntime>::new(
+            minipi_ui_app::AppView::<NativeStartupResources, LocalTerminalRuntime>::new(
                 shell,
                 settings,
                 || minipi_domain::settings::locale::SupportedLocale::EnUs,
@@ -185,7 +186,7 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
             root.enable_native(window, cx);
             root.begin_startup(
                 1,
-                crate::native::NativeStartup(LocalStartup(services)),
+                crate::windows::NativeStartup(LocalStartup(services)),
                 window,
                 cx,
             );
@@ -486,7 +487,7 @@ fn concrete_desktop_owner_snapshot_ordinary_capture_nonzero_writer_and_unknown_s
                 )
             });
             let root = cx.new(|cx| {
-                minipi_ui_app::AppView::<NativeStartupResources, crate::LocalTerminalRuntime>::new(
+                minipi_ui_app::AppView::<NativeStartupResources, LocalTerminalRuntime>::new(
                     shell,
                     settings,
                     || minipi_domain::settings::locale::SupportedLocale::EnUs,

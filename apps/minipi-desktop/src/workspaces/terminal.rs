@@ -23,7 +23,7 @@ impl ScopedTerminalFactory {
         &self.terminal
     }
 }
-impl crate::startup::NativeStartupResources {
+impl crate::app::startup::NativeStartupResources {
     /// The caller retains this admitted start until completion, including when
     /// its workspace begins retiring before the background spawn completes.
     pub fn terminal_factory(
@@ -98,19 +98,13 @@ impl TerminalFactory for ScopedTerminalFactory {
             .logging_context()
             .map(|(_, context)| context)
             .unwrap_or_default();
-        backend::TerminalRuntime::spawn_logged(&self.root, self.logger, context)
-            .map(|runtime| Arc::new(LocalTerminalRuntime(runtime)))
-            .map_err(|error| {
-                let (stage, reason) = error
-                    .downcast_ref::<backend::TerminalStartFailure>()
-                    .map(|failure| (failure.stage, failure.reason))
-                    .unwrap_or(("unknown", "unknown"));
-                minipi_ui_terminal::runtime::TerminalStartError::new(
-                    stage,
-                    reason,
-                    error.to_string(),
-                )
-            })
+        self.spawn_runtime(context).map_err(|error| {
+            let (stage, reason) = error
+                .downcast_ref::<backend::TerminalStartFailure>()
+                .map(|failure| (failure.stage, failure.reason))
+                .unwrap_or(("unknown", "unknown"));
+            minipi_ui_terminal::runtime::TerminalStartError::new(stage, reason, error.to_string())
+        })
     }
     fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String> {
         if root != self.root {
@@ -120,9 +114,18 @@ impl TerminalFactory for ScopedTerminalFactory {
             .logging_context()
             .map(|(_, context)| context)
             .unwrap_or_default();
+        self.spawn_runtime(context)
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl ScopedTerminalFactory {
+    fn spawn_runtime(
+        self,
+        context: minipi_logging::LogContext,
+    ) -> anyhow::Result<Arc<LocalTerminalRuntime>> {
         backend::TerminalRuntime::spawn_logged(&self.root, self.logger, context)
             .map(|runtime| Arc::new(LocalTerminalRuntime(runtime)))
-            .map_err(|error| error.to_string())
     }
 }
 

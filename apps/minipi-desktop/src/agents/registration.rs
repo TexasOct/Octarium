@@ -12,6 +12,12 @@ pub fn dependencies() -> RuntimeDependencies {
             minipi_codex::CodexConfig::default(),
         ))
         .expect("unique built-in agent");
+    registry
+        .register(minipi_acp::agent::registration(minipi_acp::codex_config()))
+        .expect("unique built-in agent");
     RuntimeDependencies::from_registry(registry, AgentKey::new(minipi_pi::agent::KEY))
         .expect("built-in agents have catalogs")
 }
+
+#[cfg(test)]
+mod tests;

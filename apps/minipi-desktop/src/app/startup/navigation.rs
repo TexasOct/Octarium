@@ -105,7 +105,8 @@ impl NativeStartupResources {
         let selected = match operation {
             NavigationOperation::Select(id) => Some(id),
             NavigationOperation::AddProject(path) => {
-                let project = crate::project_validation::validate_project_directory(path).run()?;
+                let project =
+                    crate::app::project_validation::validate_project_directory(path).run()?;
                 let root = project.id.as_path().to_path_buf();
                 let name = project.display_name.clone();
                 let description = project.description.clone();
@@ -305,7 +306,7 @@ impl NativeStartupResources {
         self.0.metadata.file_service = Some(service);
         self.0.metadata.restored.insert(
             id.clone(),
-            crate::capture::restored_saved(
+            crate::loader::capture::restored_saved(
                 &self.0.writer.metadata.snapshots[&id],
                 &self.0.writer.metadata,
             ),

@@ -1,4 +1,6 @@
 //! Preserve opaque Backend operation ownership across application polling.
+mod terminal;
+
 use std::time::Instant;
 
 use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
@@ -7,6 +9,7 @@ use minipi_backend::app::{
     WorkspaceAcquireToken,
 };
 use minipi_ui_app::ports::{Poll, WorkspacePort};
+pub use terminal::{LocalTerminalFactory, LocalTerminalRuntime, ScopedTerminalFactory};
 
 pub struct LocalWorkspaces(pub LocalBackendOwner);
 fn shutdown_poll(poll: OwnerShutdownPoll) -> Poll<()> {
