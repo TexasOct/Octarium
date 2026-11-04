@@ -229,11 +229,12 @@ impl RowPresentation {
                     .min_w_0()
                     .flex_shrink_1()
                     // A grouping heading is not a filesystem ancestor. Only
-                    // real path components indent. Compress this gutter first
-                    // in narrow panes, keeping filenames and commands usable.
+                    // real path components indent, by half a rem per level.
+                    // Compress this gutter first in narrow panes, keeping
+                    // filenames and commands usable.
                     .child(
                         div()
-                            .w(rems(entry.depth().saturating_sub(1) as f32))
+                            .w(rems(entry.depth().saturating_sub(1) as f32 * 0.5))
                             .flex_shrink_1(),
                     )
                     .child(

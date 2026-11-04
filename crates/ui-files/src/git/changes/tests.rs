@@ -175,7 +175,7 @@ fn painted_tree_keeps_folder_keys_actions_and_compact_aligned_geometry(
         );
         view
     });
-    for (width, rem) in [(320., 14.), (240., 18.), (180., 18.)] {
+    for (width, rem) in [(320., 14.), (320., 18.), (240., 18.), (180., 18.)] {
         cx.simulate_resize(size(px(width), px(400.)));
         cx.update(|window, cx| {
             window.set_rem_size(px(rem));
@@ -216,8 +216,8 @@ fn painted_tree_keeps_folder_keys_actions_and_compact_aligned_geometry(
                 let deep_icon = window.find(format!("git-change-icon-{deep}")).bounds();
                 let epsilon = px(1.) / window.scale_factor();
                 assert!(
-                    (deep_icon.left() - root_icon.left() - px(5. * rem)).abs() <= epsilon,
-                    "unconstrained tree preserves path-depth indentation"
+                    (deep_icon.left() - root_icon.left() - px(2.5 * rem)).abs() <= epsilon,
+                    "five path levels use compact half-rem indentation"
                 );
             }
             assert!(
