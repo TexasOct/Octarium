@@ -40,6 +40,13 @@ filesystem, metadata generation and Backend owner adaptation belong in
 | One syntax resource service for Settings and retained Files | [app/syntax.rs](src/app/syntax.rs) | [Syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | Coalesced worker-to-foreground frame wake channel | [background.rs](src/background.rs) | [Async/testing conventions](../../docs/spec/engineering/quality-guidelines.md) |
 
+Captured-commit pages use the existing selected workspace Dock. App validates
+the original Files request, keys reuse by Dock scope and full commit OID, and
+admits at most eight commit pages per workspace host. Accepted close retires
+only the matching page and cancels its pending read; secondary native inspection
+remains Files-owned. Saved commit identities restore as unavailable placeholders,
+not reconstructed live Git pages or implicit repository reads.
+
 Search is frontend-only: it includes registered workspaces plus actually mounted
 session/file tabs in selected and retained visited workspaces, not an all-history
 session or filesystem index. Results display project/workspace context, use
