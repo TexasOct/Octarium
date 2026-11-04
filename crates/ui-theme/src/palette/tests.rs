@@ -235,6 +235,36 @@ fn core_text_and_status_pairs_meet_contrast_targets() {
 }
 
 #[test]
+fn git_filename_status_colors_are_legible_on_all_list_surfaces() {
+    for theme in theme_set_value()["themes"].as_array().unwrap() {
+        let colors = theme["colors"].as_object().unwrap();
+        for foreground in [
+            "success.background",
+            "warning.background",
+            "danger.background",
+        ] {
+            for background in [
+                "list.background",
+                "sidebar.background",
+                "popover.background",
+                "list.hover.background",
+                "list.active.background",
+                "accent.background",
+            ] {
+                let fg = colors[foreground].as_str().unwrap();
+                let bg = colors[background].as_str().unwrap();
+                assert!(
+                    contrast(fg, bg) >= 4.5,
+                    "{} {foreground}/{background}: {:.2}",
+                    theme["name"],
+                    contrast(fg, bg)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn presets_have_documented_unique_seeds_and_independent_status_colors() {
     let expected = HashMap::from([
         (ThemePreset::Teal, 0x006A6A),

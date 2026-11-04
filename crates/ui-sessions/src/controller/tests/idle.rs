@@ -1272,23 +1272,16 @@ fn assert_async_retains_parent(cx: &mut TestAppContext, node: serde_json::Value,
 }
 
 #[gpui_kit::test]
-fn async_running_before_settlement_retains_parent(cx: &mut TestAppContext) {
-    assert_async_retains_parent(cx, async_node("running"), false);
-}
-
-#[gpui_kit::test]
-fn async_queued_before_settlement_retains_parent(cx: &mut TestAppContext) {
-    assert_async_retains_parent(cx, async_node("queued"), false);
-}
-
-#[gpui_kit::test]
-fn async_running_after_settlement_clears_timer(cx: &mut TestAppContext) {
-    assert_async_retains_parent(cx, async_node("running"), true);
-}
-
-#[gpui_kit::test]
-fn async_queued_after_settlement_clears_timer(cx: &mut TestAppContext) {
-    assert_async_retains_parent(cx, async_node("queued"), true);
+fn async_retains_parent_cases(cx: &mut TestAppContext) {
+    for (label, node, late) in [
+        ("running before settlement", async_node("running"), false),
+        ("queued before settlement", async_node("queued"), false),
+        ("running after settlement", async_node("running"), true),
+        ("queued after settlement", async_node("queued"), true),
+    ] {
+        eprintln!("async parent case: {label}");
+        assert_async_retains_parent(cx, node, late);
+    }
 }
 
 #[gpui_kit::test]

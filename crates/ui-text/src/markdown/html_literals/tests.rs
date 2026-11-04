@@ -278,15 +278,17 @@ fn reference_label_ast_boundaries_mixed_code_bracket(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui_kit::test]
-fn reference_label_ast_boundaries_mixed_nested_direct_link(cx: &mut TestAppContext) {
-    let block = "[outer [inner](https://inner.example)][o] <b>raw</b>";
-    let source = format!("{block}\n\n[o]: https://outer.example");
+fn mixed_nested_link_boundary(
+    cx: &mut TestAppContext,
+    block: &str,
+    source: &str,
+    extra: Option<(Range<usize>, &str, &str)>,
+) {
     let (fixture, cx) = setup_with_reference_targets(
         cx,
-        &source,
+        source,
         false,
-        ReferenceTargets::from_definitions(super::super::definitions(&source)),
+        ReferenceTargets::from_definitions(super::super::definitions(source)),
     );
     for plain in [false, true] {
         fixture.update(cx, |fixture, cx| {
@@ -301,52 +303,51 @@ fn reference_label_ast_boundaries_mixed_nested_direct_link(cx: &mut TestAppConte
         click(position, cx);
         assert_eq!(cx.opened_url(), Some("https://inner.example".to_owned()));
         assert_eq!(copy_range(&observed, 8..10, cx), "nn");
+        if let Some((range, plain_expected, rich_expected)) = &extra {
+            assert_eq!(
+                copy_range(&observed, range.clone(), cx),
+                if plain {
+                    *plain_expected
+                } else {
+                    *rich_expected
+                }
+            );
+        }
         assert_eq!(
             copy_all(&fixture, cx),
             if plain {
-                "[outer inner]o <b>raw</b>\n"
+                "[outer inner]o <b>raw</b>\n".to_owned()
             } else {
-                &source
+                source.to_owned()
             }
         );
     }
 }
 
 #[gpui_kit::test]
-fn reference_label_ast_boundaries_mixed_nested_reference_link(cx: &mut TestAppContext) {
-    let block = "[outer [inner][i]][o] <b>raw</b>";
-    let source = format!("{block}\n\n[i]: https://inner.example\n[o]: https://outer.example");
-    let (fixture, cx) = setup_with_reference_targets(
-        cx,
-        &source,
-        false,
-        ReferenceTargets::from_definitions(super::super::definitions(&source)),
-    );
-    for plain in [false, true] {
-        fixture.update(cx, |fixture, cx| {
-            fixture.plain = plain;
-            cx.notify();
-        });
-        draw(cx);
-        let observed = painted(block).pop().expect("mixed flow must paint");
-        assert_eq!(observed.layout.text(), "[outer inner]o <b>raw</b>");
-        let position = observed.layout.position_for_index(9).unwrap()
-            + point(px(0.), observed.layout.line_height() / 2.);
-        click(position, cx);
-        assert_eq!(cx.opened_url(), Some("https://inner.example".to_owned()));
-        assert_eq!(copy_range(&observed, 8..10, cx), "nn");
-        assert_eq!(
-            copy_range(&observed, 7..12, cx),
-            if plain { "inner" } else { "[inner][i]" }
-        );
-        assert_eq!(
-            copy_all(&fixture, cx),
-            if plain {
-                "[outer inner]o <b>raw</b>\n"
-            } else {
-                &source
-            }
-        );
+fn reference_label_ast_boundaries_mixed_nested_link_cases(cx: &mut TestAppContext) {
+    for (label, block, source, extra) in [
+        (
+            "direct link",
+            "[outer [inner](https://inner.example)][o] <b>raw</b>",
+            format!(
+                "{}\n\n[o]: https://outer.example",
+                "[outer [inner](https://inner.example)][o] <b>raw</b>"
+            ),
+            None,
+        ),
+        (
+            "reference link",
+            "[outer [inner][i]][o] <b>raw</b>",
+            format!(
+                "{}\n\n[i]: https://inner.example\n[o]: https://outer.example",
+                "[outer [inner][i]][o] <b>raw</b>"
+            ),
+            Some((7..12, "inner", "[inner][i]")),
+        ),
+    ] {
+        eprintln!("mixed nested link case: {label}");
+        mixed_nested_link_boundary(cx, block, &source, extra);
     }
 }
 

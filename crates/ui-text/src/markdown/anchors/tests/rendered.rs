@@ -37,12 +37,11 @@ impl Render for Preview {
     }
 }
 #[gpui_kit::test]
-fn preview_anchor_scrolls_to_heading_across_virtualized_chunks(cx: &mut TestAppContext) {
-    check_anchor(cx, 170, "destination", "# Destination", false);
-}
-#[gpui_kit::test]
-fn preview_anchor_scrolls_to_heading_in_single_chunk(cx: &mut TestAppContext) {
-    check_anchor(cx, 4, "destination", "# Destination", false);
+fn preview_anchor_scrolls_to_heading_cases(cx: &mut TestAppContext) {
+    for (label, count) in [("across virtualized chunks", 170), ("single chunk", 4)] {
+        eprintln!("anchor scroll case: {label}");
+        check_anchor(cx, count, "destination", "# Destination", false);
+    }
 }
 #[gpui_kit::test]
 fn preview_chinese_encoded_anchor_scrolls_across_chunks(cx: &mut TestAppContext) {

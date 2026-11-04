@@ -941,10 +941,11 @@ fn reference_label_ast_boundaries_code_bracket(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui_kit::test]
-fn reference_label_ast_boundaries_nested_direct_link(cx: &mut TestAppContext) {
-    let source =
-        "prefix [outer [inner](https://inner.example)][o] suffix\n\n[o]: https://outer.example";
+fn nested_link_boundary(
+    cx: &mut TestAppContext,
+    source: &str,
+    extra: Option<(std::ops::Range<usize>, &str, &str)>,
+) {
     let (h, cx) = setup(cx, source, false);
     for plain in [false, true] {
         h.update(cx, |h, cx| {
@@ -961,49 +962,43 @@ fn reference_label_ast_boundaries_nested_direct_link(cx: &mut TestAppContext) {
             drag_range(&observed, 15..17, cx),
             if plain { "nn\n" } else { "nn" }
         );
+        if let Some((range, plain_expected, rich_expected)) = &extra {
+            assert_eq!(
+                drag_range(&observed, range.clone(), cx),
+                if plain {
+                    *plain_expected
+                } else {
+                    *rich_expected
+                }
+            );
+        }
         assert_eq!(
             copy_all(&h, cx),
             if plain {
-                "prefix [outer inner]o suffix\n"
+                "prefix [outer inner]o suffix\n".to_owned()
             } else {
-                source
+                source.to_owned()
             }
         );
     }
 }
 
 #[gpui_kit::test]
+fn reference_label_ast_boundaries_nested_direct_link(cx: &mut TestAppContext) {
+    nested_link_boundary(
+        cx,
+        "prefix [outer [inner](https://inner.example)][o] suffix\n\n[o]: https://outer.example",
+        None,
+    );
+}
+
+#[gpui_kit::test]
 fn reference_label_ast_boundaries_nested_reference_link(cx: &mut TestAppContext) {
-    let source = "prefix [outer [inner][i]][o] suffix\n\n[i]: https://inner.example\n[o]: https://outer.example";
-    let (h, cx) = setup(cx, source, false);
-    for plain in [false, true] {
-        h.update(cx, |h, cx| {
-            h.plain = plain;
-            cx.notify();
-        });
-        draw(cx);
-        let observed = painted_text("prefix [outer inner]o suffix");
-        let position = observed.layout.position_for_index(16).unwrap()
-            + point(px(0.), observed.layout.line_height() / 2.);
-        cx.simulate_click(position, gpui_kit::Modifiers::default());
-        assert_eq!(cx.opened_url(), Some("https://inner.example".to_owned()));
-        assert_eq!(
-            drag_range(&observed, 15..17, cx),
-            if plain { "nn\n" } else { "nn" }
-        );
-        assert_eq!(
-            drag_range(&observed, 14..19, cx),
-            if plain { "inner\n" } else { "[inner][i]" }
-        );
-        assert_eq!(
-            copy_all(&h, cx),
-            if plain {
-                "prefix [outer inner]o suffix\n"
-            } else {
-                source
-            }
-        );
-    }
+    nested_link_boundary(
+        cx,
+        "prefix [outer [inner][i]][o] suffix\n\n[i]: https://inner.example\n[o]: https://outer.example",
+        Some((14..19, "inner\n", "[inner][i]")),
+    );
 }
 
 #[gpui_kit::test]

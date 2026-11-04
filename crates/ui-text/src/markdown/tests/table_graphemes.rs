@@ -10,15 +10,24 @@ fn production_mixed_table_keeps_a_wide_code_grapheme_reachable(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn production_moderate_table_keeps_its_last_code_column_reachable(cx: &mut TestAppContext) {
-    let source = "|description|`LAST_COLUMN`|\n|---|---|\n|`x` medium prose must wrap inside the column width|`LAST_COLUMN`|\n";
-    verify_source(cx, source, "moderate-column", 3..=3);
-}
-
-#[gpui_kit::test]
-fn production_moderate_code_sentence_stays_reachable(cx: &mut TestAppContext) {
-    let source = "|description|`LAST_COLUMN`|\n|---|---|\n|`medium prose has to wrap inside the available column width`|data|\n";
-    verify_source(cx, source, "code-sentence", 2..=usize::MAX);
+fn production_moderate_table_reachability_cases(cx: &mut TestAppContext) {
+    for (label, source_label, source, range) in [
+        (
+            "last code column",
+            "moderate-column",
+            "|description|`LAST_COLUMN`|\n|---|---|\n|`x` medium prose must wrap inside the column width|`LAST_COLUMN`|\n",
+            3..=3,
+        ),
+        (
+            "code sentence",
+            "code-sentence",
+            "|description|`LAST_COLUMN`|\n|---|---|\n|`medium prose has to wrap inside the available column width`|data|\n",
+            2..=usize::MAX,
+        ),
+    ] {
+        eprintln!("moderate table case: {label}");
+        verify_source(cx, source, source_label, range);
+    }
 }
 
 fn verify_source(

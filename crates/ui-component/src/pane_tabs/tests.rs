@@ -62,13 +62,11 @@ impl Render for Probe {
 }
 
 #[gpui_kit::test]
-fn named_tabs_announce_selection_and_activate_the_supplied_callback(cx: &mut TestAppContext) {
-    assert_tab_activation(cx, false);
-}
-
-#[gpui_kit::test]
-fn dock_tabs_announce_selection_and_activate_the_supplied_callback(cx: &mut TestAppContext) {
-    assert_tab_activation(cx, true);
+fn tabs_announce_selection_and_activate_the_supplied_callback(cx: &mut TestAppContext) {
+    for (label, dock) in [("named tabs", false), ("dock tabs", true)] {
+        eprintln!("tab activation case: {label}");
+        assert_tab_activation(cx, dock);
+    }
 }
 
 fn assert_tab_activation(cx: &mut TestAppContext, dock: bool) {

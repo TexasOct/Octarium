@@ -33,28 +33,36 @@ pub(super) fn reapply(cx: &mut App) {
     Theme::global_mut(cx).font_family = ui;
 }
 
-fn override_family(target: FontTarget, cx: &App) -> Option<SharedString> {
-    cx.try_global::<Fonts>()?
-        .preferences
+fn resolve_family(
+    preferences: &FontPreferences,
+    system_ui: &SharedString,
+    system_mono: &SharedString,
+    target: FontTarget,
+) -> SharedString {
+    preferences
         .resolve(target)
         .map(|name| name.to_owned().into())
+        .unwrap_or_else(|| match target {
+            FontTarget::Unified | FontTarget::Ui => system_ui.clone(),
+            FontTarget::Terminal | FontTarget::File => system_mono.clone(),
+        })
 }
 
 pub fn family(target: FontTarget, cx: &App) -> SharedString {
-    override_family(target, cx).unwrap_or_else(|| {
-        if let Some(fonts) = cx.try_global::<Fonts>() {
-            match target {
-                FontTarget::Unified | FontTarget::Ui => fonts.system_ui.clone(),
-                FontTarget::Terminal | FontTarget::File => fonts.system_mono.clone(),
-            }
-        } else {
-            let theme = Theme::global(cx);
-            match target {
-                FontTarget::Unified | FontTarget::Ui => theme.font_family.clone(),
-                FontTarget::Terminal | FontTarget::File => theme.mono_font_family.clone(),
-            }
+    if let Some(fonts) = cx.try_global::<Fonts>() {
+        resolve_family(
+            &fonts.preferences,
+            &fonts.system_ui,
+            &fonts.system_mono,
+            target,
+        )
+    } else {
+        let theme = Theme::global(cx);
+        match target {
+            FontTarget::Unified | FontTarget::Ui => theme.font_family.clone(),
+            FontTarget::Terminal | FontTarget::File => theme.mono_font_family.clone(),
         }
-    })
+    }
 }
 
 /// Editable and Markdown text must use the same family for wrapping and paint.
