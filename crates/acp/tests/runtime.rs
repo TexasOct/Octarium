@@ -1,0 +1,624 @@
+#[path = "runtime/isolation.rs"]
+mod isolation;
+
+use std::{
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+use minipi_acp::{agent, protocol::AcpAgentConfig};
+use minipi_agent_protocol::*;
+use minipi_domain::{
+    ConversationState, SessionId,
+    session::{activity::ActivityState, conversation::ConversationPhase},
+};
+
+fn config(mode: &str) -> AcpAgentConfig {
+    AcpAgentConfig::new("python3").args([
+        format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
+        mode.into(),
+    ])
+}
+fn pump(
+    host: &mut dyn AgentRuntimeHost,
+    wake: &mpsc::Receiver<()>,
+    mut done: impl FnMut(&[AgentEnvelope]) -> bool,
+) -> Vec<AgentEnvelope> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    loop {
+        events.extend(host.poll());
+        if done(&events) {
+            return events;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "runtime event deadline: {events:?}"
+        );
+        let _ = wake.recv_timeout(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn registration_bootstrap_prompt_history_and_physical_stop_share_the_runtime_port() {
+    let directory = tempfile::tempdir().unwrap();
+    let registration = agent::registration(config("complete"));
+    assert_eq!(registration.key(), AgentKey::new("codex-acp"));
+    assert_eq!(
+        registration.profile.identity().display_name,
+        agent::DISPLAY_NAME
+    );
+    assert!(
+        registration
+            .profile
+            .capabilities()
+            .supports(Capability::SavedHistory)
+    );
+    assert!(
+        registration
+            .profile
+            .capabilities()
+            .supports(Capability::ModelSwitch)
+    );
+    assert!(
+        registration
+            .profile
+            .capabilities()
+            .supports(Capability::ThinkingLevels)
+    );
+    for capability in [
+        Capability::QueueFollowUp,
+        Capability::QueueControl,
+        Capability::QueueResume,
+    ] {
+        assert!(registration.profile.capabilities().supports(capability));
+    }
+    assert!(
+        !registration
+            .profile
+            .capabilities()
+            .supports(Capability::QueueSteering)
+    );
+    assert_eq!(
+        registration.profile.settings_discovery(),
+        SettingsDiscovery::Session
+    );
+    assert!(
+        registration
+            .catalog
+            .as_ref()
+            .unwrap()
+            .model_catalog(directory.path())
+            .unwrap()
+            .models
+            .is_empty()
+    );
+    let mut host = registration.factory.host();
+    let local = SessionId::new("local-acp-session");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    let started = host
+        .start(AgentLaunchRequest::new(local.clone(), directory.path()))
+        .unwrap();
+    assert_ne!(started.native.session_id, local);
+    assert!(
+        matches!(started.native.locator, NativeSessionRef::Opaque { ref namespace, .. } if namespace == agent::KEY)
+    );
+    let selection = host.send(&local, SessionIntent::ReadSelection).unwrap();
+    let history = host
+        .send(
+            &local,
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::Head,
+            },
+        )
+        .unwrap();
+    let models = host.send(&local, SessionIntent::ReadModels).unwrap();
+    let commands = host.send(&local, SessionIntent::DiscoverCommands).unwrap();
+    let bootstrap = host.poll();
+    for id in [selection, history, models] {
+        assert!(bootstrap.iter().any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(id.as_str()) && r.success)));
+    }
+    let response = response_for(&bootstrap, &commands);
+    assert!(!response.success);
+    assert!(
+        matches!(response.payload, ResponsePayload::Commands(Err(_))),
+        "unobserved commands are not an authoritative empty list"
+    );
+    let receipt = host
+        .send(
+            &local,
+            SessionIntent::Prompt {
+                text: "fixture prompt".into(),
+                images: vec![],
+                delivery: PromptDelivery::Now,
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|e| {
+            matches!(
+                e.kind,
+                AgentEvent::Session(minipi_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
+    });
+    let mut state = ConversationState::default();
+    for event in &events {
+        assert_eq!(event.session_id, local);
+        assert_eq!(event.generation, started.generation);
+        if let AgentEvent::Session(event) = &event.kind {
+            state.apply(event.clone());
+        }
+    }
+    assert_eq!(state.phase, ConversationPhase::Settled);
+    assert!(
+        state
+            .activities
+            .values()
+            .any(|a| a.state == ActivityState::Succeeded)
+    );
+    assert_eq!(events.iter().filter(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(receipt.as_str()))).count(), 1);
+    let history = host
+        .send(
+            &local,
+            SessionIntent::ReadHistory {
+                anchor: HistoryAnchor::Head,
+            },
+        )
+        .unwrap();
+    assert!(host.poll().iter().any(|e| matches!(&e.kind, AgentEvent::Response(r) if r.id.as_deref() == Some(history.as_str()) && matches!(&r.payload, ResponsePayload::History(Some(batch)) if !batch.entries.is_empty() && batch.leaf_id.is_some()))));
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    let terminal = host.poll();
+    assert_eq!(
+        terminal
+            .iter()
+            .filter(|e| matches!(e.kind, AgentEvent::Exited { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(host.status(&local), AgentStatus::NotRunning);
+    assert!(host.poll().is_empty());
+    assert!(matches!(
+        host.start(AgentLaunchRequest::new(local.clone(), directory.path())),
+        Err(AgentStartError::InvalidResume { .. })
+    ));
+}
+
+fn response_for(events: &[AgentEnvelope], receipt: &Receipt) -> AgentResponse {
+    let responses: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            AgentEvent::Response(response) if response.id.as_deref() == Some(receipt.as_str()) => {
+                Some(response.as_ref().clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(responses.len(), 1, "one completion per receipt");
+    responses.into_iter().next().unwrap()
+}
+
+#[test]
+fn command_discovery_distinguishes_unknown_from_an_observed_empty_replacement() {
+    for mode in ["complete", "commands-live"] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut host = agent::registration(config(mode)).factory.host();
+        let local = SessionId::new(mode);
+        let (tx, rx) = mpsc::channel();
+        host.set_event_ready_wake(Some(Arc::new(move || {
+            let _ = tx.send(());
+        })));
+        host.start(AgentLaunchRequest::new(local.clone(), directory.path()))
+            .unwrap();
+        let read = host.send(&local, SessionIntent::DiscoverCommands).unwrap();
+        let events = host.poll();
+        let response = response_for(&events, &read);
+        if mode == "complete" {
+            assert!(!response.success);
+            assert!(matches!(
+                response.payload,
+                ResponsePayload::Commands(Err(_))
+            ));
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event.kind, AgentEvent::CommandsChanged(_)))
+            );
+        } else {
+            assert!(response.success);
+            assert!(
+                matches!(response.payload, ResponsePayload::Commands(Ok(inventory))
+                if inventory.revision == Some(1) && inventory.commands.len() == 1 && inventory.commands[0].name == "review")
+            );
+            let prompt = host
+                .send(
+                    &local,
+                    SessionIntent::Prompt {
+                        text: "withdraw commands".into(),
+                        images: Vec::new(),
+                        delivery: PromptDelivery::Now,
+                    },
+                )
+                .unwrap();
+            let events = pump(host.as_mut(), &rx, |events| {
+                events.iter().any(|event| {
+                    matches!(
+                        event.kind,
+                        AgentEvent::Session(
+                            minipi_domain::session::event::SessionEvent::AgentSettled
+                        )
+                    )
+                })
+            });
+            assert!(response_for(&events, &prompt).success);
+            assert!(events.iter().any(
+                |event| matches!(&event.kind, AgentEvent::CommandsChanged(inventory)
+                if inventory.revision == Some(2) && inventory.commands.is_empty())
+            ));
+            let read = host.send(&local, SessionIntent::DiscoverCommands).unwrap();
+            assert!(
+                matches!(response_for(&host.poll(), &read).payload, ResponsePayload::Commands(Ok(inventory))
+                if inventory.revision == Some(2) && inventory.commands.is_empty())
+            );
+        }
+        assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    }
+}
+
+#[test]
+fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("command-targets"))
+        .factory
+        .host();
+    let local = SessionId::new("target-custody");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()))
+        .unwrap();
+    let original = "/agent:new\t  中文\nargument";
+    let prompt = |text: String, images| SessionIntent::Prompt {
+        text,
+        images,
+        delivery: PromptDelivery::Now,
+    };
+    for invalid in [
+        "/app:new",
+        "/agent:missing",
+        "/agent:",
+        "newer text\n\n/agent:new",
+    ] {
+        assert!(
+            host.send(&local, prompt(invalid.into(), Vec::new()))
+                .is_err()
+        );
+    }
+    // Native spelling is shorter. Original projection validation must precede
+    // native admission; otherwise this would send a command and then fail locally.
+    assert!(
+        host.send(
+            &local,
+            prompt(
+                format!("/agent:new {}", "x".repeat(1024 * 1024 - 37)),
+                Vec::new()
+            )
+        )
+        .is_err()
+    );
+    let image = minipi_domain::session::PromptImage {
+        mime_type: "image/png".into(),
+        data: "YQ==".into(),
+        display_name: Some("kept.png".into()),
+    };
+    let accepted = host
+        .send(&local, prompt(original.into(), vec![image]))
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| {
+            matches!(
+                event.kind,
+                AgentEvent::Session(minipi_domain::session::event::SessionEvent::AgentSettled)
+            )
+        })
+    });
+    assert!(response_for(&events, &accepted).success);
+    let user = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEvent::Session(minipi_domain::session::event::SessionEvent::EntryAppended {
+                entry,
+            }) => match &entry.kind {
+                minipi_domain::session::history::SessionEntryKind::Message(message)
+                    if message.role == minipi_domain::session::message::MessageRole::User =>
+                {
+                    Some(message)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        matches!(&user.blocks[0], minipi_domain::session::message::ContentBlock::Text(text) if text == original)
+    );
+    assert_eq!(user.blocks.len(), 2);
+    assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::CommandsChanged(inventory) if inventory.commands.is_empty())));
+    assert!(
+        host.send(&local, prompt(original.into(), Vec::new()))
+            .is_err(),
+        "withdrawn commands cannot be replayed"
+    );
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn discovered_configuration_controls_use_real_receipts_and_opaque_choices() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(config("config-settings"))
+        .factory
+        .host();
+    let local = SessionId::new("controls");
+    let (tx, rx) = mpsc::channel();
+    host.set_event_ready_wake(Some(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    host.start(AgentLaunchRequest::new(local.clone(), directory.path()))
+        .unwrap();
+    let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+    let response = response_for(&host.poll(), &read);
+    let ResponsePayload::Selection(Ok(selection)) = response.payload else {
+        panic!("selection missing")
+    };
+    assert_eq!(selection.model.unwrap().id, "model-b");
+    let facts = selection.settings.unwrap();
+    assert_eq!(facts.models.len(), 2);
+    assert_eq!(facts.thinking_levels[0].as_str(), "quick");
+    assert!(!facts.can_resolve_uncertainty);
+    assert!(matches!(
+        host.send(
+            &local,
+            SessionIntent::SetModel {
+                model: ModelIdentity::new("wrong-namespace", "model-a"),
+            }
+        ),
+        Err(AgentCommandError::InvalidCommand)
+    ));
+    let changed = host
+        .send(
+            &local,
+            SessionIntent::SetModel {
+                model: ModelIdentity::new(agent::KEY, "model-a"),
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| matches!(
+        &event.kind, AgentEvent::Response(response) if response.id.as_deref() == Some(changed.as_str())
+    ))
+    });
+    assert!(
+        matches!(response_for(&events, &changed).payload, ResponsePayload::Model(Ok(model)) if model.id == "model-a")
+    );
+    assert!(events.iter().any(|event| matches!(&event.kind,
+        AgentEvent::SelectionChanged(selection) if selection.thinking_level.as_ref().unwrap().as_str() == "balanced"
+    )));
+    assert!(matches!(
+        host.send(
+            &local,
+            SessionIntent::SetThinking {
+                level: ThinkingLevel::from("quick".to_string())
+            }
+        ),
+        Err(AgentCommandError::InvalidCommand)
+    ));
+    let changed = host
+        .send(
+            &local,
+            SessionIntent::SetThinking {
+                level: ThinkingLevel::from("deep".to_string()),
+            },
+        )
+        .unwrap();
+    let events = pump(host.as_mut(), &rx, |events| {
+        events.iter().any(|event| matches!(
+        &event.kind, AgentEvent::Response(response) if response.id.as_deref() == Some(changed.as_str())
+    ))
+    });
+    assert!(response_for(&events, &changed).success);
+    let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+    let ResponsePayload::Selection(Ok(selection)) = response_for(&host.poll(), &read).payload
+    else {
+        panic!("selection missing")
+    };
+    assert_eq!(selection.thinking_level.unwrap().as_str(), "deep");
+    let read = host.send(&local, SessionIntent::DiscoverCommands).unwrap();
+    assert!(matches!(response_for(&host.poll(), &read).payload,
+        ResponsePayload::Commands(Ok(commands)) if commands.commands.iter().any(|command| command.name == "review")
+    ));
+    assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+}
+
+#[test]
+fn additional_options_and_legacy_modes_complete_only_the_original_remote_receipt() {
+    use minipi_domain::session::settings::SessionOptionChange;
+    for (mode, changes) in [
+        (
+            "options",
+            vec![("config:approval-key", "auto"), ("config:fast-key", "true")],
+        ),
+        ("legacy-mode", vec![("mode", "auto")]),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut host = agent::registration(config(mode)).factory.host();
+        let local = SessionId::new(mode);
+        let (tx, rx) = mpsc::channel();
+        host.set_event_ready_wake(Some(Arc::new(move || {
+            let _ = tx.send(());
+        })));
+        host.start(AgentLaunchRequest::new(local.clone(), directory.path()))
+            .unwrap();
+        let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+        let ResponsePayload::Selection(Ok(selection)) = response_for(&host.poll(), &read).payload
+        else {
+            panic!("selection missing")
+        };
+        let mut revision = selection.settings.unwrap().revision;
+        assert!(matches!(
+            host.send(
+                &local,
+                SessionIntent::SetOption(SessionOptionChange::new("invented", "auto"))
+            ),
+            Err(AgentCommandError::InvalidCommand)
+        ));
+        for (id, value) in changes {
+            let changed = host
+                .send(
+                    &local,
+                    SessionIntent::SetOption(SessionOptionChange::new(id, value)),
+                )
+                .unwrap();
+            let events = pump(host.as_mut(), &rx, |events| {
+                events.iter().any(|event| matches!(
+                &event.kind, AgentEvent::Response(response) if response.id.as_deref() == Some(changed.as_str())
+            ))
+            });
+            let response = response_for(&events, &changed);
+            assert!(response.success, "{response:?}");
+            assert_eq!(response.command, Some(SessionOperation::SetOption));
+            let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+            let ResponsePayload::Selection(Ok(selection)) =
+                response_for(&host.poll(), &read).payload
+            else {
+                panic!("selection missing")
+            };
+            let facts = selection.settings.unwrap();
+            assert!(facts.revision > revision);
+            revision = facts.revision;
+            assert!(
+                facts
+                    .options
+                    .iter()
+                    .any(|option| option.id == id && option.current == value)
+            );
+        }
+        assert!(host.stop(&local, Duration::from_secs(3)).is_terminal());
+    }
+    for (mode, unknown) in [
+        ("legacy-mode-refuse", false),
+        ("legacy-mode-disconnect", true),
+        ("legacy-mode-missing", true),
+        ("legacy-mode-conflict", true),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut host = agent::registration(config(mode)).factory.host();
+        let local = SessionId::new(mode);
+        let (tx, rx) = mpsc::channel();
+        host.set_event_ready_wake(Some(Arc::new(move || {
+            let _ = tx.send(());
+        })));
+        host.start(AgentLaunchRequest::new(local.clone(), directory.path()))
+            .unwrap();
+        let changed = host
+            .send(
+                &local,
+                SessionIntent::SetOption(SessionOptionChange::new("mode", "auto")),
+            )
+            .unwrap();
+        let events = pump(host.as_mut(), &rx, |events| {
+            events.iter().any(|event| matches!(
+            &event.kind, AgentEvent::Response(response) if response.id.as_deref() == Some(changed.as_str())
+        ))
+        });
+        let response = response_for(&events, &changed);
+        assert!(!response.success);
+        assert_eq!(
+            matches!(response.payload, ResponsePayload::UnknownOutcome),
+            unknown
+        );
+        if mode != "legacy-mode-disconnect" {
+            let read = host.send(&local, SessionIntent::ReadSelection).unwrap();
+            let ResponsePayload::Selection(Ok(selection)) =
+                response_for(&host.poll(), &read).payload
+            else {
+                panic!("selection missing")
+            };
+            assert_eq!(
+                selection.settings.unwrap().options[0].current,
+                "safe",
+                "an empty ack must not overwrite observed mode"
+            );
+        }
+        host.stop(&local, Duration::from_secs(3));
+    }
+}
+
+#[test]
+fn configuration_refusal_and_uncertain_effect_are_not_equivalent() {
+    for (mode, unknown) in [
+        ("config-refuse", false),
+        ("config-internal", true),
+        ("config-disconnect", true),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut host = agent::registration(config(mode)).factory.host();
+        let local = SessionId::new(mode);
+        let (tx, rx) = mpsc::channel();
+        host.set_event_ready_wake(Some(Arc::new(move || {
+            let _ = tx.send(());
+        })));
+        host.start(AgentLaunchRequest::new(local.clone(), directory.path()))
+            .unwrap();
+        let changed = host
+            .send(
+                &local,
+                SessionIntent::SetModel {
+                    model: ModelIdentity::new(agent::KEY, "model-a"),
+                },
+            )
+            .unwrap();
+        let events = pump(host.as_mut(), &rx, |events| {
+            events.iter().any(|event| matches!(
+            &event.kind, AgentEvent::Response(response) if response.id.as_deref() == Some(changed.as_str())
+        ))
+        });
+        let response = response_for(&events, &changed);
+        assert!(!response.success);
+        assert_eq!(
+            matches!(response.payload, ResponsePayload::UnknownOutcome),
+            unknown
+        );
+        host.stop(&local, Duration::from_secs(3));
+    }
+}
+
+#[test]
+fn invalid_native_locator_and_unconfirmed_selection_are_refused_before_launching() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = agent::registration(AcpAgentConfig::new("nonexistent-acp-test-command"))
+        .factory
+        .host();
+    let local = SessionId::new("local");
+    assert!(matches!(
+        host.start(
+            AgentLaunchRequest::new(local.clone(), directory.path())
+                .resuming(NativeSessionRef::opaque(agent::KEY, "remote"))
+        ),
+        Err(AgentStartError::InvalidResume { .. })
+    ));
+    let selection = RecordedSelection {
+        model: Some(ModelIdentity::new("codex", "unconfirmed")),
+        ..RecordedSelection::default()
+    };
+    assert!(matches!(
+        host.start(
+            AgentLaunchRequest::new(local.clone(), directory.path()).with_selection(selection)
+        ),
+        Err(AgentStartError::Unavailable { .. })
+    ));
+    assert_eq!(host.status(&local), AgentStatus::NotRunning);
+}

@@ -38,6 +38,7 @@ struct Discovery {
 
 pub(super) struct TypedSessionClient {
     backend: BackendHandle,
+    permission_consumer: Option<minipi_domain::session::permission::PermissionConsumerGuard>,
     workspace: WorkspaceKey,
     service: ServiceId,
     cursor: Option<EventCursor>,
@@ -87,6 +88,8 @@ impl TypedSessionClient {
                 "zero service epoch",
             ));
         }
+        // Do not claim to respond until an atomic bootstrap has been validated.
+        let permission_consumer = None;
         let interest = Arc::new(());
         let weak = Arc::downgrade(&interest);
         let wake = wake.map(|wake| {
@@ -98,6 +101,7 @@ impl TypedSessionClient {
         });
         Ok(Self {
             backend,
+            permission_consumer,
             workspace,
             service,
             cursor: None,
@@ -162,6 +166,17 @@ impl TypedSessionClient {
     }
 
     pub(super) fn bootstrap(&mut self) -> Result<BackendSnapshot, BackendError> {
+        let result = self.bootstrap_inner();
+        if result
+            .as_ref()
+            .is_err_and(|error| error.code != ErrorCode::Busy)
+        {
+            self.permission_consumer = None;
+        }
+        result
+    }
+
+    fn bootstrap_inner(&mut self) -> Result<BackendSnapshot, BackendError> {
         self.service.validate_service(&self.backend.identity())?;
         let bootstrap = self.backend.snapshot_subscribe(
             vec![ResourceKey::Workspace(self.workspace.clone())],
@@ -200,6 +215,16 @@ impl TypedSessionClient {
                     "snapshot session identity disagrees",
                 ));
             }
+        }
+        // Only a validated, usable observation channel may respond to tools.
+        // A temporary resync keeps its guard; recovery from closure gets a new
+        // epoch and can never revive requests from the withdrawn consumer.
+        if self.permission_consumer.is_none() {
+            self.permission_consumer = match self.backend.permission_consumer(&self.workspace) {
+                Ok(consumer) => Some(consumer),
+                Err(error) if error.code == ErrorCode::Unsupported => None,
+                Err(error) => return Err(error),
+            };
         }
         // Adopt the atomic pair only after validation; original requests survive.
         self.cursor = Some(snapshot.cursor.clone());
@@ -354,6 +379,18 @@ impl TypedSessionClient {
     }
 
     pub(super) fn poll_observation(&mut self) -> Result<ClientObservation, BackendError> {
+        let result = self.poll_observation_inner();
+        if result
+            .as_ref()
+            .is_err_and(|error| error.code != ErrorCode::Busy)
+        {
+            self.permission_consumer = None;
+        }
+        result
+    }
+
+    fn poll_observation_inner(&mut self) -> Result<ClientObservation, BackendError> {
+        self.service.validate_service(&self.backend.identity())?;
         if let Some(observation) = self.buffered.take() {
             return Ok(observation);
         }
@@ -374,6 +411,7 @@ impl TypedSessionClient {
                 self.discovered.clear();
                 self.catalog_active = false;
                 self.closed = true;
+                self.permission_consumer = None;
                 Ok(ClientObservation::Closed)
             }
             SubscriptionPoll::ResyncRequired { cursor } => {
@@ -411,6 +449,9 @@ impl TypedSessionClient {
         {
             self.discovered.clear();
             self.catalog_active = false;
+            self.permission_consumer = None;
+            self.closed = true;
+            self.subscription = None;
         }
         let matching = match &event.value {
             BackendEvent::QueueRecoveriesChanged => true,

@@ -591,6 +591,7 @@ impl AgentRuntimeHost for CodexHost {
             }
             _ => {}
         }
+        intent.validate_command_target(crate::capabilities())?;
         if let Some(capability) = intent.required_capability()
             && !crate::capabilities().supports(capability)
         {

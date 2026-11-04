@@ -19,11 +19,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn settled_semantic_work(&self, id: &SessionId) -> bool {
-        self.state
-            .sessions
-            .get(id)
-            .is_none_or(|resource| resource.has_retained_work())
-            || self.state.native_commands.contains_key(id)
+        self.state.sessions.get(id).is_none_or(|resource| {
+            resource.has_retained_work() || !resource.settings.unsent_reads.is_empty()
+        }) || self.state.native_commands.contains_key(id)
+            || self.permission_decision_work(id)
             || self.state.prompts.contains_key(id)
             || self.state.preparations.owns_session(id)
             || self.state.queue_controls.contains_key(id)

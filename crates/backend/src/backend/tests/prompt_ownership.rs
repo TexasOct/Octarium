@@ -6,6 +6,7 @@ use crate::pi::process::RuntimeEventKind;
 
 mod empty_bootstrap;
 mod observations;
+mod queue_sources;
 mod stderr;
 
 #[test]

@@ -607,12 +607,6 @@ fn work_time_pause_keeps_tool_pairing_and_its_record_outside_the_action_chain(
     });
 }
 
-fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        paint(panel, cx);
-    }
-}
-
 #[test]
 fn compact_work_time_keeps_millis_tenths_and_expands_to_whole_minutes_and_hours() {
     for (elapsed, text) in [

@@ -107,6 +107,23 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
             };
             match key.kind().as_str() {
                 "file" => features.request_file_close(request, registration, window, cx),
+                minipi_ui_files::git::host::COMMIT_KIND => {
+                    if features.dock.is_mounted(&registration, cx)
+                        && features.dock.resolve_close(
+                            &request,
+                            CloseResolution::Accepted,
+                            window,
+                            cx,
+                        )
+                    {
+                        self.dock_close_removed = true;
+                        if let Some(page) = features.commit_pages.remove(&key) {
+                            page.retire(cx);
+                        }
+                        features.registrations.remove(&key);
+                        features.dock.retire_detached(&registration, cx);
+                    }
+                }
                 "session" => {
                     let id = minipi_domain::SessionId::new(key.id());
                     let result = features.sessions.request_close(&id, Instant::now(), cx);
@@ -342,6 +359,14 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
             .selected
             .as_ref()
             .and_then(|features| features.subagents_launcher(cx));
+        let git_context = self
+            .selected
+            .as_ref()
+            .and_then(|features| features.files.git_context(cx));
+        let git_drawer = self
+            .selected
+            .as_ref()
+            .and_then(|features| features.files.git_mount(cx));
         self.shell.update(cx, |shell, cx| {
             // The window navigator is hydrated from the registry on selection
             // and rename. Retained feature-local navigators can be stale.
@@ -350,6 +375,8 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                 shell.set_chrome_title(title.into(), cx);
             }
             shell.set_subagents_launcher(launcher, cx);
+            shell.set_git_context(git_context, cx);
+            shell.set_git_drawer(git_drawer, cx);
         });
     }
 

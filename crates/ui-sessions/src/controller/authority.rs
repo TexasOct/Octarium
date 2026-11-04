@@ -95,6 +95,7 @@ impl SessionController {
             super::QueueAction::Edit => QueueItemAction::Edit,
             super::QueueAction::Delete => QueueItemAction::Delete,
             super::QueueAction::Priority => QueueItemAction::Priority,
+            super::QueueAction::Resume => QueueItemAction::Resume,
         };
         let request = self.retain_backend_command(
             id,
@@ -478,8 +479,6 @@ impl SessionController {
         images: Vec<crate::domain::session::PromptImage>,
         cx: &mut C,
     ) -> Result<String, CommandFeedback> {
-        use minipi_api::commands::PromptMode;
-
         use crate::domain::session::DraftMode;
         if text.trim().is_empty() && images.is_empty() {
             return Err(CommandFeedback::InvalidCommand);
@@ -501,15 +500,12 @@ impl SessionController {
         }) {
             return Err(CommandFeedback::Stopping);
         }
-        let (slot, mode) = resource.read_with(cx, |resource, _| {
-            if !resource.uses_queue_drafts() {
-                return (DraftMode::Prompt, PromptMode::Prompt);
-            }
-            match resource.composer_mode() {
-                super::ComposerMode::Steer => (DraftMode::Steer, PromptMode::Steer),
-                super::ComposerMode::FollowUp => (DraftMode::FollowUp, PromptMode::FollowUp),
-            }
-        });
+        resource
+            .read_with(cx, |resource, _| resource.validate_input(text, &images))
+            .map_err(|_| CommandFeedback::InvalidCommand)?;
+        let delivery = resource.read_with(cx, |resource, _| resource.delivery());
+        let slot = delivery.slot;
+        let mode = delivery.mode.ok_or(CommandFeedback::Busy)?;
         if self
             .backend_authority
             .as_ref()

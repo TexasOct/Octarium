@@ -53,6 +53,7 @@ pub(super) struct SourceOccurrence {
 pub(super) enum PhysicalPhase {
     Clear,
     Flight(QueueItemId),
+    Resume,
     Abort,
 }
 
@@ -256,6 +257,21 @@ impl ReconciliationLedger {
                 "semantic queue owner has not detached yet",
             ));
         };
+        if matches!(phase, PhysicalPhase::Resume)
+            && (matches!(
+                response.payload,
+                minipi_agent_protocol::ResponsePayload::UnknownOutcome
+            ) || (response.success
+                && !matches!(
+                    response.payload,
+                    minipi_agent_protocol::ResponsePayload::Ack
+                )))
+        {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "resume response is not conclusive",
+            ));
+        }
         let proven = match (phase, kind, response.success) {
             (PhysicalPhase::Clear, "clear_queue", true) => {
                 return self.resolve_clear(owner, response);
@@ -263,7 +279,8 @@ impl ReconciliationLedger {
             (PhysicalPhase::Flight(id), "prompt", false) => vec![id.clone()],
             (PhysicalPhase::Clear, "clear_queue", false)
             | (PhysicalPhase::Flight(_), "prompt", true)
-            | (PhysicalPhase::Abort, "abort", _) => Vec::new(),
+            | (PhysicalPhase::Abort, "abort", _)
+            | (PhysicalPhase::Resume, "resume_queue", _) => Vec::new(),
             _ => {
                 return Err(BackendError::new(
                     ErrorCode::InvalidInput,

@@ -723,10 +723,18 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     let held: Vec<_> = h.jobs.lock().unwrap().drain(..).collect();
     assert!(!held.is_empty());
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    let admitted_at = std::time::Instant::now();
     h.worker
         .state
         .runtime
-        .tick_startups(std::time::Instant::now() + Duration::from_secs(11));
+        .tick_startups(admitted_at + Duration::from_secs(20));
+    h.worker.inner.pump();
+    assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
+    assert!(h.worker.state.runtime.is_starting(&key.session));
+    assert_eq!(h.trace.lock().unwrap().start_calls, 0);
+    h.worker.state.runtime.tick_startups(
+        admitted_at + crate::sessions::service::START_TIMEOUT + Duration::from_secs(1),
+    );
     h.worker.inner.pump();
     let RequestPoll::Ready(Err(error)) = request.try_poll().unwrap() else {
         panic!("original timeout")

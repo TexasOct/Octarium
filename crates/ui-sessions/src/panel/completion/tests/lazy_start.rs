@@ -10,6 +10,7 @@ use crate::domain::SessionId;
 
 struct DiscoveryBackend {
     service: ServiceId,
+    key: SessionKey,
     commands: RequestQueue<Command, CommandResult>,
     command_rx: Mutex<RequestReceiver<Command, CommandResult>>,
     queries: RequestQueue<Query, QueryResult>,
@@ -21,12 +22,23 @@ impl DiscoveryBackend {
             backend: BackendId::parse("completion").unwrap(),
             epoch: 1,
         };
+        let key = SessionKey {
+            workspace: WorkspaceKey {
+                backend: service.backend.clone(),
+                workspace: minipi_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+            },
+            session: SessionId::new("completion"),
+        };
+        Self::for_scope(service, key)
+    }
+    fn for_scope(service: ServiceId, key: SessionKey) -> Arc<Self> {
         let (commands, command_rx) =
             RequestQueue::bounded(service.clone(), std::num::NonZeroUsize::new(16).unwrap());
         let (queries, query_rx) =
             RequestQueue::bounded(service.clone(), std::num::NonZeroUsize::new(16).unwrap());
         Arc::new(Self {
             service,
+            key,
             commands,
             command_rx: Mutex::new(command_rx),
             queries,
@@ -34,13 +46,7 @@ impl DiscoveryBackend {
         })
     }
     fn key(&self) -> SessionKey {
-        SessionKey {
-            workspace: WorkspaceKey {
-                backend: self.service.backend.clone(),
-                workspace: minipi_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
-            },
-            session: SessionId::new("completion"),
-        }
+        self.key.clone()
     }
 }
 impl Backend for DiscoveryBackend {
@@ -585,6 +591,350 @@ fn native_submission_uses_typed_compact_and_preserves_failed_draft(
     panel.update(cx, |p, cx| {
         assert!(p.composer_state.composer.read(cx).value().is_empty())
     });
+}
+
+#[gpui_kit::test]
+fn advertised_compact_is_regular_input_without_native_capability_and_keeps_images(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
+    source.input_capabilities = Some(minipi_api::snapshots::InputCapabilities::new(
+        false, false, false,
+    ));
+    source.resource.attach_runtime(7).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
+    source.publish(&resource, cx);
+    let (service, key) = resource.read_with(cx, |resource, _| {
+        let lease = resource
+            .typed_observation()
+            .unwrap()
+            .lease
+            .as_ref()
+            .unwrap();
+        (lease.service.clone(), lease.session.clone())
+    });
+    let backend = DiscoveryBackend::for_scope(service, key);
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let received = sent.clone();
+    let image = minipi_domain::session::PromptImage {
+        mime_type: "image/png".into(),
+        data: "YQ==".into(),
+        display_name: Some("original.png".into()),
+    };
+    resource.update(cx, |r, _| {
+        r.set_draft_images(
+            crate::domain::session::DraftMode::Prompt,
+            vec![image.clone()],
+        )
+    });
+    panel.update_in(cx, |p, window, cx| {
+        p.completion_backend = Some((backend.clone(), backend.key()));
+        p.sync_completion_runtime(cx);
+        p.composer_state.completion.catalog_generation = Some(7);
+        p.composer_state.completion.catalog = Some(vec!["compact".into()]);
+        p.set_image_submit_sink(std::rc::Rc::new(move |_, text, images, _| {
+            received.borrow_mut().push((text, images));
+            false // Refusal must retain the exact ordinary prompt and images.
+        }));
+        p.set_composer_value("/compact keep APIs".into(), window, cx);
+        p.submit_draft(window, cx);
+        assert!(p.composer_state.queued_compact.is_none());
+        assert!(!p.composer_state.native_pending);
+        assert_eq!(
+            p.composer_state.composer.read(cx).value().as_ref(),
+            "/compact keep APIs"
+        );
+    });
+    assert_eq!(
+        &sent.borrow()[..],
+        &[("/compact keep APIs".into(), vec![image.clone()])]
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r
+            .draft_images(crate::domain::session::DraftMode::Prompt)
+            .to_vec()),
+        vec![image]
+    );
+    assert!(backend.command_rx.lock().unwrap().try_recv().is_err());
+    panel.update_in(cx, |p, window, cx| {
+        // Neither an unloaded nor an old-generation advertisement authorizes
+        // the fallback. Unsupported requests never reach either transport.
+        for catalog in [None, Some(vec!["compact".into()])] {
+            p.composer_state.completion.catalog = catalog;
+            p.composer_state.completion.catalog_generation = Some(6);
+            p.submit_draft(window, cx);
+            assert!(p.notice.is_some());
+            assert_eq!(
+                p.composer_state.composer.read(cx).value().as_ref(),
+                "/compact keep APIs"
+            );
+        }
+    });
+    assert_eq!(sent.borrow().len(), 1);
+    assert!(backend.command_rx.lock().unwrap().try_recv().is_err());
+}
+
+#[gpui_kit::test]
+fn live_command_replacements_retire_late_queries_without_another_editor_change(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use minipi_agent_protocol::{
+        AgentEnvelope, AgentEvent, AgentObservation,
+        response::{AgentCommand, CommandInventory},
+    };
+    let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
+    source.resource.attach_runtime(7).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
+    source.publish(&resource, cx);
+    let (service, key) = resource.read_with(cx, |resource, _| {
+        let lease = resource
+            .typed_observation()
+            .unwrap()
+            .lease
+            .as_ref()
+            .unwrap();
+        (lease.service.clone(), lease.session.clone())
+    });
+    let backend = DiscoveryBackend::for_scope(service, key.clone());
+    panel.update(cx, |panel, _| {
+        panel.completion_backend = Some((backend.clone(), key.clone()));
+    });
+    crate::panel::tests::activate(&panel, true, cx);
+    crate::panel::tests::focus_composer(&panel, cx);
+    use gpui_kit::test::TestWindowExt as _;
+    cx.update(|window, cx| window.input("/", cx));
+    cx.run_until_parked();
+    let late = backend
+        .query_rx
+        .lock()
+        .unwrap()
+        .try_recv()
+        .expect("initial discovery owns a real pending query");
+    let inventory = |revision, name: Option<&str>| CommandInventory {
+        revision: Some(revision),
+        commands: name
+            .into_iter()
+            .map(|name| AgentCommand {
+                name: name.into(),
+                description: Some(format!("Description for {name}")),
+                input_hint: None,
+                source: "agent".into(),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    source.resource.route_runtime_event(AgentEnvelope {
+        session_id: key.session.clone(),
+        generation: 7,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::CommandsChanged(inventory(1, Some("live-command"))),
+    });
+    source.publish(&resource, cx);
+    cx.run_until_parked();
+    panel.update(cx, |panel, cx| {
+        assert!(
+            panel
+                .composer_state
+                .completion
+                .entries
+                .iter()
+                .any(|name| name == "live-command")
+        );
+        assert!(panel.agent_command_available("live-command", cx));
+        assert!(!panel.composer_state.completion.catalog_loading);
+    });
+    late.completion.begin_execution().unwrap();
+    late.completion
+        .complete(Ok(QueryResult::SessionCommandCatalog(vec![
+            minipi_api::queries::SessionCommand {
+                name: "stale-command".into(),
+                description: None,
+                input_hint: None,
+                source: "agent".into(),
+            },
+        ])))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    cx.run_until_parked();
+    panel.read_with(cx, |panel, _| {
+        assert!(
+            !panel
+                .composer_state
+                .completion
+                .entries
+                .iter()
+                .any(|name| name == "stale-command")
+        )
+    });
+    source.resource.route_runtime_event(AgentEnvelope {
+        session_id: key.session.clone(),
+        generation: 7,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::CommandsChanged(inventory(2, None)),
+    });
+    source.publish(&resource, cx);
+    cx.run_until_parked();
+    panel.update(cx, |panel, cx| {
+        assert_eq!(panel.composer_state.composer.read(cx).value().as_ref(), "/");
+        assert_eq!(
+            panel.composer_state.completion.catalog.as_deref(),
+            Some([].as_slice())
+        );
+        assert!(!panel.agent_command_available("live-command", cx));
+        assert!(
+            panel
+                .composer_state
+                .completion
+                .entries
+                .iter()
+                .any(|name| name == "new"),
+            "application actions remain separate"
+        );
+        panel.completion_backend = Some((DiscoveryBackend::new(), key.clone()));
+        assert!(
+            !panel.agent_command_available("live-command", cx),
+            "foreign service cannot authorize cached Agent actions"
+        );
+    });
+    assert!(
+        backend.query_rx.lock().unwrap().try_recv().is_err(),
+        "a published empty replacement is not a reason to restart discovery"
+    );
+    assert!(backend.command_rx.lock().unwrap().try_recv().is_err());
+}
+
+#[gpui_kit::test]
+fn explicit_targets_keep_colliding_commands_separate_and_refusals_keep_original_payloads(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+    use minipi_agent_protocol::{
+        AgentEnvelope, AgentEvent, AgentObservation,
+        response::{AgentCommand, CommandInventory},
+    };
+    let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
+    source.input_capabilities = Some(
+        minipi_api::snapshots::InputCapabilities::new(false, false, false)
+            .with_command_targets(true),
+    );
+    source.resource.attach_runtime(7).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
+    source.resource.route_runtime_event(AgentEnvelope {
+        session_id: source.resource.session_id().clone(),
+        generation: 7,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::CommandsChanged(CommandInventory {
+            revision: Some(1),
+            commands: ["new", "compact"]
+                .into_iter()
+                .map(|name| AgentCommand {
+                    name: name.into(),
+                    description: Some(format!("Agent {name} workflow")),
+                    input_hint: None,
+                    source: "fixture".into(),
+                })
+                .collect(),
+            ..Default::default()
+        }),
+    });
+    source.publish(&resource, cx);
+    let (service, key) = resource.read_with(cx, |resource, _| {
+        let lease = resource
+            .typed_observation()
+            .unwrap()
+            .lease
+            .as_ref()
+            .unwrap();
+        (lease.service.clone(), lease.session.clone())
+    });
+    let backend = DiscoveryBackend::for_scope(service, key.clone());
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let received = sent.clone();
+    let created = std::rc::Rc::new(std::cell::Cell::new(0));
+    let created_sink = created.clone();
+    panel.update(cx, |p, _| {
+        p.completion_backend = Some((backend.clone(), key));
+        p.set_submit_sink(std::rc::Rc::new(move |_, text, _| {
+            received.borrow_mut().push(text);
+            false
+        }));
+        p.set_new_session_sink(std::rc::Rc::new(move |done, window, cx| {
+            created_sink.set(created_sink.get() + 1);
+            window.defer(cx, move |window, cx| done(Ok(()), window, cx));
+        }));
+    });
+    crate::panel::tests::activate(&panel, true, cx);
+    crate::panel::tests::focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("/new", cx));
+    cx.run_until_parked();
+    panel.update_in(cx, |p, window, cx| {
+        assert_eq!(
+            p.composer_state.completion.entries,
+            ["app:new", "agent:new"]
+        );
+        p.completion_action("down", window, cx);
+        p.completion_action("enter", window, cx);
+        assert_eq!(
+            p.composer_state.composer.read(cx).value().as_ref(),
+            "/agent:new "
+        );
+        assert_eq!(
+            created.get(),
+            0,
+            "accepting a completion only edits the draft"
+        );
+        p.submit_draft(window, cx);
+        assert_eq!(
+            p.composer_state.composer.read(cx).value().as_ref(),
+            "/agent:new "
+        );
+        assert_eq!(
+            created.get(),
+            0,
+            "explicit Agent target never creates an application session"
+        );
+        p.set_composer_value("/app:compact preserve APIs".into(), window, cx);
+        p.submit_draft(window, cx);
+        assert!(p.notice.is_some());
+        assert_eq!(
+            p.composer_state.composer.read(cx).value().as_ref(),
+            "/app:compact preserve APIs"
+        );
+        p.set_composer_value("newer edit\n\n/agent:new".into(), window, cx);
+        p.submit_draft(window, cx);
+        assert!(p.notice.is_some());
+        assert_eq!(
+            p.composer_state.composer.read(cx).value().as_ref(),
+            "newer edit\n\n/agent:new"
+        );
+        p.set_composer_value("/app:new".into(), window, cx);
+        assert!(
+            resource.read(cx).validate_input("/app:new", &[]).is_ok(),
+            "Send must remain usable for application commands"
+        );
+        p.submit_draft(window, cx);
+        assert_eq!(
+            p.composer_state.composer.read(cx).value().as_ref(),
+            "/app:new"
+        );
+    });
+    cx.run_until_parked();
+    panel.read_with(cx, |p, cx| {
+        assert!(p.composer_state.composer.read(cx).value().is_empty())
+    });
+    assert_eq!(&*sent.borrow(), &["/agent:new ".to_string()]);
+    assert_eq!(created.get(), 1);
+    assert!(
+        backend.command_rx.lock().unwrap().try_recv().is_err(),
+        "explicit unsupported app compact cannot fall back to Agent compact"
+    );
 }
 
 #[gpui_kit::test]

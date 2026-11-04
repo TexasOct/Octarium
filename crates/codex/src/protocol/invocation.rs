@@ -31,10 +31,12 @@ impl Projection {
         if self.returned_commands.contains(&key) {
             return Ok(vec![]);
         }
-        if !receipt["output"].is_string() && !receipt["output"].is_array() {
-            return Err("invalid command invocation output receipt".into());
-        }
-        let (tool_name, _, result, _) =
+        let result = match &receipt["output"] {
+            Value::String(text) => json!({"content":[{"type":"text","text":text}]}),
+            Value::Array(content) => json!({"content":content}),
+            _ => return Err("invalid command invocation output receipt".into()),
+        };
+        let (tool_name, _, _, _) =
             crate::tools::facts(item).ok_or("invocation receipt without command facts")?;
         let tool_call_id = crate::tools::key(&self.thread, turn, call);
         let mut presentation = crate::tools::presentation(item);

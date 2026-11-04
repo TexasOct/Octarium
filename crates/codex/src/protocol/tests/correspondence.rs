@@ -31,6 +31,81 @@ fn terminal(p: &mut Projection, state: &mut ConversationState, turn: &str, statu
         state.apply(event);
     }
 }
+
+#[test]
+fn output_only_snapshot_enters_as_one_completed_result() {
+    let mut p = projection();
+    let params = json!({"threadId":"thread","turnId":"turn","item":{"id":"result","type":"functionCallOutput","name":"tool","output":"returned body"}});
+    let events = p.notification("item/started", &params).unwrap();
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            SessionEvent::ToolStart { .. } | SessionEvent::ToolEnd { .. }
+        )),
+        "an output-only record has no native call identity"
+    );
+    let history = p.history(None).unwrap();
+    assert_eq!(history.entries.len(), 1);
+    let SessionEntryKind::Message(message) = &history.entries[0].kind else {
+        panic!("expected a completed result");
+    };
+    assert_eq!(message.state, Some(ActivityState::Succeeded));
+    assert_eq!(message.plain_text(), "returned body");
+    assert!(message.tool_call_id.is_none());
+    assert!(p.items.is_empty());
+    assert!(
+        p.notification("item/completed", &params)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn terminal_tool_snapshot_enters_the_stream_as_completed() {
+    for (status, exit_code, expected) in [
+        ("completed", 0, ActivityState::Succeeded),
+        ("failed", 7, ActivityState::Failed),
+    ] {
+        let mut p = projection();
+        let item = json!({"id":"tool","type":"commandExecution","command":"work","status":status,"aggregatedOutput":"result","exitCode":exit_code,"durationMs":12});
+        let params = json!({"threadId":"thread","turnId":"turn","item":item});
+        let events = p.notification("item/started", &params).unwrap();
+        assert!(
+            events.iter().any(|event| matches!(event,
+                SessionEvent::ToolEnd { state, .. } if *state == expected
+            )),
+            "an already terminal snapshot must not enter as Running: {events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, SessionEvent::ToolStart { .. }))
+        );
+        assert!(p.items.is_empty());
+        assert_eq!(p.active_bytes, 0);
+        assert_eq!(p.history(None).unwrap().entries.len(), 2);
+        assert!(
+            p.notification("item/completed", &params)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    let mut p = projection();
+    let events = p.notification("item/started", &json!({"threadId":"thread","turnId":"turn","item":{"id":"active","type":"commandExecution","command":"work","status":"inProgress","aggregatedOutput":"partial output"}})).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::ToolStart { .. }))
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::ToolEnd { .. }))
+    );
+    assert!(p.history(None).unwrap().entries.is_empty());
+}
+
 #[test]
 fn interrupted_item_is_not_reconciled_with_identical_item_in_a_later_turn() {
     let mut p = projection();

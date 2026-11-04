@@ -148,6 +148,204 @@ fn long_model_and_factual_context_keep_toolbar_lanes_inside_both_appearances(
 }
 
 #[gpui_kit::test]
+fn full_acp_controls_remain_bounded_at_narrow_width_and_large_text(cx: &mut TestAppContext) {
+    use minipi_agent_protocol::{SessionSettingsFacts, ThinkingLevel};
+    use minipi_backend::sessions::{SettingsFailure, SettingsFailureKind};
+    use minipi_domain::session::settings::SessionOption;
+    let (mut source, resource, panel, cx) = super::setup_source(cx, 0);
+    source.resource.attach_runtime(1).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Running);
+    source.agent = Some("acp".into());
+    source.agents = vec![minipi_api::snapshots::AgentOption::new(
+        "acp",
+        "Codex ACP with an intentionally long agent label",
+        true,
+        None,
+    )];
+    source.session_settings_required = true;
+    let mut selection = super::decode_agent_selection(serde_json::json!({
+        "sessionId":"session-probe",
+        "model":{"provider":"acp","id":"long-model","name":"A very long ACP model label for a narrow toolbar","reasoning":true},
+        "thinkingLevel":"high"
+    })).unwrap();
+    selection.settings = Some(
+        SessionSettingsFacts::discovered(9, vec![], true, true)
+            .with_options(vec![SessionOption::boolean("fast", "Fast mode", false)]),
+    );
+    source.resource.settings.levels_model = selection.model.as_ref().map(|model| model.identity());
+    source.resource.settings.levels = vec![ThinkingLevel::High];
+    source.resource.settings.confirmed = Some(selection);
+    source.resource.settings.runtime_confirmed = true;
+    source.resource.settings.failure = Some(SettingsFailure {
+        kind: SettingsFailureKind::Read,
+        detail: "fixture read refused".into(),
+    });
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    super::focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("retain complete ACP draft", cx));
+    cx.update(|_, cx| crate::theme::register_themes(cx));
+    let editor = panel.read_with(cx, |panel, _| panel.composer_state.composer.clone());
+    for locale in [
+        crate::domain::settings::locale::SupportedLocale::EnUs,
+        crate::domain::settings::locale::SupportedLocale::ZhCn,
+    ] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        for appearance in [
+            crate::theme::AppearancePreference::Light,
+            crate::theme::AppearancePreference::Dark,
+        ] {
+            for rem in [16., 20.] {
+                cx.update(|window, cx| {
+                    crate::theme::apply_theme(
+                        crate::theme::ThemePreset::Teal,
+                        appearance,
+                        window,
+                        cx,
+                    );
+                    gpui_kit::component::Theme::global_mut(cx).font_size = px(rem);
+                    window.set_rem_size(px(rem));
+                    cx.notify(panel.entity_id());
+                });
+                for width in [1120., 560., 1120.] {
+                    cx.simulate_resize(size(px(width), px(900.)));
+                    for _ in 0..4 {
+                        paint(&panel, cx);
+                    }
+                    cx.update(|window, _| {
+                        let frame = window.find("session-composer-column").bounds();
+                        assert!(
+                            window
+                                .try_find("session-composer-additional-settings")
+                                .is_none()
+                        );
+                        let toolbar = window.find("session-composer-toolbar").bounds();
+                        let input = window.find("session-composer-input").bounds();
+                        assert!(input.bottom() <= toolbar.top());
+                        assert!(window.try_find("session-token-usage").is_none());
+                        assert!(window.try_find("session-context-inspect").is_none());
+                        let agent = window.find("session-agent").bounds();
+                        let model = window.find("session-model-context").bounds();
+                        let thinking = window.find("session-thinking-level").bounds();
+                        assert!(agent.right() <= model.left());
+                        assert!(model.right() <= thinking.left());
+                        assert_eq!(agent.center().y, model.center().y);
+                        assert_eq!(model.center().y, thinking.center().y);
+                        let viewport = window.find("session-composer-settings").bounds();
+                        let stop = window.find("session-stop").bounds();
+                        assert!(viewport.left() >= toolbar.left());
+                        assert!(
+                            viewport.right() <= stop.left(),
+                            "settings cannot cover actions"
+                        );
+                        let mut primary = Vec::new();
+                        for id in [
+                            "session-attach-images",
+                            "session-stop",
+                            "session-composer-send",
+                        ] {
+                            let bounds = window.find(id).bounds();
+                            assert!(
+                                bounds.size.width > px(0.) && bounds.size.height > px(0.),
+                                "{id} remains operable"
+                            );
+                            assert!(
+                                bounds.left() >= toolbar.left()
+                                    && bounds.right() <= toolbar.right(),
+                                "{id}: {bounds:?} within {toolbar:?}"
+                            );
+                            assert!(
+                                bounds.top() >= toolbar.top()
+                                    && bounds.bottom() <= toolbar.bottom()
+                            );
+                            assert_eq!(
+                                bounds.center().y,
+                                agent.center().y,
+                                "{id} stays on the same row"
+                            );
+                            primary.push(bounds);
+                        }
+                        for (index, left) in primary.iter().enumerate() {
+                            for right in &primary[index + 1..] {
+                                assert!(
+                                    left.right() <= right.left()
+                                        || right.right() <= left.left()
+                                        || left.bottom() <= right.top()
+                                        || right.bottom() <= left.top(),
+                                    "toolbar controls cannot overlap: {left:?} {right:?}"
+                                );
+                            }
+                        }
+                        assert!(
+                            frame.left() >= px(0.) && frame.right() <= window.viewport_size().width
+                        );
+                        assert!(frame.bottom() <= window.viewport_size().height);
+                    });
+                    // An actual narrow Dock pane cannot fit every trigger at
+                    // once. The single-row viewport must reveal each retained
+                    // keyboard target without moving or covering Stop/Send.
+                    for (control, id) in [
+                        (
+                            crate::panel::settings::toolbar::Control::Agent,
+                            "session-agent",
+                        ),
+                        (
+                            crate::panel::settings::toolbar::Control::Model,
+                            "session-model-context",
+                        ),
+                        (
+                            crate::panel::settings::toolbar::Control::Thinking,
+                            "session-thinking-level",
+                        ),
+                        (
+                            crate::panel::settings::toolbar::Control::Options,
+                            "session-options-trigger",
+                        ),
+                        (
+                            crate::panel::settings::toolbar::Control::Retry,
+                            "session-settings-retry",
+                        ),
+                    ] {
+                        panel.update_in(cx, |panel, window, cx| {
+                            panel.settings_toolbar.focus(control).focus(window, cx);
+                        });
+                        for _ in 0..4 {
+                            paint(&panel, cx);
+                        }
+                        cx.update(|window, _| {
+                            let viewport = window.find("session-composer-settings").bounds();
+                            let bounds = window.find(id).bounds();
+                            assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+                            assert!(
+                                bounds.left() >= viewport.left()
+                                    && bounds.right() <= viewport.right(),
+                                "keyboard target {id}: {bounds:?} inside {viewport:?}"
+                            );
+                            assert_eq!(
+                                bounds.center().y,
+                                window.find("session-stop").bounds().center().y
+                            );
+                            let send = window.find("session-composer-send").bounds();
+                            assert!(viewport.right() <= send.left());
+                        });
+                    }
+                    assert_eq!(
+                        super::visible_draft(&panel, cx),
+                        "retain complete ACP draft"
+                    );
+                    assert_eq!(
+                        editor.entity_id(),
+                        panel.read_with(cx, |panel, _| panel.composer_state.composer.entity_id())
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn visible_frame_padding_acquires_the_retained_content_sized_editor(cx: &mut TestAppContext) {
     let (_, panel, cx) = setup(cx, 0);
     activate(&panel, true, cx);

@@ -74,6 +74,12 @@ pub enum ExecutionSource {
 }
 
 pub trait AgentCatalog: Send + Sync {
+    /// This implementation cannot hydrate dormant history without activating its
+    /// native conversation. Opening must not launch it: explicit runtime admission
+    /// and the correlated history bootstrap own that effect instead.
+    fn requires_runtime_history(&self, _session: &SessionId) -> bool {
+        false
+    }
     /// Called only after discovery request/workspace fences have been accepted.
     fn admit_sessions(
         &self,

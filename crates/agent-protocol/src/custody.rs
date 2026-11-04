@@ -3,13 +3,72 @@
 //! A transport receipt establishes acceptance, not delivery or semantic command
 //! completion. Optional custody protects responses across stop/replacement until
 //! the consumer has routed them or established a physical join/drain barrier.
-//! Absence supplies no proof: it can never mean "drained".
+//! Absence supplies no proof: it can never mean "drained". Host-managed FIFO
+//! transactions additionally require an owned dispatch hold, acquired before
+//! runtime send can poll pending turn completion and retained through recovery.
 
 use minipi_domain::SessionId;
 
 use crate::Generation;
 
+mod dispatch;
+mod gate;
+pub use dispatch::QueueDispatchHold;
+pub use gate::QueueDispatchGate;
+
+/// Whether automatic queue dispatch is outside host control, or must be held
+/// during a destructive queue transaction. Response custody alone is not a hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueDispatchPolicy {
+    Remote,
+    HostManaged,
+}
+
 pub trait QueueCustody: Send {
+    /// Existing remote queues retain their native transaction semantics. A host
+    /// FIFO must opt in and implement `hold_dispatch`; never infer this from
+    /// response custody or agent identity.
+    fn dispatch_policy(
+        &mut self,
+        _session: &SessionId,
+        _generation: Generation,
+    ) -> QueueDispatchPolicy {
+        QueueDispatchPolicy::Remote
+    }
+
+    /// Acquire under the runtime lock, before any send/poll may auto-dispatch.
+    /// None is refusal, not an empty or successfully released hold.
+    fn hold_dispatch(
+        &mut self,
+        _session: &SessionId,
+        _generation: Generation,
+    ) -> Option<QueueDispatchHold> {
+        None
+    }
+
+    /// An owned readiness gate for a host-managed queue. Missing is unknown,
+    /// never permission to automatically dispatch. Native remote queues omit it.
+    fn dispatch_gate(
+        &mut self,
+        _session: &SessionId,
+        _generation: Generation,
+    ) -> Option<QueueDispatchGate> {
+        None
+    }
+
+    /// Rebuild one known-unsent occurrence with its original provenance while
+    /// dispatch is held. Host-managed adapters must validate the original receipt;
+    /// remote queues continue through their ordinary prompt send path.
+    fn replay(
+        &mut self,
+        _session: &SessionId,
+        _generation: Generation,
+        _original: &crate::Receipt,
+        _intent: crate::SessionIntent,
+    ) -> Result<crate::Receipt, crate::AgentCommandError> {
+        Err(crate::AgentCommandError::InvalidCommand)
+    }
+
     /// Reserve one owner's custody for this exact session and generation before
     /// sending. Success protects its responses through stop and replacement;
     /// it does not prove delivery. Each successful reservation needs one release.

@@ -149,6 +149,74 @@ only; actions continue to capture exact QueueTargets and obey existing busy and
 mutable guards. Preserve bounded queue scrolling, truncation, localized button
 names/tooltips and keyboard reachability across theme/width changes.
 
+### Capability-aware input and session decisions
+
+One neutral input-policy resolver supplies delivery mode, draft slot, Send label
+and enabled state. The Backend independently revalidates current capability and
+payload policy before effect. ACP active input is FollowUp, never unsupported
+Steer; idle input with an existing host-owned FollowUp queue stays in that lane.
+Stop is independently available. Picker, paste and drop use the same image policy
+and exact aggregate serialized limit; refusal retains existing text and images.
+An invalid retained payload has a persistent localized status explanation next
+to the editor, not only a disabled button or hover tooltip. Send exposes that
+same explanation as its accessible label; removal stays available.
+
+Advertised command inventories replace atomically across query, event and
+bootstrap, including a truthful empty inventory and bounded display-only argument
+hints. Application/Agent collisions require an explicit execution target. Keep
+that target through queue/recovery, invalidate it on editing and revalidate its
+lease/inventory before effect. Completion inserts the command, never its hint as
+arguments. `@` is literal workspace-path text, not implicit upload or reading.
+
+Additional session settings use the retained inline confirmation shelf described
+in the settings contract: original fence, visible session scope, Cancel-first
+focus and no editor submission while pending. Inline permission decisions are a
+separate exact-request channel, never settings or extension-dialog authority;
+only advertised choices can be selected, with no default approval. An actual
+permission deadline settlement retains its generation/request identity across
+snapshot coalescing and announces a localized timeout once without moving focus
+or consuming the draft. Stop, requester cancellation and teardown are not expiry.
+
+An admitted permission decision retains one original completion, retained owner,
+runtime lease, choice and absolute deadline. Internal runtime-poll mutex contention
+is bounded unsent work, not a terminal user-visible Busy result. Revalidate owner,
+lease, request membership and deadline before sending; only this mutex contention
+may defer delivery. Do not replace the completion or extend its deadline. A receipt
+marks downstream acceptance and forbids redispatch, including after unknown outcome.
+Ack is not request settlement: retain no-replay custody until the authoritative
+request disappears or the owner retires. A completed, settled tombstone is no longer
+semantic work and must not suppress the final parent-settlement idle origin.
+
+A paused host-owned queue shows its reason and a guarded explicit Continue action
+for the exact head. Continue routes to the existing queue transaction, not Send,
+and preserves the visible draft. Bounded queue scrolling and independent Stop
+remain reachable. Session-scoped context usage shows actual occupancy/capacity
+without inventing model identity, a model ring or unreported zero consumption.
+Unreported counters are explicit when actual usage is available. Effective
+configuration changes retire old ACP occupancy until a fresh observation;
+identical snapshots do not. Preserve the existing context ring/Info glyphs and
+hover tooltip without introducing button chrome or a separate click inspector.
+No usage observation means no context control; a retired occupancy-only snapshot
+also adds no Info glyph. Actual reported totals remain inspectable after a model
+change, without authorizing a ring from mismatched capacity.
+
+Agent → Connect/Model → Thinking → additional options → Retry share the original
+primary toolbar, alongside attachments and trailing context/Stop/Send. All session
+settings stay in one inline viewport; none creates a supplemental row. Live session
+availability flags supersede static `model_switch` / `thinking_levels` capability
+evidence. Without live facts, static support controls presence, not old recorded
+values or an agent-name branch. Disconnected session-only discovery shows Agent
+and Connect rather than unsupported model/thinking placeholders. Temporary busy
+states preserve supported controls and their existing mutation guards.
+
+The feature-local settings viewport shrinks/truncates labels where possible and
+uses bounded horizontal overflow when the controls cannot fit. Keyboard focus and
+layout/visibility changes reveal the exact focused trigger without continuously
+resetting ordinary wheel scrolling. Keep stock trigger chrome and context glyph /
+hover presentation unchanged. At minimum pane width and larger text, settings,
+independent context/Stop/Send and the retained editor remain reachable without
+changing editor identity or draft ownership.
+
 ## 4. Validation and error matrix
 
 | Condition | Required result |

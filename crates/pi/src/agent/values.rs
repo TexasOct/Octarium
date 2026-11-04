@@ -53,6 +53,7 @@ impl From<a::AvailableModel> for p::AvailableModel {
 impl From<p::SelectionSnapshot> for a::SessionSelection {
     fn from(v: p::SelectionSnapshot) -> Self {
         Self {
+            settings: None,
             session_id: v.session_id,
             model: v.model.map(Into::into),
             thinking_level: v.thinking_level.map(Into::into),

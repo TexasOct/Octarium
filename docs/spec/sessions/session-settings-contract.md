@@ -128,6 +128,56 @@ thinking bootstrap and adapter-owned refusals; it does not advertise full suppor
 Pi's registered profile declares these features, so its confirmation sequence and
 validation remain unchanged. Test-only Pi codec/process dependencies are permitted.
 
+### Session-discovered settings authority
+
+An adapter may supply optional `SessionSettingsFacts` with a configuration
+revision, effective feature availability, model/reasoning choices, input policy,
+additional options and uncertainty-resolution authority. Static capabilities
+promise implemented ports, not that every session exposes every selector. When
+these facts are absent, the existing Pi/native Codex requirements remain intact.
+When present, the complete current snapshot decides whether model and reasoning
+confirmation are required. Missing controls never manufacture a model or `off`.
+
+Keep opaque option/value identities separate from advertised labels, descriptions
+and groups. Preserve server order and primary-selector metadata. Reasoning rows
+are single-line, with advertised descriptions exposed only on hover; absent or
+blank descriptions create neither supporting text nor a tooltip. Model and
+additional-option inline details are unchanged. Only the actual
+primary model/reasoning selectors are excluded from additional options; another
+option of the same category remains accessible. Valid advertised opaque reasoning
+values are selectable for session-discovered controls; Pi's disabled unknown-level
+rule below still applies to its legacy catalog contract. Complete replacement
+retires removed options and choices, rather than merging them back.
+
+Explicit Connect uses the existing runtime-intent owner and sends zero prompts.
+Render, popup opening and offline catalog reads do not create a process. Attached
+bootstrap accounts for correlated selection, applicable levels and history before
+first delivery; an early settings observation is not bootstrap completion and
+cannot replace the native-identity persistence barrier.
+
+Internal runtime-mutex contention may retain a known-unsent selection, levels or
+history read under its original lease, selection context, lifecycle and absolute
+operation deadline. Retrying this local pre-send admission neither resets the
+budget nor repeats an accepted RPC. Bootstrap gets a receipt only after actual
+transport acceptance. An adapter refusal (including Busy or backpressure) remains
+a failure; it is not reclassified as lock contention. Setters and accepted reads
+are never replayed by this mechanism.
+
+Session-discovered mutations capture the original runtime lease and configuration
+revision and revalidate advertised membership before transport and confirmation.
+All generic options, including legacy modes and booleans, require a visible
+session-only decision. Cancel has initial focus; Escape cancels; editor submission
+cannot apply the decision. Apply retains the original fence, never rebases it.
+Stale authority, deactivation or closing dismisses it without a setter. This
+uniform rule does not infer safety from untrusted labels or categories.
+
+A successful enqueue is not remote confirmation. Config mutations use their
+actual correlated outcomes and complete returned snapshot; legacy mode success
+also needs a matching authoritative mode observation. Failure/timeout retains an
+unknown outcome when effect cannot be excluded. Cached reads cannot resolve that
+uncertainty, and Retry never replays a setter. These facts are session-only, not
+project defaults, persisted launch preferences or another settings engine.
+
 ### Codex live-settings authority
 
 Codex normalizes its own installed-version protocol rather than translating Pi
@@ -164,7 +214,7 @@ for the installed/deterministic evidence boundary.
 
 `SessionSettings.confirmed` holds the attached runtime's snapshot independently of recorded history markers. `runtime_confirmed` indicates whether that snapshot still belongs to an attached runtime. The toolbar prefers attached confirmation, then transient local selection, then recorded history. Local selection never sets `runtime_confirmed`. After release, retain the effective selection transiently and invalidate generation-bound levels. Startup fallback/clamping can disagree with history; history must not replace runtime confirmation. The composer has no Last Known footer.
 
-Opening or restoring a tab never starts Pi RPC. Dormant Refresh/Retry loads SDK catalogs; model/thinking intents validate against SDK-supplied per-model capabilities and update only the originating resource. Explicit local choices survive late catalog/default and history results. Capture selection at actual prompt startup and pass separate `--provider`, `--model`, and `--thinking` argv values before flushing any prompt. Opening/load tokens reject closed/reopened resources, superseded catalogs, runtime attachment, and advanced history. History failures must not finish the independent catalog operation. Tests inject catalogs instead of reading developer stores.
+Opening or restoring a tab never starts Pi RPC. Dormant Refresh/Retry loads SDK catalogs; model/thinking intents validate against SDK-supplied per-model capabilities and update only the originating resource. Explicit local choices survive late catalog/default and history results. For Agents with offline settings discovery, capture selection at actual prompt startup and pass separate `--provider`, `--model`, and `--thinking` argv values before flushing any prompt. Session-discovered Agents instead launch without replaying cached provider/model/thinking choices; those retained values are display evidence only until the connected session reports its effective configuration. Its first input can own connection and correlated bootstrap without a separate Connect action. Opening/load tokens reject closed/reopened resources, superseded catalogs, runtime attachment, and advanced history. History failures must not finish the independent catalog operation. Tests inject catalogs instead of reading developer stores.
 
 Resolve project trust before applying project settings, using Pi's noninteractive resolver and read-only trust snapshots. Do not create trust locks. Dormant catalogs execute extension factories through native Pi services, including asynchronous provider and virtual-model registration; they do not create an AgentSession or emit session lifecycle events. Surface settings and extension loading/registration diagnostics through read failure and Retry. Individual live provider refresh failures are nonfatal: retain the SDK's available catalog and log each provider diagnostic to stderr. Virtual selection uses registered catalog facts, including unavailable models: a registered virtual marker holds across physical replies, while a removed registration falls back to the physical answer. For saved messages without a thinking marker, use global/`medium` continuation thinking, independently of new/model-switch per-model defaults. Avoid inferring fallback thinking from an unavailable model. Pending opening reads do not consume supervisor-contention retries or lose the first deferred prompt.
 

@@ -286,7 +286,7 @@ impl SessionsHandle {
                 owner.borrow_mut().rename_session(id, name, saved).is_ok()
             })
         });
-        panel.update(cx, |panel, _| {
+        panel.update(cx, |panel, cx| {
             panel.rename_sink = Some(rename);
             panel.completion_backend = {
                 let controller = self.controller.borrow();
@@ -294,6 +294,8 @@ impl SessionsHandle {
                     .typed_backend_handle()
                     .zip(controller.backend_key(&panel.session_id).ok())
             };
+            panel.prune_permission_responses(cx);
+            panel.sync_completion_runtime(cx);
             panel.set_submit_sink(submit);
             panel.set_image_submit_sink(images);
             panel.set_settings_sink(settings);

@@ -1,4 +1,5 @@
 //! Shared widgets. Feature owners retain state, policy and callbacks.
+pub mod activity;
 pub mod clipboard;
 pub mod controls;
 pub mod dialog;

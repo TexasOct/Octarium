@@ -56,12 +56,42 @@ struct UsageDetails {
     latest: String,
     cumulative: String,
     note: String,
+    counters_available: bool,
+    context: String,
     rows: [UsageRow; 6],
 }
 
 impl UsageDetails {
     fn render(&self, separated: bool, cx: &App) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
+        if !self.counters_available {
+            return div()
+                .id("session-usage-unavailable")
+                .v_flex()
+                .gap_3()
+                .text_color(tokens.on_surface_variant)
+                .when(separated, |section| {
+                    section
+                        .pt_3()
+                        .border_t_1()
+                        .border_color(tokens.outline_variant)
+                })
+                .child(
+                    div()
+                        .id("session-context-observed")
+                        .aria_label(self.context.clone())
+                        .child(self.context.clone())
+                        .test_support(),
+                )
+                .child(
+                    div()
+                        .id("session-usage-note")
+                        .aria_label(self.note.clone())
+                        .child(self.note.clone())
+                        .test_support(),
+                )
+                .test_support();
+        }
         let mono = gpui_kit::component::Theme::global(cx)
             .mono_font_family
             .clone();
@@ -168,15 +198,23 @@ impl SessionPanel {
     ) -> gpui_kit::AnyElement {
         let resource = self.resource.read(cx);
         let conversation = resource.conversation();
-        let usage = conversation.and_then(|conversation| conversation.usage.as_ref());
+        let usage = conversation.and_then(|conversation| conversation.usage.clone());
         // Only the ring needs a matching model and capacity. Cumulative usage
         // remains inspectable when occupancy is unavailable or the model changed.
         let occupancy = conversation
             .and_then(|conversation| conversation.context_tokens)
             .zip(self.context_window(cx).filter(|window| *window > 0))
-            .filter(|_| usage.is_none_or(|usage| self.usage_matches_selection(usage, cx)));
+            .filter(|_| {
+                usage
+                    .as_ref()
+                    .is_none_or(|usage| self.usage_matches_selection(usage, cx))
+            });
         let Some((used, window)) = occupancy else {
             return usage
+                .as_ref()
+                .filter(|usage| {
+                    usage.counters_available != Some(false) || usage.context_tokens.is_some()
+                })
                 .map(|usage| self.render_usage_details(usage, cx))
                 .unwrap_or_else(|| div().into_any_element());
         };
@@ -202,7 +240,7 @@ impl SessionPanel {
             &[("percent", UiValue::Text(percent_text.clone()))],
         );
         let title = self.text(MessageId::SessionContextTitle);
-        let usage_details = usage.map(|usage| self.usage_details(usage));
+        let usage_details = usage.as_ref().map(|usage| self.usage_details(usage));
         let detail = self.locale.tr(
             MessageId::SessionContextDetail,
             &[
@@ -303,11 +341,15 @@ impl SessionPanel {
     fn render_usage_details(
         &self,
         usage: &minipi_domain::session::usage::UsageSnapshot,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let tokens = MaterialTokens::current(cx);
         let details = self.usage_details(usage);
-        let label = self.text(MessageId::SessionTokenUsageTitle);
+        let label = if usage.counters_available == Some(false) {
+            details.context.clone()
+        } else {
+            self.text(MessageId::SessionTokenUsageTitle)
+        };
         div()
             .id("session-token-usage")
             .size(super::super::composer::COMPOSER_ACTION_SIZE)
@@ -384,7 +426,29 @@ impl SessionPanel {
         UsageDetails {
             latest: self.text(MessageId::SessionTokenUsageLatestLabel),
             cumulative: self.text(MessageId::SessionTokenUsageTotalLabel),
-            note: self.text(MessageId::SessionTokenUsageNote),
+            note: self.text(if usage.counters_available == Some(false) {
+                MessageId::SessionUsageCountersUnavailable
+            } else {
+                MessageId::SessionTokenUsageNote
+            }),
+            counters_available: usage.counters_available != Some(false),
+            context: match (
+                usage.context_tokens,
+                usage.context_window.filter(|window| *window > 0),
+            ) {
+                (Some(used), Some(window)) => self.locale.tr(
+                    MessageId::SessionContextObserved,
+                    &[
+                        ("used", UiValue::Text(compact_tokens(used))),
+                        ("window", UiValue::Text(compact_tokens(window))),
+                    ],
+                ),
+                (Some(used), None) => self.locale.tr(
+                    MessageId::SessionContextUsedOnly,
+                    &[("used", UiValue::Text(compact_tokens(used)))],
+                ),
+                _ => self.text(MessageId::SessionContextUnavailable),
+            },
             rows,
         }
     }

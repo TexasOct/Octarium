@@ -122,6 +122,11 @@ impl SessionResource {
         self.snapshot().map(|snapshot| &snapshot.settings)
     }
 
+    pub(crate) fn permissions(&self) -> &[minipi_domain::session::permission::PermissionRequest] {
+        self.snapshot()
+            .map_or(&[], |snapshot| snapshot.permissions.as_slice())
+    }
+
     pub fn drafts(&self) -> &ConversationDrafts {
         self.presentation.drafts()
     }
@@ -201,10 +206,131 @@ impl SessionResource {
         &self.summary().runtime_state
     }
 
+    pub(crate) fn delivery(&self) -> crate::input_policy::Delivery {
+        let settings_blocked = self.settings().is_some_and(|settings| {
+            settings.operation.is_some()
+                || settings.failure.as_ref().is_some_and(|failure| {
+                    matches!(
+                        failure.code,
+                        minipi_api::ErrorCode::SynchronizationFailed
+                            | minipi_api::ErrorCode::UnknownOutcome
+                    )
+                })
+        });
+        crate::input_policy::resolve(
+            self.runtime_state(),
+            match self.composer_mode() {
+                ComposerMode::Steer => DraftMode::Steer,
+                ComposerMode::FollowUp => DraftMode::FollowUp,
+            },
+            self.snapshot()
+                .and_then(|snapshot| snapshot.input_capabilities),
+            self.snapshot().is_some_and(|snapshot| {
+                snapshot.queue_state.is_some()
+                    && snapshot
+                        .queue
+                        .iter()
+                        .any(|item| item.mode == minipi_api::commands::PromptMode::FollowUp)
+            }),
+            self.is_read_only_history()
+                || self.transition_prepared()
+                || !matches!(self.close_phase(), ClosePhase::Open)
+                || settings_blocked,
+        )
+    }
+
+    /// Revalidate the current lease's negotiated policy. A disconnected draft
+    /// can stage images for the original input's automatic connection; Backend
+    /// must discover and validate them before sending. An attached session with
+    /// a missing policy still fails closed, never using a retired observation.
+    pub(crate) fn validate_input(
+        &self,
+        text: &str,
+        images: &[minipi_domain::session::PromptImage],
+    ) -> Result<(), minipi_domain::session::prompt::PromptInputError> {
+        use minipi_domain::session::prompt::{CommandTarget, PromptInputError, targeted_command};
+        if let Some(target) =
+            targeted_command(text).map_err(|_| PromptInputError::CommandTargetInvalid)?
+        {
+            if target.target() == CommandTarget::Application {
+                // The panel's application-command owner validates this route
+                // before ordinary submission. Backend/adapters reject it if a
+                // caller bypasses that owner; presentation must not disable its Send.
+                return Ok(());
+            }
+            if !self.supports_command_targets() {
+                return Err(PromptInputError::CommandTargetUnsupported);
+            }
+            let current = self
+                .snapshot()
+                .zip(
+                    self.typed_observation()
+                        .and_then(|observation| observation.lease.as_ref()),
+                )
+                .filter(|(snapshot, lease)| {
+                    snapshot.key == lease.session && snapshot.generation == Some(lease.generation)
+                });
+            if !current
+                .and_then(|(snapshot, _)| snapshot.commands.as_ref())
+                .is_some_and(|inventory| {
+                    inventory
+                        .commands
+                        .iter()
+                        .any(|command| command.name == target.name())
+                })
+            {
+                return Err(PromptInputError::CommandUnavailable);
+            }
+        }
+        let Some(settings) = self.settings() else {
+            return Ok(());
+        };
+        let input = settings
+            .confirmed_lease
+            .as_ref()
+            .and(settings.session_settings.as_ref())
+            .and_then(|facts| facts.input);
+        match input {
+            Some(policy) => policy.validate(text, images),
+            None if settings.session_settings_required
+                && !images.is_empty()
+                && self.runtime_generation().is_some() =>
+            {
+                Err(PromptInputError::DiscoveryRequired)
+            }
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn supports_command_targets(&self) -> bool {
+        self.snapshot()
+            .and_then(|snapshot| snapshot.input_capabilities)
+            .is_some_and(|capabilities| capabilities.command_targets)
+    }
+
+    pub(crate) fn supports_compaction(&self) -> bool {
+        self.snapshot()
+            .and_then(|snapshot| snapshot.input_capabilities)
+            .is_some_and(|capabilities| capabilities.compaction)
+    }
+
+    pub(crate) fn images_available(&self) -> bool {
+        let Some(settings) = self.settings() else {
+            return true;
+        };
+        settings
+            .confirmed_lease
+            .as_ref()
+            .and(settings.session_settings.as_ref())
+            .and_then(|facts| facts.input)
+            .map_or(
+                !settings.session_settings_required || self.runtime_generation().is_none(),
+                |policy| policy.images,
+            )
+    }
+
     pub(crate) fn uses_queue_drafts(&self) -> bool {
-        !self.is_read_only_history()
-            && self.runtime_state().blocks_archive()
-            && !matches!(self.runtime_state(), RuntimeState::Starting)
+        self.delivery().slot != DraftMode::Prompt
     }
 
     pub fn has_active_work(&self) -> bool {

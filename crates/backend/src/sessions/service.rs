@@ -92,8 +92,10 @@ impl HistoryPreviewPolicy {
 
 /// Absolute budget for an exact-generation stop and its acknowledgement.
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(10);
-/// A start worker may be delayed by filesystem I/O or another session's stop.
-pub const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// Absolute cold-start budget, including worker scheduling, filesystem/SDK
+/// discovery and the adapter handshake. Keep this outside adapters' own budgets;
+/// timeout still retires the original worker and stops any late generation.
+pub const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// Maximum events moved from a retained poll batch per drain.
 pub const EVENT_QUOTA: usize = 64;
 /// Reserve lifecycle progress independently of a busy event stream.
@@ -155,6 +157,7 @@ pub enum ExecutionReady {
 #[derive(Clone, Debug)]
 pub(crate) enum PromptFailure {
     Feedback(ExecutionFeedback),
+    Input(minipi_domain::session::prompt::PromptInputError),
     StaleGeneration,
     DeadlineExceeded,
 }
@@ -245,6 +248,11 @@ struct OwnedSession {
     host: SessionRuntimeHost<ExecutionFeedback>,
     start_attempt: Option<StartAttemptObservation>,
     prompt_ready: Option<u64>,
+    /// Derived admission fact, never a second settings/configuration owner.
+    prompt_input: Option<(u64, minipi_domain::session::prompt::PromptInputPolicy)>,
+    prompt_settings_ready: Option<u64>,
+    /// Shared generation-local denial works even while a poll owns the runtime.
+    queue_dispatch_gate: Option<(u64, minipi_agent_protocol::QueueDispatchGate)>,
     startup_selection: Option<RecordedSelection>,
     delivered_prompt_lease: Option<RuntimeLease>,
     prompt_failure: Option<(u64, PromptFailure)>,
@@ -278,6 +286,16 @@ pub(crate) struct ReleaseOwnership {
     generation: Option<u64>,
     start: Option<u64>,
     retiring: Option<RetiringStart>,
+}
+
+pub(crate) enum CommandAttemptError {
+    MutexWouldBlock,
+    Refused(ExecutionFeedback),
+}
+impl From<ExecutionFeedback> for CommandAttemptError {
+    fn from(error: ExecutionFeedback) -> Self {
+        Self::Refused(error)
+    }
 }
 
 pub(crate) enum InspectionAttemptError {
@@ -384,6 +402,7 @@ pub struct RuntimeService<A> {
     logger: Option<minipi_logging::Logger>,
     last_diagnostic_generation: u64,
     service: ServiceId,
+    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
     prompt_delivery_paused: bool,
     sessions: HashMap<SessionId, OwnedSession>,
     /// Exact receipts detached from expired observers. This is the sole receipt-ID
@@ -392,6 +411,13 @@ pub struct RuntimeService<A> {
     queue_owners: Vec<(minipi_api::RequestId, RuntimeLease, Instant)>,
     queue_custody_releases: Vec<RuntimeLease>,
     queue_pinned_owners: Vec<(minipi_api::RequestId, RuntimeLease)>,
+    /// Original transaction authority, retained across detached late receipts.
+    /// The owned token never borrows the supervisor or a replacement generation.
+    queue_dispatch_holds: Vec<(
+        minipi_api::RequestId,
+        RuntimeLease,
+        minipi_agent_protocol::QueueDispatchHold,
+    )>,
     runtime: Arc<Mutex<A>>,
     session_root: PathBuf,
     events: VecDeque<RuntimeEvent>,
@@ -650,6 +676,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
     pub(crate) fn begin_retirement(&mut self) {
         self.retiring = true;
+        for owned in self.sessions.values() {
+            if let Some((_, gate)) = &owned.queue_dispatch_gate {
+                gate.set_authority(None, false);
+            }
+        }
     }
 
     pub(crate) fn retirement_started(&self) -> bool {
@@ -761,14 +792,19 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let (stop_tx, stop_rx) = mpsc::channel();
         let (start_tx, start_rx) = mpsc::channel();
         let (setup_tx, setup_rx) = mpsc::channel();
+        let permission_consumer = minipi_domain::session::permission::PermissionConsumer::default();
+        let mut runtime = runtime;
+        runtime.set_permission_consumer(permission_consumer.clone());
         Self {
             service,
+            permission_consumer,
             prompt_delivery_paused: false,
             sessions: HashMap::new(),
             queue_physical: Vec::new(),
             queue_owners: Vec::new(),
             queue_custody_releases: Vec::new(),
             queue_pinned_owners: Vec::new(),
+            queue_dispatch_holds: Vec::new(),
             logger: None,
             last_diagnostic_generation: 0,
             runtime: Arc::new(Mutex::new(runtime)),
@@ -814,6 +850,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
+    pub(crate) fn permission_consumer(
+        &self,
+    ) -> minipi_domain::session::permission::PermissionConsumer {
+        self.permission_consumer.clone()
+    }
     pub fn with_agent_profile(
         mut self,
         profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
@@ -1032,6 +1073,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.sessions.entry(id).or_insert_with(|| OwnedSession {
             host: SessionRuntimeHost::default(),
             prompt_ready: None,
+            prompt_input: None,
+            prompt_settings_ready: None,
+            queue_dispatch_gate: None,
             startup_selection: None,
             delivered_prompt_lease: None,
             prompt_failure: None,
@@ -1416,9 +1460,36 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .get(id)
             .and_then(|owned| owned.host.pending.get(request))
             .is_none_or(|receipt| {
-                !matches!(receipt.kind.as_str(), "clear_queue" | "abort" | "prompt")
-                    || command.is_none_or(|command| command == receipt.kind)
+                !matches!(
+                    receipt.kind.as_str(),
+                    "clear_queue" | "abort" | "resume_queue" | "prompt"
+                ) || command.is_none_or(|command| command == receipt.kind)
             })
+    }
+
+    pub(crate) fn queue_payload_matches(
+        &self,
+        id: &SessionId,
+        request: &str,
+        response: &minipi_agent_protocol::AgentResponse,
+    ) -> bool {
+        self.sessions
+            .get(id)
+            .and_then(|owned| owned.host.pending.get(request))
+            .is_none_or(|receipt| {
+                receipt.kind != "resume_queue" || Self::resume_response_is_conclusive(response)
+            })
+    }
+
+    fn resume_response_is_conclusive(response: &minipi_agent_protocol::AgentResponse) -> bool {
+        !matches!(
+            response.payload,
+            minipi_agent_protocol::ResponsePayload::UnknownOutcome
+        ) && (!response.success
+            || matches!(
+                response.payload,
+                minipi_agent_protocol::ResponsePayload::Ack
+            ))
     }
 
     pub fn correlate(&mut self, id: &SessionId, request_id: &str) -> Option<PendingCommand> {
@@ -1492,6 +1563,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         intent: &SessionIntent,
     ) -> Result<(), RuntimeCommandError> {
+        intent.validate_command_target(
+            self.session_profile(id)
+                .map_or_else(minipi_agent_protocol::AgentCapabilities::none, |profile| {
+                    profile.capabilities()
+                }),
+        )?;
         match intent.required_capability() {
             Some(capability) => self.validate_capability(id, capability),
             None => Ok(()),
@@ -1523,8 +1600,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         command: SessionIntent,
     ) -> Result<String, ExecutionFeedback> {
+        self.try_send_command(id, command)
+            .map_err(|error| match error {
+                CommandAttemptError::MutexWouldBlock => ExecutionFeedback::Busy,
+                CommandAttemptError::Refused(error) => error,
+            })
+    }
+
+    /// Distinguish internal lock contention before any command effect from an
+    /// agent refusal. Only the former authorizes a retained unsent read retry.
+    pub(crate) fn try_send_command(
+        &mut self,
+        id: &SessionId,
+        command: SessionIntent,
+    ) -> Result<String, CommandAttemptError> {
         if self.release_in_flight(id) {
-            return Err(ExecutionFeedback::Stopping);
+            return Err(ExecutionFeedback::Stopping.into());
         }
         let kind = command.name().to_owned();
         if self.queue_control_pending(id)
@@ -1536,7 +1627,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     | "get_available_thinking_levels"
             )
         {
-            return Err(ExecutionFeedback::Busy);
+            return Err(ExecutionFeedback::Busy.into());
         }
         let cursor = matches!(
             &command,
@@ -1545,7 +1636,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         );
         if !self.sessions.contains_key(id) {
-            return Err(ExecutionFeedback::NotOpen);
+            return Err(ExecutionFeedback::NotOpen.into());
         }
         self.validate_intent(id, &command)
             .map_err(ExecutionFeedback::from)?;
@@ -1558,11 +1649,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .send(id, command)
                 .map(|receipt| receipt.0)
                 .map_err(Into::into),
-            Err(TryLockError::WouldBlock) => Err(ExecutionFeedback::Busy),
+            Err(TryLockError::WouldBlock) => return Err(CommandAttemptError::MutexWouldBlock),
             Err(TryLockError::Poisoned(_)) => Err(ExecutionFeedback::Disconnected),
         };
         let Some(owned) = self.sessions.get_mut(id) else {
-            return Err(ExecutionFeedback::NotOpen);
+            return Err(ExecutionFeedback::NotOpen.into());
         };
         match result {
             Ok(request_id) => {
@@ -1587,7 +1678,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             Err(error) => {
                 owned.host.last_feedback = Some(error.clone());
-                Err(error)
+                Err(error.into())
             }
         }
     }
@@ -1697,18 +1788,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 BackendError::new(ErrorCode::Starting, "runtime startup is pending").into(),
             );
         }
+        let command = command.into();
+        // The active prompt may be waiting for this very answer. Only permission
+        // replies bypass the ordinary inspection mutation barrier.
+        let permission = matches!(
+            &command,
+            InspectionTransport::Session(SessionIntent::DecidePermission { .. })
+        );
         if self.queue_control_pending(id)
-            || owned.host.pending_prompt.is_some()
+            || (!permission && owned.host.pending_prompt.is_some())
             || owned.host.pending.values().any(|p| {
-                matches!(
-                    p.kind.as_str(),
-                    "prompt" | "reload" | "new_session" | "switch_session"
-                )
+                matches!(p.kind.as_str(), "reload" | "new_session" | "switch_session")
+                    || (!permission && p.kind == "prompt")
             })
         {
             return Err(BackendError::new(ErrorCode::Busy, "mutation owns the session").into());
         }
-        let command = command.into();
         if let InspectionTransport::Session(intent) = &command {
             self.validate_intent(id, intent)
                 .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
@@ -1978,6 +2073,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         abort: bool,
         deadline: Instant,
     ) -> Result<(), BackendError> {
+        self.send_queue_effect(lease, abort, false, deadline)
+    }
+
+    pub(crate) fn resume_queue(
+        &mut self,
+        lease: &RuntimeLease,
+        deadline: Instant,
+    ) -> Result<(), BackendError> {
+        self.send_queue_effect(lease, false, true, deadline)
+    }
+
+    fn send_queue_effect(
+        &mut self,
+        lease: &RuntimeLease,
+        abort: bool,
+        resume: bool,
+        deadline: Instant,
+    ) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
         let id = &lease.session.session;
         if Instant::now() >= deadline {
@@ -1999,24 +2112,31 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 "prompt or startup owns the session",
             ));
         }
-        if abort {
+        if abort || resume {
             if owned.host.queue_control_deadline != Some(deadline)
-                || owned
-                    .host
-                    .pending
-                    .values()
-                    .any(|p| matches!(p.kind.as_str(), "clear_queue" | "abort"))
+                || owned.host.pending.values().any(|p| {
+                    matches!(p.kind.as_str(), "clear_queue" | "abort" | "resume_queue")
+                            // Only this operation's replay acknowledgement is
+                            // a phase barrier. An active ordinary prompt must
+                            // not prevent Stop from sending its abort.
+                            || (p.kind == "prompt" && p.deadline == deadline)
+                })
             {
                 return Err(BackendError::new(
                     ErrorCode::Rejected,
-                    "clear acknowledgement does not authorize abort",
+                    "queue acknowledgement does not authorize the next phase",
                 ));
             }
         } else if owned.host.queue_control_deadline.is_some()
             || owned.host.pending.values().any(|p| {
                 matches!(
                     p.kind.as_str(),
-                    "clear_queue" | "abort" | "set_model" | "set_thinking_level"
+                    "clear_queue"
+                        | "abort"
+                        | "resume_queue"
+                        | "set_model"
+                        | "set_thinking_level"
+                        | "set_option"
                 )
             })
         {
@@ -2027,6 +2147,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
         let command = if abort {
             SessionIntent::Abort
+        } else if resume {
+            SessionIntent::ResumeQueue
         } else {
             SessionIntent::ClearQueue
         };
@@ -2076,6 +2198,35 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         "queue effect has no reserved original owner",
                     )
                 })?;
+            // Acquire before reserve/send: send may itself poll a completed turn
+            // and automatically dequeue. Custody alone does not inhibit that.
+            let dispatch_hold = if needs_custody
+                && !self
+                    .queue_dispatch_holds
+                    .iter()
+                    .any(|(operation, candidate, _)| operation == &owner && candidate == lease)
+            {
+                let custody = runtime.queue_custody().ok_or_else(|| {
+                    BackendError::new(
+                        ErrorCode::Backpressure,
+                        "exact response custody is unavailable",
+                    )
+                })?;
+                if custody.dispatch_policy(id, lease.generation)
+                    == minipi_agent_protocol::QueueDispatchPolicy::HostManaged
+                {
+                    Some(custody.hold_dispatch(id, lease.generation).ok_or_else(|| {
+                        BackendError::new(
+                            ErrorCode::Backpressure,
+                            "queue dispatch hold is unavailable",
+                        )
+                    })?)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             if needs_custody
                 && !self
                     .queue_pinned_owners
@@ -2094,7 +2245,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         "exact response custody capacity reached",
                     ));
                 }
-                self.queue_pinned_owners.push((owner, lease.clone()));
+                self.queue_pinned_owners
+                    .push((owner.clone(), lease.clone()));
+            }
+            if let Some(hold) = dispatch_hold {
+                self.queue_dispatch_holds.push((owner, lease.clone(), hold));
             }
             runtime
                 .send(id, command)
@@ -2166,7 +2321,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         {
             owned.host.pending.retain(|_, p| {
                 p.deadline != deadline
-                    || !matches!(p.kind.as_str(), "clear_queue" | "abort" | "prompt")
+                    || !matches!(
+                        p.kind.as_str(),
+                        "clear_queue" | "abort" | "resume_queue" | "prompt"
+                    )
             });
             owned.host.queue_control_deadline = None;
         }
@@ -2226,7 +2384,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .iter()
             .filter(|(_, p)| {
                 p.deadline == deadline
-                    && matches!(p.kind.as_str(), "clear_queue" | "prompt" | "abort")
+                    && matches!(
+                        p.kind.as_str(),
+                        "clear_queue" | "prompt" | "abort" | "resume_queue"
+                    )
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -2258,6 +2419,61 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.queue_owners.push((operation, lease, deadline));
     }
 
+    /// A fresh Stop waiting for an older detached response must already inhibit
+    /// automatic dispatch when that older owner's last response releases its hold.
+    /// The successor has its own original deadline, but no send authority yet.
+    pub(crate) fn protect_queue_successor(
+        &mut self,
+        operation: minipi_api::RequestId,
+        lease: &RuntimeLease,
+        deadline: Instant,
+    ) -> Result<(), BackendError> {
+        self.validate_queue_lifecycle(lease)?;
+        if Instant::now() >= deadline {
+            return Err(BackendError::new(
+                ErrorCode::DeadlineExceeded,
+                "queue successor expired",
+            ));
+        }
+        let id = &lease.session.session;
+        let hold = {
+            let mut runtime = self.runtime.try_lock().map_err(|_| {
+                BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
+            })?;
+            if !matches!(runtime.status(id), RuntimeStatus::Running { generation } if generation == lease.generation)
+            {
+                return Err(BackendError::new(
+                    ErrorCode::StaleGeneration,
+                    "runtime changed",
+                ));
+            }
+            let custody = runtime.queue_custody().ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Backpressure,
+                    "exact response custody is unavailable",
+                )
+            })?;
+            if custody.dispatch_policy(id, lease.generation)
+                == minipi_agent_protocol::QueueDispatchPolicy::HostManaged
+            {
+                Some(custody.hold_dispatch(id, lease.generation).ok_or_else(|| {
+                    BackendError::new(
+                        ErrorCode::Backpressure,
+                        "queue successor dispatch hold is unavailable",
+                    )
+                })?)
+            } else {
+                None
+            }
+        };
+        self.own_queue_control(operation.clone(), lease.clone(), deadline);
+        if let Some(hold) = hold {
+            self.queue_dispatch_holds
+                .push((operation, lease.clone(), hold));
+        }
+        Ok(())
+    }
+
     fn detach_owned_queue(&mut self, id: &SessionId, generation: Option<u64>) {
         if let Some((operation, lease, deadline)) = self
             .queue_owners
@@ -2279,6 +2495,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .map(|(operation, _, _)| operation.clone());
         self.queue_owners
             .retain(|(_, candidate, until)| candidate != lease || *until != deadline);
+        if let Some(operation) = &operation {
+            self.queue_dispatch_holds
+                .retain(|(owner, candidate, _)| owner != operation || candidate != lease);
+        }
         // A contended release keeps custody rather than discarding evidence.
         // Retry is harmless; a bounded retired pin may otherwise outlive its
         // semantic owner, so it is also swept by completed_queue_drains.
@@ -2382,10 +2602,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             &p.lease.session.session == id
                 && p.lease.generation == generation
                 && p.pending.get(request).is_some_and(|receipt| {
-                    response
-                        .command
-                        .as_deref()
-                        .is_none_or(|kind| kind == receipt.kind)
+                    (receipt.kind != "resume_queue"
+                        || Self::resume_response_is_conclusive(response))
+                        && response
+                            .command
+                            .as_deref()
+                            .is_none_or(|kind| kind == receipt.kind)
                 })
         })?;
         let slot = &mut self.queue_physical[index];
@@ -2560,9 +2782,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         lease: &RuntimeLease,
         payload: &super::runtime::host::AcceptedPrompt,
+        item_id: &minipi_api::identity::QueueItemId,
         deadline: Instant,
     ) -> Result<(), BackendError> {
         self.validate_queue_lifecycle(lease)?;
+        if item_id.lease() != lease {
+            return Err(BackendError::new(
+                ErrorCode::StaleGeneration,
+                "queue replay item belongs to a different lease",
+            ));
+        }
         if Instant::now() >= deadline {
             return Err(BackendError::new(
                 ErrorCode::DeadlineExceeded,
@@ -2581,6 +2810,27 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         };
         self.validate_intent(id, &command)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
+        let owner = self
+            .queue_owners
+            .iter()
+            .find(|(_, candidate, until)| candidate == lease && *until == deadline)
+            .map(|(operation, _, _)| operation)
+            .ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "queue replay has no reserved original owner",
+                )
+            })?;
+        if !self
+            .queue_pinned_owners
+            .iter()
+            .any(|(operation, candidate)| operation == owner && candidate == lease)
+        {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "queue replay has no original response custody",
+            ));
+        }
         let request = {
             let mut runtime = self.runtime.try_lock().map_err(|_| {
                 BackendError::new(ErrorCode::Busy, "runtime supervisor unavailable")
@@ -2592,19 +2842,45 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     "runtime changed",
                 ));
             }
-            runtime
-                .send(id, command)
-                .map(|receipt| receipt.0)
-                .map_err(|error| {
-                    BackendError::new(
-                        if matches!(error, RuntimeCommandError::Unsupported { .. }) {
-                            ErrorCode::Unsupported
-                        } else {
-                            ErrorCode::Rejected
-                        },
-                        format!("{error:?}"),
-                    )
-                })?
+            let custody = runtime.queue_custody().ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Backpressure,
+                    "queue replay response custody is unavailable",
+                )
+            })?;
+            let host_managed = custody.dispatch_policy(id, lease.generation)
+                == minipi_agent_protocol::QueueDispatchPolicy::HostManaged;
+            if host_managed
+                && !self
+                    .queue_dispatch_holds
+                    .iter()
+                    .any(|(operation, candidate, _)| operation == owner && candidate == lease)
+            {
+                return Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    "queue replay has no original dispatch hold",
+                ));
+            }
+            let sent = if host_managed {
+                custody.replay(
+                    id,
+                    lease.generation,
+                    &minipi_agent_protocol::Receipt::new(&payload.request_id),
+                    command,
+                )
+            } else {
+                runtime.send(id, command)
+            };
+            sent.map(|receipt| receipt.0).map_err(|error| {
+                BackendError::new(
+                    if matches!(error, RuntimeCommandError::Unsupported { .. }) {
+                        ErrorCode::Unsupported
+                    } else {
+                        ErrorCode::Rejected
+                    },
+                    format!("{error:?}"),
+                )
+            })?
         };
         let host = &mut self.sessions.get_mut(id).expect("validated session").host;
         host.accepted(request.clone(), "prompt".into(), false);
@@ -2613,7 +2889,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .expect("accepted receipt")
             .deadline = deadline;
         host.retain_prompt(
-            request,
+            request.clone(),
             payload.text.clone(),
             payload.images.clone(),
             true,
@@ -2623,6 +2899,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ComposerMode::FollowUp
             },
         );
+        // Transport receipts change on rebuild; the canonical occurrence does not.
+        host.rebind_queue_id(&request, item_id.sequence());
         Ok(())
     }
 
@@ -2716,6 +2994,77 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
+    pub(crate) fn set_prompt_input_policy(
+        &mut self,
+        id: &SessionId,
+        generation: Option<u64>,
+        input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
+        settings_ready: bool,
+    ) {
+        if let Some(owned) = self.sessions.get_mut(id) {
+            let generation = generation.filter(|generation| Some(*generation) == owned.generation);
+            owned.prompt_settings_ready = generation.filter(|_| settings_ready);
+            owned.prompt_input = generation.zip(input);
+        }
+    }
+
+    /// Mirror synchronized authority without needing the runtime lock to revoke
+    /// it. Obtaining a missing generation-local handle may be retried; until
+    /// then the producer's default-denied gate cannot dispatch.
+    pub(crate) fn set_queue_dispatch_authority(
+        &mut self,
+        id: &SessionId,
+        generation: Option<u64>,
+        revision: Option<u64>,
+        ready: bool,
+    ) {
+        let eligible = !self.release_in_flight(id) && !self.retiring_starts.contains_key(id);
+        let Some(owned) = self.sessions.get_mut(id) else {
+            return;
+        };
+        let current = generation.filter(|value| Some(*value) == owned.generation);
+        if owned
+            .queue_dispatch_gate
+            .as_ref()
+            .is_some_and(|(value, _)| Some(*value) != current)
+            && let Some((_, gate)) = owned.queue_dispatch_gate.take()
+        {
+            gate.set_authority(None, false);
+        }
+        if owned.queue_dispatch_gate.is_none()
+            && let Some(generation) = current
+            && let Ok(mut runtime) = self.runtime.try_lock()
+            && runtime.status(id).generation() == Some(generation)
+            && let Some(port) = runtime.queue_custody()
+            && port.dispatch_policy(id, generation)
+                == minipi_agent_protocol::QueueDispatchPolicy::HostManaged
+            && let Some(gate) = port.dispatch_gate(id, generation)
+        {
+            owned.queue_dispatch_gate = Some((generation, gate));
+        }
+        if let Some((_, gate)) = &owned.queue_dispatch_gate {
+            gate.set_authority(
+                revision,
+                ready
+                    && eligible
+                    && current.is_some()
+                    && owned.close_open
+                    && owned.host.quarantined.is_none()
+                    && !self.retiring,
+            );
+        }
+    }
+
+    pub(crate) fn revoke_queue_dispatch(&mut self, id: &SessionId) {
+        if let Some((_, gate)) = self
+            .sessions
+            .get(id)
+            .and_then(|owned| owned.queue_dispatch_gate.as_ref())
+        {
+            gate.set_authority(None, false);
+        }
+    }
+
     /// Runtime attachment may progress while Backend projects its ready inputs.
     pub(crate) fn pause_prompt_delivery(&mut self, paused: bool) {
         self.prompt_delivery_paused = paused;
@@ -2735,6 +3084,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Invalidates event delivery for this generation until its stop ack or
     /// exit, matching the shipped identity-mismatch quarantine.
     pub fn quarantine(&mut self, id: &SessionId, generation: u64) {
+        if self.generation(id) == Some(generation) {
+            self.revoke_queue_dispatch(id);
+        }
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.host.quarantine(generation);
         }
@@ -3069,6 +3421,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         owned.startup_selection = None;
         owned.host.idle_since = None;
         owned.host.idle_release_generation = None;
+        if owned.generation != Some(generation) {
+            owned.prompt_input = None;
+            owned.prompt_settings_ready = None;
+            if let Some((_, gate)) = owned.queue_dispatch_gate.take() {
+                gate.set_authority(None, false);
+            }
+        }
         owned.generation = Some(generation);
         if let Some(attempt) = &mut owned.start_attempt
             && attempt.terminal.is_none()
@@ -3115,6 +3474,28 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let Some((text, images, queue, mode)) = self.deferred_prompt_intent(id) else {
             return;
         };
+        let input = owned
+            .prompt_input
+            .filter(|(generation, _)| Some(*generation) == owned.generation)
+            .map(|(_, input)| input);
+        let session_discovery = self.session_profile(id).is_some_and(|profile| {
+            profile.settings_discovery() == minipi_agent_protocol::SettingsDiscovery::Session
+        });
+        if session_discovery && (input.is_none() || owned.prompt_settings_ready != owned.generation)
+        {
+            // Startup authorization is not input-discovery authorization. Wait
+            // without spending transport retries or touching the original slot.
+            return;
+        }
+        if let Some(input) = input
+            && let Err(error) = input.validate(&text, &images)
+        {
+            let owned = self.sessions.get_mut(id).expect("retained prompt");
+            let pending = owned.host.pending_prompt.take().expect("retained prompt");
+            owned.prompt_ready = None;
+            owned.prompt_failure = Some((pending.version, PromptFailure::Input(error)));
+            return;
+        }
         let command = SessionIntent::Prompt {
             // Canonical delivery is product policy; adapters need not repeat
             // Pi's trimming to produce a matching normalized user message.
@@ -3263,6 +3644,33 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
+    pub(crate) fn consume_dispatched_prompt(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        receipt: &minipi_agent_protocol::Receipt,
+    ) -> bool {
+        // Settlement of an already committed dispatch is not fresh admission.
+        // Closing/quarantine may follow commitment, and the queue acknowledgement
+        // may still be in flight. The retained queue slot and exact receipt are
+        // sufficient; a caption, current status or different occurrence is not.
+        let Some(owned) = self
+            .sessions
+            .get_mut(id)
+            .filter(|owned| owned.generation == Some(generation))
+        else {
+            return false;
+        };
+        let queued = owned.host.accepted_prompts.iter().any(|prompt| {
+            prompt.request_id == receipt.0
+                && prompt.slot != minipi_domain::session::DraftMode::Prompt
+        });
+        if queued {
+            owned.host.consume_prompt_request(&receipt.0);
+        }
+        queued
+    }
+
     pub(crate) fn prompt_image_response(
         &mut self,
         id: &SessionId,
@@ -3331,6 +3739,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     "exit observed after release deadline",
                 ))
             });
+        }
+        if let Some((_, gate)) = owned.queue_dispatch_gate.take() {
+            gate.set_authority(None, false);
         }
         owned.generation = None;
         owned.has_active_work = false;
@@ -3617,6 +4028,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         generation: u64,
         deadline: Instant,
     ) {
+        if self.generation(&id) == Some(generation) {
+            self.revoke_queue_dispatch(&id);
+        }
         let key = (id.clone(), generation);
         if self.stops.contains_key(&key) {
             return;
@@ -3915,6 +4329,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 if owned.generation != Some(generation) {
                     return false;
                 }
+                if let Some((_, gate)) = owned.queue_dispatch_gate.take() {
+                    gate.set_authority(None, false);
+                }
                 owned.generation = None;
                 owned.has_active_work = false;
                 owned.host.quarantined = None;
@@ -4060,6 +4477,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             owned.host.pending_settings_deadline = None;
             owned.host.start_retry = None;
             owned.startup_selection = None;
+            if let Some((_, gate)) = owned.queue_dispatch_gate.take() {
+                gate.set_authority(None, false);
+            }
             owned.generation = None;
         }
     }
@@ -4272,6 +4692,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         "prompt"
                             | "bash"
                             | "clear_queue"
+                            | "resume_queue"
                             | "abort"
                             | "set_model"
                             | "set_thinking_level"
@@ -4488,6 +4909,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// identity stays reserved until the matching generation is reaped, so a
     /// new tab cannot adopt a process started for the removed resource.
     pub fn close_session(&mut self, id: &SessionId, generation: Option<u64>) {
+        self.revoke_queue_dispatch(id);
         self.detach_owned_queue(id, generation);
         let Some(owned) = self.sessions.get_mut(id) else {
             return;

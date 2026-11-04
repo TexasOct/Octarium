@@ -52,9 +52,12 @@ impl BasePanel for SessionPanel {
         self.active = active;
         self.sync_work_timer(cx);
         if !active {
+            self.pending_settings = None;
             self.model_picker
                 .update(cx, |picker, cx| picker.close(window, cx));
             self.thinking_picker
+                .update(cx, |picker, cx| picker.close(window, cx));
+            self.options_picker
                 .update(cx, |picker, cx| picker.close(window, cx));
         }
         self.transcript.mount_revision += 1;

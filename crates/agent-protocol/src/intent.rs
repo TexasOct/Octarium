@@ -84,6 +84,11 @@ pub enum SessionIntent {
     SetThinking {
         level: ThinkingLevel,
     },
+    SetOption(minipi_domain::session::settings::SessionOptionChange),
+    DecidePermission {
+        request: String,
+        decision: minipi_domain::session::permission::PermissionDecision,
+    },
     RenameSession {
         name: Option<String>,
     },
@@ -91,6 +96,8 @@ pub enum SessionIntent {
         instructions: Option<String>,
     },
     ClearQueue,
+    /// Resume only known-unsent queued input after explicit user authorization.
+    ResumeQueue,
     Abort,
     /// Read committed transcript entries. The answer arrives as
     /// [`crate::AgentEvent::Response`] carrying the same receipt.
@@ -109,6 +116,31 @@ pub enum SessionIntent {
 }
 
 impl SessionIntent {
+    /// Additive target validation; delivery capability remains independently
+    /// required for a queued command. Application routes never cross this port.
+    pub fn validate_command_target(
+        &self,
+        capabilities: crate::AgentCapabilities,
+    ) -> Result<(), crate::AgentCommandError> {
+        use minipi_domain::session::prompt::{CommandTarget, targeted_command};
+        let Self::Prompt { text, .. } = self else {
+            return Ok(());
+        };
+        let target =
+            targeted_command(text).map_err(|_| crate::AgentCommandError::InvalidCommand)?;
+        match target {
+            Some(command) if command.target() == CommandTarget::Application => {
+                Err(crate::AgentCommandError::InvalidCommand)
+            }
+            Some(_) if !capabilities.supports(Capability::CommandTargets) => {
+                Err(crate::AgentCommandError::Unsupported {
+                    capability: Capability::CommandTargets,
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Capability this intent requires, or `None` when it is universally
     /// supported (`Abort`, `ReadHistory`, `ReadSelection`).
     pub fn required_capability(&self) -> Option<Capability> {
@@ -119,10 +151,13 @@ impl SessionIntent {
                 PromptDelivery::FollowUp => Some(Capability::QueueFollowUp),
             },
             Self::SetModel { .. } => Some(Capability::ModelSwitch),
+            Self::SetOption(_) => Some(Capability::SessionOptions),
+            Self::DecidePermission { .. } => Some(Capability::Approvals),
             Self::SetThinking { .. } | Self::ReadThinkingLevels => Some(Capability::ThinkingLevels),
             Self::RenameSession { .. } => Some(Capability::SessionRename),
             Self::Compact { .. } => Some(Capability::Compaction),
             Self::ClearQueue => Some(Capability::QueueControl),
+            Self::ResumeQueue => Some(Capability::QueueResume),
             Self::Abort
             | Self::ReadHistory { .. }
             | Self::ReadSelection
@@ -137,10 +172,13 @@ impl SessionIntent {
         match self {
             Self::Prompt { .. } => SessionOperation::Prompt,
             Self::SetModel { .. } => SessionOperation::SetModel,
+            Self::SetOption(_) => SessionOperation::SetOption,
+            Self::DecidePermission { .. } => SessionOperation::DecidePermission,
             Self::SetThinking { .. } => SessionOperation::SetThinking,
             Self::RenameSession { .. } => SessionOperation::RenameSession,
             Self::Compact { .. } => SessionOperation::Compact,
             Self::ClearQueue => SessionOperation::ClearQueue,
+            Self::ResumeQueue => SessionOperation::ResumeQueue,
             Self::Abort => SessionOperation::Abort,
             Self::ReadHistory { .. } => SessionOperation::ReadHistory,
             Self::ReadSelection => SessionOperation::ReadSelection,

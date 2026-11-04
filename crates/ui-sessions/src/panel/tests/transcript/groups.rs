@@ -833,6 +833,132 @@ fn action_chain_and_tool_detail_have_independent_bounded_scroll_regions(cx: &mut
 }
 
 #[gpui_kit::test]
+fn guardian_review_has_localized_action_summary_and_original_tool_details(cx: &mut TestAppContext) {
+    use crate::domain::{
+        ActivityState,
+        session::tool::{ToolCategory, ToolPresentation},
+    };
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    activate(&panel, true, cx);
+    for (locale, active, settled, statuses) in [
+        (
+            crate::domain::settings::locale::SupportedLocale::EnUs,
+            "Reviewing actions",
+            "file reads, action reviews",
+            ["running", "done", "failed"],
+        ),
+        (
+            crate::domain::settings::locale::SupportedLocale::ZhCn,
+            "正在审查操作",
+            "读取文件、操作审查",
+            ["运行中", "已完成", "失败"],
+        ),
+    ] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        for (state, status) in [
+            ActivityState::Running,
+            ActivityState::Succeeded,
+            ActivityState::Failed,
+        ]
+        .into_iter()
+        .zip(statuses)
+        {
+            let mut facts = ToolPresentation::default();
+            facts.category = ToolCategory::Review;
+            facts.state = Some(state);
+            let mut review = NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::ToolCall {
+                    id: "guardian_assessment:review-1".into(),
+                    name: "GuardianReview".into(),
+                    arguments: json!({"reviewId":"review-1","action":{"type":"command"}}),
+                    argument_buffer: String::new(),
+                }],
+                json!({}),
+            );
+            review
+                .tool_presentations
+                .insert("guardian_assessment:review-1".into(), facts.clone());
+            let mut output = NormalizedMessage::new(
+                MessageRole::ToolResult,
+                vec![ContentBlock::Text("Assessment details".into())],
+                json!({}),
+            );
+            output.tool_call_id = Some("guardian_assessment:review-1".into());
+            output.tool_name = Some("GuardianReview".into());
+            output.state = Some(state);
+            output.is_error = state == ActivityState::Failed;
+            output.result_presentation = Some(facts);
+            let mut items = normalize_items(vec![
+                call("read", json!({"path":"source.rs"})),
+                result("read", "source"),
+            ]);
+            // ACP has already supplied normalized facts. The Pi fixture helper
+            // would deliberately replace them with Pi's own classification.
+            items.extend([TimelineItem::Message(review), TimelineItem::Message(output)]);
+            source.resource.conversation_mut().timeline = items;
+            source.publish(&resource, cx);
+            cx.run_until_parked();
+            draw(&panel, cx);
+            let group = group_key(&panel, cx);
+            panel.read_with(cx, |panel, _| {
+                let groups = panel.transcript.activity_groups.borrow();
+                assert_eq!(
+                    groups.headers.len(),
+                    1,
+                    "review does not introduce a new group boundary"
+                );
+                assert_eq!(
+                    groups.headers[&group].children.len(),
+                    2,
+                    "each call/result remains one operation"
+                );
+            });
+            cx.update(|window, _| {
+                assert_eq!(
+                    window.find("session-activity-summary").label(),
+                    Some(if state == ActivityState::Running {
+                        active
+                    } else {
+                        settled
+                    })
+                )
+            });
+            click_group(&panel, cx);
+            reveal_child(&panel, 2, 0, cx);
+            let review = key(&panel, 2, 0, cx);
+            cx.update(|window, _| {
+                assert_eq!(
+                    window
+                        .within(review.clone())
+                        .find("session-detail-action-label")
+                        .label(),
+                    Some("GuardianReview")
+                );
+                assert_eq!(
+                    window.within(review).find("session-detail-state").label(),
+                    Some(status)
+                );
+            });
+            click(&panel, 2, 0, cx);
+            draw(&panel, cx);
+            let review = key(&panel, 2, 0, cx);
+            cx.update(|window, _| {
+                assert_eq!(
+                    window
+                        .within(format!("{review}-Output"))
+                        .find("session-detail-expanded-content")
+                        .label(),
+                    Some("Assessment details"),
+                )
+            });
+            click(&panel, 2, 0, cx);
+            click_group(&panel, cx);
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn action_summary_ranks_operations_and_hides_settled_details(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let command = TimelineItem::Message(NormalizedMessage::new(

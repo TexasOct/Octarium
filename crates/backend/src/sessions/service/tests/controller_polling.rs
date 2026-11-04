@@ -101,9 +101,21 @@ fn a_start_worker_past_its_deadline_leaves_starting_and_retires_its_late_generat
         .host
         .start_token
         .expect("a start is in flight");
+    let admitted_at = Instant::now();
     probe
         .service
-        .tick_startups(Instant::now() + Duration::from_secs(30));
+        .tick_startups(admitted_at + Duration::from_secs(20));
+    assert!(
+        probe.service.is_starting(&id),
+        "cold starts get more than twenty seconds"
+    );
+    assert_eq!(probe.service.sessions[&id].host.start_token, Some(token));
+    assert!(probe.service.last_feedback(&id).is_none());
+    assert_eq!(probe.jobs.lock().unwrap().len(), 1);
+    assert_eq!(probe.service.test_runtime().lock().unwrap().start_calls, 0);
+    probe
+        .service
+        .tick_startups(admitted_at + super::super::START_TIMEOUT + Duration::from_secs(1));
     assert_eq!(
         probe.service.sessions[&id].host.start_token, None,
         "the timed-out token is cleared"

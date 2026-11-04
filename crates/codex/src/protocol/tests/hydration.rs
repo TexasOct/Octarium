@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn recorded_output_only_result_has_explicit_completion_without_a_call_join() {
+    let mut p = projection();
+    p.hydrate_terminal_turn(&json!({"id":"saved","status":"completed"}))
+        .unwrap();
+    p.hydrate_record(&json!({"turnId":"saved","completedAtMs":1,"item":{"id":"result","type":"functionCallOutput","name":"tool","output":"returned body"}})).unwrap();
+    let history = p.history(None).unwrap();
+    assert_eq!(history.entries.len(), 1);
+    let SessionEntryKind::Message(message) = &history.entries[0].kind else {
+        panic!("expected a result message");
+    };
+    assert_eq!(message.state, Some(minipi_domain::ActivityState::Succeeded));
+    assert!(message.tool_call_id.is_none());
+    assert_eq!(message.plain_text(), "returned body");
+}
+
+#[test]
 fn terminal_turn_does_not_certify_unfinished_tool_results() {
     let mut p = projection();
     p.hydrate_terminal_turn(&json!({"id":"saved","status":"interrupted"}))

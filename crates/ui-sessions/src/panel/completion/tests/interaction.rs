@@ -322,6 +322,7 @@ fn slash_completion_multiline_metadata_stays_inside_single_line_rows(cx: &mut Te
     .map(|(name, description)| SessionCommand {
         name: name.into(),
         description: Some(description.into()),
+        input_hint: Some("[query] Optional arguments\nKeep this as guidance, not input".into()),
         source: "extension".into(),
     })
     .collect::<Vec<_>>();
@@ -387,6 +388,21 @@ fn slash_completion_multiline_metadata_stays_inside_single_line_rows(cx: &mut Te
                     }
                     previous_bottom = Some(row.bottom());
                 }
+                let hint = window.find("composer-completion-input-hint");
+                assert_eq!(
+                    hint.label(),
+                    Some("[query] Optional arguments\nKeep this as guidance, not input")
+                );
+                let hint_bounds = hint.bounds();
+                let card = window.find("composer-completion-detail").bounds();
+                assert!(
+                    hint_bounds.size.height > px(0.)
+                        && hint_bounds.size.height <= label.line_height * 2. + epsilon
+                );
+                assert!(
+                    hint_bounds.left() >= card.left() - epsilon
+                        && hint_bounds.right() <= card.right() + epsilon
+                );
                 let detail = window
                     .find("composer-completion-detail-description")
                     .bounds();

@@ -148,7 +148,15 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
     };
     assert_eq!(
         h.service
-            .replay_queue_payload(&lease, &payload, deadline)
+            .replay_queue_payload(
+                &lease,
+                &payload,
+                &minipi_api::identity::QueueItemId::new(
+                    lease.clone(),
+                    std::num::NonZeroU64::new(1).unwrap()
+                ),
+                deadline
+            )
             .unwrap_err()
             .code,
         minipi_api::ErrorCode::Unsupported
@@ -453,9 +461,25 @@ fn every_prompt_delivery_uses_product_canonical_text_not_native_encoder_policy()
         slot: minipi_domain::session::DraftMode::FollowUp,
         queued: true,
     };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let _owner = admitted_queue_owner(&mut h, &lease, deadline);
+    h.service.send_queue_phase(&lease, false, deadline).unwrap();
     h.service
-        .replay_queue_payload(&lease, &payload, Instant::now() + Duration::from_secs(30))
+        .sessions
+        .get_mut(&id)
+        .unwrap()
+        .host
+        .pending
+        .clear();
+    let item_id = minipi_api::identity::QueueItemId::new(
+        lease.clone(),
+        std::num::NonZeroU64::new(1).unwrap(),
+    );
+    h.service
+        .replay_queue_payload(&lease, &payload, &item_id, deadline)
         .unwrap();
+    h.service.finish_queue_control(&lease, deadline);
+    h.service.release_queue_owner(&lease, deadline);
     h.service
         .sessions
         .get_mut(&id)

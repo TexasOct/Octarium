@@ -7,6 +7,7 @@ use minipi_agent_protocol::{
 use crate::protocol::{CommandKind, PiCommand, StreamingBehavior};
 
 pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCommandError> {
+    intent.validate_command_target(minipi_agent_protocol::AgentCapabilities::none())?;
     let command = match intent {
         SessionIntent::Prompt {
             text,
@@ -25,6 +26,16 @@ pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCo
             provider: model.provider,
             model_id: model.id,
         },
+        SessionIntent::DecidePermission { .. } => {
+            return Err(AgentCommandError::Unsupported {
+                capability: minipi_agent_protocol::Capability::Approvals,
+            });
+        }
+        SessionIntent::SetOption(_) => {
+            return Err(AgentCommandError::Unsupported {
+                capability: minipi_agent_protocol::Capability::SessionOptions,
+            });
+        }
         SessionIntent::SetThinking { level } => PiCommand::SetThinkingLevel {
             level: level.into(),
         },
@@ -34,6 +45,11 @@ pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCo
         SessionIntent::Compact { instructions } => PiCommand::Compact {
             custom_instructions: instructions,
         },
+        SessionIntent::ResumeQueue => {
+            return Err(AgentCommandError::Unsupported {
+                capability: minipi_agent_protocol::Capability::QueueResume,
+            });
+        }
         SessionIntent::ClearQueue => PiCommand::ClearQueue,
         SessionIntent::Abort => PiCommand::Abort,
         SessionIntent::ReadSelection => PiCommand::GetState,

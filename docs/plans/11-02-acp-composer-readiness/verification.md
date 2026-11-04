@@ -1,0 +1,364 @@
+# Local verification checkpoint
+
+Status: **implementation checkpoint, not all-input acceptance**.
+
+This record keeps separate historical and current receipts; counts from different
+runs must not be combined. It distinguishes local deterministic protocol/GPUI
+evidence from installed-provider and native acceptance. No authenticated provider
+request or token-spending control was run for these checkpoints. No native
+IME/window acceptance is claimed.
+
+## Commands and results
+
+All Cargo commands used the existing lockfile and dependencies. No SDK upgrade,
+`cargo clean`, release build, blanket format write, commit or reset was performed.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | PASS, exit 0 | `/tmp/minipi-acp-handoff-fmt.log` |
+| `cargo check --workspace --all-targets --locked --offline` | PASS, exit 0 | `/tmp/minipi-acp-handoff-check.log` |
+| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | PASS, exit 0 | `/tmp/minipi-acp-handoff-clippy.log` |
+| `git diff --check` | PASS, exit 0 | Final working-tree check |
+| Affected seven-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-acp-final-doctests.log` |
+| `cargo test --workspace --all-targets --locked --offline --no-fail-fast -- --test-threads=1` | FAIL, exit 101 | `/tmp/minipi-acp-final-workspace-all-tests.log` |
+| Earlier Agent-switch rerun accepting the supplemental row | Historical PASS only; visual change subsequently rejected | `/tmp/minipi-acp-agent-switch-nextest.log` |
+| Restored Agent/context presentation regressions | PASS, 17 tests; 692 skipped | `/tmp/minipi-acp-style-regression-green.log` |
+
+The check/clippy output retains Cargo's future-incompatibility advisory for
+`block 0.1.6` and `nix 0.28.0`; it is not a failed `-D warnings` check.
+Formatting was applied only after reviewing ownership/unstaged changes, preserving
+pre-existing Desktop, terminal and message-presentation work.
+
+The complete no-fail-fast run produced **3,115 passed, 11 failed and 11 ignored**
+across 69 libtest result summaries. These are historical counts from that one run,
+not a sum of earlier subsets or latest-source acceptance. A subsequent Agent-switch
+test accepted the supplemental row by changing its geometry assertion; the user
+rejected that presentation. That assertion-only workaround was not an accepted
+repair. The original geometry and switching semantics have since been restored
+and tested. See the current correction checkpoint below; the workspace is not green.
+
+Temporary logs are local convenience artifacts. The durable result and failure
+classification are recorded below; no credentials or provider output are stored.
+
+## Directly relevant full-run receipts
+
+| Package / target group | Result in the complete run |
+| --- | --- |
+| `minipi-acp`, library and integration targets | 65 passed, 0 failed, 2 installed-provider controls ignored |
+| `minipi-backend`, library | 969 passed, 0 failed |
+| `minipi-backend`, Git integration | 26 passed, 0 failed |
+| `minipi-agent-protocol`, library and architecture | 19 passed, 0 failed |
+| `minipi-api`, library and integration | 34 passed, 0 failed |
+| `minipi-domain` | 68 passed, 0 failed |
+| `minipi-i18n` | 21 passed, 0 failed |
+| `minipi-pi`, library and integration | 263 passed, 0 failed |
+| `minipi-codex`, library and integration | 115 passed, 0 failed, 9 installed-provider controls ignored |
+| `minipi-ui-composer` | 1 passed, 0 failed |
+| `minipi-ui-sessions`, library | 585 passed, 3 transcript presentation failures |
+| `minipi-ui-sessions`, retained-session integration | 3 passed, 0 failed |
+
+The earlier 12-test presentation run accepted an unrequested Agent supplemental
+row and click-open context inspector. The user's visual review rejected those
+changes; that result does not establish visual acceptance.
+
+The corrected 17-test run first reproduced three expected failures, then passed
+after restoring Agent → Model → Thinking to the original toolbar, restoring the
+original ring/Info hover presentation, hiding context with no observed data and
+removing the click inspector. Coverage includes reported totals, real occupancy,
+unknown-counter honesty, the nine layout controls and the full Agent-switch
+original receipt/new-session/same-dock-group/source-draft/persistence assertions.
+The complete ACP layout fixture still covers English/Chinese, light/dark,
+560/1120 px panes and 16/20 px text. At that historical checkpoint extra options
+and Retry still used a supplemental row. The later one-row requirement supersedes
+that layout; the current checkpoint covers all settings in one capability-driven
+viewport. These are virtual GPUI controls, not native screenshots or OS input
+evidence. Protocol, queue, settings and permission behavior was not reverted.
+
+## Full-run failures and disposition
+
+No unrelated production module was changed to obtain a green test run.
+
+| Failure | Exact assertion / observed difference | Disposition |
+| --- | --- | --- |
+| Desktop `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` | `apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`: session membership unexpectedly present | Open. Navigation/persistence paths overlap pre-existing work; no direct ACP input path found. No clean-baseline test was run. |
+| Desktop `retained_activated_writer_cannot_gain_different_repaired_store_layout_authority` | `apps/minipi-desktop/tests/recovery.rs:176`: `client-state encoding failed: addressed generation is no longer active` | Open. Retained writer versus replaced activation authority; no direct ACP transport path found. Baseline unverified. |
+| App `agent_picker_waits_for_original_success_then_opens_same_group_without_rebinding_source` | Agent-right ≤ model-left failed because Agent had been moved to a supplemental row | **Presentation restored and regression PASS**. The earlier assertion-only workaround was rejected; Agent is back on the original row and all switching semantics remain tested. |
+| App `production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner` | `crates/ui-app/src/app/tests/selected_controls.rs:3090`: expected `open_agent(...foreign...).is_err()` | Open. Current observed-native versus logical-owner admission boundary differs from this expectation. Ownership must be tested at the authoritative boundary; neither a weakened assertion nor an identity-policy change was made. |
+| Session `informational_rows_have_inline_content_without_standalone_title_lines` | `crates/ui-sessions/src/panel/tests/transcript.rs:2702`: unexpected disclosure affordance | Open; see transcript qualification below. |
+| Session `raw_unknown_and_long_diagnostics_are_complete_without_disclosure` | `crates/ui-sessions/src/panel/tests/transcript.rs:2992`: unexpected header | Open; see transcript qualification below. |
+| Session `tools_and_direct_information_share_icon_and_text_columns` | `crates/ui-sessions/src/panel/tests/transcript.rs:3429`: unexpected slot | Open; see transcript qualification below. |
+| Subagents `child_original_tool_envelopes_match_main_session_sections_and_metadata` | `crates/ui-subagents/src/stream/canonical/tests.rs:996`: child lacks main-session `observation_sequence` / `block_sequences` | Open. Child projection and domain ordering overlap pre-existing changes; baseline unverified. |
+| Subagents `child_running_partial_matches_normal_session_events_in_both_paths` | `crates/ui-subagents/src/stream/canonical/tests.rs:741`: `start_sequence` 1 versus 3 | Open; no direct ACP input path found, but shared domain ordering is involved. |
+| Subagents `observed_tool_progress_uses_main_event_path_without_an_extra_source_section` | `crates/ui-subagents/src/stream/canonical/tests.rs:1030`: `start_sequence` 1 versus 3 | Open; same qualification as the preceding row. |
+| Text `table_range_copy_is_only_selected_text_but_select_all_keeps_source` | `crates/ui-text/src/markdown/tests/table_copy.rs:94`: actual `"ther"`, expected `"ther\nalp"` | Open. No text-selection implementation change was made for this ACP work; baseline unverified. |
+
+Transcript qualification: `git diff HEAD` was empty for the failing session
+transcript test file and `crates/ui-message/src/{presentation.rs,information.rs}`.
+HEAD already maps unknown timeline information to expandable Raw presentation.
+This is evidence that those specific source/test paths were not changed here,
+**not** a clean-baseline execution or proof of complete change independence.
+The initial dirty-path inventory likewise establishes overlap, not historical
+failure status, for Desktop/domain/Subagents work.
+
+## Post-review presentation restoration checks
+
+After the user's visual review, Agent was restored to the original row before
+Model, and context returned to the original ring/Info hover presentation. The
+17-test restored-style regression run passed. Workspace format, check,
+all-feature Clippy with `-D warnings` and `git diff --check` also passed again
+(`/tmp/minipi-acp-style-workspace-{fmt,check,clippy}.log`).
+
+A subsequent root-README workspace test command stopped early in ACP integration:
+`cargo test --workspace --all-targets --locked --offline -- --test-threads=1`
+returned exit 101 (`/tmp/minipi-acp-style-workspace-tests.log`). ACP library tests
+passed 22/22; backend-registration integration passed five tests, failed two and
+ignored one. The failures were `permissions_use_the_exact_live_lease_and_original_reply_completion_without_changing_settings`
+with `Busy: inspection runtime lock unavailable`, and
+`registered_fifo_keeps_queued_occurrences_out_of_history_and_resumes_only_the_paused_head`
+with a setter `Busy` result. No protocol/runtime code was changed for the visual
+restoration, and no retries or weakened assertions were added to conceal these
+failures. This historical early-stop run does not replace the earlier complete
+no-fail-fast result or establish a green workspace. The later permission contention
+repair and fresh integration results are recorded below; it does not retroactively
+prove the cause of every earlier Busy result.
+
+## Current correction checkpoint — 2026-11-03
+
+The user's corrective requirements are implemented without changing the original
+Agent picker or context glyph/hover presentation:
+
+- Agent, Connect/Model, Thinking, additional options and Retry share one toolbar
+  viewport. Current session availability supersedes static capability evidence;
+  unsupported controls are absent, while temporary busy states retain supported
+  controls and their mutation guards. Narrow-width overflow reveals the exact
+  focused trigger without resetting ordinary wheel scrolling. The painted layout
+  and visibility controls preserve editor identity, drafts and original Agent-switch
+  receipt/new-session/same-group behavior.
+- One registration-level `AcpHost` owns independent process leaves for fresh local
+  sessions. Tests cover different native identities/settings/history, equal wire
+  permission tokens and generation numbers, independent queue gates/holds, actual
+  Directory registration and Stop of A leaving B usable. Old-session/native resume
+  remains refused; stopped leaves release heavy state only after physical join,
+  semantic drain and release of custody/holds, retaining a lightweight identity fence.
+- Terminal metadata without a Terminal content reference is accepted only within
+  an already-known tool and remains tool-local output. Truly unknown tool IDs are
+  still refused. This reproduces the installed encoder's compatible event pattern;
+  no original failing provider wire trace was captured, so it is not retrospective
+  proof of that screenshot's exact event sequence.
+- An admitted permission decision now retains its original completion, owner,
+  lease and absolute deadline while only the internal poll mutex is contended.
+  It is sent at most once after revalidation. A downstream receipt is never retried;
+  Ack/unknown outcomes retain no-replay custody until authoritative settlement.
+  A settled completed tombstone does not suppress the final idle-settlement origin.
+  Deterministic tests cover contention, expiry, close/generation/request invalidation
+  and one captured final-settlement batch without requiring another runtime event.
+
+| Fresh check | Result | Evidence |
+| --- | --- | --- |
+| Workspace format check | PASS, exit 0 | `/tmp/minipi-acp-corrections-final-fmt.log` |
+| Workspace all-target check, locked/offline | PASS, exit 0 | `/tmp/minipi-acp-corrections-final-check.log` |
+| Workspace all-target/all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-acp-corrections-final-clippy.log` |
+| Backend nextest, all package tests | PASS, 1,001/1,001 | `/tmp/minipi-acp-corrections-final-backend.log` |
+| ACP nextest, all package tests | PASS, 71/71; 2 installed-provider controls ignored | `/tmp/minipi-acp-correction-final-acp.log` |
+| UI sessions/composer/app nextest | FAIL, 712 passed / 4 failed / 0 skipped | `/tmp/minipi-acp-corrections-final-ui.log` |
+| Five affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-acp-corrections-final-doctests.log` |
+| Root-README serial workspace test command | FAIL, exit 101; early stop described below | `/tmp/minipi-acp-corrections-final-tests.log` |
+| Whitespace / active LSP probe | `git diff --check` PASS; 9 changed source paths confirmed clean | Final working-tree check and active probe |
+
+The fresh root-README command passed all ACP targets (71 tests, 2 ignored) and
+Backend targets (975 library + 26 integration tests), then stopped in Desktop at
+`navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`,
+`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`. It did not reach all
+later workspace targets and is not a fresh complete no-fail-fast receipt.
+
+The separately completed UI run has only the already recorded App
+`production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`
+and three Session transcript failures. The Agent-switch regression and the one-row
+layout/visibility controls pass. These four failures remain open; neither unrelated
+production changes nor weakened assertions were used to obtain a green result.
+The remaining historical failure rows above have not been waived or newly certified
+as baseline failures. No authenticated provider or native UI acceptance was added.
+
+## GuardianReview verification checkpoint (2026-11-04)
+
+The ACP adapter now recognizes the unnamed `Think` tool whose source identity is
+`guardian_assessment:<reviewId>` as `GuardianReview`, with the neutral
+`ToolCategory::Review`. Any supplied `reviewId` must match that exact identity;
+AIR action-only payloads remain supported. Classification and join identity stay
+stable across partial updates. Original ToolStart arguments and the latest
+canonical input remain separate source evidence, as for other ACP tools.
+
+Only the explicit source status completes or fails this tool: an `approved`
+review verdict is neither successful completion nor permission authority. The
+normal tool disclosure retains input/output details. English and Chinese action
+summaries now distinguish reviews from reasoning. No message-group boundary
+algorithm, Agent selector styling or context-info styling changed in this step.
+
+| Fresh check | Result | Evidence |
+| --- | --- | --- |
+| Domain / ACP / i18n / UI-message nextest | PASS, 271/271; 2 installed-provider controls ignored | `/tmp/minipi-guardian-review-owners-regression.log` |
+| Session transcript groups / composer layout / context observation nextest | PASS, 30/30; 561 unrelated tests filtered out | `/tmp/minipi-guardian-review-ui-regression.log` |
+| Five affected-package all-target/all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-guardian-review-final-scoped-clippy.log` |
+| Five affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-guardian-review-final-doctests.log` |
+| GuardianReview changed-source format / working-tree whitespace | PASS, exit 0 | Targeted `rustfmt --check` and `git diff --check` |
+| Workspace format check | FAIL; current terminal-agent / UI-terminal paths outside this change need formatting | `/tmp/minipi-guardian-review-final-fmt.log` |
+| Workspace check / Clippy / serial tests | BLOCKED by compilation errors outside this change; no complete fresh workspace test receipt | `/tmp/minipi-guardian-review-final-check.log`, `/tmp/minipi-guardian-review-final-clippy.log`, `/tmp/minipi-guardian-review-final-tests.log` |
+
+The current workspace compilation errors are in
+`crates/ui-terminal/src/panel.rs:324` (`WorkspaceTerminalId` has no `Display`)
+and `crates/ui-terminal/src/panel.rs:327` (`aria_label` is not in scope).
+Those parallel terminal changes were not rewritten as part of GuardianReview.
+Earlier workspace failures and the real-provider/native acceptance gates below
+remain open; the focused green checks do not replace those receipts.
+
+## Historical-session verification checkpoint (2026-11-04)
+
+Historical ACP discovery now uses a bounded initialize/list-only process. Opening
+an entry stays dormant: explicit Connect takes the normal execution reservation
+before loading its exact native session and adopting correlated history. Loading
+never falls back to session/new or replays an accepted prompt. The native locator
+captures workspace and process/storage authority; the executable and physical
+CODEX_HOME are pinned. Re-attachment preserves the native identity and stable
+history IDs while advancing the runtime generation.
+
+Replay is bounded separately from the ordinary live event queue. It retains
+chronology, source evidence, explicit tool states and absolute usage. Imported
+continuation and exact retained-entry replacements survive bootstrap races, stale
+reads and final updates delivered before physical exit. Internal poll-mutex
+contention defers only known-unsent settings reads under their original
+lease/context/deadline; accepted reads and adapter refusals are not retried.
+No Agent selector, context-info or other UI styling changed in this checkpoint.
+
+| Fresh check | Result | Evidence |
+| --- | --- | --- |
+| Full ACP nextest | PASS, 86/86; 2 installed-provider controls ignored | `/tmp/minipi-history-ready-minipi-acp.log` |
+| Full Domain nextest | PASS, 71/71 | `/tmp/minipi-history-ready-minipi-domain.log` |
+| Full Backend nextest | PASS, 1,006/1,006 | `/tmp/minipi-history-ready-minipi-backend.log` |
+| Focused boundary controls | PASS, 16 tests; included in the owner totals above | `/tmp/minipi-history-final-boundary-domain.log`, `/tmp/minipi-history-final-boundary-backend.log`, `/tmp/minipi-history-final-boundary-acp.log` |
+| Workspace format / check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-history-final-fmt.log`, `/tmp/minipi-history-final-check.log`, `/tmp/minipi-history-final-clippy.log` |
+| Four affected-package doctests / working-tree whitespace | PASS, exit 0; no runnable doctests | `/tmp/minipi-history-final-doctests.log`, `/tmp/minipi-history-final-whitespace.log` |
+| Active LSP probe | No diagnostics across 16 paths; 10 confirmed clean, 6 unconfirmed | Final active changed-source probe; not a claim that all paths were confirmed clean |
+| Root-README serial workspace test command | FAIL, exit 101; early stop in the file watcher control below | `/tmp/minipi-history-final-tests.log` |
+
+The fresh serial workspace command passed all ACP targets (86 tests, 2 ignored),
+Agent Protocol and API targets, then stopped in the Backend library with 979
+passed and one failure:
+`files::watch::tests::scoped::ordinary_file_replacement_does_not_invalidate_unrelated_expanded_branches`,
+`crates/backend/src/files/watch/tests.rs:17`, `native structure event not delivered`.
+This was not reproduced or diagnosed as part of the historical-session work; it
+is not waived as a baseline failure. The completed nextest Backend receipt above
+is a separate run, not a substitute for a green serial workspace receipt. Later
+workspace targets were not reached, and previous unrelated failures remain open.
+
+The historical integration controls use the deterministic SDK peer through the
+real registered Directory/ReservedRuntime/Backend path. They prove paginated
+read-only discovery, opening without activation, replay larger than the ordinary
+channel, exact native re-attachment, stable IDs and final replacement retention.
+They do not establish compatibility with an authenticated installed provider or
+native Desktop/IME acceptance. No token-spending provider controls were run.
+
+## First-input automatic connection checkpoint (2026-11-04)
+
+Disconnected ACP input now owns connection, settings/history bootstrap and the
+single original delivery. Connect remains an optional explicit action; opening a
+saved tab still does not activate it. Historical first input loads the exact
+native conversation without falling back to a new session. Session-discovered
+startup does not replay cached model/thinking choices as launch arguments or
+setters. Images may be staged while disconnected, but negotiated support and
+serialized limits remain mandatory before wire admission. Enter/click controls
+retain the exact draft and ordered image payload on refusal and clear them only
+on accepted submission. Agent/context presentation was not changed.
+
+The source-fence exception is one-shot and restricted to this original bootstrap:
+exact generation/context, the owned accepted history receipt/cursor, unchanged
+captured sources and producer-labelled continuation of Load-seeded entries. The
+producer permanently closes this authority on its first accepted history read or
+input. Unrelated history edits, Full replacements, stale contexts/generations and
+unsent replacements cannot acquire or renew it. No accepted prompt is retried.
+
+| Fresh check | Result | Evidence |
+| --- | --- | --- |
+| Full ACP nextest | PASS, 90/90; 2 installed-provider controls ignored | `/tmp/minipi-autoconnect-owner-minipi-acp.log` |
+| Backend library nextest | PASS, 985/985; 2 skipped | `/tmp/minipi-autoconnect-owner-minipi-backend.log` |
+| Five registered first-input controls | PASS; fresh/historical/cached-selection/image paths | `/tmp/minipi-autoconnect-first-acp.log` |
+| Backend source-fence / producer-frontier controls | PASS, 4 and 1 tests respectively; subsets, not additional owner totals | `/tmp/minipi-autoconnect-boundaries-backend.log`, `/tmp/minipi-autoconnect-producer.log` |
+| UI input/refusal/policy controls | PASS, 3 tests; exact Enter/click payload and draft ownership | `/tmp/minipi-autoconnect-boundaries-ui.log` |
+| Controller cursor recovery under actual mutex contention | PASS; pending without effect, then one full read and unchanged cursor/draft | `/tmp/minipi-autoconnect-cursor-recovery.log` |
+| Latest UI sessions library nextest | FAIL, 585 passed / 3 transcript failures / 0 skipped | `/tmp/minipi-autoconnect-final-ui-owner.log` |
+| Workspace all-target check / all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-autoconnect-handoff-check.log`, `/tmp/minipi-autoconnect-handoff-clippy.log` |
+| Affected-source formatting / working-tree whitespace | PASS | `/tmp/minipi-autoconnect-owned-fmt.log`, final `git diff --check` |
+| Workspace formatting | FAIL; parallel Backend terminal/wait tests and UI-terminal glyph paths need formatting | `/tmp/minipi-autoconnect-final-fmt.log` |
+| Four affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-autoconnect-final-doctests.log` |
+| Active LSP probe | All 12 requested changed paths confirmed clean, no diagnostics | Final changed-source probe |
+| Root-README serial workspace tests | FAIL, exit 101; early stop in Desktop navigation below | `/tmp/minipi-autoconnect-final-tests.log` |
+
+The completed serial workspace run passed ACP (90 tests, 2 ignored), Agent
+Protocol/API and Backend (989 library tests, 1 ignored; 31 integration tests),
+then stopped in Desktop with 26 passed and two navigation failures:
+
+- `navigation_real_native_empty_menu_registers_renames_and_selects_original_activated_store`,
+  `apps/minipi-desktop/src/app/startup/navigation/tests/native_menu_controls.rs:373`:
+  `native menu persistence did not settle`.
+- `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`,
+  `apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`: the workspace
+  unexpectedly still contains the renamed session ID.
+
+The separate latest UI library run retains the three transcript presentation
+failures already listed above. The contended full-history recovery test now
+checks the retained unsent-read contract, including zero effects while locked,
+exactly one full read after release and settled cursor/draft preservation; it no
+longer expects mutex contention to become an immediate terminal Busy failure.
+Parallel source changes mean counts from different runs are not combined. No
+unrelated navigation, terminal or transcript implementation was rewritten to
+obtain green results. The workspace is not green, and authenticated-provider and
+native Desktop/IME acceptance remain open.
+
+## Thinking-menu hover descriptions checkpoint (2026-11-04)
+
+Thinking choices now keep one label line. Advertised descriptions appear only in
+hover tooltips, without reserving inline supporting-text space; absent, empty and
+whitespace-only descriptions produce no tooltip. Model and additional-option
+inline details remain unchanged. Hover does not apply a setting, consume a draft
+or alter the original fenced selection and focus-return behavior. Agent and
+context-info presentation are unchanged.
+
+The painted regression first reproduced the unwanted 50 px description row,
+then verified single-line rows at 16/20 rem across absent, blank, nonempty and
+mixed descriptions. It checks tooltip appearance after hover and removal on
+leave, exact description text, zero setting effects while hovering, and the
+original selection receipt, draft and input focus after clicking.
+
+| Fresh check | Result | Evidence |
+| --- | --- | --- |
+| Shared component library nextest | PASS, 24/24 | `/tmp/minipi-thinking-hover-component-regression.log` |
+| Session settings and composer layout nextest | PASS, 32/32; 557 unrelated tests filtered | `/tmp/minipi-thinking-hover-settings-regression.log` |
+| Workspace format / check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-thinking-hover-final-fmt.log`, `/tmp/minipi-thinking-hover-final-check.log`, `/tmp/minipi-thinking-hover-final-clippy.log` |
+| Working-tree whitespace / active changed-source LSP | PASS; all three Rust paths confirmed clean | `git diff --check` and final active probe |
+| Root-README serial workspace tests | FAIL, exit 101; stopped in ACP integration below | `/tmp/minipi-thinking-hover-final-tests.log` |
+
+The serial command passed 33 ACP library tests, then stopped with 12 passed,
+one failed and one ignored in `backend_registration`. The failed control is
+`additional_session_options_are_live_fenced_mutations_not_offline_preferences`,
+`crates/acp/tests/backend_registration.rs:620`: the original settings mutation
+outcome did not match `RequestPoll::Ready(Ok(CommandResult::Applied { .. }))`.
+The assertion does not print its actual outcome; its cause was not diagnosed or
+waived in this presentation-only change. Later workspace targets were not
+reached. The focused green receipts do not make the workspace green or close
+previous provider/native acceptance gates.
+
+## Remaining acceptance gates
+
+1. Resolve the outstanding workspace failures with their owners and obtain a
+   fresh complete validation receipt. Do not silently waive them.
+2. With an explicitly authorized authenticated setup, record the executable
+   actually resolved by Desktop, initialization/version/capabilities and real
+   session options; exercise supported model/reasoning/options, image prompt,
+   commands, follow-up queue, permission-required tool and cancellation. Separate
+   token-spending actions from no-prompt connection/discovery.
+3. Perform native English/Chinese keyboard and IME, paste/drop, focus, minimum
+   pane width and larger-text acceptance. Virtual GPUI geometry is not a
+   substitute for these checks.
+
+Until these gates close, the implementation is available for inspection and
+further acceptance work, but the user's requirement that every input function be
+ready remains **open**.

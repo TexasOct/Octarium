@@ -80,6 +80,137 @@ impl ConversationState {
         effects
     }
 
+    /// Replace a visible committed message by exact retained source identity.
+    /// This is not an append receipt: it never moves the confirmed cursor/leaf,
+    /// creates a new row, or changes the message's role/invocation identity.
+    pub fn apply_history_entry_update(&mut self, entry: SessionEntry) -> bool {
+        let Some(id) = entry.meta.id.as_deref().filter(|id| !id.trim().is_empty()) else {
+            return false;
+        };
+        let super::SessionEntryKind::Message(message) = &entry.kind else {
+            return false;
+        };
+        if message.source_entry_id.as_deref() != Some(id)
+            || message.visibility != MessageVisibility::Visible
+            || message.detached_custom.is_some()
+            || message.detached_tool.is_some()
+            || !matches!(
+                message.role,
+                super::MessageRole::User
+                    | super::MessageRole::Assistant
+                    | super::MessageRole::ToolResult
+            )
+        {
+            return false;
+        }
+        let Some(meta_index) = self
+            .history_entries
+            .iter()
+            .position(|meta| meta.id.as_deref() == Some(id))
+        else {
+            // An adapter can publish a replacement before the correlated
+            // bootstrap read installs its original row. Retain bounded evidence,
+            // but do not create a row or advance any cursor on that authority.
+            return self.retain_history_update(entry);
+        };
+        if self.history_entries[meta_index].parent_id != entry.meta.parent_id {
+            return false;
+        }
+        let previous = self.timeline.iter().find_map(|item| match item {
+            TimelineItem::HistoryMessage(previous)
+                if previous.source_entry_id.as_deref() == Some(id) =>
+            {
+                Some(previous)
+            }
+            _ => None,
+        });
+        let Some(previous) = previous else {
+            return false;
+        };
+        if message.source_entry_id.as_deref() != Some(id)
+            || message.visibility != MessageVisibility::Visible
+            || previous.visibility != message.visibility
+            || previous.role != message.role
+            || previous.producer_message_id != message.producer_message_id
+            || previous.tool_call_id != message.tool_call_id
+            || previous.tool_name != message.tool_name
+            || message.detached_custom.is_some()
+            || message.detached_tool.is_some()
+            || !matches!(
+                message.role,
+                super::MessageRole::User
+                    | super::MessageRole::Assistant
+                    | super::MessageRole::ToolResult
+            )
+        {
+            return false;
+        }
+        if self.history_entries[meta_index] == entry.meta && previous == message {
+            return false;
+        }
+        if !self.retain_history_update(entry.clone()) {
+            return false;
+        }
+        self.history_entries[meta_index] = entry.meta.clone();
+        if let Some(pending) = self
+            .pending_appended_entries
+            .iter_mut()
+            .find(|pending| pending.meta.id == entry.meta.id)
+        {
+            *pending = entry.clone();
+        }
+        let previous_order = self.capture_timeline_order();
+        let durations = self.take_work_boundaries();
+        let start = self.timeline.len();
+        self.apply_history_entry(entry, &mut Vec::new(), false);
+        self.reconcile_history_tail(start, false);
+        self.restore_work_boundaries(durations);
+        self.restore_timeline_order(&previous_order);
+        true
+    }
+
+    fn retain_history_update(&mut self, entry: SessionEntry) -> bool {
+        const LIMIT: usize = 8 * 1024 * 1024;
+        struct Bytes(usize);
+        impl std::fmt::Write for Bytes {
+            fn write_str(&mut self, value: &str) -> std::fmt::Result {
+                self.0 = self.0.saturating_add(value.len());
+                if self.0 > LIMIT {
+                    Err(std::fmt::Error)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        let existing = self
+            .pending_history_updates
+            .iter()
+            .position(|pending| pending.meta.id == entry.meta.id);
+        if existing.is_none() && self.pending_history_updates.len() >= 4096 {
+            return false;
+        }
+        let mut bytes = Bytes(0);
+        for pending in self
+            .pending_history_updates
+            .iter()
+            .filter(|pending| pending.meta.id != entry.meta.id)
+            .chain(std::iter::once(&entry))
+        {
+            if std::fmt::write(&mut bytes, format_args!("{pending:?}")).is_err() {
+                return false;
+            }
+        }
+        if let Some(index) = existing {
+            if self.pending_history_updates[index] == entry {
+                return false;
+            }
+            self.pending_history_updates[index] = entry;
+        } else {
+            self.pending_history_updates.push(entry);
+        }
+        true
+    }
+
     pub(super) fn project_appended_entry(
         &mut self,
         entry: SessionEntry,

@@ -184,6 +184,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         if initial.model.is_some() || initial.thinking.is_some() {
             resource.settings.local = Some(minipi_agent_protocol::SessionSelection {
+                settings: None,
                 session_id: key.session.0.clone(),
                 model: initial
                     .model
@@ -324,6 +325,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             !self.session_preparations(&key).is_empty(),
         );
         snapshot.queue = self.projected_queue(&key);
+        snapshot.input_capabilities = self.input_capabilities(id);
         self.decorate_agent_settings(id, &mut snapshot.settings);
         let snapshot = std::sync::Arc::new(snapshot);
         self.inner.hub.publish(|state| {
@@ -477,6 +479,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     pub(super) fn startup_selection(&self, id: &SessionId) -> RecordedSelection {
+        // Cached display identity is not a setter or launch instruction for an
+        // agent whose settings exist only after creating/loading its session.
+        if self
+            .state
+            .runtime
+            .session_profile(id)
+            .is_some_and(|profile| {
+                profile.settings_discovery() == minipi_agent_protocol::SettingsDiscovery::Session
+            })
+        {
+            return RecordedSelection::default();
+        }
         self.state
             .sessions
             .get(id)
@@ -584,6 +598,71 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         intent: SettingsIntent,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&session)?;
+        let intent = match intent {
+            SettingsIntent::Fenced { fence, change } => {
+                if fence.lease.session != session {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "Settings belong to another session",
+                    ));
+                }
+                self.validate_lease(&fence.lease)?;
+                let valid = self
+                    .state
+                    .sessions
+                    .get(&session.session)
+                    .is_some_and(|resource| {
+                        resource.settings.runtime_confirmed
+                            && resource
+                                .settings
+                                .confirmed
+                                .as_ref()
+                                .and_then(|selection| selection.settings.as_ref())
+                                .is_some_and(|facts| facts.revision == fence.revision)
+                    });
+                if !valid {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "Session settings changed; choose again from the current options",
+                    ));
+                }
+                match change {
+                    minipi_api::commands::SettingsChange::Model(choice) => {
+                        SettingsIntent::Model(choice)
+                    }
+                    minipi_api::commands::SettingsChange::Thinking(choice) => {
+                        SettingsIntent::Thinking(choice)
+                    }
+                    minipi_api::commands::SettingsChange::Option(choice) => {
+                        SettingsIntent::Option(choice)
+                    }
+                }
+            }
+            SettingsIntent::Option(_) => {
+                return Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    "Session options require the displayed runtime and revision",
+                ));
+            }
+            intent @ (SettingsIntent::Model(_) | SettingsIntent::Thinking(_)) => {
+                if self
+                    .state
+                    .runtime
+                    .session_profile(&session.session)
+                    .is_some_and(|profile| {
+                        profile.settings_discovery()
+                            == minipi_agent_protocol::SettingsDiscovery::Session
+                    })
+                {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "Session-discovered settings require the displayed runtime and revision",
+                    ));
+                }
+                intent
+            }
+            intent => intent,
+        };
         let bootstrap_model = {
             let resource = self
                 .state
@@ -691,7 +770,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         match intent {
+            SettingsIntent::Fenced { .. } => unreachable!("fence normalized before admission"),
             SettingsIntent::Refresh | SettingsIntent::Retry => {
+                self.state.runtime.revoke_queue_dispatch(&session.session);
                 let result = if self.state.runtime.generation(&session.session).is_some() {
                     self.refresh_attached_settings(&session)
                 } else {
@@ -722,6 +803,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "model change was refused",
                 )
             }
+            SettingsIntent::Option(choice) => self.apply_setter_command(
+                &session,
+                minipi_agent_protocol::SessionIntent::SetOption(choice),
+                "session option change was refused",
+            ),
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
                 let parsed = minipi_agent_protocol::ThinkingLevel::from(level.clone());
                 self.apply_setter_command(
@@ -776,6 +862,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "Wait until the session settles",
             ));
         }
+        if resource
+            .settings
+            .local
+            .as_ref()
+            .is_some_and(|selection| selection.settings.is_some())
+        {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "Connect the session before changing session-discovered settings",
+            ));
+        }
         if matches!(intent, SettingsIntent::Thinking(_)) && !thinking_supported {
             return Err(feedback_error(
                 session,
@@ -820,6 +917,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             session_id: session.session.0.clone(),
                             model: Some(model),
                             thinking_level: Some(capability.default_thinking.clone()),
+                            settings: None,
                             is_streaming: None,
                             is_compacting: None,
                             session_name: None,
@@ -891,6 +989,57 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         command: minipi_agent_protocol::SessionIntent,
         refusal: &str,
     ) -> Result<CommandResult, BackendError> {
+        if let Some(resource) = self.state.sessions.get(&session.session) {
+            let settings = &resource.settings;
+            if settings.uncertain() {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "The previous settings outcome is unknown; recover it before changing settings",
+                ));
+            }
+            if matches!(command, minipi_agent_protocol::SessionIntent::SetOption(_))
+                && (!settings.runtime_confirmed
+                    || settings
+                        .confirmed
+                        .as_ref()
+                        .is_none_or(|selection| selection.settings.is_none()))
+            {
+                return Err(BackendError::new(
+                    ErrorCode::Rejected,
+                    "Session options require live discovery",
+                ));
+            }
+            if let Some(facts) = settings
+                .confirmed
+                .as_ref()
+                .filter(|_| settings.runtime_confirmed)
+                .and_then(|selection| selection.settings.as_ref())
+            {
+                let available = match &command {
+                    minipi_agent_protocol::SessionIntent::SetModel { model } => {
+                        facts.model_available
+                            && facts
+                                .models
+                                .iter()
+                                .any(|option| option.identity() == *model)
+                    }
+                    minipi_agent_protocol::SessionIntent::SetThinking { level } => {
+                        facts.thinking_available && facts.thinking_levels.contains(level)
+                    }
+                    minipi_agent_protocol::SessionIntent::SetOption(change) => facts
+                        .options
+                        .iter()
+                        .any(|option| option.id == change.id && option.accepts(&change.value)),
+                    _ => true,
+                };
+                if !available {
+                    return Err(BackendError::new(
+                        ErrorCode::Rejected,
+                        "The setting is no longer advertised by this session",
+                    ));
+                }
+            }
+        }
         self.state
             .runtime
             .runtime_intent_guard(&session.session)
@@ -911,6 +1060,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         self.sync_session_runtimes();
+        self.state.runtime.revoke_queue_dispatch(&session.session);
         if let Some(resource) = self.state.sessions.get_mut(&session.session) {
             let context = resource
                 .settings
@@ -1587,7 +1737,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         {
             return Err(error.clone());
         }
+        let catalog = self
+            .state
+            .runtime
+            .session_catalog(&session.session)
+            .map_err(|error| {
+                super::opening::session_error(&session, ErrorCode::Unsupported, error.to_string())
+            })?;
         let conversation = resource.conversation();
+        if catalog.requires_runtime_history(&session.session)
+            && self.state.runtime.generation(&session.session).is_none()
+            && conversation.history_entries.is_empty()
+        {
+            return Err(super::opening::session_error(
+                &session,
+                ErrorCode::NotRunning,
+                "History requires an attached runtime",
+            ));
+        }
         let start = match since {
             None => 0,
             Some(cursor) => conversation
@@ -1603,13 +1770,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     )
                 })?,
         };
-        let batch = self
-            .state
-            .runtime
-            .session_catalog(&session.session)
-            .map_err(|error| {
-                super::opening::session_error(&session, ErrorCode::Unsupported, error.to_string())
-            })?
+        let mut batch = catalog
             .retained_history(
                 &conversation.history_entries[start..],
                 conversation.leaf_id.clone(),
@@ -1617,6 +1778,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .map_err(|error| {
                 super::opening::session_error(&session, ErrorCode::ReadFailed, error.to_string())
             })?;
+        batch.usage = conversation.usage.clone();
         Ok(QueryResult::History(batch))
     }
 

@@ -307,6 +307,89 @@ fn usage_uses_observed_capacity_and_keeps_totals_inspectable_after_model_change(
 }
 
 #[gpui_kit::test]
+fn context_unknown_and_session_occupancy_never_fabricate_zero_consumption(cx: &mut TestAppContext) {
+    use crate::domain::settings::locale::SupportedLocale;
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    activate(&panel, true, cx);
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
+        for (used, size) in [(None, None), (Some(42), Some(1000)), (Some(0), None)] {
+            close_usage_tooltip(&panel, cx);
+            let mut snapshot = UsageSnapshot::default();
+            snapshot.counters_available = Some(false);
+            snapshot.context_tokens = used;
+            snapshot.context_window = size;
+            source
+                .resource
+                .conversation_mut()
+                .apply(SessionEvent::UsageUpdated(snapshot));
+            source.publish(&resource, cx);
+            paint(&panel, cx);
+            cx.update(|window, _| {
+                assert!(
+                    window.try_find("session-context-usage").is_none(),
+                    "unattributed occupancy cannot authorize a model ring"
+                );
+                assert_eq!(
+                    window.try_find("session-token-usage").is_some(),
+                    used.is_some(),
+                    "no observations must not add a new Info control"
+                );
+            });
+            if used.is_none() {
+                continue;
+            }
+            open_usage_tooltip(&panel, "session-token-usage", cx);
+            cx.update(|window, _| {
+                assert!(window.find("session-usage-unavailable").visible());
+                assert!(window.try_find("session-usage-last-tokens").is_none());
+                assert!(window.try_find("session-usage-total-tokens").is_none());
+                let label = window
+                    .find("session-context-observed")
+                    .label()
+                    .unwrap()
+                    .to_owned();
+                assert!(!label.contains('%'));
+                if let Some(used) = used {
+                    assert!(label.contains(&used.to_string()));
+                }
+                if let Some(size) = size {
+                    assert!(label.contains("1k") || label.contains(&size.to_string()));
+                }
+            });
+        }
+    }
+    // A genuinely reported zero remains a zero, not an unavailable heuristic.
+    close_usage_tooltip(&panel, cx);
+    let mut snapshot = UsageSnapshot::default();
+    snapshot.counters_available = Some(true);
+    source
+        .resource
+        .conversation_mut()
+        .apply(SessionEvent::UsageUpdated(snapshot));
+    source.publish(&resource, cx);
+    paint(&panel, cx);
+    open_usage_tooltip(&panel, "session-token-usage", cx);
+    cx.update(|window, _| assert_eq!(window.find("session-usage-total-tokens").label(), Some("0")));
+}
+
+#[gpui_kit::test]
+fn context_without_observations_keeps_the_original_quiet_toolbar(cx: &mut TestAppContext) {
+    let (_, panel, cx) = setup(cx, 0);
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("retain this draft", cx));
+    paint(&panel, cx);
+    cx.update(|window, _| {
+        assert!(window.try_find("session-token-usage").is_none());
+        assert!(window.try_find("session-context-usage").is_none());
+        assert!(window.try_find("session-context-inspect").is_none());
+        assert!(window.try_find("session-context-inspector").is_none());
+    });
+    assert_eq!(visible_draft(&panel, cx), "retain this draft");
+}
+
+#[gpui_kit::test]
 fn structured_plan_is_a_bounded_read_only_shelf_not_a_chat_reply(cx: &mut TestAppContext) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source

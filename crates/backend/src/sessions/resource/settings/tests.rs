@@ -80,6 +80,73 @@ fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fi
     assert!(selected.thinking.is_none());
 }
 
+fn discovered(revision: u64, model: &str) -> minipi_agent_protocol::SessionSelection {
+    let model = minipi_agent_protocol::AvailableModel {
+        provider: "session-only".into(),
+        id: model.into(),
+        name: model.into(),
+        reasoning: true,
+        metadata: Default::default(),
+    };
+    minipi_agent_protocol::SessionSelection {
+        session_id: "remote".into(),
+        model: Some(model.clone()),
+        thinking_level: Some(minipi_agent_protocol::ThinkingLevel::from(
+            "opaque-effort".to_string(),
+        )),
+        settings: Some(
+            minipi_agent_protocol::SessionSettingsFacts::discovered(
+                revision,
+                vec![model],
+                true,
+                true,
+            )
+            .with_thinking_levels(vec![minipi_agent_protocol::ThinkingLevel::from(
+                "opaque-effort".to_string(),
+            )]),
+        ),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn discovered_observations_replace_atomically_without_settlement_or_recovery() {
+    let mut settings = SessionSettings::default();
+    settings.fail(
+        SettingsFailureKind::UnknownOutcome,
+        "setter outcome unknown",
+    );
+    settings.begin(SettingsStage::Synchronizing, Instant::now());
+    settings.arm_explicit_recovery();
+    let current = discovered(4, "new");
+    assert!(settings.accepts_selection(&current, true));
+    settings.observe_selection(current.clone());
+    assert_eq!(settings.models[0].id, "new");
+    assert_eq!(settings.levels[0].as_str(), "opaque-effort");
+    assert!(settings.catalog_loaded);
+    assert!(settings.operation.is_some());
+    assert!(settings.uncertain());
+    assert!(!settings.accepts_selection(&discovered(3, "old"), false));
+    assert!(!settings.accepts_selection(&current, true));
+    assert!(settings.accepts_selection(&current, false));
+    let operation = settings.operation.as_mut().unwrap();
+    operation.state_done = true;
+    operation.levels_done = true;
+    operation.history_done = true;
+    settings.finish_if_ready();
+    assert!(settings.operation.is_none());
+    assert!(
+        settings.uncertain(),
+        "cached discovery cannot discharge an unknown remote effect"
+    );
+    assert!(
+        settings.startup_selection().is_empty(),
+        "session-only opaque choices are not launch defaults"
+    );
+    settings.invalidate_runtime();
+    assert!(settings.startup_selection().is_empty());
+}
+
 #[test]
 fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
     let mut s = SessionSettings {

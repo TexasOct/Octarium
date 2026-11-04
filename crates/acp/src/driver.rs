@@ -1,0 +1,649 @@
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    mpsc,
+};
+
+use agent_client_protocol::{
+    self as acp, AcpAgentConfig,
+    schema::{ProtocolVersion, v1::*},
+};
+
+use crate::connection::{
+    ConfigurationError, EVENT_BYTES, Event, EventWake, MAX_UPDATE_BYTES, Queued, SessionOptions,
+};
+
+pub(crate) enum Command {
+    Prompt {
+        id: u64,
+        content: Vec<ContentBlock>,
+    },
+    SetConfiguration {
+        id: u64,
+        config_id: SessionConfigId,
+        value: SessionConfigOptionValue,
+    },
+    SetMode {
+        id: u64,
+        mode: SessionModeId,
+    },
+    DecidePermission {
+        id: u64,
+        request: String,
+        decision: minipi_domain::session::permission::PermissionDecision,
+    },
+}
+
+#[derive(Clone)]
+pub(crate) struct Shared {
+    pub events: async_channel::Sender<Queued>,
+    pub bytes: Arc<AtomicUsize>,
+    pub pending: Arc<AtomicU64>,
+    pub cancel_requested: Arc<AtomicU64>,
+    pub configuration: Arc<AtomicU64>,
+    pub wake: Arc<Mutex<Option<EventWake>>>,
+    pub fatal: async_channel::Sender<String>,
+    pub failed: Arc<AtomicBool>,
+    pub physical_exit: Arc<Mutex<Option<Option<i32>>>>,
+    pub permission_terminal: Arc<Mutex<Vec<Queued>>>,
+    pub permission_slots: Arc<AtomicUsize>,
+    pub order: Arc<AtomicU64>,
+    pub event_lock: Arc<Mutex<()>>,
+}
+
+impl Shared {
+    fn fail(&self, message: &str) -> acp::Error {
+        if !self.failed.swap(true, Ordering::AcqRel) {
+            let _ = self.fatal.try_send(message.into());
+        }
+        acp::Error::internal_error().data(message.to_owned())
+    }
+    pub(crate) fn signal(&self) {
+        let wake = self.wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+
+    pub(crate) fn emit(&self, event: Event, bytes: usize) -> Result<(), acp::Error> {
+        let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let order = self.order.fetch_add(1, Ordering::Relaxed);
+        let permission_terminal = matches!(
+            &event,
+            Event::PermissionSettled { .. } | Event::PermissionDecisionFinished { .. }
+        );
+        if !permission_terminal && self.failed.load(Ordering::Acquire) {
+            return Err(acp::Error::internal_error().data("ACP connection is closing"));
+        }
+        let measured = match &event {
+            Event::Update(_) => None,
+            Event::SessionStarted(response) => Some(serde_json::to_vec(response)),
+            Event::ConfigurationFinished { result, .. } => Some(match result {
+                Ok(response) => serde_json::to_vec(response),
+                Err(ConfigurationError::Rejected { code, message }) => {
+                    serde_json::to_vec(&(code, message))
+                }
+                Err(ConfigurationError::Unknown { message }) => serde_json::to_vec(message),
+            }),
+            Event::ModeFinished { mode, result, .. } => Some(match result {
+                Ok(()) => serde_json::to_vec(mode),
+                Err(ConfigurationError::Rejected { code, message }) => {
+                    serde_json::to_vec(&(mode, code, message))
+                }
+                Err(ConfigurationError::Unknown { message }) => {
+                    serde_json::to_vec(&(mode, message))
+                }
+            }),
+            Event::PromptFinished { result, .. } => Some(serde_json::to_vec(result)),
+            Event::PermissionDenied { session } | Event::ForeignSession { session } => {
+                Some(serde_json::to_vec(session))
+            }
+            Event::PermissionRequested(request) => Some(serde_json::to_vec(&(
+                &request.id,
+                &request.tool,
+                &request.title,
+                request
+                    .options
+                    .iter()
+                    .map(|o| (&o.id, &o.label))
+                    .collect::<Vec<_>>(),
+            ))),
+            Event::PermissionSettled { request, timed_out } => {
+                Some(serde_json::to_vec(&(request, timed_out)))
+            }
+            Event::PermissionDecisionFinished { id, accepted } => {
+                Some(serde_json::to_vec(&(id, accepted)))
+            }
+            Event::Closed(result) => Some(serde_json::to_vec(result)),
+        };
+        let bytes = match measured {
+            Some(result) => result
+                .map_err(|_| self.fail("ACP event cannot be serialized"))?
+                .len(),
+            None => bytes,
+        };
+        if bytes > MAX_UPDATE_BYTES {
+            return Err(self.fail("ACP update exceeds capacity"));
+        }
+        let finished = match &event {
+            Event::PromptFinished { id, .. } => Some((&self.pending, *id)),
+            Event::ConfigurationFinished { id, .. } | Event::ModeFinished { id, .. } => {
+                Some((&self.configuration, *id))
+            }
+            _ => None,
+        };
+        if permission_terminal || finished.is_some() {
+            // Admission reserves sixteen permission settlements and decisions,
+            // plus one prompt and one settings completion. Those credits are
+            // released only by poll, so fast producers cannot grow this ledger.
+            // Each prompt/settings result has its own MAX_UPDATE_BYTES budget.
+            let mut terminal = self
+                .permission_terminal
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if terminal.len() >= 2 * crate::permissions::CAPACITY + 2 {
+                return Err(self.fail("ACP terminal capacity exceeded"));
+            }
+            terminal.push(Queued {
+                event,
+                bytes: 0,
+                order,
+            });
+            if let Some((pending, id)) = finished {
+                let _ = pending.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+            }
+            drop(terminal);
+            drop(lock);
+            self.signal();
+            return Ok(());
+        }
+        let previous = self.bytes.fetch_add(bytes, Ordering::AcqRel);
+        if previous.saturating_add(bytes) > EVENT_BYTES {
+            self.bytes.fetch_sub(bytes, Ordering::AcqRel);
+            return Err(self.fail("ACP event bytes exceed capacity"));
+        }
+        if self
+            .events
+            .try_send(Queued {
+                event,
+                bytes,
+                order,
+            })
+            .is_err()
+        {
+            self.bytes.fetch_sub(bytes, Ordering::AcqRel);
+            return Err(self.fail("ACP event queue is unavailable"));
+        }
+        drop(lock);
+        self.signal();
+        Ok(())
+    }
+}
+
+/// Exact accepted-prompt frontier for the reserved cancellation lane.
+/// Publication is synchronous; no response wait is part of this ordering.
+#[derive(Default)]
+struct Cancellations {
+    published: u64,
+    requested: u64,
+    sent: u64,
+}
+
+impl Cancellations {
+    fn request(&mut self, target: u64, pending: u64) -> bool {
+        if target == 0 || target != pending {
+            return false;
+        }
+        self.requested = target;
+        self.take_ready(pending)
+    }
+
+    fn published(&mut self, id: u64, pending: u64) -> bool {
+        self.published = id;
+        self.take_ready(pending)
+    }
+
+    fn take_ready(&mut self, pending: u64) -> bool {
+        if pending != 0
+            && self.requested == pending
+            && self.published == pending
+            && self.sent != pending
+        {
+            self.sent = pending;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn configuration_error(error: acp::Error) -> ConfigurationError {
+    // The callback can also carry local transport/decoding failures. Do not
+    // turn an internal/unknown error into proof that the setter had no effect.
+    match error.code {
+        ErrorCode::MethodNotFound
+        | ErrorCode::InvalidParams
+        | ErrorCode::AuthRequired
+        | ErrorCode::ResourceNotFound => ConfigurationError::Rejected {
+            code: error.code.into(),
+            message: error.to_string(),
+        },
+        _ => ConfigurationError::Unknown {
+            message: error.to_string(),
+        },
+    }
+}
+
+type StartupResponse = (
+    InitializeResponse,
+    NewSessionResponse,
+    Vec<SessionNotification>,
+);
+
+pub(crate) struct DriverChannels {
+    pub requests: async_channel::Receiver<Command>,
+    pub cancelling: async_channel::Receiver<()>,
+    pub stopping: async_channel::Receiver<()>,
+    pub fatal: async_channel::Receiver<String>,
+    pub ready: mpsc::SyncSender<Result<StartupResponse, String>>,
+    pub shared: Shared,
+}
+
+pub(crate) async fn run(
+    config: AcpAgentConfig,
+    options: SessionOptions,
+    channels: DriverChannels,
+) -> Result<(), String> {
+    let DriverChannels {
+        requests,
+        cancelling,
+        stopping,
+        fatal,
+        ready,
+        shared,
+    } = channels;
+    let updates = shared.clone();
+    // Replay precedes the load response and can exceed the ordinary event-count
+    // budget before connect returns. Capture it separately, with strict byte and
+    // count bounds; the response callback closes this receive-ordered frontier.
+    let replay = Arc::new(Mutex::new(
+        options.resume.as_ref().map(|_| (Vec::new(), 0usize)),
+    ));
+    let replay_updates = replay.clone();
+    let replay_complete = replay.clone();
+    let permission_events = shared.clone();
+    let permissions = crate::permissions::Permissions::default();
+    let permission_requests = permissions.clone();
+    let responding_consumer = options.permission_consumer.clone();
+    let permission_session = Arc::new(Mutex::new(options.resume.clone()));
+    let closing_permissions = permissions.clone();
+    let closing_events = shared.clone();
+    let expected = permission_session.clone();
+    let observed = expected.clone();
+    let startup = ready.clone();
+    let (stdin, stdout, mut stderr, child) = acp::AcpAgent::new(config)
+        .spawn_process()
+        .map_err(|error| error.to_string())?;
+    let mut process = crate::process::Process::new(child);
+    let physical_exit = shared.physical_exit.clone();
+    let driver = acp::Client
+        .builder()
+        .on_receive_notification(
+            async move |update: SessionNotification, _cx| {
+                if let Some(expected) = observed.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+                    && update.session_id != *expected
+                {
+                    return updates.emit(
+                        Event::ForeignSession {
+                            session: update.session_id,
+                        },
+                        0,
+                    );
+                }
+                let bytes = serde_json::to_vec(&update)
+                    .map_err(|_| updates.fail("ACP update cannot be serialized"))?
+                    .len();
+                let mut replay = replay_updates.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((history, retained)) = replay.as_mut() {
+                    if bytes > MAX_UPDATE_BYTES
+                        || history.len() >= 4096
+                        || retained.saturating_add(bytes) > EVENT_BYTES
+                    {
+                        return Err(updates.fail("ACP loaded history exceeds capacity"));
+                    }
+                    *retained += bytes;
+                    history.push(update);
+                    return Ok(());
+                }
+                drop(replay);
+                updates.emit(Event::Update(Box::new(update)), bytes)
+            },
+            acp::on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |request: RequestPermissionRequest, responder, cx| {
+                let valid_session = permission_session
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|session| *session == request.session_id);
+                if !valid_session {
+                    return responder.respond(RequestPermissionResponse::new(
+                        RequestPermissionOutcome::Cancelled,
+                    ));
+                }
+                let Some(crate::permissions::Registered {
+                    request,
+                    cancellation,
+                    done,
+                    deadline,
+                    epoch,
+                }) = permission_requests.insert(
+                    request,
+                    responder,
+                    responding_consumer.clone(),
+                    &permission_events,
+                )?
+                else {
+                    // Refusal explicitly queued cancellation; enqueue failures
+                    // propagate instead of silently abandoning the responder.
+                    return Ok(());
+                };
+                let token = request.id.clone();
+                if let Err(error) = permission_events.emit(Event::PermissionRequested(request), 0) {
+                    let _ = permission_requests.settle(
+                        &token,
+                        minipi_domain::session::permission::PermissionDecision::Cancel,
+                        &permission_events,
+                    );
+                    return Err(error);
+                }
+                let registry = permission_requests.clone();
+                let consumer = responding_consumer.clone();
+                let events = permission_events.clone();
+                // Return from the receive callback immediately. Waiting inline
+                // would block the permission decision and session/cancel replies.
+                cx.spawn(async move {
+                    futures_lite::future::race(
+                        async {
+                            let _ = done.recv().await;
+                        },
+                        async {
+                            futures_lite::future::race(
+                                consumer.revoked(epoch),
+                                futures_lite::future::race(cancellation.cancelled(), async {
+                                    async_io::Timer::at(deadline).await;
+                                }),
+                            )
+                            .await;
+                            let _ = registry.settle(
+                                &token,
+                                minipi_domain::session::permission::PermissionDecision::Cancel,
+                                &events,
+                            );
+                        },
+                    )
+                    .await;
+                    Ok(())
+                })
+            },
+            acp::on_receive_request!(),
+        )
+        .on_close(async |_cx| Err(acp::Error::internal_error().data("ACP agent closed its output")))
+        .connect_with(acp::ByteStreams::new(stdin, stdout), async move |cx| {
+            let initialized = cx
+                .send_request(
+                    InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
+                        ClientCapabilities::new().session(
+                            ClientSessionCapabilities::new().config_options(
+                                SessionConfigOptionsCapabilities::new()
+                                    .boolean(BooleanConfigOptionCapabilities::new()),
+                            ),
+                        ),
+                    ),
+                )
+                .block_task()
+                .await?;
+            // Register before publication: block_task continuations are not a
+            // receive-order barrier against notifications following the reply.
+            let (session_tx, session_rx) = async_channel::bounded(1);
+            let started = shared.clone();
+            if let Some(session) = options.resume {
+                if !initialized.agent_capabilities.load_session {
+                    return Err(acp::Error::internal_error()
+                        .data("ACP agent does not support session/load"));
+                }
+                cx.prepare_request(LoadSessionRequest::new(session.clone(), options.workspace))
+                    .on_receiving_result(move |result| async move {
+                        let result = result.and_then(|loaded| {
+                            let response = NewSessionResponse::new(session)
+                                .modes(loaded.modes)
+                                .config_options(loaded.config_options)
+                                .meta(loaded.meta);
+                            *expected.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(response.session_id.clone());
+                            let history = replay_complete
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .take()
+                                .map(|(history, _)| history)
+                                .unwrap_or_default();
+                            started.emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
+                            Ok((response, history))
+                        });
+                        session_tx
+                            .try_send(result)
+                            .map_err(acp::Error::into_internal_error)
+                    })?;
+            } else {
+                cx.prepare_request(NewSessionRequest::new(options.workspace))
+                    .on_receiving_result(move |result| async move {
+                        let result = result.and_then(|response| {
+                            *expected.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(response.session_id.clone());
+                            started.emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
+                            Ok((response, Vec::new()))
+                        });
+                        session_tx
+                            .try_send(result)
+                            .map_err(acp::Error::into_internal_error)
+                    })?;
+            }
+            let (response, history) = session_rx
+                .recv()
+                .await
+                .map_err(acp::Error::into_internal_error)??;
+            let session_id = response.session_id.clone();
+            ready
+                .send(Ok((initialized, response, history)))
+                .map_err(acp::Error::into_internal_error)?;
+            let mut cancellations = Cancellations::default();
+            loop {
+                // One dispatcher preserves publication order across the two
+                // bounded admission lanes. A cancel targeting an unpublished
+                // prompt is retained, never sent ahead of that prompt.
+                if cancelling.try_recv().is_ok() {
+                    let target = shared.cancel_requested.swap(0, Ordering::AcqRel);
+                    if cancellations.request(target, shared.pending.load(Ordering::Acquire)) {
+                        permissions.cancel_all(&shared);
+                        cx.send_notification(CancelNotification::new(session_id.clone()))?;
+                    }
+                }
+                // One priority wake cannot starve an accepted prompt, even if
+                // another thread continuously refills the cancellation lane.
+                let command = if let Ok(command) = requests.try_recv() {
+                    Some(Some(command))
+                } else {
+                    futures_lite::future::yield_now().await;
+                    futures_lite::future::race(
+                        async { requests.recv().await.ok().map(Some) },
+                        async { cancelling.recv().await.ok().map(|_| None) },
+                    )
+                    .await
+                };
+                let Some(command) = command else {
+                    break;
+                };
+                let Some(command) = command else {
+                    let target = shared.cancel_requested.swap(0, Ordering::AcqRel);
+                    if cancellations.request(target, shared.pending.load(Ordering::Acquire)) {
+                        permissions.cancel_all(&shared);
+                        cx.send_notification(CancelNotification::new(session_id.clone()))?;
+                    }
+                    futures_lite::future::yield_now().await;
+                    continue;
+                };
+                match command {
+                    Command::Prompt { id, content } => {
+                        let completed = shared.clone();
+                        let turn_permissions = permissions.clone();
+                        cx.prepare_request(PromptRequest::new(session_id.clone(), content))
+                            .on_receiving_result(move |result| async move {
+                                turn_permissions.cancel_all(&completed);
+                                completed.emit(
+                                    Event::PromptFinished {
+                                        id,
+                                        result: result.map_err(|error| error.to_string()),
+                                    },
+                                    0,
+                                )?;
+                                Ok(())
+                            })?;
+                        // on_receiving_result publishes synchronously. Only
+                        // now may the reserved cancellation lane follow it.
+                        if cancellations.published(id, shared.pending.load(Ordering::Acquire)) {
+                            permissions.cancel_all(&shared);
+                            cx.send_notification(CancelNotification::new(session_id.clone()))?;
+                        }
+                    }
+                    Command::SetConfiguration {
+                        id,
+                        config_id,
+                        value,
+                    } => {
+                        let completed = shared.clone();
+                        cx.prepare_request(SetSessionConfigOptionRequest::new(
+                            session_id.clone(),
+                            config_id,
+                            value,
+                        ))
+                        .on_receiving_result(
+                            move |result| async move {
+                                completed.emit(
+                                    Event::ConfigurationFinished {
+                                        id,
+                                        result: result.map_err(configuration_error),
+                                    },
+                                    0,
+                                )
+                            },
+                        )?;
+                    }
+                    Command::SetMode { id, mode } => {
+                        let completed = shared.clone();
+                        let requested = mode.clone();
+                        cx.prepare_request(SetSessionModeRequest::new(session_id.clone(), mode))
+                            .on_receiving_result(move |result| async move {
+                                completed.emit(
+                                    Event::ModeFinished {
+                                        id,
+                                        mode: requested,
+                                        result: result.map(|_| ()).map_err(configuration_error),
+                                    },
+                                    0,
+                                )
+                            })?;
+                    }
+                    Command::DecidePermission {
+                        id,
+                        request,
+                        decision,
+                    } => {
+                        let accepted = permissions.settle(&request, decision, &shared)?;
+                        shared.emit(Event::PermissionDecisionFinished { id, accepted }, 0)?;
+                    }
+                }
+                // Request publication is synchronous; let SDK I/O and response
+                // handlers run even while either bounded lane remains ready.
+                futures_lite::future::yield_now().await;
+            }
+            Ok(())
+        });
+    let terminal_permissions = closing_permissions.clone();
+    let terminal_events = closing_events.clone();
+    let transport = futures_lite::future::race(
+        async {
+            Err(fatal
+                .recv()
+                .await
+                .unwrap_or_else(|_| "ACP fatal signal closed".into()))
+        },
+        futures_lite::future::race(
+            async { driver.await.map_err(|error| error.to_string()) },
+            async {
+                let _ = stopping.recv().await;
+                closing_permissions.cancel_all(&closing_events);
+                Ok(())
+            },
+        ),
+    );
+    let mut result = futures_lite::future::race(transport, async {
+        let _ = futures_lite::io::copy(&mut stderr, &mut futures_lite::io::sink()).await;
+        std::future::pending::<Result<(), String>>().await
+    })
+    .await;
+    terminal_permissions.cancel_all(&terminal_events);
+    // Dropping the transport closes its pipes. Wait the actual child, rather
+    // than interpreting a finished SDK task as physical process completion.
+    match process.reap().await {
+        Ok(status) => {
+            *physical_exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(status.code())
+        }
+        Err(error) => result = Err(format!("ACP child wait failed: {error}")),
+    }
+    if let Ok(error) = fatal.try_recv() {
+        result = Err(error);
+    }
+    result = result.map_err(|error| {
+        if error.len() > MAX_UPDATE_BYTES {
+            "ACP terminal failure exceeds capacity".into()
+        } else {
+            error
+        }
+    });
+    if let Err(error) = &result {
+        let _ = startup.try_send(Err(error.clone()));
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cancellations;
+
+    #[test]
+    fn cancellation_waits_for_exact_publication_and_never_targets_the_next_turn() {
+        let mut state = Cancellations::default();
+        assert!(
+            !state.request(7, 7),
+            "cancel consumed before its prompt command"
+        );
+        assert!(!state.published(6, 7));
+        assert!(
+            state.published(7, 7),
+            "publication releases the retained cancellation"
+        );
+        assert!(!state.request(7, 7), "duplicate cancellation is coalesced");
+        assert!(!state.request(7, 0), "finished target is retired");
+        assert!(
+            !state.published(9, 9),
+            "old cancellation cannot reach a new turn"
+        );
+        assert!(!state.request(7, 9));
+        assert!(
+            state.request(9, 9),
+            "an already published turn cancels without waiting for a response"
+        );
+        assert!(!state.request(0, 0));
+    }
+}

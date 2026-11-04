@@ -36,6 +36,23 @@ state separately; they must not clone the whole snapshot to change UI flags.
 Query projections remain owned values. Pointer identity and version separation
 are covered by the Backend publication test and UI observation tests.
 
+## Session input authority
+
+Settings snapshots carry optional session-discovered availability, original
+configuration revision, input policy and advertised selector/option metadata.
+Mutations retain exact runtime-lease/revision fences; these facts are not project
+preferences. Explicit connection uses the existing runtime-intent command and
+creates no prompt. Permission decisions have a separate exact-request API and
+consumer lifetime; they are not extension replies.
+
+Prompt command targets preserve application versus Agent intent through draft,
+queue and recovery. Live command snapshots retain revision and optional
+`input_hint` display metadata. A command hint is never executable arguments.
+`QueueItemAction::Resume` targets the exact paused head under the existing item
+transaction owner; it is neither a new Send nor saved-session resume. Surviving
+canonical queue IDs remain stable when transport receipts change during replay.
+Snapshot, query and bootstrap share these authority-bearing facts.
+
 ## Tests and check entrypoints
 
 | Entry | What to inspect |

@@ -21,15 +21,78 @@ use super::SessionResource;
 const MAX_PENDING_COMMANDS: usize = 32;
 
 impl SessionResource {
-    /// Retain Pi's prompt-template names for display labelling.
+    pub fn command_inventory(&self) -> Option<&minipi_agent_protocol::response::CommandInventory> {
+        self.runtime_generation()
+            .and(self.command_inventory.as_ref())
+    }
+
+    pub(crate) fn command_inventory_version(&self) -> u64 {
+        self.command_inventory_version
+    }
+
+    pub(crate) fn clear_command_inventory(&mut self) {
+        self.command_inventory = None;
+        self.command_inventory_version = self.command_inventory_version.saturating_add(1);
+    }
+
+    /// Atomically adopt a bounded full observation. Equal revisions are legal
+    /// only for a matching read of exactly the same inventory, never a live event.
+    pub(crate) fn adopt_command_inventory(
+        &mut self,
+        inventory: minipi_agent_protocol::response::CommandInventory,
+        live: bool,
+    ) -> bool {
+        if self.runtime_generation().is_none() || (live && inventory.revision.is_none()) {
+            return false;
+        }
+        let Ok(inventory) = inventory.normalized() else {
+            return false;
+        };
+        if let Some(current) = &self.command_inventory {
+            if !live && *current == inventory {
+                return true;
+            }
+            match (current.revision, inventory.revision) {
+                (Some(before), Some(after)) if after < before => return false,
+                (Some(before), Some(after)) if after == before => {
+                    return !live && *current == inventory;
+                }
+                (Some(_), None) => return false,
+                _ => {}
+            }
+        }
+        self.command_inventory = Some(inventory);
+        self.command_inventory_version = self.command_inventory_version.saturating_add(1);
+        true
+    }
+
+    /// Fixture-only prompt inventory uses the same canonical owner as discovery.
+    #[cfg(test)]
     pub fn cache_prompt_commands(&mut self, names: impl IntoIterator<Item = String>) {
-        self.prompt_commands = names.into_iter().collect();
+        let inventory = minipi_agent_protocol::response::CommandInventory {
+            commands: names
+                .into_iter()
+                .map(|name| minipi_agent_protocol::response::AgentCommand {
+                    name,
+                    description: None,
+                    input_hint: None,
+                    source: "prompt".into(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        assert!(self.adopt_command_inventory(inventory, false));
     }
 
     /// Remember the display form of the prompt this submission will expand.
     /// `version` identifies the exact unsent slot so a refusal can withdraw it.
     pub fn note_command_submission(&mut self, version: u64, name: &str) {
-        if !self.prompt_commands.contains(name) {
+        if !self.command_inventory().is_some_and(|inventory| {
+            inventory
+                .commands
+                .iter()
+                .any(|command| command.name == name && command.source == "prompt")
+        }) {
             return;
         }
         self.pending_commands
@@ -113,9 +176,50 @@ impl SessionResource {
         // empty history_entries above also excludes pending appended evidence.
         if empty_confirmation {
             self.conversation.apply_history_batch(batch, mode)
-        } else {
+        } else if mode == HistoryApplyMode::Full {
+            // A full replay replaces source authority even when its visible
+            // rows happen to match. Empty replay may clear hidden history too.
             self.conversation_mut().apply_history_batch(batch, mode)
+        } else {
+            self.transcript_revision.invalidate();
+            self.prompt_history_revision += 1;
+            // Ordinary appended messages (including persisted live rows) do not
+            // supersede queued input. Context/compaction entries still do.
+            if batch.entries.iter().any(|entry| match &entry.kind {
+                SessionEntryKind::Compaction(_)
+                | SessionEntryKind::CompactionMarker
+                | SessionEntryKind::ContextMetadata
+                | SessionEntryKind::BranchSummary(_) => true,
+                SessionEntryKind::Message(message) | SessionEntryKind::CustomMessage(message) => {
+                    message.role == MessageRole::CompactionSummary
+                }
+                _ => false,
+            }) {
+                self.queue_source_revision += 1;
+            }
+            self.conversation.apply_history_batch(batch, mode)
         }
+    }
+
+    /// An exact message replacement retains its original row and cursor, even
+    /// when its final observation is immediately followed by runtime exit.
+    pub(crate) fn apply_labeled_history_entry_update(
+        &mut self,
+        mut entry: minipi_domain::session::history::SessionEntry,
+    ) -> bool {
+        if let SessionEntryKind::Message(message) = &mut entry.kind
+            && let Some(key) = user_text_key(message)
+            && let Some(label) = self.command_labels.get(&key)
+        {
+            message.command = Some(label.clone());
+        }
+        if !self.conversation.apply_history_entry_update(entry) {
+            return false;
+        }
+        self.transcript_revision.invalidate();
+        self.prompt_history_revision += 1;
+        self.queue_source_revision += 1;
+        true
     }
 
     /// Replayed history only restores labels this client already paired. A

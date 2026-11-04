@@ -45,12 +45,25 @@ pub struct SettingsFailure {
     pub detail: String,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct DeferredSettingsRead {
+    pub lease: minipi_api::identity::RuntimeLease,
+    pub context: u64,
+    pub deadline: Instant,
+    pub command: minipi_agent_protocol::SessionIntent,
+    pub bootstrap: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SessionSettings {
     pub(crate) bootstrap_read: Option<(u64, u64, String)>,
+    pub(crate) unsent_reads: Vec<DeferredSettingsRead>,
     pub context: u64,
     pub confirmed: Option<SelectionSnapshot>,
     pub runtime_confirmed: bool,
+    /// Only a fully settled correlated selection/levels/history operation sets
+    /// this generation-local admission fact. Notifications never do.
+    pub(crate) synchronized: bool,
     /// Transient tab choices. Only correlated runtime reads confirm a runtime.
     pub local: Option<SelectionSnapshot>,
     pub local_explicit: bool,
@@ -87,6 +100,14 @@ impl SessionSettings {
     }
 
     pub fn startup_selection(&self) -> RecordedSelection {
+        // Session-only observations are not an offline launch selection. Their
+        // opaque values must be rediscovered in a new connection, never replayed.
+        if self
+            .displayed()
+            .is_some_and(|selection| selection.settings.is_some())
+        {
+            return RecordedSelection::default();
+        }
         if let Some(displayed) = self.displayed() {
             return RecordedSelection {
                 model: displayed.model.as_ref().map(AvailableModel::identity),
@@ -119,6 +140,7 @@ impl SessionSettings {
 
     pub fn begin(&mut self, stage: SettingsStage, now: Instant) -> u64 {
         self.bootstrap_read = None;
+        self.unsent_reads.clear();
         self.context = self.context.wrapping_add(1).max(1);
         if !self.uncertain() {
             self.failure = None;
@@ -135,9 +157,11 @@ impl SessionSettings {
     }
     pub fn fail(&mut self, kind: SettingsFailureKind, detail: impl Into<String>) {
         self.bootstrap_read = None;
+        self.unsent_reads.clear();
         self.operation = None;
         self.catalog_loading = false;
         self.recovery_context = None;
+        self.synchronized = false;
         if !self.uncertain() {
             self.failure = Some(SettingsFailure {
                 kind,
@@ -159,7 +183,13 @@ impl SessionSettings {
         }
     }
     pub(crate) fn finish_explicit_recovery(&mut self) {
-        if self.recovery_context == Some(self.context) {
+        if self.recovery_context == Some(self.context)
+            && self
+                .confirmed
+                .as_ref()
+                .and_then(|selection| selection.settings.as_ref())
+                .is_none_or(|facts| facts.can_resolve_uncertainty)
+        {
             self.failure = None;
             self.recovery_context = None;
         }
@@ -171,17 +201,62 @@ impl SessionSettings {
             .is_some_and(|op| op.state_done && op.levels_done && op.history_done)
         {
             self.finish_explicit_recovery();
+            self.synchronized = self.runtime_confirmed && self.failure.is_none();
             self.operation = None;
             self.bootstrap_read = None;
+            self.unsent_reads.clear();
         }
     }
+    /// Revisions are scoped to the currently confirmed runtime. Equal snapshots
+    /// are harmless for correlated reads; unsolicited duplicates are ignored.
+    pub(crate) fn accepts_selection(
+        &self,
+        selection: &SelectionSnapshot,
+        unsolicited: bool,
+    ) -> bool {
+        if !self.runtime_confirmed {
+            return true;
+        }
+        match (
+            self.confirmed
+                .as_ref()
+                .and_then(|current| current.settings.as_ref()),
+            selection.settings.as_ref(),
+        ) {
+            (Some(current), Some(next)) => {
+                next.revision > current.revision
+                    || (!unsolicited && next.revision == current.revision)
+            }
+            (Some(_), None) => false,
+            _ => true,
+        }
+    }
+
+    /// Installs a single complete discovered observation. Does not acknowledge a
+    /// command, finish an operation, infer idleness or discharge uncertainty.
+    pub(crate) fn observe_selection(&mut self, selection: SelectionSnapshot) {
+        if let Some(facts) = &selection.settings {
+            self.models = facts.models.clone();
+            self.levels = facts.thinking_levels.clone();
+            self.levels_model = selection.model.as_ref().map(AvailableModel::identity);
+            self.catalog_loaded = true;
+            self.catalog_loading = false;
+            self.catalog_error = None;
+        }
+        self.confirmed = Some(selection);
+        self.runtime_confirmed = true;
+        self.local_explicit = false;
+    }
+
     pub fn invalidate_runtime(&mut self) {
         self.bootstrap_read = None;
+        self.unsent_reads.clear();
         if self.runtime_confirmed {
             self.local = self.confirmed.clone();
             self.local_explicit = false;
         }
         self.runtime_confirmed = false;
+        self.synchronized = false;
         if let Some(op) = &self.operation {
             let kind = match op.stage {
                 SettingsStage::Setting => SettingsFailureKind::UnknownOutcome,

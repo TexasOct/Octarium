@@ -284,3 +284,153 @@ fn missing_port_never_proves_detached_drain_or_discards_an_owed_release() {
         "release is not completion"
     );
 }
+
+#[test]
+fn host_fifo_hold_precedes_clear_and_covers_replay_abort_and_exact_owner_release() {
+    let mut h = Harness::new();
+    let id = SessionId::new("dispatch-hold");
+    h.open(&id.0);
+    h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let owner = admitted_queue_owner(&mut h, &lease, deadline);
+    let runtime = h.service.test_runtime();
+    runtime.lock().unwrap().host_managed_queue = true;
+    let held = runtime.lock().unwrap().dispatch_holds.clone();
+    runtime.lock().unwrap().refuse_dispatch_hold = true;
+    let before = runtime.lock().unwrap().ordinary_commands.len();
+    assert_eq!(
+        h.service
+            .send_queue_phase(&lease, false, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Backpressure
+    );
+    assert_eq!(runtime.lock().unwrap().ordinary_commands.len(), before);
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+    assert!(h.service.queue_pinned_owners.is_empty());
+    runtime.lock().unwrap().refuse_dispatch_hold = false;
+    h.service.send_queue_phase(&lease, false, deadline).unwrap();
+    assert_eq!(held.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        runtime.lock().unwrap().send_dispatch_holds.last(),
+        Some(&("clear_queue", 1))
+    );
+    // Stand in for the correlated clear receipt without inventing another owner.
+    h.service
+        .sessions
+        .get_mut(&id)
+        .unwrap()
+        .host
+        .pending
+        .retain(|_, p| p.kind != "clear_queue");
+    let payload = crate::sessions::runtime::host::AcceptedPrompt {
+        request_id: "original-queued".into(),
+        text: "same payload".into(),
+        images: vec![],
+        slot: minipi_domain::session::DraftMode::FollowUp,
+        queued: true,
+    };
+    let item_id = minipi_api::identity::QueueItemId::new(
+        lease.clone(),
+        std::num::NonZeroU64::new(1).unwrap(),
+    );
+    h.service
+        .replay_queue_payload(&lease, &payload, &item_id, deadline)
+        .unwrap();
+    assert_eq!(
+        runtime.lock().unwrap().send_dispatch_holds.last(),
+        Some(&("prompt", 1))
+    );
+    h.service
+        .sessions
+        .get_mut(&id)
+        .unwrap()
+        .host
+        .pending
+        .retain(|_, p| p.kind != "prompt");
+    h.service.send_queue_phase(&lease, true, deadline).unwrap();
+    assert_eq!(
+        runtime.lock().unwrap().send_dispatch_holds.last(),
+        Some(&("abort", 1))
+    );
+    h.service
+        .release_queue_owner(&lease, deadline + Duration::from_secs(1));
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        1,
+        "a foreign deadline cannot release the original hold"
+    );
+    assert_eq!(h.service.queue_owners[0].0, *owner.id());
+    h.service.release_queue_owner(&lease, deadline);
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_held() {
+    let mut h = Harness::new();
+    let id = SessionId::new("replay-authority");
+    h.open(&id.0);
+    h.run_start(&id);
+    let lease = h.service.lease(&id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let payload = crate::sessions::runtime::host::AcceptedPrompt {
+        request_id: "queued".into(),
+        text: "never leak".into(),
+        images: vec![],
+        slot: minipi_domain::session::DraftMode::FollowUp,
+        queued: true,
+    };
+    let runtime = h.service.test_runtime();
+    runtime.lock().unwrap().host_managed_queue = true;
+    let before = runtime.lock().unwrap().ordinary_commands.len();
+    let item_id = minipi_api::identity::QueueItemId::new(
+        lease.clone(),
+        std::num::NonZeroU64::new(1).unwrap(),
+    );
+    assert_eq!(
+        h.service
+            .replay_queue_payload(&lease, &payload, &item_id, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::InvalidInput
+    );
+    let _original = admitted_queue_owner(&mut h, &lease, deadline);
+    assert_eq!(
+        h.service
+            .replay_queue_payload(&lease, &payload, &item_id, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Rejected
+    );
+    h.service.send_queue_phase(&lease, false, deadline).unwrap();
+    let after_clear = runtime.lock().unwrap().ordinary_commands.len();
+    assert_eq!(after_clear, before + 1);
+    runtime.lock().unwrap().custody_unavailable = true;
+    assert_eq!(
+        h.service
+            .replay_queue_payload(&lease, &payload, &item_id, deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Backpressure
+    );
+    runtime.lock().unwrap().custody_unavailable = false;
+    let other_deadline = deadline + Duration::from_secs(1);
+    let other = admitted_queue_owner(&mut h, &lease, other_deadline);
+    assert_ne!(_original.id(), other.id());
+    h.service
+        .queue_pinned_owners
+        .push((other.id().clone(), lease.clone()));
+    assert_eq!(
+        h.service
+            .replay_queue_payload(&lease, &payload, &item_id, other_deadline)
+            .unwrap_err()
+            .code,
+        minipi_api::ErrorCode::Rejected
+    );
+    assert_eq!(
+        runtime.lock().unwrap().ordinary_commands.len(),
+        after_clear,
+        "none of the failed authority checks may issue a prompt"
+    );
+}

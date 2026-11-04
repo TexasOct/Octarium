@@ -4,7 +4,7 @@ use minipi_api::commands::ThinkingChoice;
 
 use super::{
     super::{Context, SessionPanel, Window},
-    known_thinking_label,
+    PickerValue, thinking_choice_available,
 };
 use crate::{
     i18n::message::{MessageId, UiValue},
@@ -30,9 +30,20 @@ impl SessionPanel {
                     .and_then(|conversation| conversation.current_thinking_level.clone())
                     .map(ThinkingChoice)
             });
+        let advertised = |level: &ThinkingChoice| {
+            settings.session_settings.as_ref().and_then(|facts| {
+                facts
+                    .thinking_choices
+                    .iter()
+                    .find(|choice| choice.value == level.0)
+            })
+        };
         let value = level
             .as_ref()
-            .map(|l| self.thinking_label(l))
+            .map(|level| {
+                advertised(level)
+                    .map_or_else(|| self.thinking_label(level), |choice| choice.label.clone())
+            })
             .unwrap_or_else(|| self.text(MessageId::SessionThinkingUnavailable));
         let label = self.locale.tr(
             MessageId::SessionThinkingSelect,
@@ -60,24 +71,33 @@ impl SessionPanel {
         } else {
             label.clone()
         };
-        let choices: Vec<minipi_component::picker::PickerChoice<ThinkingChoice>> = settings
-            .levels
-            .iter()
-            .map(|candidate| {
-                let known = known_thinking_label(candidate).is_some();
-                let mut choice = minipi_component::picker::PickerChoice::new(
-                    format!("session-thinking-option-{}", candidate.0),
-                    candidate.clone(),
-                    self.thinking_label(candidate),
-                );
-                choice.checked = level.as_ref() == Some(candidate);
-                choice.disabled = !known;
-                choice
-            })
-            .collect();
+        let choices: Vec<minipi_component::picker::PickerChoice<PickerValue<ThinkingChoice>>> =
+            settings
+                .levels
+                .iter()
+                .map(|candidate| {
+                    let available = thinking_choice_available(settings, candidate);
+                    let mut choice = minipi_component::picker::PickerChoice::new(
+                        format!("session-thinking-option-{}", candidate.0),
+                        PickerValue::new(candidate.clone(), settings),
+                        advertised(candidate).map_or_else(
+                            || self.thinking_label(candidate),
+                            |choice| choice.label.clone(),
+                        ),
+                    );
+                    if let Some(metadata) = advertised(candidate) {
+                        choice.group = metadata.group.clone().map(Into::into);
+                        choice.tooltip = metadata.description.clone().map(Into::into);
+                    }
+                    choice.checked = level.as_ref() == Some(candidate);
+                    choice.disabled = !available;
+                    choice
+                })
+                .collect();
         let empty: gpui_kit::SharedString = self.text(MessageId::SessionThinkingUnavailable).into();
+        let selected = level.map(|value| PickerValue::new(value, settings));
         self.thinking_picker.update(cx, |picker, cx| {
-            picker.sync(choices, level.clone(), !disabled, empty, window, cx)
+            picker.sync(choices, selected, !disabled, empty, window, cx)
         });
         self.thinking_picker.update(cx, |picker, cx| {
             picker.element(

@@ -1,0 +1,167 @@
+//! Session routing for one registered ACP agent. Each leaf owns a distinct
+//! process/conversation and remains retained through terminal custody drain.
+use std::{collections::HashMap, time::Duration};
+
+use minipi_agent_protocol::*;
+use minipi_domain::{SessionId, session::permission::PermissionConsumer};
+use minipi_logging::LogContext;
+
+use super::{catalog::Catalog, runtime::SessionHost};
+use crate::protocol::AcpAgentConfig;
+
+pub struct AcpHost {
+    config: AcpAgentConfig,
+    catalog: Catalog,
+    sessions: HashMap<SessionId, SessionHost>,
+    identities: HashMap<SessionId, LogContext>,
+    wake: Option<AgentWake>,
+    permission_consumer: PermissionConsumer,
+}
+
+impl AcpHost {
+    pub fn new(config: AcpAgentConfig) -> Self {
+        let catalog = Catalog::new(config.clone());
+        Self::with_catalog(config, catalog)
+    }
+
+    pub(super) fn with_catalog(config: AcpAgentConfig, catalog: Catalog) -> Self {
+        Self {
+            config,
+            catalog,
+            sessions: HashMap::new(),
+            identities: HashMap::new(),
+            wake: None,
+            permission_consumer: PermissionConsumer::default(),
+        }
+    }
+
+    fn session(&mut self, session: &SessionId) -> Result<&mut SessionHost, AgentCommandError> {
+        self.sessions
+            .get_mut(session)
+            .ok_or_else(|| AgentCommandError::NotRunning {
+                session_id: session.clone(),
+            })
+    }
+}
+
+impl AgentRuntimeHost for AcpHost {
+    fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
+        if let Some(host) = self.sessions.get_mut(session) {
+            host.bind_session_identity(session, context);
+        } else {
+            self.identities.insert(session.clone(), context);
+        }
+    }
+
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
+        self.wake = wake.clone();
+        for host in self.sessions.values_mut() {
+            host.set_event_ready_wake(wake.clone());
+        }
+    }
+
+    fn set_permission_consumer(&mut self, consumer: PermissionConsumer) {
+        self.permission_consumer = consumer.clone();
+        for host in self.sessions.values_mut() {
+            host.set_permission_consumer(consumer.clone());
+        }
+    }
+
+    fn status(&self, session: &SessionId) -> AgentStatus {
+        self.sessions
+            .get(session)
+            .map_or(AgentStatus::NotRunning, |host| host.status(session))
+    }
+
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
+        let session = request.session.clone();
+        let host = self.sessions.entry(session.clone()).or_insert_with(|| {
+            let mut host = SessionHost::with_catalog(self.config.clone(), self.catalog.clone());
+            host.set_event_ready_wake(self.wake.clone());
+            host.set_permission_consumer(self.permission_consumer.clone());
+            if let Some(context) = self.identities.remove(&session) {
+                host.bind_session_identity(&session, context);
+            }
+            host
+        });
+        host.start(request)
+    }
+
+    fn send(
+        &mut self,
+        session: &SessionId,
+        intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.session(session)?.send(session, intent)
+    }
+
+    fn extension_response_typed(
+        &mut self,
+        session: &SessionId,
+        reply: ExtensionReply,
+    ) -> Result<(), AgentCommandError> {
+        self.session(session)?
+            .extension_response_typed(session, reply)
+    }
+
+    fn stop(&mut self, session: &SessionId, timeout: Duration) -> AgentStopOutcome {
+        self.sessions.get_mut(session).map_or_else(
+            || AgentStopOutcome::NotRunning {
+                session_id: session.clone(),
+            },
+            |host| host.stop(session, timeout),
+        )
+    }
+
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
+        self.sessions
+            .values_mut()
+            .flat_map(|host| host.poll())
+            .collect()
+    }
+
+    fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
+        Some(self)
+    }
+}
+
+impl QueueCustody for AcpHost {
+    fn dispatch_policy(&mut self, _: &SessionId, _: u64) -> QueueDispatchPolicy {
+        QueueDispatchPolicy::HostManaged
+    }
+    fn hold_dispatch(&mut self, session: &SessionId, generation: u64) -> Option<QueueDispatchHold> {
+        self.sessions
+            .get_mut(session)?
+            .hold_dispatch(session, generation)
+    }
+    fn dispatch_gate(&mut self, session: &SessionId, generation: u64) -> Option<QueueDispatchGate> {
+        self.sessions
+            .get_mut(session)?
+            .dispatch_gate(session, generation)
+    }
+    fn replay(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        original: &Receipt,
+        intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        self.session(session)?
+            .replay(session, generation, original, intent)
+    }
+    fn reserve(&mut self, session: &SessionId, generation: u64) -> bool {
+        self.sessions
+            .get_mut(session)
+            .is_some_and(|host| host.reserve(session, generation))
+    }
+    fn drained(&mut self, session: &SessionId, generation: u64) -> bool {
+        self.sessions
+            .get_mut(session)
+            .is_some_and(|host| host.drained(session, generation))
+    }
+    fn release(&mut self, session: &SessionId, generation: u64) {
+        if let Some(host) = self.sessions.get_mut(session) {
+            host.release(session, generation);
+        }
+    }
+}

@@ -476,10 +476,11 @@ fn production_dock_band_aligns_with_navigation_and_drawer_at_zoom(cx: &mut TestA
                     "chrome role missing for {bounds:?} at rem {rem}",
                 );
             }
-            // Navigation has its own header/search rhythm; only the drawer
-            // shares the Dock's control band height.
+            // The drawer uses main's top control band, aligned with Dock.
             let heading = window.find("drawer-heading").bounds();
-            assert_eq!(heading.top(), dock.top(), "drawer top at rem {rem}");
+            let drawer = window.find("subagents-drawer").bounds();
+            assert_eq!(heading.top(), dock.top(), "drawer heading top at rem {rem}");
+            assert_eq!(heading.bottom(), drawer.top());
             let project = root.read_with(cx, |root, cx| {
                 root.navigator.as_ref().unwrap().read(cx).projects()[0]
                     .id
@@ -507,7 +508,7 @@ fn production_dock_band_aligns_with_navigation_and_drawer_at_zoom(cx: &mut TestA
             assert_eq!(
                 heading.bottom(),
                 dock.bottom(),
-                "drawer bottom at rem {rem}"
+                "drawer heading bottom at rem {rem}"
             );
         });
     }

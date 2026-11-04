@@ -45,6 +45,7 @@ mod locale;
 mod markdown_rendering;
 mod notices;
 mod opening;
+mod permissions;
 mod queue_items;
 // Shared reading-column geometry tests.
 mod reading_layout;
@@ -307,6 +308,13 @@ pub(super) fn paint(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) ->
     panel.read_with(cx, |panel, _| {
         panel.transcript.rendered_rows.borrow().clone()
     })
+}
+
+/// Paints enough frames for deferred layout work to settle.
+pub(super) fn draw(panel: &Entity<SessionPanel>, cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        paint(panel, cx);
+    }
 }
 
 /// Child-renderer regressions explicitly open the new outer disclosure. Keep

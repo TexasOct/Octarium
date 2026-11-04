@@ -120,6 +120,7 @@ pub fn command_inventory(data: &serde_json::Value) -> Result<CommandInventory, S
         }
         inventory.commands.push(AgentCommand {
             name: name.into(),
+            input_hint: None,
             description: command
                 .get("description")
                 .and_then(serde_json::Value::as_str)

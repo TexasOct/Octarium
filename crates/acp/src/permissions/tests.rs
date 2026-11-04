@@ -1,0 +1,61 @@
+use agent_client_protocol::{
+    Channel, RawJsonRpcMessage, RawJsonRpcResponse, Responder, TransportFrame, role::UntypedRole,
+};
+use futures_lite::StreamExt as _;
+use serde_json::json;
+
+use super::*;
+
+#[test]
+fn expired_deadline_cancels_a_valid_selection_even_with_a_live_consumer() {
+    futures_lite::future::block_on(async {
+        let (events, _events_rx) = async_channel::bounded(1);
+        let (fatal, _fatal_rx) = async_channel::bounded(1);
+        let shared = Shared {
+            events,
+            fatal,
+            bytes: Default::default(),
+            pending: Default::default(),
+            cancel_requested: Default::default(),
+            configuration: Default::default(),
+            wake: Default::default(),
+            failed: Default::default(),
+            physical_exit: Default::default(),
+            permission_terminal: Default::default(),
+            permission_slots: Default::default(),
+            order: Default::default(),
+            event_lock: Default::default(),
+        };
+        let registry = Permissions::default();
+        let consumer = PermissionConsumer::default();
+        let _guard = consumer.acquire();
+        let (transport, mut peer) = Channel::duplex();
+        UntypedRole.builder().on_receive_request(
+            async move |request: RequestPermissionRequest, responder: Responder<RequestPermissionResponse>, _cx| {
+                let Registered { request, cancellation, done, .. } = registry.insert(request, responder, consumer.clone(), &shared)?.unwrap();
+                assert!(!cancellation.is_cancelled());
+                assert!(consumer.current().is_some());
+                registry.entries.lock().unwrap().get_mut(&request.id).unwrap().deadline = Instant::now() - Duration::from_secs(1);
+                assert!(!registry.settle(&request.id, PermissionDecision::Select("allow".into()), &shared)?);
+                assert!(registry.entries.lock().unwrap().is_empty());
+                assert_eq!(done.try_recv(), Ok(()));
+                assert!(!registry.settle(&request.id, PermissionDecision::Cancel, &shared)?);
+                let terminal = shared.permission_terminal.lock().unwrap();
+                assert_eq!(terminal.len(), 1);
+                assert!(matches!(&terminal[0].event, Event::PermissionSettled { request: id, timed_out: true } if id == &request.id));
+                Ok(())
+            }, agent_client_protocol::on_receive_request!(),
+        ).connect_with(transport, async move |_cx| {
+            peer.tx.unbounded_send(TransportFrame::Single(RawJsonRpcMessage::request(
+                "session/request_permission".into(), json!({
+                    "sessionId": "session", "toolCall": {"toolCallId": "tool"},
+                    "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}],
+                }), RequestId::Number(1),
+            )?)).unwrap();
+            let Some(TransportFrame::Single(RawJsonRpcMessage::Response(RawJsonRpcResponse::Result { id, result }))) = peer.rx.next().await else { panic!("expected permission response") };
+            assert_eq!(id, RequestId::Number(1));
+            assert_eq!(result, json!({"outcome": {"outcome": "cancelled"}}));
+            Ok(())
+        }).await.unwrap();
+    });
+}

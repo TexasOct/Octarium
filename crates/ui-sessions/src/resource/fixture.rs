@@ -16,6 +16,10 @@ pub(crate) struct PresentationSource {
     key: SessionKey,
     service: ServiceId,
     revision: u64,
+    pub(crate) input_capabilities: Option<minipi_api::snapshots::InputCapabilities>,
+    pub(crate) session_settings_required: bool,
+    pub(crate) agent: Option<String>,
+    pub(crate) agents: Vec<minipi_api::snapshots::AgentOption>,
 }
 
 impl PresentationSource {
@@ -32,12 +36,21 @@ impl PresentationSource {
             service: ServiceId { backend, epoch: 1 },
             resource: minipi_backend::sessions::SessionResource::new(summary),
             revision: 0,
+            // This fixture's historical queue tests model a fully capable agent.
+            // Capability-limited tests replace this explicit observation.
+            input_capabilities: Some(
+                minipi_api::snapshots::InputCapabilities::new(true, true, true)
+                    .with_settings(true, true),
+            ),
+            session_settings_required: false,
+            agent: None,
+            agents: Vec::new(),
         }
     }
 
     pub(crate) fn publish(&mut self, target: &Entity<SessionResource>, cx: &mut impl AppContext) {
         self.revision = self.revision.checked_add(1).unwrap();
-        let snapshot = minipi_backend::backend::session_snapshot(
+        let mut snapshot = minipi_backend::backend::session_snapshot(
             &self.resource,
             &self.key,
             &self.service,
@@ -46,6 +59,10 @@ impl PresentationSource {
             None,
             false,
         );
+        snapshot.input_capabilities = self.input_capabilities;
+        snapshot.settings.session_settings_required = self.session_settings_required;
+        snapshot.settings.agent = self.agent.clone();
+        snapshot.settings.agents = self.agents.clone();
         let cursor = EventCursor {
             service: self.service.clone(),
             revision: self.revision,

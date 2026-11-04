@@ -92,6 +92,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.runtime.begin_retirement();
         self.retire_runtime_intents();
         self.retire_native_commands();
+        self.retire_permission_decisions();
         for pending in std::mem::take(&mut self.state.command_discoveries) {
             pending.retire();
         }
@@ -115,6 +116,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.retire_history_previews();
         self.retire_runtime_intents();
         self.retire_native_commands();
+        self.retire_permission_decisions();
         for pending in std::mem::take(&mut self.state.command_discoveries) {
             pending.retire();
         }

@@ -19,6 +19,51 @@ fn parse(text: &str) -> Option<(&str, &str)> {
         .then_some((name, args.trim()))
 }
 impl SessionPanel {
+    /// Application commands do not use the agent's prompt/queue admission. Keep
+    /// their button eligibility aligned with Enter without granting prompt support.
+    pub(in crate::panel) fn native_send_available(
+        &self,
+        prompt: &str,
+        images: &[minipi_domain::session::PromptImage],
+        cx: &Context<Self>,
+    ) -> Option<bool> {
+        use minipi_domain::session::prompt::{CommandTarget, targeted_command};
+        let target = match targeted_command(prompt) {
+            Ok(target) => target,
+            Err(_) => return Some(false),
+        };
+        if target.is_some_and(|command| command.target() == CommandTarget::Agent) {
+            return None;
+        }
+        let application = target.map(|command| command.native_text());
+        let Some((name, args)) = parse(application.as_deref().unwrap_or(prompt)) else {
+            return application.is_some().then_some(false);
+        };
+        let resource = self.resource.read(cx);
+        if name == "compact" && !resource.supports_compaction() && application.is_none() {
+            return None; // Bare Agent /compact still uses ordinary prompt admission.
+        }
+        Some(
+            !resource.is_read_only_history()
+                && !resource.transition_prepared()
+                && matches!(resource.close_phase(), crate::resource::ClosePhase::Open)
+                && (!self.composer_state.native_pending || name == "abort")
+                && images.is_empty()
+                && !self.attachments_loading()
+                && (name == "compact" || args.is_empty())
+                && match name {
+                    "new" | "clear" => self.new_session_sink.is_some(),
+                    "abort" => resource.runtime_generation().is_some() && self.stop_sink.is_some(),
+                    "compact" => {
+                        resource.supports_compaction()
+                            && resource.runtime_generation().is_some()
+                            && self.completion_backend.is_some()
+                    }
+                    _ => false,
+                },
+        )
+    }
+
     pub fn set_new_session_sink(&mut self, sink: NewSessionSink) {
         self.new_session_sink = Some(sink);
     }
@@ -60,6 +105,10 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.resource.read(cx).supports_compaction() {
+            self.native_error(self.text(MessageId::SessionCompactUnsupported), cx);
+            return false;
+        }
         let Some((backend, session)) = self.completion_backend.clone() else {
             self.native_error("Session backend is unavailable", cx);
             return false;
@@ -173,9 +222,36 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((name, args)) = parse(prompt) else {
+        use minipi_domain::session::prompt::{CommandTarget, targeted_command};
+        let target = match targeted_command(prompt) {
+            Ok(target) => target,
+            Err(_) => {
+                self.native_error(self.text(MessageId::SessionCommandTargetInvalid), cx);
+                return true;
+            }
+        };
+        if target.is_some_and(|command| command.target() == CommandTarget::Agent) {
+            // Never reinterpret an explicit Agent target as an application action.
+            // The ordinary prompt owner revalidates capability, inventory and input.
+            return false;
+        }
+        let application = target.map(|command| command.native_text());
+        let Some((name, args)) = parse(application.as_deref().unwrap_or(prompt)) else {
+            if application.is_some() {
+                self.native_error(self.text(MessageId::SessionCommandTargetInvalid), cx);
+                return true;
+            }
             return false;
         };
+        if name == "compact" && !self.resource.read(cx).supports_compaction() {
+            if application.is_none() && self.agent_command_available("compact", cx) {
+                // This Agent command is regular input, including attachments.
+                // Keep normal draft custody, payload validation and delivery.
+                return false;
+            }
+            self.native_error(self.text(MessageId::SessionCompactUnsupported), cx);
+            return true;
+        }
         if self.composer_state.native_pending && name != "abort" {
             return true;
         }
@@ -185,6 +261,10 @@ impl SessionPanel {
         }
         if name != "compact" && !args.is_empty() {
             self.native_error(format!("/{name} does not accept arguments"), cx);
+            return true;
+        }
+        if self.native_send_available(prompt, images, cx) != Some(true) {
+            self.native_error(self.text(MessageId::SessionCommandRefused), cx);
             return true;
         }
         let slot = self.composer_state.draft_binding.slot();

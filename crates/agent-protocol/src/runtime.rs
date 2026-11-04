@@ -95,6 +95,14 @@ pub trait AgentRuntimeHost: Send {
     /// delivery obligations.
     fn set_event_ready_wake(&mut self, _wake: Option<AgentWake>) {}
 
+    /// Explicit responding client interest. Absence must fail closed; dropping
+    /// the last guard cancels old requests rather than reviving them on reconnect.
+    fn set_permission_consumer(
+        &mut self,
+        _consumer: minipi_domain::session::permission::PermissionConsumer,
+    ) {
+    }
+
     fn status(&self, session: &SessionId) -> AgentStatus;
 
     /// Bring a session up and return its generation. The implementation owns

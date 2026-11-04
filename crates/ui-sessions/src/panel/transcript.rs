@@ -241,6 +241,10 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.prune_permission_responses(cx);
+        self.observe_permission_timeout(cx);
+        self.prune_pending_settings(window, cx);
+        self.sync_completion_runtime(cx);
         self.maybe_dispatch_queued_compact(window, cx);
         let slot = Self::draft_slot(self.resource.read(cx));
         let composer_focus = self

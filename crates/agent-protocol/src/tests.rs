@@ -312,6 +312,60 @@ impl AgentRuntimeHost for WakingHost {
 }
 
 #[test]
+fn command_inventory_bounds_and_compares_argument_hints() {
+    use crate::response::{AgentCommand, CommandInventory};
+    let command = |name: &str, hint: String| AgentCommand {
+        name: name.into(),
+        description: None,
+        input_hint: Some(hint),
+        source: "agent".into(),
+    };
+    let inventory = |commands| CommandInventory {
+        commands,
+        ..Default::default()
+    };
+    assert!(
+        inventory(vec![command("review", "x".repeat(65_536))])
+            .normalized()
+            .is_ok()
+    );
+    assert!(
+        inventory(vec![command("review", "x".repeat(65_537))])
+            .normalized()
+            .is_err()
+    );
+    assert!(
+        inventory(
+            (0..16)
+                .map(|i| command(&format!("cmd-{i}"), "x".repeat(65_536)))
+                .collect()
+        )
+        .normalized()
+        .is_err()
+    );
+    assert_eq!(
+        inventory(vec![
+            command("review", "path".into()),
+            command("review", "path".into())
+        ])
+        .normalized()
+        .unwrap()
+        .commands
+        .len(),
+        1
+    );
+    assert_eq!(
+        inventory(vec![
+            command("review", "path".into()),
+            command("review", "other".into())
+        ])
+        .normalized()
+        .unwrap_err(),
+        "conflicting command definitions"
+    );
+}
+
+#[test]
 fn wake_runs_only_after_the_event_is_drainable() {
     let queue = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = Arc::new(std::sync::Mutex::new(usize::MAX));

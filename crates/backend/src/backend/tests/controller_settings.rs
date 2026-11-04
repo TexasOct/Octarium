@@ -136,6 +136,114 @@ fn thinking(level: ThinkingLevel) -> SettingsIntent {
 }
 
 #[test]
+fn unsent_settings_read_keeps_original_deadline_and_accepts_exactly_once_after_contention() {
+    let (mut h, key) = started("deferred-settings");
+    seed(&mut h, &key);
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    h.worker.bootstrap_attached_settings(&key).unwrap();
+    let read = h.worker.state.sessions[&key.session].settings.unsent_reads[0].clone();
+    assert!(read.bootstrap);
+    let before = h.command_count("get_state");
+    let now = read.deadline - std::time::Duration::from_secs(1);
+    h.worker.advance_settings_reads(now, &mut Vec::new());
+    let settings = &h.worker.state.sessions[&key.session].settings;
+    assert_eq!(settings.unsent_reads[0].context, read.context);
+    assert_eq!(settings.unsent_reads[0].deadline, read.deadline);
+    assert_eq!(settings.operation.as_ref().unwrap().deadline, read.deadline);
+    assert!(
+        settings.bootstrap_read.is_none(),
+        "unsent work owns no transport receipt"
+    );
+    assert!(settings.failure.is_none());
+    drop(held);
+    h.worker.advance_settings_reads(now, &mut Vec::new());
+    h.worker.advance_settings_reads(now, &mut Vec::new());
+    assert_eq!(h.command_count("get_state"), before + 1);
+    let settings = &h.worker.state.sessions[&key.session].settings;
+    assert!(settings.unsent_reads.is_empty());
+    assert_eq!(
+        settings
+            .bootstrap_read
+            .as_ref()
+            .map(|(generation, context, _)| (*generation, *context)),
+        Some((read.lease.generation, read.context))
+    );
+    assert!(h.worker.state.runtime.has_settings_read(
+        &key.session,
+        &h.issued("get_state"),
+        read.context
+    ));
+}
+
+#[test]
+fn unsent_settings_reads_do_not_cross_timeout_context_or_retired_lease() {
+    for boundary in ["timeout", "context", "lease"] {
+        let (mut h, key) = started(boundary);
+        seed(&mut h, &key);
+        let runtime = h.worker.state.runtime.test_runtime();
+        let held = runtime.lock().unwrap();
+        h.worker.refresh_attached_settings(&key).unwrap();
+        let read = h.worker.state.sessions[&key.session].settings.unsent_reads[0].clone();
+        let before = h.command_count("get_state");
+        if boundary == "context" {
+            h.worker
+                .state
+                .sessions
+                .get_mut(&key.session)
+                .unwrap()
+                .settings
+                .context += 1;
+        } else if boundary == "lease" {
+            h.worker
+                .state
+                .runtime
+                .close_session(&key.session, Some(read.lease.generation));
+        }
+        drop(held);
+        let now = if boundary == "timeout" {
+            read.deadline
+        } else {
+            read.deadline - std::time::Duration::from_secs(1)
+        };
+        h.worker.advance_settings_reads(now, &mut Vec::new());
+        h.worker.advance_settings_reads(now, &mut Vec::new());
+        assert_eq!(h.command_count("get_state"), before, "{boundary}");
+        let settings = &h.worker.state.sessions[&key.session].settings;
+        assert!(settings.unsent_reads.is_empty(), "{boundary}");
+        if boundary == "timeout" {
+            assert!(settings.operation.is_none());
+            assert!(matches!(
+                settings.failure.as_ref().map(|failure| &failure.kind),
+                Some(SettingsFailureKind::Sync)
+            ));
+        }
+    }
+}
+
+#[test]
+fn actual_settings_transport_refusal_is_not_retried_as_lock_contention() {
+    let (mut h, key) = started("settings-refused");
+    seed(&mut h, &key);
+    let runtime = h.worker.state.runtime.test_runtime();
+    runtime.lock().unwrap().send_error =
+        Some(minipi_agent_protocol::AgentCommandError::Backpressure {
+            session_id: key.session.clone(),
+            capacity: 1,
+        });
+    let before = h.command_count("get_state");
+    assert!(h.worker.refresh_attached_settings(&key).is_err());
+    runtime.lock().unwrap().send_error = None;
+    h.worker
+        .advance_settings_reads(std::time::Instant::now(), &mut Vec::new());
+    assert_eq!(h.command_count("get_state"), before);
+    let settings = &h.worker.state.sessions[&key.session].settings;
+    assert!(settings.unsent_reads.is_empty());
+    assert!(settings.operation.is_none());
+    assert!(settings.failure.is_some());
+}
+
+#[test]
 fn unopened_settings_requests_complete_not_open_without_disturbing_bootstrap() {
     let (mut h, opened) = started("opened");
     let request = h.issued("get_state");

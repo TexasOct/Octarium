@@ -194,3 +194,94 @@ fn replayed_history_restores_paired_labels_without_consuming_new_submissions() {
         ]
     );
 }
+
+#[test]
+fn live_command_inventory_replaces_atomically_and_cannot_cross_a_generation() {
+    use minipi_agent_protocol::{
+        AgentEnvelope, AgentEvent, AgentObservation,
+        response::{AgentCommand, CommandInventory},
+    };
+    fn inventory(revision: u64, names: &[&str]) -> CommandInventory {
+        CommandInventory {
+            revision: Some(revision),
+            commands: names
+                .iter()
+                .map(|name| AgentCommand {
+                    name: (*name).into(),
+                    description: None,
+                    input_hint: None,
+                    source: "prompt".into(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+    let mut resource = attached("live-inventory");
+    assert!(resource.command_inventory().is_none());
+    let route = |resource: &mut SessionResource, session: &str, generation, inventory| {
+        resource.route_runtime_event(AgentEnvelope {
+            session_id: SessionId::new(session),
+            generation,
+            observation: AgentObservation::synthetic(),
+            kind: AgentEvent::CommandsChanged(inventory),
+        })
+    };
+    assert!(matches!(
+        route(&mut resource, "live-inventory", 1, inventory(1, &["old"])),
+        RoutedEvent::Applied
+    ));
+    let version = resource.command_inventory_version();
+    assert!(matches!(
+        route(&mut resource, "foreign", 1, inventory(9, &["foreign"])),
+        RoutedEvent::Rejected(_)
+    ));
+    assert!(matches!(
+        route(
+            &mut resource,
+            "live-inventory",
+            2,
+            inventory(9, &["future"])
+        ),
+        RoutedEvent::Rejected(_)
+    ));
+    assert!(matches!(
+        route(
+            &mut resource,
+            "live-inventory",
+            1,
+            inventory(1, &["conflict"])
+        ),
+        RoutedEvent::Rejected(_)
+    ));
+    assert_eq!(resource.command_inventory_version(), version);
+    assert!(matches!(
+        route(&mut resource, "live-inventory", 1, inventory(2, &[])),
+        RoutedEvent::Applied
+    ));
+    assert!(
+        resource.command_inventory().unwrap().commands.is_empty(),
+        "empty is a full withdrawal, not unknown"
+    );
+    assert!(resource.command_inventory_version() > version);
+    resource.note_command_submission(7, "old");
+    resource.route_runtime_event(
+        pi_event("live-inventory", 1, user_end("ordinary user message")).into(),
+    );
+    assert_eq!(
+        user_commands(&resource),
+        vec![None],
+        "removed names cannot label later prompts"
+    );
+    assert!(!resource.adopt_command_inventory(inventory(1, &["old"]), false));
+    let current = resource.command_inventory().unwrap().clone();
+    let version = resource.command_inventory_version();
+    assert!(resource.adopt_command_inventory(current, false));
+    assert_eq!(
+        resource.command_inventory_version(),
+        version,
+        "matching reads do not invent a replacement"
+    );
+    assert!(resource.detach_runtime(super::super::RuntimeLease { generation: 1 }));
+    resource.attach_runtime(2).unwrap();
+    assert!(resource.command_inventory().is_none());
+}

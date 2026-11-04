@@ -79,6 +79,9 @@ See [the actual-controller opaque-candidate regression](src/controller/tests/dis
 | Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): backend completion reads, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extension_binding.rs](src/panel/extension_binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
 | Model/thinking popup | [panel/settings.rs](src/panel/settings.rs): eligibility and admission; [panel/settings/picker.rs](src/panel/settings/picker.rs): retained picker construction; [model.rs](src/panel/settings/model.rs), [thinking.rs](src/panel/settings/thinking.rs), [context_usage.rs](src/panel/settings/context_usage.rs): trigger values and context ring | [Session settings](../../docs/spec/sessions/session-settings-contract.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
+| Inline settings viewport | [panel/settings/toolbar.rs](src/panel/settings/toolbar.rs): retained horizontal overflow, visible-control indices and keyboard focus reveal without changing trigger chrome | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
+| Session-only additional settings | [panel/settings/options.rs](src/panel/settings/options.rs), [confirmation.rs](src/panel/settings/confirmation.rs): grouped selects/booleans, explicit session scope, Cancel-first decision and original lease/revision revalidation | [Session settings](../../docs/spec/sessions/session-settings-contract.md#session-discovered-settings-authority) |
+| Permission decisions | [panel/permissions.rs](src/panel/permissions.rs): exact advertised decisions, separate from extension dialogs; no editor-Enter approval | [ACP input design](../../docs/plans/11-02-acp-composer-readiness/design.md) |
 | Read-only plan | [panel/plan.rs](src/panel/plan.rs): bounded, localized shelf for adapter-reported steps; turn completion never auto-checks unfinished steps | [Neutral plan](../domain/src/session/plan.rs) |
 | Queue/status presentation | [panel/queue.rs](src/panel/queue.rs), [panel/activity.rs](src/panel/activity.rs): queue cards and session status; exact actions return through controller sinks | [Queue control](../../docs/spec/sessions/queue-control-contract.md), [Dock status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
@@ -91,14 +94,42 @@ is revalidated after asynchronous Backend session admission. See
 [agent selection](src/panel/settings/agent.rs) and the
 [settings contract](../../docs/spec/sessions/session-settings-contract.md#project-agent-selection-and-immutable-session-ownership).
 
+Agent, Connect/Model, Thinking, additional options and Retry share one toolbar
+row. Live session availability flags supersede static `model_switch` /
+`thinking_levels` capability evidence; cached selected values do not manufacture
+unsupported controls. Disconnected session-only discovery shows Agent and Connect,
+not model/thinking placeholders. Supported controls remain mounted while pending,
+with their existing mutation guards. A bounded feature-local horizontal viewport
+reveals focused triggers when the available lane cannot fit them, keeping context,
+Stop and Send independent and reachable. It does not create a supplemental row or
+change the original Agent/context appearance.
+
 The model and thinking triggers use the shared retained
 `minipi_component::picker::Picker`: grouped, searchable models and a compact
 non-searchable level list. The picker owns the popup, search and list entities,
 preserves its query on locale/catalog refresh and restores trigger focus on close.
 Its popup width clamps to the viewport and scales with the interface; a short
-level list fits its rows instead of reserving the full catalog height.
+level list fits its rows instead of reserving the full catalog height. Thinking
+choices stay single-line; advertised descriptions appear only on hover, without
+reserving a supporting-text row. Empty descriptions do not create tooltips.
 [Search-field tests](src/panel/tests/settings/search_field.rs) cover adoption and
 retained-query geometry; the other settings tests keep original commit/focus rules.
+
+Live command metadata updates completion without another editor change. Explicit
+application/Agent collision choices retain target custody through draft, queue
+and recovery; editing invalidates it. Argument hints are bounded display-only
+metadata. Capability-aware delivery is shared by draft binding, Send and submit;
+Backend independently revalidates. Idle input behind a host-owned FollowUp queue
+stays FollowUp. A paused queue exposes exact-head Continue, with the existing item
+operation and independent Stop; it neither sends nor clears the visible draft.
+
+Session-discovered primary selectors retain advertised labels, descriptions and
+groups. Additional options require an inline session-only decision with Cancel
+focused by default. Apply retains the captured fence; Escape, stale authority,
+deactivation and closing cancel without a setter. This shelf and permission
+cards are distinct retained owners. Tests live in
+[settings confirmation](src/panel/tests/settings/confirmation.rs) and
+[permissions](src/panel/tests/permissions.rs).
 
 The context control consumes only neutral occupancy and usage snapshots. An
 observed capacity is used only for the same effective model; changing models
@@ -106,8 +137,11 @@ cannot reuse the old window. Latest/cumulative input/cache/output/reasoning coun
 and context capacity use the same integer-safe lowercase `k`/`m` formatter for Pi
 and Codex (for example `1.2k`, `2m`). Internal counters remain exact integers, and
 overlapping categories are never summed.
-When capacity or occupancy is unknown, an information glyph still exposes the
-reported totals. [Painted observation tests](src/panel/tests/settings/observations.rs)
+Without a factual matching capacity, the original information glyph can still
+expose actually reported totals or session occupancy. With no observed usage—or
+only a retired, unreported observation—no new context control is manufactured. Session-only ACP occupancy never
+invents model attribution, a model ring or unreported zero consumption. Effective
+configuration changes retire its occupancy until a fresh observation. [Painted observation tests](src/panel/tests/settings/observations.rs)
 cover that fallback, model isolation and the bounded read-only plan shelf.
 
 Attachment import reads/validation/conversion use a process-wide FIFO admission

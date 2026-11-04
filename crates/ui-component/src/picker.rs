@@ -43,6 +43,8 @@ pub struct PickerChoice<V: Clone + PartialEq> {
     pub id: SharedString,
     pub label: SharedString,
     pub detail: Option<SharedString>,
+    /// Optional hover-only explanation; does not reserve a supporting-text row.
+    pub tooltip: Option<SharedString>,
     pub aria_label: Option<SharedString>,
     pub group: Option<SharedString>,
     pub checked: bool,
@@ -56,6 +58,7 @@ impl<V: Clone + PartialEq> PickerChoice<V> {
             id: id.into(),
             label: label.into(),
             detail: None,
+            tooltip: None,
             aria_label: None,
             group: None,
             checked: false,
@@ -121,6 +124,10 @@ impl<V: Clone + PartialEq + 'static> PickerDelegate<V> {
                     .detail
                     .as_ref()
                     .is_some_and(|detail| detail.to_lowercase().contains(&query))
+                || choice
+                    .tooltip
+                    .as_ref()
+                    .is_some_and(|tooltip| tooltip.to_lowercase().contains(&query))
                 || choice
                     .group
                     .as_ref()
@@ -191,9 +198,15 @@ impl<V: Clone + PartialEq + 'static> ListDelegate for PickerDelegate<V> {
             .get(*self.groups.get(index.section)?.1.get(index.row)?)?
             .clone();
         let enabled = self.enabled && !choice.disabled;
-        let checked = self.selected_value.as_ref() == Some(&choice.value);
+        // A single-value picker supplies `selected`; grouped independent
+        // settings instead supply each row's committed checkmark.
+        let checked = self
+            .selected_value
+            .as_ref()
+            .map_or(choice.checked, |value| value == &choice.value);
         let value = choice.value.clone();
         let on_confirm = self.on_confirm.clone();
+        let tooltip_id: SharedString = format!("{}-tooltip", choice.id).into();
         Some(
             ListItem::new(choice.id)
                 .role(Role::ListBoxOption)
@@ -211,6 +224,27 @@ impl<V: Clone + PartialEq + 'static> ListDelegate for PickerDelegate<V> {
                 .py(spacing::SM)
                 .rounded(shape::ROW)
                 .when(checked, |row| row.bg(tokens.primary_container))
+                .when_some(
+                    choice
+                        .tooltip
+                        .clone()
+                        .filter(|text| !text.trim().is_empty()),
+                    |row, text| {
+                        row.tooltip(move |window, cx| {
+                            let id = tooltip_id.clone();
+                            let text = text.clone();
+                            crate::overlay::tooltip_element(move |window, _| {
+                                div()
+                                    .id(id.clone())
+                                    .test_support()
+                                    .aria_label(text.clone())
+                                    .max_w(window.rem_size() * 20.)
+                                    .child(text.clone())
+                            })
+                            .build(window, cx)
+                        })
+                    },
+                )
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     if enabled {
@@ -235,16 +269,22 @@ impl<V: Clone + PartialEq + 'static> ListDelegate for PickerDelegate<V> {
                                 .truncate()
                                 .child(choice.label.clone()),
                         )
-                        .when_some(choice.detail.clone(), |item, detail| {
-                            item.child(
-                                div()
-                                    .text_size(typography::LABEL_SMALL.size)
-                                    .line_height(typography::LABEL_SMALL.line_height)
-                                    .text_color(tokens.on_surface_variant)
-                                    .truncate()
-                                    .child(detail),
-                            )
-                        }),
+                        .when_some(
+                            choice
+                                .detail
+                                .clone()
+                                .filter(|detail| !detail.trim().is_empty()),
+                            |item, detail| {
+                                item.child(
+                                    div()
+                                        .text_size(typography::LABEL_SMALL.size)
+                                        .line_height(typography::LABEL_SMALL.line_height)
+                                        .text_color(tokens.on_surface_variant)
+                                        .truncate()
+                                        .child(detail),
+                                )
+                            },
+                        ),
                 ),
         )
     }
@@ -587,7 +627,11 @@ impl<V: Clone + PartialEq + 'static> Picker<V> {
             .aria_expanded(self.open)
             .track_focus(&self.trigger_focus)
             .key_context("Popover")
-            .on_action(cx.listener(|picker, _: &Confirm, window, cx| {
+            .on_action(cx.listener(move |picker, _: &Confirm, window, cx| {
+                if disabled {
+                    cx.stop_propagation();
+                    return;
+                }
                 let open = picker.open;
                 picker.set_open(!open, window, cx);
                 cx.stop_propagation();

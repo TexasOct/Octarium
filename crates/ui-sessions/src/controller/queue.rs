@@ -16,6 +16,7 @@ pub(crate) enum QueueAction {
     Edit,
     Delete,
     Priority,
+    Resume,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

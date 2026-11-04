@@ -298,6 +298,12 @@ pub(super) struct BoxedRuntimeAdapter(Box<dyn RuntimeAdapter>);
 mod tests;
 
 impl RuntimeAdapter for BoxedRuntimeAdapter {
+    fn set_permission_consumer(
+        &mut self,
+        consumer: minipi_domain::session::permission::PermissionConsumer,
+    ) {
+        self.0.set_permission_consumer(consumer);
+    }
     fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
         self.0.set_logger(logger);
     }

@@ -28,13 +28,130 @@ pub(super) struct PendingPrompt {
     opening: Option<(u64, u64)>,
     reads_required: bool,
     source: Option<u64>,
+    queue_source: Option<u64>,
+    mode: PromptMode,
     generation: Option<u64>,
     retirement: Option<u64>,
+    bootstrap: Option<PromptBootstrap>,
     deadline: Option<Instant>,
     observers: Vec<CommandCompletion>,
 }
 
+/// Single-use authority for the history loaded by this unsent startup. It is
+/// never recreated by replacing the input or by refreshing an attached session.
+struct PromptBootstrap {
+    attached: Option<(u64, u64)>,
+    history: Option<(String, bool)>,
+}
+
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn bind_prompt_bootstrap(&mut self, id: &SessionId, generation: u64, context: u64) {
+        let Some(slot) = self.state.prompts.get_mut(id) else {
+            return;
+        };
+        if let Some(bootstrap) = &mut slot.bootstrap
+            && bootstrap.attached.is_none()
+            && slot.generation.is_none()
+        {
+            bootstrap.attached = Some((generation, context));
+            slot.generation = Some(generation);
+        }
+    }
+
+    pub(super) fn note_prompt_bootstrap_history(
+        &mut self,
+        id: &SessionId,
+        context: u64,
+        request: &str,
+        command: &minipi_agent_protocol::SessionIntent,
+    ) {
+        let minipi_agent_protocol::SessionIntent::ReadHistory { anchor } = command else {
+            return;
+        };
+        let Some(slot) = self.state.prompts.get_mut(id) else {
+            return;
+        };
+        if let Some(bootstrap) = &mut slot.bootstrap
+            && bootstrap.attached == slot.generation.map(|generation| (generation, context))
+            && bootstrap.history.is_none()
+        {
+            bootstrap.history = Some((
+                request.into(),
+                matches!(anchor, minipi_agent_protocol::HistoryAnchor::After(_)),
+            ));
+        }
+    }
+
+    /// Capture before the exact producer mutation, not when settings eventually
+    /// become ready: an unrelated append, clear or replay must still supersede
+    /// this input. Only its original startup generation/context can hand off.
+    pub(super) fn prompt_bootstrap_source(
+        &self,
+        id: &SessionId,
+        generation: u64,
+    ) -> Option<(u64, u64)> {
+        let slot = self.state.prompts.get(id)?;
+        let resource = self.state.sessions.get(id)?;
+        let bootstrap = slot.bootstrap.as_ref()?;
+        let source = (
+            resource.prompt_history_revision(),
+            resource.queue_source_revision(),
+        );
+        (bootstrap.attached == Some((generation, resource.settings.context))
+            && slot.generation == Some(generation)
+            && self.state.runtime.generation(id) == Some(generation)
+            && resource.runtime_generation() == Some(generation)
+            && slot.source == Some(source.0)
+            && slot.queue_source == Some(source.1)
+            && !self.prompt_prepared(&slot.key)
+            && slot.opening.map(|guard| guard.1)
+                == self.prompt_opening_guard(id).map(|guard| guard.1)
+            && slot
+                .deadline
+                .is_none_or(|deadline| Instant::now() < deadline))
+        .then_some(source)
+    }
+
+    pub(super) fn prompt_bootstrap_history_source(
+        &self,
+        id: &SessionId,
+        generation: u64,
+        context: u64,
+        request: &str,
+        cursor: bool,
+    ) -> Option<(u64, u64)> {
+        let bootstrap = self.state.prompts.get(id)?.bootstrap.as_ref()?;
+        if bootstrap.attached != Some((generation, context))
+            || bootstrap
+                .history
+                .as_ref()
+                .is_none_or(|(expected, after)| expected != request || *after != cursor)
+        {
+            return None;
+        }
+        self.prompt_bootstrap_source(id, generation)
+    }
+
+    pub(super) fn handoff_prompt_bootstrap_source(
+        &mut self,
+        id: &SessionId,
+        before: Option<(u64, u64)>,
+        history_complete: bool,
+    ) {
+        let Some(before) = before else { return };
+        let resource = &self.state.sessions[id];
+        let Some(slot) = self.state.prompts.get_mut(id) else {
+            return;
+        };
+        if slot.source == Some(before.0) && slot.queue_source == Some(before.1) {
+            slot.source = Some(resource.prompt_history_revision());
+            slot.queue_source = Some(resource.queue_source_revision());
+            if history_complete {
+                slot.bootstrap = None;
+            }
+        }
+    }
+
     pub(super) fn apply_settings_diagnostic(&mut self, id: &SessionId, message: String) {
         let Some(resource) = self.state.sessions.get_mut(id) else {
             return;
@@ -130,7 +247,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .validate_intent(
                         &key.session,
                         &minipi_agent_protocol::SessionIntent::Prompt {
-                            text: String::new(),
+                            text: text.clone(),
                             images: Vec::new(),
                             delivery,
                         },
@@ -183,6 +300,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 PendingPrompt {
                     key: key.clone(),
                     version,
+                    mode,
                     observers: vec![],
                     ..old
                 },
@@ -204,8 +322,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 opening,
                 reads_required,
                 source: None,
+                queue_source: None,
+                mode,
                 generation: None,
                 retirement,
+                bootstrap: None,
                 deadline: retirement.map(|_| Instant::now() + Duration::from_secs(30)),
                 observers: vec![],
             })
@@ -258,9 +379,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Some((ErrorCode::Rejected, "session release is prepared"))
                 } else if slot.source.is_none() && slot.opening != self.prompt_opening_guard(&id) {
                     Some((ErrorCode::Rejected, "opening inputs were superseded"))
-                } else if slot.source.is_some_and(|revision| {
-                    revision != self.state.sessions[&id].prompt_history_revision()
-                }) {
+                } else if match slot.mode {
+                    PromptMode::Prompt => slot.source.is_some_and(|revision| {
+                        revision != self.state.sessions[&id].prompt_history_revision()
+                    }),
+                    PromptMode::Steer | PromptMode::FollowUp => {
+                        slot.queue_source.is_some_and(|revision| {
+                            revision != self.state.sessions[&id].queue_source_revision()
+                        })
+                    }
+                } {
                     Some((
                         ErrorCode::StaleRevision,
                         "prompt history source advanced before acceptance",
@@ -354,11 +482,28 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Ok(true) => {}
                 }
             }
+            // Capture both fences once. A later unsent replacement may change
+            // delivery mode, but must not rebase either source authority.
             let source = self.state.sessions[&id].prompt_history_revision();
+            let queue_source = self.state.sessions[&id].queue_source_revision();
             let generation = self.state.runtime.generation(&id);
+            let bootstrap = generation.is_none()
+                && self
+                    .state
+                    .runtime
+                    .session_profile(&id)
+                    .is_some_and(|profile| {
+                        profile.settings_discovery()
+                            == minipi_agent_protocol::SettingsDiscovery::Session
+                    });
             let slot = self.state.prompts.get_mut(&id).expect("pending prompt");
             slot.source = Some(source);
+            slot.queue_source = Some(queue_source);
             slot.generation = generation;
+            slot.bootstrap = bootstrap.then_some(PromptBootstrap {
+                attached: None,
+                history: None,
+            });
             slot.deadline.get_or_insert(now + Duration::from_secs(30));
             self.state.runtime.authorize_prompt(&id, slot.version);
             let selection = self.startup_selection(&id);
@@ -409,6 +554,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 let error = failure
                     .map(|(_, failure)| match failure {
                         PromptFailure::Feedback(feedback) => feedback_error(&key, feedback),
+                        PromptFailure::Input(error) => session_error(
+                            &key,
+                            ErrorCode::Rejected,
+                            format!("prompt input refused: {error:?}"),
+                        ),
                         PromptFailure::StaleGeneration => session_error(
                             &key,
                             ErrorCode::StaleGeneration,

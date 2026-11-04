@@ -23,11 +23,12 @@ locale-selection interaction must change consistently across consumers.
 | [selection/pane.rs](src/selection/pane.rs) | Window-local reading-pane selection isolation, preserving stock modal scopes and first-press activation | [Markdown/Copy contract](../../docs/spec/ui/markdown-rendering-contract.md) |
 | [controls.rs](src/controls.rs) | Base buttons, default/quiet toolbar actions, selection tiles, compact outline and accessible icon actions | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [search.rs](src/search.rs) | Retained inset popup search field shared by workspace search and model selection; forwards input actions to stock results | [Search composition](../../docs/spec/ui/ui-style-system.md#component-recipes) |
-| [picker.rs](src/picker.rs) | Retained searchable/plain picker with grouped choices, checked/disabled rows, trigger focus wrapper, loading/error footer slot and open/confirm callbacks; catalog and command admission stay with the feature | [Style system](../../docs/spec/ui/ui-style-system.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
+| [picker.rs](src/picker.rs) | Retained searchable/plain picker with grouped choices, separate inline detail and hover-only tooltips, checked/disabled rows, trigger focus wrapper, loading/error footer slot and open/confirm callbacks; blank supporting text is omitted, and catalog/command admission stay with the feature | [Style system](../../docs/spec/ui/ui-style-system.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | [input.rs](src/input.rs) | Compatibility facade over the shared `minipi-ui-composer` recipes; callers keep their own state | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [overlay.rs](src/overlay.rs) | Tooltip, HoverCard and Popover surface entry points | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [menu.rs](src/menu.rs) | Bounded menu defaults and stateless dropdown/context adapters | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [pane_tabs.rs](src/pane_tabs.rs) | Adopted Dock tab/strip presentation; sidebar recipes remain registered without production consumers | [Inventory](../../docs/spec/ui/ui-component-inventory.md) |
+| [activity.rs](src/activity.rs) | Accessible activity dot, tooltip and reduced-motion-aware synchronized pulse for session Dock titles; feature owners retain status interpretation | [Session tab status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | [selector.rs](src/selector.rs) | Retained choices, query-preserving synchronization, shared Select appearance and input-dismiss routing | [Selector ownership/adoption](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | [selection.rs](src/selection.rs) | Window-local Root plugin and painted probes protecting locale selection gestures | [Locale/select controls](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | [settings.rs](src/settings.rs) | Compatibility settings-action export/initialization and neutral form-selector recipe | [Style system](../../docs/spec/ui/ui-style-system.md) |
@@ -130,6 +131,9 @@ commands and dismissal; no global key bindings are added.
   pointer/keyboard activation, disabled behavior and accessible names.
 - [Pane-tab tests](src/pane_tabs/tests.rs) exercise
   stock selection, activation and collection accessibility.
+- [Activity-dot tests](src/activity/tests.rs) cover accessible labels and
+  synchronized pulse scheduling, including reduced motion and steady states.
+  Session features supply localized labels, semantic colors and pulse policy; this helper does not interpret runtime or conversation state.
 - [Popup search tests](src/search/tests.rs) cover inset geometry, clear/input,
   complete CJK line containment, theme/zoom and keyboard/IME forwarding.
 - [Input tests](src/input/tests.rs) cover independent retained drafts, readonly

@@ -489,7 +489,13 @@ fn delete_duplicate_targets_only_request_and_rebuilds_other_attachment(cx: &mut 
     );
     let retained =
         resource_entity(&p, &id).read_with(cx, |r, _| r.snapshot().unwrap().queue[0].clone());
-    assert_ne!(retained.item, b.item.clone().unwrap());
+    assert_eq!(retained.item, b.item.clone().unwrap());
+    assert_ne!(retained.item, a.item.clone().unwrap());
+    assert_ne!(
+        p.owner.runtime.lock().unwrap().request_id_for("prompt"),
+        b.request,
+        "replay changes the transport receipt, not the occurrence"
+    );
     assert_eq!(retained.image_count, 1);
     // A duplicate consumed clear cannot replay the surviving item again.
     let before = p.owner.runtime.lock().unwrap().commands.len();

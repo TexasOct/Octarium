@@ -197,7 +197,7 @@ fn with_observed_output(mut result: Value, observed: Option<&str>) -> Value {
     result
 }
 
-fn completed_presentation(item: &Value) -> Option<ToolPresentation> {
+pub(crate) fn completed_presentation(item: &Value) -> Option<ToolPresentation> {
     validate_terminal(item).ok()?;
     facts(item)?;
     let mut value = presentation(item);
@@ -302,7 +302,10 @@ pub(crate) fn messages(
         // The native output-only schema has no call ID. Do not fabricate a
         // call/start/end or join it to another item by name or text.
         message.coverage = coverage(item);
-        message.result_presentation = Some(presentation(item));
+        message.state = Some(ActivityState::Succeeded);
+        let mut presentation = presentation(item);
+        presentation.state = message.state;
+        message.result_presentation = Some(presentation);
         return Some(vec![message]);
     }
     let facts_presentation = completed_presentation(item)?;

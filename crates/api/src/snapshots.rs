@@ -104,6 +104,60 @@ impl ProjectAgentSettings {
     }
 }
 
+/// Availability discovered in the exact confirmed runtime, not an offline
+/// catalog or permission to execute a stale picker choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionSettingsAvailability {
+    pub revision: u64,
+    pub model_available: bool,
+    pub thinking_available: bool,
+    pub input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
+    pub options: Vec<minipi_domain::session::settings::SessionOption>,
+    pub model_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+    pub thinking_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+}
+
+impl SessionSettingsAvailability {
+    pub fn new(revision: u64, model_available: bool, thinking_available: bool) -> Self {
+        Self {
+            revision,
+            model_available,
+            thinking_available,
+            input: None,
+            options: Vec::new(),
+            model_choices: Vec::new(),
+            thinking_choices: Vec::new(),
+        }
+    }
+
+    pub fn with_choices(
+        mut self,
+        models: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+        thinking: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+    ) -> Self {
+        self.model_choices = models;
+        self.thinking_choices = thinking;
+        self
+    }
+
+    pub fn with_options(
+        mut self,
+        options: Vec<minipi_domain::session::settings::SessionOption>,
+    ) -> Self {
+        self.options = options;
+        self
+    }
+
+    pub fn with_input(
+        mut self,
+        input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
+    ) -> Self {
+        self.input = input;
+        self
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SettingsSnapshot {
     /// Session ownership is independent of the mutable project default.
@@ -119,6 +173,11 @@ pub struct SettingsSnapshot {
     pub confirmed: Option<Selection>,
     pub confirmed_lease: Option<RuntimeLease>,
     pub context: u64,
+    /// This agent discovers settings only after explicit connection or a prompt.
+    /// Inspecting an empty offline catalog must not implicitly start it.
+    pub session_settings_required: bool,
+    /// None preserves the adapter's session-free settings contract.
+    pub session_settings: Option<SessionSettingsAvailability>,
     pub models: Vec<ModelOption>,
     pub levels_model: Option<ModelChoice>,
     pub levels: Vec<ThinkingChoice>,
@@ -155,12 +214,76 @@ pub struct EditorTextObservation {
     pub version: EditorTextVersion,
     pub text: String,
 }
+/// Implemented input operations of this session's immutable agent owner.
+/// These observations drive presentation; Backend revalidates every operation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InputCapabilities {
+    pub queue_steering: bool,
+    pub queue_follow_up: bool,
+    pub compaction: bool,
+    pub command_targets: bool,
+    pub queue_resume: bool,
+    pub model_switch: bool,
+    pub thinking_levels: bool,
+}
+
+impl InputCapabilities {
+    pub fn new(queue_steering: bool, queue_follow_up: bool, compaction: bool) -> Self {
+        Self {
+            queue_steering,
+            queue_follow_up,
+            compaction,
+            command_targets: false,
+            queue_resume: false,
+            model_switch: false,
+            thinking_levels: false,
+        }
+    }
+    pub fn with_settings(mut self, model_switch: bool, thinking_levels: bool) -> Self {
+        self.model_switch = model_switch;
+        self.thinking_levels = thinking_levels;
+        self
+    }
+    pub fn with_queue_resume(mut self, supported: bool) -> Self {
+        self.queue_resume = supported;
+        self
+    }
+    pub fn with_command_targets(mut self, supported: bool) -> Self {
+        self.command_targets = supported;
+        self
+    }
+}
+
+/// Complete current-lease command replacement. Version is observation order,
+/// not authority to execute a command or a settings revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionCommandInventory {
+    pub version: u64,
+    pub commands: Vec<crate::queries::SessionCommand>,
+}
+impl SessionCommandInventory {
+    pub fn new(version: u64, commands: Vec<crate::queries::SessionCommand>) -> Self {
+        Self { version, commands }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionSnapshot {
     pub key: SessionKey,
     pub summary: SessionSummary,
     pub opening: Option<OpeningSnapshot>,
     pub generation: Option<u64>,
+    /// None means no profile evidence, not permission to use optional operations.
+    pub input_capabilities: Option<InputCapabilities>,
+    /// Pending requests belong only to this snapshot's exact runtime generation.
+    pub permissions: Vec<minipi_domain::session::permission::PermissionRequest>,
+    /// Last expired permission request in this generation, retained through exit
+    /// so coalesced observers can display timeout feedback exactly once.
+    pub permission_timeout: Option<(u64, String)>,
+    /// None is undiscovered, distinct from a known empty command list.
+    pub commands: Option<SessionCommandInventory>,
     /// A canonical session-close or nonterminal workspace-release capture is
     /// retained. This is an observation; mutations still validate authority.
     pub transition_prepared: bool,
@@ -175,6 +298,8 @@ pub struct SessionSnapshot {
     pub settings: SettingsSnapshot,
     pub runtime: minipi_domain::RuntimeState,
     pub queue: Vec<QueueItemSnapshot>,
+    /// None is unobserved/remote-owned, not proof that a paused queue is running.
+    pub queue_state: Option<minipi_domain::session::queue::QueueState>,
 }
 #[derive(Clone, Debug)]
 pub struct QueueItemSnapshot {

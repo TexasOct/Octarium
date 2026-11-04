@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn returned_result_enters_the_stream_completed_with_its_actual_content() {
+    for output in [
+        json!("returned body, process still running"),
+        json!([{"type":"input_text","text":"returned body"}]),
+    ] {
+        let mut p = projection();
+        p.notification("item/started", &json!({"threadId":"thread","turnId":"turn","item":{"id":"call","type":"commandExecution","command":"work","status":"inProgress","aggregatedOutput":"older partial","processId":"42"}})).unwrap();
+        let receipt = json!({"threadId":"thread","turnId":"turn","item":{"type":"function_call_output","call_id":"call","output":output}});
+        let events = p
+            .notification("rawResponseItem/completed", &receipt)
+            .unwrap();
+        let expected = if output.is_string() {
+            json!([{"type":"text","text":output}])
+        } else {
+            output
+        };
+        assert!(events.iter().any(|event| matches!(event,
+            SessionEvent::ToolEnd { state: minipi_domain::ActivityState::Succeeded, result, execution_duration: None, .. }
+                if result["content"] == expected
+        )), "the returned result must carry its own content and completion state: {events:?}");
+        assert!(
+            p.notification("rawResponseItem/completed", &receipt)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(p.items.len(), 1, "process exit remains independently owned");
+        assert!(p.history(None).unwrap().entries.is_empty());
+    }
+}
+
+#[test]
 fn returned_command_invocation_finishes_before_its_background_process() {
     let mut p = projection();
     let mut state = minipi_domain::ConversationState::default();

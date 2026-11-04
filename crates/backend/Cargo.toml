@@ -7,21 +7,21 @@ version.workspace = true
 test-support = []
 
 [dependencies]
-alacritty_terminal.workspace = true
-anyhow.workspace             = true
-errno.workspace              = true
-libc.workspace               = true
-minipi-agent-protocol.workspace       = true
-minipi-api.workspace         = true
-minipi-domain.workspace      = true
-minipi-logging.workspace     = true
-notify                       = "=7.0.0"
-portable-pty.workspace       = true
-serde.workspace              = true
-serde_json.workspace         = true
-sha2.workspace               = true
-sys-locale.workspace         = true
+alacritty_terminal.workspace    = true
+anyhow.workspace                = true
+errno.workspace                 = true
+libc.workspace                  = true
+minipi-agent-protocol.workspace = true
+minipi-api.workspace            = true
+minipi-domain.workspace         = true
+minipi-logging.workspace        = true
+notify                          = "=7.0.0"
+portable-pty.workspace          = true
+serde.workspace                 = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+sys-locale.workspace            = true
+tempfile.workspace              = true
 
 [dev-dependencies]
 minipi-pi.workspace = true
-tempfile.workspace  = true

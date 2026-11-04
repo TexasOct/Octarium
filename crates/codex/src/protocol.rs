@@ -407,9 +407,18 @@ impl Projection {
                 if self.committed.contains(&key) {
                     return Ok(events);
                 }
+                // An output-only item or terminal snapshot already carries
+                // the source's result.
+                // Admit it directly as completion rather than injecting a
+                // Running tool merely because it arrived on the start path.
+                // Partial output alone is never terminal evidence.
+                let completed = method == "item/completed"
+                    || item["type"] == "functionCallOutput"
+                    || (item.get("status").is_some()
+                        && crate::tools::completed_presentation(item).is_some());
                 // Replay admission precedes turn checks: a retained background
                 // command may receive an identical start after its parent settled.
-                if method == "item/started"
+                if !completed
                     && let Some((_, original)) =
                         self.item_starts.iter().find(|(owner, _)| owner == &key)
                 {
@@ -423,7 +432,7 @@ impl Projection {
                 // retained native start authorizes a late receipt; it must not
                 // restart this turn or interfere with a newer assistant stream.
                 let late_command = self.completed_turns.contains(&turn)
-                    && method == "item/completed"
+                    && completed
                     && item["type"] == "commandExecution"
                     && self
                         .items
@@ -435,7 +444,7 @@ impl Projection {
                 if !late_command {
                     self.start_turn(&turn, &mut events)?;
                 }
-                if method == "item/started" {
+                if !completed {
                     let bytes = serde_json::to_vec(item)
                         .map_err(|error| error.to_string())?
                         .len();

@@ -61,6 +61,7 @@ struct ItemMutation {
     returned_ids: Vec<QueueItemId>,
     originals: Vec<(QueueItemId, AcceptedPrompt)>,
     replayed_ids: Vec<QueueItemId>,
+    resume_flight: bool,
 }
 
 fn payload(p: AcceptedPrompt) -> QueuePayload {
@@ -130,14 +131,23 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .copied();
         self.queue_lifecycle(&lease, epoch)?;
         let operation = completion.id().clone();
-        self.state.queue_reconciliation.reserve(
-            super::queue_reconciliation::RecoveryOwner {
-                operation: operation.clone(),
-                lease: lease.clone(),
-            },
-            Vec::new(),
-            deadline,
-        )?;
+        let successor = super::queue_reconciliation::RecoveryOwner {
+            operation: operation.clone(),
+            lease: lease.clone(),
+        };
+        self.state
+            .queue_reconciliation
+            .reserve(successor.clone(), Vec::new(), deadline)?;
+        if let Err(error) =
+            self.state
+                .runtime
+                .protect_queue_successor(operation.clone(), &lease, deadline)
+        {
+            self.state
+                .queue_reconciliation
+                .release_without_late_effect(&successor);
+            return Err(error);
+        }
         self.state.queue_controls.insert(
             lease.session.session.clone(),
             PendingQueueControl {
@@ -197,11 +207,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.fail_queue_with_error(slot, error);
                 continue;
             }
-            self.state.runtime.own_queue_control(
-                slot.operation.clone(),
-                slot.lease.clone(),
-                slot.deadline,
-            );
+            // Protection was acquired while the old owner still held dispatch.
+            // Never release/reacquire between its last proof and this abort.
             match self
                 .state
                 .runtime
@@ -634,6 +641,33 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "queue inventory or target changed",
             ));
         }
+        if action == QueueItemAction::Resume {
+            let profile = self.state.runtime.session_profile(&lease.session.session);
+            let resource = &self.state.sessions[&lease.session.session];
+            if !profile.is_some_and(|p| {
+                p.capabilities()
+                    .supports(minipi_agent_protocol::Capability::QueueResume)
+            }) {
+                return Err(queue_error(
+                    &lease.session,
+                    ErrorCode::Unsupported,
+                    "Agent does not support explicit queue resume",
+                ));
+            }
+            if owned.first().is_none_or(|(id, _)| id != &item)
+                || resource
+                    .queue_state()
+                    .is_none_or(|state| state.pause.is_none())
+                || !resource.settings.synchronized
+                || resource.settings.failure.is_some()
+            {
+                return Err(queue_error(
+                    &lease.session,
+                    ErrorCode::StaleRevision,
+                    "paused queue head or confirmed settings changed",
+                ));
+            }
+        }
         self.begin_queue_control(
             lease.clone(),
             QueueControlKind::ClearQueue,
@@ -652,6 +686,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             flight: None,
             recovery: Vec::new(),
             replayed_ids: Vec::new(),
+            resume_flight: false,
             error: None,
             stopped_unsent: Vec::new(),
             returned_ids: Vec::new(),
@@ -1056,6 +1091,40 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     self.advance_item_replay(slot);
                 }
             }
+            "resume_queue" if slot.item.as_ref().is_some_and(|item| item.resume_flight) => {
+                slot.item.as_mut().expect("item").resume_flight = false;
+                if slot.kind == QueueControlKind::StopWork {
+                    // Stop took over while resume acknowledgement was pending.
+                    // The hold never left this owner: clear the rebuilt queue
+                    // before Abort, regardless of the resume result.
+                    self.state.queue_reconciliation.set_clear_sources(
+                        &super::queue_reconciliation::RecoveryOwner {
+                            operation: slot.operation.clone(),
+                            lease: slot.lease.clone(),
+                        },
+                        &slot.item.as_ref().expect("item").replayed_ids,
+                    );
+                    self.state
+                        .runtime
+                        .finish_queue_control(&slot.lease, slot.deadline);
+                    slot.clear = None;
+                    match self
+                        .state
+                        .runtime
+                        .send_queue_phase(&slot.lease, false, slot.deadline)
+                    {
+                        Ok(()) => {
+                            self.state.queue_controls.insert(id.clone(), slot);
+                        }
+                        Err(error) => self.fail_queue_with_error(slot, error),
+                    }
+                } else {
+                    if !response.success {
+                        slot.item.as_mut().expect("item").error = Some(rejection());
+                    }
+                    self.finish_queue_control(slot);
+                }
+            }
             "abort"
                 if (slot.clear.is_some() || slot.observed.is_some())
                     && slot.kind == QueueControlKind::StopWork =>
@@ -1126,9 +1195,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 QueueItemAction::Delete => {}
                 QueueItemAction::Priority => {
-                    target.slot = DraftMode::Steer;
-                    ordered.insert(0, (item.item.clone(), target));
+                    let steering = self
+                        .state
+                        .runtime
+                        .session_profile(&slot.lease.session.session)
+                        .is_none_or(|profile| {
+                            profile
+                                .capabilities()
+                                .supports(minipi_agent_protocol::Capability::QueueSteering)
+                        });
+                    if steering {
+                        target.slot = DraftMode::Steer;
+                        ordered.insert(0, (item.item.clone(), target));
+                    } else {
+                        // Follow-up-only agents reprioritize within that lane;
+                        // never manufacture steering support during a rebuild.
+                        target.slot = DraftMode::FollowUp;
+                        let index = ordered
+                            .iter()
+                            .position(|(_, p)| p.slot == DraftMode::FollowUp)
+                            .unwrap_or(ordered.len());
+                        ordered.insert(index, (item.item.clone(), target));
+                    }
                 }
+                QueueItemAction::Resume => ordered.insert(index, (item.item.clone(), target)),
             }
         } else {
             item.error = Some(queue_error(
@@ -1144,15 +1234,36 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn advance_item_replay(&mut self, mut slot: PendingQueueControl) {
         let item = slot.item.as_mut().expect("item");
         let Some(next) = item.waiting.pop_front() else {
-            self.finish_queue_control(slot);
+            if item.action == QueueItemAction::Resume && item.error.is_none() {
+                let result = self
+                    .queue_lifecycle(&slot.lease, slot.epoch)
+                    .and_then(|()| self.state.runtime.resume_queue(&slot.lease, slot.deadline));
+                match result {
+                    Ok(()) => {
+                        slot.item.as_mut().expect("item").resume_flight = true;
+                        self.state
+                            .queue_controls
+                            .insert(slot.lease.session.session.clone(), slot);
+                    }
+                    Err(error) => self.fail_queue_with_error(slot, error),
+                }
+            } else {
+                self.finish_queue_control(slot);
+            }
             return;
         };
+        let item_id = &item
+            .originals
+            .iter()
+            .find(|(_, original)| original.request_id == next.request_id)
+            .expect("original replay occurrence")
+            .0;
         if let Err(error) = self
             .queue_lifecycle(&slot.lease, slot.epoch)
             .and_then(|()| {
                 self.state
                     .runtime
-                    .replay_queue_payload(&slot.lease, &next, slot.deadline)
+                    .replay_queue_payload(&slot.lease, &next, item_id, slot.deadline)
             })
         {
             item.returned_ids.push(
@@ -1229,8 +1340,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             slot.abort = Some(Err(error.clone()));
         }
         if slot.kind == QueueControlKind::StopWork
-            && slot.item.as_ref().is_some_and(|i| i.flight.is_some())
+            && slot
+                .item
+                .as_ref()
+                .is_some_and(|i| i.flight.is_some() || i.resume_flight)
         {
+            // Initial clear cannot prove removal of the rebuilt queue.
             slot.clear = Some(Err(error.clone()));
         }
         if let Some(item) = slot.item.as_mut() {
@@ -1271,6 +1386,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .0
                         .clone();
                     PhysicalPhase::Flight(id)
+                } else if item.resume_flight {
+                    PhysicalPhase::Resume
                 } else if slot.abort.is_some() {
                     PhysicalPhase::Abort
                 } else {

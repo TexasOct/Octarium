@@ -4,8 +4,11 @@ use serde_json::json;
 
 use super::decode_agent_model as decode_model;
 
+mod confirmation;
 mod observations;
 mod search_field;
+mod thinking_layout;
+mod visibility;
 
 use super::{
     Rc, RefCell, TestAppContext, activate, focus_composer, paint, setup, setup_ab, setup_source,
@@ -15,6 +18,47 @@ use crate::{domain::ConversationPhase, resource::fixture::PresentationSource};
 
 fn model(provider: &str, id: &str, name: &str) -> minipi_agent_protocol::AvailableModel {
     decode_model(json!({"provider":provider,"id":id,"name":name,"reasoning":true})).unwrap()
+}
+
+#[gpui_kit::test]
+fn connected_settings_failure_offers_a_read_retry_without_consuming_the_draft(
+    cx: &mut TestAppContext,
+) {
+    use minipi_backend::sessions::{SettingsFailure, SettingsFailureKind};
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.session_settings_required = true;
+    source.resource.attach_runtime(1).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
+    source.resource.settings.failure = Some(SettingsFailure {
+        kind: SettingsFailureKind::Read,
+        detail: "fixture read refused".into(),
+    });
+    source.publish(&resource, cx);
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let received = intents.clone();
+    panel.update(cx, |panel, _| {
+        panel.set_settings_sink(Rc::new(move |_, intent, _| {
+            received.borrow_mut().push(intent);
+        }))
+    });
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("retained while settings failed", cx));
+    paint(&panel, cx);
+    cx.update(|window, cx| {
+        let retry = window.find("session-settings-connect");
+        assert_ne!(retry.disabled(), Some(true));
+        assert!(retry.label().is_some_and(|label| label.contains("Retry")));
+        window.click("session-settings-connect", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *intents.borrow(),
+        vec![minipi_api::commands::SettingsIntent::Retry]
+    );
+    assert_eq!(visible_draft(&panel, cx), "retained while settings failed");
 }
 
 #[gpui_kit::test]
@@ -362,6 +406,244 @@ fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut T
             assert_eq!(r.drafts().follow_up, "follow up");
         });
     }
+}
+
+#[gpui_kit::test]
+fn advertised_opaque_thinking_is_fenced_and_preserves_the_draft(cx: &mut TestAppContext) {
+    use minipi_api::commands::{SettingsChange, SettingsIntent, ThinkingChoice};
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    let level = ThinkingLevel::from("balanced");
+    let r = &mut source.resource;
+    r.attach_runtime(1).unwrap();
+    r.set_runtime_state(crate::domain::RuntimeState::Idle);
+    let mut selection = crate::panel::tests::decode_agent_selection(json!({"sessionId":"session-probe","model":{"provider":"p","id":"a","name":"Model A","reasoning":true},"thinkingLevel":"balanced"})).unwrap();
+    selection.settings = Some(
+        minipi_agent_protocol::SessionSettingsFacts::discovered(
+            7,
+            vec![model("p", "a", "Model A")],
+            true,
+            true,
+        )
+        .with_thinking_levels(vec![level.clone()])
+        .with_choices(
+            vec![],
+            vec![
+                minipi_domain::session::settings::SessionOptionChoice::new(
+                    "balanced",
+                    "Server balanced",
+                )
+                .with_details(
+                    Some("Server effort detail".into()),
+                    Some("Server efforts".into()),
+                ),
+            ],
+        ),
+    );
+    r.settings.levels = vec![level];
+    r.settings.levels_model = Some(model("p", "a", "Model A").identity());
+    r.settings.confirmed = Some(selection);
+    r.settings.runtime_confirmed = true;
+    source.publish(&resource, cx);
+    let lease = resource.read_with(cx, |r, _| {
+        r.settings().unwrap().confirmed_lease.clone().unwrap()
+    });
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let received = intents.clone();
+    panel.update(cx, |p, _| {
+        p.set_settings_sink(Rc::new(move |_, intent, _| {
+            received.borrow_mut().push(intent)
+        }))
+    });
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|w, cx| w.input("retained", cx));
+    paint(&panel, cx);
+    cx.update(|w, cx| {
+        assert_eq!(
+            w.find("session-thinking-value").label(),
+            Some("Server balanced")
+        );
+        w.click("session-thinking-level", cx);
+    });
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|w, cx| {
+        assert!(
+            w.find("session-thinking-option-balanced")
+                .label()
+                .is_some_and(|label| label.contains("Server balanced"))
+        );
+        w.click("session-thinking-option-balanced", cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        matches!(&intents.borrow()[..], [SettingsIntent::Fenced { fence, change: SettingsChange::Thinking(ThinkingChoice(value)) }] if fence.lease == lease && fence.revision == 7 && value == "balanced")
+    );
+    assert_eq!(visible_draft(&panel, cx), "retained");
+    assert!(!panel.read_with(cx, |p, cx| p.thinking_picker.read(cx).open()));
+    cx.update(|w, cx| {
+        assert!(
+            panel
+                .read(cx)
+                .composer_state
+                .composer
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(w)
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn additional_settings_show_committed_values_and_fence_pointer_and_keyboard_changes(
+    cx: &mut TestAppContext,
+) {
+    use minipi_api::commands::{SettingsChange, SettingsIntent};
+    use minipi_domain::session::settings::{
+        SessionOption, SessionOptionChange, SessionOptionChoice,
+    };
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.resource.attach_runtime(1).unwrap();
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
+    let options = vec![
+        SessionOption::new(
+            "policy",
+            "Approval policy",
+            "safe",
+            vec![
+                SessionOptionChoice::new("safe", "Ask first"),
+                SessionOptionChoice::new("auto", "Automatic"),
+            ],
+        ),
+        SessionOption::boolean("fast", "Fast mode", false),
+    ];
+    let mut selection = minipi_agent_protocol::SessionSelection {
+        session_id: "session-probe".into(),
+        ..Default::default()
+    };
+    selection.settings = Some(
+        minipi_agent_protocol::SessionSettingsFacts::discovered(9, vec![], false, false)
+            .with_options(options),
+    );
+    source.resource.settings.confirmed = Some(selection);
+    source.resource.settings.runtime_confirmed = true;
+    source.publish(&resource, cx);
+    let lease = resource.read_with(cx, |r, _| {
+        r.settings().unwrap().confirmed_lease.clone().unwrap()
+    });
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let received = intents.clone();
+    panel.update(cx, |p, _| {
+        p.set_settings_sink(Rc::new(move |_, intent, _| {
+            received.borrow_mut().push(intent)
+        }))
+    });
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|w, cx| w.input("do not send", cx));
+    paint(&panel, cx);
+    cx.update(|w, cx| w.click("session-options-trigger", cx));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|w, cx| {
+        assert_eq!(
+            w.find("session-option-6-policy-safe").selected(),
+            Some(true)
+        );
+        assert_eq!(w.find("session-option-4-fast-false").selected(), Some(true));
+        assert_ne!(w.find("session-option-4-fast-true").selected(), Some(true));
+        w.click("session-option-4-fast-true", cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        intents.borrow().is_empty(),
+        "choosing an option only requests a decision"
+    );
+    assert_eq!(visible_draft(&panel, cx), "do not send");
+    assert!(!panel.read_with(cx, |p, cx| p.options_picker.read(cx).open()));
+    paint(&panel, cx);
+    cx.update(|w, cx| {
+        assert!(
+            panel.read(cx).settings_cancel_focus.is_focused(w),
+            "safe default action owns focus"
+        );
+        assert!(w.try_find("session-settings-confirmation").is_some());
+    });
+    // Stock Button activates on release; simulate_keystrokes sends KeyDown only.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui_kit::KeyUpEvent {
+        keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+    });
+    cx.run_until_parked();
+    assert!(
+        intents.borrow().is_empty(),
+        "default Enter cancels, never applies policy"
+    );
+    assert!(panel.read_with(cx, |p, _| p.pending_settings.is_none()));
+    paint(&panel, cx);
+    cx.update(|w, cx| w.click("session-options-trigger", cx));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|w, cx| w.click("session-option-4-fast-true", cx));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|w, cx| w.click("session-settings-apply", cx));
+    cx.run_until_parked();
+    assert!(
+        matches!(&intents.borrow()[..], [SettingsIntent::Fenced { fence, change: SettingsChange::Option(change) }] if fence.lease == lease && fence.revision == 9 && *change == SessionOptionChange::new("fast", "true"))
+    );
+    cx.update(|w, cx| {
+        assert!(
+            panel
+                .read(cx)
+                .composer_state
+                .composer
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(w)
+        )
+    });
+    paint(&panel, cx);
+    cx.update(|w, cx| w.click("session-options-trigger", cx));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.update(|w, cx| w.input("Automatic", cx));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(
+        intents.borrow().len(),
+        1,
+        "keyboard selection also requires explicit Apply"
+    );
+    assert_eq!(visible_draft(&panel, cx), "do not send");
+    paint(&panel, cx);
+    cx.update(|w, cx| w.click("session-settings-apply", cx));
+    cx.run_until_parked();
+    assert!(
+        matches!(intents.borrow().last(), Some(SettingsIntent::Fenced { change: SettingsChange::Option(change), .. }) if *change == SessionOptionChange::new("policy", "auto"))
+    );
+    paint(&panel, cx);
+    cx.update(|w, cx| w.click("session-options-trigger", cx));
+    cx.run_until_parked();
+    paint(&panel, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!panel.read_with(cx, |p, cx| p.options_picker.read(cx).open()));
+    assert_eq!(intents.borrow().len(), 2);
+    cx.update(|w, cx| {
+        assert!(
+            panel
+                .read(cx)
+                .options_picker
+                .read(cx)
+                .trigger_focus()
+                .is_focused(w)
+        )
+    });
 }
 
 #[gpui_kit::test]

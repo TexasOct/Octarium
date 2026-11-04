@@ -145,6 +145,36 @@ starts in completion order, with Expired after eviction and no replay.
 Client drafts retain their separate version guard; these headless receipts do
 not establish a typed production UI consumer.
 
+For session-discovered input policy, disconnected first-input admission owns
+runtime connection, correlated settings/history bootstrap and eventual delivery
+under the same original completion and deadline; Connect is optional, not a
+prerequisite. Disconnected drafts may stage images, but staging does not authorize
+sending them. Delivery validates negotiated payload support and exact serialized
+content limits immediately before effect. An attached session with missing policy
+still refuses image admission. An unsolicited selection alone cannot release the
+bootstrap wait. Settings readiness does not substitute for native identity
+persistence or authorize an uncertain mutation.
+
+A disconnected session-discovered first input may adopt its own attachment's
+history once. This handoff requires the original opening and owner, unchanged
+pre-mutation history and queue fences, exact generation and settings context, and
+the exact accepted bootstrap history receipt and cursor form. Before that read,
+only explicitly producer-marked continuation of Load-seeded entries may advance
+its captures. The producer closes that privilege permanently on its first
+successful history read or accepted input; ordinary updates, new entries and
+unrelated replacements cannot borrow it. The correlated bootstrap history
+application consumes the input's handoff. Unsent replacements inherit the original
+captures, privilege and deadline; they cannot repair a stale source.
+
+Queued Steer/FollowUp admission captures a separate destructive history-source
+epoch. Ordinary live appends and non-destructive incremental reads may precede
+queued acceptance without superseding it. Full replacement, clearing, compaction
+and unrestricted conversation mutation still invalidate it. Ordinary Prompt keeps
+its stricter append fence. Changing an unsent intent's mode or payload inherits
+both original captures; it cannot rebase stale ownership. Explicit command targets
+also retain their original lease/inventory provenance through admission and
+recovery, and are independently revalidated before dispatch.
+
 ### B5-37 settings failure policy completion
 
 The original settings contract guarded local choices without explicitly deciding
@@ -171,7 +201,9 @@ payload cannot authorize history mutation. A correlated empty history response
 may retain only these live observations under the existing empty history,
 settings, usage, cursor and stream guards. Appended entries, actual history
 replacement or clearing and unrestricted conversation mutation still invalidate
-the prompt with StaleRevision. A genuine exit
+the prompt with StaleRevision, except for the exact, once-only owned attachment
+bootstrap handoff specified above. Readiness alone never rebases a stale prompt.
+A genuine exit
 can invalidate a previously captured generation before the settings guard; that
 observer retains `StaleGeneration` rather than masking the owner change as Busy.
 New quarantined/stopping admission keeps authoritative Stopping precedence.

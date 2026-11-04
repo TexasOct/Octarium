@@ -68,7 +68,9 @@ turn clears the previous plan; turn completion does not invent completed steps.
 `ToolPresentation` arrives from adapters on canonical messages, streaming deltas
 and typed activity annotations. Tool names and native argument/result schemas are
 not interpreted here. Activity annotations require an existing invocation with
-the exact call ID and tool name. Running invocations accept annotations. A
+the exact call ID and tool name. Queued and Running invocations accept annotations;
+an explicit source state update may advance Queued to Running, and never reopens a
+terminal invocation. A
 succeeded tool with a retained typed process association also accepts output and
 terminal observations after its invocation returns, without reopening its state;
 this association is not proof of process liveness. Neither presentation status
@@ -123,6 +125,14 @@ normalized messages/unknown items; context-only metadata never deletes transcrip
 history. The public Pi-to-domain [append regressions](../pi/tests/domain_projection/entry_appended.rs)
 cover this boundary without introducing a Pi dependency into domain.
 
+Source-owned retained message replacements use `apply_history_entry_update`, not
+append deduplication. Existing entries require the same ID, parent, role, producer
+and tool identity. Replacement reuses canonical projection without advancing row
+order, cursor or leaf. Bounded pending replacements (4,096 IDs / 8 MiB) can arrive
+before bootstrap without creating rows; stale history reads cannot roll them back.
+Only the exact confirmed version retires pending evidence. See the
+[history-update controls](src/session/projection/tests/history_updates.rs).
+
 [Compaction projection](src/session/projection/compaction.rs) owns one neutral
 `TimelineItem::Compaction` from real start through outcome and committed summary.
 Saved source identity/boundary proof links history without textual-similarity
@@ -175,7 +185,7 @@ is historical for the current typed seam; follow its successor contracts for
 current restoration and lifetime semantics. Implemented workspace retention is
 recorded in [current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
 [application residents](../ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../apps/minipi-desktop/src/startup/navigation.rs)
+[desktop retained selection](../../apps/minipi-desktop/src/app/startup/navigation.rs)
 as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
 records the older proposal and stop-before-mount/rebind evidence; its pending-policy
 wording predates the implemented selection route.

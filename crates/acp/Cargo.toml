@@ -1,0 +1,25 @@
+[package]
+edition.workspace = true
+name              = "minipi-acp"
+version.workspace = true
+
+[dependencies]
+agent-client-protocol           = { version = "=3.6.0", features = ["process"] }
+async-channel                   = "2"
+async-io                        = "2"
+async-process                   = "2"
+futures-lite                    = "2"
+jiff.workspace                  = true
+minipi-agent-protocol.workspace = true
+minipi-domain.workspace         = true
+minipi-logging.workspace        = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+minipi-api.workspace     = true
+minipi-backend.workspace = true
+tempfile.workspace       = true

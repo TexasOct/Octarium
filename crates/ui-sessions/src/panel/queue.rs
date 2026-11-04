@@ -79,6 +79,32 @@ impl SessionPanel {
         let queued_compact = self.composer_state.queued_compact.clone();
         let queued_label = self.text(MessageId::SessionPhaseQueued);
         let delete_label = self.text(MessageId::SessionQueueDelete);
+        let resource = self.resource.read(cx);
+        let snapshot = resource.snapshot();
+        let paused = snapshot
+            .and_then(|s| s.queue_state)
+            .and_then(|state| state.pause);
+        let capabilities = snapshot
+            .and_then(|s| s.input_capabilities)
+            .unwrap_or_default();
+        let resume = self.queue_cards.first().map(|card| card.target.clone());
+        let resume_disabled = self.queue_busy
+            || self.queue_sink.is_none()
+            || !capabilities.queue_resume
+            || self.queue_cards.first().is_none_or(|card| !card.mutable)
+            || !matches!(resource.runtime_state(), minipi_domain::RuntimeState::Idle)
+            || resource.transition_prepared()
+            || resource.settings().is_none_or(|settings| {
+                settings.operation.is_some()
+                    || settings.pending
+                    || settings.failure.is_some()
+                    || settings.confirmed_lease.is_none()
+            });
+        let priority_label = self.text(if capabilities.queue_steering {
+            MessageId::SessionQueuePriority
+        } else {
+            MessageId::SessionQueueFollowUpPriority
+        });
         layout::column()
             .id("session-pending-queue")
             .test_support()
@@ -87,6 +113,48 @@ impl SessionPanel {
             .max_h((pane_height * 0.25).min(gpui_kit::px(160.)))
             .overflow_y_scroll()
             .gap(theme::spacing::SM)
+            .when_some(paused, |column, reason| {
+                column.child(
+                    div()
+                        .id("session-queue-paused")
+                        .test_support()
+                        .h_flex()
+                        .flex_wrap()
+                        .flex_shrink_0()
+                        .items_center()
+                        .min_w_0()
+                        .gap(theme::spacing::SM)
+                        .px(theme::spacing::MD)
+                        .py(theme::spacing::XS)
+                        .text_size(theme::typography::BODY_SMALL.size)
+                        .text_color(tokens.on_surface_variant)
+                        .child(div().flex_1().min_w_0().child(self.text(
+                            if reason
+                                == minipi_domain::session::queue::QueuePauseReason::SettingsChanged
+                            {
+                                MessageId::SessionQueueSettingsChanged
+                            } else {
+                                MessageId::SessionQueuePaused
+                            },
+                        )))
+                        .when_some(resume, |row, target| {
+                            row.child(
+                                minipi_component::controls::action("session-queue-resume")
+                                    .outline()
+                                    .compact()
+                                    .label(self.text(MessageId::SessionQueueResume))
+                                    .disabled(resume_disabled)
+                                    .on_click(cx.listener(move |panel, _, _, cx| {
+                                        panel.request_queue_action(
+                                            target.clone(),
+                                            QueueAction::Resume,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                        }),
+                )
+            })
             .when_some(queued_compact, |column, compact| {
                 column.child(
                     div()
@@ -201,7 +269,7 @@ impl SessionPanel {
                                 icon_action(
                                     ("session-queued-priority", index),
                                     IconName::ArrowUp,
-                                    self.text(MessageId::SessionQueuePriority),
+                                    priority_label.clone(),
                                 )
                                 .small()
                                 .disabled(disabled)

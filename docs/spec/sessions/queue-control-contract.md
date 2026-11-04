@@ -149,7 +149,7 @@ whole-task acceptance verdict.
 // identity: private lease and nonzero sequence, exposed through accessors.
 QueueItemId::new(lease: RuntimeLease, sequence: NonZeroU64) -> QueueItemId
 Command::ChangeQueueItem { lease: RuntimeLease, item: QueueItemId,
-    action: QueueItemAction } // Edit | Delete | Priority
+    action: QueueItemAction } // Edit | Delete | Priority | Resume
 SessionSnapshot { queue: Vec<QueueItemSnapshot>, /* existing fields */ }
 QueueItemSnapshot { item: QueueItemId, mode: PromptMode, text: String,
     image_count: usize, mutable: bool }
@@ -176,9 +176,12 @@ One correlated clear precedes serial replay acknowledgements under the original
 absolute 30-second deadline. Revalidate inventory at clear acknowledgement.
 Edit returns the selected original; Delete omits only that original; Priority
 moves it to the front of steering at the next supported steering boundary,
-without aborting the main turn or subagents. Replay creates fresh identities.
-Preserve exact source whitespace, duplicate captions/images, mode and within-slot
-order; wire trimming does not redefine retained source.
+without aborting the main turn or subagents. For a follow-up-only implementation,
+Priority stays in FollowUp and moves to that lane's front; it never invents
+steering. Replay creates new transport receipts but preserves surviving canonical
+`QueueItemId` occurrences. A later user resubmission creates a new occurrence.
+Preserve exact source whitespace, duplicate captions/images, command targets,
+mode and within-slot order; wire trimming does not redefine retained source.
 
 Partial/foreign clear inventory cannot authorize replay. Recover possible exact
 matching originals conservatively and preserve unmatched foreign caption
@@ -193,6 +196,38 @@ Item and Stop observers share the original item operation identity. The item
 receipt is the canonical recovery batch, including never-sent work when the Stop
 clear result is an error. Retained outcomes and repeated queries are
 nondestructive; consumers adopt once by `(operation, full lease)`.
+
+### Host-managed FIFO and explicit Resume
+
+A host-managed queue supplies optional dispatch custody in addition to response
+custody. Acquire its transaction hold before the first clear send and retain it
+through serial replay, abort, unknown outcomes and conclusive drain. Stop takeover
+must overlap holds. A hold release only permits later polling; it never dispatches
+inside Drop. Missing custody cannot authorize destructive control.
+
+The generation-local dispatch gate is denied by default. Settings readiness and
+exact configuration revision must match at the bounded dispatch commitment;
+settings mutation, stop, close, replacement, quarantine and retirement revoke
+permission synchronously, even while polling owns the runtime mutex. An exact
+Stop cannot be undone by a later readiness tick. Actual dispatch reports the
+original queued receipt, consuming only that occurrence, including when its
+acceptance Ack or presentation-close observation arrives later.
+
+ACP supplies a separate known-unsent FIFO, bounded to 16 items and 8 MiB including
+retained clear/replay provenance. Queued acceptance does not create transcript
+history. Only an exact successful active-turn terminal can progress it; cancelled,
+failed or changed-configuration turns pause it. Canonical `QueueState` carries
+the pause separately from queue captions. No native steering is advertised.
+
+Resume is an explicit exact-head item action under the original completion,
+lease and absolute deadline. It uses clear, serial replay and a correlated
+`ResumeQueue` Ack while retaining dispatch holds. Revalidate and rebind only
+known-unsent payloads to current confirmed settings; never retry an active or
+unknown prompt. A malformed success or unknown Resume outcome cannot release
+custody. If Stop takes over an accepted Resume, the original clear no longer
+proves removal of replayed items: a second conclusive clear is required before
+returning those payloads. Release/exit proof requires both physical producer join
+and semantic output drain, not process exit alone.
 
 ### 4. Validation & error matrix
 

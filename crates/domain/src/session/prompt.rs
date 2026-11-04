@@ -1,5 +1,10 @@
 use std::sync::Arc;
 
+mod target;
+pub use target::{CommandTarget, CommandTargetError, TargetedCommand, targeted_command};
+mod validation;
+pub use validation::{PromptContentBudget, PromptInputError, PromptInputPolicy};
+
 /// Encoded image bytes retained by a composer or an accepted prompt.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PromptImage {

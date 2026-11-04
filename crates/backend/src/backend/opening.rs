@@ -1131,7 +1131,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 deferred_catalog_diagnostics: Vec::new(),
             },
         );
-        if let Some(native) = native {
+        let runtime_history = self
+            .state
+            .runtime
+            .session_catalog(&key.session)
+            .is_ok_and(|catalog| catalog.requires_runtime_history(&key.session));
+        if let Some(native) = native.filter(|_| !runtime_history) {
             let catalog = match self.state.runtime.session_catalog(&key.session) {
                 Ok(catalog) => catalog,
                 Err(error) => {
@@ -1303,6 +1308,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
     fn retry_opening_history(&mut self, key: &SessionKey) {
+        if self
+            .state
+            .runtime
+            .session_catalog(&key.session)
+            .is_ok_and(|catalog| catalog.requires_runtime_history(&key.session))
+        {
+            return;
+        }
         let Some(opening) = self.state.opening.sessions.get(&key.session) else {
             return;
         };
@@ -1376,6 +1389,19 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }));
     }
     fn check_opening_selection(&mut self, key: &SessionKey) {
+        // Session-discovered choices are opaque until attachment. An empty
+        // offline catalog cannot invalidate cached display values or authorize
+        // replaying them into a different native conversation.
+        if self
+            .state
+            .runtime
+            .session_profile(&key.session)
+            .is_some_and(|profile| {
+                profile.settings_discovery() == minipi_agent_protocol::SettingsDiscovery::Session
+            })
+        {
+            return;
+        }
         let opening = &self.state.opening.sessions[&key.session];
         let resource = self.state.sessions.get_mut(&key.session).expect("resource");
         if opening.history_loading

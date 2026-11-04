@@ -1,6 +1,6 @@
 use gpui_kit::Focusable as _;
 
-use super::{ComposerMode, Context, SessionPanel, SessionResource, Window, notices::SessionNotice};
+use super::{Context, SessionPanel, SessionResource, Window, notices::SessionNotice};
 use crate::i18n::message::{MessageId, UiText};
 #[cfg(test)]
 use crate::theme::MaterialTokens;
@@ -62,13 +62,10 @@ impl SessionPanel {
 
     /// Draft slot the composer edits for this session.
     pub(super) fn draft_slot(resource: &SessionResource) -> DraftSlot {
-        if !resource.uses_queue_drafts() {
-            DraftSlot::Prompt
-        } else {
-            match resource.composer_mode() {
-                ComposerMode::Steer => DraftSlot::Steer,
-                ComposerMode::FollowUp => DraftSlot::FollowUp,
-            }
+        match resource.delivery().slot {
+            crate::domain::session::DraftMode::Prompt => DraftSlot::Prompt,
+            crate::domain::session::DraftMode::Steer => DraftSlot::Steer,
+            crate::domain::session::DraftMode::FollowUp => DraftSlot::FollowUp,
         }
     }
 
@@ -131,6 +128,9 @@ impl SessionPanel {
     /// A refused prompt keeps the draft in both the composer and the resource,
     /// and surfaces the refusal instead of silently discarding the text.
     pub(crate) fn submit_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_settings.is_some() {
+            return;
+        }
         self.store_draft(cx);
         let submitted_slot = self.composer_state.draft_binding.slot();
         let prompt = self.composer_state.composer.read(cx).value().to_string();
@@ -147,6 +147,29 @@ impl SessionPanel {
             || self.attachments_loading()
             || (prompt.trim().is_empty() && images.is_empty())
         {
+            return;
+        }
+        let invalid_input = self
+            .resource
+            .read(cx)
+            .validate_input(&prompt, &images)
+            .err();
+        if let Some(error) = invalid_input {
+            self.set_notice(
+                Some(SessionNotice::warning(UiText::message(
+                    crate::input_policy::input_error_message(error),
+                ))),
+                cx,
+            );
+            return;
+        }
+        if !self.resource.read(cx).delivery().sendable {
+            self.set_notice(
+                Some(SessionNotice::warning(UiText::message(
+                    MessageId::SessionCommandRefused,
+                ))),
+                cx,
+            );
             return;
         }
         let connected = if images.is_empty() {

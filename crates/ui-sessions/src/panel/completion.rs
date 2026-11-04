@@ -1,5 +1,5 @@
 //! Completion reads the contained backend; accepting a command edits the draft only.
-use gpui_kit::TestSupportExt as _;
+use gpui_kit::{TestSupportExt as _, prelude::FluentBuilder as _};
 use minipi_api::{Query, QueryResult, RequestPoll};
 
 use super::*;
@@ -15,11 +15,13 @@ pub(super) struct Completion {
     catalog: Option<Vec<String>>,
     metadata: Vec<minipi_api::queries::SessionCommand>,
     catalog_generation: Option<u64>,
+    observed_inventory_version: Option<u64>,
     catalog_loading: bool,
     catalog_revision: u64,
     query: Option<(char, std::ops::Range<usize>, String)>,
     revision: u64,
     entries: Vec<String>,
+    explicit_targets: bool,
     selected: usize,
     loading: bool,
     scroll: gpui_kit::ScrollHandle,
@@ -45,7 +47,7 @@ fn trigger(text: &str, cursor: usize) -> Option<(char, std::ops::Range<usize>, S
 
 impl SessionPanel {
     /// The retained panel/resource identifies an opening; text edits only change the filter.
-    pub(super) fn sync_completion_runtime(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_completion_runtime(&mut self, cx: &mut Context<Self>) {
         let owner = self
             .completion_backend
             .as_ref()
@@ -63,6 +65,10 @@ impl SessionPanel {
                 )
             });
         let generation = self.resource.read(cx).runtime_generation();
+        let explicit_targets = self.resource.read(cx).supports_command_targets();
+        let target_policy_changed =
+            self.composer_state.completion.explicit_targets != explicit_targets;
+        self.composer_state.completion.explicit_targets = explicit_targets;
         let changed = self.composer_state.completion.owner != owner
             || (self.composer_state.completion.generation != generation
                 && !(self.composer_state.completion.generation.is_none()
@@ -75,6 +81,7 @@ impl SessionPanel {
             self.composer_state.completion.catalog = None;
             self.composer_state.completion.metadata.clear();
             self.composer_state.completion.catalog_generation = None;
+            self.composer_state.completion.observed_inventory_version = None;
             self.composer_state.completion.catalog_loading = false;
             self.composer_state.completion.query = None;
             self.composer_state.completion.entries.clear();
@@ -84,18 +91,114 @@ impl SessionPanel {
         }
         self.composer_state.completion.owner = owner;
         self.composer_state.completion.generation = generation;
+
+        let inventory = self
+            .completion_backend
+            .as_ref()
+            .and_then(|(backend, session)| {
+                let resource = self.resource.read(cx);
+                let lease = resource.typed_observation()?.lease.as_ref()?;
+                (lease.service == backend.identity()
+                    && &lease.session == session
+                    && Some(lease.generation) == generation
+                    && self.composer_state.completion.owner.is_some())
+                .then(|| resource.snapshot()?.commands.clone())
+                .flatten()
+            });
+        let version = inventory.as_ref().map(|inventory| inventory.version);
+        if version != self.composer_state.completion.observed_inventory_version
+            || target_policy_changed
+        {
+            // A live snapshot supersedes any in-flight read of an older list.
+            // Keep @ discovery independent: settings/commands cannot retire it.
+            self.composer_state.completion.catalog_revision += 1;
+            self.composer_state.completion.observed_inventory_version = version;
+            self.composer_state.completion.catalog_loading = false;
+            self.composer_state.completion.catalog_generation = inventory.as_ref().and(generation);
+            self.composer_state.completion.catalog = inventory.as_ref().map(|inventory| {
+                inventory
+                    .commands
+                    .iter()
+                    .map(|command| command.name.clone())
+                    .collect()
+            });
+            self.composer_state.completion.metadata =
+                inventory.map_or_else(Vec::new, |inventory| inventory.commands);
+            if self
+                .composer_state
+                .completion
+                .query
+                .as_ref()
+                .is_some_and(|query| query.0 == '/')
+            {
+                self.composer_state.completion.error = None;
+                self.filter_commands();
+                self.composer_state.completion.selected =
+                    self.composer_state.completion.selected.min(
+                        self.composer_state
+                            .completion
+                            .entries
+                            .len()
+                            .saturating_sub(1),
+                    );
+            }
+        }
+    }
+
+    /// Only the current opening/generation's Agent inventory authorizes a
+    /// protocol command. The merged menu also contains application actions.
+    pub(super) fn agent_command_available(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        self.sync_completion_runtime(cx);
+        let current_lease = self
+            .completion_backend
+            .as_ref()
+            .is_some_and(|(backend, session)| {
+                self.resource
+                    .read(cx)
+                    .typed_observation()
+                    .and_then(|observation| observation.lease.as_ref())
+                    .is_some_and(|lease| {
+                        lease.service == backend.identity()
+                            && &lease.session == session
+                            && Some(lease.generation)
+                                == self.composer_state.completion.catalog_generation
+                    })
+            });
+        current_lease
+            && self.composer_state.completion.owner.is_some()
+            && self.composer_state.completion.catalog_generation.is_some()
+            && self.composer_state.completion.catalog_generation
+                == self.resource.read(cx).runtime_generation()
+            && self
+                .composer_state
+                .completion
+                .catalog
+                .as_ref()
+                .is_some_and(|commands| commands.iter().any(|command| command == name))
     }
 
     fn filter_commands(&mut self) {
         if let Some(('/', _, filter)) = &self.composer_state.completion.query {
+            let explicit = self.composer_state.completion.explicit_targets;
             let mut names: Vec<String> = super::native_commands::NATIVE_COMMANDS
                 .iter()
-                .map(|(name, _)| (*name).into())
+                .map(|(name, _)| {
+                    if explicit {
+                        format!("app:{name}")
+                    } else {
+                        (*name).into()
+                    }
+                })
                 .collect();
             if let Some(catalog) = &self.composer_state.completion.catalog {
                 for name in catalog {
-                    if !names.contains(name) {
-                        names.push(name.clone());
+                    let name = if explicit {
+                        format!("agent:{name}")
+                    } else {
+                        name.clone()
+                    };
+                    if !names.contains(&name) {
+                        names.push(name);
                     }
                 }
             }
@@ -117,6 +220,17 @@ impl SessionPanel {
         let Some((backend, session)) = self.completion_backend.clone() else {
             return;
         };
+        // Session-discovered catalogs require explicit connection or a prompt;
+        // merely typing `/` must not start an agent process.
+        if self.resource.read(cx).runtime_generation().is_none()
+            && self
+                .resource
+                .read(cx)
+                .settings()
+                .is_some_and(|settings| settings.session_settings_required)
+        {
+            return;
+        }
         // Admission owns startup. Dropping this UI observer never cancels that work.
         let ensure = if self.resource.read(cx).runtime_generation().is_none() {
             match backend.command(minipi_api::Command::EnsureSessionRuntime {
@@ -161,7 +275,9 @@ impl SessionPanel {
                             ))) => {
                                 let valid = weak
                                     .update(cx, |panel, cx| {
-                                        if !current(panel, cx)
+                                        if lease.service != backend.identity()
+                                            || lease.session != session
+                                            || !current(panel, cx)
                                             || panel
                                                 .resource
                                                 .read(cx)
@@ -425,9 +541,6 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.composer_state.completion.query.is_none() {
-            return;
-        }
         {
             use gpui_kit::InputHandler as _;
             let mut handler = gpui_kit::ElementInputHandler::new(
@@ -437,6 +550,15 @@ impl SessionPanel {
             if handler.marked_text_range(window, cx).is_some() {
                 return;
             }
+        }
+        if key == "escape" && self.pending_settings.is_some() {
+            self.cancel_pending_settings(window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        if self.composer_state.completion.query.is_none() {
+            return;
         }
         match key {
             "escape" => {
@@ -494,6 +616,15 @@ impl SessionPanel {
             let body = theme::typography::BODY_MEDIUM;
             let metadata = theme::typography::LABEL_MEDIUM;
             let description = |name: &str| {
+                if let Some(name) = name.strip_prefix("agent:") {
+                    return completion
+                        .metadata
+                        .iter()
+                        .find(|command| command.name == name)
+                        .and_then(|command| command.description.clone())
+                        .unwrap_or_default();
+                }
+                let name = name.strip_prefix("app:").unwrap_or(name);
                 super::native_commands::NATIVE_COMMANDS
                     .iter()
                     .find(|(native, _)| *native == name)
@@ -507,6 +638,25 @@ impl SessionPanel {
                     })
                     .unwrap_or("")
                     .to_owned()
+            };
+            let input_hint = |name: &str| {
+                if name.starts_with("app:") {
+                    return None;
+                }
+                let agent = name.strip_prefix("agent:");
+                if agent.is_none()
+                    && super::native_commands::NATIVE_COMMANDS
+                        .iter()
+                        .any(|(native, _)| *native == name)
+                {
+                    return None;
+                }
+                completion
+                    .metadata
+                    .iter()
+                    .find(|command| command.name == agent.unwrap_or(name))
+                    .and_then(|command| command.input_hint.clone())
+                    .filter(|hint| !hint.trim().is_empty())
             };
             let card = || {
                 div()
@@ -555,7 +705,23 @@ impl SessionPanel {
                                 .line_clamp(3)
                                 .overflow_hidden()
                                 .child(description(name)),
-                        ),
+                        )
+                        .when_some(input_hint(name), |card, hint| {
+                            card.child(
+                                div()
+                                    .id("composer-completion-input-hint")
+                                    .test_support()
+                                    .min_w_0()
+                                    .max_h(metadata.line_height * 2.)
+                                    .text_size(metadata.size)
+                                    .line_height(metadata.line_height)
+                                    .text_color(tokens.on_surface_variant)
+                                    .line_clamp(2)
+                                    .overflow_hidden()
+                                    .aria_label(hint.clone())
+                                    .child(hint),
+                            )
+                        }),
                 );
             }
             if completion.loading && completion.entries.is_empty() {

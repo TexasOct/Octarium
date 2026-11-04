@@ -9,11 +9,25 @@ use crate::{
     identity::AgentIdentity,
 };
 
+/// Whether settings can be discovered without starting a session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsDiscovery {
+    #[default]
+    Offline,
+    Session,
+}
+
 /// Read-only descriptor of one agent implementation.
 pub trait AgentProfile: Send + Sync {
     fn identity(&self) -> AgentIdentity;
 
     fn capabilities(&self) -> AgentCapabilities;
+
+    /// Discovery policy is static and side-effect-free; an empty catalog is not
+    /// evidence that a session must be started.
+    fn settings_discovery(&self) -> SettingsDiscovery {
+        SettingsDiscovery::Offline
+    }
 
     /// Cached availability only: this call must never spawn a process or initialize
     /// discovery on a foreground identity read. Unprobed remains Unknown.

@@ -3,7 +3,7 @@
 [Core index](../../docs/code-index/core/README.md)
 
 Agent-neutral port contract: what MiniPi needs from an agent, and nothing about
-how a particular agent provides it. Implementations (Pi and Codex) sit
+how a particular agent provides it. Implementations (Pi, native Codex and ACP) sit
 below this crate and own their wire format, process model, storage layout and
 version gates. The Backend live-session host depends on this vocabulary. Saved opening, captured history and dormant settings also use the neutral catalog.
 Active subagent discovery/inspection/steering use the optional host port; passive
@@ -27,7 +27,7 @@ facts remain ordinary session events. Desktop injects registrations; Backend's
 | [launch](src/launch.rs) | `AgentLaunchRequest`: workspace, captured storage root, resume handle, recorded selection/provenance | [Retained runtime owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | [error](src/error.rs) | Start, command, stop and catalog refusals in product terms | [Typed Backend](../../crates/backend/README.md#typed-backend) |
 | [profile](src/profile.rs) | `AgentProfile`, capability/availability probe, tool presentation profile | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
-| [catalog](src/catalog.rs) | `AgentCatalog`: saved sessions, read-only openings, offline model catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
+| [catalog](src/catalog.rs) | `AgentCatalog`: saved sessions, read-only openings, runtime-required history policy and offline model catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [custody](src/custody.rs) | Optional queue-response custody; absence keeps the conservative barrier | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [subagents](src/subagents.rs) | Optional `SubagentObserver` for agents declaring subagent support | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
@@ -51,12 +51,38 @@ are the required authoritative entrypoints. Compositions forward the full reques
 and receipt; only the adapter or captured reservation authority may refuse a
 native reference. Dialog replies use the dedicated receipt-less method.
 
-Queue custody has one entrypoint, `AgentRuntimeHost::queue_custody`. Pi exposes
-`Some`, while hosts without response protection return `None`. Backend requires
+`AgentCatalog::requires_runtime_history` defaults to false. Implementations whose
+native history load activates a conversation return true: discovery stays read-only,
+opening does not load, and explicit reserved runtime admission owns activation and
+correlated history bootstrap. An empty unattached history is not evidence of an
+empty conversation. Retained history decoding remains adapter-owned.
+
+`HistoryEntryUpdated` replaces source-owned evidence for an exact retained message
+identity and parent. It cannot append a new row or advance cursor/leaf. Bounded
+pre-bootstrap replacements survive stale history reads until confirmed. Producers
+publish final replacements before exit evidence, rather than requiring a new read
+after the runtime has stopped.
+
+Queue custody has one entrypoint, `AgentRuntimeHost::queue_custody`. Pi and ACP
+expose `Some`, while hosts without response protection return `None`. Backend requires
 an acquired reservation before a destructive queue send; absence cannot admit
 that send or prove an old flight drained. Physical producer join plus host poll
 drain is separate from the accepted receipt and semantic command completion.
 Consumers also account for extracted batches before adopting drain proof.
+Host-managed queues additionally provide transaction-scoped dispatch holds and a
+revision-bound, default-denied dispatch gate; neither response acknowledgement nor
+physical exit alone grants automatic dispatch or proves semantic drain.
+`QueueResume`/`ResumeQueue` is optional and distinct from steering or saved-session
+resume. Exact `PromptDispatched` receipts identify original queued occurrences.
+
+Optional `SessionSettingsFacts` describe session-discovered availability, input
+policy, revision, additional options and primary-selector presentation without
+changing command identities or persisted startup defaults. Absent facts preserve
+legacy adapter behavior. Typed permission requests and decisions use their own
+bounded, consumer-scoped channel, separate from extension dialogs. Live command
+inventories carry revision and bounded optional `input_hint` metadata; hints are
+presentation, never inserted arguments. Explicit prompt command targets retain
+lease/inventory authority through queue and recovery.
 
 ## Delivery obligations
 
@@ -131,8 +157,10 @@ App Server implementation and actual Backend injection proof, with installed
 agent-first picker. Its exact-release/native-resume Backend control and installed
 initialization smoke pass. That wiring is not full second-agent acceptance: real
 provider turns, settings/tool/image/approval acceptance and native Desktop behavior
-remain separate gates. No shared ACP port
-or inferred process model is introduced.
+remain separate gates. The [ACP adapter](../acp/README.md) uses these neutral
+ports and owns its SDK process, configuration, permissions and known-unsent FIFO;
+no ACP wire type or inferred process model enters this crate. Its deterministic
+integration evidence is not real-provider or native Desktop acceptance.
 
 ## Rules
 

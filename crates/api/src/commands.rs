@@ -27,12 +27,37 @@ pub enum ExtensionAnswer {
     Confirm(bool),
     Cancel,
 }
+/// Authority captured with the displayed session-discovered option inventory.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct SessionSettingsFence {
+    pub lease: RuntimeLease,
+    pub revision: u64,
+}
+impl SessionSettingsFence {
+    pub fn new(lease: RuntimeLease, revision: u64) -> Self {
+        Self { lease, revision }
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SettingsChange {
+    Model(ModelChoice),
+    Thinking(ThinkingChoice),
+    Option(minipi_domain::session::settings::SessionOptionChange),
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SettingsIntent {
     Refresh,
     Retry,
     Model(ModelChoice),
     Thinking(ThinkingChoice),
+    /// Only legal inside `Fenced`; there is no dormant/local form.
+    Option(minipi_domain::session::settings::SessionOptionChange),
+    /// Session-only choices must retain their original lease and inventory.
+    Fenced {
+        fence: SessionSettingsFence,
+        change: SettingsChange,
+    },
 }
 /// Client-owned history provenance for restoration. A saved file stays saved
 /// when unavailable; it never falls back to a new pathless Session.
@@ -136,6 +161,13 @@ pub enum Command {
     CompactSession {
         lease: RuntimeLease,
         custom_instructions: Option<String>,
+    },
+    /// Answers one exact agent permission request. Admission is not completion;
+    /// the original handle settles when the adapter enqueues its exact reply.
+    DecidePermission {
+        lease: RuntimeLease,
+        request: String,
+        decision: minipi_domain::session::permission::PermissionDecision,
     },
     ClearQueue {
         lease: RuntimeLease,
@@ -320,6 +352,9 @@ pub enum QueueItemAction {
     Edit,
     Delete,
     Priority,
+    /// Rebuild the unchanged queue and explicitly authorize known-unsent items
+    /// under the current confirmed settings. The target must be its head.
+    Resume,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueItemDisposition {

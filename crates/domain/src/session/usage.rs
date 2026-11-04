@@ -32,6 +32,9 @@ impl UsageObservation {
 #[non_exhaustive]
 pub struct UsageSnapshot {
     pub observation: Option<UsageObservation>,
+    /// None preserves legacy producers; false explicitly means consumption
+    /// counters were not reported. Occupancy alone is not token consumption.
+    pub counters_available: Option<bool>,
     pub last: TokenUsage,
     pub total: TokenUsage,
     /// Provider-defined current occupancy, distinct from cumulative consumption.

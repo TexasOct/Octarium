@@ -8,6 +8,8 @@ use minipi_api::{
 
 use super::*;
 
+mod resume;
+
 #[test]
 fn typed_queue_delete_waits_for_poll_contention_before_admission() {
     queue_control_waits_for_poll_contention(true);
@@ -336,9 +338,8 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
     assert_eq!(format!("{:?}", receipt(&command)), format!("{result:?}"));
     let late = snapshot(&mut h, &key).queue;
     assert_eq!(late.len(), 1);
-    // A genuine queued acknowledgement creates a fresh replay card identity;
-    // the expired unknown-flight projection above retains the original ID.
-    assert_ne!(late[0].item, flying.item);
+    // The transport receipt changes, never the canonical queued occurrence.
+    assert_eq!(late[0].item, flying.item);
     assert_eq!(late[0].item.lease(), flying.item.lease());
     assert_eq!(late[0].text, flying.text);
     assert_eq!(late[0].mode, flying.mode);
@@ -831,6 +832,111 @@ fn d6_fresh_stop_waits_without_clear_and_retains_its_expired_abort_receipt() {
             .queue_recoveries
             .len(),
         1
+    );
+}
+
+#[test]
+fn host_fifo_fresh_stop_overlaps_the_original_dispatch_hold_until_abort_settles() {
+    use std::sync::atomic::Ordering;
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let held = {
+        let mut trace = h.trace.lock().unwrap();
+        trace.host_managed_queue = true;
+        trace.dispatch_holds.clone()
+    };
+    let original = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    assert_eq!(held.load(Ordering::SeqCst), 1);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    h.worker.inner.advance_queue_controls(deadline);
+    assert!(receipt(&original).error.is_some());
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        1,
+        "unknown clear retains its inhibition"
+    );
+    let stop = h
+        .backend
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        2,
+        "the successor must acquire before the detached owner can release"
+    );
+    assert_eq!(h.command_count("abort"), 0);
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+    assert_eq!(h.command_count("abort"), 1);
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        1,
+        "old response retirement leaves the successor continuously protected"
+    );
+    let abort = h.issued("abort");
+    h.reply(&key, lease.generation, &abort, true, None);
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        stop.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+}
+
+#[test]
+fn host_fifo_expired_successor_releases_only_its_own_dispatch_hold() {
+    use std::sync::atomic::Ordering;
+    let mut h = harness();
+    let (key, lease, ids) = d_queue(&mut h);
+    let held = {
+        let mut trace = h.trace.lock().unwrap();
+        trace.host_managed_queue = true;
+        trace.dispatch_holds.clone()
+    };
+    let _original = begin(&mut h, &lease, &ids[0], QueueItemAction::Delete);
+    let deadline = h.worker.state.queue_controls[&key.session].deadline;
+    let clear = h.issued("clear_queue");
+    h.worker.inner.advance_queue_controls(deadline);
+    let stop = h
+        .backend
+        .command(Command::StopWork {
+            lease: lease.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert_eq!(held.load(Ordering::SeqCst), 2);
+    let successor_deadline = h.worker.state.queue_controls[&key.session].deadline;
+    h.worker.inner.advance_queue_controls(successor_deadline);
+    assert!(matches!(
+        stop.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(_))
+    ));
+    assert_eq!(held.load(Ordering::SeqCst), 1);
+    h.reply(
+        &key,
+        lease.generation,
+        &clear,
+        true,
+        Some(
+            serde_json::json!({"steering":["delete"],"followUp":["accepted prefix","unsent tail"]}),
+        ),
+    );
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        h.command_count("abort"),
+        0,
+        "expiry never authorizes a late abort"
     );
 }
 

@@ -210,6 +210,7 @@ impl ModelCatalog {
             is_compacting: None,
             session_name: None,
             session_file: None,
+            settings: None,
         }
     }
 
@@ -279,6 +280,76 @@ impl From<&RecordedSelection> for Selection {
     }
 }
 
+/// Session-discovered settings, supplied atomically with effective selection.
+/// Absence preserves the adapter's static catalog/selection contract. A cached
+/// observation may display facts but cannot resolve an uncertain remote setter.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct SessionSettingsFacts {
+    pub revision: u64,
+    pub models: Vec<AvailableModel>,
+    pub model_available: bool,
+    pub thinking_available: bool,
+    /// Complete advertised values for this exact settings observation.
+    pub thinking_levels: Vec<ThinkingLevel>,
+    /// Advertised presentation only; opaque values remain the selection identity.
+    pub model_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+    pub thinking_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+    pub input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
+    pub options: Vec<minipi_domain::session::settings::SessionOption>,
+    pub can_resolve_uncertainty: bool,
+}
+
+impl SessionSettingsFacts {
+    pub fn discovered(
+        revision: u64,
+        models: Vec<AvailableModel>,
+        model_available: bool,
+        thinking_available: bool,
+    ) -> Self {
+        Self {
+            revision,
+            models,
+            model_available,
+            thinking_available,
+            thinking_levels: Vec::new(),
+            model_choices: Vec::new(),
+            thinking_choices: Vec::new(),
+            input: None,
+            options: Vec::new(),
+            can_resolve_uncertainty: false,
+        }
+    }
+
+    pub fn with_choices(
+        mut self,
+        models: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+        thinking: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+    ) -> Self {
+        self.model_choices = models;
+        self.thinking_choices = thinking;
+        self
+    }
+
+    pub fn with_options(
+        mut self,
+        options: Vec<minipi_domain::session::settings::SessionOption>,
+    ) -> Self {
+        self.options = options;
+        self
+    }
+
+    pub fn with_input(mut self, input: minipi_domain::session::prompt::PromptInputPolicy) -> Self {
+        self.input = Some(input);
+        self
+    }
+
+    pub fn with_thinking_levels(mut self, levels: Vec<ThinkingLevel>) -> Self {
+        self.thinking_levels = levels;
+        self
+    }
+}
+
 /// Confirmed runtime facts. Missing activity flags cannot establish idleness.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionSelection {
@@ -289,6 +360,7 @@ pub struct SessionSelection {
     pub session_file: Option<String>,
     pub is_streaming: Option<bool>,
     pub is_compacting: Option<bool>,
+    pub settings: Option<SessionSettingsFacts>,
 }
 
 #[cfg(test)]

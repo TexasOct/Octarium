@@ -318,6 +318,12 @@ impl ReservedRuntime {
 }
 
 impl RuntimeAdapter for ReservedRuntime {
+    fn set_permission_consumer(
+        &mut self,
+        consumer: minipi_domain::session::permission::PermissionConsumer,
+    ) {
+        self.runtime.set_permission_consumer(consumer);
+    }
     fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
         self.runtime.set_logger(logger);
     }
@@ -488,6 +494,72 @@ impl RuntimeAdapter for ReservedRuntime {
 }
 
 impl minipi_agent_protocol::QueueCustody for ReservedRuntime {
+    fn dispatch_policy(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+    ) -> minipi_agent_protocol::QueueDispatchPolicy {
+        self.runtime.queue_custody().map_or(
+            minipi_agent_protocol::QueueDispatchPolicy::HostManaged,
+            |port| port.dispatch_policy(session, generation),
+        )
+    }
+    fn hold_dispatch(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+    ) -> Option<minipi_agent_protocol::QueueDispatchHold> {
+        if !self.can_deliver(session)
+            || !self
+                .claims
+                .get(session)
+                .is_some_and(|claim| claim.generation == Some(generation))
+        {
+            return None;
+        }
+        self.runtime
+            .queue_custody()?
+            .hold_dispatch(session, generation)
+    }
+    fn dispatch_gate(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+    ) -> Option<minipi_agent_protocol::QueueDispatchGate> {
+        if !self.can_deliver(session)
+            || !self
+                .claims
+                .get(session)
+                .is_some_and(|claim| claim.generation == Some(generation))
+        {
+            return None;
+        }
+        self.runtime
+            .queue_custody()?
+            .dispatch_gate(session, generation)
+    }
+    fn replay(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        original: &minipi_agent_protocol::Receipt,
+        intent: minipi_agent_protocol::SessionIntent,
+    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        if !self.can_deliver(session)
+            || !self
+                .claims
+                .get(session)
+                .is_some_and(|claim| claim.generation == Some(generation))
+        {
+            return Err(RuntimeCommandError::NotRunning {
+                session_id: session.clone(),
+            });
+        }
+        self.runtime
+            .queue_custody()
+            .ok_or(RuntimeCommandError::InvalidCommand)?
+            .replay(session, generation, original, intent)
+    }
     fn reserve(&mut self, session: &SessionId, generation: u64) -> bool {
         self.can_deliver(session)
             && self

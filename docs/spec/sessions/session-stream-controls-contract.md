@@ -160,17 +160,16 @@ running work use the semantic blue `MaterialTokens.tertiary`; waiting uses a
 static warning dot, retrying/compacting use a warning pulse, and failed work
 uses a static error dot. Settled dormant/idle sessions have no indicator.
 
-Give the 7 px dot a localized accessible label and tooltip. Use the pinned
+Give the 7/16 rem dot a localized accessible label and tooltip (7 px at the
+16 px base rem). Shared `minipi_component::activity::dot` uses the pinned
 `AnimationExt::with_animation` with `repeat_synced()` for opacity, so reduced
-motion keeps the dot visible without scheduling animation frames. Keep status
-presentation in the Session feature; the shared Dock retains selection,
+motion keeps the dot visible without scheduling animation frames. Session owns
+the status interpretation; the shared recipe owns dot presentation. The shared Dock retains selection,
 dragging, close controls and snapshot behavior.
 
-`ui::workspace::dock::skin::tests::session_tab_status_tracks_hidden_sessions_and_reduced_motion`
-checks status changes on an inactive production tab, both appearances and narrow/
-wide windows, the Stream's start immediately below the Dock, and animation
-scheduling under reduced motion and after settlement. This is GPUI TestPlatform
-evidence; it does not establish native compositor pixels.
+`crates/ui-component/src/activity/tests.rs` checks accessible labels, reduced
+motion and stopped animation for steady states. This is helper GPUI TestPlatform
+evidence, not an inactive production Session Dock tab or native compositor pixels.
 
 Copy fixtures must click currently visible document content. Removing a header
 changes the viewport center, which may fall outside the Markdown document after

@@ -1,0 +1,603 @@
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread::JoinHandle,
+    time::Duration,
+};
+
+use agent_client_protocol::{
+    AcpAgentConfig,
+    schema::v1::{
+        ContentBlock, InitializeResponse, NewSessionResponse, PromptResponse, SessionConfigId,
+        SessionConfigOptionValue, SessionId, SessionModeId, SessionNotification,
+        SetSessionConfigOptionResponse,
+    },
+};
+
+use crate::driver::{self, Command, Shared};
+
+pub(crate) const EVENT_CAPACITY: usize = 128;
+pub(crate) const EVENT_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_UPDATE_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct SessionOptions {
+    pub workspace: PathBuf,
+    pub resume: Option<SessionId>,
+    pub startup_timeout: Duration,
+    pub permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+    pub(crate) history_scope: Option<String>,
+}
+
+impl SessionOptions {
+    pub fn new(workspace: impl Into<PathBuf>) -> Self {
+        Self {
+            workspace: workspace.into(),
+            resume: None,
+            startup_timeout: Duration::from_secs(30),
+            permission_consumer: Default::default(),
+            history_scope: None,
+        }
+    }
+
+    pub fn with_permission_consumer(
+        mut self,
+        consumer: minipi_domain::session::permission::PermissionConsumer,
+    ) -> Self {
+        self.permission_consumer = consumer;
+        self
+    }
+
+    pub fn resuming(mut self, session: SessionId) -> Self {
+        self.resume = Some(session);
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectionError {
+    InvalidWorkspace,
+    StartupTimeout,
+    Busy,
+    Backpressure,
+    PromptTooLarge,
+    ImagesUnsupported,
+    Closed,
+    ShutdownTimeout,
+    Transport(String),
+}
+
+impl std::fmt::Display for ConnectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for ConnectionError {}
+
+/// A configuration failure whose remote effect may not be knowable. Only
+/// explicit protocol refusal codes are classified as rejected; transport and
+/// decoding errors must never authorize automatic setter replay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConfigurationError {
+    Rejected { code: i32, message: String },
+    Unknown { message: String },
+}
+
+#[derive(Debug)]
+pub enum Event {
+    SessionStarted(Box<NewSessionResponse>),
+    Update(Box<SessionNotification>),
+    ConfigurationFinished {
+        id: u64,
+        result: Result<SetSessionConfigOptionResponse, ConfigurationError>,
+    },
+    ModeFinished {
+        id: u64,
+        mode: SessionModeId,
+        result: Result<(), ConfigurationError>,
+    },
+    PromptFinished {
+        id: u64,
+        result: Result<PromptResponse, String>,
+    },
+    PermissionDenied {
+        session: SessionId,
+    },
+    PermissionRequested(minipi_domain::session::permission::PermissionRequest),
+    PermissionSettled {
+        request: String,
+        timed_out: bool,
+    },
+    PermissionDecisionFinished {
+        id: u64,
+        accepted: bool,
+    },
+    ForeignSession {
+        session: SessionId,
+    },
+    Closed(Result<(), String>),
+}
+
+pub(crate) struct Queued {
+    pub event: Event,
+    pub bytes: usize,
+    pub order: u64,
+}
+
+pub type EventWake = Arc<dyn Fn() + Send + Sync>;
+
+pub(crate) struct Terminal {
+    pub result: Result<(), String>,
+    pub pending: u64,
+    pub configuration: u64,
+}
+
+/// One owned ACP process and one exact remote session. The official SDK owns
+/// framing, request correlation and process-group teardown. This connection
+/// does not translate an existing native Codex session into an ACP session.
+pub struct AcpConnection {
+    session_id: SessionId,
+    initialized: InitializeResponse,
+    session_response: NewSessionResponse,
+    startup_history: Mutex<Vec<SessionNotification>>,
+    commands: async_channel::Sender<Command>,
+    cancel: async_channel::Sender<()>,
+    cancel_requested: Arc<AtomicU64>,
+    stop: async_channel::Sender<()>,
+    events: async_channel::Receiver<Queued>,
+    permission_terminal: Arc<Mutex<Vec<Queued>>>,
+    permission_slots: Arc<AtomicUsize>,
+    decision_slots: Arc<AtomicUsize>,
+    event_lock: Arc<Mutex<()>>,
+    closed: Arc<Mutex<Option<Terminal>>>,
+    bytes: Arc<AtomicUsize>,
+    pending: Arc<AtomicU64>,
+    configuration: Arc<AtomicU64>,
+    prompt_custody: AtomicBool,
+    configuration_custody: AtomicBool,
+    wake: Arc<Mutex<Option<EventWake>>>,
+    sequence: AtomicU64,
+    finished: mpsc::Receiver<()>,
+    worker: Option<JoinHandle<()>>,
+    physical_exit: Arc<Mutex<Option<Option<i32>>>>,
+}
+
+impl AcpConnection {
+    pub fn connect(
+        config: AcpAgentConfig,
+        options: SessionOptions,
+    ) -> Result<Self, ConnectionError> {
+        if !options.workspace.is_absolute() || !options.workspace.is_dir() {
+            return Err(ConnectionError::InvalidWorkspace);
+        }
+        let (commands, requests) = async_channel::bounded(16);
+        let (cancel, cancelling) = async_channel::bounded(1);
+        let cancel_requested = Arc::new(AtomicU64::new(0));
+        let (events_tx, events) = async_channel::bounded(EVENT_CAPACITY);
+        let (stop, stopping) = async_channel::bounded(1);
+        let (fatal_tx, fatal_rx) = async_channel::bounded(1);
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (finished_tx, finished) = mpsc::sync_channel(1);
+        let closed = Arc::new(Mutex::new(None));
+        let bytes = Arc::new(AtomicUsize::new(0));
+        let pending = Arc::new(AtomicU64::new(0));
+        let configuration = Arc::new(AtomicU64::new(0));
+        let wake = Arc::new(Mutex::new(None));
+        let physical_exit = Arc::new(Mutex::new(None));
+        let permission_terminal = Arc::new(Mutex::new(Vec::new()));
+        let permission_slots = Arc::new(AtomicUsize::new(0));
+        let decision_slots = Arc::new(AtomicUsize::new(0));
+        let event_lock = Arc::new(Mutex::new(()));
+        let shared = Shared {
+            events: events_tx,
+            bytes: bytes.clone(),
+            pending: pending.clone(),
+            configuration: configuration.clone(),
+            wake: wake.clone(),
+            fatal: fatal_tx,
+            failed: Arc::new(AtomicBool::new(false)),
+            physical_exit: physical_exit.clone(),
+            permission_terminal: permission_terminal.clone(),
+            permission_slots: permission_slots.clone(),
+            order: Arc::new(AtomicU64::new(1)),
+            event_lock: event_lock.clone(),
+            cancel_requested: cancel_requested.clone(),
+        };
+        let terminal = closed.clone();
+        let exiting = shared.clone();
+        let timeout = options.startup_timeout;
+        let worker = std::thread::Builder::new()
+            .name("minipi-acp".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    futures_lite::future::block_on(driver::run(
+                        config,
+                        options,
+                        driver::DriverChannels {
+                            requests,
+                            cancelling,
+                            stopping,
+                            fatal: fatal_rx,
+                            ready: ready_tx,
+                            shared,
+                        },
+                    ))
+                }))
+                .unwrap_or_else(|_| Err("ACP connection worker panicked".into()));
+                let pending = exiting.pending.swap(0, Ordering::AcqRel);
+                let configuration = exiting.configuration.swap(0, Ordering::AcqRel);
+                *terminal.lock().unwrap_or_else(|e| e.into_inner()) = Some(Terminal {
+                    result,
+                    pending,
+                    configuration,
+                });
+                // A wake must make both terminal evidence and the zero-time
+                // join observable; otherwise custody can wait without a wake.
+                let _ = finished_tx.send(());
+                exiting.signal();
+            })
+            .map_err(|error| ConnectionError::Transport(error.to_string()))?;
+        match ready_rx.recv_timeout(timeout) {
+            Ok(Ok((initialized, session_response, history))) => Ok(Self {
+                session_id: session_response.session_id.clone(),
+                initialized,
+                session_response,
+                startup_history: Mutex::new(history),
+                commands,
+                cancel,
+                cancel_requested,
+                stop,
+                events,
+                permission_terminal,
+                permission_slots,
+                decision_slots,
+                event_lock,
+                closed,
+                bytes,
+                pending,
+                configuration,
+                prompt_custody: AtomicBool::new(false),
+                configuration_custody: AtomicBool::new(false),
+                wake,
+                sequence: AtomicU64::new(1),
+                finished,
+                worker: Some(worker),
+                physical_exit,
+            }),
+            outcome => {
+                let _ = stop.try_send(());
+                if finished.recv_timeout(Duration::from_secs(2)).is_ok() {
+                    let _ = worker.join();
+                }
+                match outcome {
+                    Ok(Err(error)) => Err(ConnectionError::Transport(error)),
+                    Err(mpsc::RecvTimeoutError::Timeout) => Err(ConnectionError::StartupTimeout),
+                    _ => Err(ConnectionError::Closed),
+                }
+            }
+        }
+    }
+
+    /// Accept one prompt. The returned id correlates its eventual PromptFinished.
+    /// ACP permits one active prompt per session; overlapping calls are refused.
+    pub fn prompt(&self, content: Vec<ContentBlock>) -> Result<u64, ConnectionError> {
+        if self.commands.is_closed() {
+            return Err(ConnectionError::Closed);
+        }
+        if !self.input_policy().images
+            && content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Image(_)))
+        {
+            return Err(ConnectionError::ImagesUnsupported);
+        }
+        let bytes = serde_json::to_vec(&content)
+            .map_err(|error| ConnectionError::Transport(error.to_string()))?
+            .len();
+        if bytes > MAX_UPDATE_BYTES {
+            return Err(ConnectionError::PromptTooLarge);
+        }
+        if self.prompt_custody.swap(true, Ordering::AcqRel) {
+            return Err(ConnectionError::Busy);
+        }
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        if self
+            .pending
+            .compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            self.prompt_custody.store(false, Ordering::Release);
+            return Err(ConnectionError::Busy);
+        }
+        if let Err(error) = self.commands.try_send(Command::Prompt { id, content }) {
+            self.pending.store(0, Ordering::Release);
+            self.prompt_custody.store(false, Ordering::Release);
+            return Err(if error.is_closed() {
+                ConnectionError::Closed
+            } else {
+                ConnectionError::Backpressure
+            });
+        }
+        Ok(id)
+    }
+
+    pub(crate) fn take_startup_history(&self) -> Vec<SessionNotification> {
+        std::mem::take(
+            &mut *self
+                .startup_history
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    pub fn session_id(&self) -> &SessionId {
+        &self.session_id
+    }
+
+    pub fn initialized(&self) -> &InitializeResponse {
+        &self.initialized
+    }
+
+    /// Budget for the adapter's simple text/image content array, not the RPC
+    /// envelope. Serializer parity is checked against the pinned SDK in tests.
+    pub fn input_policy(&self) -> minipi_domain::session::prompt::PromptInputPolicy {
+        use minipi_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
+        PromptInputPolicy::new(
+            self.initialized
+                .agent_capabilities
+                .prompt_capabilities
+                .image,
+            Some(PromptContentBudget::new(MAX_UPDATE_BYTES, 27, 41)),
+        )
+    }
+
+    /// Initial response only; subsequent authoritative configuration snapshots
+    /// arrive in poll order, not through this immutable startup accessor.
+    pub fn session_response(&self) -> &NewSessionResponse {
+        &self.session_response
+    }
+
+    /// Accept one configuration mutation without blocking prompt cancellation.
+    /// The returned ID owns exactly one eventual ConfigurationFinished event;
+    /// acceptance is not evidence that the remote value has changed.
+    pub fn set_config_option(
+        &self,
+        config_id: SessionConfigId,
+        value: SessionConfigOptionValue,
+    ) -> Result<u64, ConnectionError> {
+        self.enqueue_configuration(|id| Command::SetConfiguration {
+            id,
+            config_id,
+            value,
+        })
+    }
+
+    pub fn set_mode(&self, mode: SessionModeId) -> Result<u64, ConnectionError> {
+        self.enqueue_configuration(|id| Command::SetMode { id, mode })
+    }
+
+    fn enqueue_configuration(
+        &self,
+        command: impl FnOnce(u64) -> Command,
+    ) -> Result<u64, ConnectionError> {
+        if self.commands.is_closed() {
+            return Err(ConnectionError::Closed);
+        }
+        if self.configuration_custody.swap(true, Ordering::AcqRel) {
+            return Err(ConnectionError::Busy);
+        }
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        if self
+            .configuration
+            .compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            self.configuration_custody.store(false, Ordering::Release);
+            return Err(ConnectionError::Busy);
+        }
+        if let Err(error) = self.commands.try_send(command(id)) {
+            self.configuration.store(0, Ordering::Release);
+            self.configuration_custody.store(false, Ordering::Release);
+            return Err(if error.is_closed() {
+                ConnectionError::Closed
+            } else {
+                ConnectionError::Backpressure
+            });
+        }
+        Ok(id)
+    }
+
+    /// Some only after the owned direct child has been waited/reaped.
+    pub fn physical_exit(&self) -> Option<Option<i32>> {
+        *self.physical_exit.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn producers_joined(&self) -> bool {
+        self.worker.is_none()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.commands.is_closed()
+    }
+
+    /// Called only after an update or terminal evidence is drainable by poll.
+    /// Registering a wake also announces evidence that arrived during startup.
+    pub fn set_event_ready_wake(&self, wake: Option<EventWake>) {
+        *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = wake.clone();
+        if (!self.events.is_empty()
+            || !self
+                .permission_terminal
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            || self
+                .closed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some())
+            && let Some(wake) = wake
+        {
+            wake();
+        }
+    }
+
+    pub fn decide_permission(
+        &self,
+        request: String,
+        decision: minipi_domain::session::permission::PermissionDecision,
+    ) -> Result<u64, ConnectionError> {
+        if request.len() > 1024
+            || matches!(&decision, minipi_domain::session::permission::PermissionDecision::Select(option) if option.len() > 1024)
+        {
+            return Err(ConnectionError::Backpressure);
+        }
+        if self
+            .decision_slots
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < crate::permissions::CAPACITY).then_some(count + 1)
+            })
+            .is_err()
+        {
+            return Err(ConnectionError::Backpressure);
+        }
+        let id = self.sequence.fetch_add(1, Ordering::Relaxed);
+        self.commands
+            .try_send(Command::DecidePermission {
+                id,
+                request,
+                decision,
+            })
+            .map_err(|error| {
+                self.decision_slots.fetch_sub(1, Ordering::AcqRel);
+                if error.is_closed() {
+                    ConnectionError::Closed
+                } else {
+                    ConnectionError::Backpressure
+                }
+            })?;
+        Ok(id)
+    }
+
+    pub fn cancel(&self) -> Result<(), ConnectionError> {
+        if self.commands.is_closed() {
+            return Err(ConnectionError::Closed);
+        }
+        let id = self.pending.load(Ordering::Acquire);
+        if id == 0 {
+            return Ok(());
+        }
+        // Reserved notification plus an exact-target mailbox. Coalescing a
+        // wake must not lose a newer target or cancel a later unrelated turn.
+        self.cancel_requested.fetch_max(id, Ordering::AcqRel);
+        match self.cancel.try_send(()) {
+            Ok(()) | Err(async_channel::TrySendError::Full(())) => Ok(()),
+            Err(async_channel::TrySendError::Closed(())) => Err(ConnectionError::Closed),
+        }
+    }
+
+    /// Drain accepted updates before terminal connection evidence. Never blocks.
+    pub fn poll(&self) -> Vec<Event> {
+        let terminal = self.closed.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let lock = self.event_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut queued = Vec::new();
+        while let Ok(event) = self.events.try_recv() {
+            queued.push(event);
+        }
+        queued.extend(std::mem::take(
+            &mut *self
+                .permission_terminal
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        ));
+        queued.sort_unstable_by_key(|event| event.order);
+        drop(lock);
+        let mut result = Vec::new();
+        for queued in queued {
+            self.bytes.fetch_sub(queued.bytes, Ordering::AcqRel);
+            match &queued.event {
+                Event::PromptFinished { .. } => self.prompt_custody.store(false, Ordering::Release),
+                Event::ConfigurationFinished { .. } | Event::ModeFinished { .. } => {
+                    self.configuration_custody.store(false, Ordering::Release)
+                }
+                Event::PermissionSettled { .. } => {
+                    self.permission_slots.fetch_sub(1, Ordering::AcqRel);
+                }
+                Event::PermissionDecisionFinished { .. } => {
+                    self.decision_slots.fetch_sub(1, Ordering::AcqRel);
+                }
+                _ => {}
+            }
+            match &queued.event {
+                Event::Update(update) if update.session_id != self.session_id => {
+                    result.push(Event::ForeignSession {
+                        session: update.session_id.clone(),
+                    })
+                }
+                _ => result.push(queued.event),
+            }
+        }
+        if let Some(terminal) = terminal {
+            // Taking the terminal barrier before both queues guarantees all
+            // accepted evidence is included and ordered before Closed.
+            if terminal.pending != 0 {
+                self.prompt_custody.store(false, Ordering::Release);
+                result.push(Event::PromptFinished {
+                    id: terminal.pending,
+                    result: Err(terminal
+                        .result
+                        .as_ref()
+                        .err()
+                        .cloned()
+                        .unwrap_or_else(|| "ACP connection closed before prompt finished".into())),
+                });
+            }
+            if terminal.configuration != 0 {
+                self.configuration_custody.store(false, Ordering::Release);
+                result.push(Event::ConfigurationFinished {
+                    id: terminal.configuration,
+                    result: Err(ConfigurationError::Unknown {
+                        message: terminal.result.as_ref().err().cloned().unwrap_or_else(|| {
+                            "ACP connection closed before configuration finished".into()
+                        }),
+                    }),
+                });
+            }
+            result.push(Event::Closed(terminal.result));
+        }
+        result
+    }
+
+    /// Close transport, terminate the owned process group, and await the worker.
+    /// Physical completion is independently available through physical_exit().
+    pub fn shutdown(&mut self, timeout: Duration) -> Result<(), ConnectionError> {
+        self.commands.close();
+        let _ = self.stop.try_send(());
+        if self.worker.is_none() {
+            return Ok(());
+        }
+        match self.finished.recv_timeout(timeout) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Some(worker) = self.worker.take() {
+                    let _ = worker.join();
+                }
+                Ok(())
+            }
+            Err(_) => Err(ConnectionError::ShutdownTimeout),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+impl Drop for AcpConnection {
+    fn drop(&mut self) {
+        let _ = self.shutdown(Duration::from_secs(2));
+    }
+}

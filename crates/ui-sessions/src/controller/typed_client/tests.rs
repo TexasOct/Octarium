@@ -28,6 +28,30 @@ use crate::domain::{
 };
 
 #[test]
+fn permission_response_interest_tracks_a_usable_shared_client_not_subscription_replacement() {
+    let backend = CommandBackend::new(4);
+    let mut first = backend.client();
+    assert_eq!(backend.permission_consumer.current(), None);
+    first.bootstrap().unwrap();
+    let epoch = backend.permission_consumer.current().unwrap();
+    let mut second = backend.client();
+    second.bootstrap().unwrap();
+    first.refresh_observations();
+    assert_eq!(backend.permission_consumer.current(), Some(epoch));
+    first.bootstrap().unwrap();
+    assert_eq!(backend.permission_consumer.current(), Some(epoch));
+    drop(second);
+    assert_eq!(backend.permission_consumer.current(), Some(epoch));
+    backend.hub.close().unwrap();
+    assert!(matches!(
+        first.poll_observation().unwrap(),
+        ClientObservation::Closed
+    ));
+    assert_eq!(backend.permission_consumer.current(), None);
+    drop(first);
+}
+
+#[test]
 fn typed_command_completion_wakes_without_a_session_event() {
     let backend = CommandBackend::new(4);
     let wakes = Arc::new(AtomicUsize::new(0));
@@ -174,6 +198,7 @@ pub(crate) struct CommandBackend {
         Mutex<Vec<(RequestId, minipi_api::requests::RequestPhase, Cancellation)>>,
     pub(in crate::controller) admitted: AtomicUsize,
     busy_bootstrap: AtomicBool,
+    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
     pub(in crate::controller) command_scopes: Mutex<Vec<Option<minipi_logging::OperationOrigin>>>,
 }
 
@@ -261,6 +286,7 @@ impl CommandBackend {
             close_cancellations: Mutex::new(Default::default()),
             admitted: AtomicUsize::new(0),
             busy_bootstrap: AtomicBool::new(false),
+            permission_consumer: Default::default(),
             command_scopes: Mutex::new(Vec::new()),
         })
     }
@@ -324,6 +350,12 @@ impl CommandBackend {
         let snapshot = minipi_api::snapshots::SessionSnapshot {
             key: self.session(&summary.id.0),
             generation,
+            input_capabilities: Some(minipi_api::snapshots::InputCapabilities::new(
+                true, true, true,
+            )),
+            permissions: Vec::new(),
+            permission_timeout: None,
+            commands: None,
             transition_prepared: false,
             summary,
             opening: Some(minipi_api::snapshots::OpeningSnapshot {
@@ -335,6 +367,7 @@ impl CommandBackend {
             extension_request_version: None,
             editor_text: None,
             queue: Vec::new(),
+            queue_state: None,
             revision: 0,
             transcript: crate::domain::session::provenance::TranscriptSnapshot {
                 sources: 0,
@@ -364,6 +397,13 @@ impl CommandBackend {
     }
 }
 impl Backend for CommandBackend {
+    fn permission_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Result<minipi_domain::session::permission::PermissionConsumerGuard, BackendError> {
+        self.service.validate_workspace(workspace)?;
+        Ok(self.permission_consumer.acquire())
+    }
     fn new_subagent_inspection(
         &self,
         target: minipi_domain::session::subagents::SubagentInspectionTarget,

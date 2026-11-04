@@ -28,13 +28,18 @@ impl SessionResource {
             summary,
             native_session_id: None,
             runtime: RuntimeSlot::default(),
+            permissions: Vec::new(),
+            permission_timeout: None,
+            queue_state: None,
             conversation: ConversationState::default(),
-            prompt_commands: Default::default(),
+            command_inventory: None,
+            command_inventory_version: 0,
             pending_commands: Default::default(),
             command_labels: Default::default(),
             tool_clocks: Default::default(),
             transcript_revision: super::TranscriptRevision::default(),
             prompt_history_revision: 0,
+            queue_source_revision: 0,
             presentation: PresentationState::default(),
             #[cfg(test)]
             scroll: TimelineScrollState::default(),
@@ -225,6 +230,10 @@ impl SessionResource {
         for observed in self.tool_clocks.values_mut() {
             *observed = None;
         }
+        self.permissions.clear();
+        self.permission_timeout = None;
+        self.queue_state = None;
+        self.clear_command_inventory();
         self.runtime = RuntimeSlot {
             generation,
             attached: true,
@@ -243,6 +252,14 @@ impl SessionResource {
         Ok(RuntimeLease { generation })
     }
 
+    pub fn permissions(&self) -> &[minipi_domain::session::permission::PermissionRequest] {
+        &self.permissions
+    }
+
+    pub fn permission_timeout(&self) -> Option<&(u64, String)> {
+        self.permission_timeout.as_ref()
+    }
+
     /// Forgets the attached runtime after the process is gone.
     ///
     /// Only detaches when `lease` still names the attached generation, so a
@@ -252,6 +269,9 @@ impl SessionResource {
     #[cfg(test)]
     pub(crate) fn detach_runtime(&mut self, lease: RuntimeLease) -> bool {
         if self.runtime.attached && self.runtime.generation == lease.generation {
+            self.permissions.clear();
+            self.queue_state = None;
+            self.clear_command_inventory();
             self.runtime.attached = false;
             self.conversation.retire_previews();
             self.transcript_revision.retire();
@@ -269,11 +289,16 @@ impl SessionResource {
     pub fn conversation_mut(&mut self) -> &mut ConversationState {
         self.transcript_revision.invalidate();
         self.prompt_history_revision += 1;
+        self.queue_source_revision += 1;
         &mut self.conversation
     }
 
     pub(crate) fn prompt_history_revision(&self) -> u64 {
         self.prompt_history_revision
+    }
+
+    pub(crate) fn queue_source_revision(&self) -> u64 {
+        self.queue_source_revision
     }
 
     pub fn transcript_revision(&self) -> &super::TranscriptRevision {
@@ -528,9 +553,13 @@ impl SessionResource {
             return false;
         }
         self.close = ClosePhase::Closed;
+        self.permissions.clear();
+        self.queue_state = None;
+        self.clear_command_inventory();
         if self.conversation.interrupt_compaction() {
             self.transcript_revision.sources += 1;
             self.prompt_history_revision += 1;
+            self.queue_source_revision += 1;
         }
         self.omit_running_tool_timings();
         if self.conversation.finish_work(Instant::now()) {

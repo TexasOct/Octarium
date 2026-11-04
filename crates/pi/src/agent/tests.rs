@@ -10,7 +10,7 @@ fn identity_is_stable_configuration_not_a_version() {
 }
 
 #[test]
-fn capabilities_match_behaviour_and_admit_the_one_gap() {
+fn capabilities_match_behaviour_and_admit_explicit_gaps() {
     let capabilities = PiAgent.capabilities();
     for capability in [
         Capability::StreamingDeltas,
@@ -32,10 +32,12 @@ fn capabilities_match_behaviour_and_admit_the_one_gap() {
     ] {
         assert!(capabilities.supports(capability), "{capability:?}");
     }
-    // Pi has no approval channel. When a new capability is added to the contract
-    // this count changes and forces a decision here instead of a silent default.
+    // New capabilities force an explicit support decision, never a silent grant.
     assert!(!capabilities.supports(Capability::Approvals));
-    assert_eq!(capabilities.iter().count(), Capability::ALL.len() - 1);
+    assert!(!capabilities.supports(Capability::SessionOptions));
+    assert!(!capabilities.supports(Capability::CommandTargets));
+    assert!(!capabilities.supports(Capability::QueueResume));
+    assert_eq!(capabilities.iter().count(), Capability::ALL.len() - 4);
 }
 
 #[test]

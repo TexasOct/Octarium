@@ -46,7 +46,48 @@ impl SessionResource {
                 );
                 RoutedEvent::Applied
             }
+            RuntimeEventKind::CommandsChanged(inventory) => {
+                if self.adopt_command_inventory(inventory, true) {
+                    RoutedEvent::Applied
+                } else {
+                    RoutedEvent::Rejected(EventRejection::StaleGeneration)
+                }
+            }
+            RuntimeEventKind::QueueStateChanged(state) => {
+                self.queue_state = Some(state);
+                RoutedEvent::Applied
+            }
+            RuntimeEventKind::PermissionRequested(request) => {
+                if self.permissions.len() >= 16
+                    || self.permissions.iter().any(|p| p.id == request.id)
+                {
+                    return RoutedEvent::Rejected(EventRejection::ForeignSession);
+                }
+                self.permissions.push(request);
+                RoutedEvent::Applied
+            }
+            RuntimeEventKind::PermissionSettled { request, timed_out } => {
+                self.permissions.retain(|p| p.id != request);
+                if timed_out {
+                    self.permission_timeout = Some((event.generation, request));
+                }
+                RoutedEvent::Applied
+            }
+            RuntimeEventKind::PromptDispatched { receipt } => {
+                RoutedEvent::PromptDispatched(receipt)
+            }
             RuntimeEventKind::Response(response) => RoutedEvent::RpcResponse(response),
+            RuntimeEventKind::SelectionChanged(selection) => {
+                RoutedEvent::SelectionChanged(selection)
+            }
+            RuntimeEventKind::HistoryEntryUpdated(entry)
+            | RuntimeEventKind::HistoryBootstrapEntryUpdated(entry) => {
+                if self.apply_labeled_history_entry_update(*entry) {
+                    RoutedEvent::Applied
+                } else {
+                    RoutedEvent::Rejected(EventRejection::ForeignSession)
+                }
+            }
             RuntimeEventKind::ForeignSession => {
                 event.observation.trace(
                     self.logger.as_ref(),
@@ -436,6 +477,9 @@ impl SessionResource {
             self.transcript_revision.sources += 1;
             if !presentation_only {
                 self.prompt_history_revision += 1;
+                if compaction.is_some() {
+                    self.queue_source_revision += 1;
+                }
             }
         }
         if let Some(old_blocks) = completion {
@@ -466,12 +510,16 @@ impl SessionResource {
         if self.conversation.interrupt_compaction() {
             self.transcript_revision.sources += 1;
             self.prompt_history_revision += 1;
+            self.queue_source_revision += 1;
         }
         self.conversation.subagent_observation.disconnect();
         self.conversation.subagents = None;
         self.conversation.session_liveness = None;
         self.conversation.subagent_status_uncertain = false;
         self.settings.invalidate_runtime();
+        self.permissions.clear();
+        self.queue_state = None;
+        self.clear_command_inventory();
         let settled = matches!(self.conversation.phase, ConversationPhase::Settled)
             || (self.conversation.phase == ConversationPhase::Failed
                 && self.runtime.parent_settled);

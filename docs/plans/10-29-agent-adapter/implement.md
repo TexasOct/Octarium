@@ -8,7 +8,7 @@ provider and native UI acceptance remain separate. See [final verification](veri
 | --- | --- |
 | Semantic contract and canonical host API | Implemented in [agent](../../../crates/agent-protocol/README.md); required start/send, typed responses, lossless launch/selection provenance |
 | Real Pi profile/runtime/catalog/optional ports | Implemented in [Pi adapter](../../../crates/pi/src/agent.rs); native codecs and storage remain in Pi |
-| Profile/factory/registry production composition | [Desktop registration](../../../apps/minipi-desktop/src/agent.rs) captures the three real parts; Backend has no concrete default |
+| Profile/factory/registry production composition | [Desktop registration](../../../apps/minipi-desktop/src/agents/registration.rs) captures the three real parts; Backend has no concrete default |
 | Backend/UI dependency boundary | Pi removed from normal/build dependencies; explicit Pi dev fixtures remain; neutral shared test-support no longer imports Pi |
 | Native admission policy | Catalog supplies file/opaque execution identities; generic shared claim/alias/inode/generation authority retained; legacy file scan delegated to Pi |
 | Public Pi compatibility entrances | Removed; resources accept AgentEnvelope or local SessionEvent, extension replies use neutral answers |

@@ -9,6 +9,8 @@ pub enum ToolCategory {
     Network,
     Delegate,
     Plan,
+    /// An observed action assessment, not permission or execution authority.
+    Review,
     #[default]
     Generic,
 }

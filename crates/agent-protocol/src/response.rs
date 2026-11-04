@@ -27,6 +27,9 @@ pub struct AgentResponse {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResponsePayload {
     Ack,
+    /// The accepted operation may have taken effect; this is not a rejection
+    /// and must never authorize an automatic retry of the original setter.
+    UnknownOutcome,
     Commands(Result<CommandInventory, String>),
     Compaction(Option<minipi_domain::session::message::NormalizedMessage>),
     Bash {
@@ -60,13 +63,61 @@ impl AgentResponse {
 /// only; capability checks consume these facts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandInventory {
+    /// Adapter-local full-inventory observation order, scoped to one generation.
+    /// None preserves read-only discovery for peers without live observations.
+    pub revision: Option<u64>,
     pub commands: Vec<AgentCommand>,
     pub subagents: crate::SubagentCapabilities,
 }
+impl CommandInventory {
+    /// Bound and canonicalize a full observation before retaining or comparing
+    /// it. Conflicting same-name entries are ambiguous authority, not a choice
+    /// that can be resolved by list order. Identical duplicates may collapse.
+    pub fn normalized(mut self) -> Result<Self, String> {
+        if self.commands.len() > 4096
+            || self.commands.iter().any(|command| {
+                command.name.is_empty()
+                    || command.name.len() > 512
+                    || command.name.chars().any(char::is_whitespace)
+                    || command
+                        .description
+                        .as_ref()
+                        .is_some_and(|text| text.len() > 65536)
+                    || command
+                        .input_hint
+                        .as_ref()
+                        .is_some_and(|text| text.len() > 65536)
+                    || command.source.len() > 4096
+            })
+            || self.commands.iter().fold(0usize, |bytes, command| {
+                bytes
+                    .saturating_add(command.name.len())
+                    .saturating_add(command.source.len())
+                    .saturating_add(command.description.as_ref().map_or(0, String::len))
+                    .saturating_add(command.input_hint.as_ref().map_or(0, String::len))
+            }) > 1024 * 1024
+        {
+            return Err("invalid or oversized command inventory".into());
+        }
+        self.commands.sort_by(|a, b| a.name.cmp(&b.name));
+        if self
+            .commands
+            .windows(2)
+            .any(|pair| pair[0].name == pair[1].name && pair[0] != pair[1])
+        {
+            return Err("conflicting command definitions".into());
+        }
+        self.commands.dedup();
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentCommand {
     pub name: String,
     pub description: Option<String>,
+    /// Agent-provided argument guidance, never executable default arguments.
+    pub input_hint: Option<String>,
     pub source: String,
 }
 
@@ -91,9 +142,12 @@ pub enum SessionOperation {
     SetModel,
     ReadThinkingLevels,
     SetThinking,
+    SetOption,
+    DecidePermission,
     RenameSession,
     Compact,
     ClearQueue,
+    ResumeQueue,
     Abort,
     DiscoverCommands,
     Other(String),
@@ -110,9 +164,12 @@ impl SessionOperation {
             Self::SetModel => "set_model",
             Self::ReadThinkingLevels => "get_available_thinking_levels",
             Self::SetThinking => "set_thinking_level",
+            Self::SetOption => "set_option",
+            Self::DecidePermission => "decide_permission",
             Self::RenameSession => "set_session_name",
             Self::Compact => "compact",
             Self::ClearQueue => "clear_queue",
+            Self::ResumeQueue => "resume_queue",
             Self::Abort => "abort",
             Self::DiscoverCommands => "get_commands",
             Self::Other(_) => "other",

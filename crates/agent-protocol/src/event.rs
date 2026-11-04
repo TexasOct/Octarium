@@ -17,6 +17,35 @@ pub enum AgentEvent {
     /// Keep the large correlated result out of every streamed event's inline
     /// storage. The box transfers unchanged through Backend response routing.
     Response(Box<crate::AgentResponse>),
+    /// Complete session-discovered selection observation. This is not a command
+    /// acknowledgement and cannot resolve a pending or uncertain mutation.
+    SelectionChanged(Box<crate::SessionSelection>),
+    /// Full command replacement with an adapter-local revision. Not settings
+    /// authority, a transcript entry, or proof that a command can execute.
+    CommandsChanged(crate::response::CommandInventory),
+    /// A source-owned replacement of an already retained visible message.
+    /// Exact entry/message identity and parent are unchanged; no cursor advance
+    /// or permission to create an entry. Delivered before terminal exit evidence.
+    HistoryEntryUpdated(Box<minipi_domain::session::history::SessionEntry>),
+    /// A continuation of a message imported by this attachment, observed before
+    /// its first accepted history snapshot or input. Only the producer's load
+    /// continuation path may emit this; an ordinary edit is never bootstrap
+    /// authority. Exact replacement identity/parent constraints still apply.
+    HistoryBootstrapEntryUpdated(Box<minipi_domain::session::history::SessionEntry>),
+    /// An accepted, known-unsent prompt crossed its actual dispatch boundary.
+    /// The original adapter receipt identifies one occurrence, not its caption.
+    PromptDispatched {
+        receipt: crate::Receipt,
+    },
+    /// Complete generation-local automatic-dispatch state; no transcript entry.
+    QueueStateChanged(minipi_domain::session::queue::QueueState),
+    PermissionRequested(minipi_domain::session::permission::PermissionRequest),
+    /// Exact terminal permission evidence. Expiry is distinct from an explicit
+    /// rejection/cancel so clients can give localized timeout feedback.
+    PermissionSettled {
+        request: String,
+        timed_out: bool,
+    },
     /// A source owner did not match its enclosing session. Never projected.
     ForeignSession,
     MalformedRecord {

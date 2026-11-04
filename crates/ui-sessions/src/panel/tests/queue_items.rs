@@ -177,6 +177,114 @@ fn painted_queue_controls_dispatch_exact_identity_and_keep_visible_unsent_input(
 }
 
 #[gpui_kit::test]
+fn paused_queue_resume_is_explicit_identity_bound_and_keeps_the_editor_draft(
+    cx: &mut TestAppContext,
+) {
+    use minipi_agent_protocol::{
+        AgentEnvelope, AgentEvent, AgentObservation, SessionSelection, SessionSettingsFacts,
+    };
+    use minipi_domain::session::queue::{QueuePauseReason, QueueState};
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.resource.attach_runtime(7).unwrap();
+    source.resource.set_runtime_state(RuntimeState::Idle);
+    source.resource.settings.confirmed = Some(SessionSelection {
+        session_id: "session-probe".into(),
+        settings: Some(SessionSettingsFacts::discovered(9, vec![], false, false)),
+        ..Default::default()
+    });
+    source.resource.settings.runtime_confirmed = true;
+    source.input_capabilities = Some(
+        minipi_api::snapshots::InputCapabilities::new(false, true, true).with_queue_resume(true),
+    );
+    source.resource.route_runtime_event(AgentEnvelope {
+        session_id: source.resource.summary().id.clone(),
+        generation: 7,
+        observation: AgentObservation::synthetic(),
+        kind: AgentEvent::QueueStateChanged(QueueState::new(Some(
+            QueuePauseReason::SettingsChanged,
+        ))),
+    });
+    source.publish(&resource, cx);
+    let lease = resource.read_with(cx, |r, _| {
+        r.settings().unwrap().confirmed_lease.clone().unwrap()
+    });
+    let target = QueueTarget {
+        item: Some(minipi_api::identity::QueueItemId::new(
+            lease,
+            std::num::NonZeroU64::new(1).unwrap(),
+        )),
+        generation: 7,
+        request: "retained-occurrence".into(),
+    };
+    let received = Rc::new(RefCell::new(Vec::new()));
+    let sink = received.clone();
+    panel.update(cx, |panel, cx| {
+        panel.set_queue_sink(Rc::new(move |_, target, action, _| {
+            sink.borrow_mut().push((target, action));
+            false
+        }));
+        panel.set_queue_cards(
+            vec![QueueCard {
+                target: target.clone(),
+                mutable: true,
+                text: "waiting".into(),
+                images: 2,
+            }],
+            false,
+            cx,
+        );
+    });
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| {
+        window.input("unsent draft", cx);
+        window.press("enter", cx);
+    });
+    assert!(
+        received.borrow().is_empty(),
+        "editor Enter is not queue resume"
+    );
+    for width in [1040., 760.] {
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+        paint(&panel, cx);
+        cx.update(|window, cx| {
+            let button = window.find("session-queue-resume");
+            assert_ne!(button.disabled(), Some(true));
+            let pane = window.find("session-pane-left").bounds();
+            assert!(
+                button.bounds().left() >= pane.left() && button.bounds().right() <= pane.right()
+            );
+            window.click("session-queue-resume", cx);
+        });
+        assert_eq!(
+            received.borrow().last(),
+            Some(&(target.clone(), QueueAction::Resume))
+        );
+        assert_eq!(visible_draft(&panel, cx), "unsent draft");
+    }
+    panel.update(cx, |panel, cx| {
+        panel.set_queue_cards(
+            vec![QueueCard {
+                target: target.clone(),
+                mutable: true,
+                text: "waiting".into(),
+                images: 2,
+            }],
+            true,
+            cx,
+        )
+    });
+    paint(&panel, cx);
+    let count = received.borrow().len();
+    cx.update(|window, cx| {
+        assert_eq!(window.find("session-queue-resume").disabled(), Some(true));
+        window.click("session-queue-resume", cx);
+    });
+    assert_eq!(received.borrow().len(), count);
+    assert_eq!(visible_draft(&panel, cx), "unsent draft");
+}
+
+#[gpui_kit::test]
 fn running_composer_submits_queue_input_and_preserves_stop_control(cx: &mut TestAppContext) {
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);
     let sent = Rc::new(RefCell::new(Vec::new()));

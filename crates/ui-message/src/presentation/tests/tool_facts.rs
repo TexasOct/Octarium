@@ -274,3 +274,63 @@ fn command_presentation_keeps_all_invocation_arguments_inspectable() {
         assert!(!p.update_read(read(&timeline, &activities), |_, _| true));
     }
 }
+
+#[test]
+fn review_facts_keep_one_exact_tool_with_ordinary_disclosure_and_result_state() {
+    for state in [
+        ActivityState::Running,
+        ActivityState::Succeeded,
+        ActivityState::Failed,
+    ] {
+        let mut call = invocation("GuardianReview");
+        let mut facts = ToolPresentation::default();
+        facts.category = ToolCategory::Review;
+        facts.state = Some(ActivityState::Running);
+        call.tool_presentations.insert("same".into(), facts.clone());
+        let mut result = completion(Some("GuardianReview"), state);
+        facts.state = Some(state);
+        result.result_presentation = Some(facts);
+        let timeline = [TimelineItem::Message(call), TimelineItem::Message(result)];
+        let mut presentation = Presentation::default();
+        presentation.update_read(read(&timeline, &BTreeMap::new()), |_, _| true);
+        assert_eq!(presentation.rows.len(), 1, "call and result stay paired");
+        let DisplayBody::Information(info) = &presentation.rows[0].body else {
+            panic!("review is a tool, not a thinking/prose row")
+        };
+        assert_eq!(info.kind, InformationKind::Tool);
+        assert_eq!(info.label.as_deref(), Some("GuardianReview"));
+        assert_eq!(info.summary.category, ToolCategory::Review);
+        assert_eq!(info.state, Some(state));
+        assert_eq!(info.error, state == ActivityState::Failed);
+        assert!(info.expandable);
+        assert!(info.sections.iter().any(|section| {
+            section.kind == SectionKind::Input
+                && section
+                    .contents
+                    .iter()
+                    .any(|content| content.text.contains("/fixture"))
+        }));
+        assert!(info.sections.iter().any(|section| {
+            section.kind == SectionKind::Output
+                && section
+                    .contents
+                    .iter()
+                    .any(|content| content.text == "result")
+        }));
+        assert!(!presentation.update_read(read(&timeline, &BTreeMap::new()), |_, _| true));
+    }
+    // Only the adapter's typed facts classify a review; its visible name alone
+    // must not turn another producer's tool into an assessment.
+    let mut presentation = Presentation::default();
+    presentation.update_read(
+        read(
+            &[TimelineItem::Message(invocation("GuardianReview"))],
+            &BTreeMap::new(),
+        ),
+        |_, _| true,
+    );
+    let DisplayBody::Information(info) = &presentation.rows[0].body else {
+        panic!("tool")
+    };
+    assert_eq!(info.summary.category, ToolCategory::Generic);
+}

@@ -132,6 +132,29 @@ native entry IDs, parents, append order, hidden/future raw entries and actual
 leaf. The reducer owns deduplication and last_entry_id as append cursor; leaf_id
 remains independent. Query dispatch does not reread the saved file.
 
+### Runtime-required history
+
+`AgentCatalog::requires_runtime_history` defaults to false. An adapter whose native
+load activates a conversation returns true. Its discovery may start a bounded
+initialize/list-only process, but opening and dormant Retry do not invoke load or
+start a conversational runtime. They skip offline history hydration without
+inventing a read failure. Explicit runtime admission takes the normal execution
+reservation before exact native load; correlated bootstrap then installs history.
+Neither a missing load capability nor a failed native restore permits a fresh
+conversation fallback or replay of an accepted prompt.
+
+An unattached resource without retained history returns session-scoped NotRunning,
+`History requires an attached runtime`, rather than successful empty history.
+History already retained before release remains queryable through its adapter's
+decoder, including absolute usage. Opening alone is not history-ready evidence.
+
+`HistoryEntryUpdated` carries a source-owned exact message replacement before
+terminal exit evidence. Generation/owner fences precede adoption. ID, parent,
+role, producer and tool identity must agree; no row, append cursor or leaf is
+advanced. Bounded pending replacements may precede bootstrap and survive stale
+captured reads until the exact replacement is confirmed. This path does not
+weaken ordinary append deduplication or require a new query after exit.
+
 ## 4. Validation and error matrix
 
 | Condition | Delivered result |
@@ -140,6 +163,8 @@ remains independent. Query dispatch does not reread the saved file.
 | Saved read fails: missing file, wrong header, invalid record, cyclic/missing ancestor | Session-scoped ReadFailed; retained Read diagnostic |
 | History is loading for matching incarnation | Retain query completion until hydration settles |
 | History error with unchanged source revision and no attached generation | Return retained ReadFailed; advanced authoritative history stays queryable |
+| Runtime-required history, unattached and no retained entries | Session-scoped NotRunning, exact detail `History requires an attached runtime` |
+| Runtime-required history retained before release | Retained batch remains queryable without activating native load |
 | since = None | Full retained append-order batch with current leaf |
 | Known since ID | Entries strictly after that ID, including settings-only entries, with current leaf |
 | Unknown since ID | Session-scoped Rejected, exact detail `History cursor is unavailable; request full history` |

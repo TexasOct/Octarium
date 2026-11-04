@@ -44,15 +44,23 @@ pub enum Capability {
     /// Active inspection and steering of a running subagent. Availability is also validated by
     /// fresh session discovery.
     SubagentControl,
-    /// Reserved for a future typed approval channel. No current implementation
-    /// declares this; capability presence alone cannot implement approval decisions.
+    /// Explicit offered permission decisions with exact request ownership and
+    /// fail-closed cancellation. Distinct from extension dialogs; presence alone
+    /// never grants a permission or substitutes for live request discovery.
     Approvals,
     /// Token usage and cost reporting.
     UsageReporting,
+    /// Mutating an advertised, live session configuration option.
+    SessionOptions,
+    /// Explicit visible Agent command targets, validated against the current
+    /// inventory while retaining the original alias through transcript/recovery.
+    CommandTargets,
+    /// Explicitly revalidate and resume a paused known-unsent queue.
+    QueueResume,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 17] = [
+    pub const ALL: [Capability; 20] = [
         Self::StreamingDeltas,
         Self::ToolEvents,
         Self::QueueSteering,
@@ -70,6 +78,9 @@ impl Capability {
         Self::SubagentControl,
         Self::Approvals,
         Self::UsageReporting,
+        Self::SessionOptions,
+        Self::CommandTargets,
+        Self::QueueResume,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -91,6 +102,9 @@ impl Capability {
             Self::SubagentControl => "subagent_control",
             Self::Approvals => "approvals",
             Self::UsageReporting => "usage_reporting",
+            Self::SessionOptions => "session_options",
+            Self::CommandTargets => "command_targets",
+            Self::QueueResume => "queue_resume",
         }
     }
 

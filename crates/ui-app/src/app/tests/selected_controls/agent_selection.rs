@@ -10,7 +10,10 @@ fn with_agents(backend: &ClosingBackend) {
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
         .unwrap()
         .snapshot;
-    let settings = &mut Arc::make_mut(&mut snapshot.sessions[0]).settings;
+    let session = Arc::make_mut(&mut snapshot.sessions[0]);
+    session.input_capabilities =
+        Some(minipi_api::snapshots::InputCapabilities::default().with_settings(true, false));
+    let settings = &mut session.settings;
     settings.agent = Some("first".into());
     settings.project_agent = Some("first".into());
     settings.project = Some(
@@ -60,10 +63,19 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
         source.read(cx).composer_focus_handle(cx).focus(window, cx);
         window.input("Keep this exact draft 文", cx);
         window.render_frame(cx);
+        let agent = window.find("session-agent").bounds();
+        let model = window.find("session-model-context").bounds();
+        let toolbar = window.find("session-composer-toolbar").bounds();
         assert!(
-            window.find("session-agent").bounds().right()
-                <= window.find("session-model-context").bounds().left()
+            window
+                .try_find("session-composer-additional-settings")
+                .is_none()
         );
+        assert!(agent.left() >= toolbar.left() && agent.right() <= model.left());
+        assert_eq!(agent.center().y, model.center().y);
+        for control in [agent, model] {
+            assert!(control.top() >= toolbar.top() && control.bottom() <= toolbar.bottom());
+        }
         window.click("session-agent", cx);
     });
     visual.run_until_parked();

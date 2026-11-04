@@ -1,5 +1,6 @@
 use super::{ImageSource, load_image};
 mod draft_event_continuity;
+mod first_input;
 use std::{
     cell::{Cell, RefCell},
     io::{Cursor, Write as _},
@@ -66,6 +67,128 @@ fn compact_attachment_rail_preserves_writing_space_and_larger_toolbar(cx: &mut T
             editor
         );
     }
+}
+
+#[gpui_kit::test]
+fn negotiated_image_policy_guards_imports_and_late_text_edits_without_losing_the_draft(
+    cx: &mut TestAppContext,
+) {
+    use minipi_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.session_settings_required = true;
+    // Once attached, missing negotiation is not permission to stage images.
+    // Disconnected first-input staging has its own Enter/click coverage.
+    source.resource.attach_runtime(1).unwrap();
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| window.input("note", cx));
+    paint(&panel, cx);
+    cx.update(|window, _| assert_eq!(window.find("session-attach-images").disabled(), Some(true)));
+    // Clipboard and drop imports share the same admission boundary as picker
+    // imports, even when they bypass the disabled toolbar control.
+    panel.update(cx, |panel, cx| {
+        panel.import_images(
+            DraftSlot::Prompt,
+            vec![ImageSource::Clipboard(bytes(A))],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(panel.read_with(cx, |p, _| p.composer_state.attachments.jobs.is_empty()));
+    assert!(resource.read_with(cx, |r, _| r.draft_images(DraftMode::Prompt).is_empty()));
+
+    let budget = PromptContentBudget::new(27 + 41 + 9 + A.len() + 4, 27, 41);
+    source
+        .resource
+        .set_runtime_state(crate::domain::RuntimeState::Idle);
+    let selection = minipi_agent_protocol::SessionSelection {
+        settings: Some(
+            minipi_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
+                .with_input(PromptInputPolicy::new(true, Some(budget))),
+        ),
+        ..Default::default()
+    };
+    source.resource.settings.confirmed = Some(selection);
+    source.resource.settings.runtime_confirmed = true;
+    source.publish(&resource, cx);
+    panel.update(cx, |panel, cx| {
+        panel.import_images(
+            DraftSlot::Prompt,
+            vec![
+                ImageSource::Clipboard(bytes(A)),
+                ImageSource::Clipboard(bytes(A)),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.draft_images(DraftMode::Prompt).len()),
+        1
+    );
+    assert!(panel.read_with(cx, |p, _| {
+        p.composer_state
+            .attachments
+            .jobs
+            .iter()
+            .any(|job| job.error == Some(MessageId::SessionInputTooLarge))
+    }));
+    let sent = Rc::new(Cell::new(0));
+    let calls = sent.clone();
+    panel.update(cx, |panel, _| {
+        panel.set_image_submit_sink(Rc::new(move |_, _, _, _| {
+            calls.set(calls.get() + 1);
+            true
+        }))
+    });
+    paint(&panel, cx);
+    cx.update(|window, _| assert_ne!(window.find("session-composer-send").disabled(), Some(true)));
+    focus_composer(&panel, cx);
+    cx.update(|window, cx| {
+        window.input("X", cx);
+        window.press("enter", cx);
+    });
+    paint(&panel, cx);
+    assert_eq!(sent.get(), 0);
+    assert_eq!(
+        panel.read_with(cx, |p, cx| p
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
+        "noteX"
+    );
+    assert_eq!(
+        resource.read_with(cx, |r, _| r.draft_images(DraftMode::Prompt).len()),
+        1
+    );
+    cx.update(|window, _| {
+        assert_eq!(window.find("session-composer-send").disabled(), Some(true));
+        let reason = window.find("session-input-validation");
+        assert!(reason.visible());
+        assert!(reason.label().is_some_and(|label| !label.is_empty()));
+        assert_eq!(
+            window.find("session-composer-send").label(),
+            reason.label(),
+            "disabled action exposes the same persistent reason"
+        );
+    });
+    // Removal is available even while the retained payload is over budget.
+    cx.update(|window, cx| window.click("session-draft-image-remove-0", cx));
+    assert!(resource.read_with(cx, |r, _| r.draft_images(DraftMode::Prompt).is_empty()));
+    assert_eq!(
+        panel.read_with(cx, |p, cx| p
+            .composer_state
+            .composer
+            .read(cx)
+            .value()
+            .to_string()),
+        "noteX"
+    );
+    paint(&panel, cx);
+    cx.update(|window, _| assert!(window.try_find("session-input-validation").is_none()));
 }
 
 #[gpui_kit::test]

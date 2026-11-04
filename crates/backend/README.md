@@ -45,6 +45,7 @@ These children are private to that implementation.
 | [session_projection](src/backend/session_projection.rs) | Correlated attached settings/history reads | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
 | [queue_control](src/backend/queue_control.rs), [queue_reconciliation](src/backend/queue_reconciliation.rs) | Queue phase observers, original outcomes and recovery ledger | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [extension](src/backend/extension.rs), [editor_text](src/backend/editor_text.rs) | Dialog incarnation authority and accepted editor-intent observation | [Extension reply/observation](../../docs/spec/sessions/extension-reply-contract.md) |
+| [permissions](src/backend/permissions.rs) | Original permission decision completion, retained owner/lease/deadline, bounded unsent mutex-contention waits and no-replay settlement custody | [Session decisions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
 | [inspection](src/backend/inspection.rs), [child_history](src/backend/child_history.rs), [watch](src/backend/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation. Withdrawn captures are retained under identity de-duplication, 8-per-parent/256-global count limits and a 64 MiB estimated-byte budget that evicts oldest-first | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [preparation_admission](src/backend/preparation_admission.rs), [release](src/backend/release.rs) | Bounded preparation admission, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [retirement](src/backend/retirement.rs), [idle](src/backend/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
@@ -59,6 +60,12 @@ These children are private to that implementation.
 | [resource observation](src/sessions/resource/observation.rs), [provenance](src/sessions/resource/provenance.rs), [workspace](src/sessions/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [runtime host](src/sessions/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [service](src/sessions/service.rs), [adapter](src/sessions/service/adapter.rs), [neutral vocabulary](src/runtime.rs) | Headless scheduling, exact-generation stops, enqueue wake/nonwaiting drain and injectable `AgentRuntimeHost`; `RuntimeAdapter` is its compatibility name | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
+
+The native session startup budget is 60 seconds from admission, including worker
+scheduling, filesystem/SDK discovery and the adapter handshake. Adapter-specific
+handshake deadlines still apply within that outer budget. Expiry retires the
+original attempt; a late generation cannot attach and must be stopped. The
+separate 10-second stop budget is unchanged.
 
 ## Files, persistence and workspaces
 
@@ -76,6 +83,7 @@ These children are private to that implementation.
 | [dock](src/workspaces/dock.rs), [restore](src/workspaces/restore.rs), [mount](src/workspaces/mount.rs), [switch](src/workspaces/switch.rs) | Neutral saved layout validation, prepared mount descriptors and retained switch phase | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [settings](src/settings.rs), [locale](src/settings/locale.rs), [os_locale](src/settings/os_locale.rs) | Preference/OS locale resolution policy | [Locale boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [terminal](src/terminal.rs), [environment](src/terminal/environment.rs) | Retained PTY process/I/O ownership and login environment | [Terminal tabs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
+
 
 `StructureWatch` is an owned, active-tree-only service. Its worker uses the
 existing `notify = 7.0.0`; `take_changes` only drains memory. FSEvents and Windows
@@ -117,6 +125,7 @@ capabilities, safe mutations and error handling. It is not yet wired into
 | [backend tests root](src/backend/tests.rs) | Composed typed API behaviors; mounted children group opening, initialization, projection, requests, queues and inspection |
 | [prompt ownership](src/backend/tests/prompt_ownership.rs), [runtime intent](src/backend/tests/runtime_intent.rs) | Original request and retained-owner lifecycle controls |
 | [inspection tests](src/backend/tests/inspection.rs), [watch tests](src/backend/child_history/watch/tests.rs), [retention tests](src/backend/child_history/tests.rs) | Composed observation routes, watcher invalidation/failure controls and retained-capture eviction |
+| [permission tests](src/backend/permissions/tests.rs) | Exact original outcomes, mutex contention without duplicate delivery, unsent owner/request/deadline revalidation, no-replay custody and final idle-settlement admission |
 | [runtime service tests](src/sessions/service/tests.rs), [capability admission](src/sessions/service/tests/capabilities.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls, optional-feature refusal before effects and pure retained-state trees |
 | [host tests](src/app/backend_host/tests.rs), [binding](src/app/backend_host/binding/tests.rs), [owner](src/app/backend_host/owner/tests.rs), [services](src/app/services/tests.rs) | Actual construction, replacement, ownership and captured dependency policy |
 | [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs), [watch tests](src/files/watch/tests.rs) | Filesystem safety, retained policy, typed adaptation, real create/delete/rename/deep events, bounded errors and worker retirement |
@@ -157,7 +166,7 @@ is historical for typed prompt/restore/expiry behavior. Use its linked successor
 for current authority. Implemented ordinary selection retention is recorded in
 [current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
 [application residents](../ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../apps/minipi-desktop/src/startup/navigation.rs)
+[desktop retained selection](../../apps/minipi-desktop/src/app/startup/navigation.rs)
 as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
 records the older proposal and stop-before-mount/rebind evidence; its pending-policy
 wording predates the implemented selection route. Exact-release/host-binding and
@@ -218,6 +227,46 @@ forwarding old-generation drain/release after claim loss. Missing custody never
 authorizes a destructive send or settles an unknown flight. Service producer and
 extracted-batch accounting still precedes physical drain adoption; original
 semantic outcomes and deadlines remain independently owned.
+
+## Session-discovered input controls
+
+The existing settings owner adopts optional neutral session facts: dynamic
+model/reasoning availability, advertised primary metadata and additional options,
+configuration revision and input policy. Exact lease/revision and membership are
+revalidated before mutation; cached discovery cannot resolve an uncertain setter.
+Explicit connection and first-send bootstrap reuse runtime-intent and original
+prompt ownership, never render-time process creation. Internal runtime-mutex
+contention retains only known-unsent selection/levels/history reads under their
+original lease, selection context and absolute deadline. Bootstrap receipts are
+stamped only on actual acceptance. Adapter refusals are not retried; accepted
+reads, setters and prompts are not replayed by this mechanism.
+
+Catalogs can declare `requires_runtime_history` when native loading activates a
+conversation. Opening then skips offline hydration without creating a read error;
+explicit reserved runtime admission owns load and correlated bootstrap. An empty
+unattached resource returns NotRunning, while already-retained history remains
+queryable after release. Adapters decode their own retained metadata. Exact
+`HistoryEntryUpdated` observations use existing owner/generation fences and replace
+message evidence without append/cursor/leaf advancement. Bounded pending versions
+survive stale bootstrap reads, including final facts delivered before exit. See the
+[saved-opening contract](../../docs/spec/sessions/saved-opening-history-contract.md)
+and [historical ACP controls](../acp/tests/backend_registration/history.rs).
+
+`SessionResource` owns the normalized live command inventory. Query, event and
+bootstrap replacements share revision/size validation; stale queries cannot
+restore retired definitions. Explicit application/Agent targets retain their
+lease/inventory provenance through queued input and recovery and are revalidated
+before effect. Optional hints remain display-only metadata.
+
+Host-managed queues use response custody, transaction dispatch holds and a
+synchronously revocable generation/settings gate. Exact dispatch receipts consume
+one original occurrence. Item replay preserves canonical IDs while changing
+transport receipts. Paused-head Resume uses the original clear/replay/Ack owner,
+deadline and Stop takeover, never retries accepted-unknown work. Ordinary Prompt
+retains its strict history fence; queued input has a separate destructive-source
+fence so normal appends do not supersede it. See the
+[queue contract](../../docs/spec/sessions/queue-control-contract.md) and
+[ACP integration controls](../acp/tests/backend_registration/queue.rs).
 
 ## Agent dependency boundary
 

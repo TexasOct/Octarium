@@ -137,8 +137,26 @@ pub struct SessionPanel {
     agent_picker: Entity<minipi_component::picker::Picker<String>>,
     agent_change_pending: bool,
     pub(crate) completion_backend: Option<(minipi_api::BackendHandle, minipi_api::SessionKey)>,
-    model_picker: Entity<minipi_component::picker::Picker<minipi_api::commands::ModelChoice>>,
-    thinking_picker: Entity<minipi_component::picker::Picker<minipi_api::commands::ThinkingChoice>>,
+    model_picker: Entity<
+        minipi_component::picker::Picker<settings::PickerValue<minipi_api::commands::ModelChoice>>,
+    >,
+    thinking_picker: Entity<
+        minipi_component::picker::Picker<
+            settings::PickerValue<minipi_api::commands::ThinkingChoice>,
+        >,
+    >,
+    options_picker: Entity<
+        minipi_component::picker::Picker<
+            settings::PickerValue<minipi_domain::session::settings::SessionOptionChange>,
+        >,
+    >,
+    settings_connect_pending: bool,
+    settings_toolbar: settings::toolbar::SettingsToolbar,
+    pending_settings: Option<settings::PendingSettings>,
+    settings_cancel_focus: FocusHandle,
+    permission_timeout_seen: Option<(u64, String)>,
+    permission_pending: Vec<(minipi_api::identity::RuntimeLease, String)>,
+    permission_uncertain: Vec<(minipi_api::identity::RuntimeLease, String)>,
     settings_sink: Option<SettingsSink>,
     pub(crate) rename_sink: Option<RenameSink>,
     file_open_sink: Option<FileOpenSink>,
@@ -197,6 +215,7 @@ mod extensions;
 mod image_viewer;
 mod native_commands;
 use minipi_ui_text::markdown;
+mod permissions;
 mod plan;
 mod queue;
 pub use markdown::{FileOpenSink, FileTarget};
@@ -379,6 +398,20 @@ impl SessionPanel {
         });
         let thinking_picker = settings::create_thinking_picker(window, cx);
         let model_picker = settings::create_model_picker(&locale, window, cx);
+        let options_picker = settings::create_options_picker(&locale, window, cx);
+        let agent_picker = settings::create_agent_picker(window, cx);
+        let settings_toolbar = settings::toolbar::SettingsToolbar::new(
+            [
+                agent_picker.read(cx).trigger_focus().clone(),
+                cx.focus_handle(),
+                model_picker.read(cx).trigger_focus().clone(),
+                thinking_picker.read(cx).trigger_focus().clone(),
+                options_picker.read(cx).trigger_focus().clone(),
+                cx.focus_handle(),
+            ],
+            window,
+            cx,
+        );
         Self {
             transcript: TranscriptState::new(scroller, presentation, activity_groups),
             composer_state: ComposerState {
@@ -395,12 +428,20 @@ impl SessionPanel {
             fallback_title: Default::default(),
             new_session_sink: None,
             new_agent_session_sink: None,
-            agent_picker: settings::create_agent_picker(window, cx),
+            agent_picker,
             agent_change_pending: false,
             completion_backend: None,
             model_picker,
             thinking_picker,
+            options_picker,
             settings_sink: None,
+            settings_connect_pending: false,
+            settings_toolbar,
+            pending_settings: None,
+            settings_cancel_focus: cx.focus_handle(),
+            permission_timeout_seen: None,
+            permission_pending: Default::default(),
+            permission_uncertain: Default::default(),
             rename_sink: None,
             file_open_sink: None,
             file_images: None,
@@ -441,6 +482,11 @@ impl SessionPanel {
         self.locale.set_locale(locale);
         self.work_timer.update(cx, |_, cx| cx.notify());
         self.close_thinking_popup(window, cx);
+        let options_search = self.text(MessageId::SessionSettingsOptionsSearch);
+        self.options_picker.update(cx, |picker, cx| {
+            picker.close(window, cx);
+            picker.set_placeholder(options_search, window, cx);
+        });
         let search = self.text(MessageId::SessionModelSearch);
         self.model_picker
             .update(cx, |picker, cx| picker.set_placeholder(search, window, cx));

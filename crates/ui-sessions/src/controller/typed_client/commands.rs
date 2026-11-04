@@ -35,6 +35,7 @@ pub(in crate::controller) enum CommandOwner {
     CancelClose(CloseOwner),
     CommitClose(CloseOwner),
     Extension(RuntimeLease),
+    Permission(RuntimeLease),
     Inspection {
         lease: RuntimeLease,
         request: minipi_domain::session::subagents::SubagentInspectionRequest,
@@ -386,6 +387,7 @@ impl CommandOwner {
                 }
             }
             Command::RespondToExtension { lease, .. } => Self::Extension(lease.clone()),
+            Command::DecidePermission { lease, .. } => Self::Permission(lease.clone()),
             Command::InspectSubagentObservation { lease, request } => Self::Inspection {
                 lease: lease.clone(),
                 request: minipi_domain::session::subagents::SubagentInspectionRequest::Observation(
@@ -431,6 +433,7 @@ impl CommandOwner {
             | Self::StopWork(lease)
             | Self::Release(lease)
             | Self::Extension(lease)
+            | Self::Permission(lease)
             | Self::ObservationRefresh(lease)
             | Self::CancelInspection(lease) => {
                 validate_lease(service, lease)?;
@@ -608,6 +611,7 @@ impl CommandOwner {
                 | Self::Settings(_)
                 | Self::CancelClose(_)
                 | Self::Extension(_)
+                | Self::Permission(_)
                 | Self::CancelInspection(_)
                 | Self::ObservationRefresh(_)
                 | Self::Archive(_)

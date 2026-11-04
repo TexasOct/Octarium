@@ -116,6 +116,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     editor_text: editor_text::EditorTextState,
     command_discoveries: Vec<inspection::PendingCommandDiscovery>,
     native_commands: HashMap<SessionId, native_commands::PendingCompact>,
+    permission_decisions: HashMap<(SessionId, String), permissions::PendingDecision>,
     inspections: HashMap<(SessionId, String), inspection::PendingInspection>,
     child_history: child_history::ChildHistoryState,
     preparations: preparation_admission::PreparationAdmission,
@@ -137,6 +138,7 @@ impl<A: RuntimeAdapter + 'static> BackendState<A> {
 /// Shared handle state: bounded queues, the event hub, and the completion
 /// registry used by `cancel` and `RequestOutcome` lookups.
 struct Inner {
+    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
     agents: Option<crate::agents::AgentDirectory>,
     workspace: WorkspaceKey,
     profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
@@ -234,6 +236,7 @@ impl LocalBackend {
         };
         let hub = EventHub::new(service.clone(), initial_snapshot);
         let inner = Arc::new(Inner {
+            permission_consumer: runtime.permission_consumer(),
             agents: runtime.agent_directory(),
             workspace: config.workspace.clone(),
             profile: runtime.agent_profile(),
@@ -278,6 +281,7 @@ impl LocalBackend {
             editor_text: editor_text::EditorTextState::default(),
             command_discoveries: Vec::new(),
             native_commands: HashMap::new(),
+            permission_decisions: HashMap::new(),
             inspections: HashMap::new(),
             child_history: Default::default(),
             preparations: Default::default(),
@@ -431,6 +435,24 @@ impl Backend for LocalBackend {
             .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
     }
 
+    fn permission_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Result<minipi_domain::session::permission::PermissionConsumerGuard, BackendError> {
+        if workspace != &self.inner.workspace {
+            return Err(BackendError::new(
+                ErrorCode::Rejected,
+                "permission consumer belongs to another workspace",
+            ));
+        }
+        let admission = self
+            .inner
+            .admission
+            .try_lock()
+            .map_err(retirement::lock_error)?;
+        admission.require_active()?;
+        Ok(self.inner.permission_consumer.acquire())
+    }
     fn identity(&self) -> ServiceId {
         self.inner.identity.service.clone()
     }
@@ -706,6 +728,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
         let events = self.state.runtime.take_events();
         for event in events {
+            if let crate::runtime::RuntimeEventKind::PromptDispatched { receipt } = &event.kind {
+                // A commit predating close/quarantine must retire unsent-payload
+                // custody even when its presentation event is no longer admitted.
+                // This helper independently fences exact service-owned generation.
+                let id = &event.session_id;
+                if self
+                    .state
+                    .runtime
+                    .consume_dispatched_prompt(id, event.generation, receipt)
+                    && !changed.contains(id)
+                {
+                    changed.push(id.clone());
+                }
+                continue;
+            }
             if let crate::runtime::RuntimeEventKind::Response(response) = &event.kind
                 && self.project_detached_queue_response(
                     &event.session_id,
@@ -741,6 +778,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             ("unknown", "unknown"),
                         );
                     }
+                    let bootstrap_source = matches!(
+                        &event.kind,
+                        crate::runtime::RuntimeEventKind::HistoryBootstrapEntryUpdated(_)
+                    )
+                    .then(|| self.prompt_bootstrap_source(&id, generation))
+                    .flatten();
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
                         if matches!(
                             resource.runtime_state(),
@@ -796,6 +839,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         let observation = event.observation.clone();
                         let routed = resource.route_runtime_event(event);
                         if matches!(routed, crate::sessions::resource::RoutedEvent::Applied) {
+                            self.handoff_prompt_bootstrap_source(&id, bootstrap_source, false);
                             if let Some(event) = manual_event {
                                 self.observe_manual_compact(&id, generation, &event);
                             }
@@ -826,6 +870,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                     *response,
                                     Some(&observation),
                                 ),
+                            crate::sessions::resource::RoutedEvent::SelectionChanged(selection) => {
+                                self.project_observed_selection_changed(&id, generation, *selection)
+                            }
+                            crate::sessions::resource::RoutedEvent::PromptDispatched(receipt) => {
+                                self.state
+                                    .runtime
+                                    .consume_dispatched_prompt(&id, generation, &receipt)
+                            }
                             crate::sessions::resource::RoutedEvent::Rejected(_) => false,
                             _ => editor_updated.unwrap_or(true),
                         };
@@ -880,10 +932,47 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.tick_settings(std::time::Instant::now(), &mut changed);
+        self.advance_settings_reads(std::time::Instant::now(), &mut changed);
         self.invalidate_opening_transitions(&mut changed);
         self.receive_opening(&mut changed);
         self.advance_runtime_intents();
         self.check_prompt_ownership();
+        for (id, resource) in &self.state.sessions {
+            let input = resource
+                .settings
+                .runtime_confirmed
+                .then_some(resource.settings.confirmed.as_ref())
+                .flatten()
+                .and_then(|selection| selection.settings.as_ref())
+                .and_then(|facts| facts.input);
+            let ready = resource.settings.synchronized
+                && resource.settings.operation.is_none()
+                && resource.settings.failure.is_none();
+            self.state.runtime.set_prompt_input_policy(
+                id,
+                resource.runtime_generation(),
+                input,
+                ready,
+            );
+            let revision = resource
+                .settings
+                .confirmed
+                .as_ref()
+                .filter(|_| resource.settings.runtime_confirmed)
+                .and_then(|selection| selection.settings.as_ref())
+                .map(|facts| facts.revision);
+            self.state.runtime.set_queue_dispatch_authority(
+                id,
+                resource.runtime_generation(),
+                revision,
+                ready
+                    && matches!(
+                        resource.close_phase(),
+                        crate::sessions::resource::ClosePhase::Open
+                    )
+                    && !resource.workspace_switch_prepared(),
+            );
+        }
         self.state.runtime.pause_prompt_delivery(false);
         self.advance_prompts(std::time::Instant::now());
         // Capture a Prompt-owned attempt before synchronization advances its opening fence.
@@ -899,6 +988,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.tick_child_history(&mut changed);
         self.expire_command_discoveries();
         self.expire_native_commands();
+        self.expire_permission_decisions();
         for id in self.reconcile_editor_text() {
             if !changed.contains(&id) {
                 changed.push(id);
@@ -1076,6 +1166,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_compact(lease, custom_instructions, completion);
             return;
         }
+        if let Command::DecidePermission {
+            lease,
+            request,
+            decision,
+        } = payload
+        {
+            self.admit_permission_decision(lease, request, decision, completion);
+            return;
+        }
         if let Command::EnsureSessionRuntime { session } = payload {
             self.admit_runtime_intent(session, completion);
             return;
@@ -1232,6 +1331,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::CompactSession { .. } => Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "compact requires original completion",
+            )),
+            Command::DecidePermission { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "permission decision requires its original completion",
             )),
             Command::ClearQueue { lease } => self.clear_queue(lease),
             Command::StopWork { lease } => self.stop_work(lease),
@@ -1422,6 +1525,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .or_else(|| self.pending_prompt_outcome(&request))
                     .or_else(|| self.pending_runtime_intent_outcome(&request))
                     .or_else(|| self.pending_inspection_outcome(&request))
+                    .or_else(|| self.pending_permission_outcome(&request))
                     .or_else(|| self.pending_release_outcome(&request))
                     .or_else(|| self.pending_queue_outcome(&request))
                     .or_else(|| self.state.outcomes.get(&request).cloned())
@@ -1468,8 +1572,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             !self.session_preparations(key).is_empty(),
         );
         snapshot.queue = self.projected_queue(key);
+        snapshot.input_capabilities = self.input_capabilities(&key.session);
         self.decorate_agent_settings(&key.session, &mut snapshot.settings);
         Ok(snapshot)
+    }
+
+    pub(super) fn input_capabilities(
+        &self,
+        id: &SessionId,
+    ) -> Option<minipi_api::snapshots::InputCapabilities> {
+        use minipi_agent_protocol::Capability;
+        self.state.runtime.session_profile(id).map(|profile| {
+            let capabilities = profile.capabilities();
+            minipi_api::snapshots::InputCapabilities::new(
+                capabilities.supports(Capability::QueueSteering),
+                capabilities.supports(Capability::QueueFollowUp),
+                capabilities.supports(Capability::Compaction),
+            )
+            .with_command_targets(capabilities.supports(Capability::CommandTargets))
+            .with_queue_resume(capabilities.supports(Capability::QueueResume))
+            .with_settings(
+                capabilities.supports(Capability::ModelSwitch),
+                capabilities.supports(Capability::ThinkingLevels),
+            )
+        })
     }
 
     pub(super) fn decorate_agent_settings(
@@ -1477,6 +1603,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         settings: &mut minipi_api::snapshots::SettingsSnapshot,
     ) {
+        settings.session_settings_required =
+            self.state
+                .runtime
+                .session_profile(id)
+                .is_some_and(|profile| {
+                    profile.settings_discovery()
+                        == minipi_agent_protocol::SettingsDiscovery::Session
+                });
         if let Some(directory) = self.state.runtime.agent_directory() {
             settings.agent = directory.key(id).ok().map(|key| key.as_str().to_owned());
             settings.agents = directory.descriptors();
@@ -1588,6 +1722,24 @@ pub fn session_snapshot(
         summary: resource.summary().clone(),
         opening,
         generation: resource.runtime_generation(),
+        input_capabilities: None,
+        permissions: resource.permissions().to_vec(),
+        permission_timeout: resource.permission_timeout().cloned(),
+        commands: resource.command_inventory().map(|inventory| {
+            minipi_api::snapshots::SessionCommandInventory::new(
+                resource.command_inventory_version(),
+                inventory
+                    .commands
+                    .iter()
+                    .map(|command| minipi_api::queries::SessionCommand {
+                        name: command.name.clone(),
+                        description: command.description.clone(),
+                        input_hint: command.input_hint.clone(),
+                        source: command.source.clone(),
+                    })
+                    .collect(),
+            )
+        }),
         transition_prepared,
         extension_request_version,
         editor_text,
@@ -1597,6 +1749,7 @@ pub fn session_snapshot(
         settings: settings_snapshot(resource, key, service),
         runtime: resource.runtime_state().clone(),
         queue: Vec::new(),
+        queue_state: resource.queue_state(),
     }
 }
 
@@ -1639,6 +1792,22 @@ fn settings_snapshot(
                 generation,
             }),
         context: settings.context,
+        session_settings_required: false,
+        session_settings: settings
+            .runtime_confirmed
+            .then_some(settings.confirmed.as_ref())
+            .flatten()
+            .and_then(|selection| selection.settings.as_ref())
+            .map(|facts| {
+                minipi_api::snapshots::SessionSettingsAvailability::new(
+                    facts.revision,
+                    facts.model_available,
+                    facts.thinking_available,
+                )
+                .with_input(facts.input)
+                .with_choices(facts.model_choices.clone(), facts.thinking_choices.clone())
+                .with_options(facts.options.clone())
+            }),
         models: settings
             .models
             .iter()
@@ -1829,6 +1998,7 @@ mod idle;
 mod inspection;
 mod native_commands;
 mod opening;
+mod permissions;
 mod preparation_admission;
 mod prompt;
 mod queue_control;

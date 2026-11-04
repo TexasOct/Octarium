@@ -1,0 +1,320 @@
+"""Deterministic ACP peer; production framing belongs to the official SDK."""
+import json
+import os
+import sys
+
+mode = sys.argv[1]
+pending = None
+session = "fixture-session"
+isolated = mode.startswith("isolated-")
+if isolated:
+    session = f"fixture-session-{os.getpid()}"
+    mode = mode.removeprefix("isolated-")
+selected_model = "model-b"
+selected_effort = "quick"
+selected_policy = "safe"
+selected_fast = False
+permission_replies = set()
+permission_count = 0
+prompt_count = 0
+if os.environ.get("MINIPI_ACP_FIXTURE_PID_FILE"):
+    with open(os.environ["MINIPI_ACP_FIXTURE_PID_FILE"], "w") as file:
+        file.write(str(os.getpid()))
+
+
+def send(value):
+    print(json.dumps(value), flush=True)
+
+
+def result(request_id, value):
+    send({"jsonrpc": "2.0", "id": request_id, "result": value})
+
+
+def update(value, owner=None):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {
+        "sessionId": owner or session, "update": value,
+    }})
+
+
+def configuration(model="model-a", effort="balanced", reasoning=True):
+    values = [{"value": "model-a", "name": "Model A"},
+              {"value": "model-b", "name": "Model B"}]
+    options = [{"id": "opaque-model-key", "name": "Model", "category": "model",
+                "type": "select", "currentValue": model,
+                "options": [{"group": "fixture", "name": "Fixture models", "options": values}]}]
+    if reasoning:
+        levels = ["balanced", "deep"] if model == "model-a" else ["quick"]
+        options.append({"id": "opaque-effort-key", "name": "Effort", "category": "thought_level",
+                        "type": "select", "currentValue": effort,
+                        "options": [{"value": value, "name": value.title()} for value in levels]})
+    return options
+
+
+def extra_configuration():
+    return [
+        {"id": "approval-key", "name": "Approval policy", "category": "mode", "type": "select",
+         "currentValue": selected_policy, "options": [{"group": "policies", "name": "Policies", "options": [
+             {"value": "safe", "name": "Ask first", "description": "Confirm risky work"},
+             {"value": "auto", "name": "Automatic"}]}]},
+        {"id": "fast-key", "name": "Fast mode", "category": "model_config", "type": "boolean",
+         "currentValue": selected_fast},
+    ]
+
+
+for line in sys.stdin:
+    frame = json.loads(line)
+    method = frame.get("method")
+    request_id = frame.get("id")
+    if os.environ.get("MINIPI_ACP_FIXTURE_METHOD_LOG"):
+        with open(os.environ["MINIPI_ACP_FIXTURE_METHOD_LOG"], "a") as log:
+            log.write(json.dumps({"pid": os.getpid(), "method": method, "params": frame.get("params")}) + "\n")
+    if method == "initialize":
+        if mode == "startup-hang":
+            continue
+        assert frame["params"]["clientCapabilities"]["session"]["configOptions"]["boolean"] == {}
+        result(request_id, {"protocolVersion": 1, "agentCapabilities": {
+            "loadSession": mode != "no-load",
+            "sessionCapabilities": {"list": {}} if mode.startswith("history") else {},
+            "promptCapabilities": {"image": mode in ("images", "command-targets")},
+        }, "authMethods": [], "agentInfo": {"name": "fixture", "version": "1"}})
+    elif method == "session/list":
+        assert mode.startswith("history")
+        cwd = frame["params"]["cwd"]
+        cursor = frame["params"].get("cursor")
+        if cursor is None:
+            result(request_id, {"sessions": [{"sessionId": session, "cwd": cwd,
+                   "title": "Historical fixture", "updatedAt": "2026-11-01T01:02:03Z"}], "nextCursor": "page-2"})
+        else:
+            assert cursor == "page-2"
+            result(request_id, {"sessions": [{"sessionId": "fixture-other", "cwd": cwd,
+                   "title": "Other historical fixture", "updatedAt": "2026-10-31T01:02:03Z"}]})
+    elif method == "session/new":
+        if mode.startswith("history"):
+            raise RuntimeError("historical activation must never replace the native session")
+        if mode == "no-load":
+            raise RuntimeError("resume must never fall back to session/new")
+        if mode == "command-targets":
+            update({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "new", "description": "Agent new workflow"},
+                {"name": "compact", "description": "Agent compaction"},
+            ]})
+            result(request_id, {"sessionId": session})
+        elif mode == "commands-live":
+            update({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "foreign-command", "description": "Ignore"},
+            ]}, "foreign-startup")
+            update({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "review", "description": "Review current changes"},
+            ]})
+            result(request_id, {"sessionId": session})
+        elif mode in ("fifo-same-settings", "fifo-changed-settings"):
+            result(request_id, {"sessionId": session, "configOptions": configuration()})
+        elif mode == "options":
+            result(request_id, {"sessionId": session, "configOptions": extra_configuration()})
+        elif mode.startswith("legacy-mode"):
+            result(request_id, {"sessionId": session, "modes": {
+                "currentModeId": "safe", "availableModes": [
+                    {"id": "safe", "name": "Safe"}, {"id": "auto", "name": "Automatic"},
+                ]}})
+        elif mode in ("config-settings", "usage-settings"):
+            result(request_id, {"sessionId": session,
+                                "configOptions": configuration(selected_model, selected_effort)})
+            if mode == "usage-settings":
+                update({"sessionUpdate": "usage_update", "used": 42, "size": 1000})
+            update({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "review", "description": "Review current changes"},
+                {"name": "compact", "description": "Compact the conversation"},
+            ]})
+        elif mode.startswith("config"):
+            update({"sessionUpdate": "config_option_update",
+                    "configOptions": configuration("model-b", "quick")}, "foreign-startup")
+            update({"sessionUpdate": "config_option_update",
+                    "configOptions": configuration("model-a", "deep")})
+            result(request_id, {"sessionId": session, "configOptions": configuration()})
+            update({"sessionUpdate": "config_option_update",
+                    "configOptions": configuration("model-b", "quick")})
+        else:
+            result(request_id, {"sessionId": session})
+    elif method == "session/load":
+        requested_session = frame["params"]["sessionId"]
+        if isolated:
+            # A restored native session keeps its old ID even though its
+            # replacement transport is a different process.
+            prefix = "fixture-session-"
+            assert requested_session.startswith(prefix)
+            assert requested_session.removeprefix(prefix).isdigit()
+            session = requested_session
+        else:
+            assert requested_session == session
+        if mode.startswith("history"):
+            # More than the ordinary 128 event channel; the response is the
+            # authoritative replay frontier, not an inferred quiet interval.
+            for index in range(150):
+                update({"sessionUpdate": "user_message_chunk", "messageId": f"user-{index}",
+                        "content": {"type": "text", "text": f"history user {index}"}})
+                update({"sessionUpdate": "agent_message_chunk", "messageId": f"assistant-{index}",
+                        "content": {"type": "text", "text": f"history answer {index}"}})
+            update({"sessionUpdate": "tool_call", "toolCallId": "historical-read", "title": "Read original file",
+                    "kind": "read", "status": "in_progress", "rawInput": {"path": "original.txt"}})
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "historical-read",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "partial history"}}]})
+            update({"sessionUpdate": "usage_update", "used": 42, "size": 1000})
+            result(request_id, {"configOptions": configuration()})
+            update({"sessionUpdate": "agent_message_chunk", "messageId": "assistant-0",
+                    "content": {"type": "text", "text": " after load"}})
+        else:
+            result(request_id, {})
+    elif method == "session/set_mode":
+        assert frame["params"]["sessionId"] == session
+        assert frame["params"]["modeId"] in ("safe", "auto")
+        if mode == "legacy-mode-refuse":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": "fixture mode refusal"}})
+        elif mode == "legacy-mode-disconnect":
+            os._exit(7)
+        else:
+            assert mode in ("legacy-mode", "legacy-mode-missing", "legacy-mode-conflict")
+            if mode != "legacy-mode-missing":
+                update({"sessionUpdate": "current_mode_update", "currentModeId": (
+                    "safe" if mode == "legacy-mode-conflict" else frame["params"]["modeId"]
+                )})
+            result(request_id, {})
+    elif method == "session/set_config_option":
+        assert frame["params"]["sessionId"] == session
+        if mode.startswith("history"):
+            assert frame["params"]["configId"] == "opaque-model-key"
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "historical-read", "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "final history"}}]})
+            update({"sessionUpdate": "agent_message_chunk", "messageId": "assistant-0",
+                    "content": {"type": "text", "text": " before exit"}})
+            result(request_id, {"configOptions": configuration(frame["params"]["value"])})
+            if mode == "history-exit":
+                os._exit(0)
+            continue
+        if mode in ("fifo-same-settings", "fifo-changed-settings"):
+            assert frame["params"]["configId"] == "opaque-model-key"
+            assert frame["params"]["value"] == "model-a"
+            effective = configuration() if mode == "fifo-same-settings" else configuration("model-b", "quick")
+            update({"sessionUpdate": "config_option_update", "configOptions": effective})
+            result(request_id, {"configOptions": effective})
+            result(pending, {"stopReason": "end_turn"})
+            pending = None
+            continue
+        if mode == "options":
+            if frame["params"]["configId"] == "approval-key":
+                assert frame["params"]["value"] in ("safe", "auto")
+                selected_policy = frame["params"]["value"]
+                assert "type" not in frame["params"]
+            else:
+                assert frame["params"]["configId"] == "fast-key"
+                assert frame["params"]["type"] == "boolean"
+                assert isinstance(frame["params"]["value"], bool)
+                selected_fast = frame["params"]["value"]
+            result(request_id, {"configOptions": extra_configuration()})
+            continue
+        if mode in ("config-settings", "usage-settings"):
+            if frame["params"]["configId"] == "opaque-model-key":
+                selected_model = frame["params"]["value"]
+                assert selected_model in ("model-a", "model-b")
+                selected_effort = "balanced" if selected_model == "model-a" else "quick"
+            else:
+                assert frame["params"]["configId"] == "opaque-effort-key"
+                selected_effort = frame["params"]["value"]
+                assert selected_effort in (["balanced", "deep"] if selected_model == "model-a" else ["quick"])
+            result(request_id, {"configOptions": configuration(selected_model, selected_effort)})
+            continue
+        assert frame["params"]["configId"] == "opaque-model-key"
+        assert frame["params"]["value"] in ("model-a", "model-b")
+        if mode == "config-refuse":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": "fixture refusal"}})
+        elif mode == "config-internal":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": "fixture uncertain"}})
+        elif mode == "config-disconnect":
+            os._exit(7)
+        elif mode == "config-pending":
+            continue
+        elif mode == "config-oversized":
+            result(request_id, {"configOptions": configuration(), "_meta": {"payload": "x" * (1024 * 1024 + 1)}})
+        else:
+            update({"sessionUpdate": "config_option_update", "configOptions": configuration("model-a", "deep")})
+            result(request_id, {"configOptions": configuration("model-b", "quick", reasoning=False)})
+            update({"sessionUpdate": "config_option_update", "configOptions": configuration("model-a", "balanced")})
+    elif method == "session/prompt":
+        if mode.startswith("history") and mode != "history-input":
+            raise RuntimeError("history tests must not replay or invent an input")
+        if mode == "usage-settings":
+            update({"sessionUpdate": "usage_update", "used": 7, "size": 2000})
+        assert mode in ("images", "command-targets") or not any(block["type"] == "image" for block in frame["params"]["prompt"])
+        if mode == "command-targets":
+            assert frame["params"]["prompt"][0]["text"] == "/new\t  中文\nargument", "only the explicit leading target is translated"
+            assert len(frame["params"]["prompt"]) == 2, "image survives target translation"
+            update({"sessionUpdate": "available_commands_update", "availableCommands": []})
+        pending = request_id
+        prompt_count += 1
+        if mode in ("fifo-same-settings", "fifo-changed-settings") and prompt_count == 1:
+            # The setter is an explicit fixture barrier, not a sleep: its
+            # notification and this turn's completion share one inbound batch.
+            continue
+        if mode == "commands-live":
+            update({"sessionUpdate": "available_commands_update", "availableCommands": []})
+        # ACP tool IDs are session-unique, including sequential queued turns.
+        tool_id = f"tool-{prompt_count}"
+        update({"sessionUpdate": "tool_call", "toolCallId": tool_id,
+                "title": "fixture command", "kind": "execute", "status": "in_progress"})
+        update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id,
+                "content": [{"type": "content", "content": {"type": "text", "text": "partial"}}]})
+        if mode in ("cancel", "config-pending"):
+            continue
+        if mode.startswith("permission"):
+            permission_replies = set()
+            permission_count = 17 if mode == "permission-many" else 1
+            for index in range(permission_count):
+                send({"jsonrpc": "2.0", "id": 101 + index, "method": "session/request_permission", "params": {
+                    "sessionId": session, "toolCall": {"toolCallId": f"tool-{index + 1}", "title": "  "},
+                    "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                                {"optionId": "always", "name": "Allow always", "kind": "allow_always"},
+                                {"optionId": "deny", "name": "Reject", "kind": "reject_once"},
+                                {"optionId": "never", "name": "Reject always", "kind": "reject_always"}],
+                }})
+            if mode == "permission-requester-cancel":
+                send({"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": 101}})
+            if mode == "permission-disconnect":
+                os._exit(7)
+            if mode == "permission-pressure":
+                # The startup has been drained: two tool updates + one request
+                # + these 125 updates fill the ordinary 128-event channel.
+                for _ in range(125):
+                    update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}})
+            continue
+        if mode == "disconnect":
+            os._exit(7)
+        if mode == "oversized-result":
+            result(request_id, {"stopReason": "end_turn", "_meta": {"payload": "x" * (1024 * 1024 + 1)}})
+            continue
+        if mode in ("flood", "byte-flood", "oversized"):
+            size = {"flood": 1, "byte-flood": 70 * 1024, "oversized": 1024 * 1024 + 1}[mode]
+            for _ in range(1 if mode == "oversized" else 300):
+                update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x" * size}})
+        update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "foreign"}}, "different-session")
+        update({"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "failed" if mode == "failed" else "completed"})
+        update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "fixture complete"}})
+        result(request_id, {"stopReason": "end_turn"})
+    elif method == "session/cancel":
+        assert pending is not None, "cancel overtook its accepted prompt"
+        result(pending, {"stopReason": "cancelled"})
+        pending = None
+    elif request_id is not None and 101 <= request_id < 101 + permission_count and "result" in frame:
+        assert request_id not in permission_replies, "permission responder answered twice"
+        permission_replies.add(request_id)
+        outcome = frame["result"]["outcome"]
+        if mode in ("permission", "permission-requester-cancel"):
+            assert outcome == {"outcome": "cancelled"}
+        else:
+            assert outcome == {"outcome": "cancelled"} or (
+                outcome.get("outcome") == "selected" and outcome.get("optionId") in ("allow", "always", "deny", "never"))
+        if mode == "permission-pressure":
+            assert outcome == {"outcome": "cancelled"}
+            continue
+        if len(permission_replies) == permission_count and pending is not None:
+            update({"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "status": "failed"})
+            result(pending, {"stopReason": "end_turn"})
+            pending = None

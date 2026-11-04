@@ -32,6 +32,18 @@ fn dock_menus_use_fixed_creation_names_and_exclude_tab_commands(cx: &mut TestApp
                 Some("Terminal")
             );
             assert!(window.try_find("dock-command-subagents").is_none());
+            assert!(
+                window
+                    .try_find("dock-command-new-terminal-claude-code")
+                    .is_some()
+            );
+            assert!(
+                window
+                    .try_find("dock-command-new-terminal-opencode")
+                    .is_some()
+            );
+            assert!(window.try_find("dock-command-new-terminal-codex").is_some());
+            assert!(window.try_find("dock-command-new-terminal-pi").is_some());
             window.press("escape", cx);
         });
         for _ in 0..3 {
@@ -52,8 +64,20 @@ fn dock_menus_use_fixed_creation_names_and_exclude_tab_commands(cx: &mut TestApp
                 window.find("dock-command-new-terminal").label(),
                 Some("Terminal")
             );
-            // Agent, Terminal, Subagents, separator, Zoom. No Rename or Close.
-            assert!(window.within("popup-menu").try_find(5usize).is_none());
+            assert!(
+                window
+                    .try_find("dock-command-new-terminal-claude-code")
+                    .is_some()
+            );
+            assert!(
+                window
+                    .try_find("dock-command-new-terminal-opencode")
+                    .is_some()
+            );
+            assert!(window.try_find("dock-command-new-terminal-codex").is_some());
+            assert!(window.try_find("dock-command-new-terminal-pi").is_some());
+            // Agent, Terminal, Subagents, four agents, separator, Zoom. No Rename or Close.
+            assert!(window.within("popup-menu").try_find(9usize).is_none());
             window.press("escape", cx);
         });
         for _ in 0..3 {

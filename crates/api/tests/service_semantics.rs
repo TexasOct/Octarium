@@ -67,10 +67,15 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
     };
     let snapshot = minipi_api::snapshots::SessionSnapshot {
         queue: Vec::new(),
+        queue_state: None,
         key,
         summary,
         opening: None,
         generation: Some(3),
+        input_capabilities: None,
+        permissions: Vec::new(),
+        permission_timeout: None,
+        commands: None,
         transition_prepared: false,
         extension_request_version: Some(version),
         editor_text: None,

@@ -1,7 +1,10 @@
 //! Model trigger, catalog search and picker synchronization.
 use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div};
 
-use super::super::{Context, SessionPanel, Window};
+use super::{
+    super::{Context, SessionPanel, Window},
+    PickerValue,
+};
 use crate::{
     i18n::message::{MessageId, UiValue},
     theme::{self, MaterialTokens},
@@ -16,6 +19,9 @@ impl SessionPanel {
         let Some(settings) = self.resource.read(cx).settings() else {
             return div().into_any_element();
         };
+        if settings.session_settings_required && settings.confirmed_lease.is_none() {
+            return self.render_settings_connection(cx);
+        }
         // The toolbar names the model; provider/ID remain in the full name and
         // tooltip, and the retained picker still selects exact provider/ID pairs.
         let (value, detail) =
@@ -70,7 +76,7 @@ impl SessionPanel {
         );
         let loading = settings.catalog_loading;
         let error = settings.catalog_error.clone();
-        let enabled = self.settings_eligible(cx);
+        let enabled = self.model_available(cx);
         let selected = settings.displayed().and_then(|s| s.model.clone());
         let models = settings.models.clone();
         let empty: gpui_kit::SharedString = self
@@ -81,7 +87,7 @@ impl SessionPanel {
             })
             .into();
         let choices: Vec<
-            minipi_component::picker::PickerChoice<minipi_api::commands::ModelChoice>,
+            minipi_component::picker::PickerChoice<PickerValue<minipi_api::commands::ModelChoice>>,
         > = models
             .iter()
             .map(|model| {
@@ -92,10 +98,21 @@ impl SessionPanel {
                         model.identity.provider,
                         model.identity.id
                     ),
-                    model.identity.clone(),
+                    PickerValue::new(model.identity.clone(), settings),
                     model.name.clone(),
                 );
-                choice.detail = Some(model.identity.id.clone().into());
+                let advertised = settings.session_settings.as_ref().and_then(|facts| {
+                    facts
+                        .model_choices
+                        .iter()
+                        .find(|choice| choice.value == model.identity.id)
+                });
+                choice.detail = Some(
+                    advertised
+                        .and_then(|choice| choice.description.clone())
+                        .unwrap_or_else(|| model.identity.id.clone())
+                        .into(),
+                );
                 choice.aria_label = Some(
                     format!(
                         "{} / {} ({})",
@@ -103,14 +120,21 @@ impl SessionPanel {
                     )
                     .into(),
                 );
-                choice.group = Some(model.identity.provider.clone().into());
+                choice.group = if settings.session_settings.is_some() {
+                    advertised
+                        .and_then(|choice| choice.group.clone())
+                        .map(Into::into)
+                } else {
+                    Some(model.identity.provider.clone().into())
+                };
                 choice.checked = selected.as_ref() == Some(&model.identity);
                 choice.disabled = !enabled;
                 choice
             })
             .collect();
+        let selected = selected.map(|value| PickerValue::new(value, settings));
         self.model_picker.update(cx, |picker, cx| {
-            picker.sync(choices, selected.clone(), enabled, empty, window, cx)
+            picker.sync(choices, selected, enabled, empty, window, cx)
         });
         let status: Option<minipi_component::picker::PickerStatus> = if loading {
             let text = self.text(MessageId::SessionSettingsLoading);

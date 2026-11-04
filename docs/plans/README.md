@@ -27,6 +27,12 @@ AC-B1–AC-B5 均通过**，见 [已归档 PRD](../../.archive/10-04-extract-bac
 新增适配提案：[终端 Agent 适配与工作状态观察](11-02-terminal-agent-adaptation/README.md)
 （规划中，尚未实施）。先验证公开状态来源，再交付受管理 PTY、语义观察与宿主状态闭环。
 
+测试简化：[测试简化计划](11-04-test-simplification/README.md)（实施中）。
+Phase 0 基线、Phase 1 monolith 拆分、Phase 2 重复性审计与 helper 试点已完成；
+Phase 3 已把 26 个参数化 GPUI wrapper 合并为 11 个 case-loop 测试，并开始
+`ui-theme/fonts` 的纯解析 fixture 试点；全工作区 nextest 基线已恢复为
+3,224 个可列出测试 + 4 个自定义 harness 目标（`ui-files` 编译阻塞已解除）。
+
 统一日志已按用户要求归档，见 [归档说明](../../.archive/unified-client-logging/archive-note.md)。
 独立 [minipi-logging 库](../../crates/logging/README.md)与客户端／业务埋点已接入；最新
 [日志专项验收](../../.archive/unified-client-logging/daily-output.md#logging-only-acceptance)
@@ -84,5 +90,6 @@ AC1–AC9、其余语义适配、通用 command/skill 排队及 OS／selected-pr
 | Agent 通用流程与适配器抽象 | 已实现并通过完整工作区验证；真实 provider/native 验收独立保留 | — | [需求](10-29-agent-adapter/prd.md) · [设计](10-29-agent-adapter/design.md) · [实施](10-29-agent-adapter/implement.md) · [验证](10-29-agent-adapter/verification.md) |
 | 现代工作区样式迁移 | 提案；未实施，不修改生产代码 | — | [计划](10-30-modern-ui-adoption/README.md) |
 | 终端 Agent 适配与工作状态观察 | 规划中；尚未实施 | Agent 适配 | [计划](11-02-terminal-agent-adaptation/README.md) |
+| ACP 输入区功能就绪 | 设计提案；未实施、未验收 | ACP 会话配置、输入与权限闭环 | [计划](11-02-acp-composer-readiness/README.md) · [设计](11-02-acp-composer-readiness/design.md) · [实施与验收](11-02-acp-composer-readiness/implement.md) |
 
 主会话 aborted 问题在迁移时只有需求文档，其余任务的文档完整度以各目录为准。

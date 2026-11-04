@@ -20,11 +20,12 @@ enum Action {
     Command,
     Agent,
     Think,
+    Review,
     Other,
 }
 
 impl Action {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Read,
         Self::Edit,
         Self::Write,
@@ -32,6 +33,7 @@ impl Action {
         Self::Command,
         Self::Agent,
         Self::Think,
+        Self::Review,
         Self::Other,
     ];
 
@@ -65,6 +67,10 @@ impl Action {
                 MessageId::SessionActionsThinking,
                 MessageId::SessionActionsThoughts,
             ),
+            Self::Review => (
+                MessageId::SessionActionsReviewing,
+                MessageId::SessionActionsReviews,
+            ),
             Self::Other => (
                 MessageId::SessionActionsWorking,
                 MessageId::SessionActionsRecords,
@@ -75,7 +81,7 @@ impl Action {
 
 #[derive(Default)]
 pub(in super::super) struct Summary {
-    counts: [usize; 8],
+    counts: [usize; 9],
     entries: HashMap<usize, Action>,
     active: BTreeMap<usize, ActivityState>,
 }
@@ -95,6 +101,7 @@ impl Summary {
                 minipi_domain::session::tool::ToolCategory::Search => Action::Search,
                 minipi_domain::session::tool::ToolCategory::Execute => Action::Command,
                 minipi_domain::session::tool::ToolCategory::Delegate => Action::Agent,
+                minipi_domain::session::tool::ToolCategory::Review => Action::Review,
                 _ => Action::Other,
             },
             _ => Action::Other,

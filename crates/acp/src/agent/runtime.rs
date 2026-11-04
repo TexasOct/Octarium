@@ -1,0 +1,1254 @@
+use std::{collections::VecDeque, time::Duration};
+
+use minipi_agent_protocol::{observation::ObservationProducer, *};
+use minipi_domain::{
+    SessionId,
+    session::{
+        event::SessionEvent,
+        history::{HistoryBatch, SessionEntry},
+        queue::{QueuePauseReason, QueueState},
+    },
+};
+use minipi_logging::LogContext;
+
+use crate::{
+    AcpStream, ConfigurationError, ConnectionError, Event, SessionOptions, StreamEvent,
+    protocol::{AcpAgentConfig, schema::v1 as acp},
+};
+
+const CAPACITY: usize = 4096;
+// A single Closed observation can settle 16 permission cards and 16 pending
+// decisions, then publish lifecycle evidence. Keep that burst together; the
+// stream retains all later observations until the next semantic poll.
+const DRAIN_HEADROOM: usize = 64;
+const HISTORY_BYTES: usize = 8 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests;
+
+fn retained_entry_bytes(entry: &SessionEntry) -> usize {
+    // Count normalized content as well as raw metadata, without allocating a
+    // second transcript or maintaining a parallel message serializer.
+    struct ByteCount(usize);
+    impl std::fmt::Write for ByteCount {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0 = self.0.saturating_add(text.len());
+            if self.0 > HISTORY_BYTES {
+                Err(std::fmt::Error)
+            } else {
+                Ok(())
+            }
+        }
+    }
+    let mut count = ByteCount(0);
+    if std::fmt::write(&mut count, format_args!("{entry:?}")).is_err() {
+        HISTORY_BYTES + 1
+    } else {
+        count.0
+    }
+}
+
+/// One conversation owns its ACP process, source and terminal drain.
+pub(super) struct SessionHost {
+    catalog: super::catalog::Catalog,
+    run: Option<Run>,
+    retired: Option<AgentStopOutcome>,
+    retained_native: Option<(SessionId, NativeSessionIdentity)>,
+    next_generation: u64,
+    wake: Option<AgentWake>,
+    identity: Option<(SessionId, LogContext)>,
+    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+}
+struct Run {
+    local: SessionId,
+    generation: u64,
+    native: NativeSessionIdentity,
+    stream: AcpStream,
+    producer: ObservationProducer,
+    queue: VecDeque<AgentEnvelope>,
+    history: Vec<SessionEntry>,
+    history_bytes: usize,
+    history_leaf: Option<String>,
+    history_usage: Option<minipi_domain::session::usage::UsageSnapshot>,
+    /// Immutable Load-seeded IDs. The first accepted snapshot/input closes this
+    /// one-way window; later imported continuations are ordinary replacements.
+    bootstrap_history: Option<std::collections::HashSet<String>>,
+    streaming: bool,
+    stopping: bool,
+    exited: bool,
+    receipt: u64,
+    controls: super::controls::Controls,
+    configuration: Option<(u64, Receipt, SessionOperation)>,
+    mode_confirmation: Option<(u64, u64)>,
+    permissions: Vec<minipi_domain::session::permission::PermissionRequest>,
+    decisions: std::collections::HashMap<u64, Receipt>,
+    abort_response: Option<(usize, AgentEnvelope)>,
+    inputs: super::queue::Inputs,
+    active: Option<u64>,
+    custody: usize,
+    drained_after_join: bool,
+    published_queue_state: Option<QueueState>,
+}
+impl Run {
+    fn emit(&mut self, kind: AgentEvent) {
+        assert!(
+            self.queue.len() < CAPACITY,
+            "ACP runtime output capacity invariant"
+        );
+        self.queue.push_back(AgentEnvelope {
+            session_id: self.local.clone(),
+            generation: self.generation,
+            observation: self.producer.observe(ObservationOrigin::Output),
+            kind,
+        });
+    }
+    fn retain_history_entry(&mut self, entry: SessionEntry, imported: bool) {
+        let existing = entry.meta.id.as_ref().and_then(|id| {
+            self.history
+                .iter()
+                .position(|old| old.meta.id.as_ref() == Some(id))
+        });
+        let old_bytes = existing.map_or(0, |index| retained_entry_bytes(&self.history[index]));
+        let bytes = self
+            .history_bytes
+            .saturating_sub(old_bytes)
+            .saturating_add(retained_entry_bytes(&entry));
+        if (existing.is_none() && self.history.len() >= CAPACITY) || bytes > HISTORY_BYTES {
+            self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                code: "acp_history_capacity".into(),
+                detail: "ACP retained history capacity exceeded".into(),
+            }));
+            self.stopping = true;
+            let _ = self.stream.shutdown(Duration::ZERO);
+            return;
+        }
+        self.history_bytes = bytes;
+        if let Some(index) = existing {
+            if self.history[index] != entry {
+                let bootstrap = imported
+                    && self.bootstrap_history.as_ref().is_some_and(|ids| {
+                        entry.meta.id.as_ref().is_some_and(|id| ids.contains(id))
+                    });
+                self.history[index] = entry.clone();
+                self.emit(if bootstrap {
+                    AgentEvent::HistoryBootstrapEntryUpdated(Box::new(entry))
+                } else {
+                    AgentEvent::HistoryEntryUpdated(Box::new(entry))
+                });
+            }
+            return;
+        }
+        self.history_leaf = entry.meta.id.clone();
+        self.history.push(entry.clone());
+        self.emit(AgentEvent::Session(SessionEvent::EntryAppended { entry }));
+    }
+
+    fn drain(&mut self) -> bool {
+        self.stream.begin_batch();
+        while self.queue.len() + DRAIN_HEADROOM <= CAPACITY {
+            let Some(event) = self.stream.next_in_batch() else {
+                return true;
+            };
+            match event {
+                StreamEvent::ImportedHistoryEntry(entry) => {
+                    self.retain_history_entry(*entry, true);
+                }
+                StreamEvent::Session(event) => {
+                    if let SessionEvent::EntryAppended { entry } = event {
+                        self.retain_history_entry(entry, false);
+                        continue;
+                    }
+                    if let SessionEvent::UsageUpdated(usage) = &event {
+                        self.history_usage = Some(usage.clone());
+                    }
+                    match event {
+                        SessionEvent::AgentStart => self.streaming = true,
+                        SessionEvent::AgentSettled => self.streaming = false,
+                        _ => {}
+                    }
+                    self.emit(AgentEvent::Session(event));
+                }
+                StreamEvent::Source(Event::SessionStarted(response)) => {
+                    self.controls.started(*response);
+                    self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                    self.publish_queue_state();
+                }
+                StreamEvent::Source(Event::Update(update)) => {
+                    let revision = self.controls.facts().revision;
+                    let command_revision = self.controls.commands().revision;
+                    self.controls.update(&update.update);
+                    if command_revision != self.controls.commands().revision {
+                        self.emit(AgentEvent::CommandsChanged(self.controls.commands()));
+                        if let Some(detail) = self.controls.command_error().map(str::to_owned) {
+                            self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                                code: "acp_command_inventory_refused".into(),
+                                detail,
+                            }));
+                        }
+                    }
+                    if revision != self.controls.facts().revision {
+                        let retired = self.stream.invalidate_usage();
+                        if let SessionEvent::UsageUpdated(usage) = &retired {
+                            self.history_usage = Some(usage.clone());
+                        }
+                        self.emit(AgentEvent::Session(retired));
+                        self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                    }
+                }
+                StreamEvent::Source(Event::ConfigurationFinished { id, result }) => {
+                    let Some((expected, _, _)) = &self.configuration else {
+                        continue;
+                    };
+                    if *expected != id {
+                        continue;
+                    }
+                    let (_, receipt, operation) =
+                        self.configuration.take().expect("matched configuration");
+                    match result {
+                        Ok(response) => {
+                            let revision = self.controls.facts().revision;
+                            self.controls.replace(response.config_options);
+                            if revision != self.controls.facts().revision {
+                                let retired = self.stream.invalidate_usage();
+                                if let SessionEvent::UsageUpdated(usage) = &retired {
+                                    self.history_usage = Some(usage.clone());
+                                }
+                                self.emit(AgentEvent::Session(retired));
+                            }
+                            self.emit(AgentEvent::SelectionChanged(Box::new(self.selection())));
+                            let payload = if operation == SessionOperation::SetModel {
+                                ResponsePayload::Model(self.controls.model().ok_or_else(|| {
+                                    "Agent omitted effective model after configuration".into()
+                                }))
+                            } else {
+                                ResponsePayload::Ack
+                            };
+                            self.response(&receipt, operation, payload);
+                        }
+                        Err(error) => self.configuration_failed(receipt, operation, error),
+                    }
+                }
+                StreamEvent::Source(Event::ModeFinished { id, mode, result }) => {
+                    if !self
+                        .configuration
+                        .as_ref()
+                        .is_some_and(|(expected, _, _)| *expected == id)
+                    {
+                        continue;
+                    }
+                    let (_, receipt, operation) = self.configuration.take().expect("matched mode");
+                    let confirmed =
+                        self.mode_confirmation
+                            .take()
+                            .is_some_and(|(request, after)| {
+                                request == id && self.controls.confirms_mode(after, &mode)
+                            });
+                    match result {
+                        Ok(()) if confirmed => self.response(&receipt, operation, ResponsePayload::Ack),
+                        Ok(()) => self.configuration_failed(receipt, operation, ConfigurationError::Unknown {
+                            message: "Agent acknowledged the mode change without a matching current-mode observation".into(),
+                        }),
+                        Err(error) => self.configuration_failed(receipt, operation, error),
+                    }
+                }
+                StreamEvent::Source(Event::PromptFinished { id, result }) => {
+                    if self.active == Some(id) {
+                        self.active = None;
+                        match result {
+                            Ok(response) if response.stop_reason == acp::StopReason::EndTurn => {}
+                            Ok(response) if response.stop_reason == acp::StopReason::Cancelled => {
+                                self.pause_inputs(QueuePauseReason::Cancelled)
+                            }
+                            _ => self.pause_inputs(QueuePauseReason::TurnFailed),
+                        }
+                    }
+                }
+                StreamEvent::Source(Event::PermissionRequested(request)) => {
+                    self.permissions.push(request.clone());
+                    self.emit(AgentEvent::PermissionRequested(request));
+                }
+                StreamEvent::Source(Event::PermissionSettled { request, timed_out }) => {
+                    self.permissions.retain(|pending| pending.id != request);
+                    self.emit(AgentEvent::PermissionSettled { request, timed_out });
+                }
+                StreamEvent::Source(Event::PermissionDecisionFinished { id, accepted }) => {
+                    if let Some(receipt) = self.decisions.remove(&id) {
+                        self.emit(AgentEvent::Response(Box::new(AgentResponse {
+                            id: Some(receipt.0),
+                            command: Some(SessionOperation::DecidePermission),
+                            success: accepted,
+                            error: (!accepted)
+                                .then(|| "Permission request is no longer pending".into()),
+                            payload: if accepted {
+                                ResponsePayload::Ack
+                            } else {
+                                ResponsePayload::Other
+                            },
+                            selection_metadata: None,
+                            output: None,
+                        })));
+                    }
+                }
+                StreamEvent::Source(Event::ForeignSession { .. }) => {
+                    self.emit(AgentEvent::ForeignSession)
+                }
+                StreamEvent::Source(Event::PermissionDenied { .. }) => {
+                    self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                        code: "acp_permission_denied".into(),
+                        detail: "ACP permission request was denied".into(),
+                    }))
+                }
+                StreamEvent::Refused(error) => {
+                    self.pause_inputs(QueuePauseReason::InputRefused);
+                    self.stopping = true;
+                    self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                        code: "acp_projection_refused".into(),
+                        detail: error.to_string(),
+                    }))
+                }
+                StreamEvent::Source(Event::Closed(result)) => {
+                    self.pause_inputs(QueuePauseReason::Stopped);
+                    self.inputs.gate.set_authority(None, false);
+                    let permissions = std::mem::take(&mut self.permissions);
+                    for permission in permissions {
+                        self.emit(AgentEvent::PermissionSettled {
+                            request: permission.id,
+                            timed_out: false,
+                        });
+                    }
+                    let decisions = std::mem::take(&mut self.decisions);
+                    for (_, receipt) in decisions {
+                        self.configuration_failed(
+                            receipt,
+                            SessionOperation::DecidePermission,
+                            ConfigurationError::Unknown {
+                                message: "ACP closed before permission decision completion".into(),
+                            },
+                        );
+                    }
+                    self.stopping = true;
+                    if let Err(detail) = result {
+                        self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                            code: "acp_connection_closed".into(),
+                            detail,
+                        }));
+                    }
+                    if let Some(code) = self.stream.physical_exit() {
+                        self.exited = true;
+                        self.emit(AgentEvent::Exited { code });
+                    }
+                }
+            }
+        }
+        // Finishing the last source can itself consume the headroom. Probing
+        // this snapshot's empty tail neither imports another batch nor spends
+        // output capacity, and avoids requiring a nonexistent next peer wake.
+        if !self.stream.batch_pending() {
+            let tail = self.stream.next_in_batch();
+            debug_assert!(tail.is_none());
+            true
+        } else {
+            false
+        }
+    }
+    fn prompt_content(
+        &self,
+        text: &str,
+        images: &[minipi_domain::session::PromptImage],
+    ) -> Result<(Vec<acp::ContentBlock>, Vec<acp::ContentBlock>), AgentCommandError> {
+        use minipi_domain::session::prompt::targeted_command;
+        if text.trim().is_empty() && images.is_empty() {
+            return Err(AgentCommandError::InvalidCommand);
+        }
+        self.stream
+            .input_policy()
+            .validate(text, images)
+            .map_err(|error| AgentCommandError::Rejected {
+                code: Some("acp_prompt_refused".into()),
+                message: format!("{error:?}"),
+            })?;
+        let wire_text = if let Some(target) =
+            targeted_command(text).map_err(|_| AgentCommandError::InvalidCommand)?
+        {
+            if target.target() != minipi_domain::session::prompt::CommandTarget::Agent {
+                return Err(AgentCommandError::InvalidCommand);
+            }
+            let inventory = self.controls.commands();
+            if inventory.revision.is_none()
+                || !inventory
+                    .commands
+                    .iter()
+                    .any(|command| command.name == target.name())
+            {
+                return Err(AgentCommandError::Rejected {
+                    code: Some("command_not_available".into()),
+                    message: "Targeted command is not in the current Agent inventory".into(),
+                });
+            }
+            target.native_text()
+        } else {
+            text.to_owned()
+        };
+        let mut original = vec![acp::ContentBlock::Text(acp::TextContent::new(text))];
+        original.extend(images.iter().map(|image| {
+            acp::ContentBlock::Image(acp::ImageContent::new(
+                image.data.to_string(),
+                image.mime_type.clone(),
+            ))
+        }));
+        let mut wire = original.clone();
+        wire[0] = acp::ContentBlock::Text(acp::TextContent::new(wire_text));
+        Ok((wire, original))
+    }
+
+    fn enqueue(
+        &mut self,
+        text: String,
+        images: Vec<minipi_domain::session::PromptImage>,
+        revision: u64,
+        original: Option<&Receipt>,
+    ) -> Result<Receipt, AgentCommandError> {
+        if self.queue.len() + 2 > CAPACITY {
+            return Err(AgentCommandError::Backpressure {
+                session_id: self.local.clone(),
+                capacity: CAPACITY,
+            });
+        }
+        // Validate before taking custody, without starting projection/history.
+        self.prompt_content(&text, &images)?;
+        let bytes = text
+            .len()
+            .saturating_add(images.iter().fold(0usize, |size, image| {
+                size.saturating_add(image.mime_type.len())
+                    .saturating_add(image.data.len())
+                    .saturating_add(image.display_name.as_ref().map_or(0, String::len))
+            }));
+        self.receipt += 1;
+        let receipt = Receipt::new(format!("acp-{}-{}", self.generation, self.receipt));
+        self.inputs.push(
+            super::queue::Pending {
+                receipt: receipt.clone(),
+                text,
+                images,
+                revision,
+                bytes,
+            },
+            original,
+            &self.local,
+        )?;
+        self.bootstrap_history = None;
+        self.response(
+            &receipt,
+            SessionOperation::Prompt,
+            ResponsePayload::Prompt { queued: true },
+        );
+        self.queue_update();
+        Ok(receipt)
+    }
+
+    fn pause_inputs(&mut self, reason: QueuePauseReason) {
+        self.inputs.pause = Some(reason);
+        self.publish_queue_state();
+    }
+
+    fn publish_queue_state(&mut self) {
+        let state = QueueState::new(self.inputs.pause);
+        if self.published_queue_state != Some(state) && self.queue.len() < CAPACITY {
+            self.published_queue_state = Some(state);
+            self.emit(AgentEvent::QueueStateChanged(state));
+        }
+    }
+
+    fn queue_update(&mut self) {
+        self.emit(AgentEvent::Session(SessionEvent::QueueUpdate {
+            steering: vec![],
+            follow_up: self.inputs.captions(),
+        }));
+    }
+
+    fn dispatch_next(&mut self) -> bool {
+        if self.stopping
+            || self.exited
+            || self.active.is_some()
+            || self.configuration.is_some()
+            || self.inputs.pause.is_some()
+            || self.inputs.held()
+            || self.queue.len() + 16 > CAPACITY
+        {
+            return false;
+        }
+        let Some(head) = self.inputs.head() else {
+            return false;
+        };
+        let revision = self.controls.facts().revision;
+        if head.revision != revision {
+            self.pause_inputs(QueuePauseReason::SettingsChanged);
+            return false;
+        }
+        let content = self.prompt_content(&head.text, &head.images);
+        let (wire, original) = match content {
+            Ok(content) => content,
+            Err(error) => {
+                self.pause_inputs(QueuePauseReason::InputRefused);
+                self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                    code: "acp_queue_paused".into(),
+                    detail: format!("Queued input is no longer eligible: {error:?}"),
+                }));
+                return false;
+            }
+        };
+        let gate = self.inputs.gate.clone();
+        let Some(result) =
+            gate.with_ready(revision, || self.stream.prompt_without_wake(wire, original))
+        else {
+            return false;
+        };
+        match result {
+            Ok(id) => {
+                let pending = self.inputs.dispatched();
+                self.active = Some(id);
+                self.streaming = true;
+                self.emit(AgentEvent::PromptDispatched {
+                    receipt: pending.receipt,
+                });
+                self.queue_update();
+                true
+            }
+            Err(error) => {
+                self.pause_inputs(QueuePauseReason::InputRefused);
+                self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                    code: "acp_queue_paused".into(),
+                    detail: error.to_string(),
+                }));
+                false
+            }
+        }
+    }
+
+    fn selection(&self) -> SessionSelection {
+        SessionSelection {
+            session_id: self.native.session_id.0.clone(),
+            is_streaming: Some(self.streaming),
+            is_compacting: Some(false),
+            model: self.controls.model(),
+            thinking_level: self.controls.thinking(),
+            settings: Some(self.controls.facts().with_input(self.stream.input_policy())),
+            ..SessionSelection::default()
+        }
+    }
+
+    fn configuration_failed(
+        &mut self,
+        receipt: Receipt,
+        operation: SessionOperation,
+        error: ConfigurationError,
+    ) {
+        let (payload, message) = match error {
+            ConfigurationError::Rejected { message, .. } => (ResponsePayload::Other, message),
+            ConfigurationError::Unknown { message } => (ResponsePayload::UnknownOutcome, message),
+        };
+        self.emit(AgentEvent::Response(Box::new(AgentResponse {
+            id: Some(receipt.0),
+            command: Some(operation),
+            success: false,
+            error: Some(message),
+            payload,
+            selection_metadata: None,
+            output: None,
+        })));
+    }
+
+    fn response(&mut self, receipt: &Receipt, command: SessionOperation, payload: ResponsePayload) {
+        self.emit(AgentEvent::Response(Box::new(AgentResponse {
+            id: Some(receipt.0.clone()),
+            command: Some(command),
+            success: true,
+            error: None,
+            payload,
+            selection_metadata: None,
+            output: None,
+        })));
+    }
+}
+impl SessionHost {
+    #[cfg(test)]
+    pub(super) fn new(config: AcpAgentConfig) -> Self {
+        let catalog = super::catalog::Catalog::new(config.clone());
+        Self::with_catalog(config, catalog)
+    }
+    pub(super) fn with_catalog(_config: AcpAgentConfig, catalog: super::catalog::Catalog) -> Self {
+        Self {
+            catalog,
+            run: None,
+            retired: None,
+            retained_native: None,
+            next_generation: 1,
+            wake: None,
+            identity: None,
+            permission_consumer: Default::default(),
+        }
+    }
+    /// Retire only joined, semantically drained sources with no remaining
+    /// response custody or dispatch hold. A small tombstone rejects reuse of
+    /// the old conversation without retaining its history and tool buffers.
+    fn retire_drained(&mut self) {
+        let Some(run) = self.run.as_ref().filter(|run| {
+            run.stopping
+                && run.drained_after_join
+                && run.stream.producers_joined()
+                && !run.stream.batch_pending()
+                && run.queue.is_empty()
+                && run.abort_response.is_none()
+                && run.custody == 0
+                && !run.inputs.held()
+        }) else {
+            return;
+        };
+        let Some(code) = run.stream.physical_exit() else {
+            return;
+        };
+        self.retired = Some(AgentStopOutcome::Forced {
+            session_id: run.local.clone(),
+            generation: run.generation,
+            code,
+        });
+        self.run = None;
+        self.identity = None;
+    }
+    fn announce(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+}
+impl AgentRuntimeHost for SessionHost {
+    fn set_permission_consumer(
+        &mut self,
+        consumer: minipi_domain::session::permission::PermissionConsumer,
+    ) {
+        self.permission_consumer = consumer;
+    }
+    fn bind_session_identity(&mut self, session: &SessionId, context: LogContext) {
+        self.identity = Some((session.clone(), context));
+    }
+    fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
+        self.wake = wake.clone();
+        if let Some(run) = &mut self.run {
+            run.inputs.set_wake(wake.clone());
+            run.stream.set_event_ready_wake(wake);
+        }
+        if self.run.as_ref().is_some_and(|r| !r.queue.is_empty()) {
+            self.announce();
+        }
+    }
+    fn status(&self, session: &SessionId) -> AgentStatus {
+        match &self.run {
+            Some(run) if &run.local == session && run.stream.physical_exit().is_none() => {
+                if run.stopping {
+                    AgentStatus::Stopping {
+                        generation: run.generation,
+                    }
+                } else {
+                    AgentStatus::Running {
+                        generation: run.generation,
+                    }
+                }
+            }
+            _ => AgentStatus::NotRunning,
+        }
+    }
+    fn start(&mut self, request: AgentLaunchRequest) -> Result<AgentStartResult, AgentStartError> {
+        self.retire_drained();
+        if self.run.is_some() {
+            return Err(AgentStartError::InvalidResume {
+                detail: "Previous ACP runtime still owns its conversation or terminal drain".into(),
+            });
+        }
+        let resume = request
+            .resume
+            .as_ref()
+            .map(|native| {
+                let (workspace, remote) = self.catalog.decode(native).map_err(|error| {
+                    AgentStartError::InvalidResume {
+                        detail: error.to_string(),
+                    }
+                })?;
+                if workspace != request.workspace {
+                    return Err(AgentStartError::InvalidResume {
+                        detail: "ACP resume workspace changed".into(),
+                    });
+                }
+                Ok(acp::SessionId::new(remote))
+            })
+            .transpose()?;
+        if let Some((local, native)) = &self.retained_native
+            && (local != &request.session || request.resume.as_ref() != Some(&native.locator))
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail: "An existing ACP conversation requires its exact native locator".into(),
+            });
+        }
+        let generation = self.next_generation;
+        let next_generation = generation.checked_add(1).ok_or(AgentStartError::Capacity {
+            capacity: usize::MAX,
+        })?;
+        if !request.selection.is_empty() || request.selection.preceding_model_change.is_some() {
+            return Err(AgentStartError::Unavailable { reason: "ACP discovers model/thinking options after connection; offline launch selections cannot be applied".into(), hint: None });
+        }
+        let mut producer = ObservationProducer::default();
+        if let Some((local, context)) = &self.identity
+            && local == &request.session
+        {
+            producer = producer.with_session_identity(context);
+        }
+        let mut options = SessionOptions::new(request.workspace.clone())
+            .with_permission_consumer(self.permission_consumer.clone());
+        options.history_scope = Some(self.catalog.history_scope());
+        if let Some(remote) = resume {
+            options = options.resuming(remote);
+        }
+        let config =
+            self.catalog
+                .process_config()
+                .map_err(|error| AgentStartError::InvalidResume {
+                    detail: error.to_string(),
+                })?;
+        let mut stream =
+            AcpStream::connect(config, options, format!("acp-{}", producer.owner_key())).map_err(
+                |error| AgentStartError::Transport {
+                    detail: error.to_string(),
+                    phase: "acp_initialize",
+                    reason: "connection_failed",
+                },
+            )?;
+        stream.set_event_ready_wake(self.wake.clone());
+        let remote = stream.session_id().to_string();
+        let native = self
+            .catalog
+            .identity(&request.workspace, &remote)
+            .map_err(|error| AgentStartError::InvalidResume {
+                detail: error.to_string(),
+            })?;
+        if request
+            .resume
+            .as_ref()
+            .is_some_and(|expected| expected != &native.locator)
+        {
+            return Err(AgentStartError::InvalidResume {
+                detail: "ACP load changed native identity".into(),
+            });
+        }
+        let history = stream.take_history();
+        let history_bytes = history
+            .entries
+            .iter()
+            .map(retained_entry_bytes)
+            .sum::<usize>();
+        if history.entries.len() > CAPACITY || history_bytes > HISTORY_BYTES {
+            return Err(AgentStartError::Transport {
+                detail: "ACP loaded history exceeds retained capacity".into(),
+                phase: "acp_load",
+                reason: "history_capacity",
+            });
+        }
+        self.retained_native = Some((request.session.clone(), native.clone()));
+        self.next_generation = next_generation;
+        self.retired = None;
+        self.run = Some(Run {
+            local: request.session,
+            generation,
+            native: native.clone(),
+            stream,
+            producer,
+            queue: VecDeque::new(),
+            bootstrap_history: request.resume.as_ref().map(|_| {
+                history
+                    .entries
+                    .iter()
+                    .filter_map(|entry| entry.meta.id.clone())
+                    .collect()
+            }),
+            history: history.entries,
+            history_bytes,
+            history_leaf: history.leaf_id,
+            history_usage: history.usage,
+            streaming: false,
+            stopping: false,
+            exited: false,
+            receipt: 0,
+            controls: super::controls::Controls::default(),
+            configuration: None,
+            mode_confirmation: None,
+            permissions: Vec::new(),
+            decisions: std::collections::HashMap::new(),
+            abort_response: None,
+            inputs: {
+                let mut inputs = super::queue::Inputs::default();
+                inputs.set_wake(self.wake.clone());
+                inputs
+            },
+            active: None,
+            custody: 0,
+            drained_after_join: false,
+            published_queue_state: None,
+        });
+        Ok(AgentStartResult::new(generation, native))
+    }
+    fn send(
+        &mut self,
+        session: &SessionId,
+        intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        let run = self
+            .run
+            .as_mut()
+            .filter(|r| &r.local == session)
+            .ok_or_else(|| AgentCommandError::NotRunning {
+                session_id: session.clone(),
+            })?;
+        let drained = run.drain();
+        if run.stopping || run.exited {
+            return Err(AgentCommandError::Stopping {
+                session_id: session.clone(),
+            });
+        }
+        if matches!(intent, SessionIntent::Abort) {
+            if run.abort_response.is_some() {
+                return Err(AgentCommandError::Backpressure {
+                    session_id: session.clone(),
+                    capacity: 1,
+                });
+            }
+            // Preserve the reserved Abort response even at ordinary pressure.
+            run.inputs.pause = Some(QueuePauseReason::Cancelled);
+            run.stream
+                .cancel()
+                .map_err(|error| command_error(error, session))?;
+            run.receipt += 1;
+            let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
+            // One reserved response, never blocked by ordinary output pressure.
+            run.abort_response = Some((
+                run.queue.len(),
+                AgentEnvelope {
+                    session_id: run.local.clone(),
+                    generation: run.generation,
+                    observation: run.producer.observe(ObservationOrigin::Output),
+                    kind: AgentEvent::Response(Box::new(AgentResponse {
+                        id: Some(receipt.0.clone()),
+                        command: Some(SessionOperation::Abort),
+                        success: true,
+                        error: None,
+                        payload: ResponsePayload::Ack,
+                        selection_metadata: None,
+                        output: None,
+                    })),
+                },
+            ));
+            self.announce();
+            return Ok(receipt);
+        }
+        if !drained || run.queue.len() + 4 > CAPACITY {
+            return Err(AgentCommandError::Backpressure {
+                session_id: session.clone(),
+                capacity: CAPACITY,
+            });
+        }
+        intent.validate_command_target(minipi_agent_protocol::AgentCapabilities::full())?;
+        let operation = intent.operation();
+        run.receipt += 1;
+        let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));
+        let payload = match intent {
+            SessionIntent::Prompt {
+                text,
+                images,
+                delivery: PromptDelivery::Now,
+            } => {
+                if !run.inputs.is_empty() || run.active.is_some() || run.inputs.held() {
+                    return Err(AgentCommandError::Rejected {
+                        code: Some("queue_owned".into()),
+                        message: "Pending input must be resolved before an immediate prompt".into(),
+                    });
+                }
+                let (wire, content) = run.prompt_content(&text, &images)?;
+                let id = run
+                    .stream
+                    .prompt_with_original(wire, content)
+                    .map_err(|error| AgentCommandError::Rejected {
+                        code: Some("acp_prompt_refused".into()),
+                        message: error.to_string(),
+                    })?;
+                run.bootstrap_history = None;
+                run.active = Some(id);
+                run.streaming = true;
+                ResponsePayload::Prompt { queued: false }
+            }
+            SessionIntent::Prompt {
+                text,
+                images,
+                delivery: PromptDelivery::FollowUp,
+            } => {
+                let revision = run.controls.facts().revision;
+                let receipt = run.enqueue(text, images, revision, None)?;
+                self.announce();
+                return Ok(receipt);
+            }
+            SessionIntent::ClearQueue => {
+                if !run.inputs.held() || run.custody == 0 {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                let follow_up = run.inputs.clear();
+                run.queue_update();
+                ResponsePayload::ClearedQueue(ClearedQueue {
+                    steering: vec![],
+                    follow_up,
+                })
+            }
+            SessionIntent::ResumeQueue => {
+                if !run.inputs.held()
+                    || run.custody == 0
+                    || run.active.is_some()
+                    || run.configuration.is_some()
+                {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                let revision = run.controls.facts().revision;
+                let mut invalid = false;
+                // Validate the whole rebuilt inventory before rebinding any item.
+                for pending in run.inputs.entries() {
+                    if run.prompt_content(&pending.text, &pending.images).is_err() {
+                        invalid = true;
+                        break;
+                    }
+                }
+                let gate = run.inputs.gate.clone();
+                if invalid
+                    || gate
+                        .with_ready(revision, || run.inputs.resume(revision))
+                        .is_none()
+                {
+                    return Err(AgentCommandError::Rejected {
+                        code: Some("queue_not_ready".into()),
+                        message: "Queue or current settings are not eligible for resume".into(),
+                    });
+                }
+                run.publish_queue_state();
+                ResponsePayload::Ack
+            }
+            SessionIntent::DecidePermission { request, decision } => {
+                if run.decisions.len() >= crate::permissions::CAPACITY
+                    || !run
+                        .permissions
+                        .iter()
+                        .any(|pending| pending.id == request && pending.accepts(&decision))
+                {
+                    return Err(AgentCommandError::InvalidCommand);
+                }
+                let id = run
+                    .stream
+                    .decide_permission(request, decision)
+                    .map_err(|error| command_error(error, session))?;
+                run.decisions.insert(id, receipt.clone());
+                return Ok(receipt);
+            }
+            SessionIntent::Abort => unreachable!("reserved cancellation admission"),
+            SessionIntent::ReadSelection => ResponsePayload::Selection(Ok(run.selection())),
+            SessionIntent::ReadHistory { anchor } => {
+                let start = match anchor {
+                    HistoryAnchor::Head => 0,
+                    HistoryAnchor::After(id) => run
+                        .history
+                        .iter()
+                        .position(|entry| entry.meta.id.as_deref() == Some(id.as_str()))
+                        .map(|i| i + 1)
+                        .ok_or(AgentCommandError::InvalidCommand)?,
+                };
+                run.bootstrap_history = None;
+                ResponsePayload::History(Some(HistoryBatch {
+                    entries: run.history[start..].to_vec(),
+                    leaf_id: run.history_leaf.clone(),
+                    usage: run.history_usage.clone(),
+                    hooks: Vec::new(),
+                    hook_retention: None,
+                }))
+            }
+            SessionIntent::ReadModels => ResponsePayload::Models(Ok(run.controls.models())),
+            SessionIntent::ReadThinkingLevels => {
+                ResponsePayload::ThinkingLevels(Ok(run.controls.levels()))
+            }
+            SessionIntent::DiscoverCommands => {
+                let commands = run.controls.commands();
+                if commands.revision.is_none() {
+                    run.emit(AgentEvent::Response(Box::new(AgentResponse {
+                        id: Some(receipt.0.clone()),
+                        command: Some(operation),
+                        success: false,
+                        error: Some("Agent has not advertised a command inventory".into()),
+                        payload: ResponsePayload::Commands(Err(
+                            "command inventory is not yet observed".into(),
+                        )),
+                        selection_metadata: None,
+                        output: None,
+                    })));
+                    self.announce();
+                    return Ok(receipt);
+                }
+                ResponsePayload::Commands(Ok(commands))
+            }
+            SessionIntent::SetOption(change) => {
+                let change = run
+                    .controls
+                    .option_change(&change)
+                    .ok_or(AgentCommandError::InvalidCommand)?;
+                let (result, mode_after) = match change {
+                    super::controls::OptionChange::Configuration(id, value) => {
+                        (run.stream.set_config_option(id, value), None)
+                    }
+                    super::controls::OptionChange::Mode(mode) => (
+                        run.stream.set_mode(mode),
+                        Some(run.controls.mode_observation()),
+                    ),
+                };
+                let id = result.map_err(|error| command_error(error, session))?;
+                run.mode_confirmation = mode_after.map(|after| (id, after));
+                run.configuration = Some((id, receipt.clone(), operation));
+                return Ok(receipt);
+            }
+            SessionIntent::SetModel { model } => {
+                let (id, value) = run
+                    .controls
+                    .model_change(&model)
+                    .ok_or(AgentCommandError::InvalidCommand)?;
+                let id = run
+                    .stream
+                    .set_config_option(id, value)
+                    .map_err(|error| command_error(error, session))?;
+                run.configuration = Some((id, receipt.clone(), operation));
+                return Ok(receipt);
+            }
+            SessionIntent::SetThinking { level } => {
+                let (id, value) = run
+                    .controls
+                    .thinking_change(&level)
+                    .ok_or(AgentCommandError::InvalidCommand)?;
+                let id = run
+                    .stream
+                    .set_config_option(id, value)
+                    .map_err(|error| command_error(error, session))?;
+                run.configuration = Some((id, receipt.clone(), operation));
+                return Ok(receipt);
+            }
+            unsupported => {
+                return Err(unsupported
+                    .required_capability()
+                    .map(|capability| AgentCommandError::Unsupported { capability })
+                    .unwrap_or(AgentCommandError::InvalidCommand));
+            }
+        };
+        run.response(&receipt, operation, payload);
+        self.announce();
+        Ok(receipt)
+    }
+    fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
+        Some(self)
+    }
+
+    fn extension_response_typed(
+        &mut self,
+        _: &SessionId,
+        _: ExtensionReply,
+    ) -> Result<(), AgentCommandError> {
+        Err(AgentCommandError::Unsupported {
+            capability: Capability::ExtensionUi,
+        })
+    }
+    fn stop(&mut self, session: &SessionId, timeout: Duration) -> AgentStopOutcome {
+        let Some(run) = self.run.as_mut().filter(|r| &r.local == session) else {
+            return self.retired.as_ref().filter(|outcome| {
+                matches!(outcome, AgentStopOutcome::Forced { session_id, .. } if session_id == session)
+            }).cloned().unwrap_or_else(|| AgentStopOutcome::NotRunning {
+                session_id: session.clone(),
+            });
+        };
+        run.stopping = true;
+        run.pause_inputs(QueuePauseReason::Stopped);
+        run.inputs.gate.set_authority(None, false);
+        let result = run.stream.shutdown(timeout);
+        run.drain();
+        let outcome = match (result, run.stream.physical_exit()) {
+            (Ok(()), Some(code)) => AgentStopOutcome::Forced {
+                session_id: session.clone(),
+                generation: run.generation,
+                code,
+            },
+            _ => AgentStopOutcome::TimedOut {
+                session_id: session.clone(),
+                generation: run.generation,
+            },
+        };
+        self.announce();
+        outcome
+    }
+    fn poll(&mut self) -> Vec<AgentEnvelope> {
+        // The preceding batch has already been handed to the owner. Never drop
+        // this poll's newly extracted terminal events before returning them.
+        self.retire_drained();
+        self.run
+            .as_mut()
+            .map(|run| {
+                // Output pressure must not strand an eligible FIFO. Return
+                // already-retained envelopes first, then resume this exact
+                // stream snapshot with room for its control/terminal burst.
+                let mut events: Vec<_> = run.queue.drain(..).collect();
+                if let Some((preceding, event)) = run.abort_response.take() {
+                    // No queue removal occurs between send and poll. Preserve
+                    // producer order without exposing transport sequence fields.
+                    events.insert(preceding.min(events.len()), event);
+                }
+                run.publish_queue_state();
+                let mut drained = run.drain();
+                // Free ordinary output before trying the bounded dispatch
+                // commitment, even if the final source used all headroom.
+                events.extend(run.queue.drain(..));
+                if drained {
+                    for _ in 0..super::queue::INPUTS {
+                        if !run.dispatch_next() {
+                            break;
+                        }
+                        drained = run.drain();
+                        events.extend(run.queue.drain(..));
+                        if !drained {
+                            break;
+                        }
+                    }
+                }
+                let final_snapshot_drained = if run.stopping {
+                    let _ = run.stream.shutdown(Duration::ZERO);
+                    // Finish any earlier snapshot, then capture once more after
+                    // join. Only that final capture can prove producer drain.
+                    run.drain() && run.stream.producers_joined() && run.drain()
+                } else {
+                    false
+                };
+                events.extend(run.queue.drain(..));
+                // Retained stream output is bounded and owns its next wake;
+                // never require an unrelated peer event to finish this batch.
+                if !drained || run.stream.batch_pending() {
+                    run.inputs.announce();
+                }
+                run.drained_after_join = final_snapshot_drained && !run.stream.batch_pending();
+                events
+            })
+            .unwrap_or_default()
+    }
+}
+impl QueueCustody for SessionHost {
+    fn dispatch_policy(&mut self, _: &SessionId, _: u64) -> QueueDispatchPolicy {
+        QueueDispatchPolicy::HostManaged
+    }
+    fn hold_dispatch(&mut self, session: &SessionId, generation: u64) -> Option<QueueDispatchHold> {
+        self.run
+            .as_ref()
+            .filter(|run| &run.local == session && generation == run.generation && !run.stopping)
+            .map(|run| run.inputs.hold())
+    }
+    fn dispatch_gate(&mut self, session: &SessionId, generation: u64) -> Option<QueueDispatchGate> {
+        self.run
+            .as_ref()
+            .filter(|run| &run.local == session && generation == run.generation && !run.stopping)
+            .map(|run| run.inputs.gate.clone())
+    }
+    fn replay(
+        &mut self,
+        session: &SessionId,
+        generation: u64,
+        original: &Receipt,
+        intent: SessionIntent,
+    ) -> Result<Receipt, AgentCommandError> {
+        let run = self
+            .run
+            .as_mut()
+            .filter(|run| &run.local == session && generation == run.generation && !run.stopping)
+            .ok_or_else(|| AgentCommandError::NotRunning {
+                session_id: session.clone(),
+            })?;
+        if !run.inputs.held() || run.custody == 0 {
+            return Err(AgentCommandError::InvalidCommand);
+        }
+        let drained = run.drain();
+        if run.stopping || run.exited {
+            return Err(AgentCommandError::Stopping {
+                session_id: session.clone(),
+            });
+        }
+        if !drained {
+            return Err(AgentCommandError::Backpressure {
+                session_id: session.clone(),
+                capacity: CAPACITY,
+            });
+        }
+        let SessionIntent::Prompt {
+            text,
+            images,
+            delivery: PromptDelivery::FollowUp,
+        } = intent
+        else {
+            return Err(AgentCommandError::InvalidCommand);
+        };
+        let revision = run
+            .inputs
+            .replay_revision(original, &text, &images)
+            .ok_or(AgentCommandError::InvalidCommand)?;
+        let receipt = run.enqueue(text, images, revision, Some(original))?;
+        self.announce();
+        Ok(receipt)
+    }
+    fn reserve(&mut self, session: &SessionId, generation: u64) -> bool {
+        let Some(run) = self.run.as_mut().filter(|run| {
+            &run.local == session
+                && generation == run.generation
+                && !run.stopping
+                && run.custody < 256
+        }) else {
+            return false;
+        };
+        run.custody += 1;
+        true
+    }
+    fn drained(&mut self, session: &SessionId, generation: u64) -> bool {
+        self.run.as_ref().is_some_and(|run| {
+            &run.local == session
+                && generation == run.generation
+                && run.custody != 0
+                && run.drained_after_join
+                && run.stream.producers_joined()
+                && run.queue.is_empty()
+                && run.abort_response.is_none()
+        })
+    }
+    fn release(&mut self, session: &SessionId, generation: u64) {
+        if let Some(run) = self
+            .run
+            .as_mut()
+            .filter(|run| &run.local == session && generation == run.generation)
+        {
+            run.custody = run.custody.saturating_sub(1);
+        }
+        self.retire_drained();
+    }
+}
+
+fn command_error(error: ConnectionError, session: &SessionId) -> AgentCommandError {
+    match error {
+        ConnectionError::Closed => AgentCommandError::Disconnected {
+            session_id: session.clone(),
+        },
+        ConnectionError::Backpressure => AgentCommandError::Backpressure {
+            session_id: session.clone(),
+            capacity: 16,
+        },
+        _ => AgentCommandError::Rejected {
+            code: Some("acp_refused".into()),
+            message: error.to_string(),
+        },
+    }
+}

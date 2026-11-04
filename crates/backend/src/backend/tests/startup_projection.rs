@@ -16,10 +16,11 @@ fn no_prompt_start_feedback_does_not_fabricate_a_resource_state_transition() {
     assert!(h.worker.state.runtime.is_starting(&key.session));
     assert_eq!(pending.runtime, RuntimeState::Dormant);
     assert_eq!(pending.generation, None);
-    h.worker
-        .state
-        .runtime
-        .tick_startups(std::time::Instant::now() + Duration::from_secs(30));
+    h.worker.state.runtime.tick_startups(
+        std::time::Instant::now()
+            + crate::sessions::service::START_TIMEOUT
+            + Duration::from_secs(1),
+    );
     let failed = public_snapshot(&mut h, &key);
     assert!(matches!(
         h.worker.state.runtime.last_feedback(&key.session),

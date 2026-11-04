@@ -8,6 +8,18 @@ pub type BackendHandle = Arc<dyn Backend>;
 pub trait Backend: Send + Sync {
     fn identity(&self) -> ServiceId;
     fn capabilities(&self) -> Capabilities;
+    /// Explicit response ownership, independent of event subscription or focus.
+    /// Keep this guard on the retained client which can present and answer
+    /// permission requests. Unsupported backends expose no responding interest.
+    fn permission_consumer(
+        &self,
+        _workspace: &WorkspaceKey,
+    ) -> Result<minipi_domain::session::permission::PermissionConsumerGuard, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "permission response consumer unavailable",
+        ))
+    }
     /// Construct a validated typed request without admitting or executing it.
     /// The local producer owns protocol validation and identity allocation;
     /// clients never encode Pi commands. Remote adapters may refuse this seam.

@@ -11,17 +11,75 @@ use crate::{
     domain::{HistoryApplyMode, HistoryEffect, RuntimeState, SessionId},
     sessions::{
         SettingsFailureKind, SettingsStage,
-        service::{ExecutionFeedback, RuntimeAdapter},
+        resource::settings::DeferredSettingsRead,
+        service::{CommandAttemptError, ExecutionFeedback, RuntimeAdapter},
     },
 };
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    /// Receipt-less observations share identity and revision fences, but never
+    /// participate in the correlated settings-operation completion protocol.
+    pub(super) fn project_observed_selection_changed(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        selection: minipi_agent_protocol::SessionSelection,
+    ) -> bool {
+        // Only adapters supplying complete discovered facts use this channel.
+        if selection.settings.is_none() {
+            return false;
+        }
+        if self
+            .state
+            .runtime
+            .native_session_id(id)
+            .map(|native| native.0.as_str())
+            != Some(selection.session_id.as_str())
+        {
+            self.state.runtime.quarantine(id, generation);
+            if let Some(resource) = self.state.sessions.get_mut(id) {
+                resource.settings.invalidate_runtime();
+                resource.set_runtime_state(RuntimeState::Crashed {
+                    reason: "Agent returned a different session identity".into(),
+                });
+            }
+            self.apply_settings_diagnostic(
+                id,
+                "Agent returned a different session identity".into(),
+            );
+            self.state.runtime.stop_generation(id.clone(), generation);
+            return true;
+        }
+        if let Some(path) = selection.session_file.as_ref()
+            && let Err(detail) =
+                self.state
+                    .runtime
+                    .confirm_native_source(id, generation, std::path::Path::new(path))
+        {
+            self.state.runtime.quarantine(id, generation);
+            self.fail_settings_projection(id, detail.clone());
+            self.apply_settings_diagnostic(id, detail);
+            self.state.runtime.stop_generation(id.clone(), generation);
+            return true;
+        }
+        let Some(resource) = self.state.sessions.get_mut(id) else {
+            return false;
+        };
+        if !resource.settings.accepts_selection(&selection, true) {
+            return false;
+        }
+        resource.settings.observe_selection(selection);
+        true
+    }
+
     pub(super) fn bootstrap_attached_settings(
         &mut self,
         key: &SessionKey,
     ) -> Result<CommandResult, BackendError> {
         let result = self.refresh_attached_settings(key)?;
         if let Some(generation) = self.state.runtime.generation(&key.session) {
+            let context = self.state.sessions[&key.session].settings.context;
+            self.bind_prompt_bootstrap(&key.session, generation, context);
             let settings = &mut self
                 .state
                 .sessions
@@ -34,6 +92,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .pending_settings_read(&key.session, settings.context)
             {
                 settings.bootstrap_read = Some((generation, settings.context, request));
+            } else {
+                for read in &mut settings.unsent_reads {
+                    if read.context == settings.context
+                        && read.command == SessionIntent::ReadSelection
+                    {
+                        read.bootstrap = true;
+                    }
+                }
             }
         }
         Ok(result)
@@ -43,6 +109,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: &SessionKey,
     ) -> Result<CommandResult, BackendError> {
+        self.state.runtime.revoke_queue_dispatch(&key.session);
         let context = self
             .state
             .sessions
@@ -60,6 +127,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn fail_settings_projection(&mut self, id: &SessionId, detail: impl Into<String>) {
+        self.state.runtime.revoke_queue_dispatch(id);
         if let Some(resource) = self.state.sessions.get_mut(id) {
             let kind = match resource.settings.operation.as_ref().map(|op| op.stage) {
                 Some(SettingsStage::Setting) => SettingsFailureKind::Rejected,
@@ -75,22 +143,148 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         command: SessionIntent,
     ) -> Result<(), BackendError> {
-        self.state
-            .runtime
-            .send_command(id, command)
-            .map(|_| ())
-            .map_err(|feedback| {
-                let detail = format!("Could not read agent settings: {feedback:?}");
-                if feedback == ExecutionFeedback::Busy {
-                    if let Some(resource) = self.state.sessions.get_mut(id) {
-                        resource.settings.fail(SettingsFailureKind::Busy, &detail);
-                    }
-                    BackendError::new(ErrorCode::Busy, detail)
-                } else {
-                    self.fail_settings_projection(id, &detail);
-                    BackendError::new(ErrorCode::SynchronizationFailed, detail)
+        match self.state.runtime.try_send_command(id, command.clone()) {
+            Ok(request) => {
+                let context = self.state.sessions[id].settings.context;
+                self.note_prompt_bootstrap_history(id, context, &request, &command);
+                Ok(())
+            }
+            Err(CommandAttemptError::MutexWouldBlock) => {
+                let lease = self.state.runtime.lease(id).ok_or_else(|| {
+                    BackendError::new(
+                        ErrorCode::NotRunning,
+                        "Agent runtime ended before settings read",
+                    )
+                })?;
+                let settings = &mut self
+                    .state
+                    .sessions
+                    .get_mut(id)
+                    .expect("retained session")
+                    .settings;
+                let operation = settings.operation.as_ref().ok_or_else(|| {
+                    BackendError::new(
+                        ErrorCode::SynchronizationFailed,
+                        "Settings read has no retained operation",
+                    )
+                })?;
+                if !settings
+                    .unsent_reads
+                    .iter()
+                    .any(|read| read.context == settings.context && read.command == command)
+                {
+                    // Only these three distinct reads participate in this owner.
+                    debug_assert!(matches!(
+                        command,
+                        SessionIntent::ReadSelection
+                            | SessionIntent::ReadThinkingLevels
+                            | SessionIntent::ReadHistory { .. }
+                    ));
+                    settings.unsent_reads.push(DeferredSettingsRead {
+                        lease,
+                        context: settings.context,
+                        deadline: operation.deadline,
+                        command,
+                        bootstrap: false,
+                    });
                 }
+                Ok(())
+            }
+            Err(CommandAttemptError::Refused(feedback)) => self.refuse_settings_read(id, feedback),
+        }
+    }
+
+    fn refuse_settings_read(
+        &mut self,
+        id: &SessionId,
+        feedback: ExecutionFeedback,
+    ) -> Result<(), BackendError> {
+        let detail = format!("Could not read agent settings: {feedback:?}");
+        if feedback == ExecutionFeedback::Busy {
+            if let Some(resource) = self.state.sessions.get_mut(id) {
+                resource.settings.fail(SettingsFailureKind::Busy, &detail);
+            }
+            Err(BackendError::new(ErrorCode::Busy, detail))
+        } else {
+            self.fail_settings_projection(id, &detail);
+            Err(BackendError::new(ErrorCode::SynchronizationFailed, detail))
+        }
+    }
+
+    pub(super) fn advance_settings_reads(&mut self, now: Instant, changed: &mut Vec<SessionId>) {
+        let work = self
+            .state
+            .sessions
+            .iter_mut()
+            .flat_map(|(id, resource)| {
+                std::mem::take(&mut resource.settings.unsent_reads)
+                    .into_iter()
+                    .map(|read| (id.clone(), read))
+                    .collect::<Vec<_>>()
             })
+            .collect::<Vec<_>>();
+        for (id, read) in work {
+            let current = self.state.runtime.validate_lease(&read.lease).is_ok()
+                && self.state.runtime.extension_lifecycle_open(&id)
+                && !self.state.runtime.retirement_started()
+                && self.state.sessions.get(&id).is_some_and(|resource| {
+                    resource.runtime_generation() == Some(read.lease.generation)
+                        && resource.settings.context == read.context
+                        && resource
+                            .settings
+                            .operation
+                            .as_ref()
+                            .is_some_and(|op| op.deadline == read.deadline)
+                        && matches!(
+                            resource.close_phase(),
+                            crate::sessions::resource::ClosePhase::Open
+                        )
+                        && !matches!(resource.runtime_state(), RuntimeState::Crashed { .. })
+                        && !resource.workspace_switch_prepared()
+                });
+            if !current {
+                continue;
+            }
+            if now >= read.deadline {
+                self.fail_settings_projection(&id, "Agent settings timed out");
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
+                continue;
+            }
+            match self
+                .state
+                .runtime
+                .try_send_command(&id, read.command.clone())
+            {
+                Ok(receipt) => {
+                    self.note_prompt_bootstrap_history(&id, read.context, &receipt, &read.command);
+                    if read.bootstrap {
+                        self.state
+                            .sessions
+                            .get_mut(&id)
+                            .expect("retained session")
+                            .settings
+                            .bootstrap_read = Some((read.lease.generation, read.context, receipt));
+                    }
+                }
+                Err(CommandAttemptError::MutexWouldBlock) => {
+                    self.state
+                        .sessions
+                        .get_mut(&id)
+                        .expect("retained session")
+                        .settings
+                        .unsent_reads
+                        .push(read);
+                }
+                Err(CommandAttemptError::Refused(feedback)) => {
+                    let _ = self.refuse_settings_read(&id, feedback);
+                    if !changed.contains(&id) {
+                        changed.push(id);
+                    }
+                }
+            }
+        }
     }
 
     fn refresh_settings_history(&mut self, id: &SessionId) {
@@ -180,9 +374,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .state
             .runtime
             .queue_response_matches(id, request, response.command.as_deref())
+            || !self
+                .state
+                .runtime
+                .queue_payload_matches(id, request, &response)
         {
             rejected(
                 "queue_correlation",
+                response.command.as_deref().unwrap_or("unknown"),
+            );
+            return false;
+        }
+        if !self.permission_response_matches(id, generation, request, response.command.as_deref()) {
+            rejected(
+                "permission_correlation",
                 response.command.as_deref().unwrap_or("unknown"),
             );
             return false;
@@ -213,15 +418,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             );
             return false;
         };
-        if matches!(receipt.kind.as_str(), "clear_queue" | "abort")
-            || (receipt.kind == "prompt"
-                && self
-                    .state
-                    .queue_controls
-                    .get(id)
-                    .is_some_and(|s| s.deadline == receipt.deadline))
+        if matches!(
+            receipt.kind.as_str(),
+            "clear_queue" | "resume_queue" | "abort"
+        ) || (receipt.kind == "prompt"
+            && self
+                .state
+                .queue_controls
+                .get(id)
+                .is_some_and(|s| s.deadline == receipt.deadline))
         {
             self.project_queue_response(id, generation, receipt, response);
+            return true;
+        }
+        if receipt.kind == "decide_permission" {
+            self.complete_permission_decision(id, generation, request, &response);
             return true;
         }
         if receipt.kind == "compact" {
@@ -390,6 +601,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             } else if let ResponsePayload::History(Some(batch)) = response.payload.clone() {
                 let recovering = self.state.history_recovery.remove(id);
                 let refresh_pending = self.state.history_refresh.contains(id);
+                let bootstrap_source = (!recovering && current && !refresh_pending)
+                    .then(|| {
+                        self.prompt_bootstrap_history_source(
+                            id,
+                            generation,
+                            receipt.context,
+                            request,
+                            receipt.cursor,
+                        )
+                    })
+                    .flatten();
                 if let Some(resource) = self.state.sessions.get_mut(id) {
                     for entry in &batch.entries {
                         if let crate::domain::session::history::SessionEntryKind::Message(message) =
@@ -416,6 +638,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     }
                     resource.settings.finish_if_ready();
                 }
+                self.handoff_prompt_bootstrap_source(id, bootstrap_source, true);
             } else {
                 self.fail_settings_projection(id, "Agent omitted history data");
             }
@@ -432,6 +655,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             kind,
             "set_model"
                 | "set_thinking_level"
+                | "set_option"
                 | "get_state"
                 | "get_available_models"
                 | "get_available_thinking_levels"
@@ -439,16 +663,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return diagnostic_changed;
         }
         if !response.success {
-            self.fail_settings_projection(
-                id,
-                response
-                    .error
-                    .unwrap_or_else(|| "Agent rejected the request".into()),
-            );
+            let detail = response
+                .error
+                .unwrap_or_else(|| "Agent rejected the request".into());
+            if matches!(response.payload, ResponsePayload::UnknownOutcome) {
+                if let Some(resource) = self.state.sessions.get_mut(id) {
+                    resource
+                        .settings
+                        .fail(SettingsFailureKind::UnknownOutcome, detail);
+                }
+            } else {
+                self.fail_settings_projection(id, detail);
+            }
             return true;
         }
         match kind {
-            "set_model" | "set_thinking_level" => {
+            "set_model" | "set_thinking_level" | "set_option" => {
                 let settings = &mut self.state.sessions.get_mut(id).expect("retained").settings;
                 if let Some(op) = settings.operation.as_mut() {
                     op.stage = SettingsStage::Synchronizing;
@@ -499,8 +729,16 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 };
                 let selection = match selection {
                     Ok(selection)
-                        if (!model_required || selection.model.is_some())
-                            && (!thinking_supported || selection.thinking_level.is_some()) =>
+                        if (!selection
+                            .settings
+                            .as_ref()
+                            .map_or(model_required, |facts| facts.model_available)
+                            || selection.model.is_some())
+                            && (!selection
+                                .settings
+                                .as_ref()
+                                .map_or(thinking_supported, |facts| facts.thinking_available)
+                                || selection.thinking_level.is_some()) =>
                     {
                         selection
                     }
@@ -516,6 +754,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         return true;
                     }
                 };
+                if !self
+                    .state
+                    .sessions
+                    .get(id)
+                    .expect("retained")
+                    .settings
+                    .accepts_selection(&selection, false)
+                {
+                    // A newer notification overtook this read. Keep the newest
+                    // observation and ask again under the original deadline.
+                    let _ = self.send_settings_read(id, SessionIntent::ReadSelection);
+                    return false;
+                }
+                let levels_included = selection.settings.is_some();
                 let resource = self.state.sessions.get_mut(id).expect("retained");
                 // A runtime started for metadata (e.g. rename) has no AgentEnd
                 // to retire Starting. Only a correlated, current idle snapshot
@@ -528,16 +780,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     resource.set_runtime_state(RuntimeState::Idle);
                 }
                 let settings = &mut resource.settings;
-                settings.confirmed = Some(selection);
-                settings.runtime_confirmed = true;
-                settings.local_explicit = false;
-                settings.levels.clear();
-                settings.levels_model = None;
+                settings.observe_selection(selection);
+                if !levels_included {
+                    settings.levels.clear();
+                    settings.levels_model = None;
+                }
                 if let Some(op) = settings.operation.as_mut() {
                     op.state_done = true;
-                    op.levels_done = !thinking_supported;
+                    op.levels_done = levels_included || !thinking_supported;
                 }
-                if !thinking_supported
+                if levels_included
+                    || !thinking_supported
                     || self
                         .send_settings_read(id, SessionIntent::ReadThinkingLevels)
                         .is_ok()

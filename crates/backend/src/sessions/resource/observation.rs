@@ -10,6 +10,10 @@ use minipi_api::{
 use super::{RuntimeSlot, SessionResource};
 
 impl SessionResource {
+    pub fn queue_state(&self) -> Option<minipi_domain::session::queue::QueueState> {
+        self.runtime_generation().and(self.queue_state)
+    }
+
     /// Adopt authoritative facts without running a reducer or changing local
     /// drafts, expansion, activation or close intent. This grants no execution
     /// authority; commands still require the originating Backend handle.
@@ -46,7 +50,9 @@ impl SessionResource {
                 .unwrap_or(self.runtime.latest)
                 .max(self.runtime.latest),
         };
+        self.queue_state = generation.and(snapshot.queue_state);
         self.prompt_history_revision += 1;
+        self.queue_source_revision += 1;
         self.conversation.replace_observation(snapshot.conversation);
         self.transcript_revision.sources = snapshot.transcript.sources;
         self.transcript_revision.stream = snapshot.transcript.stream;
@@ -120,6 +126,7 @@ fn observed_selection(
             })
         });
     SelectionSnapshot {
+        settings: None,
         session_id: id.into(),
         model,
         thinking_level: selection
@@ -149,15 +156,35 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
             )
         })
         .collect::<Vec<_>>();
+    let observe_selection = |selection| {
+        let mut selection = observed_selection(id, selection, &models);
+        selection.settings = snapshot.session_settings.as_ref().map(|facts| {
+            let mut observed = minipi_agent_protocol::SessionSettingsFacts::discovered(
+                facts.revision,
+                models.clone(),
+                facts.model_available,
+                facts.thinking_available,
+            )
+            .with_thinking_levels(
+                snapshot
+                    .levels
+                    .iter()
+                    .map(|choice| ThinkingLevel::from(choice.0.clone()))
+                    .collect(),
+            );
+            observed.input = facts.input;
+            observed.options = facts.options.clone();
+            observed
+        });
+        selection
+    };
+    let confirmed = snapshot.confirmed.map(&observe_selection);
+    let local = snapshot.local.map(&observe_selection);
     SessionSettings {
         context: snapshot.context,
-        confirmed: snapshot
-            .confirmed
-            .map(|selection| observed_selection(id, selection, &models)),
+        confirmed,
         runtime_confirmed: snapshot.confirmed_lease.is_some(),
-        local: snapshot
-            .local
-            .map(|selection| observed_selection(id, selection, &models)),
+        local,
         local_explicit: snapshot.local_explicit,
         recorded: snapshot
             .recorded

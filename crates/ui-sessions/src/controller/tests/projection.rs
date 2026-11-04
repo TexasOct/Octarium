@@ -390,6 +390,8 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
                 session_id: id.clone(),
             });
         }
+        let before_retry = history_reads(&probe);
+        let sent_before_retry = runtime.lock().unwrap().commands.len();
         let cursor = runtime
             .lock()
             .expect("fake runtime")
@@ -469,12 +471,12 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
                     "original queued job handed off"
                 );
                 assert!(
-                    resource.read_with(cx, |r, _| r.settings().is_some_and(|s| s
-                        .failure
-                        .as_ref()
-                        .is_some_and(|failure| failure.code == minipi_api::ErrorCode::Busy))),
-                    "actual canonical runtime contention reports Busy"
+                    resource.read_with(cx, |r, _| r.settings().is_some_and(|settings| {
+                        settings.operation.is_some() && settings.failure.is_none()
+                    })),
+                    "only unsent internal mutex contention remains pending"
                 );
+                assert_eq!(runtime.lock().unwrap().commands.len(), sent_before_retry);
                 assert!(resource.read_with(cx, |r, _| {
                     r.conversation().unwrap().last_entry_id.as_deref() == Some("e1")
                 }));
@@ -497,6 +499,44 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
             };
             assert_eq!(lease.service, probe.owner.backend.identity());
             assert_eq!(lease.session.session, contender);
+            assert_eq!(history_reads(&probe), before_retry + 1);
+            {
+                let runtime = runtime.lock().unwrap();
+                let full = runtime
+                    .commands
+                    .iter()
+                    .zip(&runtime.command_sessions)
+                    .rfind(|(command, session)| {
+                        *session == &id
+                            && command.get("type").and_then(Value::as_str) == Some("get_entries")
+                    })
+                    .map(|(command, _)| command)
+                    .unwrap();
+                assert!(
+                    full.get("since").is_none(),
+                    "the one accepted retry reads Head"
+                );
+            }
+            reply(
+                &probe,
+                &id,
+                "get_entries",
+                json!({
+                    "entries":[{"type":"message","id":"e1","message":{"role":"assistant","content":"seeded"}}],
+                    "leafId":"e1"
+                }),
+                cx,
+            );
+            assert!(
+                resource.read_with(cx, |r, _| r.settings().is_some_and(|settings| {
+                    settings.operation.is_none() && settings.failure.is_none()
+                }))
+            );
+            assert_eq!(
+                history_reads(&probe),
+                before_retry + 1,
+                "no duplicate retry after settlement"
+            );
         }
         assert!(resource.read_with(
             cx,
@@ -506,12 +546,14 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
             resource.read_with(cx, |r, _| r.drafts().steer.clone()),
             "keep"
         );
-        assert!(
-            resource.read_with(cx, |r, _| r
-                .settings()
-                .is_some_and(|settings| settings.failure.is_some())),
-            "the unrecovered history read is reported as a settings failure"
-        );
+        if disconnected {
+            assert!(
+                resource.read_with(cx, |r, _| r
+                    .settings()
+                    .is_some_and(|settings| settings.failure.is_some())),
+                "the disconnected history read is reported as a settings failure"
+            );
+        }
     }
 }
 

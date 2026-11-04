@@ -1,4 +1,24 @@
-use super::context_usage::compact_tokens;
+use super::{context_usage::compact_tokens, thinking_choice_available};
+
+#[test]
+fn opaque_thinking_requires_current_session_advertisement() {
+    use minipi_api::{
+        commands::ThinkingChoice,
+        snapshots::{SessionSettingsAvailability, SettingsSnapshot},
+    };
+    let choice = ThinkingChoice("balanced".into());
+    let mut settings = SettingsSnapshot {
+        levels: vec![choice.clone()],
+        ..Default::default()
+    };
+    assert!(!thinking_choice_available(&settings, &choice));
+    settings.session_settings = Some(SessionSettingsAvailability::new(1, true, true));
+    assert!(!thinking_choice_available(&settings, &choice));
+    // Merely retaining advertised names without the confirmed lease is not authority.
+    settings.levels.clear();
+    assert!(!thinking_choice_available(&settings, &choice));
+}
+
 #[test]
 fn token_counts_use_compact_units() {
     assert_eq!(compact_tokens(0), "0");

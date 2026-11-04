@@ -99,6 +99,8 @@ pub enum QueryResult {
 pub struct SessionCommand {
     pub name: String,
     pub description: Option<String>,
+    /// Display-only argument guidance from the advertised command inventory.
+    pub input_hint: Option<String>,
     pub source: String,
 }
 
@@ -107,6 +109,7 @@ impl From<&str> for SessionCommand {
         Self {
             name: name.into(),
             description: None,
+            input_hint: None,
             source: "extension".into(),
         }
     }

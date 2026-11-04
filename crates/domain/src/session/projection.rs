@@ -97,6 +97,8 @@ pub struct ConversationState {
     applied_history_entry_ids: HashSet<String>,
     /// Observations not yet covered by a correlated, ordered history response.
     pending_appended_entries: Vec<SessionEntry>,
+    /// Existing-ID observations awaiting an identical correlated history read.
+    pending_history_updates: Vec<SessionEntry>,
     next_compaction: u64,
     next_observation_sequence: u64,
 }
@@ -140,6 +142,7 @@ pub struct ConversationSnapshot {
     pub hidden_live_messages: Vec<NormalizedMessage>,
     /// Committed observations not yet covered by the ordered history cursor.
     pub pending_appended_entries: Vec<SessionEntry>,
+    pub pending_history_updates: Vec<SessionEntry>,
     pub observation_watermark: u64,
 }
 
@@ -180,6 +183,7 @@ impl From<&ConversationState> for ConversationSnapshot {
             hidden_history_entries: state.hidden_history_entries.clone(),
             hidden_live_messages: state.hidden_live_messages.clone(),
             pending_appended_entries: state.pending_appended_entries.clone(),
+            pending_history_updates: state.pending_history_updates.clone(),
             observation_watermark: state.next_observation_sequence,
         }
     }
@@ -230,6 +234,7 @@ impl ConversationState {
             hidden_history_entries,
             hidden_live_messages,
             pending_appended_entries,
+            pending_history_updates,
         } = snapshot;
         let applied_history_entry_ids = history_entries
             .iter()
@@ -287,6 +292,7 @@ impl ConversationState {
             hidden_live_messages,
             applied_history_entry_ids,
             pending_appended_entries,
+            pending_history_updates,
             next_compaction,
             next_observation_sequence,
         };
@@ -385,6 +391,7 @@ impl ConversationState {
         self.hidden_history_entries.clear();
         self.applied_history_entry_ids.clear();
         self.pending_appended_entries.clear();
+        self.pending_history_updates.clear();
     }
 
     pub fn apply_history_batch(
@@ -399,6 +406,13 @@ impl ConversationState {
         let durations = self.take_work_boundaries();
         let previous_usage = self.usage.clone();
         let previous_hooks = self.hook_retention.clone();
+        // A captured read may predate a replacement delivered before its reply.
+        // Retain that observation until the read confirms exactly its version.
+        let updates = std::mem::take(&mut self.pending_history_updates);
+        let unconfirmed_updates = updates
+            .into_iter()
+            .filter(|update| !batch.entries.iter().any(|entry| entry == update))
+            .collect::<Vec<_>>();
         // Append observations may skip ordinary messages. Re-register their
         // metadata in response order, retaining timeline positions as anchors.
         let pending = self.take_appended_entries();
@@ -493,6 +507,9 @@ impl ConversationState {
         }
         self.restore_work_boundaries(durations);
         self.restore_timeline_order(&previous_order);
+        for update in unconfirmed_updates {
+            self.apply_history_entry_update(update);
+        }
         effects
     }
 
@@ -798,15 +815,17 @@ impl ConversationState {
     }
 
     fn accepts_tool_annotations(activity: &ActivityItem) -> bool {
-        activity.state == ActivityState::Running
-            || (activity.kind == ActivityKind::Tool
-                && activity.state == ActivityState::Succeeded
-                && activity
-                    .presentation
-                    .as_ref()
-                    .and_then(|presentation| presentation.terminal.as_ref())
-                    .and_then(|terminal| terminal.process_id.as_ref())
-                    .is_some())
+        matches!(
+            activity.state,
+            ActivityState::Queued | ActivityState::Running
+        ) || (activity.kind == ActivityKind::Tool
+            && activity.state == ActivityState::Succeeded
+            && activity
+                .presentation
+                .as_ref()
+                .and_then(|presentation| presentation.terminal.as_ref())
+                .and_then(|terminal| terminal.process_id.as_ref())
+                .is_some())
     }
 
     fn apply_tool_result(
@@ -1016,7 +1035,10 @@ impl ConversationState {
             } => {
                 if let Some(activity) = self.activities.get_mut(&tool_call_id)
                     && activity.label == tool_name
-                    && activity.state == ActivityState::Running
+                    && matches!(
+                        activity.state,
+                        ActivityState::Queued | ActivityState::Running
+                    )
                 {
                     activity.state = state;
                 }

@@ -1,0 +1,306 @@
+use agent_client_protocol::schema::v1 as acp;
+use minipi_domain::session::{
+    activity::ActivityState,
+    event::SessionEvent,
+    message::{ContentBlock, MessageRole, NormalizedMessage},
+    tool::{ToolCategory, ToolPresentation},
+};
+use serde_json::{Value, json};
+
+use super::{StreamError, StreamProjection, content};
+
+pub(super) struct Tool {
+    call: acp::ToolCall,
+    id: String,
+    name: String,
+    guardian_review: bool,
+    call_key: String,
+    result_key: String,
+    pub ended: bool,
+    pub imported: bool,
+    pub bytes: usize,
+    terminals: super::terminal::Terminals,
+}
+
+impl StreamProjection {
+    pub(super) fn tool_call(
+        &mut self,
+        call: acp::ToolCall,
+    ) -> Result<Vec<SessionEvent>, StreamError> {
+        let source_id = call.tool_call_id.to_string();
+        if source_id.trim().is_empty() {
+            return Err(StreamError::InvalidContent);
+        }
+        if let Some(previous) = self.tools.get(&source_id) {
+            if previous.call == call {
+                return Ok(Vec::new());
+            }
+            return self.tool_snapshot(source_id, call, false);
+        }
+        let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
+        if self.tools.len() >= 1024 {
+            return Err(StreamError::Capacity);
+        }
+        let id = if self.replaying {
+            self.key(&["history", "tool", &source_id])
+        } else {
+            self.key(&[&turn.id, "tool", &source_id])
+        };
+        let call_key = self.key(&[&id, "call"]);
+        let result_key = self.key(&[&id, "result"]);
+        let guardian_review = is_guardian_review(&call);
+        let name = call.name.clone().unwrap_or_else(|| {
+            if guardian_review {
+                return "GuardianReview".into();
+            }
+            match call.kind {
+                acp::ToolKind::Read => "read",
+                acp::ToolKind::Edit => "edit",
+                acp::ToolKind::Delete => "delete",
+                acp::ToolKind::Move => "move",
+                acp::ToolKind::Search => "search",
+                acp::ToolKind::Execute => "execute",
+                acp::ToolKind::Think => "think",
+                acp::ToolKind::Fetch => "fetch",
+                acp::ToolKind::SwitchMode => "switch_mode",
+                _ => "acp_tool",
+            }
+            .into()
+        });
+        let bytes = serde_json::to_vec(&call)
+            .map_err(|_| StreamError::InvalidContent)?
+            .len();
+        self.tools.insert(
+            source_id.clone(),
+            Tool {
+                call: call.clone(),
+                id,
+                name,
+                guardian_review,
+                call_key,
+                result_key,
+                ended: false,
+                imported: self.replaying,
+                bytes,
+                terminals: Default::default(),
+            },
+        );
+        self.tool_snapshot(source_id, call, true)
+    }
+
+    pub(super) fn tool_update(
+        &mut self,
+        update: &acp::ToolCallUpdate,
+    ) -> Result<Vec<SessionEvent>, StreamError> {
+        let id = update.tool_call_id.to_string();
+        let previous = self.tools.get(&id).ok_or(StreamError::OrphanTool)?;
+        let mut call = previous.call.clone();
+        call.update(update.fields.clone());
+        if call == previous.call && update.meta.is_none() {
+            return Ok(Vec::new());
+        }
+        call.meta = update.meta.clone();
+        let output_chunk = update.meta.as_ref().is_some_and(|meta| {
+            meta.contains_key("terminal_output_delta") || meta.contains_key("terminal_output")
+        });
+        if call == previous.call && !output_chunk {
+            return Ok(Vec::new());
+        }
+        self.tool_snapshot(id, call, false)
+    }
+
+    pub(super) fn tool_snapshot(
+        &mut self,
+        source_id: String,
+        call: acp::ToolCall,
+        initial: bool,
+    ) -> Result<Vec<SessionEvent>, StreamError> {
+        let tool = self.tools.get(&source_id).ok_or(StreamError::OrphanTool)?;
+        if tool.ended && !self.replaying {
+            return Err(StreamError::ConflictingTool);
+        }
+        let id = tool.id.clone();
+        let name = tool.name.clone();
+        let guardian_review = tool.guardian_review;
+        let call_key = tool.call_key.clone();
+        let result_key = tool.result_key.clone();
+        let mut terminals = tool.terminals.clone();
+        terminals.observe(&call)?;
+        let state = crate::tool_state(call.status);
+        let ended = matches!(
+            call.status,
+            acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
+        );
+        let raw = serde_json::to_value(&call).map_err(|_| StreamError::InvalidContent)?;
+        let mut blocks = Vec::new();
+        for value in &call.content {
+            if let acp::ToolCallContent::Terminal(terminal) = value
+                && let Some(output) = terminals.output(&terminal.terminal_id)
+            {
+                if !output.is_empty() {
+                    blocks.push(ContentBlock::Text(output.into()));
+                }
+                continue;
+            }
+            blocks.push(match value {
+                acp::ToolCallContent::Content(value) => content::block(&value.content)?,
+                _ => ContentBlock::Unknown(
+                    serde_json::to_value(value).map_err(|_| StreamError::InvalidContent)?,
+                ),
+            });
+        }
+        if !call
+            .content
+            .iter()
+            .any(|content| matches!(content, acp::ToolCallContent::Terminal(_)))
+        {
+            blocks.extend(
+                terminals
+                    .outputs()
+                    .map(|output| ContentBlock::Text(output.into())),
+            );
+        }
+        if blocks.is_empty()
+            && let Some(output) = &call.raw_output
+        {
+            blocks.push(match output {
+                Value::String(text) => ContentBlock::Text(text.clone()),
+                value => ContentBlock::Unknown(value.clone()),
+            });
+        }
+        let mut events = Vec::new();
+        if initial {
+            events.push(SessionEvent::ToolStart {
+                tool_call_id: id.clone(),
+                tool_name: name.clone(),
+                args: call.raw_input.clone().unwrap_or(Value::Null),
+            });
+        } else if !ended {
+            events.push(SessionEvent::ToolStateUpdated {
+                tool_call_id: id.clone(),
+                tool_name: name.clone(),
+                state,
+            });
+        }
+        let mut presentation = ToolPresentation::default();
+        presentation.category = if guardian_review {
+            ToolCategory::Review
+        } else {
+            match call.kind {
+                acp::ToolKind::Read => ToolCategory::Read,
+                acp::ToolKind::Edit => ToolCategory::Edit,
+                acp::ToolKind::Delete | acp::ToolKind::Move => ToolCategory::Write,
+                acp::ToolKind::Search => ToolCategory::Search,
+                acp::ToolKind::Execute => ToolCategory::Execute,
+                acp::ToolKind::Fetch => ToolCategory::Network,
+                _ => ToolCategory::Generic,
+            }
+        };
+        presentation.preview = if guardian_review && call.title == "Guardian Review" {
+            String::new()
+        } else {
+            call.title.clone()
+        };
+        presentation.target = call
+            .locations
+            .first()
+            .map(|location| location.path.to_string_lossy().into_owned());
+        presentation.state = Some(state);
+        events.push(SessionEvent::ToolPresentationUpdated {
+            tool_call_id: id.clone(),
+            tool_name: name.clone(),
+            presentation: presentation.clone(),
+        });
+        events.push(SessionEvent::ToolOutputUpdated {
+            tool_call_id: id.clone(),
+            tool_name: name.clone(),
+            blocks: blocks.clone(),
+            final_output: ended,
+        });
+        if initial && !ended {
+            events.push(SessionEvent::ToolStateUpdated {
+                tool_call_id: id.clone(),
+                tool_name: name.clone(),
+                state,
+            });
+        }
+        if ended {
+            events.push(SessionEvent::ToolEnd {
+                state,
+                tool_call_id: id.clone(),
+                tool_name: name.clone(),
+                result: call
+                    .raw_output
+                    .clone()
+                    .unwrap_or_else(|| json!({"content":call.content})),
+                is_error: state == ActivityState::Failed,
+                execution_duration: None,
+                projection: None,
+            });
+        }
+        if ended || self.replaying {
+            let mut message = NormalizedMessage::new(
+                MessageRole::Assistant,
+                vec![ContentBlock::ToolCall {
+                    id: id.clone(),
+                    name: name.clone(),
+                    arguments: call.raw_input.clone().unwrap_or(Value::Null),
+                    argument_buffer: String::new(),
+                }],
+                raw.clone(),
+            );
+            message.producer_message_id = Some(call_key.clone());
+            message.state = if self.replaying {
+                None
+            } else {
+                Some(ActivityState::Succeeded)
+            };
+            message
+                .tool_presentations
+                .insert(id.clone(), presentation.clone());
+            events.push(self.entry(call_key, message));
+            let mut message = NormalizedMessage::new(MessageRole::ToolResult, blocks, raw);
+            message.producer_message_id = Some(result_key.clone());
+            message.state = Some(state);
+            message.tool_call_id = Some(id);
+            message.tool_name = Some(name);
+            message.is_error = state == ActivityState::Failed;
+            message.result_presentation = Some(presentation);
+            events.push(self.entry(result_key, message));
+        }
+        let tool = self
+            .tools
+            .get_mut(&source_id)
+            .ok_or(StreamError::OrphanTool)?;
+        tool.bytes = terminals.bytes()
+            + serde_json::to_vec(&call)
+                .map_err(|_| StreamError::InvalidContent)?
+                .len();
+        tool.call = call;
+        tool.terminals = terminals;
+        tool.ended = ended;
+        Ok(events)
+    }
+}
+
+/// Codex ACP's synthetic review identity, not a title or approval heuristic.
+/// AIR only includes `action` in raw input; standard payloads additionally carry
+/// the review identity. Keep the admitted classification through partial updates.
+fn is_guardian_review(call: &acp::ToolCall) -> bool {
+    if call.name.is_some() || call.kind != acp::ToolKind::Think {
+        return false;
+    }
+    let source_id = call.tool_call_id.to_string();
+    let Some(review_id) = source_id.strip_prefix("guardian_assessment:") else {
+        return false;
+    };
+    !review_id.trim().is_empty()
+        && [call.raw_input.as_ref(), call.raw_output.as_ref()]
+            .into_iter()
+            .flatten()
+            .all(|payload| match payload.get("reviewId") {
+                Some(Value::String(id)) => id == review_id,
+                Some(_) => false,
+                None => true,
+            })
+}

@@ -16,7 +16,9 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         input::{Textarea, TextareaState},
     },
-    div, px, rems,
+    div,
+    prelude::FluentBuilder as _,
+    px, rems,
 };
 use minipi_ui_theme::{MaterialTokens, fonts, shape, sizing, spacing, typography};
 
@@ -99,6 +101,7 @@ pub fn frame(tokens: &MaterialTokens) -> Div {
 pub struct InputArea<'a> {
     tokens: &'a MaterialTokens,
     attachments: Option<AnyElement>,
+    supplemental: Option<AnyElement>,
     hint: Option<AnyElement>,
     leading: Vec<AnyElement>,
     trailing: Vec<AnyElement>,
@@ -110,6 +113,7 @@ impl<'a> InputArea<'a> {
         Self {
             tokens,
             attachments: None,
+            supplemental: None,
             hint: None,
             leading: Vec::new(),
             trailing: Vec::new(),
@@ -125,6 +129,13 @@ impl<'a> InputArea<'a> {
 
     pub fn attachments_opt(mut self, attachments: Option<AnyElement>) -> Self {
         self.attachments = attachments;
+        self
+    }
+
+    /// Optional additional controls in their own bounded row, leaving the
+    /// primary input actions and selection pair a stable compact lane.
+    pub fn supplemental(mut self, controls: Option<AnyElement>) -> Self {
+        self.supplemental = controls;
         self
     }
 
@@ -153,7 +164,12 @@ impl<'a> InputArea<'a> {
             self.leading.push(model);
         }
         if let Some(thinking) = thinking {
-            let mut group = div().h_flex().min_w_0().items_center().gap(spacing::XS);
+            let mut group = div()
+                .h_flex()
+                .flex_shrink_1()
+                .min_w_0()
+                .items_center()
+                .gap(spacing::XS);
             if has_model {
                 group = group.child(
                     div()
@@ -222,7 +238,10 @@ impl<'a> InputArea<'a> {
             Some(attachments) => frame(self.tokens).child(attachments),
             None => frame(self.tokens),
         };
-        frame.child(editor).child(row)
+        frame
+            .child(editor)
+            .when_some(self.supplemental, |frame, controls| frame.child(controls))
+            .child(row)
     }
 }
 

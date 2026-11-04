@@ -8,6 +8,8 @@ use minipi_agent_protocol::{
 
 use super::*;
 
+mod first_input;
+
 fn deliver_neutral(h: &mut Harness, events: Vec<AgentEnvelope>) {
     h.worker.inner.pump();
     h.trace.lock().unwrap().neutral_events.extend(events);
@@ -70,6 +72,126 @@ impl minipi_agent_protocol::AgentProfile for ReasoningProfile {
             capabilities
         }
     }
+}
+
+struct SessionDiscoveredProfile;
+impl minipi_agent_protocol::AgentProfile for SessionDiscoveredProfile {
+    fn identity(&self) -> minipi_agent_protocol::AgentIdentity {
+        ReasoningProfile(false).identity()
+    }
+    fn capabilities(&self) -> minipi_agent_protocol::AgentCapabilities {
+        minipi_agent_protocol::AgentCapabilities::none()
+    }
+    fn settings_discovery(&self) -> minipi_agent_protocol::SettingsDiscovery {
+        minipi_agent_protocol::SettingsDiscovery::Session
+    }
+}
+
+#[test]
+fn session_discovered_first_prompt_waits_for_correlated_bootstrap_and_history() {
+    use minipi_api::commands::PromptMode;
+    let mut h =
+        harness_with_agent_policy(None, None, None, None, Arc::new(SessionDiscoveredProfile));
+    let key = h.session_key("session-discovered-first");
+    h.worker.open_session(key.clone()).unwrap();
+    let prompt = h
+        .backend
+        .command(Command::Prompt {
+            session: key.clone(),
+            text: "first exact prompt".into(),
+            mode: PromptMode::Prompt,
+        })
+        .unwrap();
+    h.worker.run_once();
+    h.settle_start(&key.session);
+    let generation = h.worker.attached_generation(&key).unwrap();
+    let state = h.issued("get_state");
+    let observed = SessionSelection {
+        session_id: key.session.0.clone(),
+        is_streaming: Some(false),
+        is_compacting: Some(false),
+        settings: Some(
+            minipi_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
+                .with_input(minipi_domain::session::prompt::PromptInputPolicy::new(
+                    false, None,
+                )),
+        ),
+        ..Default::default()
+    };
+    deliver_neutral(
+        &mut h,
+        vec![envelope(
+            &key,
+            generation,
+            AgentEvent::SelectionChanged(Box::new(observed.clone())),
+        )],
+    );
+    assert!(
+        h.worker.state.sessions[&key.session]
+            .settings
+            .runtime_confirmed
+    );
+    assert!(!h.worker.state.sessions[&key.session].settings.synchronized);
+    assert_eq!(
+        h.command_count("prompt"),
+        0,
+        "notification is not startup-read confirmation"
+    );
+    assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
+    deliver_neutral(
+        &mut h,
+        vec![envelope(
+            &key,
+            generation,
+            AgentEvent::Response(Box::new(AgentResponse {
+                id: Some(state),
+                command: Some(minipi_agent_protocol::SessionOperation::ReadSelection),
+                success: true,
+                error: None,
+                payload: ResponsePayload::Selection(Ok(observed)),
+                selection_metadata: None,
+                output: None,
+            })),
+        )],
+    );
+    assert_eq!(
+        h.command_count("prompt"),
+        0,
+        "history synchronization is still outstanding"
+    );
+    let history = h.issued("get_entries");
+    deliver_neutral(
+        &mut h,
+        vec![envelope(
+            &key,
+            generation,
+            AgentEvent::Response(Box::new(AgentResponse {
+                id: Some(history),
+                command: Some(minipi_agent_protocol::SessionOperation::ReadHistory),
+                success: true,
+                error: None,
+                payload: ResponsePayload::History(Some(
+                    minipi_domain::session::history::HistoryBatch {
+                        entries: vec![],
+                        leaf_id: None,
+                        usage: None,
+                        hooks: vec![],
+                        hook_retention: None,
+                    },
+                )),
+                selection_metadata: None,
+                output: None,
+            })),
+        )],
+    );
+    assert!(h.worker.state.sessions[&key.session].settings.synchronized);
+    assert!(matches!(
+        prompt.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+    ));
+    assert_eq!(h.command_count("prompt"), 1);
+    h.drain_runtime();
+    assert_eq!(h.command_count("prompt"), 1);
 }
 
 struct ModelOnlyProfile;

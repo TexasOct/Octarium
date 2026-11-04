@@ -426,6 +426,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 /// Original query completion remains bound to the exact runtime generation.
 pub(super) struct PendingCommandDiscovery {
     catalog: bool,
+    inventory_version: u64,
     lease: RuntimeLease,
     receipt: Option<String>,
     deadline: Instant,
@@ -454,6 +455,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 )
             })?;
             self.validate_command_discovery(&lease)?;
+            let inventory_version = self
+                .state
+                .sessions
+                .get(&key.session)
+                .expect("validated discovery session")
+                .command_inventory_version();
             let receipt = match self.state.runtime.try_send_inspection_command(
                 &lease,
                 SessionIntent::DiscoverCommands,
@@ -463,19 +470,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 Err(InspectionAttemptError::MutexWouldBlock) => None,
                 Err(InspectionAttemptError::Refused(error)) => return Err(error),
             };
-            Ok((lease, receipt))
+            Ok((lease, receipt, inventory_version))
         });
         match admitted {
-            Ok((lease, receipt)) => self
-                .state
-                .command_discoveries
-                .push(PendingCommandDiscovery {
-                    catalog,
-                    lease,
-                    receipt,
-                    deadline,
-                    completion,
-                }),
+            Ok((lease, receipt, inventory_version)) => {
+                self.state
+                    .command_discoveries
+                    .push(PendingCommandDiscovery {
+                        catalog,
+                        inventory_version,
+                        lease,
+                        receipt,
+                        deadline,
+                        completion,
+                    })
+            }
             Err(error) => {
                 let _ = completion.complete(Err(error));
             }
@@ -551,18 +560,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             minipi_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
             _ => None,
         };
-        let prompt_commands = (pending.catalog && response.success)
-            .then(|| {
-                inventory.map(|inventory| {
-                    inventory
-                        .commands
-                        .iter()
-                        .filter(|command| command.source == "prompt")
-                        .map(|command| command.name.clone())
-                        .collect::<Vec<_>>()
-                })
-            })
-            .flatten();
         let result = self
             .validate_command_discovery(&pending.lease)
             .and_then(|()| {
@@ -584,9 +581,34 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 let inventory = inventory.ok_or_else(|| {
                     BackendError::new(ErrorCode::InvalidInput, "invalid agent command inventory")
                 })?;
-                let mut commands = inventory.commands.clone();
-                commands.sort_by(|a, b| a.name.cmp(&b.name));
-                commands.dedup_by(|a, b| a.name == b.name);
+                let inventory = inventory
+                    .clone()
+                    .normalized()
+                    .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error))?;
+                let resource = self
+                    .state
+                    .sessions
+                    .get_mut(&pending.lease.session.session)
+                    .expect("validated discovery session");
+                if resource.command_inventory_version() != pending.inventory_version
+                    && resource.command_inventory() != Some(&inventory)
+                {
+                    return Err(BackendError::new(
+                        ErrorCode::StaleRevision,
+                        "command inventory changed during discovery; retry the read",
+                    ));
+                }
+                if !resource.adopt_command_inventory(inventory, false) {
+                    return Err(BackendError::new(
+                        ErrorCode::InvalidInput,
+                        "stale or invalid agent command inventory",
+                    ));
+                }
+                let commands = resource
+                    .command_inventory()
+                    .expect("adopted inventory")
+                    .commands
+                    .clone();
                 if pending.catalog {
                     Ok(minipi_api::QueryResult::SessionCommandCatalog(
                         commands
@@ -594,6 +616,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .map(|command| minipi_api::queries::SessionCommand {
                                 name: command.name,
                                 description: command.description,
+                                input_hint: command.input_hint,
                                 source: command.source,
                             })
                             .collect(),
@@ -604,10 +627,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ))
                 }
             });
-        if let Some(commands) = prompt_commands
-            && let Some(resource) = self.state.sessions.get_mut(&pending.lease.session.session)
-        {
-            resource.cache_prompt_commands(commands);
+        if result.is_ok() {
+            let _ = self.publish_session(&pending.lease.session.session);
         }
         let _ = pending.completion.complete(result);
     }

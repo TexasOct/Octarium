@@ -2,13 +2,13 @@
 use gpui_kit::{Context, Entity, Window};
 use minipi_api::commands::{ModelChoice, ThinkingChoice};
 
-use super::super::SessionPanel;
+use super::{super::SessionPanel, PickerValue};
 use crate::{i18n::message::MessageId, panel::locale::SessionLocale};
 
 pub(in crate::panel) fn create_thinking_picker(
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<minipi_component::picker::Picker<ThinkingChoice>> {
+) -> Entity<minipi_component::picker::Picker<PickerValue<ThinkingChoice>>> {
     {
         let weak = cx.weak_entity();
         let open_weak = weak.clone();
@@ -25,17 +25,15 @@ pub(in crate::panel) fn create_thinking_picker(
                 content_width: Some(gpui_kit::rems(11.)),
                 fit_content: true,
             },
-            std::rc::Rc::new(
-                move |value: minipi_api::commands::ThinkingChoice, window, cx| {
-                    let _ = weak.update(cx, |panel, cx| {
-                        panel.confirm_setting(
-                            minipi_api::commands::SettingsIntent::Thinking(value),
-                            window,
-                            cx,
-                        )
-                    });
-                },
-            ),
+            std::rc::Rc::new(move |value: PickerValue<ThinkingChoice>, window, cx| {
+                let _ = weak.update(cx, |panel, cx| {
+                    panel.confirm_setting(
+                        value.intent(minipi_api::commands::SettingsChange::Thinking),
+                        window,
+                        cx,
+                    )
+                });
+            }),
             Some(std::rc::Rc::new(move |open, window, cx| {
                 if !open {
                     return;
@@ -45,6 +43,9 @@ pub(in crate::panel) fn create_thinking_picker(
                     let _ = open_weak.update(cx, |panel, cx| {
                         panel
                             .model_picker
+                            .update(cx, |picker, cx| picker.close(window, cx));
+                        panel
+                            .options_picker
                             .update(cx, |picker, cx| picker.close(window, cx));
                     });
                 });
@@ -59,7 +60,7 @@ pub(in crate::panel) fn create_model_picker(
     locale: &SessionLocale,
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<minipi_component::picker::Picker<ModelChoice>> {
+) -> Entity<minipi_component::picker::Picker<PickerValue<ModelChoice>>> {
     {
         let weak = cx.weak_entity();
         let open_weak = weak.clone();
@@ -76,17 +77,15 @@ pub(in crate::panel) fn create_model_picker(
                 content_width: None,
                 fit_content: false,
             },
-            std::rc::Rc::new(
-                move |value: minipi_api::commands::ModelChoice, window, cx| {
-                    let _ = weak.update(cx, |panel, cx| {
-                        panel.confirm_setting(
-                            minipi_api::commands::SettingsIntent::Model(value),
-                            window,
-                            cx,
-                        )
-                    });
-                },
-            ),
+            std::rc::Rc::new(move |value: PickerValue<ModelChoice>, window, cx| {
+                let _ = weak.update(cx, |panel, cx| {
+                    panel.confirm_setting(
+                        value.intent(minipi_api::commands::SettingsChange::Model),
+                        window,
+                        cx,
+                    )
+                });
+            }),
             Some(std::rc::Rc::new(move |open, window, cx| {
                 let open_weak = open_weak.clone();
                 window.defer(cx, move |window, cx| {

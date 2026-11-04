@@ -177,6 +177,7 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "action" => Some(UiValue::Text("copy".into())),
         "section" => Some(UiValue::Text("output".into())),
         "value" => Some(UiValue::Text("sample".into())),
+        "setting" => Some(UiValue::Text("setting".into())),
         "reason" => Some(UiValue::Text("detail".into())),
         "path" => Some(UiValue::Text("/tmp/file".into())),
         "kind" => Some(UiValue::Text("tool".into())),
@@ -197,6 +198,8 @@ fn fixture(name: &str, number: i64) -> Option<UiValue> {
         "project" => Some(UiValue::Text("project".into())),
         "workspace" => Some(UiValue::Text("workspace".into())),
         "panel" => Some(UiValue::Text("panel".into())),
+        "coverage" => Some(UiValue::Text("coverage".into())),
+        "turn" => Some(UiValue::Text("turn".into())),
         "type" => Some(UiValue::Text("image/png".into())),
         _ => None,
     }

@@ -77,7 +77,25 @@ impl SessionPanel {
         })
     }
 
+    fn admit_image_import(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.resource.read(cx).images_available() {
+            return true;
+        }
+        let reason = if self.resource.read(cx).settings().is_some_and(|settings| {
+            settings.session_settings_required && settings.confirmed_lease.is_none()
+        }) {
+            MessageId::SessionImagesConnect
+        } else {
+            MessageId::SessionImagesUnavailable
+        };
+        self.set_notice(Some(SessionNotice::warning(UiText::message(reason))), cx);
+        false
+    }
+
     pub(super) fn select_images(&mut self, cx: &mut Context<Self>) {
+        if !self.admit_image_import(cx) {
+            return;
+        }
         let slot = self.composer_state.draft_binding.slot();
         let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: true,
@@ -105,6 +123,9 @@ impl SessionPanel {
         sources: Vec<ImageSource>,
         cx: &mut Context<Self>,
     ) {
+        if !self.admit_image_import(cx) {
+            return;
+        }
         for source in sources {
             let count = self.resource.read(cx).draft_images(slot.image_mode()).len()
                 + self
@@ -236,10 +257,28 @@ impl SessionPanel {
             let Some(loaded) = self.composer_state.attachments.jobs[index].loaded.take() else {
                 break;
             };
+            let mut images = self
+                .resource
+                .read(cx)
+                .draft_images(slot.image_mode())
+                .to_vec();
+            images.push(loaded.payload.clone());
+            let text = if self.composer_state.draft_binding.slot() == slot {
+                self.composer_state.composer.read(cx).value().to_string()
+            } else {
+                self.resource
+                    .read(cx)
+                    .drafts()
+                    .draft(slot.image_mode())
+                    .to_owned()
+            };
+            if let Err(error) = self.resource.read(cx).validate_input(&text, &images) {
+                self.composer_state.attachments.jobs[index].error =
+                    Some(crate::input_policy::input_error_message(error));
+                continue;
+            }
             self.composer_state.attachments.jobs.remove(index);
             self.resource.update(cx, |resource, cx| {
-                let mut images = resource.draft_images(slot.image_mode()).to_vec();
-                images.push(loaded.payload.clone());
                 resource.set_draft_images(slot.image_mode(), images);
                 cx.notify();
             });

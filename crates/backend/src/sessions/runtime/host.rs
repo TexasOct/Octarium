@@ -140,6 +140,13 @@ impl<F> SessionRuntimeHost<F> {
         });
     }
 
+    pub(crate) fn rebind_queue_id(&mut self, request: &str, sequence: std::num::NonZeroU64) {
+        *self
+            .queue_ids
+            .get_mut(request)
+            .expect("retained replay receipt") = sequence;
+    }
+
     /// Queue events contain only text, so they cannot retire attachment ownership.
     pub fn prompt_response(
         &mut self,
@@ -351,7 +358,10 @@ impl<F> SessionRuntimeHost<F> {
     /// A refusal never inserts a phantom request. Cursor metadata is captured
     /// from the exact accepted command, not inferred from the reply payload.
     pub fn accepted(&mut self, request_id: String, kind: String, cursor: bool) {
-        if matches!(kind.as_str(), "prompt" | "bash" | "clear_queue" | "abort") {
+        if matches!(
+            kind.as_str(),
+            "prompt" | "bash" | "clear_queue" | "resume_queue" | "abort"
+        ) {
             self.idle_since = None;
         }
         self.pending.insert(

@@ -51,6 +51,11 @@ fn output_only_native_items_never_invent_a_tool_call_or_fetch_external_content()
     let result = &messages[0];
     assert_eq!(result.role, MessageRole::ToolResult);
     assert_eq!(result.tool_name.as_deref(), Some("functions.exec_command"));
+    assert_eq!(result.state, Some(ActivityState::Succeeded));
+    assert_eq!(
+        result.result_presentation.as_ref().unwrap().state,
+        Some(ActivityState::Succeeded)
+    );
     assert!(
         result.tool_call_id.is_none(),
         "item id does not prove a native tool-call join"

@@ -316,6 +316,10 @@ pub enum RoutedEvent {
     /// the `clear_queue`/`abort` acknowledgements. This resource only hands the
     /// raw response back, so there is a single response decoder in the process.
     RpcResponse(Box<RpcResponse>),
+    /// Session-discovered facts without a command receipt.
+    SelectionChanged(Box<minipi_agent_protocol::SessionSelection>),
+    /// Exact queued occurrence dispatched after this resource admitted its owner.
+    PromptDispatched(minipi_agent_protocol::Receipt),
     /// The Pi process exited; the caller must release the runtime handle.
     RuntimeExited { code: Option<i32> },
     /// Nothing changed.
@@ -342,10 +346,15 @@ pub struct SessionResource {
     summary: SessionSummary,
     native_session_id: Option<SessionId>,
     runtime: RuntimeSlot,
+    permissions: Vec<minipi_domain::session::permission::PermissionRequest>,
+    /// Last expiry survives same-generation exit and snapshot coalescing.
+    permission_timeout: Option<(u64, String)>,
+    queue_state: Option<minipi_domain::session::queue::QueueState>,
     conversation: ConversationState,
-    /// Prompt-template commands Pi reported for this session. Only those become
-    /// display labels; extension commands execute without a user message.
-    prompt_commands: std::collections::HashSet<String>,
+    /// One complete current-generation inventory, shared by discovery and live
+    /// observations. None is unknown; Some(empty) is an observed replacement.
+    command_inventory: Option<minipi_agent_protocol::response::CommandInventory>,
+    command_inventory_version: u64,
     /// Slash commands this client submitted whose user message is still owed,
     /// keyed by the prompt version they belong to.
     pending_commands: std::collections::VecDeque<(u64, String)>,
@@ -359,6 +368,8 @@ pub struct SessionResource {
     transcript_revision: provenance::TranscriptRevision,
     /// Admission authority, separate from transcript row/cache invalidation.
     prompt_history_revision: u64,
+    /// Queue admission tolerates same-owner live appends, not history replacement.
+    queue_source_revision: u64,
     presentation: PresentationState,
     #[cfg(test)]
     scroll: TimelineScrollState,

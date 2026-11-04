@@ -1,0 +1,478 @@
+use std::time::{Duration, Instant};
+
+use minipi_acp::{
+    AcpStream, SessionOptions, StreamError, StreamEvent, StreamProjection,
+    protocol::{AcpAgentConfig, schema::v1 as acp},
+};
+use minipi_domain::{
+    ConversationState,
+    session::{
+        activity::ActivityState,
+        conversation::ConversationPhase,
+        event::SessionEvent,
+        message::{ContentBlock, MessageRole},
+    },
+};
+use serde_json::{Value, json};
+
+fn projector() -> (StreamProjection, ConversationState) {
+    let mut projection =
+        StreamProjection::new(acp::SessionId::new("session"), "attachment-1".into());
+    let mut state = ConversationState::default();
+    for event in projection
+        .begin_prompt(
+            1,
+            &[acp::ContentBlock::Text(acp::TextContent::new("hello"))],
+        )
+        .unwrap()
+    {
+        state.apply(event);
+    }
+    (projection, state)
+}
+
+fn update(
+    projection: &mut StreamProjection,
+    state: &mut ConversationState,
+    update: Value,
+) -> Vec<SessionEvent> {
+    let notification =
+        serde_json::from_value(json!({"sessionId":"session","update":update})).unwrap();
+    let events = projection.notification(&notification).unwrap();
+    for event in &events {
+        state.apply(event.clone());
+    }
+    events
+}
+
+fn text(value: &str) -> Value {
+    json!([{"type":"content","content":{"type":"text","text":value}}])
+}
+
+#[test]
+fn pending_partial_output_and_explicit_completion_share_the_existing_activity() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"call","title":"Read","name":"read_file","kind":"read","status":"pending","rawInput":{"path":"file.rs"}}),
+    );
+    let original = state.activities.values().next().unwrap().clone();
+    assert_eq!(original.state, ActivityState::Queued);
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"call","content":text("waiting output")}),
+    );
+    let activity = state.activities.values().next().unwrap();
+    assert_eq!(activity.state, ActivityState::Queued);
+    assert_eq!(
+        activity.output.as_deref(),
+        Some(&[ContentBlock::Text("waiting output".into())][..])
+    );
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"call","status":"in_progress","title":"Reading"}),
+    );
+    assert_eq!(
+        state.activities.values().next().unwrap().state,
+        ActivityState::Running
+    );
+    let terminal = json!({"sessionUpdate":"tool_call_update","toolCallId":"call","status":"completed","content":text("final")});
+    let events = update(&mut projection, &mut state, terminal.clone());
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                SessionEvent::ToolEnd {
+                    state: ActivityState::Succeeded,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    assert!(update(&mut projection, &mut state, terminal).is_empty());
+    let activity = state.activities.values().next().unwrap();
+    assert_eq!(activity.state, ActivityState::Succeeded);
+    assert_eq!(activity.id, original.id);
+    assert_eq!(activity.start_sequence, original.start_sequence);
+    assert!(activity.output_final);
+    assert_eq!(
+        activity.output.as_deref(),
+        Some(&[ContentBlock::Text("final".into())][..])
+    );
+}
+
+#[test]
+fn cancellation_preserves_domain_abort_semantics_and_prompt_identity() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","messageId":"message","content":{"type":"text","text":"partial"}}),
+    );
+    let events = projection
+        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)))
+        .unwrap();
+    let first_id = events
+        .iter()
+        .find_map(|event| match event {
+            SessionEvent::MessageEnd { message } => {
+                assert!(message.was_aborted());
+                assert_eq!(message.state, Some(ActivityState::Cancelled));
+                message.producer_message_id.clone()
+            }
+            _ => None,
+        })
+        .unwrap();
+    for event in events {
+        state.apply(event);
+    }
+    assert_eq!(
+        projection.begin_prompt(1, &[]).unwrap_err(),
+        StreamError::ReceiptMismatch
+    );
+    for event in projection.begin_prompt(2, &[]).unwrap() {
+        state.apply(event);
+    }
+    let events = update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"agent_message_chunk","messageId":"message","content":{"type":"text","text":"new turn"}}),
+    );
+    let next_id = events
+        .iter()
+        .find_map(|event| match event {
+            SessionEvent::MessageStart { message } => message.producer_message_id.clone(),
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(
+        first_id, next_id,
+        "message identity includes the owning accepted prompt"
+    );
+}
+
+#[test]
+fn completed_snapshots_and_failed_receipts_enter_as_real_terminal_tool_events() {
+    for (status, expected) in [
+        ("completed", ActivityState::Succeeded),
+        ("failed", ActivityState::Failed),
+    ] {
+        let (mut projection, mut state) = projector();
+        let events = update(
+            &mut projection,
+            &mut state,
+            json!({"sessionUpdate":"tool_call","toolCallId":"call","title":"Execute","kind":"execute","status":status,"content":text("receipt")}),
+        );
+        assert_eq!(state.activities.values().next().unwrap().state, expected);
+        assert!(events.iter().any(|event| matches!(event, SessionEvent::ToolEnd { state, execution_duration: None, .. } if *state == expected)));
+        let results: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::EntryAppended { entry } => match &entry.kind {
+                    minipi_domain::session::history::SessionEntryKind::Message(message)
+                        if message.role == MessageRole::ToolResult =>
+                    {
+                        Some(message)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0].blocks,
+            vec![ContentBlock::Text("receipt".into())]
+        );
+        assert_eq!(results[0].is_error, expected == ActivityState::Failed);
+    }
+}
+
+#[test]
+fn codex_terminal_metadata_appends_output_without_becoming_a_process_or_outcome() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"call","title":"Command","kind":"execute","status":"in_progress","content":[{"type":"terminal","terminalId":"terminal"}],"_meta":{"terminal_info":{"terminal_id":"terminal","cwd":"/tmp"}}}),
+    );
+    for _ in 0..2 {
+        update(
+            &mut projection,
+            &mut state,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call","_meta":{"terminal_output_delta":{"terminal_id":"terminal","data":"same chunk"}}}),
+        );
+    }
+    let activity = state.activities.values().next().unwrap();
+    assert_eq!(
+        activity.output.as_deref(),
+        Some(&[ContentBlock::Text("same chunksame chunk".into())][..])
+    );
+    assert_eq!(activity.state, ActivityState::Running);
+    assert!(
+        activity.presentation.as_ref().unwrap().terminal.is_none(),
+        "terminal ID is not a process handle"
+    );
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"call","_meta":{"terminal_exit":{"terminal_id":"terminal","exit_code":7,"signal":null}}}),
+    );
+    assert_eq!(
+        state.activities.values().next().unwrap().state,
+        ActivityState::Running,
+        "exit metadata does not substitute for ACP tool status"
+    );
+    let terminal =
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"call","status":"failed"});
+    update(&mut projection, &mut state, terminal.clone());
+    assert!(update(&mut projection, &mut state, terminal).is_empty());
+    assert_eq!(
+        state.activities.values().next().unwrap().state,
+        ActivityState::Failed
+    );
+    assert_eq!(
+        state.activities.values().next().unwrap().output.as_deref(),
+        Some(&[ContentBlock::Text("same chunksame chunk".into())][..])
+    );
+}
+
+#[test]
+fn known_read_tool_accepts_terminal_metadata_without_a_terminal_content_reference() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"read-command","title":"Read source","kind":"read","status":"in_progress","name":"exec_command"}),
+    );
+    let id = state.activities.keys().next().unwrap().clone();
+    for _ in 0..2 {
+        update(
+            &mut projection,
+            &mut state,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"read-command","_meta":{"terminal_output_delta":{"terminal_id":"read-command","data":"same line\n"}}}),
+        );
+    }
+    let activity = &state.activities[&id];
+    assert_eq!(
+        activity.output.as_deref(),
+        Some(&[ContentBlock::Text("same line\nsame line\n".into())][..])
+    );
+    assert_eq!(activity.state, ActivityState::Running);
+    assert!(activity.presentation.as_ref().unwrap().terminal.is_none());
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"read-command","_meta":{"terminal_exit":{"terminal_id":"read-command","exit_code":0}}}),
+    );
+    assert_eq!(state.activities[&id].state, ActivityState::Running);
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"read-command","status":"completed"}),
+    );
+    assert_eq!(state.activities[&id].state, ActivityState::Succeeded);
+    assert_eq!(
+        state.activities[&id].output.as_deref(),
+        Some(&[ContentBlock::Text("same line\nsame line\n".into())][..])
+    );
+    let orphan = serde_json::from_value(json!({"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"missing","_meta":{"terminal_output_delta":{"terminal_id":"read-command","data":"foreign"}}}})).unwrap();
+    assert_eq!(
+        projection.notification(&orphan).unwrap_err(),
+        StreamError::OrphanTool
+    );
+}
+
+#[test]
+fn interleaved_message_ids_restore_the_correct_stream_and_commit_once() {
+    let (mut projection, mut state) = projector();
+    for (id, value, thought) in [
+        ("a", "thinking", true),
+        ("b", "other", false),
+        ("a", "answer", false),
+    ] {
+        update(
+            &mut projection,
+            &mut state,
+            json!({"sessionUpdate":if thought {"agent_thought_chunk"} else {"agent_message_chunk"},"messageId":id,"content":{"type":"text","text":value}}),
+        );
+    }
+    let response = Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
+    let events = projection.finish_prompt(1, &response).unwrap();
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|event| {
+            if let SessionEvent::MessageEnd { message } = event {
+                Some(message)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(
+        messages[0].blocks,
+        vec![
+            ContentBlock::Thinking("thinking".into()),
+            ContentBlock::Text("answer".into())
+        ]
+    );
+    assert_eq!(messages[1].blocks, vec![ContentBlock::Text("other".into())]);
+    for event in events {
+        state.apply(event);
+    }
+    assert_eq!(
+        state.timeline.len(),
+        3,
+        "one user and two exact assistant messages"
+    );
+    assert_eq!(state.phase, ConversationPhase::Settled);
+}
+
+#[test]
+fn settlement_cannot_finish_a_running_tool_and_late_updates_keep_its_identity() {
+    let (mut projection, mut state) = projector();
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call","toolCallId":"background","title":"Background","status":"in_progress"}),
+    );
+    let id = state.activities.keys().next().unwrap().clone();
+    for event in projection
+        .finish_prompt(1, &Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
+        .unwrap()
+    {
+        state.apply(event);
+    }
+    assert_eq!(state.phase, ConversationPhase::Settled);
+    assert_eq!(state.activities[&id].state, ActivityState::Running);
+    update(
+        &mut projection,
+        &mut state,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"background","status":"failed","content":text("late failure")}),
+    );
+    assert_eq!(state.activities[&id].state, ActivityState::Failed);
+    let foreign = serde_json::from_value(json!({"sessionId":"foreign","update":{"sessionUpdate":"tool_call_update","toolCallId":"background","status":"completed"}})).unwrap();
+    assert_eq!(
+        projection.notification(&foreign).unwrap_err(),
+        StreamError::ForeignSession
+    );
+    let orphan = serde_json::from_value(json!({"sessionId":"session","update":{"sessionUpdate":"tool_call_update","toolCallId":"missing","status":"completed"}})).unwrap();
+    assert_eq!(
+        projection.notification(&orphan).unwrap_err(),
+        StreamError::OrphanTool
+    );
+}
+
+#[test]
+fn session_usage_is_absolute_without_inventing_model_identity_or_consumption() {
+    let mut projection =
+        StreamProjection::new(acp::SessionId::new("session"), "usage-attachment".into());
+    let mut state = ConversationState::default();
+    for (used, size) in [(42, 1000), (42, 1000), (0, 0)] {
+        let events = update(
+            &mut projection,
+            &mut state,
+            json!({
+                "sessionUpdate":"usage_update", "used":used, "size":size,
+                "cost":{"amount":1.25,"currency":"USD"}
+            }),
+        );
+        assert!(matches!(events.as_slice(), [SessionEvent::UsageUpdated(_)]));
+        let usage = state.usage.as_ref().unwrap();
+        assert_eq!(usage.context_tokens, Some(used));
+        assert_eq!(usage.context_window, Some(size));
+        assert_eq!(usage.counters_available, Some(false));
+        assert!(usage.provider.is_none() && usage.model.is_none());
+        assert_eq!(usage.total.total, 0);
+        assert_eq!(usage.raw["cost"]["currency"], "USD");
+        assert!(state.timeline.is_empty());
+    }
+    assert_eq!(
+        state
+            .usage
+            .as_ref()
+            .unwrap()
+            .observation
+            .as_ref()
+            .unwrap()
+            .sequence,
+        3
+    );
+    let foreign = serde_json::from_value(json!({"sessionId":"foreign", "update":{
+        "sessionUpdate":"usage_update", "used":900, "size":1000
+    }}))
+    .unwrap();
+    assert_eq!(
+        projection.notification(&foreign).unwrap_err(),
+        StreamError::ForeignSession
+    );
+    assert_eq!(state.context_tokens, Some(0));
+    // Replaced evidence is not an ever-growing transcript allocation.
+    for _ in 0..10_000 {
+        update(
+            &mut projection,
+            &mut state,
+            json!({"sessionUpdate":"usage_update", "used":2, "size":10}),
+        );
+    }
+    assert_eq!(state.context_tokens, Some(2));
+    assert_eq!(state.usage.as_ref().unwrap().total.total, 0);
+}
+
+#[path = "stream/guardian_review.rs"]
+mod guardian_review;
+
+#[test]
+fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder() {
+    for (mode, expected) in [
+        ("complete", ActivityState::Succeeded),
+        ("failed", ActivityState::Failed),
+    ] {
+        let config = AcpAgentConfig::new("python3").args([
+            format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
+            mode.into(),
+        ]);
+        let mut stream = AcpStream::connect(
+            config,
+            SessionOptions::new(std::env::current_dir().unwrap()),
+            format!("scope-{mode}"),
+        )
+        .unwrap();
+        stream
+            .prompt(vec![acp::ContentBlock::Text(acp::TextContent::new(
+                "hello",
+            ))])
+            .unwrap();
+        let mut state = ConversationState::default();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut finished = false;
+        while !finished || state.phase != ConversationPhase::Settled {
+            for event in stream.poll() {
+                match event {
+                    StreamEvent::Session(event) => state.apply(event),
+                    StreamEvent::ImportedHistoryEntry(entry) => {
+                        state.apply(SessionEvent::EntryAppended { entry: *entry })
+                    }
+                    StreamEvent::Refused(error) => panic!("stream refused: {error}"),
+                    StreamEvent::Source(minipi_acp::Event::PromptFinished {
+                        result: Ok(_),
+                        ..
+                    }) => finished = true,
+                    _ => {}
+                }
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(state.activities.len(), 1);
+        assert_eq!(state.activities.values().next().unwrap().state, expected);
+        assert!(state.activities.values().next().unwrap().output_final);
+        stream.shutdown(Duration::from_secs(3)).unwrap();
+    }
+}
