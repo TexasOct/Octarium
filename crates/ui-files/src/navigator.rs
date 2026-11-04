@@ -51,7 +51,16 @@ struct DirectoryOutcome {
     result: Result<Vec<WorkspaceNode>, WorkspaceError>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GitDecoration {
+    pub marker: SharedString,
+    pub conflict: bool,
+    pub tone: Option<crate::git::model::GitTone>,
+}
+
 pub struct FilesNavigator {
+    git: Rc<BTreeMap<WorkspaceFileId, GitDecoration>>,
+    git_rows: Rc<BTreeMap<SharedString, GitDecoration>>,
     copy: FilesCopy,
     model: FilesTreeModel,
     tree: Entity<TreeState>,
@@ -81,6 +90,30 @@ pub struct FilesNavigator {
 }
 
 impl FilesNavigator {
+    pub(crate) fn set_git(
+        &mut self,
+        git: BTreeMap<WorkspaceFileId, GitDecoration>,
+        cx: &mut Context<Self>,
+    ) {
+        if *self.git != git {
+            self.git = Rc::new(git);
+            self.sync_git_rows();
+            cx.notify();
+        }
+    }
+    fn sync_git_rows(&mut self) {
+        self.git_rows = Rc::new(
+            self.paths_by_id
+                .iter()
+                .filter_map(|(id, path)| match path {
+                    FilesTreePath::Entry(file) => {
+                        self.git.get(file).cloned().map(|badge| (id.clone(), badge))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        );
+    }
     pub fn new(
         service: WorkspaceService,
         root_name: impl Into<String>,
@@ -158,6 +191,8 @@ impl FilesNavigator {
         });
         let root_request = manual.then(|| model.begin_root_load().expect("active root"));
         let mut navigator = Self {
+            git: Rc::new(BTreeMap::new()),
+            git_rows: Rc::new(BTreeMap::new()),
             copy: english_copy(),
             model,
             tree,
@@ -472,6 +507,7 @@ impl FilesNavigator {
             .flat_map(|root| root.children)
             .map(|item| self.project(item))
             .collect::<Vec<_>>();
+        self.sync_git_rows();
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             tree.set_selected_index(selected.and_then(|selected| tree.index_of(&selected)), cx);
@@ -581,6 +617,7 @@ impl Render for FilesNavigator {
         let rows = FileRows {
             navigator: cx.entity().downgrade(),
             rows: self.rows_by_id.clone(),
+            decorations: self.git_rows.clone(),
             copy: self.copy.clone(),
         };
         let tree = Tree::new(&self.tree, move |ix, entry, selected, window, cx| {
@@ -635,7 +672,31 @@ impl Render for FilesNavigator {
 struct FileRows {
     navigator: gpui_kit::WeakEntity<FilesNavigator>,
     rows: Rc<BTreeMap<SharedString, (TreeProjectionKind, bool)>>,
+    decorations: Rc<BTreeMap<SharedString, GitDecoration>>,
     copy: FilesCopy,
+}
+
+/// Shared tree artwork path for file browsing and captured-commit changes.
+/// No duplicate icon associations/cache are introduced by the diff page.
+pub(crate) fn tree_icon_element(
+    name: &str,
+    folder: bool,
+    expanded: bool,
+    window: &Window,
+    cx: &App,
+) -> Option<gpui_kit::AnyElement> {
+    let glyph_size = minipi_ui_theme::typography::INTERFACE_ICON;
+    let image = icon_image(
+        if folder {
+            FileTreeIcon::folder(name, expanded)
+        } else {
+            FileTreeIcon::file(name)
+        },
+        glyph_size.to_pixels(window.rem_size()),
+        window,
+        cx,
+    )?;
+    Some(gpui_kit::img(image).size(glyph_size).into_any_element())
 }
 
 /// Dock tab identity for one file. It resolves through the same Atom Material
@@ -671,6 +732,7 @@ fn render_row(
     let FileRows {
         navigator,
         rows,
+        decorations,
         copy,
     } = presentation;
     let navigator = navigator.clone();
@@ -715,7 +777,17 @@ fn render_row(
     let typography = minipi_ui_theme::typography::FILE_TREE_LABEL;
     let glyph_size = minipi_ui_theme::typography::INTERFACE_ICON;
     let image = icon_image(icon, glyph_size.to_pixels(window.rem_size()), window, cx);
-    let tooltip = format!("{label} — {tooltip}");
+    let decoration = decorations.get(&id).filter(|_| {
+        matches!(
+            rows.get(&id),
+            Some((TreeProjectionKind::Directory | TreeProjectionKind::File, _))
+        )
+    });
+    let status = decoration
+        .map(|badge| format!(" · Git {}", badge.marker))
+        .unwrap_or_default();
+    let accessible = format!("{label}{status}");
+    let tooltip = format!("{label} — {tooltip}{status}");
     let empty_folder =
         matches!(rows.get(&id), Some((TreeProjectionKind::Directory, _))) && !entry.is_folder();
     let expanded = entry.is_expanded();
@@ -726,7 +798,7 @@ fn render_row(
         .rounded(relative(ROW_RADIUS))
         .py_0()
         .min_w_0()
-        .accessibility_label(label.clone())
+        .accessibility_label(accessible)
         // The outer stock tree item cannot advertise disclosure for a leaf.
         // Expose the real row control as an expansion button, not a second,
         // nested TreeItem; selection and tree focus remain owned by Kit.
@@ -775,6 +847,9 @@ fn render_row(
                         .min_w_0()
                         .text_size(typography.size)
                         .line_height(typography.line_height)
+                        .when_some(decoration.and_then(|badge| badge.tone), |name, tone| {
+                            name.text_color(tone.color(&tokens))
+                        })
                         .truncate()
                         .child(label),
                 ),

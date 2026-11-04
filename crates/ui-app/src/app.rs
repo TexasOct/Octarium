@@ -546,6 +546,13 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             features
                 .files
                 .set_visible(self.shell.read(cx).files_visible(), window, cx);
+            // Files also consumes Git observation colors; Subagents/closed
+            // drawer do not initiate background Git refreshes.
+            features.files.set_git_visible(
+                self.shell.read(cx).git_visible() || self.shell.read(cx).files_visible(),
+                window,
+                cx,
+            );
         }
     }
 

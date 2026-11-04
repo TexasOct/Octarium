@@ -29,6 +29,19 @@ pub fn quiet_action(id: impl Into<ElementId>) -> Button {
     action(id).ghost()
 }
 
+/// Quiet title-bar context trigger on the main surface. Callers supply content
+/// and popover state; Kit retains activation, keyboard and focus behavior.
+#[inline]
+pub fn context_trigger(id: impl Into<ElementId>, tokens: &MaterialTokens, cx: &App) -> Button {
+    quiet_action(id).custom(
+        ButtonCustomVariant::new(cx)
+            .color(tokens.surface)
+            .foreground(tokens.on_surface_variant)
+            .hover(tokens.hover)
+            .active(tokens.surface_container_high),
+    )
+}
+
 /// Neutral choice inside an inset segmented track. The caller owns the selected
 /// value, accessible content and activation; Kit retains focus and keyboard input.
 #[inline]

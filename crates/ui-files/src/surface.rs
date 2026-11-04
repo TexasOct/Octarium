@@ -81,6 +81,7 @@ pub enum FilesChange {
     Opened(WorkspaceFileId),
     Closed(WorkspaceFileId),
     Selected(Option<WorkspaceFileId>),
+    GitCommitOpen(Box<crate::git::host::CommitOpenRequest>),
     Released,
 }
 pub type FilesEventSink = Rc<dyn Fn(FilesEvent, &mut Window, &mut App)>;
@@ -89,9 +90,12 @@ pub struct FilesCapture {
     batch: DraftBatch,
 }
 struct Owner {
+    git_owner: Rc<()>,
     workspace: WorkspaceId,
     factory: Arc<dyn FilePolicyFactory>,
     navigator: Entity<FilesNavigator>,
+    git: Option<Entity<crate::git::GitPane>>,
+    git_context: Option<Entity<crate::git::context::GitContext>>,
     resources: BTreeMap<WorkspaceFileId, Entity<RetainedEditor>>,
     order: Vec<WorkspaceFileId>,
     incarnations: BTreeMap<WorkspaceFileId, u64>,
@@ -167,9 +171,12 @@ impl FilesSurface {
                 .expect("validated workspace")
             });
             Owner {
+                git_owner: Rc::new(()),
                 workspace,
                 factory,
                 navigator,
+                git: None,
+                git_context: None,
                 resources: BTreeMap::new(),
                 order: Vec::new(),
                 incarnations: BTreeMap::new(),
@@ -195,6 +202,106 @@ impl FilesSurface {
             }
         });
         Ok(Self { owner })
+    }
+    /// Install one memory-only job producer for this exact workspace. Git is
+    /// optional: file browsing never depends on repository availability.
+    pub fn attach_git(
+        &self,
+        workspace: minipi_api::WorkspaceKey,
+        service: Arc<dyn crate::git::GitService>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(root) = self.root(cx) else {
+            return;
+        };
+        if self.owner.read(cx).workspace != workspace.workspace {
+            return;
+        }
+        let owner = self.owner.downgrade();
+        let dirty_owner = owner.clone();
+        let open = Rc::new(
+            move |file: WorkspaceFileId, window: &mut Window, cx: &mut App| {
+                let _ = owner.update(cx, |owner, cx| owner.open(file, true, window, cx));
+            },
+        );
+        let dirty = Rc::new(move |file: &WorkspaceFileId, cx: &App| {
+            // Git paths can be symlink aliases for an already-open canonical
+            // editor. Until resolution proves correspondence, conservatively
+            // refuse a write while any workspace editor has unsaved work.
+            let _ = file;
+            dirty_owner.upgrade().is_none_or(|owner| {
+                owner
+                    .read(cx)
+                    .resources
+                    .values()
+                    .any(|editor| editor.read(cx).status().status.is_dirty())
+            })
+        });
+        self.owner.update(cx, |owner, cx| {
+            if owner.git.is_some() {
+                return;
+            }
+            let navigator = owner.navigator.clone();
+            let pane = cx.new(|cx| {
+                crate::git::GitPane::new(
+                    service,
+                    navigator,
+                    crate::git::GitScope { root, workspace },
+                    open,
+                    dirty,
+                    window,
+                    cx,
+                )
+            });
+            let weak = cx.weak_entity();
+            let token = owner.git_owner.clone();
+            pane.update(cx, |pane, cx| {
+                pane.initialize(cx);
+                pane.dock_open = Some(Rc::new(move |mut request, window, cx| {
+                    request.owner = token.clone();
+                    let _ = weak.update(cx, |owner, cx| {
+                        if !owner.closed {
+                            owner.emit(FilesChange::GitCommitOpen(Box::new(request)), window, cx);
+                        }
+                    });
+                }));
+            });
+            let context = cx.new(|cx| crate::git::context::GitContext::new(pane.clone(), cx));
+            owner.git = Some(pane);
+            owner.git_context = Some(context);
+            cx.notify();
+        });
+    }
+    pub fn validate_commit_request(
+        &self,
+        request: &crate::git::host::CommitOpenRequest,
+        cx: &App,
+    ) -> Result<(), String> {
+        let owner = self.owner.read(cx);
+        if owner.closed
+            || owner.workspace != request.target.workspace.workspace
+            || !Rc::ptr_eq(&owner.git_owner, &request.owner)
+        {
+            return Err("commit request belongs to another Files owner".into());
+        }
+        Ok(())
+    }
+    pub fn commit_page(
+        &self,
+        request: crate::git::host::CommitOpenRequest,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<crate::git::host::CommitPage, String> {
+        self.validate_commit_request(&request, cx)?;
+        Ok(crate::git::host::CommitPage::new(request, window, cx))
+    }
+    pub fn git_context(&self, cx: &App) -> Option<AnyView> {
+        self.owner
+            .read(cx)
+            .git_context
+            .as_ref()
+            .map(|view| view.clone().into())
     }
     pub fn image_loader(&self, base: std::path::PathBuf, cx: &App) -> Option<crate::ImageLoader> {
         let loader = self.owner.read(cx).factory.image_loader()?;
@@ -232,6 +339,12 @@ impl FilesSurface {
     }
     /// Selection authority is independent of retained editor/dock lifetime.
     pub fn set_active(&self, active: bool, window: &mut Window, cx: &mut App) {
+        if !active && let Some(context) = self.owner.read(cx).git_context.clone() {
+            context.update(cx, |context, cx| context.close(cx));
+        }
+        if let Some(git) = self.owner.read(cx).git.clone() {
+            git.update(cx, |git, cx| git.set_active(active, window, cx));
+        }
         self.owner
             .read(cx)
             .navigator
@@ -250,6 +363,18 @@ impl FilesSurface {
     }
     pub fn mount(&self) -> AnyView {
         self.owner.clone().into()
+    }
+    pub fn git_mount(&self, cx: &App) -> Option<AnyView> {
+        self.owner
+            .read(cx)
+            .git
+            .as_ref()
+            .map(|git| git.clone().into())
+    }
+    pub fn set_git_visible(&self, visible: bool, window: &mut Window, cx: &mut App) {
+        if let Some(git) = self.owner.read(cx).git.clone() {
+            git.update(cx, |git, cx| git.set_visible(visible, window, cx));
+        }
     }
     pub fn set_panel_copy(&self, copy: crate::editor::FilesPanelCopy, cx: &mut App) {
         self.owner.update(cx, |owner, cx| {
@@ -274,6 +399,9 @@ impl FilesSurface {
     ) {
         let copy = crate::copy::localized_copy(locale);
         self.owner.update(cx, |owner, cx| {
+            if let Some(git) = &owner.git {
+                git.update(cx, |git, cx| git.set_locale(locale, cx));
+            }
             owner
                 .navigator
                 .update(cx, |navigator, cx| navigator.set_copy(copy, cx));
@@ -559,12 +687,7 @@ impl FilesSurface {
                     continue;
                 }
                 if existing.is_none() {
-                    let observed = file.clone();
-                    let id = resource.entity_id();
-                    let observer = cx.observe_in(&resource, window, move |owner, _, window, cx| {
-                        owner.finish_ready(&observed, id, window, cx);
-                        cx.notify();
-                    });
+                    let observer = owner.observe_editor(&file, &resource, window, cx);
                     owner.observers.insert(file.clone(), observer);
                     owner.resources.insert(file.clone(), resource);
                     owner.resources[&file].update(cx, |resource, cx| {
@@ -696,6 +819,15 @@ impl FilesSurface {
 impl FilesCapture {
     /// Check the original all-files capture before an irreversible native commit.
     pub fn preflight(&self, cx: &App) -> Result<(), String> {
+        if self
+            .owner
+            .read(cx)
+            .git
+            .as_ref()
+            .is_some_and(|git| git.read(cx).is_writing())
+        {
+            return Err("Git write is still completing; wait before closing the workspace".into());
+        }
         let current = self
             .owner
             .read(cx)
@@ -713,9 +845,21 @@ impl FilesCapture {
         cx: &mut App,
     ) -> Result<(), String> {
         self.owner.update(cx, |owner, cx| {
+            if owner
+                .git
+                .as_ref()
+                .is_some_and(|git| git.read(cx).is_writing())
+            {
+                return Err(
+                    "Git write is still completing; wait before closing the workspace".into(),
+                );
+            }
             let current: Vec<_> = owner.resources.values().cloned().collect();
             self.batch.release(&current, receipts, cx)?;
             owner.closed = true;
+            if let Some(git) = &owner.git {
+                git.update(cx, |git, _| git.retire());
+            }
             owner.pending.clear();
             owner.closing.clear();
             owner.observers.clear();
@@ -735,6 +879,29 @@ impl FilesCapture {
     }
 }
 impl Owner {
+    fn observe_editor(
+        &self,
+        file: &WorkspaceFileId,
+        resource: &Entity<RetainedEditor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let observed = file.clone();
+        let id = resource.entity_id();
+        let mut was_saving = false;
+        cx.observe_in(resource, window, move |owner, resource, window, cx| {
+            let state = resource.read(cx).status().status;
+            if was_saving
+                && state == EditorStatus::Clean
+                && let Some(git) = &owner.git
+            {
+                git.update(cx, |git, cx| git.refresh(window, cx));
+            }
+            was_saving = state == EditorStatus::Saving;
+            owner.finish_ready(&observed, id, window, cx);
+            cx.notify();
+        })
+    }
     fn language_command(
         file: WorkspaceFileId,
         id: gpui_kit::EntityId,
@@ -1100,12 +1267,7 @@ impl Owner {
                         }
                     };
                     let resource = cx.new(|cx| RetainedEditor::new(policy, window, cx));
-                    let observed = canonical.clone();
-                    let id = resource.entity_id();
-                    let observer = cx.observe_in(&resource, window, move |owner, _, window, cx| {
-                        owner.finish_ready(&observed, id, window, cx);
-                        cx.notify();
-                    });
+                    let observer = owner.observe_editor(&canonical, &resource, window, cx);
                     owner.observers.insert(canonical.clone(), observer);
                     owner.resources.insert(canonical.clone(), resource.clone());
                     resource.update(cx, |resource, cx| {

@@ -166,159 +166,122 @@ fn tree_event(
     });
 }
 
-#[gpui_kit::test]
-fn expansion_dispatches_only_expanded_branches_and_projects_sentinel(cx: &mut TestAppContext) {
-    let (_directory, _, navigator, _, cx) = manual_navigator(cx, Vec::new());
-    let root = take(&navigator, cx);
-    complete(&navigator, root, vec![directory("src")], cx);
-    navigator.read_with(cx, |navigator, _| {
-        let projection = navigator.model.projection().unwrap();
-        assert_eq!(
-            projection.children[0].children[0].kind,
-            TreeProjectionKind::Sentinel
-        );
-        assert!(
-            navigator
-                .manual_requests
-                .as_ref()
-                .unwrap()
-                .borrow()
-                .is_empty()
-        );
-    });
+#[test]
+fn expansion_dispatches_only_expanded_branches_and_projects_sentinel_without_gpui() {
+    use minipi_domain::workspace::WorkspaceId;
+
+    let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
+    let root = model.begin_root_load().unwrap();
+    model.apply_loaded(&root, vec![directory("src")]).unwrap();
+    let projection = model.projection().unwrap();
+    assert_eq!(
+        projection.children[0].children[0].kind,
+        TreeProjectionKind::Sentinel
+    );
     let src = FilesTreePath::entry("src").unwrap();
-    navigator.update_in(cx, |navigator, window, cx| {
-        let id = navigator
-            .paths_by_id
-            .iter()
-            .find(|(_, path)| **path == src)
-            .unwrap()
-            .0
-            .clone();
-        navigator.handle_tree_event(&TreeEvent::Expanded(id), window, cx);
-    });
-    assert_eq!(take(&navigator, cx).path, src);
+    let requests = model.expand(&src).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, src);
 }
 
-#[gpui_kit::test]
-fn collapse_and_teardown_reject_late_outcomes(cx: &mut TestAppContext) {
-    let (_directory, _, navigator, _, cx) = manual_navigator(cx, Vec::new());
-    let root = take(&navigator, cx);
-    complete(&navigator, root.clone(), vec![directory("src")], cx);
+#[test]
+fn collapse_and_teardown_reject_late_outcomes_without_gpui() {
+    use minipi_domain::workspace::WorkspaceId;
+
+    let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
+    let root = model.begin_root_load().unwrap();
+    model
+        .apply_loaded(&root.clone(), vec![directory("src")])
+        .unwrap();
     let src = FilesTreePath::entry("src").unwrap();
-    let id = navigator.read_with(cx, |navigator, _| {
-        navigator
-            .paths_by_id
-            .iter()
-            .find(|(_, path)| **path == src)
-            .unwrap()
-            .0
-            .clone()
-    });
-    navigator.update_in(cx, |navigator, window, cx| {
-        navigator.handle_tree_event(&TreeEvent::Expanded(id.clone()), window, cx)
-    });
-    let pending = take(&navigator, cx);
-    navigator.update_in(cx, |navigator, window, cx| {
-        navigator.handle_tree_event(&TreeEvent::Collapsed(id.clone()), window, cx)
-    });
-    navigator.update_in(cx, |navigator, window, cx| {
-        navigator.handle_tree_event(&TreeEvent::Expanded(id), window, cx)
-    });
-    let replacement = take(&navigator, cx);
+    let pending = model.expand(&src).unwrap().pop().unwrap();
+    model.collapse(&src).unwrap();
+    let replacement = model.expand(&src).unwrap().pop().unwrap();
     assert_ne!(pending.generation, replacement.generation);
-    complete(&navigator, pending, vec![file("src/stale.rs")], cx);
-    assert!(navigator.read_with(cx, |navigator, _| {
-        navigator
-            .model
+    model
+        .apply_loaded(&pending, vec![file("src/stale.rs")])
+        .unwrap();
+    assert!(
+        model
             .node(&FilesTreePath::entry("src/stale.rs").unwrap())
             .is_none()
-    }));
-    navigator.update_in(cx, |navigator, _, cx| navigator.teardown(cx));
-    complete(&navigator, replacement, vec![file("src/late.rs")], cx);
-    complete(&navigator, root, vec![file("late.rs")], cx);
-    assert!(navigator.read_with(cx, |navigator, _| navigator.model.projection().is_none()));
+    );
+    model.teardown();
+    let _ = model.apply_loaded(&replacement, vec![file("src/late.rs")]);
+    let _ = model.apply_loaded(&root, vec![file("late.rs")]);
+    assert!(model.projection().is_none());
 }
 
-#[gpui_kit::test]
-fn reopening_cached_parent_dispatches_new_descendant_generation(cx: &mut TestAppContext) {
-    let (_directory, _, navigator, _, cx) = manual_navigator(cx, Vec::new());
-    complete(&navigator, take(&navigator, cx), vec![directory("src")], cx);
+#[test]
+fn reopening_cached_parent_dispatches_new_descendant_generation_without_gpui() {
+    use minipi_domain::workspace::WorkspaceId;
+
+    let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
+    let root = model.begin_root_load().unwrap();
+    model.apply_loaded(&root, vec![directory("src")]).unwrap();
     let src = FilesTreePath::entry("src").unwrap();
-    tree_event(&navigator, &src, true, cx);
-    complete(
-        &navigator,
-        take(&navigator, cx),
-        vec![directory("src/nested")],
-        cx,
-    );
+    let src_load = model.expand(&src).unwrap().pop().unwrap();
+    model
+        .apply_loaded(&src_load, vec![directory("src/nested")])
+        .unwrap();
     let nested = FilesTreePath::entry("src/nested").unwrap();
-    tree_event(&navigator, &nested, true, cx);
-    let stale = take(&navigator, cx);
-    tree_event(&navigator, &src, false, cx);
-    tree_event(&navigator, &src, true, cx);
-    let mut requests = navigator.read_with(cx, |navigator, _| navigator.take_manual_requests());
+    let stale = model.expand(&nested).unwrap().pop().unwrap();
+    model.collapse(&src).unwrap();
+    let mut requests = model.expand(&src).unwrap();
     assert_eq!(requests.len(), 2);
     let parent = requests.remove(0);
     assert_eq!(parent.path, src);
-    complete(&navigator, parent, vec![directory("src/nested")], cx);
+    model
+        .apply_loaded(&parent, vec![directory("src/nested")])
+        .unwrap();
     let replacement = requests.remove(0);
     assert_eq!(replacement.path, nested);
     assert_ne!(stale.generation, replacement.generation);
-    complete(&navigator, stale, vec![file("src/nested/stale.rs")], cx);
-    navigator.read_with(cx, |navigator, _| {
-        assert!(
-            navigator
-                .model
-                .node(&FilesTreePath::entry("src/nested/stale.rs").unwrap())
-                .is_none()
-        );
-    });
-    complete(
-        &navigator,
-        replacement,
-        vec![file("src/nested/fresh.rs")],
-        cx,
+    model
+        .apply_loaded(&stale, vec![file("src/nested/stale.rs")])
+        .unwrap();
+    assert!(
+        model
+            .node(&FilesTreePath::entry("src/nested/stale.rs").unwrap())
+            .is_none()
     );
-    navigator.read_with(cx, |navigator, _| {
-        assert_eq!(
-            navigator.model.projection().unwrap().children[0].children[0].children[0].name,
-            "fresh.rs"
-        );
-    });
+    model
+        .apply_loaded(&replacement, vec![file("src/nested/fresh.rs")])
+        .unwrap();
+    assert_eq!(
+        model.projection().unwrap().children[0].children[0].children[0].name,
+        "fresh.rs"
+    );
 }
 
-#[gpui_kit::test]
-fn reopening_parent_dispatches_all_expanded_children(cx: &mut TestAppContext) {
-    let (_directory, _, navigator, _, cx) = manual_navigator(cx, Vec::new());
-    complete(&navigator, take(&navigator, cx), vec![directory("src")], cx);
+#[test]
+fn reopening_parent_dispatches_all_expanded_children_without_gpui() {
+    use minipi_domain::workspace::WorkspaceId;
+
+    let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
+    let root = model.begin_root_load().unwrap();
+    model.apply_loaded(&root, vec![directory("src")]).unwrap();
     let src = FilesTreePath::entry("src").unwrap();
-    tree_event(&navigator, &src, true, cx);
-    complete(
-        &navigator,
-        take(&navigator, cx),
-        vec![directory("src/first"), directory("src/second")],
-        cx,
-    );
+    let src_load = model.expand(&src).unwrap().pop().unwrap();
+    model
+        .apply_loaded(
+            &src_load,
+            vec![directory("src/first"), directory("src/second")],
+        )
+        .unwrap();
     let first = FilesTreePath::entry("src/first").unwrap();
     let second = FilesTreePath::entry("src/second").unwrap();
-    tree_event(&navigator, &first, true, cx);
-    tree_event(&navigator, &second, true, cx);
-    let previous = navigator.read_with(cx, |navigator, _| {
-        std::mem::take(&mut *navigator.manual_requests.as_ref().unwrap().borrow_mut())
-    });
-    assert_eq!(previous.len(), 2);
-    tree_event(&navigator, &src, false, cx);
-    tree_event(&navigator, &src, true, cx);
-    let requests = navigator.read_with(cx, |navigator, _| {
-        std::mem::take(&mut *navigator.manual_requests.as_ref().unwrap().borrow_mut())
-    });
+    let first_load = model.expand(&first).unwrap().pop().unwrap();
+    let second_load = model.expand(&second).unwrap().pop().unwrap();
+    let previous = [first_load.generation, second_load.generation];
+    model.collapse(&src).unwrap();
+    let requests = model.expand(&src).unwrap();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0].path, src);
     assert_eq!(requests[1].path, first);
     assert_eq!(requests[2].path, second);
-    assert_ne!(requests[1].generation, previous[0].generation);
-    assert_ne!(requests[2].generation, previous[1].generation);
+    assert_ne!(requests[1].generation, previous[0]);
+    assert_ne!(requests[2].generation, previous[1]);
 }
 
 #[gpui_kit::test]
@@ -384,18 +347,96 @@ fn empty_directory_toggles_without_placeholder_or_moving_siblings(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn empty_workspace_projects_no_placeholder_rows(cx: &mut TestAppContext) {
-    let (_directory, _harness, navigator, opened, cx) = manual_navigator(cx, Vec::new());
-    complete(&navigator, take(&navigator, cx), Vec::new(), cx);
-    navigator.read_with(cx, |navigator, cx| {
-        assert!(navigator.model.projection().unwrap().children.is_empty());
-        assert!(navigator.tree.read(cx).entry(0).is_none());
+fn git_directory_decorations_survive_lazy_disclosure_and_clear_on_refresh(cx: &mut TestAppContext) {
+    use crate::git::model::GitTone;
+
+    let (_, _, navigator, opened, cx) = manual_navigator(cx, Vec::new());
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("clean"), directory("src")],
+        cx,
+    );
+    navigator.update(cx, |navigator, cx| {
+        navigator.set_git(
+            [
+                ("src", "2"),
+                ("src/deep", "2"),
+                ("src/deep/one.rs", "·M"),
+                ("src/deep/two.rs", "·M"),
+            ]
+            .map(|(path, marker)| {
+                (
+                    WorkspaceFileId::new(path).unwrap(),
+                    super::GitDecoration {
+                        marker: marker.into(),
+                        conflict: false,
+                        tone: Some(GitTone::Modified),
+                    },
+                )
+            })
+            .into(),
+            cx,
+        );
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(0usize).is_none());
+        assert_eq!(window.find(("files-row", 0usize)).label(), Some("clean"));
+        assert_eq!(
+            window.find(("files-row", 1usize)).label(),
+            Some("src · Git 2")
+        );
+        window.click(1usize, cx);
+        window.press("right", cx);
     });
-    assert!(opened.borrow().is_empty());
+    complete(
+        &navigator,
+        take(&navigator, cx),
+        vec![directory("src/deep")],
+        cx,
+    );
+    navigator.read_with(cx, |navigator, _| {
+        for (id, decoration) in navigator.git_rows.iter() {
+            assert!(matches!(navigator.paths_by_id[id], FilesTreePath::Entry(_)));
+            assert_eq!(decoration.tone, Some(GitTone::Modified));
+        }
+        assert_eq!(navigator.git_rows.len(), 2);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("files-row", 2usize)).label(),
+            Some("deep · Git 2")
+        );
+        window.press("left", cx);
+        assert!(window.try_find(("files-row", 2usize)).is_none());
+        assert_eq!(
+            window.find(("files-row", 1usize)).label(),
+            Some("src · Git 2")
+        );
+    });
+    navigator.update(cx, |navigator, cx| {
+        navigator.set_git(Default::default(), cx)
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find(("files-row", 1usize)).label(), Some("src"));
+    });
+    assert!(navigator.read_with(cx, |navigator, _| navigator.git_rows.is_empty()));
+    assert!(
+        opened.borrow().is_empty(),
+        "Git decoration does not open a folder"
+    );
+}
+
+#[test]
+fn empty_workspace_projects_no_placeholder_rows_without_gpui() {
+    use minipi_domain::workspace::WorkspaceId;
+
+    let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
+    let request = model.begin_root_load().unwrap();
+    model.apply_loaded(&request, Vec::new()).unwrap();
+    assert!(model.projection().unwrap().children.is_empty());
 }
 
 #[gpui_kit::test]

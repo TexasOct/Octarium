@@ -28,6 +28,14 @@ controls, language selection, search, readonly image tabs or Markdown/Mermaid pr
 | [preview](src/editor/preview.rs) | Draft-bound preview requests and off-thread Mermaid rasterization | [Markdown preview navigation](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
 | [host.rs](src/host.rs), [panel.rs](src/panel.rs) | File codec, registration, exact close settlement, Dock tab icon/title and thin Dock view | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [copy.rs](src/copy.rs) | Typed localized Files copy without replacing retained views | [I18n keys](../../docs/spec/ui/i18n-key-contract.md) |
+| [commit inspection](src/git/diff.rs), [alignment](src/git/diff/alignment.rs), [sides](src/git/diff/sides.rs), [tree](src/git/diff/tree.rs), [registration](src/git/host.rs) | Default scoped Dock pages and optional native windows; original Files icons, aligned Before/After sources, shared scrolling, original-source/patch Copy and close/cancel fencing | [Commit inspection](../../docs/plans/git-files-ui/README.md#commit-inspection) |
+| [git.rs](src/git.rs), [jobs port](src/git/port.rs), [projection](src/git/model.rs), [change list](src/git/changes.rs), [title context](src/git/context.rs) | Separate retained Git tab (status/log/branches, stage/unstage, disabled Commit); original Files tree gains contrast-tested green/yellow/red file and ancestor-folder name colors; folders use the most frequent descendant operation (ties: red, yellow, green) | [Git adapter scope](../../docs/plans/git-files-ui/README.md) |
+
+Commit pages reuse the same full OID in the original Dock scope, bounded at eight
+pages per workspace host; secondary native windows reuse commits with a separate
+four-window limit per Git pane. Saved commit entries restore unavailable rather
+than reconstructing live repository authority. Alignment and text measurement
+run on the background executor; blank alignment cells never alter source Copy.
 
 The Files tree and its Dock tabs use [Atom Material Icons](resources/atom-material-icons/README.md)
 with upstream filename/extension/folder associations, open/closed folder artwork
@@ -144,7 +152,9 @@ The [active file integration plan](../../docs/plans/10-12-file-preview-git/imple
 keeps parent acceptance open. Preview's administrative archive preserves partial
 Markdown/Mermaid delivery and remaining acceptance; it is not full preview/native
 acceptance. [Git tracking](../../docs/plans/10-12-git-readonly-tracking/implement.md)
-remains a planning child, not an implemented module in this crate. Syntax binding
+is historical planning context; the implemented retained inspector and captured
+commit pages are tracked in the [Git GUI plan](../../docs/plans/git-files-ui/README.md).
+This does not establish completion of the original preview plan. Syntax binding
 also retains its own bounded evidence. Read current source/tests rather than old
 plan commands naming the former catch-all UI package.
 

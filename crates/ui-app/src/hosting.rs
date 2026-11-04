@@ -83,6 +83,7 @@ pub struct SelectedFeatures {
     pub(crate) session_closes: Vec<SessionClose>,
     pub(crate) background_closes: HashMap<SessionId, minipi_ui_sessions::CloseIntentKey>,
     pub(crate) file_host: crate::app::host_files::FileHosting,
+    pub(crate) commit_pages: HashMap<PanelKey, minipi_ui_files::git::host::CommitPage>,
     pub(crate) subagents: subagents::SubagentsOwner,
     pub(crate) restore_report: minipi_ui_framework::RestoreReport,
 }
@@ -119,6 +120,7 @@ impl SelectedFeatures {
         minipi_ui_sessions::register_session_kind(&mut registry)?;
         minipi_ui_terminal::register_terminal_kind(&mut registry)?;
         minipi_ui_files::host::register_file_kind(&mut registry)?;
+        minipi_ui_files::git::host::register_commit_kind(&mut registry)?;
         let file_host = crate::app::host_files::FileHosting::new(&files, cx);
         let restores = Arc::new(Mutex::new(Vec::new()));
         for kind in ["session", "terminal", "file"] {
@@ -194,6 +196,7 @@ impl SelectedFeatures {
             session_closes: Vec::new(),
             background_closes: HashMap::new(),
             file_host,
+            commit_pages: HashMap::new(),
             subagents,
             restore_report: Default::default(),
         })

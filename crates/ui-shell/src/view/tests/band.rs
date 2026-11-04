@@ -63,8 +63,8 @@ fn window_chrome_spans_panes_and_retained_tabs_start_below_it(cx: &mut TestAppCo
         let tab_band = window.find("center-tab-band").bounds();
         let drawer_band = window.find("drawer-heading").bounds();
         assert_eq!(tab_band.top(), card.bottom());
-        assert_eq!(tab_band.top(), drawer_band.top());
-        assert_eq!(tab_band.bottom(), drawer_band.bottom());
+        assert_eq!(drawer_band.top(), tab_band.top());
+        assert_eq!(drawer_band.bottom(), tab_band.bottom());
         assert!(tabs.top() >= tab_band.top() && tabs.bottom() <= tab_band.bottom());
         assert!(drag.right() <= files.left());
         assert!(card.left() <= drag.left() && files.right() <= card.right());

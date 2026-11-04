@@ -47,6 +47,7 @@ pub enum Shortcut {
     SelectAllRetainedText,
     TerminalCopy,
     TerminalPaste,
+    TreeConfirm,
 }
 
 struct Definition {
@@ -109,6 +110,20 @@ const DEFINITIONS: &[Definition] = &[
         context: Some(RETAINED_TEXT_CONTEXT),
         binding: |key, context| KeyBinding::new(key, gpui_kit::base::input::SelectAll, context),
     },
+    // Kit Tree owns arrow navigation/disclosure, but does not bind Confirm.
+    Definition {
+        id: Shortcut::TreeConfirm,
+        mac: &["enter"],
+        other: &["enter"],
+        context: Some("Tree"),
+        binding: |key, context| {
+            KeyBinding::new(
+                key,
+                gpui_kit::base::actions::Confirm { secondary: false },
+                context,
+            )
+        },
+    },
     // Retain both existing terminal clipboard forms. On non-macOS the
     // conventional Ctrl+Shift form is primary; bare Ctrl+C/V still reach PTY.
     Definition {
@@ -138,6 +153,7 @@ impl Shortcut {
         Self::SelectAllRetainedText,
         Self::TerminalCopy,
         Self::TerminalPaste,
+        Self::TreeConfirm,
     ];
 
     fn definition(self) -> &'static Definition {

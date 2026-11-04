@@ -47,6 +47,13 @@ fn observes_overlapping_layers_and_reads_leave_index_and_refs_unchanged() {
             .iter()
             .any(|entry| entry.path == path("ignored"))
     );
+    assert_eq!(snapshot.value.log.len(), 1);
+    assert_eq!(
+        snapshot.value.log[0].oid,
+        snapshot.value.status.head.oid.clone().unwrap()
+    );
+    assert_eq!(snapshot.value.log[0].subject, "initial");
+    assert!(snapshot.value.log[0].parents.is_empty());
     assert_eq!(snapshot.value.branches.len(), 1);
     assert_eq!(snapshot.value.worktrees.len(), 1);
     assert!(snapshot.value.remotes.is_empty());
@@ -62,6 +69,28 @@ fn observes_overlapping_layers_and_reads_leave_index_and_refs_unchanged() {
 }
 
 #[test]
+fn local_log_is_bounded_and_keeps_real_subjects_and_parent_edges() {
+    let repo = Repository::committed();
+    for n in 0..102 {
+        git(
+            &repo.root,
+            &["commit", "--allow-empty", "-m", &format!("change {n} · 雪")],
+        );
+    }
+    let snapshot = repo
+        .controller()
+        .observe(&GitCancellation::default())
+        .unwrap();
+    let log = &snapshot.value.log;
+    assert_eq!(log.len(), 100);
+    assert_eq!(log[0].subject, "change 101 · 雪");
+    assert_eq!(log[99].subject, "change 2 · 雪");
+    assert_eq!(log[0].parents, vec![log[1].oid.clone()]);
+    assert_eq!(log[0].oid, snapshot.value.status.head.oid.clone().unwrap());
+    assert!(!repo.root.join(".git/FETCH_HEAD").exists());
+}
+
+#[test]
 fn unborn_stage_and_unstage_preserve_working_bytes_and_handle_literal_paths() {
     let repo = Repository::new();
     let names = ["-option", ":(glob)*.txt", "line\n雪.txt"];
@@ -72,6 +101,14 @@ fn unborn_stage_and_unstage_preserve_working_bytes_and_handle_literal_paths() {
     let initial = controller.status(&GitCancellation::default()).unwrap();
     assert!(initial.value.head.oid.is_none());
     assert_eq!(initial.value.head.branch.as_deref(), Some("main"));
+    assert!(
+        controller
+            .observe(&GitCancellation::default())
+            .unwrap()
+            .value
+            .log
+            .is_empty()
+    );
     let paths: Vec<_> = names.into_iter().map(path).collect();
     repo.mutate(
         &controller,

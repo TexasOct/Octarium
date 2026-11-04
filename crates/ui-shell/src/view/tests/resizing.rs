@@ -36,6 +36,8 @@ fn workspace_header_and_drawer_menu_follow_live_divider_widths(cx: &mut TestAppC
                 content.left() + crate::chrome::MAIN_CHROME_GAP
             );
             assert_eq!(header.bottom(), menu.top());
+            assert_eq!(menu.bottom(), drawer.top());
+            assert_eq!(drawer.bottom(), content.bottom());
             assert_eq!(menu.left(), drawer.left());
             assert_eq!(menu.right(), drawer.right());
         })

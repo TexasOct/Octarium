@@ -3,6 +3,7 @@ pub mod client;
 pub use minipi_ui_text::image::ImageLoader;
 pub mod copy;
 pub mod editor;
+pub mod git;
 pub mod host;
 mod panel;
 pub use panel::FilePanel;

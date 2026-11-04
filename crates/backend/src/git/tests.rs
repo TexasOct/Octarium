@@ -3,6 +3,21 @@ use minipi_api::error::ErrorCode;
 use super::parse;
 
 #[test]
+fn log_preserves_delimiters_subject_and_empty_history() {
+    assert!(parse::log(b"").unwrap().is_empty());
+    let oid = "a".repeat(40);
+    let parent = "b".repeat(40);
+    let bytes = format!("{oid}\0{parent}\x001700000000\0Author 雪\0subject with\\ttab\0");
+    let log = parse::log(bytes.as_bytes()).unwrap();
+    assert_eq!(log[0].oid, oid);
+    assert_eq!(log[0].parents, vec![parent]);
+    assert_eq!(log[0].committed_at, 1700000000);
+    assert_eq!(log[0].author, "Author 雪");
+    assert_eq!(log[0].subject, "subject with\\ttab");
+    assert!(parse::log(b"short\0").is_err());
+}
+
+#[test]
 fn malformed_output_and_raw_paths_are_handled_explicitly() {
     for bytes in [
         b"# branch.head main\0".as_slice(),

@@ -31,6 +31,8 @@ pub enum DrawerPane {
     /// The files surface the host mounted as the drawer's files content.
     #[default]
     Files,
+    /// The host's retained Git inspector, separate from file browsing.
+    Git,
     /// The host's subagents browser, when it has one to place here.
     Subagents,
 }
@@ -77,6 +79,8 @@ pub struct ShellView {
     workspace_context_visible: bool,
     chrome_title: SharedString,
     chrome_project: Option<SharedString>,
+    git_context: Option<AnyView>,
+    git_drawer: Option<AnyView>,
     subagents: Option<SubagentsLauncher>,
     /// The center pane's retained tab row, below the window chrome.
     center_tabs: Option<AnyView>,
@@ -91,6 +95,30 @@ pub struct ShellView {
     focus: FocusHandle,
 }
 impl ShellView {
+    /// Host-owned, retained branch/worktree context. Shell knows no Git state.
+    pub fn set_git_context(&mut self, context: Option<AnyView>, cx: &mut Context<Self>) {
+        if !same_view(&self.git_context, &context) {
+            self.git_context = context;
+            cx.notify();
+        }
+    }
+    /// Mount Git without changing the user's current drawer selection.
+    pub fn set_git_drawer(&mut self, git: Option<AnyView>, cx: &mut Context<Self>) {
+        if same_view(&self.git_drawer, &git) {
+            return;
+        }
+        if git.is_none() && self.drawer == DrawerPane::Git {
+            self.drawer = DrawerPane::Files;
+        }
+        self.git_drawer = git;
+        cx.notify();
+    }
+    pub fn git_visible(&self) -> bool {
+        self.workspace_context_visible
+            && self.panels.workspace_visible
+            && self.drawer == DrawerPane::Git
+            && self.git_drawer.is_some()
+    }
     /// Hide workspace-only chrome and omit the drawer without changing retained
     /// pane preferences. The host restores this when leaving an unbound page.
     pub fn set_workspace_context_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -204,6 +232,7 @@ impl ShellView {
         let segment = |id: &'static str, label: SharedString, pane: DrawerPane| {
             let icon = match pane {
                 DrawerPane::Files => gpui_kit::assets::IconName::FileText,
+                DrawerPane::Git => gpui_kit::assets::IconName::GitBranch,
                 DrawerPane::Subagents => gpui_kit::assets::IconName::Bot,
             };
             minipi_component::controls::segmented_choice(id, self.drawer == pane, &tokens, cx)
@@ -244,6 +273,9 @@ impl ShellView {
                 self.labels.files.clone(),
                 DrawerPane::Files,
             ))
+            .when(self.git_drawer.is_some(), |menu| {
+                menu.child(segment("drawer-menu-git", "Git".into(), DrawerPane::Git))
+            })
             .when(
                 self.subagents.is_some() || self.subagents_drawer.is_some(),
                 |menu| {
@@ -318,6 +350,8 @@ impl ShellView {
             subagents_drawer: None,
             chrome_title: "MiniPi".into(),
             chrome_project: None,
+            git_context: None,
+            git_drawer: None,
             drawer: DrawerPane::default(),
             workspace_context_visible: true,
             panels: ShellPanelPreferences::default(),
@@ -526,6 +560,18 @@ impl Render for ShellView {
             .when(self.workspace_context_visible, |chrome| {
                 chrome.child(workspace_breadcrumb(self.chrome_title.clone(), tokens))
             })
+            .when(self.workspace_context_visible, |chrome| {
+                chrome.when_some(self.git_context.clone(), |chrome, context| {
+                    chrome.child(
+                        div()
+                            .id("chrome-git-context")
+                            .test_support()
+                            .min_w_0()
+                            .max_w(rems(20.))
+                            .child(context),
+                    )
+                })
+            })
             .child(self.render_window_drag_region(cx))
             .when(self.workspace_context_visible, |chrome| {
                 chrome.child(files_toggle)
@@ -559,6 +605,7 @@ impl Render for ShellView {
             );
         let drawer_content = match self.drawer {
             DrawerPane::Files => self.slots.workspace.clone(),
+            DrawerPane::Git => self.git_drawer.clone(),
             DrawerPane::Subagents => self.subagents_drawer.clone(),
         };
         let layout = h_resizable("main-layout")
@@ -740,12 +787,10 @@ impl Render for ShellView {
                                     .test_support()
                                     .w_full()
                                     .child(
-                                        minipi_component::pane_tabs::pane_control_tier(
-                                            "drawer-control-tier",
-                                        )
-                                        .test_support()
-                                        .max_w_full()
-                                        .child(self.render_drawer_menu(tokens, cx)),
+                                        minipi_component::pane_tabs::pane_control_tier("drawer-control-tier")
+                                            .test_support()
+                                            .max_w_full()
+                                            .child(self.render_drawer_menu(tokens, cx)),
                                     ),
                             )
                             .child(

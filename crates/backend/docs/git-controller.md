@@ -7,11 +7,14 @@
 
 `minipi_backend::git::GitController` implements the local logic requested after
 the read-only preview design. It reuses installed Git rather than introducing a
-second repository engine. No dependency or lockfile update is required.
+second repository engine. Commit patch inspection additionally uses the existing
+workspace `tempfile` dependency for private, automatically removed blob snapshots.
 
 | Capability | Public entrypoint / mutation |
 | --- | --- |
-| Combined observation | `observe` → status, local/remote-tracking branches, worktrees and remotes |
+| Combined observation | `observe` → status, local/remote-tracking branches, worktrees, remotes and bounded local log |
+| Captured commit manifest / per-file source sides and patch | `commit_changes` / `commit_diff`: full-OID target, first-parent or root comparison, no workspace/index reads |
+| Local commit history | `GitSnapshot::log`: up to 100 commits from captured HEAD, OID/parents/author/time/subject; unborn history is empty |
 | Current branch, OID, upstream, local ahead/behind, changed files | `status` |
 | Branch refs and symbolic targets | `branches` |
 | Stage/unstage explicit changed files | `GitMutation::Stage` / `Unstage` |
@@ -35,7 +38,26 @@ own bound workspace. Retire that workspace's owners before managing it through
 another controller; the controller does not discover or retire other application
 workspace/session owners on the caller's behalf.
 
-This delivery does **not** implement diff/graph, automatic refresh/watchers,
+Local log uses NUL-delimited machine fields, capped at 100 entries and the same
+output/deadline limits; it captures the status HEAD OID rather than querying a
+later moving HEAD. It never fetches, follows external helpers or parses decorated
+human-facing log output. This is not graph pagination.
+
+Commit inspection is separate from `observe`. It validates service/workspace/root,
+actual commit metadata and exact manifest-file membership. Raw NUL paths preserve
+rename pairs and byte identity. Manifests are capped at 10,000 files / 50,000 path
+components, depth 64 and 4,096 path bytes; blobs at 2 MiB each plus the normal
+process output/deadline limit. Binary, invalid UTF-8, submodule and oversized files
+have explicit non-text outcomes. Text inspection returns the original UTF-8
+Before/After blobs and raw unified patch from the same immutable comparison
+(`GitDiffContent::Sides`). Patch construction uses private temporary a/b paths,
+preserves executable/symlink modes, disables external diff/textconv/color and
+fixes quotePath. Temporary data is removed on return, including cancellation.
+It does not touch index, refs or worktree files. The UI aligns original sides
+for presentation; raw patch Copy remains independent. This is per-file commit
+inspection, not working-tree diff or graph paging.
+
+This delivery does **not** implement graph, automatic refresh/watchers,
 retained loading/stale UI state, workspace registration, transport serialization,
 `Backend::command/query` dispatch or snapshot subscriptions. It does not alter
 Files/editor drafts, Dock persistence or UI. Opening a listed worktree as an app

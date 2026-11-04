@@ -1,0 +1,70 @@
+//! Desktop injects blocking work; admission and cancellation stay memory-only.
+use std::sync::Arc;
+
+use minipi_api::{
+    BackendError,
+    git::{GitMutation, GitMutationReceipt, GitObservation, GitSnapshot},
+};
+
+pub type GitCancel = Arc<dyn Fn() + Send + Sync>;
+pub type GitResult = Result<GitObservation<GitSnapshot>, BackendError>;
+
+/// The original write outcome is independent of its follow-up observation.
+pub struct GitCompletion {
+    pub mutation: Option<Result<GitMutationReceipt, BackendError>>,
+    pub observation: GitResult,
+}
+
+pub trait GitJob: Send + 'static {
+    /// Called on the foreground before dispatch. Must not wait or perform I/O.
+    fn cancellation(&self) -> GitCancel;
+    /// Blocking repository/process work: host background executor only.
+    fn run(self: Box<Self>) -> GitCompletion;
+    /// Executed on the background executor. Injectable futures let controlled
+    /// adapters await completion without blocking a deterministic UI executor.
+    fn into_future(
+        self: Box<Self>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = GitCompletion> + Send>> {
+        Box::pin(async move { self.run() })
+    }
+}
+
+pub trait GitReadJob<T>: Send + 'static {
+    fn cancellation(&self) -> GitCancel;
+    fn run(self: Box<Self>) -> Result<minipi_api::git::GitObservation<T>, BackendError>;
+    fn into_future(
+        self: Box<Self>,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<minipi_api::git::GitObservation<T>, BackendError>,
+                > + Send,
+        >,
+    > {
+        Box::pin(async move { self.run() })
+    }
+}
+
+pub trait GitService: Send + Sync {
+    /// Allocate an operation, without filesystem/process work or locking a worker.
+    fn prepare(&self, mutation: Option<GitMutation>) -> Box<dyn GitJob>;
+    fn prepare_commit_files(
+        &self,
+        _target: minipi_api::git::GitCommitTarget,
+    ) -> Result<Box<dyn GitReadJob<minipi_api::git::GitCommitChanges>>, BackendError> {
+        Err(BackendError::new(
+            minipi_api::ErrorCode::Unsupported,
+            "commit inspection is unavailable",
+        ))
+    }
+    fn prepare_commit_diff(
+        &self,
+        _target: minipi_api::git::GitCommitTarget,
+        _file: minipi_api::git::GitCommitFile,
+    ) -> Result<Box<dyn GitReadJob<minipi_api::git::GitCommitDiff>>, BackendError> {
+        Err(BackendError::new(
+            minipi_api::ErrorCode::Unsupported,
+            "commit diff is unavailable",
+        ))
+    }
+}

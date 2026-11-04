@@ -8,6 +8,56 @@ use super::{
 };
 
 #[gpui_kit::test]
+fn git_is_a_top_level_peer_and_switching_retains_all_three_contents(cx: &mut TestAppContext) {
+    let (view, cx) = bare_shell(cx);
+    let git = cx.update(|_, cx| cx.new(|_| Child));
+    let agents = cx.update(|_, cx| cx.new(|_| Child));
+    view.update(cx, |view, cx| {
+        view.set_git_drawer(Some(git.clone().into()), cx);
+        view.set_subagents_drawer(Some(agents.clone().into()), cx);
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+    for id in [
+        "drawer-menu-files",
+        "drawer-menu-git",
+        "drawer-menu-subagents",
+    ] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click(id, cx);
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let files = window.find("drawer-menu-files").bounds();
+            let git = window.find("drawer-menu-git").bounds();
+            let agents = window.find("drawer-menu-subagents").bounds();
+            assert_eq!(files.top(), git.top());
+            assert_eq!(git.top(), agents.top());
+            assert_eq!(files.size.height, git.size.height);
+            assert_eq!(git.size.height, agents.size.height);
+            let heading = window.find("drawer-heading").bounds();
+            assert_eq!(
+                heading.top(),
+                window.find("conversation-chrome").bounds().bottom()
+            );
+            assert!(files.right() <= git.left() && git.right() <= agents.left());
+            assert_eq!(window.find(id).checked(), Some(true));
+        });
+    }
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.git_drawer.as_ref().unwrap().entity_id(),
+            git.entity_id()
+        );
+        assert_eq!(
+            view.subagents_drawer.as_ref().unwrap().entity_id(),
+            agents.entity_id()
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn the_drawer_track_is_inset_in_a_continuous_right_pane(cx: &mut TestAppContext) {
     let (view, cx) = bare_shell(cx);
     let browser = cx.update(|_, cx| cx.new(|_| Child));
@@ -252,7 +302,8 @@ fn narrow_drawer_contains_long_localized_segments_at_large_rem(cx: &mut TestAppC
             },
             cx,
         );
-        view.set_subagents_drawer(Some(browser.into()), cx);
+        view.set_subagents_drawer(Some(browser.clone().into()), cx);
+        view.set_git_drawer(Some(browser.into()), cx);
     });
     cx.simulate_resize(size(px(1200.), px(900.)));
     cx.update(|window, cx| {
@@ -266,15 +317,17 @@ fn narrow_drawer_contains_long_localized_segments_at_large_rem(cx: &mut TestAppC
             let track = window.find("drawer-menu").bounds();
             let files = window.find("drawer-menu-files").bounds();
             let subagents = window.find("drawer-menu-subagents").bounds();
+            let git = window.find("drawer-menu-git").bounds();
             assert_eq!(heading.size.width, px(180.));
             assert!(track.left() >= heading.left() && track.right() <= heading.right());
             assert!(track.top() >= heading.top() && track.bottom() <= heading.bottom());
-            for bounds in [files, subagents] {
+            for bounds in [files, git, subagents] {
                 assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
                 assert!(bounds.left() >= track.left() && bounds.right() <= track.right());
                 assert!(bounds.top() >= track.top() && bounds.bottom() <= track.bottom());
             }
-            assert!(files.right() <= subagents.left());
+            assert!(files.right() <= git.left());
+            assert!(git.right() <= subagents.left());
             assert_eq!(window.find("drawer-menu-files").label(), Some(files_label));
             assert_eq!(
                 window.find("drawer-menu-subagents").label(),

@@ -64,6 +64,7 @@ fn platform_catalog_is_complete_parseable_conflict_free_and_drives_hints() {
         Some(RETAINED_TEXT_CONTEXT)
     );
     assert_eq!(Shortcut::TerminalCopy.context(), Some(TERMINAL_CONTEXT));
+    assert_eq!(Shortcut::TreeConfirm.context(), Some("Tree"));
 }
 
 #[test]
@@ -152,7 +153,12 @@ impl Render for Harness {
             }))
             .on_action(cx.listener(|view, _: &TerminalPaste, _, _| {
                 view.observed.borrow_mut().push(Shortcut::TerminalPaste)
-            }));
+            }))
+            .on_action(
+                cx.listener(|view, _: &gpui_kit::base::actions::Confirm, _, _| {
+                    view.observed.borrow_mut().push(Shortcut::TreeConfirm)
+                }),
+            );
         if let Some(context) = self.context {
             root.key_context(context)
         } else {
@@ -184,6 +190,7 @@ fn real_key_dispatch_reaches_features_only_in_declared_context(cx: &mut TestAppC
         Shortcut::SelectAllRetainedText,
         Shortcut::TerminalCopy,
         Shortcut::TerminalPaste,
+        Shortcut::TreeConfirm,
     ] {
         view.update_in(cx, |view, window, cx| {
             view.context = shortcut.context();

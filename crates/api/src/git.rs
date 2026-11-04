@@ -34,6 +34,77 @@ pub struct GitSnapshot {
     pub branches: Vec<GitBranch>,
     pub worktrees: Vec<GitWorktree>,
     pub remotes: Vec<GitRemote>,
+    /// At most 100 local commits reachable from the observed HEAD.
+    pub log: Vec<GitCommit>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitCommit {
+    pub oid: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub committed_at: i64,
+    pub subject: String,
+}
+
+/// Immutable commit selected from a particular controller incarnation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitCommitTarget {
+    pub service: ServiceId,
+    pub workspace: WorkspaceKey,
+    pub repository: GitRepository,
+    pub commit: GitCommit,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitCommitFile {
+    pub path: GitPath,
+    pub original_path: Option<GitPath>,
+    pub change: GitChange,
+    pub old_mode: String,
+    pub new_mode: String,
+    pub old_oid: String,
+    pub new_oid: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitCommitChanges {
+    pub commit: GitCommit,
+    /// First parent, or None for comparison with the empty tree.
+    pub base: Option<String>,
+    /// Repository-wide, not limited to a selected workspace subdirectory.
+    pub files: Vec<GitCommitFile>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitCommitDiff {
+    pub oid: String,
+    pub base: Option<String>,
+    pub file: GitCommitFile,
+    pub content: GitDiffContent,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GitDiffContent {
+    /// Exact UTF-8 patch output. Names refer to a/ and b/ commit paths.
+    Text(String),
+    /// Original UTF-8 sides and patch from the same immutable comparison.
+    Sides {
+        before: String,
+        after: String,
+        patch: String,
+    },
+    Binary {
+        before_bytes: u64,
+        after_bytes: u64,
+    },
+    TooLarge {
+        actual_bytes: u64,
+        limit: u64,
+    },
+    UnsupportedEncoding,
+    Submodule,
+    MetadataOnly,
 }
 
 /// A nonempty, normalized, repository-relative path. Not a pathspec or a

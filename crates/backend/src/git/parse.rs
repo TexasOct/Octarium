@@ -248,6 +248,37 @@ pub(super) fn remotes(bytes: &[u8]) -> Result<Vec<GitRemote>, BackendError> {
         .collect())
 }
 
+pub(super) fn log(bytes: &[u8]) -> Result<Vec<GitCommit>, BackendError> {
+    let fields = records(bytes)?.collect::<Vec<_>>();
+    if !fields.len().is_multiple_of(5) {
+        return Err(malformed());
+    }
+    let oid = |bytes: &[u8]| -> Result<String, BackendError> {
+        if !matches!(bytes.len(), 40 | 64) || !bytes.iter().all(u8::is_ascii_hexdigit) {
+            return Err(malformed());
+        }
+        Ok(text(bytes)?.to_owned())
+    };
+    fields
+        .as_chunks::<5>()
+        .0
+        .iter()
+        .map(|record| {
+            Ok(GitCommit {
+                oid: oid(record[0])?,
+                parents: record[1]
+                    .split(|b| *b == b' ')
+                    .filter(|p| !p.is_empty())
+                    .map(oid)
+                    .collect::<Result<_, _>>()?,
+                committed_at: text(record[2])?.parse().map_err(|_| malformed())?,
+                author: text(record[3])?.to_owned(),
+                subject: text(record[4])?.to_owned(),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn line_path(bytes: &[u8]) -> Result<PathBuf, BackendError> {
     let value = bytes.strip_suffix(b"\n").ok_or_else(malformed)?;
     let path = native_path(value)?;

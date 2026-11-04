@@ -5,8 +5,10 @@ version.workspace = true
 
 [dependencies]
 gpui-kit.workspace            = true
+jiff.workspace                = true
 markdown.workspace            = true
 mermaid-rs-renderer.workspace = true
+minipi-api.workspace          = true
 minipi-component.workspace    = true
 minipi-domain.workspace       = true
 minipi-i18n.workspace         = true

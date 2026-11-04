@@ -43,8 +43,14 @@ continues through [workspace](../ui-workspace/README.md) and the application clo
 
 The Quiet frame has one window-wide native chrome row with the minipi brand,
 drawer toggles and host-projected project/workspace breadcrumb. No branch is
-shown without a real host fact. The navigator heading and drawer tabs start
-below this row; the production Dock keeps its own tab band (an explicitly
+shown without a real host fact. `set_git_context` mounts the host's retained
+branch/worktree view beside the breadcrumb without moving native drag ownership.
+The Files/Git/Subagents choice sits in main's original top control band; content
+fills the space below it. Git appears when the host supplies `set_git_drawer`.
+Files/Subagents retain main's FileText/Bot icons, sizes, insets and gap; Git uses
+the existing product GitBranch asset with the same recipe. The navigator heading
+starts below chrome, while the production
+Dock keeps its own tab band (an explicitly
 supplied retained center tab view uses that same below-chrome position).
 The Quiet frame fills each resizable slot with a continuous surface rather than
 inset pane cards; resize handles paint a fine boundary without changing their hit

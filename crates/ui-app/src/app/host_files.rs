@@ -417,6 +417,43 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         }
         let events = std::mem::take(&mut *features.file_host.events.borrow_mut());
         for event in events {
+            if let FilesChange::GitCommitOpen(request) = &event.change {
+                let result = (|| {
+                    features.files.validate_commit_request(request, cx)?;
+                    let key = minipi_ui_files::git::host::commit_key(
+                        features.dock.registry().scope(),
+                        request.oid(),
+                    )?;
+                    if let Some(registration) = features.registrations.get(&key) {
+                        features.dock.open(registration.clone(), window, cx)?;
+                    } else {
+                        if features.commit_pages.len() >= 8 {
+                            let locale = crate::hosting::preference_locale(
+                                self.settings.read(cx).preferences(),
+                                self.system_locale.as_ref(),
+                            );
+                            return Err(minipi_i18n::I18n::new(locale)
+                                .tr(minipi_i18n::message::MessageId::GitCommitTabLimit, &[]));
+                        }
+                        let page =
+                            features
+                                .files
+                                .commit_page(request.as_ref().clone(), window, cx)?;
+                        let registration =
+                            page.registration(features.dock.registry().scope(), cx)?;
+                        features.dock.open(registration.clone(), window, cx)?;
+                        features.registrations.insert(key.clone(), registration);
+                        features.commit_pages.insert(key, page);
+                    }
+                    Ok::<_, String>(())
+                })();
+                if let Err(error) = result {
+                    self.shell.update(cx, |shell, cx| {
+                        shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                    });
+                }
+                continue;
+            }
             let FilesChange::Selected(Some(file)) = event.change else {
                 continue;
             };

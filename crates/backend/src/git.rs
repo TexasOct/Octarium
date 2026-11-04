@@ -2,6 +2,7 @@
 //! a host background worker, never in GPUI render/update. A controller is bound
 //! to one canonical workspace directory and serializes operations with Busy
 //! admission (no unbounded internal queue). It does not register workspaces.
+mod diff;
 mod mutation;
 mod parse;
 mod process;
@@ -90,8 +91,31 @@ impl GitController {
         cancel: &GitCancellation,
     ) -> Result<GitObservation<GitSnapshot>, BackendError> {
         self.observe_with(cancel, |op| {
+            let status = read_status(op, &self.repository)?;
+            let log = if let Some(oid) = &status.head.oid {
+                parse::log(&op.read(
+                    &self.repository.worktree_root,
+                    &[
+                        "log",
+                        "-n",
+                        "100",
+                        "-z",
+                        "--no-decorate",
+                        "--no-show-signature",
+                        "--no-notes",
+                        "--no-color",
+                        "--encoding=UTF-8",
+                        "--format=%H%x00%P%x00%ct%x00%an%x00%s",
+                        oid,
+                        "--",
+                    ],
+                )?)?
+            } else {
+                Vec::new()
+            };
             Ok(GitSnapshot {
-                status: read_status(op, &self.repository)?,
+                status,
+                log,
                 branches: read_branches(op, &self.repository)?,
                 worktrees: read_worktrees(op, &self.repository)?,
                 remotes: read_remotes(op, &self.repository)?,
