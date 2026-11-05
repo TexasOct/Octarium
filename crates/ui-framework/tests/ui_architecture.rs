@@ -730,7 +730,7 @@ fn service_dependency_guard_checks_paths_and_imports_without_matching_prose() {
 #[test]
 fn workspace_and_persistence_contracts_have_no_ui_dependencies() {
     for owner in ["workspaces", "persistence"] {
-        let directory = member_source("minipi-backend", owner);
+        let directory = member_source("minipi-store", owner);
         assert!(directory.is_dir(), "{} must exist", directory.display());
         for file in rust_files(&directory) {
             assert!(
@@ -1003,10 +1003,10 @@ fn reviewed_feature_hierarchy_exists() {
         ("minipi-ui-sessions", "panel/composer.rs"),
         ("minipi-ui-sessions", "panel/activity.rs"),
         ("minipi-ui-sessions", "panel/extensions.rs"),
-        ("minipi-backend", "sessions/resource.rs"),
-        ("minipi-backend", "sessions/resource/state.rs"),
-        ("minipi-backend", "sessions/resource/routing.rs"),
-        ("minipi-backend", "sessions/resource/workspace.rs"),
+        ("minipi-sessions", "resource.rs"),
+        ("minipi-sessions", "resource/state.rs"),
+        ("minipi-sessions", "resource/routing.rs"),
+        ("minipi-sessions", "resource/workspace.rs"),
         ("minipi-ui-files", "editor.rs"),
         ("minipi-ui-files", "navigator.rs"),
         ("minipi-ui-files", "surface.rs"),
@@ -1203,12 +1203,7 @@ fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
     ));
     for file in [member_source("minipi-ui-framework", "snapshot.rs")] {
         let words = tokens(&source(&file));
-        for forbidden in [
-            "minipi_backend",
-            "minipi_pi",
-            "minipi_ui_workspace",
-            "AppView",
-        ] {
+        for forbidden in ["minipi_pi", "minipi_ui_workspace", "AppView"] {
             assert!(
                 !words.iter().any(|word| word == forbidden),
                 "{} must not depend on {forbidden}",
@@ -1256,7 +1251,6 @@ fn client_session_presentation_stores_observations_without_execution_authority()
     let text = source(&member_source("minipi-ui-sessions", "resource/client.rs"));
     let words = tokens(&text);
     for forbidden in [
-        "minipi_backend",
         "minipi_pi",
         "SessionResource",
         "RuntimeSupervisor",

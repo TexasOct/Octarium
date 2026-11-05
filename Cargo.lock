@@ -4567,8 +4567,8 @@ dependencies = [
  "jiff",
  "minipi-agent-protocol",
  "minipi-api",
- "minipi-backend",
  "minipi-domain",
+ "minipi-host",
  "minipi-logging",
  "minipi-store",
  "rusqlite",
@@ -4610,32 +4610,6 @@ version = "0.1.0"
 dependencies = [
  "minipi-domain",
  "serde",
-]
-
-[[package]]
-name = "minipi-backend"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "libc",
- "minipi-agent-protocol",
- "minipi-agents",
- "minipi-api",
- "minipi-domain",
- "minipi-git",
- "minipi-host",
- "minipi-logging",
- "minipi-pi",
- "minipi-service",
- "minipi-sessions",
- "minipi-store",
- "minipi-telemetry",
- "notify 7.0.0",
- "portable-pty",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
 ]
 
 [[package]]
@@ -4708,12 +4682,12 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "gpui-kit",
+ "libc",
  "markdown",
  "minipi-acp",
  "minipi-agent-protocol",
  "minipi-agents",
  "minipi-api",
- "minipi-backend",
  "minipi-builtin-agents",
  "minipi-codex",
  "minipi-domain",
@@ -4723,6 +4697,7 @@ dependencies = [
  "minipi-logging",
  "minipi-pi",
  "minipi-service",
+ "minipi-sessions",
  "minipi-store",
  "minipi-terminal-agents",
  "minipi-ui-app",
@@ -4735,6 +4710,7 @@ dependencies = [
  "minipi-ui-text",
  "minipi-ui-theme",
  "minipi-ui-workspace",
+ "portable-pty",
  "serde_json",
  "sys-locale",
  "tempfile",
@@ -4916,7 +4892,6 @@ dependencies = [
  "gpui-kit",
  "minipi-agent-protocol",
  "minipi-api",
- "minipi-backend",
  "minipi-component",
  "minipi-domain",
  "minipi-service",
@@ -5001,7 +4976,6 @@ name = "minipi-ui-framework"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
- "minipi-backend",
  "minipi-component",
  "minipi-domain",
  "minipi-store",
@@ -5086,7 +5060,6 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "minipi-api",
- "minipi-backend",
  "minipi-component",
  "minipi-domain",
  "minipi-i18n",
@@ -5160,7 +5133,6 @@ name = "minipi-ui-workspace"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
- "minipi-backend",
  "minipi-component",
  "minipi-domain",
  "minipi-i18n",

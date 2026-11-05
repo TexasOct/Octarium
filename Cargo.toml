@@ -12,7 +12,6 @@ minipi-acp             = { path = "crates/acp" }
 minipi-agent-protocol  = { path = "crates/agent-protocol" }
 minipi-agents          = { path = "crates/agents" }
 minipi-api             = { path = "crates/api" }
-minipi-backend         = { path = "crates/backend" }
 minipi-builtin-agents  = { path = "crates/builtin-agents" }
 minipi-codex           = { path = "crates/codex" }
 minipi-component       = { path = "crates/ui-component" }

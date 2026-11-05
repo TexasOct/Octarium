@@ -10,11 +10,11 @@ use minipi_agent_protocol::{AgentKey, AgentRegistry};
 use minipi_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
 };
-use minipi_backend::app::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
 use minipi_domain::{
     ActivityKind, ActivityState, ConversationPhase,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
+use minipi_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
 use minipi_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
 
 #[test]

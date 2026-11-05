@@ -47,7 +47,11 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Core | `minipi-codex` | [Native App Server transport and headless integration prototype](../../crates/codex/README.md) |
 | Core | `minipi-acp` | [Official ACP SDK connection and domain stream mapping](../../crates/acp/README.md) |
 | Core | `minipi-host` | [Composition, workspace admission, reservations, rebind and shutdown](../../crates/host/README.md) |
-| Core | `minipi-backend` | [Terminal execution; scheduled for deletion](../../crates/backend/README.md) |
+| Core | `minipi-service` | [Session state machine, admission, worker spawn and terminal agent leases](../../crates/service/README.md) |
+| Core | `minipi-sessions` | [Retained session resources, history retention and runtime supervision](../../crates/sessions/README.md) |
+| Core | `minipi-store` | [Files, drafts, persistence, workspaces and extractors](../../crates/store/README.md) |
+| Core | `minipi-agents` | [Agent registry, native session locators and bindings](../../crates/agents/README.md) |
+| Core | `minipi-telemetry` | [Safe event state, request context and capture verification](../../crates/telemetry/README.md) |
 | Core | `minipi-i18n` | [Typed copy and Fluent catalogs](../../crates/i18n/README.md) |
 | Core | `minipi-logging` | [Safe events, client storage, diagnostics and health](../../crates/logging/README.md) |
 | Core | `minipi-test-support` | [Shared headless and opt-in UI fixtures](../../crates/test-support/README.md) |
@@ -77,18 +81,18 @@ directory contains package `minipi-component`.
 
 | Task | Start | Follow when needed |
 | --- | --- | --- |
-| Add or change a typed Backend operation | [API](../../crates/api/README.md) | [Backend implementation](../../crates/backend/README.md), then the consuming feature |
-| Change prompt delivery, queue control, extension replies or session close | [Session client](../../crates/ui-sessions/README.md) | [Backend typed worker](../../crates/backend/README.md#typed-backend) and its operation-specific contracts |
-| Change agent selection or neutral ports | [Agent contract](../../crates/agent-protocol/README.md) | [Desktop registration](../../apps/minipi-desktop/src/agents/registration.rs), [Backend](../../crates/backend/README.md#agent-dependency-boundary) |
+| Add or change a typed Backend operation | [API](../../crates/api/README.md) | [Service state machine](../../crates/service/README.md), then the consuming feature |
+| Change prompt delivery, queue control, extension replies or session close | [Session client](../../crates/ui-sessions/README.md) | [Service typed worker](../../crates/service/README.md#module-routes) and its operation-specific contracts |
+| Change agent selection or neutral ports | [Agent contract](../../crates/agent-protocol/README.md) | [Desktop registration](../../apps/minipi-desktop/src/agents/registration.rs), [Host composition](../../crates/host/README.md#rules) |
 | Change terminal agent hooks, extension or official mark | [Terminal agents](../../crates/terminal-agents/README.md) | [API observation model](../../crates/api/README.md), [Terminal UI](../../crates/ui-terminal/README.md) |
-| Decode Pi events or read saved history | [Pi](../../crates/pi/README.md) | [Domain projection](../../crates/domain/README.md), [Backend history](../../crates/backend/README.md#typed-backend) |
-| Change subagent tree, child transcript or steer behavior | [Subagents](../../crates/ui-subagents/README.md) | [Session inspection](../../crates/ui-sessions/README.md), [Backend inspection/history](../../crates/backend/README.md#typed-backend) |
+| Decode Pi events or read saved history | [Pi](../../crates/pi/README.md) | [Domain projection](../../crates/domain/README.md), [Retained history](../../crates/sessions/README.md#module-routes) |
+| Change subagent tree, child transcript or steer behavior | [Subagents](../../crates/ui-subagents/README.md) | [Session inspection](../../crates/ui-sessions/README.md), [Retained inspection and history](../../crates/sessions/README.md#module-routes) |
 | Change message layout, Markdown, selection or scrolling | [Message](../../crates/ui-message/README.md) | [Text rendering](../../crates/ui-text/README.md), then the main/child host adapter |
-| Change startup, workspace selection, persistence close or application shutdown | [Application](../../crates/ui-app/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Backend construction](../../crates/backend/README.md#construction-and-host-ownership) |
+| Change startup, workspace selection, persistence close or application shutdown | [Application](../../crates/ui-app/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Host construction](../../crates/host/README.md) |
 | Add a page or change Dock identity, snapshot or close fencing | [Framework](../../crates/ui-framework/README.md) | [Workspace](../../crates/ui-workspace/README.md), then the feature's host adapter |
 | Change shared UI appearance or repeated controls | [Theme](../../crates/ui-theme/README.md), [components](../../crates/ui-component/README.md) | [UI style system](../spec/ui/ui-style-system.md) and the affected consumer |
-| Change file/editor operations or syntax preferences | [Files](../../crates/ui-files/README.md) | [Syntax](../../crates/ui-syntax/README.md), [Settings](../../crates/ui-settings/README.md), [Backend files](../../crates/backend/README.md#files-persistence-and-workspaces) |
-| Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Backend PTY ownership](../../crates/backend/README.md#files-persistence-and-workspaces) |
+| Change file/editor operations or syntax preferences | [Files](../../crates/ui-files/README.md) | [Syntax](../../crates/ui-syntax/README.md), [Settings](../../crates/ui-settings/README.md), [Store files and workspaces](../../crates/store/README.md) |
+| Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Desktop adapters](../../apps/minipi-desktop/README.md), [Desktop PTY ownership](../../apps/minipi-desktop/src/workspaces/terminal.rs) |
 | Change localized copy or locale selection | [i18n](../../crates/i18n/README.md) | [Settings](../../crates/ui-settings/README.md), then the owning view |
 | Add shared test helpers or check architectural boundaries | [Test support](../../crates/test-support/README.md) | [Framework architecture tests](../../crates/ui-framework/README.md), [test organization](../spec/engineering/testing-guidelines.md) |
 | Change safe logging, retention, diagnostics or AI log analysis | [Logging](../../crates/logging/README.md) | [Archived integration record](../../.archive/unified-client-logging/implementation.md) and [acceptance scope](../../.archive/unified-client-logging/archive-note.md); application emitters are installed, logging-only acceptance does not certify whole-product/native gates |

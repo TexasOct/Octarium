@@ -10,6 +10,12 @@
 研究过程资料按用户要求排除，不恢复到归档或提交中；下方引用仅保留历史上下文。
 远程总规划和四个远程子任务仍处于规划阶段；本次不启动后续实现。
 
+`crates/backend` 已删除：后端能力按状态机、组合、持久化、保留会话、代理目录和
+事件规格分属 [service](../../crates/service/README.md)、[host](../../crates/host/README.md)、
+[store](../../crates/store/README.md)、[sessions](../../crates/sessions/README.md)、
+[agents](../../crates/agents/README.md)、[telemetry](../../crates/telemetry/README.md)，
+守护进程以 host + service 组合本地后端。
+
 10-17 主会话停滞与消息可见性任务已按用户本轮明确决定行政归档，见
 [归档说明](../../.archive/10-17-session-abort-message-visibility/archive-note.md)。
 本轮没有新复现、测试或修复验收；原始 P1 / open、PRD 勾选和历史限制保留，
@@ -112,7 +118,7 @@ App 具体 Backend 依赖、ignored 等价覆盖、原生验收仍开放，**B5 
 - [Desktop 原生组合](../../apps/minipi-desktop/src/windows/native.rs) 使用 `SessionsHandle::from_backend`，并构造 Files、Navigator、SelectedFeatures。
 - [Application 宿主](../../crates/ui-app/src/hosting.rs) 组合功能页面和框架 DockHost。
 - [后端 API](../../crates/api/src/backend.rs) 定义 Backend 服务接口；[LocalBackend](../../crates/service/src/lib.rs) 提供本地实现。
-- [Desktop 文件适配器](../../apps/minipi-desktop/src/files.rs) 和 [终端适配器](../../apps/minipi-desktop/src/workspaces/terminal.rs) 注入本地实现。设计允许 Desktop 组合具体适配器；不能仅凭它们没有统一经过 BackendHandle 判定 B5 失败。
+- [Desktop 文件适配器](../../apps/minipi-desktop/src/files.rs) 和 [终端适配器](../../apps/minipi-desktop/src/workspaces/terminal/) 注入本地实现；PTY 与终端代理生命周期随终端视图留在该目录。设计允许 Desktop 组合具体适配器；不能仅凭它们没有统一经过 BackendHandle 判定 B5 失败。
 - 后端 host rebind 与修复后 recovery 有实现，但本次未找到窗口侧调用链；应先对照当前验收范围确认归属，不能直接追加成 B5 必做功能。
 
 ## 早期建议执行顺序与可验收任务（历史）

@@ -8,9 +8,6 @@ use std::{
 
 use minipi_agent_protocol::*;
 use minipi_api::{CommandResult, WorkspaceKey};
-use minipi_host::{
-    LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll,
-};
 use minipi_domain::{
     SessionId,
     session::{
@@ -18,6 +15,9 @@ use minipi_domain::{
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
     workspace::{WorkspaceDefinition, WorkspaceId},
+};
+use minipi_host::{
+    LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll,
 };
 use minipi_store::{
     persistence::{DraftStore, UiMetadataStore},

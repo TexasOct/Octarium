@@ -23,6 +23,7 @@ minipi-store.workspace          = true
 minipi-telemetry.workspace      = true
 
 [dev-dependencies]
+minipi-agents        = { workspace = true, features = ["test-support"] }
 minipi-pi.workspace  = true
 minipi-service       = { workspace = true, features = ["test-support"] }
 minipi-sessions      = { workspace = true, features = ["test-support"] }

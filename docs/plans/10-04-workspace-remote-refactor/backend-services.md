@@ -81,18 +81,25 @@ The desktop keeps `locale` policy (`apps/minipi-desktop/src/locale.rs`,
 
 ## End state
 
-`crates/backend` is deleted. There is no facade crate and no `minipi_backend::*`
-path left in the workspace: services own their state, the daemon owns composition,
-and the desktop reaches them through the protocol instead of linking the host.
+`crates/backend` is gone. There is no facade crate and no `minipi_backend::*`
+path left in the workspace: each service owns its state (`minipi-store`,
+`minipi-agents`, `minipi-telemetry`, `minipi-sessions`, `minipi-service`), the
+daemon owns composition through `minipi-host` + `minipi-service`, and the last
+module the crate held — PTY ownership and the terminal agent lifecycle — lived
+beside the workspace view in `apps/minipi-desktop/src/workspaces/terminal/`.
 
-Two things must exist before the crate can be removed:
+Two things were required before the crate could be removed:
 1. The session/file operation DTOs and dispatch, so the daemon can serve what the
-   desktop asks for today.
-2. `RemoteBackend` on the client side, so `apps/minipi-desktop` no longer constructs
-   `LocalBackendOwner` in-process.
+   desktop asks for today. It landed as `minipi-api` operations dispatched by
+   `minipi-service`.
+2. `RemoteBackend` on the client side, so `apps/minipi-desktop` no longer
+   constructs `LocalBackendOwner` in-process. This one did not block the
+   deletion: in-process composition moved to the `minipi-host` crate, so the
+   desktop links a real crate instead of a facade. Routing the desktop through
+   the daemon protocol remains open work.
 
-Until both land, `crates/backend` keeps only what has not been extracted yet. Each
-move shrinks it; none adds a re-export back into it.
+While the crate existed it kept only what had not been extracted yet. Each move
+shrank it; none added a re-export back into it.
 
 ## Rules
 
@@ -101,9 +108,8 @@ move shrinks it; none adds a re-export back into it.
 - A service never depends on the daemon and never on a UI crate.
 - Cross-service calls use `minipi-api` contracts or the owning service's public
   API, never a shared internal module.
-- `minipi-agent-protocol` stays independent; `minipi-acp`, `minipi-codex` and
-  `minipi-pi` still depend on `crates/backend`, so the agent set lives in
-  `minipi-builtin-agents` until those runtimes stop depending on it.
+- `minipi-agent-protocol` stays independent; the agent set lives in
+  `minipi-builtin-agents` so no facade crate has to know about it.
 - A moved module is not re-exported from `crates/backend`. Callers import the new
   owner directly; a compatibility re-export would keep the facade alive.
 - Every step keeps the workspace green: `cargo ck`, `cargo ckt`,
@@ -156,4 +162,5 @@ leave once that constructor is a parameter. The daemon then passes
 | 2026-11-05 | `git` merged as `minipi-git` (33/33 tests). Plan revised: `sessions`, `agents` and `telemetry` stay separate crates, `host` and `service` are separate crates, and the remaining backend module becomes `minipi-service`. |
 | 2026-11-05 | `sessions` left the backend as `minipi-sessions` (projection, runtime host, scheduling, queue custody); `agents` and `instrumentation` moved to `minipi-agents` / `minipi-telemetry` in the same wave, so the sessions crate imports both instead of copying them. |
 | 2026-11-05 | `service` left the backend as `minipi-service` (`crates/service`): request dispatch, queue, opening, release, permissions, inspection and `desktop_capabilities` (now `capabilities::desktop()`). The backend keeps `app`, `terminal` and the test trees behind a crate-private `backend` alias; no `minipi_backend::backend` path remains. |
+| 2026-11-05 | Steps 3–10 closed: `terminal` moved to `apps/minipi-desktop/src/workspaces/terminal/` (parent module plus `environment`, `instrumentation`, `managed`, `wait`, `tests`), `agents_owner_tests` moved to `crates/host/src/tests/`, `instrumentation_tests` moved to `crates/service/src/instrumentation_tests.rs`, and `crates/backend` was deleted with its workspace dependency, feature propagation and docs rows. `grep -rn "minipi_backend\|minipi-backend" --include=*.rs --include=*.toml` finds no crate reference. |
 | 2026-11-05 | `app` left the backend as `minipi-host` (`crates/host`): composition (`LocalBackendOwner`, `RuntimeDependencies`, `StartupConfig`), workspace acquisition/admission, execution reservations, rebind and shutdown. The backend keeps `terminal` and crate-private aliases (`minipi_host as app`) and is scheduled for deletion once `terminal` moves to the desktop. |

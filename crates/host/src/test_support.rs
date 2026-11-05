@@ -1,9 +1,8 @@
-//! Headless harness the moved host unit tests drive.
+//! Headless harness the host unit tests drive.
 //!
 //! [`Runtime`] is the deterministic [`RuntimeAdapter`] the cases drive and
-//! [`stores`] builds the isolated split store they start from. `minipi-backend`
-//! keeps its own copy for the terminal tree; each crate owns the fixtures its
-//! cases read.
+//! [`stores`] builds the isolated split store they start from. The terminal tree
+//! keeps its own copy; each crate owns the fixtures its cases read.
 
 use std::{
     collections::{HashMap, VecDeque},

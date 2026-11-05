@@ -1,17 +1,17 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 use minipi_api::terminal_agents::{TerminalAgentKind, TerminalAgentLifecycle};
-
-use super::*;
-use crate::{
-    backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
-    domain::workspace::WorkspaceTerminalId,
+use minipi_domain::workspace::WorkspaceTerminalId;
+use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use minipi_sessions::service::{RuntimeService, WorkerSpawner};
+use minipi_store::{
     files::{FileServiceAdapter, WorkspaceService},
     persistence::paths_for_metadata_store,
-    sessions::service::{RuntimeService, WorkerSpawner},
-    test_support::{self, Runtime, Stores, Trace},
     workspaces::WorkspaceRegistryAdapter,
 };
+
+use super::*;
+use crate::workspaces::terminal::test_support::{self, Runtime, Stores, Trace};
 
 struct Fixture {
     stores: Stores,
@@ -22,7 +22,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let stores = test_support::stores();
     let runtime = RuntimeService::with_runtime(
-        crate::backend::allocate_service_id(stores.workspace.backend.clone()),
+        minipi_service::allocate_service_id(stores.workspace.backend.clone()),
         Runtime {
             trace: Arc::new(Mutex::new(Trace::default())),
             stop_entered: None,
@@ -36,7 +36,7 @@ fn fixture() -> Fixture {
         stores.workspace.clone(),
     );
     let paths = paths_for_metadata_store(&stores.store);
-    let activation = crate::persistence::load_activation(&paths)
+    let activation = minipi_store::persistence::load_activation(&paths)
         .unwrap()
         .unwrap();
     let registry = WorkspaceRegistryAdapter::open_published(

@@ -11,7 +11,6 @@ ui      = ["dep:minipi-ui-theme", "dep:minipi-component", "dep:gpui-kit"]
 [dependencies]
 gpui-kit                = { workspace = true, features = ["test-support"], optional = true }
 minipi-api.workspace    = true
-minipi-backend          = { workspace = true, features = ["test-support"] }
 minipi-service.workspace = true
 minipi-sessions         = { workspace = true, features = ["test-support"] }
 minipi-store.workspace = true

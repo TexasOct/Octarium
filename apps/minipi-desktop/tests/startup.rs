@@ -1,5 +1,5 @@
-use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::LocalStartup;
+use minipi_host::{AppServices, StartupConfig};
 use minipi_ui_app::ports::StartupPort;
 #[test]
 fn unselected_startup_activates_without_process_directory_scope() {
@@ -9,10 +9,8 @@ fn unselected_startup_activates_without_process_directory_scope() {
             metadata_path: dir.path().join("ui-metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(42);
     assert_eq!(result.request_id, 42);
@@ -32,10 +30,8 @@ fn activation_failure_keeps_legacy_resources_and_error() {
             metadata_path: blocked.join("ui-metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(43);
     assert_eq!(result.request_id, 43);
@@ -87,10 +83,8 @@ fn original_coordinator_shutdown_refuses_new_admission() {
             metadata_path: dir.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(44);
     result
@@ -150,10 +144,8 @@ fn logging_startup_and_activation_share_original_operation_and_typed_failure() {
                 metadata_path: metadata,
                 session_root_override: None,
             },
-            minipi_host::RuntimeDependencies::from_registration(
-                minipi_pi::agent::registration(),
-            )
-            .unwrap(),
+            minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+                .unwrap(),
         );
         services.runtime_dependencies = services.runtime_dependencies.with_logger(logger.clone());
         let result = LogScope::new(logger.clone(), context.clone())

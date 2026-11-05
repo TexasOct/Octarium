@@ -1,5 +1,5 @@
-use minipi_host::{AppServices, StartupConfig};
 use minipi_domain::workspace::*;
+use minipi_host::{AppServices, StartupConfig};
 use minipi_store::{
     persistence::{UiMetadataStore, UiStateV3},
     workspaces::dock::WorkspaceSnapshot,
@@ -51,10 +51,8 @@ fn fixture() -> (tempfile::TempDir, NativeStartupResources) {
                 metadata_path: path,
                 session_root_override: Some(root.join("history")),
             },
-            minipi_host::RuntimeDependencies::from_registration(
-                minipi_pi::agent::registration(),
-            )
-            .unwrap(),
+            minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+                .unwrap(),
         ))
         .resolve(1),
     );

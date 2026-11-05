@@ -11,12 +11,12 @@ path = "src/main.rs"
 alacritty_terminal.workspace     = true
 anyhow.workspace                 = true
 gpui-kit.workspace               = true
+libc.workspace                   = true
 markdown.workspace               = true
 minipi-acp.workspace             = true
 minipi-agent-protocol.workspace  = true
 minipi-agents.workspace          = true
 minipi-api.workspace             = true
-minipi-backend.workspace         = true
 minipi-builtin-agents.workspace  = true
 minipi-codex.workspace           = true
 minipi-domain.workspace          = true
@@ -26,6 +26,7 @@ minipi-i18n.workspace            = true
 minipi-logging.workspace         = true
 minipi-pi.workspace              = true
 minipi-service.workspace         = true
+minipi-sessions.workspace        = true
 minipi-store.workspace           = true
 minipi-terminal-agents.workspace = true
 minipi-ui-app.workspace          = true
@@ -38,9 +39,13 @@ minipi-ui-terminal.workspace     = true
 minipi-ui-text.workspace         = true
 minipi-ui-theme.workspace        = true
 minipi-ui-workspace.workspace    = true
+portable-pty.workspace           = true
 sys-locale.workspace             = true
 
 [dev-dependencies]
 gpui-kit             = { workspace = true, features = ["test-support"] }
+minipi-service       = { workspace = true, features = ["test-support"] }
+minipi-sessions      = { workspace = true, features = ["test-support"] }
+minipi-store         = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
 tempfile.workspace   = true

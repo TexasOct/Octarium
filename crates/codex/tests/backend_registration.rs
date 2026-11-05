@@ -8,9 +8,9 @@ use std::{
 use minipi_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
 };
-use minipi_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
 use minipi_codex::CodexConfig;
 use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use minipi_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
 use minipi_store::persistence::{
     ActivationV1, DraftStore, UiMetadataStore, UiStateV3, read_generation,
 };

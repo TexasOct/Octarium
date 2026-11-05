@@ -1,8 +1,8 @@
 //! Headless harness shared by the state machine's unit tests.
 //!
 //! [`Runtime`] is the deterministic [`RuntimeAdapter`] the cases drive and
-//! [`stores`] builds the isolated split store they start from. `minipi-backend`
-//! keeps its own copy for the host and terminal trees.
+//! [`stores`] builds the isolated split store they start from. The host and
+//! terminal trees keep their own copies.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -285,7 +285,7 @@ pub(crate) fn stores() -> Stores {
     let rollback = std::fs::read(store.path()).unwrap();
     let drafts = DraftStore::for_metadata_path(store.path());
     // The activation manifest is this fixture's only store handshake; the host
-    // activation path in `minipi-backend` adds logging and adoption on top.
+    // activation path in `minipi-host` adds logging and adoption on top.
     let backend_id = allocate_backend_id();
     let outcome = migrate(MigrationRequest {
         metadata_store: &store,

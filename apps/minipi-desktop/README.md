@@ -6,8 +6,11 @@ Owns the `minipi-ui` executable and concrete native adapters for the application
 ports. Read this package for process initialization, startup store activation,
 native window construction, local files/drafts, scoped discovery and PTY adaptation.
 [ui-app](../../crates/ui-app/README.md) owns application coordination;
-[Backend](../../crates/backend/README.md) owns persistence, workspace policy and
-runtime services.
+[host](../../crates/host/README.md) and [service](../../crates/service/README.md)
+own local composition and the session state machine, with persistence in
+[store](../../crates/store/README.md), retained sessions in
+[sessions](../../crates/sessions/README.md) and the terminal lifecycle here in
+[workspaces::terminal](src/workspaces/terminal/).
 
 ## Entrypoints
 
@@ -31,7 +34,7 @@ Each production module uses a matching file name and ordinary `mod` declarations
 | `files` | [editor](src/files/editor.rs), [draft store](src/files/drafts/store.rs), [draft delivery](src/files/drafts/delivery.rs): local editor policies, exact-root directory watching, original draft captures and delivery tickets | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md), [draft restoration](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | `files::git` (private) | [Git jobs](src/files/git.rs), [job tests](src/files/git/tests.rs): memory-only admission and blocking exact-root jobs injected into the selected Files owner | [Git GUI slice](../../docs/plans/git-files-ui/README.md) |
 | `loader` (private) | [capture](src/loader/capture.rs), [discovery](src/loader/discovery.rs): saved/live dock capture, restore eligibility and scoped session/model discovery. Project model discovery needs no workspace acquisition. | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [composer settings](../../docs/spec/sessions/session-settings-contract.md) |
-| `workspaces` | [owner adapter](src/workspaces.rs), [terminal](src/workspaces/terminal.rs): opaque Backend acquisition/retirement tokens, scoped terminal admission and actual PTY cleanup | [Workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md), [retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
+| `workspaces` | [owner adapter](src/workspaces.rs), [terminal](src/workspaces/terminal.rs) with [environment](src/workspaces/terminal/environment.rs), [instrumentation](src/workspaces/terminal/instrumentation.rs), [managed](src/workspaces/terminal/managed.rs) and [wait](src/workspaces/terminal/wait.rs): opaque Backend acquisition/retirement tokens, scoped terminal admission, actual PTY cleanup and the terminal agent lifecycle | [Workspace lifecycle](../../docs/spec/workspace/workspace-switch-contract.md), [retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
 | `windows` | [native](src/windows/native.rs): application-port implementations and native root construction | [Launch ownership](../../docs/spec/architecture/directory-structure.md), [window chrome](../../docs/spec/ui/gpui-window-chrome.md) |
 | `logging` | [lifetime](src/logging/lifetime.rs), [event inventory](src/instrumentation.rs): take-once process guard and concrete Desktop instrumentation | [Logging](../../crates/logging/README.md) |
 

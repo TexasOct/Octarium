@@ -25,7 +25,8 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
         .map(|package| (package["name"].as_str().unwrap(), package))
         .collect();
     for name in packages.keys().filter(|name| {
-        **name == "minipi-backend"
+        **name == "minipi-host"
+            || **name == "minipi-service"
             || **name == "minipi-agent-protocol"
             || **name == "minipi-domain"
             || **name == "minipi-test-support"
@@ -51,8 +52,7 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
         }
     }
     let routing =
-        std::fs::read_to_string(root.join("crates/backend/src/sessions/resource/routing.rs"))
-            .unwrap();
+        std::fs::read_to_string(root.join("crates/sessions/src/resource/routing.rs")).unwrap();
     assert!(!routing.contains("apply_pi_event"));
     assert!(!routing.contains("Into<RuntimeEvent>"));
 }

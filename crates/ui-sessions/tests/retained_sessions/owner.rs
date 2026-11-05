@@ -5,13 +5,11 @@ use std::{
 };
 
 use minipi_api::{BackendId, Capabilities, CommandResult, WorkspaceKey};
-use minipi_service::{
-    LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id,
-};
 use minipi_domain::{
     RuntimeState, SessionId, SessionSummary,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
+use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id};
 use minipi_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
 use minipi_store::{
     files::{FileServiceAdapter, WorkspaceService},

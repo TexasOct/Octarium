@@ -53,8 +53,7 @@ impl minipi_ui_app::ports::StartupRecovery for LocalStartupRecovery {
     type Resources = LocalStartupResources;
     fn resolve_repaired(self, resources: Self::Resources) -> Self::Resources {
         if resources.owner.is_some()
-            || minipi_host::read_adopted_split(&self.metadata_store, &resources.drafts)
-                .is_err()
+            || minipi_host::read_adopted_split(&self.metadata_store, &resources.drafts).is_err()
         {
             if let Some(logger) = &self.logger {
                 logger.emit(

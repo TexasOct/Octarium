@@ -12,9 +12,9 @@ use std::{
 };
 
 use minipi_api::terminal_agents::{TerminalAgentObservation as Observation, TerminalAgentSnapshot};
+use minipi_service::TerminalAgentReporter;
 
 use super::TerminalRuntime;
-use crate::backend::TerminalAgentReporter;
 
 /// Native configuration and decoding stay adapter-owned. The backend retains the
 /// adapter until physical cleanup, even if observation fails or the view disappears.

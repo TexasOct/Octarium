@@ -1,8 +1,8 @@
 //! Headless harness the terminal unit tests drive.
 //!
 //! [`Runtime`] is the deterministic [`RuntimeAdapter`] and [`stores`] builds the
-//! isolated split store the cases start from. The host keeps its own copy; each
-//! crate owns the fixtures its cases read.
+//! isolated split store the cases start from. The host and service keep their own
+//! copies; each crate owns the fixtures its cases read.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -11,21 +11,21 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::WorkspaceKey;
-
-use crate::{
-    domain::{
-        SessionId,
-        workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
-    },
-    persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store},
-    pi::{
-        process::{RuntimeEvent, RuntimeEventKind},
-        protocol::{DecodedRecord, PiEvent, RpcResponse},
-    },
-    runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
-    sessions::RuntimeAdapter,
+use minipi_agent_protocol::{
+    AgentCommandError as RuntimeCommandError, AgentStatus as RuntimeStatus,
+    AgentStopOutcome as RuntimeStopOutcome,
 };
+use minipi_api::WorkspaceKey;
+use minipi_domain::{
+    SessionId,
+    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+};
+use minipi_pi::{
+    process::{RuntimeEvent, RuntimeEventKind},
+    protocol::{DecodedRecord, PiEvent, RpcResponse},
+};
+use minipi_sessions::RuntimeAdapter;
+use minipi_store::persistence::{DraftStore, UiMetadataStore, UiStateV3, paths_for_metadata_store};
 
 pub(crate) fn native_identity(
     request: &minipi_agent_protocol::AgentLaunchRequest,
@@ -127,7 +127,7 @@ impl RuntimeAdapter for Runtime {
         id: &SessionId,
         command: minipi_agent_protocol::SessionIntent,
     ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
-        let command = crate::pi::agent::commands::encode_intent(command)?;
+        let command = minipi_pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.trace.lock().unwrap();
         let request = format!("settled-{}", trace.commands.len() + 1);
@@ -167,9 +167,14 @@ impl RuntimeAdapter for Runtime {
                 trace.events.push_back(response);
             }
             if kind == "prompt" {
-                trace
-                    .events
-                    .push_back(event(id, generation, PiEvent::AgentStart));
+                trace.events.push_back(RuntimeEvent {
+                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                    session_id: id.clone(),
+                    generation,
+                    kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
+                        PiEvent::AgentStart,
+                    ))),
+                });
             }
         }
         Ok(minipi_agent_protocol::Receipt::new(request))
@@ -216,19 +221,10 @@ impl RuntimeAdapter for Runtime {
             }
         }
     }
-    fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
-        let events: Vec<crate::pi::process::RuntimeEvent> =
+    fn poll(&mut self) -> Vec<minipi_agent_protocol::AgentEnvelope> {
+        let events: Vec<minipi_pi::process::RuntimeEvent> =
             self.trace.lock().unwrap().events.drain(..).collect();
         events.into_iter().map(Into::into).collect()
-    }
-}
-
-pub(crate) fn event(id: &SessionId, generation: u64, kind: PiEvent) -> RuntimeEvent {
-    RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
-        session_id: id.clone(),
-        generation,
-        kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(kind))),
     }
 }
 
@@ -267,7 +263,7 @@ pub(crate) fn stores() -> Stores {
     state.workspace_order.push(workspace.clone());
     state.snapshots.insert(
         workspace.clone(),
-        crate::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
+        minipi_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
     );
     state.projects.insert(
         project.clone(),
@@ -290,7 +286,8 @@ pub(crate) fn stores() -> Stores {
     store.save(&state).unwrap();
     let rollback = std::fs::read(store.path()).unwrap();
     let drafts = DraftStore::for_metadata_path(store.path());
-    let adopted = crate::app::activate(&paths_for_metadata_store(&store), &store, &drafts).unwrap();
+    let adopted =
+        minipi_host::activate(&paths_for_metadata_store(&store), &store, &drafts).unwrap();
     Stores {
         directory,
         store,

@@ -3,9 +3,9 @@ mod codex;
 
 use std::time::Duration;
 
-use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::LocalStartup;
 use minipi_domain::workspace::*;
+use minipi_host::{AppServices, StartupConfig};
 use minipi_store::{persistence::*, workspaces::dock::WorkspaceSnapshot};
 use minipi_ui_app::{
     client::{
@@ -128,10 +128,8 @@ fn original_nonempty_scoped_discovery_partitions_catalog_and_restores_prior_hist
             metadata_path: path.clone(),
             session_root_override: Some(sessions.clone()),
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(6);
     let initial = resources.metadata.restored_workspace(&workspace).unwrap();
@@ -262,10 +260,8 @@ fn canonical_registered_capture_persists_geometry_to_original_generation() {
             metadata_path: path.clone(),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(5);
     assert_eq!(
@@ -456,8 +452,7 @@ fn canonical_registered_capture_persists_geometry_to_original_generation() {
     );
     let metadata = UiMetadataStore::new(path.clone());
     let adopted =
-        minipi_host::read_adopted_split(&metadata, &DraftStore::for_metadata_path(&path))
-            .unwrap();
+        minipi_host::read_adopted_split(&metadata, &DraftStore::for_metadata_path(&path)).unwrap();
     let view = client_view_from_published(&adopted.published);
     let saved = &view.snapshots[&workspace];
     assert_eq!(saved.navigator_width, 330.0);

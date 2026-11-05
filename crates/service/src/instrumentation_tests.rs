@@ -8,18 +8,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use minipi_domain::{RuntimeState, SessionId, SessionSummary};
 use minipi_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
-
-use crate::{
-    domain::{RuntimeState, SessionId, SessionSummary},
-    pi::{
-        process::{RuntimeEvent, RuntimeEventKind, RuntimeSupervisor},
-        protocol::{DecodedRecord, PiEvent},
-    },
-    sessions::{
-        resource::SessionResource,
-        service::{RoutedExecutionEvent, RuntimeService, WorkerSpawner},
-    },
+use minipi_pi::{
+    process::{RuntimeEvent, RuntimeEventKind, RuntimeSupervisor},
+    protocol::{DecodedRecord, PiEvent},
+};
+use minipi_sessions::{
+    resource::SessionResource,
+    service::{RoutedExecutionEvent, RuntimeService, WorkerSpawner},
 };
 fn summary(id: &str) -> SessionSummary {
     SessionSummary {
@@ -80,7 +77,7 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         };
         assert!(matches!(
             resource.route_runtime_event((event).into()),
-            crate::sessions::resource::RoutedEvent::Applied
+            minipi_sessions::resource::RoutedEvent::Applied
         ));
     }
     resource.apply_session_event((PiEvent::AgentSettled).into());
@@ -217,17 +214,17 @@ sys.stdout.flush()
                         "unknown",
                         "unknown",
                     ));
-                    let before = crate::instrumentation::state(resource.runtime_state());
+                    let before = minipi_telemetry::state(resource.runtime_state());
                     assert!(matches!(
                         resource.route_runtime_event(*event),
-                        crate::sessions::resource::RoutedEvent::Applied
+                        minipi_sessions::resource::RoutedEvent::Applied
                     ));
                     expected.push((
                         context,
                         "resource",
                         "applied",
                         before,
-                        crate::instrumentation::state(resource.runtime_state()),
+                        minipi_telemetry::state(resource.runtime_state()),
                     ));
                     applied += 1;
                 }
@@ -237,7 +234,7 @@ sys.stdout.flush()
                     let context =
                         serde_json::to_value(observation.context(&logger, &input.id.0, generation))
                             .unwrap();
-                    let before = crate::instrumentation::state(resource.runtime_state());
+                    let before = minipi_telemetry::state(resource.runtime_state());
                     resource.note_observed_exit(code, &observation);
                     expected.push((context.clone(), "created", "received", "unknown", "unknown"));
                     expected.push((
@@ -245,7 +242,7 @@ sys.stdout.flush()
                         "resource",
                         "applied",
                         before,
-                        crate::instrumentation::state(resource.runtime_state()),
+                        minipi_telemetry::state(resource.runtime_state()),
                     ));
                     exited = true;
                 }
@@ -293,7 +290,7 @@ sys.stdout.flush()
     ));
     assert!(matches!(
         resource.route_runtime_event((stale).into()),
-        crate::sessions::resource::RoutedEvent::Rejected(_)
+        minipi_sessions::resource::RoutedEvent::Rejected(_)
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     let active = logger.diagnostic_observation();
@@ -473,8 +470,8 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
         },
         sequence: 1,
     };
-    let a = serde_json::to_value(crate::instrumentation::request_context(&logger, &a)).unwrap();
-    let b = serde_json::to_value(crate::instrumentation::request_context(&logger, &b)).unwrap();
+    let a = serde_json::to_value(minipi_telemetry::request_context(&logger, &a)).unwrap();
+    let b = serde_json::to_value(minipi_telemetry::request_context(&logger, &b)).unwrap();
     assert_ne!(a["request_ref"], b["request_ref"]);
     let first = minipi_agent_protocol::observation::ObservationProducer::default();
     let second = minipi_agent_protocol::observation::ObservationProducer::default();
@@ -556,21 +553,21 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.apply_session_event(
         (PiEvent::Diagnostic {
             message: "PRIVATE_DETACHED_SENTINEL".into(),
-            origin: crate::domain::DiagnosticOrigin::Unspecified,
+            origin: minipi_domain::DiagnosticOrigin::Unspecified,
         })
         .into(),
     );
     resource.attach_runtime(1).unwrap();
     if matches!(
         resource.request_close(Instant::now()),
-        crate::sessions::resource::CloseRequest::AwaitDecision
+        minipi_sessions::resource::CloseRequest::AwaitDecision
     ) {
         resource.confirm_stop_and_close(Instant::now()).unwrap();
     }
     resource.apply_session_event(
         (PiEvent::Diagnostic {
             message: "PRIVATE_CLOSING_SENTINEL".into(),
-            origin: crate::domain::DiagnosticOrigin::Unspecified,
+            origin: minipi_domain::DiagnosticOrigin::Unspecified,
         })
         .into(),
     );
@@ -600,7 +597,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     };
     assert!(matches!(
         resource.route_runtime_event((event).into()),
-        crate::sessions::resource::RoutedEvent::Rejected(_)
+        minipi_sessions::resource::RoutedEvent::Rejected(_)
     ));
     let messages: Vec<_> = resource
         .conversation()

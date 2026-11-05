@@ -392,8 +392,7 @@ impl NativeWindowResources for NativeStartupResources {
                 let mut owner = owner;
                 // Backend retirement has its own once-captured budget. Writer
                 // time spent preparing/releasing must not consume it.
-                let backend_deadline =
-                    Instant::now() + minipi_host::BACKEND_SHUTDOWN_TIMEOUT;
+                let backend_deadline = Instant::now() + minipi_host::BACKEND_SHUTDOWN_TIMEOUT;
                 let mut errors = Vec::new();
                 let mut failure = None;
                 let reason = |error: &minipi_api::BackendError| {
@@ -439,8 +438,7 @@ impl NativeWindowResources for NativeStartupResources {
                     let mut pending = false;
                     if let Some(owner) = &mut owner {
                         match owner.0.poll_shutdown() {
-                            Ok(minipi_host::OwnerShutdownPoll::Failed(error))
-                            | Err(error) => {
+                            Ok(minipi_host::OwnerShutdownPoll::Failed(error)) | Err(error) => {
                                 failure.get_or_insert((ClosePhase::Owner, reason(&error)));
                                 let error = error.to_string();
                                 if !errors.contains(&error) {

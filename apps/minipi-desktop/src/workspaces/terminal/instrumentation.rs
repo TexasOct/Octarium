@@ -66,6 +66,9 @@ pub(super) static CLEANUP_FAILED: EventSpec = EventSpec::new(
     "PTY cleanup failed",
     FIELDS,
 );
+/// Emission sites name each spec directly; only the validation test reads the
+/// aggregate.
+#[cfg_attr(not(test), allow(dead_code, reason = "validation-only inventory"))]
 pub static INVENTORY: &[&EventSpec] = &[
     &PROCESS_STARTED,
     &PROCESS_EXITED,

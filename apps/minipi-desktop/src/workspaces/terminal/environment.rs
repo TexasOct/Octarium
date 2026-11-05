@@ -124,7 +124,7 @@ mod tests {
         ] {
             let error = check_account_result(code, found).unwrap_err();
             let typed = error
-                .downcast_ref::<crate::terminal::TerminalStartFailure>()
+                .downcast_ref::<crate::workspaces::terminal::TerminalStartFailure>()
                 .unwrap();
             assert_eq!(typed.stage, "account_lookup");
             assert_eq!(typed.reason, reason);
@@ -141,7 +141,7 @@ mod tests {
         };
         let error = environment.validate().unwrap_err();
         let typed = error
-            .downcast_ref::<crate::terminal::TerminalStartFailure>()
+            .downcast_ref::<crate::workspaces::terminal::TerminalStartFailure>()
             .unwrap();
         assert_eq!(typed.stage, "environment");
         assert_eq!(typed.reason, "invalid");

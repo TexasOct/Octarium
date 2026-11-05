@@ -16,7 +16,6 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-client` | Client connection: opening handshake, typed frame exchange under negotiated bounds | [client](../../../apps/minipi-client/README.md) |
 | `minipi-codex` | Native App Server, opaque native thread identities/public resume, bounded protocol/process controls; Desktop-registered with external-provider/native UI acceptance still open | [codex](../../../crates/codex/README.md) |
 | `minipi-acp` | Official ACP SDK connection, shared domain stream projection and experimental Codex ACP runtime registration | [acp](../../../crates/acp/README.md) |
-| `minipi-backend` | Terminal execution: PTY and terminal agent lifecycle; scheduled for deletion | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
 | `minipi-git` | Installed-Git inspection, explicit local mutations, commit manifests and patches | [git](../../../crates/git/README.md) |
 | `minipi-host` | Local composition: `LocalBackendOwner`, workspace acquisition/admission, execution reservations, rebind and shutdown | [host](../../../crates/host/README.md) |
@@ -38,8 +37,8 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | Add a typed service operation | [API vocabulary](../../../crates/api/README.md#module-routes) | [Service dispatch and original completions](../../../crates/service/README.md#module-routes) |
 | Decode a Pi event into retained conversation state | [Pi protocol](../../../crates/pi/README.md#module-routes) | [Domain projection](../../../crates/domain/README.md#module-routes), then [Sessions resource routing](../../../crates/sessions/README.md#module-routes) |
 | Restore a saved session without starting Pi | [Pi saved history](../../../crates/pi/README.md#module-routes) | [Service opening and preview](../../../crates/service/README.md#module-routes) |
-| Change a persisted preference | [Domain settings](../../../crates/domain/README.md#module-routes) | [Backend client writer](../../../crates/backend/README.md#files-persistence-and-workspaces), then [i18n](../../../crates/i18n/README.md) for localized presentation |
-| Change a workspace or dock identity | [Domain workspace](../../../crates/domain/README.md#module-routes) | [Backend validation and host ownership](../../../crates/backend/README.md) |
+| Change a persisted preference | [Domain settings](../../../crates/domain/README.md#module-routes) | [Store client writer](../../../crates/store/README.md), then [i18n](../../../crates/i18n/README.md) for localized presentation |
+| Change a workspace or dock identity | [Domain workspace](../../../crates/domain/README.md#module-routes) | [Store validation and host ownership](../../../crates/host/README.md) |
 | Reuse a fixture across feature crates | [Shared test support](../../../crates/test-support/README.md) | Keep private helpers in their current crate/test tree |
 
 ## Authority and status

@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::{persistence::LocalClientWriter, startup::LocalStartup};
+use minipi_host::{AppServices, StartupConfig};
 use minipi_store::persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3};
 use minipi_ui_app::{
     persistence::{CloseFlushOutcome, CloseWriter, WriterFinalization, WriterOutcome},
@@ -18,10 +18,8 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
             metadata_path: path.clone(),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(1);
     assert!(resources.writer.activated.is_some());
@@ -155,10 +153,8 @@ fn paired_capability_preserves_supplied_expired_deadline(cx: &mut gpui_kit::Test
             metadata_path: dir.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(2);
     assert!(resources.writer.activated.is_some());
@@ -254,10 +250,8 @@ fn native_classified_admission_and_retirement_keep_actual_deadline_reason(
             metadata_path: directory.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(3);
     let mut native = minipi_desktop::startup::NativeStartupResources::new(resources);
@@ -305,10 +299,8 @@ fn native_classified_retirement_success_delivers_once_after_both_writer_receipts
             metadata_path: metadata.clone(),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     ))
     .resolve(4);
     let revision = resources

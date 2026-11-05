@@ -12,6 +12,5 @@ serde_json.workspace       = true
 
 [dev-dependencies]
 gpui-kit           = { workspace = true, features = ["test-support"] }
-minipi-backend     = { workspace = true, features = ["test-support"] }
 minipi-store.workspace = true
 tempfile.workspace = true

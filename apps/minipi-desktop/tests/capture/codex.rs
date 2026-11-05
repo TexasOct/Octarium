@@ -1,7 +1,7 @@
 //! Cold desktop resources use the persisted owner, not the new project default.
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
-use minipi_host::RuntimeDependencies;
 use minipi_domain::{TimelineItem, workspace::WorkspacePanelPayload};
+use minipi_host::RuntimeDependencies;
 use minipi_store::workspaces::dock::encode_panel_snapshot;
 use minipi_ui_app::client::{SessionCapture, SessionRegistration};
 use serde_json::json;

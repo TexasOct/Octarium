@@ -31,7 +31,6 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | `minipi-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
 | `minipi-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `minipi-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
-| `minipi-backend` | `crates/backend` | File I/O and resource policy, retained sessions/runtime receipts, persistence, workspaces, startup config/services |
 | `minipi-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
 | `minipi-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences |
 | `minipi-component` | `crates/ui-component` | Shared widgets built on `gpui-kit` and `minipi-ui-theme` |

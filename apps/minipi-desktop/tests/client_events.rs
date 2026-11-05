@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::LocalStartup;
+use minipi_host::{AppServices, StartupConfig};
 use minipi_store::persistence::*;
 use minipi_ui_app::{
     client::{ClientPreferencesWriter, ClientWriteEvent, ClientWriteEvents},
@@ -19,10 +19,8 @@ fn actual_async_client_success_and_failure_drain_once_with_original_revision_and
                 metadata_path: metadata.path().to_owned(),
                 session_root_override: None,
             },
-            minipi_host::RuntimeDependencies::from_registration(
-                minipi_pi::agent::registration(),
-            )
-            .unwrap(),
+            minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+                .unwrap(),
         ))
         .resolve(1);
         assert!(resources.writer.drain_client_events().is_empty());

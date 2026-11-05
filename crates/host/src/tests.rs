@@ -13,7 +13,7 @@ use minipi_api::{
 };
 use minipi_domain::SessionId;
 
-use crate::app::{LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll};
+use crate::{LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll};
 
 #[test]
 fn owner_creates_durable_agent_bound_sessions_without_constructing_runtime() {

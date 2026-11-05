@@ -145,7 +145,7 @@ minipi-ui-sessions.workspace = true
 [target.'cfg(windows)'.build-dependencies]
 minipi-ui-app.workspace = true
 [dev-dependencies]
-minipi-backend.workspace = true
+minipi-host.workspace = true
 [target.'cfg(unix)'.dev-dependencies]
 minipi-ui-terminal.workspace = true
 "#,

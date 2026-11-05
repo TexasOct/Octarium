@@ -1,5 +1,4 @@
 //! Agent-neutral live-session names the state machine reads at `crate::runtime`.
-//! `minipi-backend` keeps the same aliases for the app and terminal layers.
 #[cfg_attr(
     not(test),
     allow(

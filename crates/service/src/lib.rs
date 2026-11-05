@@ -71,6 +71,8 @@ pub const OUTCOME_CAPACITY: usize = 1024;
 type CommandRequest = RequestHandle<CommandResult>;
 pub mod capabilities;
 mod command_completion;
+#[cfg(test)]
+mod instrumentation_tests;
 mod runtime;
 mod terminal_agents;
 #[cfg(test)]

@@ -2,8 +2,8 @@ use super::super::*;
 
 #[test]
 fn native_project_reader_works_without_selected_workspace_and_preserves_registration() {
-    use minipi_host::{AppServices, RuntimeDependencies, StartupConfig};
     use minipi_domain::workspace::{ProjectId, ProjectMetadata};
+    use minipi_host::{AppServices, RuntimeDependencies, StartupConfig};
     use minipi_store::persistence::{UiMetadataStore, UiStateV3};
     use minipi_ui_app::{client::SessionDiscovery as _, ports::StartupPort as _};
     let dir = tempfile::tempdir().unwrap();

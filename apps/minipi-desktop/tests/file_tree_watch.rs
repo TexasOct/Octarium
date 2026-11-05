@@ -8,9 +8,9 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, VisualTestContext, Window, test::TestWindowExt as _,
 };
-use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::{LocalStartup, NativeStartupResources};
 use minipi_domain::workspace::*;
+use minipi_host::{AppServices, StartupConfig};
 use minipi_store::{persistence::*, workspaces::dock::WorkspaceSnapshot};
 use minipi_ui_app::ports::StartupPort;
 use minipi_ui_files::FilesNavigator;
@@ -59,10 +59,8 @@ fn prepare_native(root: &std::path::Path) -> NativeStartupResources {
                 metadata_path: path,
                 session_root_override: None,
             },
-            minipi_host::RuntimeDependencies::from_registration(
-                minipi_pi::agent::registration(),
-            )
-            .unwrap(),
+            minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+                .unwrap(),
         ))
         .resolve(19),
     )

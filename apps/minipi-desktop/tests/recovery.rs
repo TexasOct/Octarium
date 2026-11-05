@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::{LocalStartup, LocalStartupRecovery};
+use minipi_host::{AppServices, StartupConfig};
 use minipi_store::persistence::*;
 use minipi_ui_app::ports::{StartupPort, StartupRecovery};
 
@@ -19,10 +19,8 @@ fn no_repair_and_repaired_pair_keep_original_writer_admission_and_retirement() {
                 metadata_path: path.clone(),
                 session_root_override: None,
             },
-            minipi_host::RuntimeDependencies::from_registration(
-                minipi_pi::agent::registration(),
-            )
-            .unwrap(),
+            minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+                .unwrap(),
         );
         let recovery = LocalStartupRecovery::from_services(&services);
         let mut resources = LocalStartup(services).resolve(67);
@@ -42,11 +40,8 @@ fn no_repair_and_repaired_pair_keep_original_writer_admission_and_retirement() {
         if repair {
             std::fs::remove_file(&blocked).unwrap();
             let store = UiMetadataStore::new(path.clone());
-            minipi_host::activate_for_desktop(
-                &store,
-                &DraftStore::for_metadata_path(&path),
-            )
-            .unwrap();
+            minipi_host::activate_for_desktop(&store, &DraftStore::for_metadata_path(&path))
+                .unwrap();
         }
         let mut resources = recovery.resolve_repaired(resources);
         assert_eq!(resources.request_id, 67);
@@ -100,10 +95,8 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
             metadata_path: original.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     );
     let recovery = LocalStartupRecovery::from_services(&a);
     let original_paths = paths_for_metadata_store(&a.metadata_store);
@@ -116,10 +109,8 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
             metadata_path: repaired.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     );
     let repaired_pair =
         minipi_host::activate_for_desktop(&b.metadata_store, &b.draft_store).unwrap();
@@ -185,10 +176,8 @@ fn existing_owner_recovery_returns_same_activated_writer_sequence() {
             metadata_path: dir.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_host::RuntimeDependencies::from_registration(
-            minipi_pi::agent::registration(),
-        )
-        .unwrap(),
+        minipi_host::RuntimeDependencies::from_registration(minipi_pi::agent::registration())
+            .unwrap(),
     );
     let recovery = LocalStartupRecovery::from_services(&services);
     let mut resources = LocalStartup(services).resolve(68);

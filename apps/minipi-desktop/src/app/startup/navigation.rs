@@ -321,8 +321,7 @@ impl NativeStartupResources {
 }
 
 fn wait_acquired(
-    mut poll: impl FnMut()
-        -> Result<minipi_host::WorkspaceAcquirePoll, minipi_api::BackendError>,
+    mut poll: impl FnMut() -> Result<minipi_host::WorkspaceAcquirePoll, minipi_api::BackendError>,
     deadline: Instant,
     emit: &impl Fn(&'static str, Option<&minipi_host::HostBinding>),
 ) -> Result<(minipi_host::HostBinding, minipi_api::BackendHandle), String> {
