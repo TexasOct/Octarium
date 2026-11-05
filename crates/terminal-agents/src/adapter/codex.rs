@@ -1,0 +1,206 @@
+//! Codex hook adapter.
+
+use std::ffi::OsString;
+
+use minipi_api::terminal_agents::TerminalAgentObservation as O;
+use serde_json::{Value, json};
+
+use super::{
+    LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
+};
+use crate::version_at_least;
+
+mod name;
+
+pub(super) struct Codex;
+
+const EVENTS: &[&str] = &[
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PermissionRequest",
+    "Stop",
+    "Interrupt",
+    "SessionEnd",
+];
+
+impl TerminalAgentAdapter for Codex {
+    fn program(&self) -> ProgramSpec {
+        ProgramSpec {
+            program: "codex",
+            env_override: "MINIPI_CODEX_BIN",
+            home_dirs: &[".local/bin"],
+        }
+    }
+
+    fn version_supported(&self, version: &str) -> bool {
+        // Interrupt is the newest configured hook (introduced in 0.150.0).
+        version_at_least(version, "codex-cli ", [0, 150, 0])
+    }
+
+    fn configure(&self, launch: &mut LaunchContext<'_>) -> Result<(), String> {
+        let command = launch.hook_command();
+        let hooks = launch.hook_map(EVENTS);
+        for (event, groups) in hooks.as_object().into_iter().flatten() {
+            let argument = format!("hooks.{event}={}", toml_groups(groups, &command));
+            launch.arguments().extend(["-c".into(), argument.into()]);
+        }
+        Ok(())
+    }
+
+    fn resume_arguments(&self, target: &TerminalAgentResume) -> Result<Vec<OsString>, String> {
+        match target {
+            TerminalAgentResume::Last => Ok(vec!["resume".into(), "--last".into()]),
+            TerminalAgentResume::Session(id) => {
+                Ok(vec!["resume".into(), ensure_resume_id(id)?.into()])
+            }
+        }
+    }
+
+    fn validate_resume(
+        &self,
+        context: &crate::restore::Context,
+        session: &crate::restore::NativeSession,
+    ) -> Result<(), String> {
+        context.transcript(session, |record| {
+            (record.get("type")?.as_str()? == "session_meta")
+                .then(|| record.get("payload")?.get("id")?.as_str())
+                .flatten()
+        })
+    }
+
+    fn observation(&self, event: &str) -> Option<O> {
+        match event {
+            "UserPromptSubmit" | "PreToolUse" => Some(O::Working),
+            "PermissionRequest" => Some(O::WaitingForPermission {
+                request: String::new(),
+            }),
+            "PostToolUse" => Some(O::RequestResolved {
+                request: String::new(),
+            }),
+            "SessionReady" => Some(O::Idle),
+            "Stop" => Some(O::StopAttempt),
+            "Interrupt" => Some(O::Interrupted),
+            "SessionEnd" => Some(O::SessionEnded),
+            _ => None,
+        }
+    }
+
+    fn adopts_session(&self, event: &str) -> bool {
+        matches!(event, "SessionStart" | "SessionReady" | "UserPromptSubmit")
+    }
+
+    fn session_name_path(&self, _: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+        let home = std::env::var_os("CODEX_HOME")
+            .filter(|home| !home.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".codex"))
+            })?;
+        home.is_absolute().then(|| home.join("session_index.jsonl"))
+    }
+
+    fn current_session_name(
+        &self,
+        path: &std::path::Path,
+        session: &str,
+    ) -> Option<crate::names::CurrentName> {
+        name::read(path.parent()?, session)
+    }
+
+    fn session_name(
+        &self,
+        bytes: &[u8],
+        session: &str,
+        _cache: &mut crate::names::Cache,
+    ) -> crate::names::Name {
+        for record in crate::names::records(bytes).rev() {
+            if record.get("id").and_then(Value::as_str) == Some(session) {
+                return record
+                    .get("thread_name")
+                    .and_then(Value::as_str)
+                    .map(crate::names::clean);
+            }
+        }
+        None
+    }
+}
+
+fn toml_groups(_groups: &Value, command: &str) -> String {
+    // JSON string syntax is also valid for these TOML basic strings.
+    format!(
+        "[{{hooks=[{{type=\"command\",command={},timeout=2}}]}}]",
+        json!(command)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use minipi_api::terminal_agents::TerminalAgentKind;
+
+    use super::*;
+    use crate::adapter::{adapter, resume};
+
+    #[test]
+    fn resume_uses_resume_subcommand_and_last() {
+        assert_eq!(
+            resume(TerminalAgentKind::Codex, &TerminalAgentResume::Last),
+            ["resume", "--last"]
+        );
+        assert_eq!(
+            resume(
+                TerminalAgentKind::Codex,
+                &TerminalAgentResume::session("thread-1")
+            ),
+            ["resume", "thread-1"]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_session_ids() {
+        let adapter = adapter(TerminalAgentKind::Codex);
+        for id in ["", "bad\nid", "--last"] {
+            assert!(
+                adapter
+                    .resume_arguments(&TerminalAgentResume::Session(id.into()))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn maps_hook_lifecycle_and_interrupt() {
+        let adapter = adapter(TerminalAgentKind::Codex);
+        assert_eq!(
+            adapter.observation("session.execution.started"),
+            None,
+            "Codex must not accept OpenCode event names"
+        );
+        assert_eq!(adapter.observation("UserPromptSubmit"), Some(O::Working));
+        assert_eq!(
+            adapter.observation("PermissionRequest"),
+            Some(O::WaitingForPermission {
+                request: String::new()
+            })
+        );
+        assert_eq!(
+            adapter.observation("PostToolUse"),
+            Some(O::RequestResolved {
+                request: String::new()
+            })
+        );
+        assert_eq!(adapter.observation("Stop"), Some(O::StopAttempt));
+        assert_eq!(adapter.observation("Interrupt"), Some(O::Interrupted));
+        assert_eq!(adapter.observation("SessionEnd"), Some(O::SessionEnded));
+        assert!(adapter.adopts_session("SessionStart"));
+        assert!(!adapter.adopts_session("Stop"));
+    }
+
+    #[test]
+    fn hook_toml_quotes_the_command() {
+        let groups = json!([{"hooks": [{"type": "command"}]}]);
+        let text = toml_groups(&groups, "/tmp/it's here");
+        assert!(text.contains(r#"command="/tmp/it's here""#));
+    }
+}

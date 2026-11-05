@@ -4723,6 +4723,18 @@ dependencies = [
  "tempfile",
 ]
 
+[[package]]
+name = "minipi-terminal-agents"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+ "minipi-api",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "minipi-test-support"
