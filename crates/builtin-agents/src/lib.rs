@@ -4,7 +4,7 @@
 //! means the desktop and the backend daemon resolve the same agents for the
 //! same session instead of drifting as two copies of the same list.
 use minipi_agent_protocol::{AgentKey, AgentRegistry};
-use minipi_backend::app::RuntimeDependencies;
+use minipi_host::RuntimeDependencies;
 /// Builds the registry every host process shares.
 pub fn registry() -> AgentRegistry {
     let mut registry = AgentRegistry::new();

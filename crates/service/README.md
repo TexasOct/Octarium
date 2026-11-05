@@ -37,15 +37,14 @@ Nothing here knows about GPUI, the desktop, PTYs, Git or the composition in
 ## Rules
 
 `minipi-service` must not depend on `minipi-backend`, `minipi-ui-*` or the apps.
-`minipi-backend` aliases the crate crate-privately
-(`pub(crate) use minipi_service as backend;`) and imports `minipi_service::…`
-paths directly; there is no public facade and no re-export module. The host,
-terminal and app trees stay in `minipi-backend`, which hands the state machine
+Consumers alias the crate crate-privately (`pub(crate) use minipi_service as
+backend;` inside [`minipi-host`](../host/README.md)) or import
+`minipi_service::…` paths directly; there is no public re-export module. The
+[`minipi-host`](../host/README.md) crate composes the state machine and hands it
 its composed services, runtime adapter and host-owned identity.
 
-The capability advertisement moved here so the host no longer reaches back into
-this crate for behavior; `minipi-backend::app::desktop_capabilities` is now a
-thin call to [capabilities::desktop](src/capabilities.rs). Test-only hooks are
+The capability advertisement lives here, and every consumer calls
+[capabilities::desktop](src/capabilities.rs) directly. Test-only hooks are
 compiled under `cfg(test)` or the `test-support` feature; the production build
 never sees them.
 

@@ -7,8 +7,8 @@ use minipi_api::{BackendError, ErrorCode};
 
 use super::execution::{ExecutionReservations as ScopedExecutionReservations, ReservedRuntime};
 use crate::{
-    app::execution_reservations::{ExecutionClaim, ExecutionReservations, ReservationOwner},
     domain::SessionId,
+    execution_reservations::{ExecutionClaim, ExecutionReservations, ReservationOwner},
     runtime::{
         EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeStatus, RuntimeStopOutcome,
     },

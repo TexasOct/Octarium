@@ -1,6 +1,6 @@
 //! Cold desktop resources use the persisted owner, not the new project default.
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
-use minipi_backend::app::RuntimeDependencies;
+use minipi_host::RuntimeDependencies;
 use minipi_domain::{TimelineItem, workspace::WorkspacePanelPayload};
 use minipi_store::workspaces::dock::encode_panel_snapshot;
 use minipi_ui_app::client::{SessionCapture, SessionRegistration};
@@ -43,12 +43,12 @@ fn stop(mut resources: minipi_desktop::startup::LocalStartupResources) {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             match owner.0.poll_shutdown().unwrap() {
-                minipi_backend::app::OwnerShutdownPoll::Complete => break,
-                minipi_backend::app::OwnerShutdownPoll::Pending => {
+                minipi_host::OwnerShutdownPoll::Complete => break,
+                minipi_host::OwnerShutdownPoll::Pending => {
                     assert!(std::time::Instant::now() < deadline);
                     std::thread::sleep(Duration::from_millis(2));
                 }
-                minipi_backend::app::OwnerShutdownPoll::Failed(error) => {
+                minipi_host::OwnerShutdownPoll::Failed(error) => {
                     panic!("shutdown failed: {error}")
                 }
             }

@@ -9,7 +9,7 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     Window, test::TestWindowExt as _,
 };
-use minipi_backend::app::{AppServices, StartupConfig};
+use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::{LocalStartup, NativeStartupResources};
 use minipi_domain::workspace::*;
 use minipi_store::{persistence::*, workspaces::dock::WorkspaceSnapshot};
@@ -79,7 +79,7 @@ fn original_native_factory_directory_and_painted_input_preserve_crlf(cx: &mut Te
             metadata_path: path,
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),

@@ -2,325 +2,65 @@
 
 [Core index](../../docs/code-index/core/README.md)
 
-Headless local service implementation: typed Backend composition, retained
-session/runtime state, contained filesystem operations, durable state,
-workspace policy, startup dependencies and PTYs. Read the relevant branch below;
-private implementation paths are navigation targets, not cross-crate APIs.
+Terminal execution that outlived the host extraction: PTY spawn and pumping,
+terminal agent lifecycle and the readiness seam the desktop terminal surface
+drives. Composition lives in the [`minipi-host` crate](../host/README.md) and the
+state machine in [`minipi-service`](../service/README.md).
+
+This crate is scheduled for deletion: once `terminal` moves to
+`apps/minipi-desktop/src/workspaces/terminal/`, nothing here is left.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `minipi-backend`, headless dependencies and `test-support` feature |
-| [src/lib.rs](src/lib.rs) | Public app/sessions/settings/terminal facades; crate-private aliases for the extracted state machine, Git, agent-directory and telemetry layers |
-| [service state machine](../service/src/lib.rs) | `LocalBackend` handle and mutable worker composition behind `minipi_api::Backend`, owned by the `minipi-service` crate |
+| [Cargo.toml](Cargo.toml) | Package `minipi-backend`; PTY dependencies plus the temporary `minipi-host` edge its test trees read |
+| [src/lib.rs](src/lib.rs) | `pub mod terminal` plus the crate-private aliases the cases still spell (`crate::app`, `crate::sessions`, `crate::persistence`, `crate::instrumentation`, `crate::domain`, `crate::runtime`) |
+| [terminal](src/terminal.rs) | PTY ownership: spawn, resize, title/color/exit reporting, `TerminalSize` and the runtime handle |
+| [host](../host/src/lib.rs) | Composition, workspace acquisition/admission, execution reservations, rebind and shutdown |
+| [service](../service/src/lib.rs) | State machine behind `minipi_api::Backend` |
 
-## Construction and host ownership
+## Module routes
 
-| Source | Responsibility | Contract route |
-| --- | --- | --- |
-| [app facade](src/app.rs), [config](src/app/config.rs), [services](src/app/services.rs) | Startup configuration, store/service construction and captured runtime policy | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
-| [backend_host](src/app/backend_host.rs) | Stable local identity, split-store activation, host worker and shutdown | [Client persistence](../../docs/spec/workspace/client-preference-persistence-contract.md), [host binding](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass) |
-| [binding](src/app/backend_host/binding.rs), [runtime_dependencies](src/app/backend_host/runtime_dependencies.rs) | Staged host replacement/recovery and lazy injected adapter/offline reader | [Host binding](../../docs/spec/workspace/workspace-switch-contract.md#headless-workspace-host-binding-after-independent-repair-pass), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
-| [owner](src/app/backend_host/owner.rs), [execution](src/app/backend_host/execution.rs) | Application-owned workspace slots and shared execution admission | [Workspace policy/status](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [execution_reservations](src/app/execution_reservations.rs) | Separate reservation seam; its source explicitly records that RuntimeService start/send paths are not wired to it | [Ownership boundaries](../../docs/spec/architecture/directory-structure.md) |
-
-`LocalBackendOwner::project_settings_reader` exposes the captured session-free SDK
-reader restricted to registered project roots. Call it off the foreground thread;
-it does not acquire a workspace slot, construct a runtime, or register a session.
-The UI/desktop caller owns asynchronous request/page identity and publication.
-`project_agent_settings_reader` is side-effect-free; `project_agent_selection`
-is a separate explicit durable mutation. Workspace-scoped `Query::ProjectAgentSettings`
-runs through retained background opening producers, never on the event pump.
-
-## Typed service state machine
-
-The state machine behind `minipi_api::Backend` is the [`minipi-service` crate](../service/README.md):
-`LocalBackend` and `LocalBackendWorker` own mutable service state and request
-pumping, while the [API](../api/README.md) owns the public operation vocabulary.
-The backend aliases it crate-privately (`pub(crate) use minipi_service as
-backend;`) and imports `minipi_service::…` paths directly, so no
-`minipi_backend::backend` path exists. The request, queue, opening, release,
-permission, inspection and terminal-agent children live in that crate and are
-routed from [its module table](../service/README.md#module-routes).
-
-## Retained session state and runtime
-
-The session cluster lives in [minipi-sessions](../sessions/README.md): the retained
-`SessionResource` projection, the per-session runtime host and the scheduling
-`RuntimeService`. The backend aliases it `pub(crate) use minipi_sessions as
-sessions;` and supplies the `SessionAgentDirectory` implementation, so session
-code never calls back into backend composition.
-
-The native session startup budget is 60 seconds from admission, including worker
-scheduling, filesystem/SDK discovery and the adapter handshake. Adapter-specific
-handshake deadlines still apply within that outer budget. Expiry retires the
-original attempt; a late generation cannot attach and must be stopped. The
-separate 10-second stop budget is unchanged.
-
-## Files, persistence and workspaces
-
-| Source | Responsibility | Contract route |
-| --- | --- | --- |
-| [files facade](src/files.rs), [service](src/files/service.rs), [api](src/files/api.rs) | Containment, canonical identity, staged writes and API result generations | [Filesystem boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [image snapshots](src/files/service/image.rs) | Verified bounded raster byte reads and format routing; no image decoding or GPUI dependency | [File authority](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [structure watch](src/files/watch.rs) | Native structural invalidations, bounded mailbox/debounce/retry and asynchronous native cleanup; notifications never grant read authority | [Filesystem boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [file resource](src/files/resource.rs), [tree](src/files/tree.rs), [editor I/O](src/files/editor/io.rs) | Retained text/readonly image policy, lazy tree state and background I/O tokens | [Workspace close](../../docs/spec/workspace/workspace-switch-contract.md), [syntax preferences](../../docs/spec/ui/syntax-resource-binding-contract.md) |
-| [persistence facade](src/persistence.rs), [schema](src/persistence/schema.rs), [store](src/persistence/store.rs), [validation](src/persistence/validation.rs) | Legacy v3 metadata values, atomic store and validation retained alongside split storage | [Persistence boundary](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| [activation](src/persistence/activation.rs), [migration](src/persistence/migration.rs), [backend_state](src/persistence/backend_state.rs), [client_state](src/persistence/client_state.rs) | Validated split generations and publication; registry/client ownership separation | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| [client_store](src/persistence/client_store.rs), [coordinator](src/persistence/coordinator.rs), [finalization](src/persistence/finalization.rs) | Shared preference/dock writer, background coordination and bounded close flush | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md), [syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
-| [drafts](src/persistence/drafts.rs), [client_drafts](src/persistence/client_drafts.rs) | Legacy draft store and split-generation client draft adapter | [Ownership](../../docs/spec/architecture/directory-structure.md), [composer continuity](../../docs/spec/sessions/session-composer-transitions-contract.md) |
-| [workspaces facade](src/workspaces.rs), [api](src/workspaces/api.rs), [registry](src/workspaces/registry.rs), [service](src/workspaces/service.rs) | Durable registry mutations, canonical project roots, tab deduplication and registered-target lookup | [Workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [dock](src/workspaces/dock.rs), [restore](src/workspaces/restore.rs), [mount](src/workspaces/mount.rs), [switch](src/workspaces/switch.rs) | Neutral saved layout validation, prepared mount descriptors and retained switch phase | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
-| [settings](../../apps/minipi-desktop/src/locale.rs) | Moved out: preference/OS locale resolution policy lives in the desktop, its only consumer | [Locale boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
-| [terminal](src/terminal.rs), [managed](src/terminal/managed.rs), [environment](src/terminal/environment.rs), [wait](src/terminal/wait.rs) | Retained PTY process/I/O ownership, managed adapter/observer cleanup custody, coalesced readiness wake and login environment | [Terminal tabs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [terminal_agents](../service/src/terminal_agents.rs) | Bounded observation ingress and single-writer terminal-agent state/name projection; names do not change activity, and the PTY remains the physical owner | [Terminal agent plan](../../docs/plans/11-02-terminal-agent-adaptation/README.md) |
-
-Unix PTY I/O waits for input wake or PTY readiness rather than a fixed 8 ms
-poll. Enqueue precedes wake; bounded command/read turns, FIFO partial writes and
-input backpressure remain in the same physical worker. VTE synchronized-update
-deadlines also run without subsequent output and during continuous output;
-EOF flushes a final buffered frame. Child-status checks, close escalation and
-reaping remain independent obligations. Closing wakes even a saturated input
-queue; persistent poll failure retires that wait path, and shutdown lock
-contention is included in the caller's deadline. See the
-[real-PTY latency/lifecycle controls](src/terminal/tests/latency.rs) and
-[scroll latency evidence](../../docs/plans/11-02-terminal-agent-adaptation/scroll-latency.md).
-
-`StructureWatch` is an owned, active-tree-only service. Its worker uses the
-existing `notify = 7.0.0`; `take_changes` only drains memory. FSEvents and Windows
-subscribe recursively at the canonical pinned project root without a user-space
-full-tree walk; inotify/kqueue register only root and UI-requested expanded
-directories without walking descendants. Contained aliases deduplicate by canonical
-target; escaping targets are rejected. Scope replacement is memory-only; new
-registrations publish a reconciliation barrier. Registration and recovery are
-background I/O. A coalesced publication wake replaces consumer polling timers.
-Events coalesce in a fixed 80 ms window; >256 dirty paths collapse to one rescan
-signal. Renames/removals reconcile cached UI branches, not the entire project.
-Three retry delays are bounded; unsupported/failed monitoring never becomes a
-filesystem polling loop. Drop revokes callback authority immediately and wakes
-the worker to dispose native subscriptions asynchronously. On slow filesystems,
-an already-running listing/syscall may finish after Drop; no closed mailbox or
-new tree can adopt it. Full behavior/lifecycle limits are documented by the
-[Files owner](../ui-files/README.md#active-project-structure-monitoring).
-
-## Git controller
-
-The blocking, headless Git controller is the [`minipi-git` crate](../git/README.md),
-over installed Git and neutral [API values](../api/src/git.rs). See the
-[controller contract and usage](../git/docs/git-controller.md) for scope, worker
-ownership, capabilities, safe mutations and error handling. The backend keeps
-only a crate-private `git` alias for the extraction, so no `minipi-backend::git`
-path exists. The controller is not yet wired into `Backend::command/query`,
-snapshot subscriptions or a UI refresh scheduler.
-
-## Tests and scoped checks
-
-The typed state machine's own cases live in the [service test table](../service/README.md#tests).
-
-| Entry | Coverage route |
+| Source | Responsibility |
 | --- | --- |
-| [runtime service tests](src/sessions/service/tests.rs), [capability admission](src/sessions/service/tests/capabilities.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls, optional-feature refusal before effects and pure retained-state trees |
-| [host tests](src/app/backend_host/tests.rs), [binding](src/app/backend_host/binding/tests.rs), [owner](src/app/backend_host/owner/tests.rs), [services](src/app/services/tests.rs) | Actual construction, replacement, ownership and captured dependency policy |
-| [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs), [watch tests](src/files/watch/tests.rs) | Filesystem safety, retained policy, typed adaptation, real create/delete/rename/deep events, bounded errors and worker retirement |
-| [persistence tests](src/persistence/tests.rs), [client writer](src/persistence/client_store/tests.rs), [coordinator](src/persistence/coordinator/tests.rs) | Split migration, durable writes, validation and shared coordination |
-| [dock tests](src/workspaces/dock/tests.rs), [registry API tests](src/workspaces/api/tests.rs), [terminal tests](src/terminal/tests.rs) | Restoration, durable registry operations and headless PTY lifecycle |
+| [terminal](src/terminal.rs) | PTY spawn and pump, `TerminalEvents`, `TerminalRuntime` and start-failure reporting |
+| [managed](src/terminal/managed.rs) | `ManagedTerminalAgent`/`PreparedTerminalAgent`: preparation, start and result reporting |
+| [environment](src/terminal/environment.rs) | Login-shell environment capture (`LoginEnvironment`) |
+| [wait](src/terminal/wait.rs) | PTY readiness and coalescing ingress wakeups; owns no child/process state |
+| [instrumentation](src/terminal/instrumentation.rs) | Physical PTY facts; operation settlement lives in `ui-terminal` |
 
-Commands below scope the [root README](../../README.md) gates to this package:
+## Rules
+
+The composition rules left with the code: `crates/backend` must not grow
+workspace admission, reservations, rebind or shutdown back. Those belong to
+[`minipi-host`](../host/README.md); the request and lifecycle state machine
+belongs to [`minipi-service`](../service/README.md).
+
+Internal aliases are crate-private and temporary (`pub(crate) use minipi_host as
+app;`, `minipi_service as backend;`…). They exist so moved cases compile unchanged;
+none is a public facade, and consumers outside this crate import `minipi_host::…`,
+`minipi_service::…`, `minipi_sessions::…` or `minipi_store::…` directly.
+
+`minipi-agent-protocol` stays independent of this crate. Adapter composition
+lives in [`minipi-host`](../host/README.md) and the registration set in
+`minipi-builtin-agents`; nothing here installs an adapter.
+
+## Tests
+
+| Entry | What to inspect |
+| --- | --- |
+| [terminal tests](src/terminal/tests.rs), [latency](src/terminal/tests/latency.rs) | PTY spawn/pump behavior and first-output latency |
+| [managed tests](src/terminal/managed/tests.rs) | Managed agent preparation, start and reporting |
+| [wait tests](src/terminal/wait/tests.rs) | Readiness wakeups and coalescing |
+| [agent owner tests](src/agents_owner_tests.rs) | Durable agent bindings survive owner admission and shutdown without constructing a runtime |
+| [instrumentation tests](src/instrumentation_tests.rs) | Evidence cases kept beside the code that emits them, exercising the `minipi-telemetry` seam |
+| [test support](src/test_support.rs) | Headless fixture copy for the cases above; each tree owns the fixtures it reads |
+
+## Checks
+
+Scoped commands run from the repository root:
 
 ```sh
-cargo check -p minipi-backend --all-targets --locked --offline
-cargo clippy -p minipi-backend --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-backend --all-targets --locked --offline -- --test-threads=1
+cargo ck -p minipi-backend
+cargo ckt -p minipi-backend
+cargo nextest run -p minipi-backend --lib
 ```
-
-For Git, use `cargo nextest run -p minipi-git`; the scoped commands are in the
-[minipi-git crate](../git/README.md#checks).
-
-For the typed worker branch, use
-`cargo nextest run -p minipi-service --locked --offline`; the [service
-README](../service/README.md#checks) lists its scoped forms.
-Choose the owning module filter for narrower work; follow the root README for
-formatting and combined gates. Offline commands require the locked cache.
-
-## Status and neighboring owners
-
-The [API](../api/README.md), [domain](../domain/README.md) and [Pi](../pi/README.md) pages cover the adjacent
-headless seams; [test support](../test-support/README.md) composes controlled services.
-The [typed worker](../service/src/lib.rs) owns the retained
-headless resources. [Sessions](../ui-sessions/README.md) keeps a
-[separate GPUI client resource](../ui-sessions/src/resource.rs)
-and uses Backend commands/snapshots; its
-[Backend dependency](../ui-sessions/Cargo.toml) and
-[direct resource fixture](../ui-sessions/src/resource/fixture.rs)
-are test-only. Source presence alone does not establish production/native acceptance.
-
-[Legacy continuation](../../docs/spec/sessions/legacy-session-continuation-contract.md)
-is historical for typed prompt/restore/expiry behavior. Use its linked successors
-for current authority. Implemented ordinary selection retention is recorded in
-[current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
-[application residents](../ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../apps/minipi-desktop/src/app/startup/navigation.rs)
-as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
-records the older proposal and stop-before-mount/rebind evidence; its pending-policy
-wording predates the implemented selection route. Exact-release/host-binding and
-runtime-composition receipts retain their original source and integration limits.
-
-## Safe instrumentation (candidate)
-
-`RuntimeDependencies::with_logger` injects an optional clone; no Domain/API logging
-dependency is added. The evidence seam lives in `minipi-telemetry` (`crate::instrumentation`
-here); the backend keeps its own inventories in `files/instrumentation.rs`,
-`persistence/instrumentation.rs` and `terminal/instrumentation.rs`. Original request
-call sites inspect the winning completion boolean before terminal evidence; retained
-polls are not terminal. Producer observations survive service/worker/resource/correlation
-rejections; direct local synthetic application keeps its original distinct admission
-rules. `src/instrumentation_tests.rs`, `backend/tests/logging.rs`, physical-save and writer
-retirement tests cover privacy, quiet INFO, actual EOF/stdout routes, stale/cancel,
-late results and bounded capture. Catalog detail gaps are explicit in the
-[coverage matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
-
-Milestone-B instrumentation keeps original completion timing and a shared once-attempt
-marker together, marks known preexecution/preflight no-effect outcomes, and preserves
-superseded operation/result/phase/duration. Typed nested queue receipt errors are not
-misclassified as confirmed total success; outer business results remain unchanged.
-Real deferred attachment/compaction/inspection/opening/release controls assert terminal
-identity/fields; query/refresh paths remain quiet. `TerminalStartFailure` preserves
-original Display while carrying known account/environment/setup/process-identity/worker
-metadata. Private cfg(test) PTY faults are checked at actual worker I/O calls and
-cleanup; real PTYs exercise read/write/wait/resize failure, original context, once-only
-cleanup/panic/deadline and late physical join. These controls do not establish native
-UI/provider behavior or acceptance of the broader logging catalog.
-
-Live-session sends now use `minipi_agent_protocol::SessionIntent`; runtime intake carries
-normalized domain events and typed correlated results. Pi owns their wire codecs.
-Saved opening, discovery, captured history previews and retained selection now use
-`minipi_agent_protocol::AgentCatalog` and semantic settings values. Discovery stages
-full native provenance with stable local IDs in OpeningState, without durable
-membership writes or confirmed routing-cache mutation. Retaining a discovered
-session atomically claims only that exact candidate; the 512 membership cap does
-not limit enumeration. Confirmed native bindings reopen without discovery. See
-[discovery/retention regressions](src/agents_owner_tests/discovery_retention.rs). `RuntimeDependencies::from_catalog`
-injects the same catalog into host storage policy, worker reads and project defaults;
-Pi composition owns the concrete implementation. Active child commands use the
-optional `SubagentObserver` port and typed discovered capabilities; passive facts
-remain session events. Child locators are adapter-normalized facts; complete
-captured bytes decode through `AgentCatalog::read_child_history`, with containment,
-commit-boundary checks, exact reader/lease admission, retention and watches still
-owned here. Retained-history reconstruction remains a transitional catalog seam;
-source admission is now catalog-interpreted, with generic execution claims retained.
-
-Runtime hosts implement only canonical `start(AgentLaunchRequest)` and
-`send(SessionIntent) -> Receipt`. Boxed composition forwards both unchanged;
-ReservedRuntime validates its captured catalog admission policy and shared
-file/root/inode or opaque conflict authority, then forwards the original request.
-Queue-response reservation/drain/release use only the optional
-`AgentRuntimeHost::queue_custody` port. Boxed composition preserves absence;
-ReservedRuntime guards new reservations with the exact execution claim while
-forwarding old-generation drain/release after claim loss. Missing custody never
-authorizes a destructive send or settles an unknown flight. Service producer and
-extracted-batch accounting still precedes physical drain adoption; original
-semantic outcomes and deadlines remain independently owned.
-
-## Session-discovered input controls
-
-The existing settings owner adopts optional neutral session facts: dynamic
-model/reasoning availability, advertised primary metadata and additional options,
-configuration revision and input policy. Exact lease/revision and membership are
-revalidated before mutation; cached discovery cannot resolve an uncertain setter.
-Explicit connection and first-send bootstrap reuse runtime-intent and original
-prompt ownership, never render-time process creation. Internal runtime-mutex
-contention retains only known-unsent selection/levels/history reads under their
-original lease, selection context and absolute deadline. A fenced settings setter
-may wait out that same internal lock turn for at most 250 ms before it produces a
-receipt; it never waits after a receipt or retries an adapter refusal. Bootstrap receipts are
-stamped only on actual acceptance. Adapter refusals are not retried; accepted
-reads, setters and prompts are not replayed by this mechanism.
-
-Catalogs can declare `requires_runtime_history` when native loading activates a
-conversation. Opening then skips offline hydration without creating a read error;
-explicit reserved runtime admission owns load and correlated bootstrap. An empty
-unattached resource returns NotRunning, while already-retained history remains
-queryable after release. Adapters decode their own retained metadata. Exact
-`HistoryEntryUpdated` observations use existing owner/generation fences and replace
-message evidence without append/cursor/leaf advancement. Bounded pending versions
-survive stale bootstrap reads, including final facts delivered before exit. See the
-[saved-opening contract](../../docs/spec/sessions/saved-opening-history-contract.md)
-and [historical ACP controls](../acp/tests/backend_registration/history.rs).
-
-`SessionResource` owns the normalized live command inventory. Query, event and
-bootstrap replacements share revision/size validation; stale queries cannot
-restore retired definitions. Explicit application/Agent targets retain their
-lease/inventory provenance through queued input and recovery and are revalidated
-before effect. Optional hints remain display-only metadata.
-
-Host-managed queues use response custody, transaction dispatch holds and a
-synchronously revocable generation/settings gate. Exact dispatch receipts consume
-one original occurrence. Item replay preserves canonical IDs while changing
-transport receipts. Paused-head Resume uses the original clear/replay/Ack owner,
-deadline and Stop takeover, never retries accepted-unknown work. Ordinary Prompt
-retains its strict history fence; queued input has a separate destructive-source
-fence so normal appends do not supersede it. See the
-[queue contract](../../docs/spec/sessions/queue-control-contract.md) and
-[ACP integration controls](../acp/tests/backend_registration/queue.rs).
-
-## Agent dependency boundary
-
-Production depends on [minipi-agent-protocol](../agent-protocol/README.md); Pi is an explicit dev
-fixture dependency only. Desktop supplies `RuntimeDependencies::from_registry`
-with Pi/Codex registrations and an explicit legacy key; single-registration
-composition remains supported. [AgentDirectory](../agents/src/lib.rs) owns access,
-project defaults, immutable session bindings, model conversion and dispatch. `AppServices`, direct Host constructors
-and `RuntimeService::with_catalog_runtime` require captured dependencies; none
-selects Pi or probes Node. Private unit fixtures compose Pi deliberately; test
-and integration dependencies on a concrete adapter are allowed and are not a
-production coupling to remove.
-
-The dependency graph is `Backend -> minipi-agent-protocol <- concrete adapter`. Desktop
-injects registrations; Backend selects the session owner. `minipi-agent-protocol` never selects or depends on
-Pi (or another concrete implementation). Backend owns policy, adapters own native
-commands, decoding, process model and storage layout.
-
-`RuntimeService::validate_intent` checks declared optional capabilities before
-transport, including ordinary sends, manual compaction, destructive queue phases,
-queue replay and deferred prompt flush. Product rename/setter/queued-prompt paths
-also preflight before startup or payload mutation. Typed `Unsupported` remains
-Unsupported through the API, not an invented startup failure. Dedicated extension
-replies check `ExtensionUi` after lifecycle/generation and before expiry/transport;
-refusal creates no ordinary receipt and does not consume a pending dialog.
-
-Registered agents without `ThinkingLevels` skip reasoning reads and satisfy the
-optional levels synchronization obligation without inventing `off`. Model
-confirmation remains required when ModelSwitch or ThinkingLevels is declared;
-a fixed/model-less minimal agent may omit both. Dormant model choice only needs
-an available catalog model, not the capability to switch a running session.
-Legacy direct hosts with no profile retain adapter-owned command refusal and
-mandatory model/thinking bootstrap; missing profile is not advertised support.
-
-Prompt delivery trims outer text whitespace as product policy at every transport
-entrance; original drafts/recovery payloads retain their bytes. Accepted-payload
-matching reads only normalized User/Text/Image blocks, never native `raw` JSON;
-incomplete or unknown blocks do not prove consumption. The established equal
-payload order (prompt, steer, follow-up) remains unchanged.
-
-Native source interpretation belongs to the captured catalog. Production shared
-reservations accept catalog-owned opaque conflict keys, retain exact claims and
-lifecycle authority, and keep canonical file/inode exclusion for file policies.
-The separate legacy reservation helper is file-only and delegates candidate
-selection/prefix interpretation to the catalog. Unsupported SavedFile locators
-are refused before opening/start; explicit Pathless remains fresh.
-
-Only normalized `AgentEnvelope` and local `SessionEvent` enter resource routing;
-public Pi compatibility entrances have been removed. Retry instrumentation consumes
-`RetryInfo`, never native `attempt`/`maxAttempts`/`delayMs` keys. Unknown event
-origins are forwarded as supplied metadata, not recovered from raw JSON. Title,
-context occupancy, streaming slot and history-reconciliation facts are owned by
-the source adapter before Domain projection; raw is retained inspection evidence. Typed selection projects
-name/file as well as model/thinking; supplemental metadata still independently
-fences foreign identity on malformed responses. A confirmed absent name clears
-the title, while absent file retains the known file.
-
-The [non-Pi Owner flow](src/app/backend_host/owner/tests/neutral.rs) exercises real
-registration, scoped reservations, saved opening, prompt, stop/release, shared
-opaque conflict/retry and Pathless behavior. [Typed summary projection](../service/src/tests/projection_history/neutral_runtime.rs)
-checks stale context/generation fences; [dependency architecture](../agent-protocol/tests/architecture.rs)
-checks production dependency graphs. These are scoped tests, not whole-workspace
-or native/provider acceptance.

@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_backend::app::{AppServices, LocalBackendOwner};
+use minipi_host::{AppServices, LocalBackendOwner};
 use minipi_store::persistence::*;
 use minipi_ui_app::ports::{StartupPort, StartupResources, StartupScope};
 
@@ -30,7 +30,7 @@ pub struct LocalStartupRecovery {
     logger: Option<minipi_logging::Logger>,
     metadata_store: UiMetadataStore,
     session_root_override: Option<std::path::PathBuf>,
-    runtime_dependencies: minipi_backend::app::RuntimeDependencies,
+    runtime_dependencies: minipi_host::RuntimeDependencies,
 }
 impl LocalStartupRecovery {
     pub fn from_services(services: &AppServices) -> Self {
@@ -47,13 +47,13 @@ struct ResolverState {
     draft_store: DraftStore,
     persistence: PersistenceCoordinator,
     session_root_override: Option<std::path::PathBuf>,
-    runtime_dependencies: minipi_backend::app::RuntimeDependencies,
+    runtime_dependencies: minipi_host::RuntimeDependencies,
 }
 impl minipi_ui_app::ports::StartupRecovery for LocalStartupRecovery {
     type Resources = LocalStartupResources;
     fn resolve_repaired(self, resources: Self::Resources) -> Self::Resources {
         if resources.owner.is_some()
-            || minipi_backend::app::read_adopted_split(&self.metadata_store, &resources.drafts)
+            || minipi_host::read_adopted_split(&self.metadata_store, &resources.drafts)
                 .is_err()
         {
             if let Some(logger) = &self.logger {
@@ -127,7 +127,7 @@ impl StartupWriters {
     pub fn register_new_session(
         &mut self,
         owner: &LocalWorkspaces,
-        token: &minipi_backend::app::WorkspaceAcquireToken,
+        token: &minipi_host::WorkspaceAcquireToken,
         occupied_catalog_ids: &std::collections::HashSet<minipi_domain::SessionId>,
     ) -> Result<minipi_domain::SessionSummary, String> {
         let key = token.workspace();
@@ -235,7 +235,7 @@ pub type LocalStartupResources =
 pub struct NativeStartupResources(
     pub(crate) LocalStartupResources,
     pub(crate) Option<NativeSelectedDescriptor>,
-    pub(crate) Option<minipi_backend::app::OwnerAdmissionToken>,
+    pub(crate) Option<minipi_host::OwnerAdmissionToken>,
 );
 mod navigation;
 mod removal;
@@ -243,7 +243,7 @@ mod removal;
 #[derive(Clone)]
 pub struct NativeSelectedDescriptor {
     workspace: minipi_api::WorkspaceKey,
-    token: minipi_backend::app::WorkspaceAcquireToken,
+    token: minipi_host::WorkspaceAcquireToken,
     root: std::path::PathBuf,
 }
 impl NativeStartupResources {
@@ -528,7 +528,7 @@ fn resolve_native(
     let syntax_directory = paths_for_metadata_store(&services.metadata_store)
         .root()
         .join("syntax-resources");
-    let activated = minipi_backend::app::activate_for_desktop_with_logger(
+    let activated = minipi_host::activate_for_desktop_with_logger(
         &services.metadata_store,
         &services.draft_store,
         logger.as_ref(),
@@ -666,10 +666,10 @@ fn resolve_native(
                 let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     match owner.0.poll_workspace(&token)? {
-                        minipi_backend::app::WorkspaceAcquirePoll::Ready { binding, handle } => {
+                        minipi_host::WorkspaceAcquirePoll::Ready { binding, handle } => {
                             break Ok((token, binding, handle));
                         }
-                        minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
+                        minipi_host::WorkspaceAcquirePoll::Failed(error) => {
                             break Err(error);
                         }
                         _ if Instant::now() >= deadline => {

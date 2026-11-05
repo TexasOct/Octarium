@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use minipi_backend::app::{AppServices, StartupConfig};
+use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::{persistence::LocalClientWriter, startup::LocalStartup};
 use minipi_store::persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3};
 use minipi_ui_app::{
@@ -18,7 +18,7 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
             metadata_path: path.clone(),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -27,7 +27,7 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
     assert!(resources.writer.activated.is_some());
     let metadata_store = UiMetadataStore::new(path.clone());
     let drafts = minipi_store::persistence::DraftStore::for_metadata_path(&path);
-    let adopted = minipi_backend::app::read_adopted_split(&metadata_store, &drafts).unwrap();
+    let adopted = minipi_host::read_adopted_split(&metadata_store, &drafts).unwrap();
     let client_store = minipi_store::persistence::ClientPreferenceStore::new(
         minipi_store::persistence::paths_for_metadata_store(&metadata_store),
         adopted.generation.clone(),
@@ -82,7 +82,7 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(outcome, CloseFlushOutcome::Persisted { revision });
     assert!(path.exists());
     assert_eq!(client_store.load().unwrap(), preferences);
-    let published = minipi_backend::app::read_adopted_split(&metadata_store, &drafts).unwrap();
+    let published = minipi_host::read_adopted_split(&metadata_store, &drafts).unwrap();
     assert_eq!(published.generation, adopted.generation);
     assert_eq!(published.backend_id, adopted.backend_id);
     assert_eq!(metadata_store.load().unwrap(), UiStateV3::default());
@@ -155,7 +155,7 @@ fn paired_capability_preserves_supplied_expired_deadline(cx: &mut gpui_kit::Test
             metadata_path: dir.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -254,7 +254,7 @@ fn native_classified_admission_and_retirement_keep_actual_deadline_reason(
             metadata_path: directory.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -305,7 +305,7 @@ fn native_classified_retirement_success_delivers_once_after_both_writer_receipts
             metadata_path: metadata.clone(),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -341,7 +341,7 @@ fn native_classified_retirement_success_delivers_once_after_both_writer_receipts
     ));
     let store = minipi_store::persistence::UiMetadataStore::new(metadata);
     let drafts = minipi_store::persistence::DraftStore::for_metadata_path(store.path());
-    let adopted = minipi_backend::app::read_adopted_split(&store, &drafts).unwrap();
+    let adopted = minipi_host::read_adopted_split(&store, &drafts).unwrap();
     let preferences = minipi_store::persistence::ClientPreferenceStore::new(
         minipi_store::persistence::paths_for_metadata_store(&store),
         adopted.generation,

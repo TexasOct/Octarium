@@ -5,6 +5,6 @@ version.workspace = true
 [dependencies]
 minipi-acp.workspace            = true
 minipi-agent-protocol.workspace = true
-minipi-backend.workspace        = true
+minipi-host.workspace           = true
 minipi-codex.workspace          = true
 minipi-pi.workspace             = true

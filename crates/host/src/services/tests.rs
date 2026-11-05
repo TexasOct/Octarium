@@ -16,7 +16,7 @@ fn configured_services_share_the_store_used_by_the_persistence_worker() {
             session_root_override: session_root_override.clone(),
             metadata_path: metadata_path.clone(),
         },
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     );
 
     assert_eq!(services.session_root_override, session_root_override);
@@ -44,7 +44,7 @@ fn opening_the_backend_activates_the_split_store_beside_the_legacy_document() {
             session_root_override: None,
             metadata_path: metadata_path.clone(),
         },
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     );
 
     // Seed a valid legacy document so the rollback input exists on disk.

@@ -34,7 +34,7 @@ impl backend::PreparedTerminalAgent for PreparedAgent {
 pub struct ScopedTerminalFactory {
     logger: Option<minipi_logging::Logger>,
     root: std::path::PathBuf,
-    token: minipi_backend::app::WorkspaceAcquireToken,
+    token: minipi_host::WorkspaceAcquireToken,
     terminal: minipi_domain::workspace::WorkspaceTerminalId,
     agent_admission: minipi_service::TerminalAgentAdmission,
     restore: Option<minipi_api::terminal_agents::TerminalAgentRestore>,

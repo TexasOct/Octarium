@@ -4,7 +4,7 @@ mod terminal;
 use std::time::Instant;
 
 use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
-use minipi_backend::app::{
+use minipi_host::{
     HostBinding, LocalBackendOwner, OwnerAdmissionToken, OwnerShutdownPoll, WorkspaceAcquirePoll,
     WorkspaceAcquireToken,
 };

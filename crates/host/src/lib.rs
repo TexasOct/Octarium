@@ -1,15 +1,47 @@
-//! Construction of local services and process configuration.
+//! Composition of one local host process.
+//!
+//! The host owns what the process owns: [`LocalBackendOwner`], workspace
+//! acquisition and admission, execution reservations, rebind and shutdown. It
+//! composes the state machine in `minipi-service` and the session cluster in
+//! `minipi-sessions` without owning either.
+
+// Temporary internal aliases: none of these has a public facade on the host.
+// Moved call sites keep their module spelling (`crate::agents`,
+// `crate::persistence`, `crate::sessions`, `crate::runtime`) until the aliases
+// disappear with the crate.
+pub(crate) use minipi_agents as agents;
+use minipi_domain as domain;
+#[cfg(test)]
+use minipi_pi as pi;
+pub(crate) use minipi_service as backend;
+pub(crate) use minipi_sessions as sessions;
+pub(crate) use minipi_store::{files, persistence, workspaces};
+pub(crate) use minipi_telemetry as instrumentation;
+
+/// Agent-neutral session names the moved code spells as `crate::runtime::…`;
+/// the vocabulary lives in `minipi-agent-protocol`.
+mod runtime {
+    #[cfg(test)]
+    pub(crate) use minipi_agent_protocol::AgentEvent as RuntimeEventKind;
+    pub(crate) use minipi_agent_protocol::{
+        AgentCommandError as RuntimeCommandError, AgentEnvelope as RuntimeEvent,
+        AgentStatus as RuntimeStatus, AgentStopOutcome as RuntimeStopOutcome,
+        AgentWake as EventReadyWake,
+    };
+}
 
 mod backend_host;
 mod config;
 pub mod execution_reservations;
 mod services;
 
+#[cfg(test)]
+mod test_support;
+
 pub use backend_host::{
     AdoptedSplit, HostBinding, HostError, HostRebindPhase, HostRebindPoll, HostTransition,
     LocalBackendHost, LocalBackendOwner, OwnerAdmissionToken, OwnerShutdownPoll,
     RuntimeDependencies, WorkspaceAcquirePoll, WorkspaceAcquireToken, activate,
-    desktop_capabilities,
 };
 pub use config::StartupConfig;
 pub use services::{AppServices, BACKEND_SHUTDOWN_TIMEOUT};

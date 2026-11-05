@@ -8,6 +8,5 @@
 )]
 pub use minipi_agent_protocol::{
     AgentCommandError as RuntimeCommandError, AgentEnvelope as RuntimeEvent,
-    AgentEvent as RuntimeEventKind, AgentStatus as RuntimeStatus,
-    AgentStopOutcome as RuntimeStopOutcome, AgentWake as EventReadyWake,
+    AgentStatus as RuntimeStatus, AgentStopOutcome as RuntimeStopOutcome,
 };

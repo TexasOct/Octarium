@@ -1,4 +1,4 @@
-use minipi_backend::app::{AppServices, StartupConfig};
+use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::LocalStartup;
 use minipi_ui_app::ports::StartupPort;
 #[test]
@@ -9,7 +9,7 @@ fn unselected_startup_activates_without_process_directory_scope() {
             metadata_path: dir.path().join("ui-metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -32,7 +32,7 @@ fn activation_failure_keeps_legacy_resources_and_error() {
             metadata_path: blocked.join("ui-metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -87,7 +87,7 @@ fn original_coordinator_shutdown_refuses_new_admission() {
             metadata_path: dir.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -150,7 +150,7 @@ fn logging_startup_and_activation_share_original_operation_and_typed_failure() {
                 metadata_path: metadata,
                 session_root_override: None,
             },
-            minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_host::RuntimeDependencies::from_registration(
                 minipi_pi::agent::registration(),
             )
             .unwrap(),

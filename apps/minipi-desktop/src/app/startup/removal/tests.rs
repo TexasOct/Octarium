@@ -1,4 +1,4 @@
-use minipi_backend::app::{AppServices, StartupConfig};
+use minipi_host::{AppServices, StartupConfig};
 use minipi_domain::workspace::*;
 use minipi_store::{
     persistence::{UiMetadataStore, UiStateV3},
@@ -51,7 +51,7 @@ fn fixture() -> (tempfile::TempDir, NativeStartupResources) {
                 metadata_path: path,
                 session_root_override: Some(root.join("history")),
             },
-            minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_host::RuntimeDependencies::from_registration(
                 minipi_pi::agent::registration(),
             )
             .unwrap(),

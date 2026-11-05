@@ -12,9 +12,7 @@ use std::{
 
 use anyhow::Result;
 use minipi_api::Capabilities as ApiCapabilities;
-use minipi_backend::app::{
-    LocalBackendOwner, OwnerShutdownPoll, StartupConfig, desktop_capabilities,
-};
+use minipi_host::{LocalBackendOwner, OwnerShutdownPoll, StartupConfig};
 use minipi_protocol::{BackendInfo, Capabilities, Epoch, LifetimePolicy};
 use minipi_store::persistence::{DraftStore, UiMetadataStore};
 
@@ -48,7 +46,7 @@ impl Host {
         let info = BackendInfo {
             backend_id: owner.backend_id().as_str().to_owned(),
             epoch,
-            capabilities: wire_capabilities(&desktop_capabilities()),
+            capabilities: wire_capabilities(&minipi_service::capabilities::desktop()),
         };
         Ok(Self { owner, info })
     }

@@ -15,6 +15,7 @@ minipi-agents.workspace         = true
 minipi-api.workspace            = true
 minipi-domain.workspace         = true
 minipi-git.workspace            = true
+minipi-host.workspace           = true
 minipi-logging.workspace        = true
 minipi-service.workspace        = true
 minipi-sessions.workspace       = true

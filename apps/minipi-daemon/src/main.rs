@@ -20,7 +20,7 @@ mod host;
 
 use anyhow::{Context, Result, bail};
 use host::Host;
-use minipi_backend::app::StartupConfig;
+use minipi_host::StartupConfig;
 use minipi_protocol::{
     Epoch, FrameKind, Limits, OPERATION_BACKEND_INFO, OperationRequest, PROTOCOL_VERSION,
     ServerIdentity, decode_payload, encode_payload,

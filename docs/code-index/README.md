@@ -46,7 +46,8 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Core | `minipi-pi` | [Protocol, process I/O, saved history and SDK discovery](../../crates/pi/README.md) |
 | Core | `minipi-codex` | [Native App Server transport and headless integration prototype](../../crates/codex/README.md) |
 | Core | `minipi-acp` | [Official ACP SDK connection and domain stream mapping](../../crates/acp/README.md) |
-| Core | `minipi-backend` | [Local services, retained runtime, files and persistence](../../crates/backend/README.md) |
+| Core | `minipi-host` | [Composition, workspace admission, reservations, rebind and shutdown](../../crates/host/README.md) |
+| Core | `minipi-backend` | [Terminal execution; scheduled for deletion](../../crates/backend/README.md) |
 | Core | `minipi-i18n` | [Typed copy and Fluent catalogs](../../crates/i18n/README.md) |
 | Core | `minipi-logging` | [Safe events, client storage, diagnostics and health](../../crates/logging/README.md) |
 | Core | `minipi-test-support` | [Shared headless and opt-in UI fixtures](../../crates/test-support/README.md) |

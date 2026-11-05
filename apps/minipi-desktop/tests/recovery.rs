@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use minipi_backend::app::{AppServices, StartupConfig};
+use minipi_host::{AppServices, StartupConfig};
 use minipi_desktop::startup::{LocalStartup, LocalStartupRecovery};
 use minipi_store::persistence::*;
 use minipi_ui_app::ports::{StartupPort, StartupRecovery};
@@ -19,7 +19,7 @@ fn no_repair_and_repaired_pair_keep_original_writer_admission_and_retirement() {
                 metadata_path: path.clone(),
                 session_root_override: None,
             },
-            minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_host::RuntimeDependencies::from_registration(
                 minipi_pi::agent::registration(),
             )
             .unwrap(),
@@ -42,7 +42,7 @@ fn no_repair_and_repaired_pair_keep_original_writer_admission_and_retirement() {
         if repair {
             std::fs::remove_file(&blocked).unwrap();
             let store = UiMetadataStore::new(path.clone());
-            minipi_backend::app::activate_for_desktop(
+            minipi_host::activate_for_desktop(
                 &store,
                 &DraftStore::for_metadata_path(&path),
             )
@@ -100,7 +100,7 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
             metadata_path: original.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
@@ -116,13 +116,13 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
             metadata_path: repaired.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),
     );
     let repaired_pair =
-        minipi_backend::app::activate_for_desktop(&b.metadata_store, &b.draft_store).unwrap();
+        minipi_host::activate_for_desktop(&b.metadata_store, &b.draft_store).unwrap();
     let repaired_paths = paths_for_metadata_store(&b.metadata_store);
     // Publish the actual independently validated pair as an external repair at
     // the ORIGINAL resolver root. Retain the original generation directory.
@@ -185,7 +185,7 @@ fn existing_owner_recovery_returns_same_activated_writer_sequence() {
             metadata_path: dir.path().join("metadata.json"),
             session_root_override: None,
         },
-        minipi_backend::app::RuntimeDependencies::from_registration(
+        minipi_host::RuntimeDependencies::from_registration(
             minipi_pi::agent::registration(),
         )
         .unwrap(),

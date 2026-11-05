@@ -16,9 +16,10 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-client` | Client connection: opening handshake, typed frame exchange under negotiated bounds | [client](../../../apps/minipi-client/README.md) |
 | `minipi-codex` | Native App Server, opaque native thread identities/public resume, bounded protocol/process controls; Desktop-registered with external-provider/native UI acceptance still open | [codex](../../../crates/codex/README.md) |
 | `minipi-acp` | Official ACP SDK connection, shared domain stream projection and experimental Codex ACP runtime registration | [acp](../../../crates/acp/README.md) |
-| `minipi-backend` | Local service composition, agent directory, Git or PTYs | [backend](../../../crates/backend/README.md) |
+| `minipi-backend` | Terminal execution: PTY and terminal agent lifecycle; scheduled for deletion | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
 | `minipi-git` | Installed-Git inspection, explicit local mutations, commit manifests and patches | [git](../../../crates/git/README.md) |
+| `minipi-host` | Local composition: `LocalBackendOwner`, workspace acquisition/admission, execution reservations, rebind and shutdown | [host](../../../crates/host/README.md) |
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |
 | `minipi-logging` | Independent safe logging, paired storage, temporary diagnostics or capture health | [logging](../../../crates/logging/README.md) |
 | `minipi-pi` | JSONL/RPC, subprocess ownership, saved history or session-free SDK discovery | [pi](../../../crates/pi/README.md) |

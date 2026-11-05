@@ -513,7 +513,7 @@ impl LocalBackendHost {
         let config = LocalBackendConfig {
             backend_id: adopted.backend_id.clone(),
             workspace: workspace.clone(),
-            capabilities: desktop_capabilities(),
+            capabilities: minipi_service::capabilities::desktop(),
             offline_reader,
         };
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
@@ -880,13 +880,6 @@ pub fn activate_with_logger(
         );
     }
     result
-}
-
-/// The local backend's capability advertisement. The declaration lives in
-/// `minipi-service` beside the capacities it advertises; the desktop and its
-/// tests keep reaching it through the app.
-pub fn desktop_capabilities() -> minipi_api::Capabilities {
-    minipi_service::capabilities::desktop()
 }
 
 #[cfg(test)]

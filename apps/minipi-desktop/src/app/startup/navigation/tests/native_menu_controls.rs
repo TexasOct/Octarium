@@ -94,7 +94,7 @@ fn persisted_within(
             window.render_frame(cx);
             window.try_find("navigator-ready").is_some()
         });
-        match minipi_backend::app::read_adopted_split(store, drafts) {
+        match minipi_host::read_adopted_split(store, drafts) {
             Ok(adopted) => {
                 let state = client_view_from_published(&adopted.published);
                 last_state = format!(
@@ -139,11 +139,11 @@ fn navigation_real_native_empty_menu_registers_renames_and_selects_original_acti
     let store = UiMetadataStore::new(metadata_path.clone());
     let drafts = DraftStore::for_metadata_path(&metadata_path);
     let services = AppServices::from_config_with_runtime_dependencies(
-        minipi_backend::app::StartupConfig {
+        minipi_host::StartupConfig {
             metadata_path,
             session_root_override: Some(dir.path().join("history")),
         },
-        minipi_backend::app::RuntimeDependencies::from_catalog(
+        minipi_host::RuntimeDependencies::from_catalog(
             move || Box::new(runtime::MenuRuntime::new(factory_trace.clone())),
             std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::with_model_reader(
                 std::sync::Arc::new(|_| {

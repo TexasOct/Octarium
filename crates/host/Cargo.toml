@@ -1,0 +1,31 @@
+[package]
+edition.workspace = true
+name              = "minipi-host"
+version.workspace = true
+
+[features]
+test-support = [
+    "minipi-service/test-support",
+    "minipi-sessions/test-support",
+    "minipi-store/test-support",
+]
+
+[dependencies]
+anyhow.workspace                = true
+minipi-agent-protocol.workspace = true
+minipi-agents.workspace         = true
+minipi-api.workspace            = true
+minipi-domain.workspace         = true
+minipi-logging.workspace        = true
+minipi-service.workspace        = true
+minipi-sessions.workspace       = true
+minipi-store.workspace          = true
+minipi-telemetry.workspace      = true
+
+[dev-dependencies]
+minipi-pi.workspace  = true
+minipi-service       = { workspace = true, features = ["test-support"] }
+minipi-sessions      = { workspace = true, features = ["test-support"] }
+minipi-store         = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+tempfile.workspace   = true

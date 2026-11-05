@@ -498,7 +498,7 @@ fn fixture(selected: bool) -> Fixture {
         &metadata,
         &drafts,
         selected.then(|| a.clone()),
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     )
     .unwrap();
     Fixture {
@@ -1136,7 +1136,7 @@ fn stepped_fixture() -> SteppedFixture {
         LocalBackendConfig {
             backend_id: f.host.backend_id.clone(),
             workspace: f.a.clone(),
-            capabilities: desktop_capabilities(),
+            capabilities: minipi_service::capabilities::desktop(),
             offline_reader: Arc::new(|_| {
                 Ok(minipi_agent_protocol::ModelCatalog {
                     models: vec![],
@@ -1193,7 +1193,7 @@ fn stepped_fixture() -> SteppedFixture {
         )),
         workspace: Some(f.a.clone()),
         session_root_override: f.host.session_root_override.clone(),
-        runtime_dependencies: crate::app::RuntimeDependencies::default(),
+        runtime_dependencies: crate::RuntimeDependencies::default(),
         shared_registry: None,
         owner: allocate_owner().unwrap(),
         revision: 1,
@@ -1583,7 +1583,7 @@ mod configured_root_policy {
             &f.metadata,
             None,
             Some(sessions.clone()),
-            crate::app::RuntimeDependencies::default(),
+            crate::RuntimeDependencies::default(),
         )
         .unwrap();
         assert!(f.host.handle().is_none());
@@ -1666,7 +1666,7 @@ mod configured_root_policy {
             &f.metadata,
             &DraftStore::for_metadata_path(f.metadata.path()),
             None,
-            crate::app::RuntimeDependencies::default(),
+            crate::RuntimeDependencies::default(),
         )
         .unwrap();
         assert!(default.session_root_override.is_none());

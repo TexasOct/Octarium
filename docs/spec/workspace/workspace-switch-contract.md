@@ -300,7 +300,7 @@ runs are in [the host record](../../../.archive/10-04-extract-backend-capabiliti
 
 ### 2. Callable signatures
 
-The facade `minipi_backend::app` exports `LocalBackendHost`, `HostError`,
+The `minipi-host` crate exports `LocalBackendHost`, `HostError`,
 `HostBinding`, `HostTransition`, `HostRebindPhase` and `HostRebindPoll`.
 
 ```rust

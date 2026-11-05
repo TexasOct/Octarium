@@ -12,7 +12,7 @@ use minipi_api::BackendId;
 
 use super::super::*;
 use crate::{
-    app::RuntimeDependencies,
+    RuntimeDependencies,
     domain::workspace::WorkspaceId,
     runtime::{RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::RuntimeAdapter,

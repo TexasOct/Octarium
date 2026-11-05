@@ -552,14 +552,14 @@ fn canonical_future(path: &Path) -> Result<PathBuf, BackendError> {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let leaf = cursor.file_name().ok_or_else(|| {
-                    crate::app::execution_reservations::error(
+                    crate::execution_reservations::error(
                         ErrorCode::InvalidInput,
                         "missing path has unsafe ancestry",
                     )
                 })?;
                 leaves.push(leaf.to_os_string());
                 cursor = cursor.parent().ok_or_else(|| {
-                    crate::app::execution_reservations::error(
+                    crate::execution_reservations::error(
                         ErrorCode::InvalidInput,
                         "missing path has no existing ancestor",
                     )

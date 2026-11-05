@@ -6,11 +6,11 @@ fn empty() -> (tempfile::TempDir, NativeStartupResources) {
     let dir = tempfile::tempdir().unwrap();
     let resources = NativeStartupResources::new(
         LocalStartup(AppServices::from_config(
-            minipi_backend::app::StartupConfig {
+            minipi_host::StartupConfig {
                 metadata_path: dir.path().join("metadata.json"),
                 session_root_override: Some(dir.path().join("history")),
             },
-            minipi_backend::app::RuntimeDependencies::from_registration(
+            minipi_host::RuntimeDependencies::from_registration(
                 minipi_pi::agent::registration(),
             )
             .unwrap(),
@@ -138,7 +138,7 @@ fn navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_
             before
         );
         flush(&resources);
-        let adopted = minipi_backend::app::read_adopted_split(
+        let adopted = minipi_host::read_adopted_split(
             &UiMetadataStore::new(dir.path().join("metadata.json")),
             &resources.0.drafts,
         )
@@ -295,7 +295,7 @@ fn navigator_native_registers_first_then_second_workspace_and_retains_original_s
     );
     assert_eq!(resources.0.writer.metadata, original);
     flush(&resources);
-    let adopted = minipi_backend::app::read_adopted_split(
+    let adopted = minipi_host::read_adopted_split(
         &UiMetadataStore::new(dir.path().join("metadata.json")),
         &resources.0.drafts,
     )
@@ -411,9 +411,9 @@ fn acquisition_pending_silent_and_ready_record_precedes_real_adoption_failure() 
             polls += 1;
             if polls < 4 {
                 assert!(calls.borrow().is_empty());
-                Ok(minipi_backend::app::WorkspaceAcquirePoll::Pending)
+                Ok(minipi_host::WorkspaceAcquirePoll::Pending)
             } else {
-                Ok(minipi_backend::app::WorkspaceAcquirePoll::Ready {
+                Ok(minipi_host::WorkspaceAcquirePoll::Ready {
                     binding: binding.clone(),
                     handle: handle.clone(),
                 })

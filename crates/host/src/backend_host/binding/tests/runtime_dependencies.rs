@@ -12,7 +12,7 @@ use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, Worksp
 
 use super::super::*;
 use crate::{
-    app::RuntimeDependencies,
+    RuntimeDependencies,
     domain::{
         SessionId,
         workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},

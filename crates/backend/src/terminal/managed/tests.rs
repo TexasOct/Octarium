@@ -49,7 +49,7 @@ fn fixture() -> Fixture {
         LocalBackendConfig {
             backend_id: stores.workspace.backend.clone(),
             workspace: stores.workspace.clone(),
-            capabilities: crate::app::desktop_capabilities(),
+            capabilities: minipi_service::capabilities::desktop(),
             offline_reader: test_support::reader(),
         },
         runtime,

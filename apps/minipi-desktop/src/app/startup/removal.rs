@@ -161,10 +161,10 @@ impl NativeStartupResources {
                     .map_err(|e| e.to_string())?;
                 let handle = loop {
                     match owner.0.poll_workspace(&token).map_err(|e| e.to_string())? {
-                        minipi_backend::app::WorkspaceAcquirePoll::Ready { handle, .. } => {
+                        minipi_host::WorkspaceAcquirePoll::Ready { handle, .. } => {
                             break handle;
                         }
-                        minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
+                        minipi_host::WorkspaceAcquirePoll::Failed(error) => {
                             return Err(error.to_string());
                         }
                         _ if Instant::now() < deadline => {
@@ -296,8 +296,8 @@ impl NativeStartupResources {
                         .poll_workspace_retirement(token)
                         .map_err(|e| e.to_string())?
                     {
-                        minipi_backend::app::OwnerShutdownPoll::Complete => break,
-                        minipi_backend::app::OwnerShutdownPoll::Failed(e) => {
+                        minipi_host::OwnerShutdownPoll::Complete => break,
+                        minipi_host::OwnerShutdownPoll::Failed(e) => {
                             return Err(e.to_string());
                         }
                         _ if Instant::now() < deadline => {

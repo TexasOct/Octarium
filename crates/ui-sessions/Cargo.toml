@@ -34,7 +34,7 @@ serde_json.workspace = true
 minipi-agent-protocol.workspace = true
 anyhow.workspace    = true
 gpui-kit            = { workspace = true, features = ["test-support"] }
-minipi-backend      = { workspace = true, features = ["test-support"] }
+minipi-host         = { workspace = true }
 minipi-service      = { workspace = true, features = ["test-support"] }
 minipi-sessions     = { workspace = true, features = ["test-support"] }
 minipi-store.workspace = true

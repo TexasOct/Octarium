@@ -1,9 +1,8 @@
-//! Headless harness shared by the settled-idle and host-idle unit tests.
+//! Headless harness the terminal unit tests drive.
 //!
-//! [`Runtime`] is the deterministic [`RuntimeAdapter`] both trees drive and
-//! [`stores`] builds the isolated split store they start from. Only fixtures
-//! with two real unit-test consumers live here; each tree keeps its own harness
-//! and cases.
+//! [`Runtime`] is the deterministic [`RuntimeAdapter`] and [`stores`] builds the
+//! isolated split store the cases start from. The host keeps its own copy; each
+//! crate owns the fixtures its cases read.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -242,9 +241,17 @@ pub(crate) fn reader() -> minipi_agent_protocol::ModelCatalogReader {
 pub(crate) struct Stores {
     pub(crate) directory: tempfile::TempDir,
     pub(crate) store: UiMetadataStore,
+    #[allow(
+        dead_code,
+        reason = "the terminal cases never read the drafts the host cases start from"
+    )]
     pub(crate) drafts: DraftStore,
     pub(crate) root: PathBuf,
     pub(crate) workspace: WorkspaceKey,
+    #[allow(
+        dead_code,
+        reason = "the terminal cases never compare the pre-activation snapshot"
+    )]
     pub(crate) rollback: Vec<u8>,
 }
 
@@ -294,26 +301,5 @@ pub(crate) fn stores() -> Stores {
             workspace,
         },
         rollback,
-    }
-}
-
-// Deliberate Pi-backed adapter fixtures; never compiled into Backend production.
-impl Default for crate::app::RuntimeDependencies {
-    fn default() -> Self {
-        Self::from_registration(minipi_pi::agent::registration()).unwrap()
-    }
-}
-impl crate::app::RuntimeDependencies {
-    pub(crate) fn new<F>(factory: F, reader: minipi_agent_protocol::ModelCatalogReader) -> Self
-    where
-        F: Fn() -> Box<dyn crate::sessions::RuntimeAdapter> + Send + Sync + 'static,
-    {
-        Self::from_catalog(
-            factory,
-            Arc::new(minipi_pi::agent::catalog::PiCatalog::with_model_reader(
-                reader,
-            )),
-        )
-        .with_profile(Arc::new(minipi_pi::agent::PiAgent))
     }
 }

@@ -148,7 +148,7 @@ fn host_without_a_workspace_migrates_but_composes_no_service() {
         &metadata,
         &drafts,
         None,
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     )
     .unwrap();
     assert!(host.handle().is_none());
@@ -179,7 +179,7 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
         &metadata,
         &drafts,
         Some(workspace.clone()),
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     )
     .unwrap();
 
@@ -246,7 +246,7 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
         &metadata,
         &drafts,
         Some(workspace),
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     )
     .expect("host opens");
 
@@ -269,7 +269,7 @@ fn shutdown_timeout_cannot_become_success_on_a_second_call() {
         &metadata,
         &drafts,
         None,
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     )
     .unwrap();
     let (release, held) = std::sync::mpsc::channel::<()>();
@@ -295,7 +295,7 @@ fn shutdown_worker_panic_is_retained_as_failure() {
         &metadata,
         &drafts,
         None,
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     )
     .unwrap();
     host.worker = Some(std::thread::spawn(|| panic!("owned worker panic control")));
@@ -338,7 +338,7 @@ mod configured_discovery {
                     &store,
                     Some(key.clone()),
                     Some(sessions.clone()),
-                    crate::app::RuntimeDependencies::default(),
+                    crate::RuntimeDependencies::default(),
                 )
             } else {
                 LocalBackendHost::open_with_session_root_override(
@@ -346,7 +346,7 @@ mod configured_discovery {
                     &drafts,
                     Some(key.clone()),
                     Some(sessions.clone()),
-                    crate::app::RuntimeDependencies::default(),
+                    crate::RuntimeDependencies::default(),
                 )
             }
             .unwrap();

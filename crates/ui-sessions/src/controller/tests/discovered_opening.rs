@@ -8,7 +8,7 @@ use std::{
 
 use minipi_agent_protocol::*;
 use minipi_api::{CommandResult, WorkspaceKey};
-use minipi_backend::app::{
+use minipi_host::{
     LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll,
 };
 use minipi_domain::{

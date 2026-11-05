@@ -242,7 +242,7 @@ impl NativeStartupResources {
         let original_context = minipi_logging::LogScope::capture()
             .map(|scope| scope.context().clone())
             .unwrap_or_default();
-        let emit = |reason, binding: Option<&minipi_backend::app::HostBinding>| {
+        let emit = |reason, binding: Option<&minipi_host::HostBinding>| {
             if let Some(logger) = &logger {
                 let context = binding
                     .and_then(|binding| binding.service())
@@ -322,10 +322,10 @@ impl NativeStartupResources {
 
 fn wait_acquired(
     mut poll: impl FnMut()
-        -> Result<minipi_backend::app::WorkspaceAcquirePoll, minipi_api::BackendError>,
+        -> Result<minipi_host::WorkspaceAcquirePoll, minipi_api::BackendError>,
     deadline: Instant,
-    emit: &impl Fn(&'static str, Option<&minipi_backend::app::HostBinding>),
-) -> Result<(minipi_backend::app::HostBinding, minipi_api::BackendHandle), String> {
+    emit: &impl Fn(&'static str, Option<&minipi_host::HostBinding>),
+) -> Result<(minipi_host::HostBinding, minipi_api::BackendHandle), String> {
     loop {
         let polled = match poll() {
             Ok(result) => result,
@@ -335,11 +335,11 @@ fn wait_acquired(
             }
         };
         match polled {
-            minipi_backend::app::WorkspaceAcquirePoll::Ready { binding, handle } => {
+            minipi_host::WorkspaceAcquirePoll::Ready { binding, handle } => {
                 emit("ready", Some(&binding));
                 return Ok((binding, handle));
             }
-            minipi_backend::app::WorkspaceAcquirePoll::Failed(error) => {
+            minipi_host::WorkspaceAcquirePoll::Failed(error) => {
                 emit("failed", None);
                 return Err(error.to_string());
             }

@@ -16,7 +16,7 @@ fn captured_session_override_reaches_actual_host_discovery() {
             session_root_override: Some(sessions.clone()),
             metadata_path: dir.path().join("metadata.json"),
         },
-        crate::app::RuntimeDependencies::default(),
+        crate::RuntimeDependencies::default(),
     );
     let project = crate::domain::workspace::ProjectId::from_persisted_path(&root).unwrap();
     let workspace = crate::domain::workspace::WorkspaceId::parse("config-workset").unwrap();

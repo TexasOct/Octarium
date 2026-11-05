@@ -6,10 +6,8 @@ use std::{
 };
 
 use minipi_agent_protocol as agent;
-use minipi_backend::{
-    backend::{LocalBackend, LocalBackendConfig},
-    sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
-};
+use minipi_service::{LocalBackend, LocalBackendConfig};
+use minipi_sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner};
 use minipi_store::{
     files::{
         FileIoExecutor, FileIoOutcome, FileIoRequest, FileResource, FileResourceCommand,
@@ -290,7 +288,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     let config = LocalBackendConfig {
         backend_id: workspace.backend.clone(),
         workspace: workspace.clone(),
-        capabilities: minipi_backend::app::desktop_capabilities(),
+        capabilities: minipi_service::capabilities::desktop(),
         offline_reader: Arc::new(|_| {
             Ok(minipi_agent_protocol::ModelCatalog {
                 models: vec![],
