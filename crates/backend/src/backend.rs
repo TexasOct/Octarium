@@ -24,11 +24,7 @@ use std::path::PathBuf;
 use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroUsize,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
 };
 
 use minipi_api::{
@@ -1961,62 +1957,16 @@ fn model_context_window(model: &minipi_agent_protocol::AvailableModel) -> Option
         .and_then(serde_json::Value::as_u64)
 }
 
-/// Allocates a fresh service identity for one backend lifetime.
-///
-/// The same identity scopes the runtime service, the request/query queues and
-/// the event hub, so a lease issued by the execution owner validates against
-/// this backend. Distinct across rapid service lifetimes because it mixes a
-/// process-wide counter with the wall clock. The desktop constructs the runtime
-/// service with this identity; the backend adopts it in [`LocalBackend::new`].
+/// Allocates a fresh service identity for one backend lifetime; see
+/// [`minipi_api::identity::allocate_service_id`].
 pub fn allocate_service_id(backend_id: BackendId) -> ServiceId {
-    try_allocate_service_id(backend_id).expect("service epoch allocation exhausted")
+    minipi_api::identity::allocate_service_id_or_panic(backend_id)
 }
 
-/// One process-wide checked namespace. The fixed prefix separates process
-/// lifetimes probabilistically; within a process uniqueness is unconditional.
+/// Fallible form used by the backend host, the git controller and desktop
+/// startup, which must surface a structured error instead of panicking.
 pub(crate) fn try_allocate_service_id(backend_id: BackendId) -> Result<ServiceId, BackendError> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    static PREFIX: std::sync::OnceLock<Result<u64, BackendError>> = std::sync::OnceLock::new();
-    allocate_service_epoch(
-        &COUNTER,
-        &PREFIX,
-        SystemTime::now,
-        std::process::id(),
-        backend_id,
-    )
-}
-
-fn checked_service_prefix(now: SystemTime, pid: u32) -> Result<u64, BackendError> {
-    let nanos = now
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| {
-            BackendError::new(ErrorCode::Closed, "service epoch clock precedes UNIX epoch")
-        })?
-        .as_nanos();
-    let nanos = u64::try_from(nanos).map_err(|_| {
-        BackendError::new(ErrorCode::Closed, "service epoch clock prefix exceeds u64")
-    })?;
-    let prefix = nanos ^ u64::from(pid);
-    if prefix == 0 {
-        return Err(BackendError::new(
-            ErrorCode::Closed,
-            "service epoch clock/process prefix is zero",
-        ));
-    }
-    Ok(prefix)
-}
-
-fn allocate_service_epoch(
-    counter: &AtomicU64,
-    prefix: &std::sync::OnceLock<Result<u64, BackendError>>,
-    now: impl FnOnce() -> SystemTime,
-    pid: u32,
-    backend_id: BackendId,
-) -> Result<ServiceId, BackendError> {
-    let prefix = prefix
-        .get_or_init(|| checked_service_prefix(now(), pid))
-        .clone()?;
-    retirement::allocate_epoch(counter, prefix, backend_id)
+    minipi_api::identity::allocate_service_id(backend_id)
 }
 
 #[cfg(test)]

@@ -189,24 +189,3 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(true)
     }
 }
-pub(super) fn allocate_epoch(
-    counter: &AtomicU64,
-    prefix: u64,
-    backend: BackendId,
-) -> Result<ServiceId, BackendError> {
-    let mut current = counter.load(Ordering::SeqCst);
-    loop {
-        let next = current.checked_add(1).ok_or_else(|| {
-            BackendError::new(ErrorCode::Closed, "service epoch sequence exhausted")
-        })?;
-        match counter.compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(_) => {
-                return Ok(ServiceId {
-                    backend,
-                    epoch: (u128::from(prefix) << 64) | u128::from(next),
-                });
-            }
-            Err(actual) => current = actual,
-        }
-    }
-}

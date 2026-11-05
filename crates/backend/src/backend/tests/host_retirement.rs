@@ -84,25 +84,6 @@ fn host_retirement_fence_waits_for_real_held_poll_and_never_reschedules_it() {
 }
 
 #[test]
-fn host_shared_epoch_allocation_is_checked_unique_with_a_frozen_zero_prefix() {
-    let counter = std::sync::atomic::AtomicU64::new(0);
-    let backend = BackendId::parse("checked-epochs").unwrap();
-    let first = super::super::retirement::allocate_epoch(&counter, 0, backend.clone()).unwrap();
-    let second = super::super::retirement::allocate_epoch(&counter, 0, backend.clone()).unwrap();
-    assert_eq!(first.epoch, 1);
-    assert_eq!(second.epoch, 2);
-    counter.store(u64::MAX, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(
-        super::super::retirement::allocate_epoch(&counter, 0, backend.clone())
-            .unwrap_err()
-            .code,
-        ErrorCode::Closed
-    );
-    assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), u64::MAX);
-    assert!(super::super::retirement::allocate_epoch(&counter, 0, backend).is_err());
-}
-
-#[test]
 fn host_retirement_keeps_a_panicked_catalog_producer_missing_result_after_invalidation() {
     let mut h = harness();
     h.worker.state.offline_reader = Arc::new(|_| panic!("owned catalog producer panic"));
