@@ -5,10 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_backend::{
-    app::{AppServices, LocalBackendOwner},
-    persistence::*,
-};
+use minipi_backend::app::{AppServices, LocalBackendOwner};
+use minipi_store::persistence::*;
 use minipi_ui_app::ports::{StartupPort, StartupResources, StartupScope};
 
 use crate::{app::persistence::LocalClientWriter, workspaces::LocalWorkspaces};
@@ -453,7 +451,7 @@ pub struct LocalStartupView {
     pub(crate) logger: Option<minipi_logging::Logger>,
     pub(crate) log_context: minipi_logging::LogContext,
     syntax_directory: std::path::PathBuf,
-    pub(crate) file_service: Option<minipi_backend::files::WorkspaceService>,
+    pub(crate) file_service: Option<minipi_store::files::WorkspaceService>,
     pub(crate) file_delivery: crate::files::drafts::delivery::DraftDelivery,
     restored: std::collections::HashMap<
         minipi_domain::workspace::WorkspaceId,
@@ -546,7 +544,7 @@ fn resolve_native(
         .unwrap_or_default();
     let restore = |workset: &minipi_domain::workspace::WorkspaceDefinition,
                    project: &minipi_domain::workspace::ProjectMetadata| {
-        minipi_backend::files::WorkspaceService::for_workspace(
+        minipi_store::files::WorkspaceService::for_workspace(
             project.id.as_path(),
             workset.id.clone(),
         )

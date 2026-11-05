@@ -9,13 +9,10 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     Window, test::TestWindowExt as _,
 };
-use minipi_backend::{
-    app::{AppServices, StartupConfig},
-    persistence::*,
-    workspaces::dock::WorkspaceSnapshot,
-};
+use minipi_backend::app::{AppServices, StartupConfig};
 use minipi_desktop::startup::{LocalStartup, NativeStartupResources};
 use minipi_domain::workspace::*;
+use minipi_store::{persistence::*, workspaces::dock::WorkspaceSnapshot};
 use minipi_ui_app::ports::StartupPort;
 use minipi_ui_files::{FilesSurface, client::EditorStatus};
 struct Host {
@@ -176,10 +173,7 @@ fn original_native_factory_directory_and_painted_input_preserve_crlf(cx: &mut Te
     let persisted = store.load(&key.workspace, &file).unwrap().unwrap();
     assert_eq!(persisted.text, unsaved);
     assert_eq!(persisted.baseline_text.as_deref(), Some(bytes));
-    assert_eq!(
-        persisted.line_ending,
-        minipi_backend::files::LineEnding::CrLf
-    );
+    assert_eq!(persisted.line_ending, minipi_store::files::LineEnding::CrLf);
     cx.update(|window, cx| capture.release(receipts, window, cx).unwrap());
     let load = native
         .draft_source(&key)

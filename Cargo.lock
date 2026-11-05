@@ -4570,6 +4570,7 @@ dependencies = [
  "minipi-backend",
  "minipi-domain",
  "minipi-logging",
+ "minipi-store",
  "rusqlite",
  "rustix",
  "serde",
@@ -4602,16 +4603,15 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
- "errno",
  "libc",
  "minipi-agent-protocol",
  "minipi-api",
  "minipi-domain",
  "minipi-logging",
  "minipi-pi",
+ "minipi-store",
  "notify 7.0.0",
  "portable-pty",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -4648,6 +4648,7 @@ dependencies = [
  "minipi-backend",
  "minipi-domain",
  "minipi-logging",
+ "minipi-store",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -4672,6 +4673,7 @@ dependencies = [
  "minipi-builtin-agents",
  "minipi-client",
  "minipi-protocol",
+ "minipi-store",
  "minipi-transport",
  "serde_json",
  "tempfile",
@@ -4695,6 +4697,7 @@ dependencies = [
  "minipi-i18n",
  "minipi-logging",
  "minipi-pi",
+ "minipi-store",
  "minipi-terminal-agents",
  "minipi-ui-app",
  "minipi-ui-files",
@@ -4773,6 +4776,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "minipi-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "errno",
+ "libc",
+ "minipi-agent-protocol",
+ "minipi-api",
+ "minipi-domain",
+ "minipi-logging",
+ "notify 7.0.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "minipi-terminal-agents"
 version = "0.1.0"
 dependencies = [
@@ -4795,6 +4816,7 @@ dependencies = [
  "minipi-backend",
  "minipi-component",
  "minipi-domain",
+ "minipi-store",
  "minipi-ui-theme",
 ]
 
@@ -4820,6 +4842,7 @@ dependencies = [
  "minipi-i18n",
  "minipi-logging",
  "minipi-pi",
+ "minipi-store",
  "minipi-ui-composer",
  "minipi-ui-files",
  "minipi-ui-framework",
@@ -4857,6 +4880,7 @@ dependencies = [
  "minipi-component",
  "minipi-domain",
  "minipi-i18n",
+ "minipi-store",
  "minipi-ui-framework",
  "minipi-ui-syntax",
  "minipi-ui-text",
@@ -4874,6 +4898,7 @@ dependencies = [
  "minipi-backend",
  "minipi-component",
  "minipi-domain",
+ "minipi-store",
  "minipi-ui-theme",
  "serde_json",
  "tempfile",
@@ -4914,6 +4939,7 @@ dependencies = [
  "minipi-i18n",
  "minipi-logging",
  "minipi-pi",
+ "minipi-store",
  "minipi-test-support",
  "minipi-ui-composer",
  "minipi-ui-framework",

@@ -69,7 +69,7 @@ pub struct HistoryPreviewPolicy {
 impl Default for HistoryPreviewPolicy {
     fn default() -> Self {
         Self {
-            max_bytes: crate::files::service::DEFAULT_HISTORY_PREVIEW_BYTES,
+            max_bytes: crate::files::DEFAULT_HISTORY_PREVIEW_BYTES,
             reader: None,
         }
     }

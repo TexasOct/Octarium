@@ -35,6 +35,7 @@ minipi-agent-protocol.workspace = true
 anyhow.workspace    = true
 gpui-kit            = { workspace = true, features = ["test-support"] }
 minipi-backend      = { workspace = true, features = ["test-support"] }
+minipi-store.workspace = true
 minipi-pi.workspace = true
 minipi-test-support = { workspace = true, features = ["ui"] }
 minipi-ui-message   = { workspace = true, features = ["test-support"] }

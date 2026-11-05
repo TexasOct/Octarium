@@ -49,12 +49,12 @@ use minipi_domain::session::catalog::SessionCatalog;
 
 use crate::{
     domain::SessionId,
-    files::api::FileServiceAdapter,
+    files::FileServiceAdapter,
     sessions::{
         resource::SessionResource,
         service::{RuntimeAdapter, RuntimeService},
     },
-    workspaces::api::WorkspaceRegistryAdapter,
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 /// Bounded admission capacity for the local service queue.
@@ -726,7 +726,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // Reuse the existing worker tick, not a separate catalog poller. All
         // resident scopes share this in-memory durable registry authority.
         if self.state.runtime.agent_directory().is_some()
-            && let Ok(crate::workspaces::api::RegistryAccess::Ready((revision, _))) =
+            && let Ok(crate::workspaces::RegistryAccess::Ready((revision, _))) =
                 self.state.registry.try_snapshot_with_revision()
             && self.state.published_registry_revision != Some(revision)
             && self.publish_registry().is_ok()

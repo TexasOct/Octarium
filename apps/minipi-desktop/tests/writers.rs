@@ -1,10 +1,8 @@
 use std::time::{Duration, Instant};
 
-use minipi_backend::{
-    app::{AppServices, StartupConfig},
-    persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3},
-};
+use minipi_backend::app::{AppServices, StartupConfig};
 use minipi_desktop::{persistence::LocalClientWriter, startup::LocalStartup};
+use minipi_store::persistence::{PersistenceCoordinator, UiMetadataStore, UiStateV3};
 use minipi_ui_app::{
     persistence::{CloseFlushOutcome, CloseWriter, WriterFinalization, WriterOutcome},
     ports::StartupPort,
@@ -28,10 +26,10 @@ fn actual_paired_writers_retire_through_app(cx: &mut gpui_kit::TestAppContext) {
     .resolve(1);
     assert!(resources.writer.activated.is_some());
     let metadata_store = UiMetadataStore::new(path.clone());
-    let drafts = minipi_backend::persistence::DraftStore::for_metadata_path(&path);
+    let drafts = minipi_store::persistence::DraftStore::for_metadata_path(&path);
     let adopted = minipi_backend::app::read_adopted_split(&metadata_store, &drafts).unwrap();
-    let client_store = minipi_backend::persistence::ClientPreferenceStore::new(
-        minipi_backend::persistence::paths_for_metadata_store(&metadata_store),
+    let client_store = minipi_store::persistence::ClientPreferenceStore::new(
+        minipi_store::persistence::paths_for_metadata_store(&metadata_store),
         adopted.generation.clone(),
     );
     let mut preferences = client_store.load().unwrap();
@@ -341,11 +339,11 @@ fn native_classified_retirement_success_delivers_once_after_both_writer_receipts
         result.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     ));
-    let store = minipi_backend::persistence::UiMetadataStore::new(metadata);
-    let drafts = minipi_backend::persistence::DraftStore::for_metadata_path(store.path());
+    let store = minipi_store::persistence::UiMetadataStore::new(metadata);
+    let drafts = minipi_store::persistence::DraftStore::for_metadata_path(store.path());
     let adopted = minipi_backend::app::read_adopted_split(&store, &drafts).unwrap();
-    let preferences = minipi_backend::persistence::ClientPreferenceStore::new(
-        minipi_backend::persistence::paths_for_metadata_store(&store),
+    let preferences = minipi_store::persistence::ClientPreferenceStore::new(
+        minipi_store::persistence::paths_for_metadata_store(&store),
         adopted.generation,
     );
     assert_eq!(

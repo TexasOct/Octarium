@@ -10,11 +10,11 @@ use gpui_kit::{
     div,
     test::TestWindowExt as _,
 };
-use minipi_backend::{
+use minipi_domain::workspace::decode_panel_payload;
+use minipi_store::{
     files::WorkspaceService,
     workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},
 };
-use minipi_domain::workspace::decode_panel_payload;
 use minipi_ui_framework::{
     CloseRequest, CloseResolution, DockHost, PanelKey, PanelKind, PanelPresentation,
     PanelRegistration, PanelRegistry, RestoreOutcome, RestoreRequest, dock_from_gpui,

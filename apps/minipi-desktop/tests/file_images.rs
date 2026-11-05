@@ -6,9 +6,9 @@ use gpui_kit::{
     Window,
     test::{TestAppContextExt as _, TestWindowExt as _},
 };
-use minipi_backend::{files::WorkspaceService, persistence::DraftStore};
 use minipi_desktop::{draft_delivery::DraftDelivery, files::LocalFileFactory};
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use minipi_store::{files::WorkspaceService, persistence::DraftStore};
 use minipi_ui_files::{
     FilesSurface,
     client::{CloseState, EditorEffect, EditorStatus, FileIntent, FilePolicyFactory},

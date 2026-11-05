@@ -46,7 +46,7 @@ fn activation_failure_keeps_legacy_resources_and_error() {
     assert!(result.writer.drain_client_events().is_empty());
     assert!(result.writer.drain_client_events().is_empty());
     assert_eq!(result.drafts.root(), blocked.join("drafts-v1"));
-    let defaults = minipi_backend::persistence::UiStateV3::default();
+    let defaults = minipi_store::persistence::UiStateV3::default();
     assert!(
         result
             .writer

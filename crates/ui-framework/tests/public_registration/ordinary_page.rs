@@ -45,7 +45,7 @@ impl Render for Owner {
 #[gpui_kit::test]
 fn sample_opens_captures_and_reopens_via_registered_factory(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
-    let service = minipi_backend::files::WorkspaceService::new(directory.path()).unwrap();
+    let service = minipi_store::files::WorkspaceService::new(directory.path()).unwrap();
     cx.update(gpui_kit::init);
     let restored = Arc::new(Mutex::new(Vec::<Entity<Page>>::new()));
     let (registry, original, key) = cx.update(|cx| {
@@ -149,7 +149,7 @@ fn sample_opens_captures_and_reopens_via_registered_factory(cx: &mut TestAppCont
                 .restore(
                     &saved,
                     |state| {
-                        use minipi_backend::workspaces::dock::{
+                        use minipi_store::workspaces::dock::{
                             WorkspaceSnapshot, WorkspaceSnapshotAdapter,
                         };
                         let mut snapshot =

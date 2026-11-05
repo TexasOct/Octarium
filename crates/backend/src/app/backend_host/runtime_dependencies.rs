@@ -48,7 +48,7 @@ impl RuntimeDependencies {
     }
     pub(super) fn scope_agents(
         mut self,
-        registry: crate::workspaces::api::WorkspaceRegistryAdapter,
+        registry: crate::workspaces::WorkspaceRegistryAdapter,
         workspace: minipi_api::WorkspaceKey,
         storage_override: Option<std::path::PathBuf>,
     ) -> Self {

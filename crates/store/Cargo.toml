@@ -1,0 +1,23 @@
+[package]
+edition.workspace = true
+name              = "minipi-store"
+version.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+anyhow.workspace                = true
+errno.workspace                 = true
+libc.workspace                  = true
+minipi-agent-protocol.workspace = true
+minipi-api.workspace            = true
+minipi-domain.workspace         = true
+minipi-logging.workspace        = true
+notify                          = "=7.0.0"
+serde.workspace                 = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+
+[dev-dependencies]
+tempfile.workspace = true

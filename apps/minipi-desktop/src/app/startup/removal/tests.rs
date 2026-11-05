@@ -1,9 +1,9 @@
-use minipi_backend::{
-    app::{AppServices, StartupConfig},
+use minipi_backend::app::{AppServices, StartupConfig};
+use minipi_domain::workspace::*;
+use minipi_store::{
     persistence::{UiMetadataStore, UiStateV3},
     workspaces::dock::WorkspaceSnapshot,
 };
-use minipi_domain::workspace::*;
 use minipi_ui_app::{
     client::{NativeWindowResources, StartupView},
     ports::StartupPort,
@@ -68,15 +68,15 @@ fn native_removal_prunes_exact_client_refs_and_cascades_project_without_touching
     resources
         .0
         .drafts
-        .save(&minipi_backend::persistence::FileDraft {
+        .save(&minipi_store::persistence::FileDraft {
             workspace_id: workspace.clone(),
             file_id: file.clone(),
             revision: 7,
             text: "unsaved text".into(),
             baseline_text: None,
             baseline_fingerprint: None,
-            line_ending: minipi_backend::files::LineEnding::Lf,
-            source_state: minipi_backend::persistence::DraftSourceState::Dirty,
+            line_ending: minipi_store::files::LineEnding::Lf,
+            source_state: minipi_store::persistence::DraftSourceState::Dirty,
         })
         .unwrap();
     let history = directory.path().join("history");

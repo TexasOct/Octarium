@@ -1,12 +1,12 @@
-use minipi_backend::{
-    files::{LineEnding, WorkspaceService},
-    persistence::{DraftSourceState, DraftStore, FileDraft},
-};
 use minipi_desktop::{
     draft_delivery::{DraftDelivery, LocalDraftSource},
     files::LocalFileFactory,
 };
 use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use minipi_store::{
+    files::{LineEnding, WorkspaceService},
+    persistence::{DraftSourceState, DraftStore, FileDraft},
+};
 use minipi_ui_files::client::*;
 
 #[test]

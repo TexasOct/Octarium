@@ -12,7 +12,7 @@ use minipi_api::{
 use crate::{
     backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
     domain::SessionId,
-    files::{WorkspaceService, api::FileServiceAdapter},
+    files::{FileServiceAdapter, WorkspaceService},
     persistence::paths_for_metadata_store,
     pi::{
         process::{RuntimeEvent, RuntimeEventKind},
@@ -21,7 +21,7 @@ use crate::{
     runtime::RuntimeStatus,
     sessions::service::{RuntimeService, WorkerJob, WorkerSpawner},
     test_support::{Runtime, Stores, Trace, event, reader, stores},
-    workspaces::api::WorkspaceRegistryAdapter,
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 struct Harness {

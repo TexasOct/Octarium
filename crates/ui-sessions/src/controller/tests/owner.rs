@@ -4,8 +4,10 @@ use std::collections::VecDeque;
 use minipi_api::{BackendId, CommandResult, WorkspaceKey};
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
-    persistence::{DraftStore, UiMetadataStore},
     sessions::service::{RuntimeAdapter, WorkerJob, WorkerSpawner},
+};
+use minipi_store::{
+    persistence::{DraftStore, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
 

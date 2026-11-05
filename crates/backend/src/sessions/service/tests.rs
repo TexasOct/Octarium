@@ -476,9 +476,9 @@ mod unsubmitted_exact_stop {
 
         use crate::{
             backend::{LocalBackend, LocalBackendConfig},
-            files::{WorkspaceService, api::FileServiceAdapter},
+            files::{FileServiceAdapter, WorkspaceService},
             persistence::{DraftStore, UiMetadataStore},
-            workspaces::api::WorkspaceRegistryAdapter,
+            workspaces::WorkspaceRegistryAdapter,
         };
         let (mut h, id, generation) = attached();
         let workspace = super::workspace_key();

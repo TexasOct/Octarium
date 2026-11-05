@@ -20,6 +20,7 @@ minipi-i18n            = { path = "crates/i18n" }
 minipi-logging         = { path = "crates/logging" }
 minipi-pi              = { path = "crates/pi" }
 minipi-protocol        = { path = "crates/protocol" }
+minipi-store           = { path = "crates/store" }
 minipi-terminal-agents = { path = "crates/terminal-agents" }
 minipi-test-support    = { path = "crates/test-support" }
 minipi-transport       = { path = "crates/transport" }

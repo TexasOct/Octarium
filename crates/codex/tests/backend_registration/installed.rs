@@ -78,10 +78,7 @@ fn assert_native_completion(
     );
     state.snapshots.insert(
         workspace.clone(),
-        minipi_backend::workspaces::dock::WorkspaceSnapshot::for_workspace(
-            workspace.clone(),
-            &root,
-        ),
+        minipi_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();

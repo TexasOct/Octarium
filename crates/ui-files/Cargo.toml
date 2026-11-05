@@ -22,3 +22,4 @@ tempfile.workspace            = true
 [dev-dependencies]
 gpui-kit                 = { workspace = true, features = ["test-support"] }
 minipi-backend.workspace = true
+minipi-store.workspace = true

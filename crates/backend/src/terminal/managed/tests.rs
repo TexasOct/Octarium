@@ -6,11 +6,11 @@ use super::*;
 use crate::{
     backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
     domain::workspace::WorkspaceTerminalId,
-    files::{WorkspaceService, api::FileServiceAdapter},
+    files::{FileServiceAdapter, WorkspaceService},
     persistence::paths_for_metadata_store,
     sessions::service::{RuntimeService, WorkerSpawner},
     test_support::{self, Runtime, Stores, Trace},
-    workspaces::api::WorkspaceRegistryAdapter,
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 struct Fixture {

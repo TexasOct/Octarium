@@ -1,5 +1,5 @@
 use gpui_kit::component::dock::DockAreaState;
-use minipi_backend::workspaces::dock::{
+use minipi_store::workspaces::dock::{
     DockSnapshot, PanelSnapshotInfo, WorkspaceRestoreError, WorkspaceSnapshot,
     WorkspaceSnapshotAdapter, empty_dock_state,
 };
@@ -181,7 +181,7 @@ fn nested_order_indexes_fractional_sizes_and_arbitrary_payloads_are_preserved() 
 #[test]
 fn accepted_nested_workspace_keeps_known_and_future_restore_descriptors() {
     let directory = tempfile::tempdir().unwrap();
-    let service = minipi_backend::files::WorkspaceService::new(directory.path()).unwrap();
+    let service = minipi_store::files::WorkspaceService::new(directory.path()).unwrap();
     let mut raw: Value = serde_json::from_str(NESTED).unwrap();
     let tabs = &mut raw["center"]["children"][0]["children"][0];
     tabs["children"] = json!([
@@ -206,9 +206,9 @@ fn accepted_nested_workspace_keeps_known_and_future_restore_descriptors() {
     assert_eq!(validated.tabs().len(), 5);
     assert!(matches!(
         validated.tabs()[0],
-        minipi_backend::workspaces::dock::RestoredTabDescriptor::Available(_)
+        minipi_store::workspaces::dock::RestoredTabDescriptor::Available(_)
     ));
-    let minipi_backend::workspaces::dock::RestoredTabDescriptor::Unavailable(descriptor) =
+    let minipi_store::workspaces::dock::RestoredTabDescriptor::Unavailable(descriptor) =
         &validated.tabs()[2]
     else {
         panic!("future panel must remain unavailable");
@@ -402,12 +402,12 @@ fn invalid_geometry_survives_conversion_and_keeps_validation_errors() {
 
 #[test]
 fn shared_panel_codec_preserves_every_existing_leaf_and_exact_wire_bytes() {
-    use minipi_backend::workspaces::dock::encode_panel_snapshot;
     use minipi_domain::{
         SessionId,
         session::subagents::observation::ObservationIdentity,
         workspace::{WorkspaceFileId, WorkspacePanelPayload, WorkspaceTerminalId},
     };
+    use minipi_store::workspaces::dock::encode_panel_snapshot;
 
     let session = SessionId::new("saved-会話");
     for payload in [

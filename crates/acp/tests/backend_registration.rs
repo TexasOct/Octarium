@@ -10,14 +10,12 @@ use minipi_agent_protocol::{AgentKey, AgentRegistry};
 use minipi_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
 };
-use minipi_backend::{
-    app::{LocalBackendHost, RuntimeDependencies, activate_for_desktop},
-    persistence::{DraftStore, UiMetadataStore, UiStateV3},
-};
+use minipi_backend::app::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
 use minipi_domain::{
     ActivityKind, ActivityState, ConversationPhase,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
+use minipi_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
 
 #[test]
 fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_before_send() {
@@ -259,10 +257,7 @@ fn with_workspace(
     );
     state.snapshots.insert(
         workspace.clone(),
-        minipi_backend::workspaces::dock::WorkspaceSnapshot::for_workspace(
-            workspace.clone(),
-            &root,
-        ),
+        minipi_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();

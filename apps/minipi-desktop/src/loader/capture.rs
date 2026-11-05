@@ -1,16 +1,16 @@
 //! Canonical conversion from the retained Kit dump; no filesystem operations.
-use minipi_backend::workspaces::dock::*;
+use minipi_store::workspaces::dock::*;
 use minipi_ui_workspace::snapshot::dock_from_gpui;
 pub use minipi_ui_workspace::snapshot::dock_to_gpui;
 pub(crate) fn restored_saved(
     snapshot: &WorkspaceSnapshot,
-    metadata: &minipi_backend::persistence::UiStateV3,
+    metadata: &minipi_store::persistence::UiStateV3,
 ) -> minipi_ui_app::client::RestoredWorkspace {
     restored_with_catalog(snapshot, metadata, None)
 }
 pub(crate) fn restored_with_catalog(
     snapshot: &WorkspaceSnapshot,
-    metadata: &minipi_backend::persistence::UiStateV3,
+    metadata: &minipi_store::persistence::UiStateV3,
     catalog: Option<
         &std::collections::HashMap<minipi_domain::SessionId, minipi_domain::SessionSummary>,
     >,
@@ -110,7 +110,7 @@ pub(crate) fn restored_with_catalog(
     }
 }
 pub(crate) fn capture(
-    metadata: &minipi_backend::persistence::UiStateV3,
+    metadata: &minipi_store::persistence::UiStateV3,
     capture: minipi_ui_app::client::WorkspaceCapture,
 ) -> Result<WorkspaceSnapshot, String> {
     use minipi_domain::workspace::{

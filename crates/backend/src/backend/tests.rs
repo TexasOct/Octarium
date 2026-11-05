@@ -30,12 +30,12 @@ use tempfile::tempdir;
 use super::{LocalBackend, LocalBackendConfig, LocalBackendWorker, REQUEST_CAPACITY};
 use crate::{
     domain::SessionId,
-    files::{WorkspaceService, api::FileServiceAdapter},
+    files::{FileServiceAdapter, WorkspaceService},
     persistence::{DraftStore, UiMetadataStore},
     pi::process::RuntimeEvent,
     runtime::{EventReadyWake, RuntimeCommandError, RuntimeStatus, RuntimeStopOutcome},
     sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
-    workspaces::api::WorkspaceRegistryAdapter,
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 type JobQueue = Arc<Mutex<VecDeque<WorkerJob>>>;

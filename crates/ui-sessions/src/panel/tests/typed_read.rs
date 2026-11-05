@@ -7,8 +7,10 @@ use minipi_api::{
 };
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
-    persistence::{DraftStore, UiMetadataStore},
     sessions::service::RuntimeAdapter,
+};
+use minipi_store::{
+    persistence::{DraftStore, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
 

@@ -14,4 +14,5 @@ sha2.workspace                  = true
 [dev-dependencies]
 minipi-api.workspace     = true
 minipi-backend.workspace = true
+minipi-store.workspace = true
 tempfile.workspace       = true

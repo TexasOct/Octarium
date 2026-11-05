@@ -8,6 +8,9 @@ use std::{
 use minipi_agent_protocol as agent;
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig},
+    sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
+};
+use minipi_store::{
     files::{
         FileIoExecutor, FileIoOutcome, FileIoRequest, FileResource, FileResourceCommand,
         FileResourceState, WorkspaceService,
@@ -16,7 +19,6 @@ use minipi_backend::{
         ClientPreferenceCoordinator, ClientPreferenceStore, ClientPreferences, DraftStore,
         UiMetadataStore,
     },
-    sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner},
     workspaces::WorkspaceRegistryAdapter,
 };
 use minipi_ui_files::client::{Wake, *};
@@ -305,7 +307,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     let (api, mut worker) = LocalBackend::new(
         config,
         runtime,
-        minipi_backend::files::FileServiceAdapter::new(file_service.clone(), workspace.clone()),
+        minipi_store::files::FileServiceAdapter::new(file_service.clone(), workspace.clone()),
         registry,
     );
     let session = SessionKey {
@@ -354,7 +356,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     ));
     let writer = Arc::new(Mutex::new(ClientPreferenceCoordinator::with_debounce(
         ClientPreferenceStore::new(
-            minipi_backend::persistence::paths_for_metadata_store(&metadata),
+            minipi_store::persistence::paths_for_metadata_store(&metadata),
             "composed",
         ),
         Duration::from_secs(30),

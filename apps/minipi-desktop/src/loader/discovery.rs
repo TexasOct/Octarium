@@ -5,7 +5,7 @@ use minipi_backend::app::WorkspaceAcquireToken;
 use crate::app::startup::NativeStartupResources;
 pub struct SeedDiscovery {
     handle: minipi_api::BackendHandle,
-    prior: Option<minipi_backend::workspaces::dock::WorkspaceSnapshot>,
+    prior: Option<minipi_store::workspaces::dock::WorkspaceSnapshot>,
     request: RequestHandle<QueryResult>,
     token: WorkspaceAcquireToken,
     workspace: WorkspaceKey,

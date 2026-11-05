@@ -8,8 +8,10 @@ use std::path::PathBuf;
 
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
-    files::{FileServiceAdapter, WorkspaceService},
     sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner},
+};
+use minipi_store::{
+    files::{FileServiceAdapter, WorkspaceService},
     workspaces::WorkspaceRegistryAdapter,
 };
 
