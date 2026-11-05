@@ -15,6 +15,7 @@ use crate::{
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
+    TerminalAgentsChanged(crate::terminal_agents::TerminalAgentStates),
     QueueRecoveriesChanged,
     RegistryChanged(RegistrySnapshot),
     SessionChanged(Arc<SessionSnapshot>),

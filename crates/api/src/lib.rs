@@ -11,6 +11,7 @@ pub mod identity;
 pub mod queries;
 pub mod requests;
 pub mod snapshots;
+pub mod terminal_agents;
 
 pub use backend::{Backend, BackendHandle};
 pub use capabilities::{Capabilities, LocalLifetimePolicy};

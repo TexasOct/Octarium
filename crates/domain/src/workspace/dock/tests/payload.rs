@@ -168,6 +168,64 @@ fn panel_payload_size_limit_precedes_kind_and_object_checks() {
 }
 
 #[test]
+fn managed_terminal_round_trips_intent_and_opaque_locator_without_changing_its_key() {
+    use crate::workspace::{TerminalAgentKind, TerminalAgentRestore};
+    let id = WorkspaceTerminalId::parse("managed-one").unwrap();
+    for kind in [
+        TerminalAgentKind::ClaudeCode,
+        TerminalAgentKind::Codex,
+        TerminalAgentKind::OpenCode,
+        TerminalAgentKind::Pi,
+    ] {
+        for locator in [None, Some("opaque-native-target".to_string())] {
+            let payload = WorkspacePanelPayload::ManagedTerminal {
+                id: id.clone(),
+                restore: TerminalAgentRestore::new(kind).with_locator(locator),
+            };
+            let wire = encode_panel_payload(&payload);
+            assert_eq!(wire["kind"], "terminal");
+            assert_eq!(wire["id"], "managed-one");
+            assert_eq!(
+                payload.key(),
+                WorkspacePanelPayload::Terminal(id.clone()).key()
+            );
+            assert_eq!(
+                decode_panel_payload(&wire),
+                Ok(DecodedPanelPayload::Known(payload))
+            );
+        }
+    }
+    let future = json!({"kind":"terminal","id":"managed-one","managed":{"version":99,"agent":"future-agent","locator":"opaque"}});
+    let DecodedPanelPayload::Known(WorkspacePanelPayload::ManagedTerminal { restore, .. }) =
+        decode_panel_payload(&future).unwrap()
+    else {
+        panic!("future managed intent cannot become a shell")
+    };
+    assert_eq!(restore.kind(), None);
+    assert_eq!(
+        encode_panel_payload(&WorkspacePanelPayload::ManagedTerminal { id, restore }),
+        future
+    );
+}
+
+#[test]
+fn invalid_managed_terminal_metadata_never_downgrades_to_a_shell() {
+    for managed in [
+        Value::Null,
+        json!(false),
+        json!({}),
+        json!({"version":1,"agent":"pi","locator":""}),
+        json!({"version":1,"agent":"pi","locator":"x".repeat(8193)}),
+        json!({"version":1,"agent":"pi","extra":true}),
+    ] {
+        assert_eq!(
+            decode_panel_payload(&json!({"kind":"terminal","id":"managed-one","managed":managed})),
+            Err(PanelPayloadError::InvalidTerminalRestore)
+        );
+    }
+}
+
+#[test]
 fn terminal_payload_rejects_missing_invalid_identity_and_unexpected_fields() {
     for id in [
         Value::Null,

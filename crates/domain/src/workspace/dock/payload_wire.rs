@@ -35,7 +35,19 @@ pub enum KnownPanelPayloadWire {
     Terminal {
         #[serde(rename = "id", default)]
         terminal_id: Value,
+        #[serde(
+            default,
+            deserialize_with = "present_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        managed: Option<Value>,
     },
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 /// Future or malformed discriminators preserve their complete original value.

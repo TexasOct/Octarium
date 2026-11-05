@@ -21,6 +21,8 @@ use alacritty_terminal::{
 use portable_pty::{CommandBuilder, PtySize};
 
 mod environment;
+mod managed;
+pub use managed::{ManagedTerminalAgent, PreparedTerminalAgent};
 pub mod instrumentation;
 mod wait;
 pub use environment::LoginEnvironment;
@@ -338,6 +340,30 @@ impl TerminalRuntime {
         }
         Self::spawn_command_logged(command, logger, context)
     }
+    /// Starts a program directly in the existing PTY owner, without shell evaluation.
+    pub fn spawn_program_logged(
+        root: &Path,
+        executable: &Path,
+        arguments: &[std::ffi::OsString],
+        environment: &[(std::ffi::OsString, std::ffi::OsString)],
+        logger: Option<minipi_logging::Logger>,
+        context: minipi_logging::LogContext,
+    ) -> anyhow::Result<Arc<Self>> {
+        anyhow::ensure!(
+            executable.is_absolute(),
+            "terminal executable must be absolute"
+        );
+        let mut command = CommandBuilder::new(executable);
+        command.args(arguments);
+        command.cwd(root);
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
+        for (key, value) in environment {
+            command.env(key, value);
+        }
+        Self::spawn_command_logged(command, logger, context)
+    }
+
     fn spawn_command_logged(
         command: CommandBuilder,
         logger: Option<minipi_logging::Logger>,
@@ -878,7 +904,11 @@ impl TerminalRuntime {
                 self.state.log_cleanup(&result, started, "deadline");
                 return result;
             }
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(5)),
+            );
         }
         if let Some(worker) = worker.take() {
             let result = worker

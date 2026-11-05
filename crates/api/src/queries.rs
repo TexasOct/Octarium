@@ -4,6 +4,9 @@ use crate::{commands::ReleasePreparation, files::*, identity::*, snapshots::*};
 
 #[derive(Clone, Debug)]
 pub enum Query {
+    TerminalAgents {
+        workspace: WorkspaceKey,
+    },
     Registry,
     Agents,
     ProjectAgentSettings {
@@ -66,6 +69,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum QueryResult {
+    TerminalAgents(crate::terminal_agents::TerminalAgentStates),
     Registry(RegistrySnapshot),
     Agents(Vec<AgentOption>),
     ProjectAgentSettings(Box<ProjectAgentSettings>),

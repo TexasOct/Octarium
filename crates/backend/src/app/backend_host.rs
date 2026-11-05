@@ -614,6 +614,12 @@ impl LocalBackendHost {
         self.backend.as_ref().map(LocalBackend::handle)
     }
 
+    pub fn terminal_agent_admission(&self) -> Option<crate::backend::TerminalAgentAdmission> {
+        self.backend
+            .as_ref()
+            .map(LocalBackend::terminal_agent_admission)
+    }
+
     /// The backend's service identity (backend id plus this lifetime's epoch),
     /// if a workspace is restored.
     pub fn service_id(&self) -> Option<minipi_api::ServiceId> {

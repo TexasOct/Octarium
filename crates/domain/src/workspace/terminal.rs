@@ -1,0 +1,65 @@
+//! Durable managed-terminal intent. Native locator contents belong to the adapter.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalAgentKind {
+    ClaudeCode,
+    OpenCode,
+    Codex,
+    Pi,
+}
+impl TerminalAgentKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::OpenCode => "OpenCode",
+            Self::Codex => "Codex",
+            Self::Pi => "Pi",
+        }
+    }
+}
+
+/// Persist intent even before an observer has supplied an exact resume target.
+/// Unknown agents/versions remain saved but must not launch a shell or a new run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalAgentRestore {
+    version: u32,
+    agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    locator: Option<String>,
+}
+impl TerminalAgentRestore {
+    pub fn new(kind: TerminalAgentKind) -> Self {
+        Self {
+            version: 1,
+            agent: serde_json::to_value(kind)
+                .expect("agent kind serializes")
+                .as_str()
+                .unwrap()
+                .into(),
+            locator: None,
+        }
+    }
+    pub fn kind(&self) -> Option<TerminalAgentKind> {
+        (self.version == 1)
+            .then(|| serde_json::from_value(serde_json::Value::String(self.agent.clone())).ok())
+            .flatten()
+    }
+    pub fn locator(&self) -> Option<&str> {
+        self.locator.as_deref()
+    }
+    pub fn with_locator(mut self, locator: Option<String>) -> Self {
+        self.locator = locator;
+        self
+    }
+    pub(crate) fn valid(&self) -> bool {
+        !self.agent.is_empty()
+            && self.agent.len() <= 64
+            && !self.agent.chars().any(char::is_control)
+            && self.locator.as_ref().is_none_or(|value| {
+                !value.is_empty() && value.len() <= 8192 && !value.chars().any(char::is_control)
+            })
+    }
+}

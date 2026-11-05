@@ -66,7 +66,9 @@ pub const OUTCOME_CAPACITY: usize = 1024;
 
 type CommandRequest = RequestHandle<CommandResult>;
 mod command_completion;
+mod terminal_agents;
 use command_completion::CommandCompletion;
+pub use terminal_agents::{TerminalAgentAdmission, TerminalAgentReporter};
 type QueryRequest = RequestHandle<QueryResult>;
 type QueryCompletion = Completion<QueryResult>;
 
@@ -78,6 +80,7 @@ struct ServiceIdentity {
 
 /// Mutable authoritative state, owned exclusively by the worker thread.
 struct BackendState<A: RuntimeAdapter + 'static> {
+    terminal_agents: HashMap<minipi_api::terminal_agents::TerminalAgentRunId, terminal_agents::Run>,
     sessions: HashMap<SessionId, SessionResource>,
     workspace: WorkspaceKey,
     runtime: RuntimeService<A>,
@@ -139,6 +142,8 @@ impl<A: RuntimeAdapter + 'static> BackendState<A> {
 /// registry used by `cancel` and `RequestOutcome` lookups.
 struct Inner {
     permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+    terminal_ingress: terminal_agents::Sender,
+    terminal_sequence: AtomicU64,
     agents: Option<crate::agents::AgentDirectory>,
     workspace: WorkspaceKey,
     profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
@@ -159,6 +164,7 @@ pub struct LocalBackend {
 
 /// Owns the worker thread and the exclusive mutable state.
 pub struct LocalBackendWorker<A: RuntimeAdapter + 'static> {
+    terminal_rx: terminal_agents::Inbox,
     inner: Arc<Inner>,
     state: BackendState<A>,
     command_rx: RequestReceiver<Command, CommandResult>,
@@ -226,6 +232,7 @@ impl LocalBackend {
             NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
         );
         let initial_snapshot = BackendSnapshot {
+            terminal_agents: Vec::new(),
             queue_recoveries: Vec::new(),
             cursor: EventCursor {
                 service: service.clone(),
@@ -235,8 +242,11 @@ impl LocalBackend {
             sessions: Vec::new(),
         };
         let hub = EventHub::new(service.clone(), initial_snapshot);
+        let (terminal_ingress, terminal_rx) = terminal_agents::channel();
         let inner = Arc::new(Inner {
             permission_consumer: runtime.permission_consumer(),
+            terminal_ingress,
+            terminal_sequence: AtomicU64::new(1),
             agents: runtime.agent_directory(),
             workspace: config.workspace.clone(),
             profile: runtime.agent_profile(),
@@ -253,6 +263,7 @@ impl LocalBackend {
             admission: Mutex::new(retirement::Admission::new(sequence)),
         });
         let state = BackendState {
+            terminal_agents: HashMap::new(),
             sessions: HashMap::new(),
             workspace: config.workspace,
             runtime,
@@ -287,6 +298,7 @@ impl LocalBackend {
             preparations: Default::default(),
         };
         let worker = LocalBackendWorker {
+            terminal_rx,
             inner: Arc::clone(&inner),
             state,
             command_rx,
@@ -702,6 +714,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// scheduling) lives in the runtime service, and this method only applies
     /// its completed outcomes. It never blocks on the runtime mutex.
     pub fn pump(&mut self) -> usize {
+        self.drain_terminal_agents();
         let budget = std::time::Duration::from_millis(4);
         self.advance_queue_controls(std::time::Instant::now());
         self.state.runtime.pause_prompt_delivery(true);
@@ -1473,6 +1486,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     fn apply_query(&mut self, query: Query) -> Result<QueryResult, BackendError> {
         match query {
+            Query::TerminalAgents { workspace } => {
+                self.validate_workspace(&workspace)?;
+                Ok(QueryResult::TerminalAgents(
+                    self.state
+                        .terminal_agents
+                        .values()
+                        .filter(|run| run.in_workspace(&workspace))
+                        .map(|run| run.snapshot())
+                        .collect(),
+                ))
+            }
             Query::SessionCommands { .. } | Query::SessionCommandCatalog { .. } => {
                 Err(BackendError::new(
                     ErrorCode::InvalidInput,

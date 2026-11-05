@@ -20,9 +20,10 @@ pub fn register_terminal_kind(registry: &mut PanelRegistry) -> Result<(), String
         PanelKind::new("terminal")?,
         TERMINAL_PANEL_NAME,
         |scope, value| match decode_panel_payload(value).map_err(|error| error.to_string())? {
-            DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(id)) => {
-                terminal_key(scope, &id)
-            }
+            DecodedPanelPayload::Known(
+                WorkspacePanelPayload::Terminal(id)
+                | WorkspacePanelPayload::ManagedTerminal { id, .. },
+            ) => terminal_key(scope, &id),
             _ => Err("expected terminal panel identity".into()),
         },
         |key| {

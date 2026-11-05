@@ -312,6 +312,7 @@ pub struct QueueItemSnapshot {
 }
 #[derive(Clone, Debug)]
 pub struct BackendSnapshot {
+    pub terminal_agents: crate::terminal_agents::TerminalAgentStates,
     pub queue_recoveries: Vec<crate::commands::QueueRecoverySnapshot>,
     pub cursor: EventCursor,
     pub registry: RegistrySnapshot,

@@ -516,6 +516,35 @@ impl LocalBackendOwner {
         }
     }
 
+    pub fn terminal_agent_admission(
+        &self,
+        token: &WorkspaceAcquireToken,
+    ) -> Result<crate::backend::TerminalAgentAdmission, BackendError> {
+        self.admit(&token.workspace)?;
+        let slot = self.slots.get(&token.workspace).ok_or_else(|| {
+            BackendError::new(ErrorCode::NotFound, "workspace acquisition is not retained")
+        })?;
+        if slot.token != *token || token.owner != self.owner {
+            return Err(BackendError::new(
+                ErrorCode::StaleService,
+                "workspace acquisition is no longer current",
+            ));
+        }
+        if slot.retirement.is_some() {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "workspace is retiring",
+            ));
+        }
+        match &slot.state {
+            SlotState::Ready(host) => host
+                .terminal_agent_admission()
+                .ok_or_else(|| BackendError::new(ErrorCode::Closed, "workspace host retired")),
+            SlotState::Failed(error) => Err(error.clone()),
+            _ => Err(BackendError::new(ErrorCode::Busy, "workspace is not ready")),
+        }
+    }
+
     fn admit(&self, workspace: &WorkspaceKey) -> Result<(), BackendError> {
         if workspace.backend != self.adopted.backend_id {
             return Err(BackendError::new(

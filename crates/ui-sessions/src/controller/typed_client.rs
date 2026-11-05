@@ -454,6 +454,7 @@ impl TypedSessionClient {
             self.subscription = None;
         }
         let matching = match &event.value {
+            BackendEvent::TerminalAgentsChanged(_) => false,
             BackendEvent::QueueRecoveriesChanged => true,
             BackendEvent::RegistryChanged(_) => true,
             BackendEvent::SessionChanged(session) => session.key.workspace == self.workspace,

@@ -34,6 +34,10 @@ pub enum WorkspacePanelPayload {
     },
     File(WorkspaceFileId),
     Terminal(WorkspaceTerminalId),
+    ManagedTerminal {
+        id: WorkspaceTerminalId,
+        restore: super::TerminalAgentRestore,
+    },
 }
 
 impl WorkspacePanelPayload {
@@ -47,7 +51,9 @@ impl WorkspacePanelPayload {
                 identity,
             } => WorkspaceTabKey::agent(session_id.clone(), identity.clone()),
             Self::File(path) => WorkspaceTabKey::file(path.clone()),
-            Self::Terminal(id) => WorkspaceTabKey::terminal(id.clone()),
+            Self::Terminal(id) | Self::ManagedTerminal { id, .. } => {
+                WorkspaceTabKey::terminal(id.clone())
+            }
         }
     }
 
@@ -58,7 +64,7 @@ impl WorkspacePanelPayload {
             Self::SubagentsBrowser => SUBAGENTS_BROWSER_PANEL_NAME,
             Self::Agent { .. } => AGENT_PANEL_NAME,
             Self::File(_) => FILE_PANEL_NAME,
-            Self::Terminal(_) => TERMINAL_PANEL_NAME,
+            Self::Terminal(_) | Self::ManagedTerminal { .. } => TERMINAL_PANEL_NAME,
         }
     }
 }
@@ -77,6 +83,7 @@ pub enum PanelPayloadError {
     InvalidSessionId,
     InvalidAgentIdentity,
     InvalidTerminalId,
+    InvalidTerminalRestore,
     InvalidFilePath(String),
     UnexpectedField(String),
     PanelNameMismatch,
@@ -96,6 +103,9 @@ impl fmt::Display for PanelPayloadError {
             }
             Self::InvalidTerminalId => {
                 formatter.write_str("panel payload has an invalid terminal id")
+            }
+            Self::InvalidTerminalRestore => {
+                formatter.write_str("panel payload has invalid terminal agent restore metadata")
             }
             Self::InvalidFilePath(error) => {
                 write!(formatter, "panel payload path is invalid: {error}")
@@ -133,6 +143,11 @@ pub fn encode_panel_payload(payload: &WorkspacePanelPayload) -> Value {
         },
         WorkspacePanelPayload::Terminal(id) => KnownPanelPayloadWire::Terminal {
             terminal_id: serde_json::to_value(id).expect("terminal id serializes"),
+            managed: None,
+        },
+        WorkspacePanelPayload::ManagedTerminal { id, restore } => KnownPanelPayloadWire::Terminal {
+            terminal_id: serde_json::to_value(id).expect("terminal id serializes"),
+            managed: Some(serde_json::to_value(restore).expect("restore serializes")),
         },
     };
     serde_json::to_value(wire).expect("panel payload contains only JSON values")
@@ -232,16 +247,28 @@ pub fn decode_panel_payload(value: &Value) -> Result<DecodedPanelPayload, PanelP
                 path,
             )))
         }
-        PanelPayloadWire::Known(KnownPanelPayloadWire::Terminal { terminal_id }) => {
-            reject_unexpected_fields(object.keys(), &["kind", "id"])?;
+        PanelPayloadWire::Known(KnownPanelPayloadWire::Terminal {
+            terminal_id,
+            managed,
+        }) => {
+            reject_unexpected_fields(object.keys(), &["kind", "id", "managed"])?;
             let id = terminal_id
                 .as_str()
                 .ok_or(PanelPayloadError::InvalidTerminalId)?;
             let id =
                 WorkspaceTerminalId::parse(id).map_err(|_| PanelPayloadError::InvalidTerminalId)?;
-            Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(
-                id,
-            )))
+            let payload = match managed {
+                Some(value) => {
+                    let restore: super::TerminalAgentRestore = serde_json::from_value(value)
+                        .map_err(|_| PanelPayloadError::InvalidTerminalRestore)?;
+                    if !restore.valid() {
+                        return Err(PanelPayloadError::InvalidTerminalRestore);
+                    }
+                    WorkspacePanelPayload::ManagedTerminal { id, restore }
+                }
+                None => WorkspacePanelPayload::Terminal(id),
+            };
+            Ok(DecodedPanelPayload::Known(payload))
         }
         PanelPayloadWire::Unknown(_) => {
             reject_unexpected_fields(object.keys(), &["kind", "id", "path"])?;

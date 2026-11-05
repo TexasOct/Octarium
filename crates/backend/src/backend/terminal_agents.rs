@@ -1,0 +1,677 @@
+//! Bounded ingress; only the backend worker reduces and publishes observations.
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+};
+
+use minipi_api::{BackendError, ErrorCode, events::BackendEvent, terminal_agents::*};
+use minipi_domain::workspace::WorkspaceTerminalId;
+
+use super::{LocalBackend, LocalBackendWorker};
+use crate::sessions::service::RuntimeAdapter;
+
+pub(super) type Inbox = Receiver<Message>;
+pub(super) type Sender = SyncSender<Message>;
+pub(super) enum Message {
+    Register(Arc<Watch>),
+    Observe(TerminalAgentRunId, TerminalAgentObservation),
+}
+
+pub(super) struct Watch {
+    snapshot: Mutex<Arc<TerminalAgentSnapshot>>,
+    overflow: AtomicBool,
+    // Display metadata is a bounded latest-value mailbox, not a lossy work
+    // event. A full activity queue must not permanently lose a rename/clear.
+    name: Mutex<Option<Option<String>>>,
+}
+
+/// An admitted run keeps its ingress and latest worker-projected state across view changes.
+#[derive(Clone)]
+pub struct TerminalAgentReporter {
+    run: TerminalAgentRunId,
+    sender: Sender,
+    watch: Arc<Watch>,
+}
+
+/// Captured by an admitted terminal factory before a workspace can retire.
+pub struct TerminalAgentAdmission(Arc<super::Inner>);
+
+impl TerminalAgentAdmission {
+    pub fn admit(
+        &self,
+        terminal: WorkspaceTerminalId,
+        kind: TerminalAgentKind,
+    ) -> Result<TerminalAgentReporter, BackendError> {
+        LocalBackend {
+            inner: self.0.clone(),
+        }
+        .admit_terminal_agent(terminal, kind)
+    }
+}
+
+impl TerminalAgentReporter {
+    pub fn snapshot(&self) -> Arc<TerminalAgentSnapshot> {
+        self.watch
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn observe(&self, observation: TerminalAgentObservation) {
+        if let TerminalAgentObservation::SessionName { name } = observation {
+            *self.watch.name.lock().unwrap_or_else(|e| e.into_inner()) = Some(clean_name(name));
+            return;
+        }
+        if self
+            .sender
+            .try_send(Message::Observe(self.run.clone(), observation))
+            .is_err()
+        {
+            self.watch.overflow.store(true, Ordering::Release);
+        }
+    }
+}
+
+pub(super) struct Run {
+    watch: Arc<Watch>,
+    state: TerminalAgentSnapshot,
+    waits: HashMap<String, TerminalAgentWork>,
+    lost: bool,
+}
+
+impl LocalBackend {
+    pub fn terminal_agent_admission(&self) -> TerminalAgentAdmission {
+        TerminalAgentAdmission(self.inner.clone())
+    }
+
+    pub fn admit_terminal_agent(
+        &self,
+        terminal: WorkspaceTerminalId,
+        kind: TerminalAgentKind,
+    ) -> Result<TerminalAgentReporter, BackendError> {
+        let generation = self.inner.terminal_sequence.fetch_add(1, Ordering::Relaxed);
+        let run =
+            TerminalAgentRunId::new(self.inner.identity.service.clone(), terminal, generation);
+        let watch = Arc::new(Watch {
+            snapshot: Mutex::new(Arc::new(TerminalAgentSnapshot::starting(
+                run.clone(),
+                self.inner.workspace.clone(),
+                kind,
+            ))),
+            overflow: AtomicBool::new(false),
+            name: Mutex::new(None),
+        });
+        self.inner
+            .terminal_ingress
+            .try_send(Message::Register(watch.clone()))
+            .map_err(|_| {
+                BackendError::new(ErrorCode::Busy, "terminal agent ingress unavailable")
+            })?;
+        Ok(TerminalAgentReporter {
+            run,
+            sender: self.inner.terminal_ingress.clone(),
+            watch,
+        })
+    }
+}
+
+pub(super) fn channel() -> (Sender, Inbox) {
+    mpsc::sync_channel(512)
+}
+
+impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
+    pub(super) fn drain_terminal_agents(&mut self) {
+        let mut changed = false;
+        for _ in 0..512 {
+            let Ok(message) = self.terminal_rx.try_recv() else {
+                break;
+            };
+            match message {
+                Message::Register(watch) => {
+                    let state =
+                        (**watch.snapshot.lock().unwrap_or_else(|e| e.into_inner())).clone();
+                    self.state.terminal_agents.insert(
+                        state.run.clone(),
+                        Run {
+                            watch,
+                            state,
+                            waits: HashMap::new(),
+                            lost: false,
+                        },
+                    );
+                    changed = true;
+                }
+                Message::Observe(id, observation) => {
+                    if let Some(run) = self.state.terminal_agents.get_mut(&id) {
+                        changed |= run.reduce(observation);
+                    }
+                }
+            }
+        }
+        for run in self.state.terminal_agents.values_mut() {
+            if run.watch.overflow.swap(false, Ordering::AcqRel) {
+                changed |= run.reduce(TerminalAgentObservation::Lost);
+            }
+            changed |= run.drain_name();
+        }
+        if changed {
+            // Retain every live run, and a bounded tail of settled runs.
+            while self.state.terminal_agents.len() > 128 {
+                let oldest = self
+                    .state
+                    .terminal_agents
+                    .iter()
+                    .filter(|(_, r)| r.settled())
+                    .min_by_key(|(id, _)| id.generation)
+                    .map(|(id, _)| id.clone());
+                let Some(id) = oldest else { break };
+                self.state.terminal_agents.remove(&id);
+            }
+            let snapshots = self
+                .state
+                .terminal_agents
+                .values_mut()
+                .map(|run| {
+                    run.state.revision += 1;
+                    let snapshot = Arc::new(run.state.clone());
+                    *run.watch.snapshot.lock().unwrap_or_else(|e| e.into_inner()) =
+                        snapshot.clone();
+                    snapshot
+                })
+                .collect::<Vec<_>>();
+            let _ = self.inner.hub.publish(|state| {
+                state.terminal_agents = snapshots.clone();
+                BackendEvent::TerminalAgentsChanged(snapshots)
+            });
+        }
+    }
+}
+
+fn clean_name(name: Option<String>) -> Option<String> {
+    name.and_then(|name| {
+        let clean: String = name.chars().filter(|c| !c.is_control()).take(256).collect();
+        let clean = clean.trim();
+        (!clean.is_empty()).then(|| clean.to_owned())
+    })
+}
+
+impl Run {
+    fn drain_name(&mut self) -> bool {
+        let name = self
+            .watch
+            .name
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        name.is_some_and(|name| self.reduce(TerminalAgentObservation::SessionName { name }))
+    }
+
+    pub(super) fn snapshot(&self) -> Arc<TerminalAgentSnapshot> {
+        Arc::new(self.state.clone())
+    }
+    pub(super) fn in_workspace(&self, workspace: &minipi_api::WorkspaceKey) -> bool {
+        &self.state.workspace == workspace
+    }
+
+    fn settled(&self) -> bool {
+        matches!(
+            self.state.lifecycle,
+            TerminalAgentLifecycle::Exited | TerminalAgentLifecycle::StartFailed
+        )
+    }
+
+    fn reduce(&mut self, observation: TerminalAgentObservation) -> bool {
+        use TerminalAgentObservation as O;
+        if self.settled() && !matches!(observation, O::SessionName { .. }) {
+            return false;
+        }
+        let before = self.state.clone();
+        match observation {
+            O::ResumeLocator { locator } => {
+                self.state.resume_observed = true;
+                self.state.resume_locator = locator.filter(|value| {
+                    !value.is_empty() && value.len() <= 8192 && !value.chars().any(char::is_control)
+                });
+            }
+            O::SessionName { name } => {
+                self.state.session_name = clean_name(name);
+            }
+            O::Started => self.state.lifecycle = TerminalAgentLifecycle::Alive,
+            O::StartFailed => {
+                self.state.lifecycle = TerminalAgentLifecycle::StartFailed;
+                self.state.work = TerminalAgentWork::Unknown;
+            }
+            O::Connected { complete } => {
+                // A transport handshake is neither idle evidence nor a reset of
+                // active waits. Only an authoritative state can repair a gap.
+                self.state.coverage = if complete && !self.lost {
+                    TerminalAgentCoverage::Healthy
+                } else {
+                    TerminalAgentCoverage::Partial
+                };
+            }
+            O::Idle => {
+                self.lost = false;
+                self.waits.clear();
+                self.state.work = TerminalAgentWork::Ready;
+            }
+            O::State {
+                working,
+                input,
+                permission,
+                last_turn,
+            } => {
+                if input.len() + permission.len() > 128
+                    || input
+                        .iter()
+                        .chain(&permission)
+                        .any(|id| id.is_empty() || id.len() > 256)
+                {
+                    self.lost = true;
+                    self.waits.clear();
+                    self.state.work = TerminalAgentWork::Unknown;
+                    self.state.coverage = TerminalAgentCoverage::Partial;
+                } else {
+                    self.lost = false;
+                    self.waits = input
+                        .into_iter()
+                        .map(|id| (id, TerminalAgentWork::WaitingForInput))
+                        .chain(
+                            permission
+                                .into_iter()
+                                .map(|id| (id, TerminalAgentWork::WaitingForPermission)),
+                        )
+                        .collect();
+                    self.state.work = self
+                        .waits
+                        .values()
+                        .copied()
+                        .find(|work| *work == TerminalAgentWork::WaitingForPermission)
+                        .or_else(|| self.waits.values().copied().next())
+                        .unwrap_or(if working {
+                            TerminalAgentWork::Working
+                        } else {
+                            TerminalAgentWork::Ready
+                        });
+                    self.state.last_turn = if working {
+                        TerminalAgentTurn::InProgress
+                    } else {
+                        last_turn
+                    };
+                }
+            }
+            O::Working => {
+                self.state.last_turn = TerminalAgentTurn::InProgress;
+                self.state.work = self
+                    .waits
+                    .values()
+                    .copied()
+                    .find(|w| *w == TerminalAgentWork::WaitingForPermission)
+                    .or_else(|| self.waits.values().copied().next())
+                    .unwrap_or(TerminalAgentWork::Working);
+            }
+            O::WaitingForInput { request } | O::WaitingForPermission { request }
+                if request.len() > 256 =>
+            {
+                self.lost = true;
+                self.state.work = TerminalAgentWork::Unknown;
+                self.state.coverage = TerminalAgentCoverage::Partial;
+            }
+            O::WaitingForInput { request } => {
+                self.waits
+                    .insert(request, TerminalAgentWork::WaitingForInput);
+                self.state.last_turn = TerminalAgentTurn::InProgress;
+                self.state.work = TerminalAgentWork::WaitingForInput;
+            }
+            O::WaitingForPermission { request } => {
+                self.waits
+                    .insert(request, TerminalAgentWork::WaitingForPermission);
+                self.state.last_turn = TerminalAgentTurn::InProgress;
+                self.state.work = TerminalAgentWork::WaitingForPermission;
+            }
+            O::RequestResolved { request } => {
+                let was_waiting = !self.waits.is_empty();
+                self.waits.remove(&request);
+                if !self.waits.is_empty() {
+                    self.state.work = self
+                        .waits
+                        .values()
+                        .copied()
+                        .find(|w| *w == TerminalAgentWork::WaitingForPermission)
+                        .or_else(|| self.waits.values().copied().next())
+                        .unwrap_or(TerminalAgentWork::Working);
+                } else if was_waiting {
+                    self.state.work = TerminalAgentWork::Working;
+                }
+            }
+            O::Ready { turn } => {
+                self.lost = false;
+                self.waits.clear();
+                self.state.work = TerminalAgentWork::Ready;
+                self.state.last_turn = turn;
+            }
+            O::StopAttempt => self.state.work = TerminalAgentWork::Unknown,
+            O::SessionEnded => {
+                self.waits.clear();
+                self.state.work = TerminalAgentWork::Unknown;
+                if self.state.last_turn == TerminalAgentTurn::InProgress {
+                    self.state.last_turn = TerminalAgentTurn::Ended;
+                }
+            }
+            O::Interrupted => {
+                self.waits.clear();
+                self.state.work = TerminalAgentWork::Unknown;
+                self.state.last_turn = TerminalAgentTurn::Interrupted;
+            }
+            O::Lost => {
+                self.lost = true;
+                self.waits.clear();
+                self.state.work = TerminalAgentWork::Unknown;
+                self.state.coverage = TerminalAgentCoverage::Partial;
+            }
+            O::Unsupported => {
+                self.state.work = TerminalAgentWork::Unknown;
+                self.state.coverage = TerminalAgentCoverage::Unsupported;
+            }
+            O::Stopping => {
+                self.waits.clear();
+                self.state.lifecycle = TerminalAgentLifecycle::Stopping;
+                self.state.work = TerminalAgentWork::Unknown;
+            }
+            O::Exited { code } => {
+                self.waits.clear();
+                self.state.lifecycle = TerminalAgentLifecycle::Exited;
+                self.state.exit_code = code;
+                self.state.work = TerminalAgentWork::Unknown;
+            }
+        }
+        if self.lost {
+            self.state.work = TerminalAgentWork::Unknown;
+        }
+        before != self.state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use minipi_api::{BackendId, WorkspaceKey};
+    use minipi_domain::workspace::WorkspaceId;
+
+    use super::*;
+
+    fn run() -> Run {
+        let service = minipi_api::ServiceId {
+            backend: BackendId::parse("backend").unwrap(),
+            epoch: 1,
+        };
+        let run = TerminalAgentRunId::new(
+            service.clone(),
+            WorkspaceTerminalId::parse("term-1").unwrap(),
+            0,
+        );
+        let workspace = WorkspaceKey {
+            backend: service.backend,
+            workspace: WorkspaceId::new(),
+        };
+        let state = TerminalAgentSnapshot::starting(run, workspace, TerminalAgentKind::ClaudeCode);
+        let watch = Arc::new(Watch {
+            snapshot: Mutex::new(Arc::new(state.clone())),
+            overflow: AtomicBool::new(false),
+            name: Mutex::new(None),
+        });
+        Run {
+            watch,
+            state,
+            waits: HashMap::new(),
+            lost: false,
+        }
+    }
+
+    #[test]
+    fn latest_name_survives_a_full_ingress_and_updates_after_exit() {
+        use std::collections::VecDeque;
+
+        use crate::{
+            backend::LocalBackendConfig,
+            files::{WorkspaceService, api::FileServiceAdapter},
+            persistence::paths_for_metadata_store,
+            sessions::service::{RuntimeService, WorkerSpawner},
+            test_support::{Runtime, Trace, reader, stores},
+            workspaces::api::WorkspaceRegistryAdapter,
+        };
+        let stores = stores();
+        let runtime = RuntimeService::with_runtime(
+            super::super::allocate_service_id(stores.workspace.backend.clone()),
+            Runtime {
+                trace: Arc::new(Mutex::new(Trace::default())),
+                stop_entered: None,
+                stop_gate: None,
+            },
+            WorkerSpawner::queued(Arc::new(Mutex::new(VecDeque::new()))),
+            stores.directory.path().join("sessions"),
+        );
+        let files = FileServiceAdapter::new(
+            WorkspaceService::for_workspace(&stores.root, stores.workspace.workspace.clone())
+                .unwrap(),
+            stores.workspace.clone(),
+        );
+        let paths = paths_for_metadata_store(&stores.store);
+        let generation = crate::persistence::load_activation(&paths)
+            .unwrap()
+            .unwrap()
+            .generation;
+        let registry = WorkspaceRegistryAdapter::open_published(
+            paths,
+            generation,
+            stores.workspace.backend.clone(),
+        )
+        .unwrap();
+        let (backend, mut worker) = LocalBackend::new(
+            LocalBackendConfig {
+                backend_id: stores.workspace.backend.clone(),
+                workspace: stores.workspace.clone(),
+                capabilities: crate::app::desktop_capabilities(),
+                offline_reader: reader(),
+            },
+            runtime,
+            files,
+            registry,
+        );
+        let reporter = backend
+            .terminal_agent_admission()
+            .admit(
+                WorkspaceTerminalId::parse("term-mailbox").unwrap(),
+                TerminalAgentKind::Codex,
+            )
+            .unwrap();
+        worker.pump();
+        for expected in [Some("first"), Some("latest rename"), None] {
+            for _ in 0..512 {
+                reporter.observe(TerminalAgentObservation::Working);
+            }
+            assert!(matches!(
+                reporter.sender.try_send(Message::Observe(
+                    reporter.run.clone(),
+                    TerminalAgentObservation::Working
+                )),
+                Err(mpsc::TrySendError::Full(_))
+            ));
+            let before = reporter.snapshot();
+            reporter.observe(TerminalAgentObservation::SessionName {
+                name: Some("coalesced obsolete name".into()),
+            });
+            reporter.observe(TerminalAgentObservation::SessionName {
+                name: expected.map(str::to_owned),
+            });
+            assert_eq!(
+                reporter.snapshot(),
+                before,
+                "only the worker publishes snapshots"
+            );
+            worker.pump();
+            assert_eq!(reporter.snapshot().session_name.as_deref(), expected);
+            reporter.observe(TerminalAgentObservation::Exited { code: Some(7) });
+            worker.pump();
+            assert_eq!(
+                reporter.snapshot().lifecycle,
+                TerminalAgentLifecycle::Exited
+            );
+            assert_eq!(reporter.snapshot().exit_code, Some(7));
+        }
+        assert!(reporter.watch.name.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn session_name_changes_are_presentation_only_and_clear_explicitly() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::Started);
+        run.reduce(TerminalAgentObservation::Working);
+        let work = run.state.work;
+        let coverage = run.state.coverage;
+        let turn = run.state.last_turn;
+        let lifecycle = run.state.lifecycle;
+        assert!(run.reduce(TerminalAgentObservation::SessionName {
+            name: Some("  会话\n名称\t ".into()),
+        }));
+        assert_eq!(run.state.session_name.as_deref(), Some("会话名称"));
+        assert!(!run.reduce(TerminalAgentObservation::SessionName {
+            name: Some("会话名称".into()),
+        }));
+        assert_eq!(
+            (
+                run.state.work,
+                run.state.coverage,
+                run.state.last_turn,
+                run.state.lifecycle
+            ),
+            (work, coverage, turn, lifecycle)
+        );
+        assert!(run.reduce(TerminalAgentObservation::SessionName { name: None }));
+        assert_eq!(run.state.session_name, None);
+        assert_eq!(run.state.work, work);
+    }
+
+    #[test]
+    fn stop_attempt_does_not_prove_ready() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::Started);
+        run.reduce(TerminalAgentObservation::Working);
+        run.reduce(TerminalAgentObservation::StopAttempt);
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
+        assert_eq!(run.state.last_turn, TerminalAgentTurn::InProgress);
+        run.reduce(TerminalAgentObservation::SessionEnded);
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
+        assert_eq!(run.state.last_turn, TerminalAgentTurn::Ended);
+        run.reduce(TerminalAgentObservation::Ready {
+            turn: TerminalAgentTurn::Ended,
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::Ready);
+        assert_eq!(run.state.last_turn, TerminalAgentTurn::Ended);
+    }
+
+    #[test]
+    fn lost_remains_unknown_even_after_reconnect() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::Started);
+        run.reduce(TerminalAgentObservation::Connected { complete: true });
+        run.reduce(TerminalAgentObservation::Working);
+        run.reduce(TerminalAgentObservation::Lost);
+        run.reduce(TerminalAgentObservation::Connected { complete: true });
+        run.reduce(TerminalAgentObservation::Working);
+        assert_eq!(run.state.work, TerminalAgentWork::Unknown);
+        assert_eq!(run.state.coverage, TerminalAgentCoverage::Partial);
+    }
+
+    #[test]
+    fn native_idle_does_not_invent_a_completed_turn() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::Connected { complete: false });
+        run.reduce(TerminalAgentObservation::Idle);
+        assert_eq!(run.state.work, TerminalAgentWork::Ready);
+        assert_eq!(run.state.last_turn, TerminalAgentTurn::Unknown);
+        run.reduce(TerminalAgentObservation::Connected { complete: false });
+        assert_eq!(run.state.work, TerminalAgentWork::Ready);
+    }
+
+    #[test]
+    fn state_resynchronizes_waits_after_loss_and_ready_recovers_idle() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::Lost);
+        run.reduce(TerminalAgentObservation::State {
+            working: true,
+            input: vec!["form".into()],
+            permission: vec!["approval".into()],
+            last_turn: TerminalAgentTurn::InProgress,
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::WaitingForPermission);
+        run.reduce(TerminalAgentObservation::State {
+            working: false,
+            input: Vec::new(),
+            permission: Vec::new(),
+            last_turn: TerminalAgentTurn::Ended,
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::Ready);
+        assert!(run.waits.is_empty());
+        assert_eq!(run.state.last_turn, TerminalAgentTurn::Ended);
+        run.reduce(TerminalAgentObservation::Lost);
+        run.reduce(TerminalAgentObservation::Ready {
+            turn: TerminalAgentTurn::Ended,
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::Ready);
+        assert_eq!(run.state.coverage, TerminalAgentCoverage::Partial);
+    }
+
+    #[test]
+    fn parallel_waits_survive_until_resolved() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::WaitingForPermission {
+            request: "a".into(),
+        });
+        run.reduce(TerminalAgentObservation::WaitingForInput {
+            request: "b".into(),
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::WaitingForInput);
+        run.reduce(TerminalAgentObservation::RequestResolved {
+            request: "b".into(),
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::WaitingForPermission);
+        run.reduce(TerminalAgentObservation::RequestResolved {
+            request: "a".into(),
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::Working);
+    }
+
+    #[test]
+    fn late_resolution_does_not_reopen_a_settled_turn() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::WaitingForPermission {
+            request: "a".into(),
+        });
+        run.reduce(TerminalAgentObservation::Ready {
+            turn: TerminalAgentTurn::Ended,
+        });
+        run.reduce(TerminalAgentObservation::RequestResolved {
+            request: "a".into(),
+        });
+        assert_eq!(run.state.work, TerminalAgentWork::Ready);
+        assert_eq!(run.state.last_turn, TerminalAgentTurn::Ended);
+        assert!(run.waits.is_empty());
+    }
+
+    #[test]
+    fn exit_is_terminal_and_keeps_code() {
+        let mut run = run();
+        run.reduce(TerminalAgentObservation::Exited { code: Some(7) });
+        assert_eq!(run.state.lifecycle, TerminalAgentLifecycle::Exited);
+        assert_eq!(run.state.exit_code, Some(7));
+        assert!(!run.reduce(TerminalAgentObservation::Started));
+        assert_eq!(run.state.lifecycle, TerminalAgentLifecycle::Exited);
+    }
+}

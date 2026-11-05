@@ -308,8 +308,10 @@ fn terminal_slots_from_state(
     fn visit(node: &PanelState, active: bool, slots: &mut HashMap<WorkspaceTerminalId, bool>) {
         if let PanelInfo::Panel(payload) = &node.info {
             if node.panel_name == TERMINAL_PANEL_NAME
-                && let Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(id))) =
-                    decode_panel_payload(payload)
+                && let Ok(DecodedPanelPayload::Known(
+                    WorkspacePanelPayload::Terminal(id)
+                    | WorkspacePanelPayload::ManagedTerminal { id, .. },
+                )) = decode_panel_payload(payload)
             {
                 slots.insert(id, active);
             }

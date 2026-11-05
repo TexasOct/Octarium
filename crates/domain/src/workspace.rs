@@ -4,6 +4,7 @@ mod identity;
 mod layout;
 mod registry;
 mod restore;
+mod terminal;
 
 pub use dock::{
     AGENT_PANEL_NAME, DecodedPanelPayload, FILE_PANEL_NAME, KnownPanelPayloadWire,
@@ -22,3 +23,4 @@ pub use layout::{
 };
 pub use registry::{ProjectMetadata, WorkspaceDefinition};
 pub use restore::{RestorePathError, RestoredPathStatus, WorkspaceRestoreResolver};
+pub use terminal::{TerminalAgentKind, TerminalAgentRestore};

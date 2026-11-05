@@ -35,6 +35,7 @@ with their adapters.
 | [workspace/identity](src/workspace/identity.rs), [registry](src/workspace/registry.rs) | Lexical project/workspace/file/tab/terminal/agent identity and registration values | [Workspace ownership](../../docs/spec/architecture/directory-structure.md), [dock identity](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [workspace/dock](src/workspace/dock.rs), [payload_wire](src/workspace/dock/payload_wire.rs), [layout](src/workspace/layout.rs) | Panel payload validation/compatibility and resource-neutral persisted layout data | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [workspace/restore](src/workspace/restore.rs) | Restore-time resolver port and neutral path classifications/errors | [Restore validation](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| [workspace/terminal](src/workspace/terminal.rs) | Versioned managed-terminal intent and bounded opaque locator; native decoding/validation stays in the concrete adapter | [Exact terminal restore](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
 
 The workspace children are reached publicly through the workspace facade;
 `projection/read` and `dock/payload_wire` are internal helpers. Follow the

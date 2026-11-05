@@ -249,6 +249,7 @@ impl CommandBackend {
             epoch: 61,
         };
         let snapshot = BackendSnapshot {
+            terminal_agents: Vec::new(),
             queue_recoveries: Vec::new(),
             cursor: EventCursor {
                 service: service.clone(),
