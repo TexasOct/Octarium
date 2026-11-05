@@ -12,7 +12,7 @@ use gpui_kit::{
     Window,
     base::{InteractiveElementExt as _, ResizeHandleContext},
     component::{
-        IconName, Selectable as _, Sizable as _, StyledExt as _,
+        Icon, IconName, Selectable as _, Sizable as _, StyledExt as _,
         button::ButtonVariants as _,
         dock::{
             AnyDrag, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockPlacement,
@@ -37,6 +37,7 @@ pub struct DockAction {
     id: SharedString,
     label: SharedString,
     icon: IconName,
+    icon_data: Option<&'static [u8]>,
     invoke: Rc<Action>,
     shortcut: Option<minipi_component::shortcuts::Shortcut>,
 }
@@ -51,6 +52,7 @@ impl DockAction {
             id: id.into(),
             label: label.into(),
             icon,
+            icon_data: None,
             invoke: Rc::new(invoke),
             shortcut: None,
         }
@@ -61,12 +63,25 @@ impl DockAction {
         self
     }
 
+    /// Use an embedded product mark instead of the outline icon family.
+    pub fn with_icon_data(mut self, data: &'static [u8]) -> Self {
+        self.icon_data = Some(data);
+        self
+    }
+
+    fn icon_element(&self) -> Icon {
+        match self.icon_data {
+            Some(data) => Icon::default().data(data),
+            None => Icon::new(self.icon.clone()),
+        }
+    }
+
     fn menu_item(&self, target: NodeId) -> PopupMenuItem {
         let invoke = self.invoke.clone();
-        minipi_component::menu::command_item(
+        minipi_component::menu::command_item_with_icon(
             format!("dock-command-{}", self.id),
             self.label.clone(),
-            self.icon.clone(),
+            self.icon_element(),
             self.shortcut,
         )
         .on_click(move |_, window, cx| invoke(target, window, cx))
@@ -120,33 +135,34 @@ impl DockActions {
                 .v_flex()
                 .gap(theme::spacing::XS)
                 .children(actions.into_iter().map(|action| {
-                    minipi_component::controls::content_button(format!(
-                        "workspace-empty-{}",
-                        action.id
-                    ))
-                    .accessibility_label(action.label.clone())
-                    .w_full()
-                    .h(px(48.))
-                    .px(theme::spacing::SM)
-                    .rounded(theme::shape::CONTROL)
-                    .bg(tokens.surface_container_low)
-                    .text_color(tokens.on_surface)
-                    .hover(move |style| style.bg(tokens.hover))
-                    .on_click(move |_, window, cx| (action.invoke)(target, window, cx))
-                    .child(
-                        div()
-                            .h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap(theme::spacing::SM)
-                            .child(gpui_kit::component::Icon::new(action.icon).size(px(16.)))
-                            .child(div().flex_1().child(action.label))
-                            .child(
-                                gpui_kit::component::Icon::new(IconName::ChevronRight)
-                                    .size(px(14.))
-                                    .text_color(tokens.on_surface_variant),
-                            ),
-                    )
+                    let id = action.id.clone();
+                    let label = action.label.clone();
+                    let icon = action.icon_element();
+                    let invoke = action.invoke.clone();
+                    minipi_component::controls::content_button(format!("workspace-empty-{id}"))
+                        .accessibility_label(label.clone())
+                        .w_full()
+                        .h(px(48.))
+                        .px(theme::spacing::SM)
+                        .rounded(theme::shape::CONTROL)
+                        .bg(tokens.surface_container_low)
+                        .text_color(tokens.on_surface)
+                        .hover(move |style| style.bg(tokens.hover))
+                        .on_click(move |_, window, cx| invoke(target, window, cx))
+                        .child(
+                            div()
+                                .h_flex()
+                                .w_full()
+                                .items_center()
+                                .gap(theme::spacing::SM)
+                                .child(icon.size(px(16.)))
+                                .child(div().flex_1().child(label))
+                                .child(
+                                    gpui_kit::component::Icon::new(IconName::ChevronRight)
+                                        .size(px(14.))
+                                        .text_color(tokens.on_surface_variant),
+                                ),
+                        )
                 })),
             cx,
         )
@@ -610,7 +626,9 @@ fn primary_action(group: &Rc<TabGroupContext>, actions: &DockActions) -> Option<
     }
     let create_actions = menu_actions
         .into_iter()
-        .filter(|action| action.id.as_ref() == "new-terminal")
+        .filter(|action| {
+            action.id.as_ref() == "new-terminal" || action.id.starts_with("new-terminal-")
+        })
         .collect::<Vec<_>>();
     Some(
         button

@@ -4656,6 +4656,7 @@ dependencies = [
  "minipi-i18n",
  "minipi-logging",
  "minipi-pi",
+ "minipi-terminal-agents",
  "minipi-ui-app",
  "minipi-ui-files",
  "minipi-ui-framework",

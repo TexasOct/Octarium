@@ -164,12 +164,16 @@ Give the 7/16 rem dot a localized accessible label and tooltip (7 px at the
 16 px base rem). Shared `minipi_component::activity::dot` uses the pinned
 `AnimationExt::with_animation` with `repeat_synced()` for opacity, so reduced
 motion keeps the dot visible without scheduling animation frames. Session owns
-the status interpretation; the shared recipe owns dot presentation. The shared Dock retains selection,
+the status interpretation; the shared recipe owns dot presentation and is also
+used by terminal-agent icon-corner badges. The shared Dock retains selection,
 dragging, close controls and snapshot behavior.
 
 `crates/ui-component/src/activity/tests.rs` checks accessible labels, reduced
-motion and stopped animation for steady states. This is helper GPUI TestPlatform
-evidence, not an inactive production Session Dock tab or native compositor pixels.
+motion and stopped animation for steady states. Terminal title regressions live
+in `crates/ui-terminal/src/panel/tests/title.rs` and check status refresh without
+PTY output plus icon-corner placement, appearances, rem scaling and narrow/wide
+windows. These are helper/real-title GPUI TestPlatform controls, not evidence of
+an inactive production Session Dock tab or native compositor pixels.
 
 Copy fixtures must click currently visible document content. Removing a header
 changes the viewport center, which may fall outside the Markdown document after

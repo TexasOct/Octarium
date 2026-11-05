@@ -2,7 +2,10 @@
 use gpui_kit::{AppContext as _, Context, Window};
 use minipi_domain::workspace::WorkspaceTerminalId;
 use minipi_ui_framework::{CloseRequest, PanelRegistration, RestoreRequest};
-use minipi_ui_terminal::{TerminalPanel, runtime::TerminalRuntime};
+use minipi_ui_terminal::{
+    TerminalPanel,
+    runtime::{TerminalFactory as _, TerminalRuntime},
+};
 
 use super::{AppView, RootStartupResources};
 use crate::client::SelectedBinding as _;
@@ -23,6 +26,31 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
     /// exit claim the tab's ordinary owner close. The dock request is admitted
     /// once per panel; the registry keeps the panel until physical cleanup ends.
     pub(super) fn poll_terminals(&mut self, cx: &mut Context<Self>) {
+        for workspace in self.terminals.restore_changes(cx) {
+            let scope = self
+                .selected
+                .as_ref()
+                .filter(|features| {
+                    features
+                        .sessions
+                        .read()
+                        .typed_client_scope()
+                        .is_some_and(|(key, _)| key.workspace == workspace)
+                })
+                .and(self.selected_scope.clone())
+                .or_else(|| {
+                    self.residents
+                        .get(&workspace)
+                        .map(|resident| resident.scope.clone())
+                });
+            if let (Some(scope), Some(persist)) = (scope, self.persist_session_scope)
+                && persist(self, &scope, cx)
+            {
+                self.terminals.acknowledge_restore_capture(&workspace, cx);
+            } else {
+                self.terminals.defer_restore_capture(&workspace);
+            }
+        }
         let Some(active) = self.terminal_active.clone() else {
             return;
         };
@@ -65,6 +93,17 @@ where
         &mut self,
         id: WorkspaceTerminalId,
         placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.mount_terminal_agent(id, placement, None, window, cx)
+    }
+
+    pub(super) fn mount_terminal_agent(
+        &mut self,
+        id: WorkspaceTerminalId,
+        placement: Placement,
+        agent: Option<minipi_api::terminal_agents::TerminalAgentKind>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -113,14 +152,70 @@ where
         {
             return Err("workspace presentation disagrees with the current acquisition".into());
         }
+        let saved = match &placement {
+            Placement::Saved(request) => {
+                use minipi_domain::workspace::{
+                    DecodedPanelPayload, WorkspacePanelPayload, decode_panel_payload,
+                };
+                let gpui_kit::component::dock::PanelInfo::Panel(payload) =
+                    &request.saved_leaf().info
+                else {
+                    return Err("invalid saved terminal leaf".into());
+                };
+                match decode_panel_payload(payload).map_err(|e| e.to_string())? {
+                    DecodedPanelPayload::Known(WorkspacePanelPayload::ManagedTerminal {
+                        id: saved_id,
+                        restore,
+                    }) if saved_id == id => Some(restore),
+                    DecodedPanelPayload::Known(WorkspacePanelPayload::Terminal(saved_id))
+                        if saved_id == id =>
+                    {
+                        None
+                    }
+                    _ => return Err("saved terminal identity disagrees with its dock slot".into()),
+                }
+            }
+            Placement::New(_) => None,
+        };
+        let managed = saved
+            .clone()
+            .or_else(|| agent.map(minipi_api::terminal_agents::TerminalAgentRestore::new));
+        let is_managed = managed.is_some();
+        let saved_leaf = match &placement {
+            Placement::Saved(request) if is_managed => Some(request.saved_leaf().clone()),
+            _ => None,
+        };
         let guards = &mut owner.terminals;
         let mut admitted_new = false;
         let panel = self
             .terminals
             .get_or_try_insert_with(workspace.clone(), id.clone(), || {
                 let factory = binding.terminal_factory(resources, &id)?;
+                let factory = match saved {
+                    Some(restore) => factory.with_restore(restore)?,
+                    None => match agent {
+                        Some(kind) => factory.with_agent(kind)?,
+                        None => factory,
+                    },
+                };
                 let root = binding.workspace_root().to_path_buf();
-                let panel = cx.new(|cx| TerminalPanel::new(id.clone(), root, factory, window, cx));
+                let panel = cx.new(|cx| {
+                    let mut panel = match managed {
+                        Some(restore) => TerminalPanel::new_managed(
+                            id.clone(),
+                            root,
+                            factory,
+                            restore,
+                            window,
+                            cx,
+                        ),
+                        None => TerminalPanel::new(id.clone(), root, factory, window, cx),
+                    };
+                    if let Some(leaf) = saved_leaf {
+                        panel.preserve_saved_leaf(leaf);
+                    }
+                    panel
+                });
                 // The startup owner retains this admitted obligation even if the UI
                 // continuation or subsequent exact-slot adoption is lost.
                 guards.push(panel.read(cx).settlement());
@@ -162,6 +257,13 @@ where
             return Err(error);
         }
         features.registrations.entry(key).or_insert(registration);
+        if is_managed
+            && let (Some(scope), Some(persist)) =
+                (self.selected_scope.clone(), self.persist_session_scope)
+            && persist(self, &scope, cx)
+        {
+            self.terminals.acknowledge_restore_capture(&workspace, cx);
+        }
         cx.notify();
         Ok(())
     }

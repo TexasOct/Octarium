@@ -91,6 +91,16 @@ pub fn command_item(
     icon: IconName,
     shortcut: Option<crate::shortcuts::Shortcut>,
 ) -> PopupMenuItem {
+    command_item_with_icon(id, label, Icon::new(icon), shortcut)
+}
+
+/// A command row with an identity mark that is not on the outline icon grid.
+pub fn command_item_with_icon(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon: Icon,
+    shortcut: Option<crate::shortcuts::Shortcut>,
+) -> PopupMenuItem {
     let id = id.into();
     let label = label.into();
     PopupMenuItem::element(move |_, cx| {
@@ -111,7 +121,7 @@ pub fn command_item(
                     .test_support()
                     .size_4()
                     .flex_shrink_0()
-                    .child(Icon::new(icon.clone()).size_4()),
+                    .child(icon.clone().size_4()),
             )
             .child(
                 div()

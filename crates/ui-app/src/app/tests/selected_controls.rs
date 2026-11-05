@@ -114,10 +114,23 @@ struct TerminalFixture {
     starts: std::sync::atomic::AtomicUsize,
     exited: std::sync::atomic::AtomicBool,
     reaped: std::sync::atomic::AtomicBool,
+    restore_requests: Mutex<Vec<minipi_api::terminal_agents::TerminalAgentRestore>>,
+    agent: Mutex<Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>>>,
+    agent_revision: std::sync::atomic::AtomicU64,
 }
 struct FixtureFactory(Arc<TerminalFixture>);
 impl minipi_ui_terminal::runtime::TerminalFactory for FixtureFactory {
     type Runtime = TerminalFixture;
+    fn with_restore(
+        self,
+        restore: minipi_api::terminal_agents::TerminalAgentRestore,
+    ) -> Result<Self, String> {
+        self.0.restore_requests.lock().unwrap().push(restore);
+        Ok(self)
+    }
+    fn with_agent(self, _: minipi_api::terminal_agents::TerminalAgentKind) -> Result<Self, String> {
+        Ok(self)
+    }
     fn spawn(self, _: &std::path::Path) -> Result<Arc<Self::Runtime>, String> {
         self.0
             .starts
@@ -131,10 +144,21 @@ impl minipi_ui_terminal::runtime::TerminalRuntime for TerminalFixture {
         f(&mut self.term.lock().unwrap())
     }
     fn take_changed(&self) -> bool {
-        false
+        let revision = self
+            .agent
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |state| state.revision);
+        self.agent_revision
+            .swap(revision, std::sync::atomic::Ordering::SeqCst)
+            != revision
     }
     fn title(&self) -> String {
         "Controlled terminal".into()
+    }
+    fn agent_snapshot(&self) -> Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>> {
+        self.agent.lock().unwrap().clone()
     }
     fn set_default_colors(
         &self,
@@ -970,6 +994,9 @@ fn terminal_runtime() -> Arc<TerminalFixture> {
         starts: Default::default(),
         exited: Default::default(),
         reaped: Default::default(),
+        restore_requests: Default::default(),
+        agent: Default::default(),
+        agent_revision: Default::default(),
     })
 }
 fn mount_test_terminal(

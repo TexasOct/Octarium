@@ -10,6 +10,110 @@ fn without_terminal(state: &mut gpui_kit::component::dock::PanelState) {
     }
 }
 #[gpui_kit::test]
+fn managed_terminal_names_refresh_in_the_real_dock_without_forcing_a_root_redraw(
+    cx: &mut TestAppContext,
+) {
+    use minipi_api::{
+        identity::ServiceId,
+        terminal_agents::{TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot},
+    };
+    let runtime = terminal_runtime();
+    let (root, _, cx) = mounted_app(cx, ClosingBackend::new(false), Some(runtime.clone()));
+    let id = minipi_domain::workspace::WorkspaceTerminalId::parse("live-named-terminal").unwrap();
+    let mut state = root.read_with(cx, |root, _| {
+        let workspace = root
+            .selected
+            .as_ref()
+            .unwrap()
+            .sessions
+            .read()
+            .typed_client_scope()
+            .unwrap()
+            .0
+            .clone();
+        TerminalAgentSnapshot::starting(
+            TerminalAgentRunId::new(
+                ServiceId {
+                    backend: workspace.backend.clone(),
+                    epoch: 1,
+                },
+                id.clone(),
+                1,
+            ),
+            workspace,
+            TerminalAgentKind::ClaudeCode,
+        )
+    });
+    state.revision = 1;
+    state.session_name = Some("Initial native name".into());
+    *runtime.agent.lock().unwrap() = Some(Arc::new(state.clone()));
+    root.update_in(cx, |root, window, cx| {
+        let area = root
+            .selected
+            .as_ref()
+            .unwrap()
+            .dock
+            .mount()
+            .downcast::<gpui_kit::component::dock::DockArea>()
+            .ok()
+            .unwrap();
+        let target = current_target(&area, cx);
+        root.mount_terminal_agent(
+            id.clone(),
+            terminals::Placement::New(target),
+            Some(state.kind),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    cx.run_until_parked();
+    poll_app(&root, cx);
+    let title_id = format!("terminal-agent-name-{}", id.as_str());
+    cx.update(|window, _| {
+        assert_eq!(
+            window.find(title_id.clone()).value(),
+            Some("Initial native name")
+        )
+    });
+    root.update_in(cx, |root, window, cx| {
+        root.selected
+            .as_mut()
+            .unwrap()
+            .open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)
+            .unwrap();
+    });
+    for _ in 0..3 {
+        cx.update(|window, app| window.draw(app).clear(app));
+    }
+    for (revision, kind, name) in [
+        (2, TerminalAgentKind::ClaudeCode, Some("Claude renamed")),
+        (3, TerminalAgentKind::Codex, Some("Codex generated title")),
+        (4, TerminalAgentKind::Pi, Some("Pi renamed while idle")),
+        (5, TerminalAgentKind::Pi, None),
+    ] {
+        state.revision = revision;
+        state.kind = kind;
+        state.session_name = name.map(str::to_owned);
+        *runtime.agent.lock().unwrap() = Some(Arc::new(state.clone()));
+        root.update_in(cx, |root, _, cx| root.poll_terminals(cx));
+        cx.run_until_parked();
+        cx.update(|window, app| {
+            // Unlike render_frame(), draw does not force refresh of the Dock owner.
+            window.draw(app).clear(app);
+            assert_eq!(
+                window.find(title_id.clone()).value(),
+                Some(name.unwrap_or(kind.name()))
+            );
+        });
+    }
+    assert!(runtime.writes.lock().unwrap().is_empty());
+    runtime
+        .reaped
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[gpui_kit::test]
 fn painted_terminal_close_waits_for_cleanup_reuses_entity_and_rejects_stale_completion(
     cx: &mut TestAppContext,
 ) {
@@ -288,12 +392,34 @@ fn shell_exit_closes_its_terminal_tab_through_the_owner_close_request(cx: &mut T
 fn saved_terminal_adopts_original_request_without_moving_active_tab_or_focus(
     cx: &mut TestAppContext,
 ) {
+    saved_terminal_restoration(cx, false);
+}
+
+#[gpui_kit::test]
+fn managed_terminal_restore_forwards_exact_target_and_persists_later_selection(
+    cx: &mut TestAppContext,
+) {
+    saved_terminal_restoration(cx, true);
+}
+
+fn saved_terminal_restoration(cx: &mut TestAppContext, managed: bool) {
     use std::sync::atomic::Ordering::SeqCst;
 
     use gpui_kit::Focusable as _;
+    use minipi_api::terminal_agents::{
+        TerminalAgentKind, TerminalAgentRestore, TerminalAgentRunId, TerminalAgentSnapshot,
+    };
     let runtime = terminal_runtime();
     let (root, spy, cx) = mounted_app(cx, ClosingBackend::new(false), Some(runtime.clone()));
+    if managed {
+        // Production installs the capture owner before restoring dock leaves.
+        // Otherwise the initial dirty intent enters the unavailable-owner retry
+        // backoff, which is a different control from metadata deduplication.
+        root.update_in(cx, |root, window, cx| root.enable_native(window, cx));
+    }
     let id = minipi_domain::workspace::WorkspaceTerminalId::parse("restored-terminal").unwrap();
+    let restore = TerminalAgentRestore::new(TerminalAgentKind::Pi)
+        .with_locator(Some("exact-original-native-target".into()));
     let (request, expected, focus) = root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         let anchor = features
@@ -303,9 +429,15 @@ fn saved_terminal_adopts_original_request_without_moving_active_tab_or_focus(
         let focus = anchor.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         let mut saved = features.dock.capture(cx);
-        let leaf = minipi_ui_framework::encode_panel_state(
-            &minipi_domain::workspace::WorkspacePanelPayload::Terminal(id.clone()),
-        );
+        let payload = if managed {
+            minipi_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
+                id: id.clone(),
+                restore: restore.clone(),
+            }
+        } else {
+            minipi_domain::workspace::WorkspacePanelPayload::Terminal(id.clone())
+        };
+        let leaf = minipi_ui_framework::encode_panel_state(&payload);
         fn append(
             state: &mut gpui_kit::component::dock::PanelState,
             leaf: gpui_kit::component::dock::PanelState,
@@ -366,6 +498,76 @@ fn saved_terminal_adopts_original_request_without_moving_active_tab_or_focus(
     });
     assert_eq!(spy.lock().unwrap().terminal_calls, 1);
     assert_eq!(runtime.starts.load(SeqCst), 1);
+    if managed {
+        assert_eq!(*runtime.restore_requests.lock().unwrap(), [restore]);
+        spy.lock().unwrap().workspace_captures.clear();
+        let mut state = root.read_with(cx, |root, _| {
+            let key = root
+                .selected
+                .as_ref()
+                .unwrap()
+                .sessions
+                .read()
+                .typed_client_scope()
+                .unwrap()
+                .0
+                .clone();
+            TerminalAgentSnapshot::starting(
+                TerminalAgentRunId::new(
+                    ServiceId {
+                        backend: key.backend.clone(),
+                        epoch: 1,
+                    },
+                    id.clone(),
+                    1,
+                ),
+                key.clone(),
+                TerminalAgentKind::Pi,
+            )
+        });
+        state.resume_observed = true;
+        state.resume_locator = Some("exact-next-native-target".into());
+        *runtime.agent.lock().unwrap() = Some(Arc::new(state));
+        poll_app(&root, cx);
+        poll_app(&root, cx);
+        let capture = {
+            let spy = spy.lock().unwrap();
+            assert_eq!(
+                spy.workspace_captures.len(),
+                1,
+                "native locator changes are persisted once, independently of PTY output"
+            );
+            spy.workspace_captures[0].layout.dock.clone()
+        };
+        fn saved_target(state: &gpui_kit::component::dock::PanelState) -> Option<String> {
+            if let gpui_kit::component::dock::PanelInfo::Panel(value) = &state.info
+                && let Ok(minipi_domain::workspace::DecodedPanelPayload::Known(
+                    minipi_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
+                        restore,
+                        ..
+                    },
+                )) = minipi_domain::workspace::decode_panel_payload(value)
+            {
+                return restore.locator().map(str::to_owned);
+            }
+            state.children.iter().find_map(saved_target)
+        }
+        assert_eq!(
+            saved_target(&capture.center).as_deref(),
+            Some("exact-next-native-target")
+        );
+        assert!(runtime.writes.lock().unwrap().is_empty());
+        runtime.exited.store(true, SeqCst);
+        poll_app(&root, cx);
+        root.read_with(cx, |root, _| {
+            assert!(
+                root.terminal_closes.is_empty(),
+                "managed exits retain their restore tab"
+            )
+        });
+    } else {
+        assert!(runtime.restore_requests.lock().unwrap().is_empty());
+    }
     root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         let panel = root

@@ -341,9 +341,14 @@ constructors, preserving the barrier and leaving execution authority untouched.
 Terminal leaves use `MiniPiTerminalPanel` and the payload
 `{"kind":"terminal","id":"<terminal identity>"}`. `WorkspaceTerminalId` is
 nonempty, at most 128 bytes, and contains no whitespace or control characters.
-Known Terminal payloads reject additional fields. The identity belongs to the
-Dock; it is not a SessionId or a saved history path. Preserve the existing Dock
-version and future-leaf behavior.
+Ordinary Terminal payloads remain unchanged. A managed leaf adds optional
+`managed: {"version":1,"agent":"<product>","locator":"<opaque value>"}`;
+`locator` may be absent before the native observer identifies a durable target.
+Known payloads reject other fields and invalid/null managed records. Bounded
+unknown managed products/record versions remain managed and unavailable, never
+silently become shells. The terminal identity belongs to the Dock; it is not a
+SessionId or a saved history path. Preserve the existing Dock version and
+future-leaf behavior.
 
 `ui::terminal::TerminalUiState` owns panels by `(WorkspaceId, WorkspaceTerminalId)`.
 A selected Dock mounts those retained entities. Replacing the Dock,
@@ -395,6 +400,19 @@ that allows renderer texture sorting to change their order. Same-window native
 pixel equivalence and synthetic timing are separate evidence from interactive
 frame rate.
 
+Managed terminal agents show their neutral observed state in a badge at the
+bottom-right of the product mark in the Dock title, not in a terminal footer.
+Reuse session tabs' activity-dot presentation, semantic colors and synchronized
+reduced-motion-aware pulse; terminal features retain lifecycle/work/coverage/turn
+interpretation. Starting/working pulse blue, stopping pulses warning, waits are
+static warning and failures are static error. Normal idle/clean exit stays quiet;
+unknown uses a muted dot, or warning for disconnected/unsupported observation.
+The full localized status remains in the icon/dot tooltip and accessible label,
+including coverage and last-turn details. Neither the badge nor state changes
+consume viewport height or require PTY output. Preserve the native session name
+and product-name fallback, ordinary shell titles and generic transport-error
+feedback. Title-only GPUI tests establish refresh and layout, not complete
+production Dock or native compositor acceptance.
 
 A shell that reports exit claims the same owner close request as its title
 control; keep the tab and its settlement retained until physical cleanup
@@ -408,12 +426,37 @@ owned shell and foreground process groups with SIGHUP, then escalate after
 cleanup completion. Application close waits for all workspaces' terminals before
 final persistence.
 
+For managed agents, Backend's `terminal/managed.rs::ManagedTerminalAgent` owns
+composite PTY/observer cleanup through the neutral `PreparedTerminalAgent` port.
+Desktop supplies native preparation and decoding, not the observer loop. Admit
+the observer before launching the child; retain its prepared socket/configuration
+until physical PTY cleanup, even after decoder failure or view-handle drop.
+`cleanup_finished` and `shutdown_until` include both PTY and observer completion.
+One absolute shutdown deadline also covers lock contention; timeout never
+surrenders cleanup custody. Failed launch returns only after any launched PTY
+and waiting observer have settled.
+
 The title close control also handles the last tab. The stock menu follows the
 installed Dock group's closability constraints, which require a draggable group.
 
 Snapshots retain Terminal identities and layout. A fresh application process
-starts fresh shells for restored tabs; PTYs and scrollback are retained only
-within the running application.
+starts fresh shells for ordinary/legacy terminal leaves. Managed leaves restore
+only the exact adapter-owned locator saved with their agent intent. Never use a
+name, `Last`, a replayed prompt or shell/new-session fallback. Missing locators,
+changed workspace/executable/storage authority and unavailable native targets
+preserve an unavailable managed leaf; pending or failed startup retains its
+original saved payload. Restoring native history does not restore a PTY,
+scrollback or a previously saved Working state.
+
+Observed native selection metadata, not terminal output, makes a managed leaf
+dirty. Capture all retained workspaces, acknowledge only accepted capture
+admission and retry refusals. During normal application close, refresh only
+managed leaves in the original captures before admission and again immediately
+before PTY shutdown; original Session captures and layout decisions stay intact.
+This does not imply synchronous disk persistence before a fresh launch or an
+atomic native filesystem open. Native adapters own preflight, loaded-ID checks
+and their documented race/configuration limits; see the
+[adapter contract](../../../crates/terminal-agents/README.md#exact-restartresume).
 
 Acceptance uses isolated HOME/configuration directories and real PTYs, plus
 stock Root virtual-window tests with isolated AppServices. Exercise Unicode

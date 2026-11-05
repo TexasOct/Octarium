@@ -62,6 +62,125 @@ fn root_precommit_refusal_cases(cx: &mut TestAppContext) {
     }
 }
 #[gpui_kit::test]
+fn native_close_checkpoints_managed_selection_after_preparation_and_before_shutdown(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    use minipi_api::terminal_agents::{
+        TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot,
+    };
+    fn target(node: &gpui_kit::component::dock::PanelState) -> Option<String> {
+        if let gpui_kit::component::dock::PanelInfo::Panel(value) = &node.info
+            && let Ok(minipi_domain::workspace::DecodedPanelPayload::Known(
+                minipi_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
+                    restore, ..
+                },
+            )) = minipi_domain::workspace::decode_panel_payload(value)
+        {
+            return restore.locator().map(str::to_owned);
+        }
+        node.children.iter().find_map(target)
+    }
+    let runtime = terminal_runtime();
+    let backend = ClosingBackend::new(false);
+    let id = minipi_domain::workspace::WorkspaceTerminalId::new();
+    let mut state = TerminalAgentSnapshot::starting(
+        TerminalAgentRunId::new(backend.service.clone(), id.clone(), 1),
+        backend.workspace.clone(),
+        TerminalAgentKind::Pi,
+    );
+    state.resume_observed = true;
+    state.resume_locator = Some("selection-at-preparation".into());
+    *runtime.agent.lock().unwrap() = Some(Arc::new(state.clone()));
+    let (root, _host, spy, mut visual) =
+        mounted_native_app(cx, backend.clone(), Some(runtime.clone()));
+    root.update_in(&mut visual, |root, window, cx| {
+        let area = root
+            .selected
+            .as_ref()
+            .unwrap()
+            .dock
+            .mount()
+            .downcast::<gpui_kit::component::dock::DockArea>()
+            .ok()
+            .unwrap();
+        root.mount_terminal_agent(
+            id,
+            terminals::Placement::New(current_target(&area, cx)),
+            Some(TerminalAgentKind::Pi),
+            window,
+            cx,
+        )
+        .unwrap();
+    });
+    visual.run_until_parked();
+    poll_app(&root, &mut visual);
+    spy.lock().unwrap().workspace_captures.clear();
+    assert!(!visual.simulate_close());
+    for _ in 0..100 {
+        poll_native_root(&root, &mut visual);
+        if !backend.pending.lock().unwrap().is_empty() {
+            break;
+        }
+        visual.run_until_parked();
+    }
+    assert!(!backend.pending.lock().unwrap().is_empty());
+    state.resume_locator = Some("selection-before-admission".into());
+    *runtime.agent.lock().unwrap() = Some(Arc::new(state.clone()));
+    let token = backend.prepare();
+    for _ in 0..100 {
+        poll_native_root(&root, &mut visual);
+        if !backend.pending.lock().unwrap().is_empty() {
+            break;
+        }
+        visual.run_until_parked();
+    }
+    let commit = backend.next();
+    assert!(
+        matches!(&commit.payload, Command::CommitSessionClose { token: actual } if actual == &token)
+    );
+    assert_eq!(
+        spy.lock()
+            .unwrap()
+            .workspace_captures
+            .last()
+            .and_then(|c| target(&c.layout.dock.center))
+            .as_deref(),
+        Some("selection-before-admission")
+    );
+    state.resume_locator = Some("selection-before-shutdown".into());
+    *runtime.agent.lock().unwrap() = Some(Arc::new(state));
+    commit
+        .completion
+        .complete(Ok(CommandResult::Applied { revision: 2 }))
+        .unwrap();
+    for _ in 0..100 {
+        poll_native_root(&root, &mut visual);
+        if runtime.requests.load(SeqCst) > 0 {
+            break;
+        }
+        visual.run_until_parked();
+    }
+    assert!(runtime.requests.load(SeqCst) > 0);
+    let spy = spy.lock().unwrap();
+    let final_capture = spy.workspace_captures.last().unwrap();
+    assert_eq!(
+        target(&final_capture.layout.dock.center).as_deref(),
+        Some("selection-before-shutdown")
+    );
+    assert!(
+        final_capture
+            .sessions
+            .iter()
+            .any(|session| session.id.0 == "anchor"),
+        "the final checkpoint must preserve original native session observations"
+    );
+    assert!(runtime.writes.lock().unwrap().is_empty());
+    runtime.reaped.store(true, SeqCst);
+}
+
+#[gpui_kit::test]
 fn rework_root_terminal_physically_settles_before_native_bundle_retirement(
     cx: &mut TestAppContext,
 ) {

@@ -417,6 +417,9 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         starts: Default::default(),
         exited: Default::default(),
         reaped: Default::default(),
+        restore_requests: Default::default(),
+        agent: Default::default(),
+        agent_revision: Default::default(),
     });
     spy.lock().unwrap().terminal = Some(runtime.clone());
     cx.update(|window, cx| {

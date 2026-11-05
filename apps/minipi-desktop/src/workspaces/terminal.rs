@@ -6,7 +6,29 @@ use minipi_backend::terminal as backend;
 use minipi_ui_terminal::runtime::{TerminalFactory, TerminalRuntime, TerminalSize};
 
 pub struct LocalTerminalFactory;
-pub struct LocalTerminalRuntime(Arc<backend::TerminalRuntime>);
+pub struct LocalTerminalRuntime(
+    Arc<backend::TerminalRuntime>,
+    Option<backend::ManagedTerminalAgent>,
+);
+
+struct PreparedAgent(minipi_terminal_agents::PreparedAgent);
+impl backend::PreparedTerminalAgent for PreparedAgent {
+    fn executable(&self) -> &Path {
+        self.0.executable()
+    }
+    fn arguments(&self) -> &[std::ffi::OsString] {
+        self.0.arguments()
+    }
+    fn environment(&self) -> &[(std::ffi::OsString, std::ffi::OsString)] {
+        self.0.environment()
+    }
+    fn supported(&self) -> bool {
+        self.0.supported()
+    }
+    fn drain(&mut self) -> Vec<minipi_api::terminal_agents::TerminalAgentObservation> {
+        self.0.drain()
+    }
+}
 
 /// An admitted start, not a completed spawn or a revocable backend lease.
 pub struct ScopedTerminalFactory {
@@ -14,6 +36,12 @@ pub struct ScopedTerminalFactory {
     root: std::path::PathBuf,
     token: minipi_backend::app::WorkspaceAcquireToken,
     terminal: minipi_domain::workspace::WorkspaceTerminalId,
+    agent_admission: minipi_backend::backend::TerminalAgentAdmission,
+    restore: Option<minipi_api::terminal_agents::TerminalAgentRestore>,
+    agent: Option<(
+        minipi_api::terminal_agents::TerminalAgentKind,
+        minipi_backend::backend::TerminalAgentReporter,
+    )>,
 }
 impl ScopedTerminalFactory {
     pub fn workspace(&self) -> &minipi_api::WorkspaceKey {
@@ -49,6 +77,12 @@ impl crate::app::startup::NativeStartupResources {
             .workspace_handle(workspace)
             .map_err(|error| error.to_string())?;
         Ok(ScopedTerminalFactory {
+            agent_admission: owner
+                .0
+                .terminal_agent_admission(&scope.token)
+                .map_err(|error| error.to_string())?,
+            agent: None,
+            restore: None,
             logger: self.0.metadata.logger.clone(),
             root: scope.workspace_root.clone(),
             token: scope.token.clone(),
@@ -58,6 +92,28 @@ impl crate::app::startup::NativeStartupResources {
 }
 impl TerminalFactory for ScopedTerminalFactory {
     type Runtime = LocalTerminalRuntime;
+    fn with_agent(
+        mut self,
+        kind: minipi_api::terminal_agents::TerminalAgentKind,
+    ) -> Result<Self, String> {
+        let reporter = self
+            .agent_admission
+            .admit(self.terminal.clone(), kind)
+            .map_err(|e| e.to_string())?;
+        self.agent = Some((kind, reporter));
+        Ok(self)
+    }
+    fn with_restore(
+        self,
+        restore: minipi_api::terminal_agents::TerminalAgentRestore,
+    ) -> Result<Self, String> {
+        let kind = restore
+            .kind()
+            .ok_or("unsupported terminal agent restore kind or version")?;
+        let mut factory = self.with_agent(kind)?;
+        factory.restore = Some(restore);
+        Ok(factory)
+    }
     fn logging_context(&self) -> Option<(minipi_logging::Logger, minipi_logging::LogContext)> {
         let logger = self.logger.clone()?;
         let parent = logger.reference(
@@ -124,8 +180,29 @@ impl ScopedTerminalFactory {
         self,
         context: minipi_logging::LogContext,
     ) -> anyhow::Result<Arc<LocalTerminalRuntime>> {
-        backend::TerminalRuntime::spawn_logged(&self.root, self.logger, context)
-            .map(|runtime| Arc::new(LocalTerminalRuntime(runtime)))
+        let Some((kind, reporter)) = self.agent else {
+            return backend::TerminalRuntime::spawn_logged(&self.root, self.logger, context)
+                .map(|runtime| Arc::new(LocalTerminalRuntime(runtime, None)));
+        };
+        let agent = backend::ManagedTerminalAgent::spawn(
+            &self.root,
+            reporter,
+            || {
+                let helper = std::env::current_exe().map_err(|e| e.to_string())?;
+                let prepared = match &self.restore {
+                    Some(saved) => {
+                        minipi_terminal_agents::PreparedAgent::restore(saved, &helper, &self.root)
+                    }
+                    None => {
+                        minipi_terminal_agents::PreparedAgent::prepare_in(kind, &helper, &self.root)
+                    }
+                }?;
+                Ok(Box::new(PreparedAgent(prepared)))
+            },
+            self.logger,
+            context,
+        )?;
+        Ok(Arc::new(LocalTerminalRuntime(agent.runtime(), Some(agent))))
     }
 }
 
@@ -133,18 +210,22 @@ impl TerminalFactory for LocalTerminalFactory {
     type Runtime = LocalTerminalRuntime;
     fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String> {
         backend::TerminalRuntime::spawn(root)
-            .map(|runtime| Arc::new(LocalTerminalRuntime(runtime)))
+            .map(|runtime| Arc::new(LocalTerminalRuntime(runtime, None)))
             .map_err(|error| error.to_string())
     }
 }
 
 impl TerminalRuntime for LocalTerminalRuntime {
     type Events = backend::TerminalEvents;
+    fn agent_snapshot(&self) -> Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>> {
+        self.1.as_ref().map(|agent| agent.snapshot())
+    }
     fn with_term<T>(&self, read: impl FnOnce(&mut Term<Self::Events>) -> T) -> T {
         self.0.with_term(read)
     }
     fn take_changed(&self) -> bool {
-        self.0.take_changed()
+        let agent_changed = self.1.as_ref().is_some_and(|agent| agent.take_changed());
+        self.0.take_changed() || agent_changed
     }
     fn title(&self) -> String {
         self.0.title()
@@ -162,7 +243,10 @@ impl TerminalRuntime for LocalTerminalRuntime {
         self.0.exited()
     }
     fn cleanup_finished(&self) -> bool {
-        self.0.cleanup_finished()
+        self.1.as_ref().map_or_else(
+            || self.0.cleanup_finished(),
+            |agent| agent.cleanup_finished(),
+        )
     }
     fn write(&self, bytes: Vec<u8>) -> Result<(), String> {
         self.0.write(bytes)
@@ -176,10 +260,17 @@ impl TerminalRuntime for LocalTerminalRuntime {
         })
     }
     fn request_shutdown(&self) {
-        self.0.request_shutdown();
+        if let Some(agent) = &self.1 {
+            agent.request_shutdown();
+        } else {
+            self.0.request_shutdown();
+        }
     }
     fn shutdown_until(&self, deadline: Instant) -> Result<(), String> {
-        self.0.shutdown_until(deadline)
+        self.1.as_ref().map_or_else(
+            || self.0.shutdown_until(deadline),
+            |agent| agent.shutdown_until(deadline),
+        )
     }
 }
 

@@ -28,7 +28,7 @@ locale-selection interaction must change consistently across consumers.
 | [overlay.rs](src/overlay.rs) | Tooltip, HoverCard and Popover surface entry points | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [menu.rs](src/menu.rs) | Bounded menu defaults and stateless dropdown/context adapters | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [pane_tabs.rs](src/pane_tabs.rs) | Adopted Dock tab/strip presentation; sidebar recipes remain registered without production consumers | [Inventory](../../docs/spec/ui/ui-component-inventory.md) |
-| [activity.rs](src/activity.rs) | Accessible activity dot, tooltip and reduced-motion-aware synchronized pulse for session Dock titles; feature owners retain status interpretation | [Session tab status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
+| [activity.rs](src/activity.rs) | Accessible activity dot, tooltip and reduced-motion-aware synchronized pulse for session and terminal-agent Dock titles; feature owners retain status interpretation | [Session tab status](../../docs/spec/sessions/session-stream-controls-contract.md#session-status-in-dock-tabs) |
 | [selector.rs](src/selector.rs) | Retained choices, query-preserving synchronization, shared Select appearance and input-dismiss routing | [Selector ownership/adoption](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | [selection.rs](src/selection.rs) | Window-local Root plugin and painted probes protecting locale selection gestures | [Locale/select controls](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | [settings.rs](src/settings.rs) | Compatibility settings-action export/initialization and neutral form-selector recipe | [Style system](../../docs/spec/ui/ui-style-system.md) |
@@ -133,7 +133,8 @@ commands and dismissal; no global key bindings are added.
   stock selection, activation and collection accessibility.
 - [Activity-dot tests](src/activity/tests.rs) cover accessible labels and
   synchronized pulse scheduling, including reduced motion and steady states.
-  Session features supply localized labels, semantic colors and pulse policy; this helper does not interpret runtime or conversation state.
+  Session and terminal-agent features supply localized labels, semantic colors
+  and pulse policy; this helper does not interpret runtime or conversation state.
 - [Popup search tests](src/search/tests.rs) cover inset geometry, clear/input,
   complete CJK line containment, theme/zoom and keyboard/IME forwarding.
 - [Input tests](src/input/tests.rs) cover independent retained drafts, readonly

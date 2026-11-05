@@ -429,3 +429,34 @@ fn observed_shell_exit_claims_one_automatic_close_per_active_terminal(cx: &mut T
         vec![hidden_id]
     );
 }
+
+#[gpui_kit::test]
+fn managed_agent_tab_is_retained_after_exit(cx: &mut TestAppContext) {
+    use minipi_api::{
+        WorkspaceKey,
+        terminal_agents::{TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot},
+    };
+
+    let cx = cx.add_empty_window();
+    let id = WorkspaceTerminalId::new();
+    let runtime = Arc::new(Fixture::new());
+    let service = minipi_api::ServiceId {
+        backend: minipi_api::BackendId::parse("test").unwrap(),
+        epoch: 1,
+    };
+    runtime.set_agent_snapshot(TerminalAgentSnapshot::starting(
+        TerminalAgentRunId::new(service, id.clone(), 0),
+        WorkspaceKey {
+            backend: minipi_api::BackendId::parse("test").unwrap(),
+            workspace: WorkspaceId::new(),
+        },
+        TerminalAgentKind::OpenCode,
+    ));
+    let panel = started_panel(cx, id, runtime.clone());
+    cx.run_until_parked();
+    runtime.mark_exited();
+    runtime.reap();
+    let retained = panel.update(cx, |panel, _| panel.claim_exit_close());
+    assert!(!retained);
+    assert!(panel.read_with(cx, |panel, _| panel.exited()));
+}

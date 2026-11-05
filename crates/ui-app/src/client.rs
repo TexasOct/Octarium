@@ -61,6 +61,7 @@ pub trait ClientWriteEvents {
 
 /// Live geometry captured from the retained Workspace and Files views. Desktop
 /// converts the existing Kit carrier with its canonical dock adapter.
+#[derive(Clone)]
 pub struct WorkspaceLayoutCapture {
     pub workspace: WorkspaceId,
     pub dock: gpui_kit::component::dock::DockAreaState,
@@ -81,6 +82,7 @@ pub struct SessionCapture {
     pub displayed: Option<minipi_api::snapshots::Selection>,
 }
 
+#[derive(Clone)]
 pub struct WorkspaceCapture {
     pub layout: WorkspaceLayoutCapture,
     pub sessions: Vec<SessionCapture>,
@@ -127,6 +129,10 @@ pub enum MaterialIntent {
     },
     NewTerminal {
         target: gpui_kit::component::dock::NodeId,
+    },
+    NewTerminalAgent {
+        target: gpui_kit::component::dock::NodeId,
+        kind: minipi_api::terminal_agents::TerminalAgentKind,
     },
 }
 

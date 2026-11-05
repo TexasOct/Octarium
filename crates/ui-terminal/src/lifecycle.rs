@@ -17,6 +17,7 @@ pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(3);
 pub struct TerminalRegistry<R: TerminalRuntime> {
     panels: HashMap<(WorkspaceId, WorkspaceTerminalId), Entity<TerminalPanel<R>>>,
     retiring: RetiringTerminals<R>,
+    restore_retry: HashMap<WorkspaceId, Instant>,
     shutdown_started: bool,
     shutdown_ready: bool,
 }
@@ -25,6 +26,7 @@ impl<R: TerminalRuntime> Default for TerminalRegistry<R> {
         Self {
             panels: HashMap::new(),
             retiring: RetiringTerminals::default(),
+            restore_retry: HashMap::new(),
             shutdown_started: false,
             shutdown_ready: false,
         }
@@ -110,6 +112,92 @@ impl<R: TerminalRuntime> TerminalRegistry<R> {
         if let Some(panel) = self.panels.remove(&(workspace.clone(), id.clone())) {
             self.retiring.retire(panel, cx);
         }
+    }
+    /// Native selection metadata is durable for hidden workspaces too. Output
+    /// changes do not participate and never schedule persistence here.
+    pub fn restore_changes(&mut self, cx: &mut App) -> Vec<WorkspaceId> {
+        let mut changed = Vec::new();
+        for ((workspace, _), panel) in &self.panels {
+            if panel.update(cx, |panel, _| panel.restore_changed())
+                && self
+                    .restore_retry
+                    .get(workspace)
+                    .is_none_or(|deadline| Instant::now() >= *deadline)
+                && !changed.contains(workspace)
+            {
+                changed.push(workspace.clone());
+            }
+        }
+        changed
+    }
+    /// Called only after the owner accepted a capture of this workspace.
+    pub fn defer_restore_capture(&mut self, workspace: &WorkspaceId) {
+        self.restore_retry
+            .insert(workspace.clone(), Instant::now() + Duration::from_secs(1));
+    }
+    pub fn acknowledge_restore_capture(&mut self, workspace: &WorkspaceId, cx: &mut App) {
+        self.restore_retry.remove(workspace);
+        for ((owner, _), panel) in &self.panels {
+            if owner == workspace {
+                panel.update(cx, |panel, _| panel.acknowledge_restore_capture());
+            }
+        }
+    }
+    /// Refresh only retained managed leaves in an original close capture. Native
+    /// Session leaves and every layout decision remain at their original checkpoint.
+    pub fn refresh_restore_capture(
+        &self,
+        workspace: &WorkspaceId,
+        state: &mut gpui_kit::component::dock::DockAreaState,
+        cx: &App,
+    ) -> bool {
+        use gpui_kit::component::dock::{BasePanel as _, DockState, PanelInfo, PanelState};
+        use minipi_domain::workspace::{
+            DecodedPanelPayload, TERMINAL_PANEL_NAME, WorkspacePanelPayload, decode_panel_payload,
+        };
+        fn visit<R: TerminalRuntime>(
+            registry: &TerminalRegistry<R>,
+            workspace: &WorkspaceId,
+            node: &mut PanelState,
+            cx: &App,
+        ) -> bool {
+            let mut changed = false;
+            if node.panel_name == TERMINAL_PANEL_NAME
+                && node.children.is_empty()
+                && let PanelInfo::Panel(value) = &node.info
+                && let Ok(DecodedPanelPayload::Known(WorkspacePanelPayload::ManagedTerminal {
+                    id,
+                    ..
+                })) = decode_panel_payload(value)
+                && let Some(panel) = registry.get(workspace, &id)
+            {
+                let latest = panel.read(cx).dump(cx);
+                if *node != latest {
+                    *node = latest;
+                    changed = true;
+                }
+            }
+            for child in &mut node.children {
+                changed |= visit(registry, workspace, child, cx);
+            }
+            changed
+        }
+        let mut changed = visit(self, workspace, &mut state.center, cx);
+        for side in [
+            &mut state.left_dock,
+            &mut state.right_dock,
+            &mut state.bottom_dock,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let mut root = side.panel().clone();
+            if visit(self, workspace, &mut root, cx) {
+                *side = DockState::new(root, side.placement(), side.size(), side.open());
+                changed = true;
+            }
+        }
+        changed
     }
     pub fn poll(&mut self, active: &WorkspaceId, cx: &mut App) -> bool {
         self.retiring.poll(cx);

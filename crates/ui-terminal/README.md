@@ -19,7 +19,9 @@ changes, pending launches, close settlement or cleanup deadlines.
 
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
-| [runtime.rs](src/runtime.rs) | Terminal size, injected spawn/runtime traits, write/resize and observable cleanup | [Terminal lifecycle](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
+| [runtime.rs](src/runtime.rs) | Terminal size, injected spawn/runtime traits, optional neutral agent snapshot, write/resize and observable cleanup | [Terminal lifecycle](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
+| [brand.rs](src/brand.rs) | Embedded official Claude/Codex/OpenCode/Pi marks for tabs and Dock rows, outside the outline icon grid | [Brand provenance](resources/brand/README.md) |
+| [panel/activity.rs](src/panel/activity.rs) | Neutral agent status policy, icon-corner badge and localized four-axis tooltip; shares dot presentation with session tabs | [Terminal/Dock contract](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
 | [runtime/absent](src/runtime/absent.rs) | Uninhabited runtime for a shell without an admitted factory | [Package dependency boundaries](../../docs/spec/architecture/directory-structure.md) |
 | [panel.rs](src/panel.rs) | Retained generic view, original launch result, focus and runtime-facing UI updates | [Terminal ownership](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
 | [input](src/panel/input.rs), [mouse](src/panel/mouse.rs), [paint](src/panel/paint.rs) | Terminal key/pointer byte encoding and visible grid/glyph viewport | [UI boundaries](../../docs/spec/ui/ui-module-guidelines.md) |
@@ -65,6 +67,28 @@ the result. IME composition retains the full text-line path.
 A shell that reports exit claims one ordinary dock close request, so its tab
 retires through the same owner path as the title close control once physical
 cleanup completes. Only the selected workspace's exited terminals claim closes.
+A managed agent terminal instead renders a neutral lifecycle/work/coverage/turn
+snapshot from its injected runtime, identifies itself with its product mark and
+retains its tab after exit. Its tab shows the neutral native `session_name`, or
+the product name when unnamed/unavailable. Rename and session-switch snapshots
+refresh the title independently of PTY output; long names truncate without
+removing the product mark. Name metadata never establishes activity or a resume
+identity. The rendered-title regression is in
+[panel/tests/title.rs](src/panel/tests/title.rs); the production Dock control in
+[terminal_close.rs](../ui-app/src/app/tests/selected_controls/terminal_close.rs)
+also verifies active and inactive title updates without forcing a root redraw.
+Native name sourcing and its unavailable/fallback rules belong to the concrete
+terminal-agent adapter, not this panel.
+Agent status does not occupy a footer or reduce the terminal viewport. A small
+badge sits at the product mark's bottom-right corner in the Dock title, sharing
+session tabs' semantic colors and reduced-motion-aware pulse. Starting/working
+pulse blue, stopping pulses warning, waits stay warning, and failures stay error;
+normal idle and clean exit have no dot. Unknown state uses a muted dot, or warning
+when observation is disconnected/unsupported. Hovering the mark or dot exposes
+the localized lifecycle/work, coverage and last-turn details, also supplied as an
+accessible label. State refreshes independently of PTY output. Generic terminal
+startup/transport errors remain in the body; semantic state never comes from
+ANSI output, title text or silence.
 
 A shutdown request is distinct from observed physical cleanup. Registry entries
 are scoped by workspace and terminal identity, while start settlement preserves
@@ -83,13 +107,27 @@ capabilities and coordinates final close, including
 [ui-theme](../ui-theme/README.md) supplies terminal font resolution and semantic tokens;
 use the [shared style contract](../../docs/spec/ui/ui-style-system.md) and
 [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) for UI implementation.
-Snapshot restore in a fresh process starts fresh shells; in-process retained PTY
-identity does not imply persisted scrollback/process restoration.
+Snapshot restore in a fresh process starts fresh shells for ordinary terminal
+leaves. Managed leaves retain a versioned agent intent and opaque native locator;
+the injected factory restores that exact target, or preserves an unavailable
+managed tab instead of guessing `Last`/starting a shell. Pending/failed restores
+keep the original leaf. Native selection changes update the leaf independently
+of output, including hidden retained workspaces; dirty metadata is acknowledged
+only after capture admission and retried after refusal. Normal close refreshes
+managed leaves once more before terminal shutdown without recapturing Session
+leaves. These records restore native session history, not the old PTY, working
+state, scrollback or a replayed prompt.
 
 ## Tests and scoped checks
 
 - [Panel tests](src/panel/tests.rs) cover withheld
   physical starts, dead entities, dropped foreground tasks and remount identity.
+- [Managed restore tests](src/panel/tests/restore.rs) cover pending/failure leaf
+  retention, observed versus unavailable locators and capture acknowledgement.
+  [Application controls](../ui-app/src/app/tests/selected_controls/terminal_close.rs)
+  exercise exact saved-target dispatch through real Dock restoration; the
+  [native-close control](../ui-app/src/app/tests/selected_controls/native_close.rs)
+  covers a selection change after close preparation and before PTY shutdown.
 - [Lifecycle tests](src/lifecycle/tests.rs) cover
   registry reuse, retiring close, detached/workspace reconciliation, launch
   admission, pending starts and aggregated cleanup under one shared deadline.
@@ -103,6 +141,13 @@ identity does not imply persisted scrollback/process restoration.
   [encoding tests](src/panel/mouse/tests.rs) cover wire formats and limits.
   [Backend PTY tests](../backend/src/terminal/tests.rs) separately verify that
   these reports reach an actual child process unchanged.
+- [Title tests](src/panel/tests/title.rs) verify name/status updates without
+  terminal output, bottom-right badge placement, unchanged viewport height,
+  quiet settlement, all four product marks, light/dark themes, narrow/wide
+  windows, English/Chinese labels and rem scaling. They render the real panel
+  title, not a complete production Dock. [Status-policy tests](src/panel/activity/tests.rs)
+  cover failure/coverage precedence; [shared-dot tests](../ui-component/src/activity/tests.rs)
+  cover reduced-motion scheduling.
 - [Paint tests](src/panel/tests/paint.rs) exercise dense viewport redraws and
   shaping reuse; [cache tests](src/panel/paint/tests.rs) cover style keys,
   eviction and retained-text bounds. Timing output is diagnostic, not a flaky

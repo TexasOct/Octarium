@@ -1,7 +1,7 @@
 //! Terminal runtime double shared by this crate's unit-test modules.
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Instant,
@@ -31,6 +31,7 @@ pub(crate) struct Fixture {
     shutdown_deadlines: Mutex<Vec<Instant>>,
     shutdown_failure: Mutex<Option<String>>,
     writes: Mutex<Vec<Vec<u8>>>,
+    agent: Mutex<Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>>>,
 }
 impl Fixture {
     pub(crate) fn new() -> Self {
@@ -49,6 +50,7 @@ impl Fixture {
             shutdown_deadlines: Mutex::new(Vec::new()),
             shutdown_failure: Mutex::new(None),
             writes: Mutex::new(Vec::new()),
+            agent: Mutex::new(None),
         }
     }
     pub(crate) fn reap(&self) {
@@ -74,6 +76,12 @@ impl Fixture {
     }
     pub(crate) fn writes(&self) -> Vec<Vec<u8>> {
         self.writes.lock().unwrap().clone()
+    }
+    pub(crate) fn set_agent_snapshot(
+        &self,
+        snapshot: minipi_api::terminal_agents::TerminalAgentSnapshot,
+    ) {
+        *self.agent.lock().unwrap() = Some(Arc::new(snapshot));
     }
     pub(crate) fn fail_shutdown(&self, failure: &str) {
         *self.shutdown_failure.lock().unwrap() = Some(failure.into());
@@ -107,6 +115,9 @@ impl TerminalRuntime for Fixture {
     }
     fn cleanup_finished(&self) -> bool {
         self.reaped.load(Ordering::SeqCst)
+    }
+    fn agent_snapshot(&self) -> Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>> {
+        self.agent.lock().unwrap().clone()
     }
     fn write(&self, bytes: Vec<u8>) -> Result<(), String> {
         self.writes.lock().unwrap().push(bytes);

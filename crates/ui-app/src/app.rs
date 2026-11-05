@@ -28,7 +28,7 @@ pub fn init(cx: &mut gpui_kit::App) {
 type WindowNavigationRequest<V> =
     fn(&mut V, minipi_ui_workspace::navigation::NavigationIntent, &mut Window, &mut Context<V>);
 
-type SessionScopeCapture<V> = fn(&mut V, &std::rc::Rc<()>, &mut Context<V>);
+type SessionScopeCapture<V> = fn(&mut V, &std::rc::Rc<()>, &mut Context<V>) -> bool;
 
 type NativeCreateAt<V> = fn(
     &mut V,
@@ -1344,6 +1344,14 @@ where
             return;
         }
         let result = match intent {
+            crate::client::MaterialIntent::NewTerminalAgent { target, kind } => self
+                .mount_terminal_agent(
+                    minipi_domain::workspace::WorkspaceTerminalId::new(),
+                    terminals::Placement::New(target),
+                    Some(kind),
+                    window,
+                    cx,
+                ),
             crate::client::MaterialIntent::NewSession { target } => {
                 self.create_session_at(target, window, cx)
             }

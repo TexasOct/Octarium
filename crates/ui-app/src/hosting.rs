@@ -64,6 +64,37 @@ pub(crate) struct SessionClose {
 mod subagents;
 pub(crate) use subagents::SuspendedPresentations;
 
+fn with_terminal_agent_actions(
+    mut actions: Vec<DockAction>,
+    callbacks: &crate::client::MaterialCallbacks,
+) -> Vec<DockAction> {
+    use minipi_api::terminal_agents::TerminalAgentKind as Kind;
+    for (id, kind) in [
+        ("new-terminal-claude-code", Kind::ClaudeCode),
+        ("new-terminal-opencode", Kind::OpenCode),
+        ("new-terminal-codex", Kind::Codex),
+        ("new-terminal-pi", Kind::Pi),
+    ] {
+        let callbacks = callbacks.clone();
+        actions.push(
+            DockAction::new(
+                id,
+                kind.name(),
+                gpui_kit::component::IconName::SquareTerminal,
+                move |target, window, cx| {
+                    (callbacks.0)(
+                        crate::client::MaterialIntent::NewTerminalAgent { target, kind },
+                        window,
+                        cx,
+                    )
+                },
+            )
+            .with_icon_data(minipi_ui_terminal::brand::svg(kind)),
+        );
+    }
+    actions
+}
+
 pub struct SelectedFeatures {
     pub(crate) syntax_binding: Option<(std::path::PathBuf, minipi_ui_syntax::SyntaxAppearance)>,
     pub(crate) navigation_subscription: Option<gpui_kit::Subscription>,
@@ -149,24 +180,27 @@ impl SelectedFeatures {
                 )
                 .with_shortcut(Shortcut::NewAgent),
             ),
-            vec![
-                DockAction::new(
-                    "new-terminal",
-                    TERMINAL_LABEL,
-                    gpui_kit::component::IconName::SquareTerminal,
-                    move |target, window, cx| {
-                        (create_terminal.0)(
-                            crate::client::MaterialIntent::NewTerminal { target },
-                            window,
-                            cx,
-                        )
-                    },
-                )
-                .with_shortcut(Shortcut::NewTerminal),
-                subagents
-                    .action("Subagents".into())
-                    .with_shortcut(Shortcut::OpenSubagents),
-            ],
+            with_terminal_agent_actions(
+                vec![
+                    DockAction::new(
+                        "new-terminal",
+                        TERMINAL_LABEL,
+                        gpui_kit::component::IconName::SquareTerminal,
+                        move |target, window, cx| {
+                            (create_terminal.0)(
+                                crate::client::MaterialIntent::NewTerminal { target },
+                                window,
+                                cx,
+                            )
+                        },
+                    )
+                    .with_shortcut(Shortcut::NewTerminal),
+                    subagents
+                        .action("Subagents".into())
+                        .with_shortcut(Shortcut::OpenSubagents),
+                ],
+                &callbacks,
+            ),
         );
         let dock = DockHost::new("workspace-dock", registry, actions.clone(), window, cx);
         // Each pane owns its tab row, including the unsplit center pane.
@@ -313,24 +347,27 @@ impl SelectedFeatures {
                 )
                 .with_shortcut(Shortcut::NewAgent),
             ),
-            vec![
-                DockAction::new(
-                    "new-terminal",
-                    TERMINAL_LABEL,
-                    gpui_kit::component::IconName::SquareTerminal,
-                    move |target, window, cx| {
-                        (terminal.0)(
-                            crate::client::MaterialIntent::NewTerminal { target },
-                            window,
-                            cx,
-                        )
-                    },
-                )
-                .with_shortcut(Shortcut::NewTerminal),
-                self.subagents
-                    .action(i18n.tr(MessageId::SubagentsTitle, &[]))
-                    .with_shortcut(Shortcut::OpenSubagents),
-            ],
+            with_terminal_agent_actions(
+                vec![
+                    DockAction::new(
+                        "new-terminal",
+                        TERMINAL_LABEL,
+                        gpui_kit::component::IconName::SquareTerminal,
+                        move |target, window, cx| {
+                            (terminal.0)(
+                                crate::client::MaterialIntent::NewTerminal { target },
+                                window,
+                                cx,
+                            )
+                        },
+                    )
+                    .with_shortcut(Shortcut::NewTerminal),
+                    self.subagents
+                        .action(i18n.tr(MessageId::SubagentsTitle, &[]))
+                        .with_shortcut(Shortcut::OpenSubagents),
+                ],
+                &self.callbacks,
+            ),
         );
         self.actions.set_labels(
             i18n.tr(MessageId::WorkspacePanelOptions, &[]),

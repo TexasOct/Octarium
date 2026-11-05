@@ -27,6 +27,7 @@ pub(super) struct Work {
     log_phase: &'static str,
     log_reason: &'static str,
     extra: Vec<ScopeCapture>,
+    terminal_checkpoints: Vec<WorkspaceCapture>,
 }
 struct ScopeCapture {
     capture: Option<WorkspaceCapture>,
@@ -103,9 +104,9 @@ where
                 .update(cx, |settings, cx| settings.save_failed(error, cx));
         }
     }
-    fn persist_session_scope(&mut self, scope: &std::rc::Rc<()>, cx: &mut Context<Self>) {
+    fn persist_session_scope(&mut self, scope: &std::rc::Rc<()>, cx: &mut Context<Self>) -> bool {
         if self.closing || self.removal.is_some() || self.native_close.is_some() {
-            return;
+            return false;
         }
         let capture = if self
             .selected_scope
@@ -122,7 +123,7 @@ where
                 .map(|resident| Self::capture_features(&resident.features, resident.panels, cx))
         };
         let Some(capture) = capture else {
-            return;
+            return false;
         };
         let Some(resources) = self
             .startup
@@ -130,11 +131,15 @@ where
             .and_then(|s| s.resources_mut())
             .and_then(|s| s.resources.as_mut())
         else {
-            return;
+            return false;
         };
-        if let Err(error) = resources.schedule_workspace_capture(capture) {
-            self.settings
-                .update(cx, |settings, cx| settings.save_failed(error, cx));
+        match resources.schedule_workspace_capture(capture) {
+            Ok(_) => true,
+            Err(error) => {
+                self.settings
+                    .update(cx, |settings, cx| settings.save_failed(error, cx));
+                false
+            }
         }
     }
     pub fn apply_native_preferences(
@@ -338,6 +343,26 @@ where
                         if let Some(features) = &mut self.selected {
                             features.subagents.hide_presentations(cx);
                         }
+                        // Agents can select another native session while Session
+                        // close receipts are pending. Refresh only their leaves in
+                        // the original captures immediately before PTY shutdown.
+                        for original in &mut work.terminal_checkpoints {
+                            let mut capture = original.clone();
+                            if self.terminals.refresh_restore_capture(
+                                &capture.layout.workspace,
+                                &mut capture.layout.dock,
+                                cx,
+                            ) {
+                                self.startup
+                                    .as_mut()
+                                    .and_then(|s| s.resources_mut())
+                                    .and_then(|s| s.resources.as_mut())
+                                    .ok_or("startup resources unavailable")?
+                                    .schedule_workspace_capture(capture.clone())?;
+                                *original = capture;
+                            }
+                        }
+                        work.terminal_checkpoints.clear();
                         work.log_phase = "files";
                         work.release_files(window, cx)?;
                         work.log_phase = "publication";
@@ -620,6 +645,7 @@ where
                 log_phase: "preparation",
                 log_reason: "unknown",
                 extra: Vec::new(),
+                terminal_checkpoints: Vec::new(),
             };
             if let Some(features) = &self.selected
                 && targets.is_none_or(|targets| {
@@ -844,7 +870,13 @@ where
             }
             work.log_phase = "persistence";
             for scope in &mut work.extra {
-                if let Some(capture) = scope.capture.take() {
+                if let Some(mut capture) = scope.capture.take() {
+                    self.terminals.refresh_restore_capture(
+                        &capture.layout.workspace,
+                        &mut capture.layout.dock,
+                        cx,
+                    );
+                    work.terminal_checkpoints.push(capture.clone());
                     self.startup
                         .as_mut()
                         .and_then(|s| s.resources_mut())
@@ -859,7 +891,13 @@ where
                 files.preflight(cx).map_err(|error| (error, false))?;
             }
             work.log_phase = "persistence";
-            if let Some(capture) = work.capture.take() {
+            if let Some(mut capture) = work.capture.take() {
+                self.terminals.refresh_restore_capture(
+                    &capture.layout.workspace,
+                    &mut capture.layout.dock,
+                    cx,
+                );
+                work.terminal_checkpoints.push(capture.clone());
                 self.startup
                     .as_mut()
                     .and_then(|s| s.resources_mut())

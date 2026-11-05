@@ -5,6 +5,8 @@ use crate::test_support::Fixture;
 
 mod mouse;
 mod paint;
+mod restore;
+mod title;
 
 struct Factory(Arc<Fixture>);
 struct FailedFactory;

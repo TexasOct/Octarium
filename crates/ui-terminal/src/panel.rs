@@ -21,6 +21,7 @@ use gpui_kit::{
 use minipi_ui_theme as theme;
 
 use crate::{
+    brand,
     domain::{
         settings::locale::SupportedLocale,
         workspace::{TERMINAL_PANEL_NAME, WorkspacePanelPayload, WorkspaceTerminalId},
@@ -32,6 +33,7 @@ use crate::{
     runtime::{TerminalFactory, TerminalRuntime, TerminalSize},
 };
 
+mod activity;
 mod input;
 mod mouse;
 mod paint;
@@ -42,6 +44,10 @@ pub struct TerminalPanel<R: TerminalRuntime> {
     id: WorkspaceTerminalId,
     focus: FocusHandle,
     runtime: Option<Arc<R>>,
+    managed: Option<minipi_api::terminal_agents::TerminalAgentRestore>,
+    saved_locator: Option<String>,
+    saved_leaf: Option<PanelState>,
+    restore_dirty: bool,
     start_task: Option<Task<()>>,
     settlement: crate::settlement::StartSettlement<R>,
     closing: bool,
@@ -93,6 +99,26 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
         panel
     }
 
+    /// Retains managed intent even while launch is pending or fails.
+    pub fn new_managed(
+        id: WorkspaceTerminalId,
+        root: PathBuf,
+        factory: impl TerminalFactory<Runtime = R>,
+        restore: minipi_api::terminal_agents::TerminalAgentRestore,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut panel = Self::new(id, root, factory, window, cx);
+        panel.saved_locator = restore.locator().map(str::to_owned);
+        panel.managed = Some(restore);
+        panel.restore_dirty = true;
+        panel
+    }
+    /// A pending or failed restore must round-trip its original dock leaf.
+    /// Successful runtime adoption returns ownership to the live panel dump.
+    pub fn preserve_saved_leaf(&mut self, leaf: PanelState) {
+        self.saved_leaf = Some(leaf);
+    }
     fn starting(
         id: WorkspaceTerminalId,
         launch: crate::settlement::StartSettlement<R>,
@@ -107,6 +133,7 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
                     Ok(runtime) => {
                         if !panel.closing && !panel.settlement.closing() {
                             panel.runtime = Some(runtime);
+                            panel.saved_leaf = None;
                         }
                     }
                     Err(error) => panel.error = Some(error),
@@ -125,6 +152,10 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
             id,
             focus: cx.focus_handle(),
             runtime: None,
+            managed: None,
+            saved_locator: None,
+            saved_leaf: None,
+            restore_dirty: false,
             start_task: None,
             settlement: crate::settlement::StartSettlement::pending(),
             closing: false,
@@ -218,6 +249,14 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
     /// Claim the one automatic close owed by an observed shell exit. The caller
     /// turns the first `true` into the same owner request as the tab control.
     pub fn claim_exit_close(&mut self) -> bool {
+        if self.managed.is_some()
+            || self
+                .runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.agent_snapshot().is_some())
+        {
+            return false;
+        }
         if self.closing || self.exit_close_claimed || !self.exited() {
             return false;
         }
@@ -236,6 +275,26 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
     }
     pub fn focus_panel(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+    }
+    /// Called independently of output polling, including for hidden workspaces.
+    pub fn restore_changed(&mut self) -> bool {
+        if let Some(snapshot) = self
+            .runtime
+            .as_ref()
+            .and_then(|r| r.agent_snapshot())
+            .filter(|s| s.resume_observed)
+            && let Some(managed) = &self.managed
+            && snapshot.resume_locator != self.saved_locator
+        {
+            self.saved_locator = snapshot.resume_locator.clone();
+            self.managed = Some(managed.clone().with_locator(self.saved_locator.clone()));
+            self.restore_dirty = true;
+        }
+        self.restore_dirty
+    }
+    /// A capture admission, not a poll or PTY event, consumes metadata dirtiness.
+    pub fn acknowledge_restore_capture(&mut self) {
+        self.restore_dirty = false;
     }
     pub fn poll(&mut self, cx: &mut Context<Self>) -> bool {
         let changed = self
@@ -294,11 +353,62 @@ impl<R: TerminalRuntime> BasePanel for TerminalPanel<R> {
         false
     }
     fn dump(&self, _: &App) -> PanelState {
-        minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Terminal(self.id.clone()))
+        if let Some(leaf) = &self.saved_leaf {
+            return leaf.clone();
+        }
+        let payload = match &self.managed {
+            Some(restore) => {
+                let locator = self
+                    .runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.agent_snapshot())
+                    .filter(|snapshot| snapshot.resume_observed)
+                    .map(|snapshot| snapshot.resume_locator.clone())
+                    .unwrap_or_else(|| restore.locator().map(str::to_owned));
+                WorkspacePanelPayload::ManagedTerminal {
+                    id: self.id.clone(),
+                    restore: restore.clone().with_locator(locator),
+                }
+            }
+            None => WorkspacePanelPayload::Terminal(self.id.clone()),
+        };
+        minipi_ui_framework::encode_panel_state(&payload)
     }
 }
 impl<R: TerminalRuntime> Panel for TerminalPanel<R> {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(agent) = self
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.agent_snapshot())
+        {
+            let name = SharedString::from(
+                agent
+                    .session_name
+                    .clone()
+                    .unwrap_or_else(|| agent.kind.name().into()),
+            );
+            return div()
+                .h_flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(6.))
+                .child(self.agent_icon(&agent, cx))
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "terminal-agent-name-{}",
+                            self.id.as_str()
+                        )))
+                        .min_w_0()
+                        .truncate()
+                        .aria_label(name.clone())
+                        .aria_value(name.clone())
+                        .child(name)
+                        .test_support(),
+                )
+                .into_any_element();
+        }
         let title = self
             .runtime
             .as_ref()
@@ -322,11 +432,17 @@ impl<R: TerminalRuntime> Render for TerminalPanel<R> {
             .error
             .clone()
             .or_else(|| self.runtime.as_ref().and_then(|runtime| runtime.error()));
+        let agent = self
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.agent_snapshot());
         let status = if let Some(reason) = status {
             Some(copy(
                 MessageId::TerminalFailed,
                 &[("reason", UiValue::Text(reason))],
             ))
+        } else if agent.is_some() {
+            None
         } else if self
             .runtime
             .as_ref()
