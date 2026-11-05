@@ -239,7 +239,9 @@ revalidated before mutation; cached discovery cannot resolve an uncertain setter
 Explicit connection and first-send bootstrap reuse runtime-intent and original
 prompt ownership, never render-time process creation. Internal runtime-mutex
 contention retains only known-unsent selection/levels/history reads under their
-original lease, selection context and absolute deadline. Bootstrap receipts are
+original lease, selection context and absolute deadline. A fenced settings setter
+may wait out that same internal lock turn for at most 250 ms before it produces a
+receipt; it never waits after a receipt or retries an adapter refusal. Bootstrap receipts are
 stamped only on actual acceptance. Adapter refusals are not retried; accepted
 reads, setters and prompts are not replayed by this mechanism.
 

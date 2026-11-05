@@ -221,3 +221,31 @@ fn an_empty_poll_batch_clears_the_in_flight_marker() {
         "polling resumes on the next drain"
     );
 }
+
+/// A fenced settings setter waits briefly for an internal runtime-lock turn
+/// instead of surfacing Busy before admission. The lock is never released by the
+/// retry itself; only the structuring test releases it.
+#[test]
+fn settings_setter_waits_out_internal_runtime_lock_before_admission() {
+    let mut probe = Harness::new();
+    let id = SessionId::new("setter-contention");
+    probe.open(&id.0);
+    probe.run_start(&id);
+    let runtime = probe.service.test_runtime();
+    let guard = runtime.lock().expect("fake runtime");
+    let Harness {
+        mut service, _root, ..
+    } = probe;
+    let worker = std::thread::spawn(move || {
+        service.send_settings_setter(&id, minipi_agent_protocol::SessionIntent::ReadSelection)
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(
+        !worker.is_finished(),
+        "admission cannot bypass the held runtime lock"
+    );
+    drop(guard);
+    let receipt = worker.join().expect("setter worker").expect("admitted");
+    assert!(!receipt.is_empty());
+    drop(_root);
+}

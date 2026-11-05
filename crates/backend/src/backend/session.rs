@@ -1068,7 +1068,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let result = self
             .state
             .runtime
-            .send_command(&session.session, command)
+            .send_settings_setter(&session.session, command)
             .map_err(|feedback| {
                 if let Some(resource) = self.state.sessions.get_mut(&session.session) {
                     resource.settings.fail(

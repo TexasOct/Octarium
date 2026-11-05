@@ -147,6 +147,11 @@ An unattached resource without retained history returns session-scoped NotRunnin
 `History requires an attached runtime`, rather than successful empty history.
 History already retained before release remains queryable through its adapter's
 decoder, including absolute usage. Opening alone is not history-ready evidence.
+ACP startup replay and cold retained history use owner-private temporary SQLite
+backing with a 1 MiB page cache per store, not cumulative session-history
+count/byte limits. Per-notification and individual message/tool limits remain.
+Explicit full-history responses may allocate their requested result; private
+backing is not a claim of constant-memory end-to-end hydration.
 
 `HistoryEntryUpdated` carries a source-owned exact message replacement before
 terminal exit evidence. Generation/owner fences precede adoption. ID, parent,
@@ -154,6 +159,12 @@ role, producer and tool identity must agree; no row, append cursor or leaf is
 advanced. Bounded pending replacements may precede bootstrap and survive stale
 captured reads until the exact replacement is confirmed. This path does not
 weaken ordinary append deduplication or require a new query after exit.
+
+A genuine ACP retained-history storage failure latches one diagnostic and stops
+the source. Later entries in the same drain do not repeat the fault. Preserve
+the original prompt's terminal receipt and preview settlement; do not substitute
+a new prompt, discard custody or return successful truncated history even if the
+underlying storage becomes readable again.
 
 ## 4. Validation and error matrix
 

@@ -70,6 +70,7 @@ struct PromptCompletion {
     stop: Option<String>,
     error: Option<String>,
     source_result: Value,
+    lifecycle_emitted: bool,
     fallback: bool,
     refusal: Option<StreamError>,
     source: Option<Event>,
@@ -523,6 +524,7 @@ impl StreamProjection {
             error,
             source_result: serde_json::to_value(result.as_ref().ok())
                 .map_err(|_| StreamError::InvalidContent)?,
+            lifecycle_emitted: false,
             fallback: false,
             refusal,
             source: None,
@@ -533,6 +535,9 @@ impl StreamProjection {
         &mut self,
         completion: &mut PromptCompletion,
     ) -> Result<(Vec<SessionEvent>, bool), StreamError> {
+        if completion.lifecycle_emitted {
+            return Ok((Vec::new(), true));
+        }
         let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
         if turn.receipt != completion.receipt {
             return Err(StreamError::ReceiptMismatch);
@@ -570,6 +575,7 @@ impl StreamProjection {
             return Ok((events, false));
         }
         self.turn = None;
+        completion.lifecycle_emitted = true;
         Ok((
             vec![
                 SessionEvent::TurnEnd {
@@ -578,7 +584,7 @@ impl StreamProjection {
                 SessionEvent::AgentEnd { will_retry: false },
                 SessionEvent::AgentSettled,
             ],
-            true,
+            false,
         ))
     }
 

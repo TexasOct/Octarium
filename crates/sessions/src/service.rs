@@ -1612,6 +1612,30 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             })
     }
 
+    /// Admits one fenced settings setter across a short runtime-lock turn.
+    ///
+    /// The retry is strictly before runtime effect: [`Self::try_send_command`]
+    /// either registers the original receipt or reports that the internal lock
+    /// was busy. Agent refusals are never replayed. A longer availability
+    /// failure still returns the typed busy refusal.
+    pub fn send_settings_setter(
+        &mut self,
+        id: &SessionId,
+        command: SessionIntent,
+    ) -> Result<String, ExecutionFeedback> {
+        let until = Instant::now() + Duration::from_millis(250);
+        loop {
+            match self.try_send_command(id, command.clone()) {
+                Ok(receipt) => return Ok(receipt),
+                Err(CommandAttemptError::MutexWouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(CommandAttemptError::MutexWouldBlock) => return Err(ExecutionFeedback::Busy),
+                Err(CommandAttemptError::Refused(error)) => return Err(error),
+            }
+        }
+    }
+
     /// Distinguish internal lock contention before any command effect from an
     /// agent refusal. Only the former authorizes a retained unsent read retry.
     pub fn try_send_command(

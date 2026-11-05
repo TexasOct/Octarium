@@ -100,13 +100,18 @@ impl ActivityGroups {
                 continue;
             }
             let start = index;
-            let mut covered_end = source_end(&canonical[start]);
+            let mut covered = source_span(&canonical[start]);
             index += 1;
             while index < canonical.len()
                 && eligible(&canonical[index])
-                && !hidden_boundary(covered_end, &canonical[index], &represented)
+                && !hidden_boundary(covered, &canonical[index], &represented)
             {
-                covered_end = covered_end.max(source_end(&canonical[index]));
+                if let Some((first, last)) = source_span(&canonical[index]) {
+                    covered = Some(match covered {
+                        Some((start, end)) => (start.min(first), end.max(last)),
+                        None => (first, last),
+                    });
+                }
                 index += 1;
             }
             let key = Self::key(&canonical[start]);
@@ -289,19 +294,32 @@ pub(crate) fn viewport_height(
     height
 }
 
-fn source_end(row: &DisplayRow) -> Option<usize> {
-    row.sources.iter().filter_map(|s| s.timeline_index).max()
+fn source_span(row: &DisplayRow) -> Option<(usize, usize)> {
+    let mut indices = row
+        .sources
+        .iter()
+        .filter_map(|source| source.timeline_index);
+    let first = indices.next()?;
+    Some(indices.fold((first, first), |(start, end), index| {
+        (start.min(index), end.max(index))
+    }))
 }
 
 fn hidden_boundary(
-    last: Option<usize>,
+    covered: Option<(usize, usize)>,
     next: &DisplayRow,
     represented: &std::collections::BTreeSet<usize>,
 ) -> bool {
-    let first = next.sources.iter().filter_map(|s| s.timeline_index).min();
-    let (Some(last), Some(first)) = (last, first) else {
+    let (Some((start, end)), Some((first, last))) = (covered, source_span(next)) else {
         return false;
     };
-    first > last.saturating_add(1)
-        && represented.range(last.saturating_add(1)..first).count() != first - last - 1
+    let (before, after) = if first > end {
+        (end, first)
+    } else if last < start {
+        (last, start)
+    } else {
+        return false;
+    };
+    after > before.saturating_add(1)
+        && represented.range(before.saturating_add(1)..after).count() != after - before - 1
 }

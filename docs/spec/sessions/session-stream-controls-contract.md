@@ -236,7 +236,11 @@ request deadline and once-terminal outcome remain independent.
 
 Keep user messages and assistant prose visible. Consecutive visible information
 rows between prose boundaries form an action chain (except the standalone context-compaction item), including leading/trailing
-chains during streaming. A hidden original record remains a grouping boundary.
+chains during streaming. An original record absent from all canonical displayed
+rows remains a grouping boundary. A jump between completion-ordered timeline
+indices is not itself a hidden record: intervening sources represented by another
+visible row, including a paired call/result, do not split the chain. Source-less
+live previews do not create a hidden boundary either.
 Each chain starts collapsed and shows its latest action while active using the existing tool
 typography and hover surface. Group headers show no outcome indicator or
 success/failure/interruption prefix; individual children retain their states. Localize the disclosure and show a separate factual child count, as in the current Quiet preview. Count canonical displayed operations, with a paired call/result counted once; do not count raw envelopes, output lines or example test results. Update the latest action on payload and activity-only events. Keep
@@ -254,7 +258,11 @@ An active Thinking summary already names its action: do not append another
 Thinking label or an empty separator. Localize the group's activity summary
 (e.g. 正在思考), but keep the child record's `Thinking` label in English in every
 UI locale. Preserve real detail/preview values and original child content
-instead of deduplicating translated strings.
+instead of deduplicating translated strings. An ACP thought chunk has no supplied
+per-message running or completion state. Keep it unspecified while its prompt is
+active; another thought, tool result or focus change is not completion evidence.
+The exact matching prompt terminal supplies its final outcome and retires all
+of that prompt's producer previews, including suspended/interleaved messages.
 The expanded chain uses one opaque inset surface and one hairline between child
 rows, rather than a stack of filled payload cards. Individual tool states remain
 visible in the leading slot even on hover. Preserve original payload disclosure,

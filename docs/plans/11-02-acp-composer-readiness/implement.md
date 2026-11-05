@@ -77,12 +77,25 @@ Implemented source paths and deterministic evidence as of this checkpoint:
 - **Historical sessions:** bounded initialize/list-only discovery retains native
   identity and captured process/storage authority. Opening stays dormant; explicit
   reserved runtime admission performs exact load and correlated history bootstrap.
-  Bounded replay preserves chronology, source IDs, tool states and absolute usage.
-  Late retained replacements survive bootstrap races and same-batch physical exit.
+  Private SQLite-backed replay/cold history preserves chronology, source IDs,
+  tool states and absolute usage without cumulative session-history caps. Each
+  store has a 1 MiB page cache; 1 MiB notification and 8 MiB individual
+  message/tool limits remain. Explicit full-history responses may allocate their
+  requested result. Late retained replacements survive bootstrap races and
+  same-batch physical exit. Production completion drains one producer at a time
+  before its original receipt; genuine storage failure reports once and still
+  retires exact previews without erasing other readable cold records.
   No fresh-session fallback or accepted-prompt replay is permitted. Internal
   poll-mutex contention defers only known-unsent settings reads under the original
-  lease/context/deadline; actual refusals are not retried. See the historical-session
+  lease/context/deadline; a fenced settings setter waits out only a short internal
+  runtime-lock turn before any receipt (250 ms) and never replays an agent refusal.
+  Actual refusals are not retried. See the historical-session
   checkpoint in [verification](verification.md) for current checks.
+- **Thinking and action-chain correction:** ACP chunks keep per-message state
+  unspecified until the matching prompt terminal. Tool completion or another
+  thought is not a message-completion signal. Activity chains split at truly
+  hidden source records, not completion-ordered index jumps already represented
+  elsewhere in the visible chain. Original Agent/context styling is unchanged.
 - **P6 remains open:** no current real-provider, native IME/window acceptance or
   complete all-input/full-workspace PASS receipt.
 

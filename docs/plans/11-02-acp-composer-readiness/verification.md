@@ -346,6 +346,79 @@ waived in this presentation-only change. Later workspace targets were not
 reached. The focused green receipts do not make the workspace green or close
 previous provider/native acceptance gates.
 
+## Thinking/action-chain and lifetime-capacity correction (2026-11-05)
+
+The two screenshot paths now have separate source-owned fixes. ACP message and
+thought chunks leave per-message state unspecified; interleaving or tool results
+do not manufacture Running or completion. The exact prompt terminal retires all
+producer previews and supplies their outcomes. Action-chain grouping distinguishes
+truly hidden records from completion-ordered index gaps already represented by
+visible rows, in either source direction. Real hidden records, prose and user
+boundaries remain boundaries. Agent and context-info styling is unchanged.
+
+The `acp_history_capacity` screenshot exposed cumulative session-history limits,
+not a reason to retry the prompt or discard old messages. Startup replay, retained
+history, cold tools and cold message accumulators now use owner-private temporary
+SQLite storage with a 1 MiB page cache per store. The old session-lifetime count
+and aggregate-history limits are gone; the 1 MiB notification and 8 MiB individual
+message/tool limits remain. Explicit full-history and public vector results may
+allocate their requested result, so this is not a constant-memory whole-app claim.
+
+Production completion drains one message at a time, keeping at most three pending
+projected events and publishing the original source receipt after terminal facts.
+A corrupt cold record does not erase other readable records. A retained-history
+storage fault reports once, stops the source and drains original terminal custody;
+a later readable store cannot return successful incomplete history. No prompt
+replay, new-session fallback or timeout-based thought completion was added.
+
+| Fresh check | Result | Evidence |
+| --- | --- | --- |
+| Focused screenshot/capacity controls | PASS, 15/15; 196 unrelated controls filtered | `/tmp/minipi-capacity-focused-final.log` |
+| ACP library | PASS, 39/39 | `/tmp/minipi-capacity-step-unit.log` and `/tmp/minipi-capacity-final-tests.log` |
+| Full ACP/message-owner nextest before final reverse-gap control | PASS, 208/208; 2 provider controls skipped | `/tmp/minipi-capacity-final-owners.log` |
+| Full ACP/message-owner rerun after the setter-contention fix | PASS, 209/209; 2 provider controls skipped | `/tmp/minipi-setter-retry-owners.log` |
+| Deterministic held-runtime-lock setter control | PASS, 1/1 | `/tmp/minipi-setter-retry-test.log` |
+| Workspace check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-setter-retry-check.log`, `/tmp/minipi-setter-retry-clippy.log` |
+| Affected-package doctests | PASS, exit 0; no runnable doctests | `/tmp/minipi-capacity-final-doctests.log` |
+| Active changed-source LSP | No diagnostics; 13/13 confirmed clean, then final five changed paths clean | Active final probes |
+| Whitespace / workspace formatting | PASS; `git diff --check` and `cargo fmt --all -- --check` | `/tmp/minipi-setter-retry-whitespace.log`; final format check |
+| Root-README serial workspace tests | FAIL, exit 101; advanced through ACP settings, stopped at the native child-history notification below | `/tmp/minipi-setter-retry-final-tests.log` |
+
+Large-session coverage includes 4,402 loaded entries crossing the old notification,
+byte and retained-entry limits, full and exact-cursor reads without loss, 600
+thought messages, 1,100 tool identities and a late update to the first tool. A
+2,100-message completion verifies bounded pending events and terminal/source
+ordering. Fault controls preserve readable cold content, retire every exact
+preview once and reject later history reads after retention failure.
+
+The earlier owner and serial runs failed
+`explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation`
+at `crates/acp/tests/backend_registration.rs:533`, with
+`thinking outcome: Ready(Err(BackendError { code: Busy, ... detail: "Busy", ... }))`,
+and the original option mutation in
+`additional_session_options_are_live_fenced_mutations_not_offline_preferences`
+at `crates/acp/tests/backend_registration.rs:616` with the same Busy result.
+The cause was `CommandAttemptError::MutexWouldBlock` from
+`RuntimeService::try_send_command` in `crates/sessions/src/service.rs`:
+the fenced setter surfaced ordinary `ExecutionFeedback::Busy` while the runtime
+pump held its short lock turn. `RuntimeService::send_settings_setter` now retries
+only that pre-effect lock contention for at most 250 ms; it never retries an agent
+refusal or a command with a receipt. The deterministic control in
+`crates/sessions/src/service/tests/controller_polling.rs` holds the runtime
+lock for 20 ms and proves the setter cannot bypass it but also cannot fail merely
+from the turn. Both former failing real controls then passed 20/20 and 12/12 in
+isolation, and the full ACP/message-owner suite passed 209/209 with two provider
+controls skipped. No production assertion was weakened and no prompt is replayed.
+
+The serial workspace run now advanced through the ACP library and integration
+packages, then reached `crates/backend/src/backend/child_history/watch/tests.rs:120`:
+`native notification not delivered: None`. The backend library result was 797
+passed, one failed and one ignored. This is the 5-second native FSEvents
+delivery deadline, not a settings or history-input assertion; it reproduced four
+of four times in isolation and was not retried or waived. The watcher source was
+not changed by this correction. Provider/native acceptance and earlier unresolved
+gates remain open.
+
 ## Remaining acceptance gates
 
 1. Resolve the outstanding workspace failures with their owners and obtain a

@@ -64,7 +64,11 @@ available for late source updates after settlement. Foreign sessions, orphan too
 updates and conflicting terminal receipts are refused. Canonical entries and live
 updates share stable producer identities; consumers must not append a second
 transcript from `Source` notifications. No timer infers completion and no source
-execution duration is fabricated.
+execution duration is fabricated. Message/thought chunks leave per-message state
+unspecified: ACP has not supplied an individual completion fact. Interleaved
+thoughts, prose, focus changes and tool completion do not invent one. The matching
+prompt terminal supplies the final message outcomes and retires every exact
+producer preview.
 
 Codex ACP's unnamed `Think` tool with the source identity
 `guardian_assessment:<reviewId>` is projected as `GuardianReview`, with the neutral
@@ -108,9 +112,10 @@ the registered executable and physical CODEX_HOME are pinned. Foreign locators,
 changed authority and peers without load support are refused, never replaced by a
 new session and never recovered by replaying an accepted prompt.
 
-Load notifications have a separate 4,096-update / 8 MiB replay budget (1 MiB per
-record), closed by the ordered load-response callback rather than a quiet timer.
-The normalized batch is independently bounded to 4,096 entries / 8 MiB. Replay
+Load notifications spill to session-private SQLite storage, independently of the
+ordinary live event queue. The 1 MiB per-notification limit remains; cumulative
+notification count and history size are not session-lifetime capacity limits.
+The ordered load-response callback closes capture, not a quiet timer. Replay
 preserves user/assistant/tool order, stable source identities, original parents,
 explicit tool states, source evidence and absolute usage. It emits no synthetic
 prompt lifecycle or tool completion. Source-only continuation after the load
@@ -207,11 +212,25 @@ configuration operation retain terminal custody until polled. There are at most
 per request) and 16 unpolled decision results, with five-minute request deadlines.
 A separate bounded 34-event terminal ledger preserves settlements, decisions,
 prompt and settings results in receive order under ordinary queue pressure;
-cancellation has its own coalesced channel and reserved runtime receipt. Projection retains at most 512 messages per prompt,
-1024 tool identities and an 8 MiB budget. Overflow latches a failure independently
-of the event queue; accepted events drain before terminal evidence. These limits
-do not bound the SDK's internal transport/frame allocation. Startup defaults to
-30 seconds; drop waits at most 2 seconds for the owned worker.
+cancellation has its own coalesced channel and reserved runtime receipt.
+
+Retained history, cold tool records, cold message accumulators and startup replay
+use owner-private temporary SQLite backing with a 1 MiB page cache per store;
+closing the owner closes the connection and removes its file. There is no
+session-lifetime 512-message, 1,024-tool, 4,096-entry or 8 MiB aggregate-history
+limit. The live message hot set is 16; individual normalized messages and tool
+records still have an 8 MiB working-set limit, and notifications remain limited
+to 1 MiB. A genuine retained-history storage fault latches one advisory and stops
+the source while draining the original prompt's terminal evidence. It cannot
+later return a successful incomplete history.
+
+Production prompt completion drains one message at a time before the original
+source receipt, with at most three pending projected events. A corrupt cold
+record does not erase other readable records, and exact preview IDs still retire
+on failure. Explicit full-history results and public vector-returning projection
+APIs may allocate the requested result; these bounds do not constrain the SDK's
+internal transport/frame allocation. Startup defaults to 30 seconds; drop waits
+at most 2 seconds for the owned worker.
 
 ## Validation
 

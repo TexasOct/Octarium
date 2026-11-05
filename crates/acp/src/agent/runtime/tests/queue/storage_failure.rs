@@ -62,5 +62,37 @@ fn one_broken_history_store_reports_once_and_preserves_prompt_terminal_evidence(
         &envelope.kind,
         AgentEvent::Session(SessionEvent::AgentSettled)
     )));
+    // Even if the underlying records become readable again, the lost interval
+    // cannot be presented as an authoritative, successful partial history.
+    let mut repaired = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Text("readable again".into())],
+        serde_json::Value::Null,
+    );
+    repaired.source_entry_id = Some("broken".into());
+    host.run
+        .as_mut()
+        .unwrap()
+        .history
+        .put_entry(&SessionEntry {
+            meta: EntryMeta::new(Some("broken".into()), None, None, serde_json::Value::Null),
+            kind: SessionEntryKind::Message(repaired),
+        })
+        .unwrap();
+    assert!(
+        host.run
+            .as_ref()
+            .unwrap()
+            .history
+            .entries(None)
+            .unwrap()
+            .is_some()
+    );
+    for anchor in [HistoryAnchor::Head, HistoryAnchor::After("broken".into())] {
+        assert!(matches!(
+            host.send(&session, SessionIntent::ReadHistory { anchor }),
+            Err(AgentCommandError::Stopping { .. })
+        ));
+    }
     host.stop(&session, Duration::from_secs(3));
 }

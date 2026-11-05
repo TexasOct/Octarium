@@ -102,6 +102,21 @@ fn paired_result_source_coverage_survives_observation_order_repositioning() {
 }
 
 #[test]
+fn reordered_sources_still_respect_a_genuinely_hidden_record() {
+    let original = canonical(&[thinking("first"), thinking(""), thinking("last")]);
+    assert_eq!(original.len(), 2);
+    for rows in [original.clone(), original.into_iter().rev().collect()] {
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&rows, |_| false);
+        assert_eq!(
+            groups.headers.len(),
+            2,
+            "hidden source 1 is a boundary in either display order"
+        );
+    }
+}
+
+#[test]
 fn genuine_hidden_records_and_visible_prose_still_separate_action_chains() {
     for boundary in [
         thinking(""),

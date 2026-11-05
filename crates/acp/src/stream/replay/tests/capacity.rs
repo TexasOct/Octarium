@@ -176,8 +176,11 @@ fn completion_stream(
                 "content":{"type":"text","text":format!("thought-{index}")}
             }}))
             .unwrap();
-        for event in stream.projection.notification(&notification).unwrap() {
-            state.apply(event);
+        let events = stream.projection.notification(&notification).unwrap();
+        if count <= 40 {
+            for event in events {
+                state.apply(event);
+            }
         }
     }
     stream.pending.clear();
@@ -217,7 +220,6 @@ fn large_prompt_completion_is_drained_before_its_receipt_without_expanding_the_q
                 if matches!(event, SessionEvent::AgentSettled) {
                     settled += 1;
                 }
-                state.apply(event);
             }
             StreamEvent::Source(Event::PromptFinished { id: 1, .. }) => {
                 assert_eq!((ended, settled), (2100, 1));
