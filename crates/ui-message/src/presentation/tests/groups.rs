@@ -1,0 +1,125 @@
+use std::collections::BTreeMap;
+
+use serde_json::json;
+
+use super::*;
+use crate::{
+    domain::ActivityState,
+    groups::ActivityGroups,
+    presentation::{DisplayKey, DisplayRow},
+};
+
+fn thinking(value: &str) -> TimelineItem {
+    TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::Thinking(value.into())],
+        json!({}),
+    ))
+}
+
+fn canonical(timeline: &[TimelineItem]) -> Vec<DisplayRow> {
+    let mut presentation = Presentation::default();
+    presentation.update_read(read(timeline, &BTreeMap::new()), |_, _| true);
+    presentation.rows
+}
+
+#[test]
+fn reordered_sources_and_live_previews_do_not_invent_hidden_boundaries() {
+    let original = canonical(&[thinking("a"), thinking("b"), thinking("c")]);
+    for order in [[0, 2, 1], [2, 0, 1], [1, 0, 2]] {
+        let mut live = original[0].clone();
+        live.key = DisplayKey(100);
+        for source in &mut live.sources {
+            source.key = crate::presentation::SourceKey(100);
+            source.timeline_index = None;
+        }
+        let rows = vec![
+            original[order[0]].clone(),
+            live,
+            original[order[1]].clone(),
+            original[order[2]].clone(),
+        ];
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&rows, |_| false);
+        assert_eq!(
+            groups.headers.len(),
+            1,
+            "represented source permutation {order:?}"
+        );
+        let group = groups.headers.values().next().unwrap();
+        assert_eq!(group.children.len(), 4);
+        assert_eq!(
+            group.children.iter().map(|row| row.key).collect::<Vec<_>>(),
+            rows.iter().map(|row| row.key).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn paired_result_source_coverage_survives_observation_order_repositioning() {
+    let call = TimelineItem::Message(NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "tool".into(),
+            name: "read".into(),
+            arguments: json!({"path":"file"}),
+            argument_buffer: String::new(),
+        }],
+        json!({}),
+    ));
+    let mut result = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("result".into())],
+        json!({}),
+    );
+    result.tool_call_id = Some("tool".into());
+    result.tool_name = Some("read".into());
+    result.state = Some(ActivityState::Succeeded);
+    let original = canonical(&[
+        thinking("first"),
+        call,
+        TimelineItem::Message(result),
+        thinking("last"),
+    ]);
+    assert_eq!(original.len(), 3);
+    assert_eq!(
+        original[1]
+            .sources
+            .iter()
+            .filter_map(|source| source.timeline_index)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    let rows = vec![
+        original[0].clone(),
+        original[2].clone(),
+        original[1].clone(),
+    ];
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&rows, |_| false);
+    assert_eq!(groups.headers.len(), 1);
+    assert_eq!(groups.headers.values().next().unwrap().children.len(), 3);
+}
+
+#[test]
+fn genuine_hidden_records_and_visible_prose_still_separate_action_chains() {
+    for boundary in [
+        thinking(""),
+        thinking("  "),
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("visible commentary".into())],
+            json!({}),
+        )),
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::User,
+            vec![ContentBlock::Text("next input".into())],
+            json!({}),
+        )),
+    ] {
+        let rows = canonical(&[thinking("first"), boundary, thinking("last")]);
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&rows, |_| false);
+        assert_eq!(groups.headers.len(), 2, "genuine boundary must remain");
+    }
+}

@@ -74,6 +74,16 @@ impl ActivityGroups {
         let surviving_keys = canonical.iter().map(|row| row.key).collect::<HashSet<_>>();
         self.hidden.clear();
         self.locations = vec![Vec::new(); canonical.len()];
+        // Observation order can differ from canonical completion order. A gap
+        // is hidden only if its source is absent, not merely displayed later.
+        let represented: std::collections::BTreeSet<_> = canonical
+            .iter()
+            .flat_map(|row| {
+                row.sources
+                    .iter()
+                    .filter_map(|source| source.timeline_index)
+            })
+            .collect();
         let eligible = |row: &DisplayRow| {
             matches!(&row.body, DisplayBody::Information(info)
             if !matches!(info.kind, super::presentation::InformationKind::Compaction
@@ -94,7 +104,7 @@ impl ActivityGroups {
             index += 1;
             while index < canonical.len()
                 && eligible(&canonical[index])
-                && !hidden_boundary(covered_end, &canonical[index])
+                && !hidden_boundary(covered_end, &canonical[index], &represented)
             {
                 covered_end = covered_end.max(source_end(&canonical[index]));
                 index += 1;
@@ -283,7 +293,15 @@ fn source_end(row: &DisplayRow) -> Option<usize> {
     row.sources.iter().filter_map(|s| s.timeline_index).max()
 }
 
-fn hidden_boundary(last: Option<usize>, next: &DisplayRow) -> bool {
+fn hidden_boundary(
+    last: Option<usize>,
+    next: &DisplayRow,
+    represented: &std::collections::BTreeSet<usize>,
+) -> bool {
     let first = next.sources.iter().filter_map(|s| s.timeline_index).min();
-    matches!((last, first), (Some(last), Some(first)) if first > last + 1)
+    let (Some(last), Some(first)) = (last, first) else {
+        return false;
+    };
+    first > last.saturating_add(1)
+        && represented.range(last.saturating_add(1)..first).count() != first - last - 1
 }

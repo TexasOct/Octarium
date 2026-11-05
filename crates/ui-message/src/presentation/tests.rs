@@ -1,5 +1,6 @@
 //! Private cache invariants use borrowed domain inputs without a session host.
 mod execution_state;
+mod groups;
 mod hooks;
 mod live;
 mod order;
