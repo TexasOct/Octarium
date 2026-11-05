@@ -40,6 +40,7 @@ use super::{
     runtime::host::{DeferredIntent, PendingCommand, PromptReceipt, SessionRuntimeHost},
 };
 use crate::{
+    agents::SessionAgentDirectory,
     domain::{SessionId, SessionSummary},
     runtime::{
         EventReadyWake, RuntimeCommandError, RuntimeEvent, RuntimeEventKind, RuntimeStatus,
@@ -62,14 +63,14 @@ pub type HistoryPreviewReader = Arc<
 
 #[derive(Clone)]
 pub struct HistoryPreviewPolicy {
-    pub(crate) max_bytes: u64,
-    pub(crate) reader: Option<HistoryPreviewReader>,
+    pub max_bytes: u64,
+    pub reader: Option<HistoryPreviewReader>,
 }
 
 impl Default for HistoryPreviewPolicy {
     fn default() -> Self {
         Self {
-            max_bytes: crate::files::DEFAULT_HISTORY_PREVIEW_BYTES,
+            max_bytes: minipi_store::files::DEFAULT_HISTORY_PREVIEW_BYTES,
             reader: None,
         }
     }
@@ -155,7 +156,7 @@ pub enum ExecutionReady {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum PromptFailure {
+pub enum PromptFailure {
     Feedback(ExecutionFeedback),
     Input(minipi_domain::session::prompt::PromptInputError),
     StaleGeneration,
@@ -172,7 +173,7 @@ pub struct StartOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum StartAttemptFailure {
+pub enum StartAttemptFailure {
     Failed(String),
     Refused(ExecutionFeedback),
     Retired,
@@ -180,7 +181,7 @@ pub(crate) enum StartAttemptFailure {
 
 /// Startup intent identity is distinct from a worker reservation token.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StartAttemptObservation {
+pub struct StartAttemptObservation {
     started: Instant,
     logged: bool,
     phase: &'static str,
@@ -272,7 +273,7 @@ struct OwnedSession {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReleaseCapture {
+pub struct ReleaseCapture {
     open: bool,
     generation: Option<u64>,
     start: Option<u64>,
@@ -281,14 +282,14 @@ pub(crate) struct ReleaseCapture {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReleaseOwnership {
+pub struct ReleaseOwnership {
     open: bool,
     generation: Option<u64>,
     start: Option<u64>,
     retiring: Option<RetiringStart>,
 }
 
-pub(crate) enum CommandAttemptError {
+pub enum CommandAttemptError {
     MutexWouldBlock,
     Refused(ExecutionFeedback),
 }
@@ -298,7 +299,7 @@ impl From<ExecutionFeedback> for CommandAttemptError {
     }
 }
 
-pub(crate) enum InspectionAttemptError {
+pub enum InspectionAttemptError {
     MutexWouldBlock,
     Refused(BackendError),
 }
@@ -309,7 +310,7 @@ impl From<BackendError> for InspectionAttemptError {
     }
 }
 
-pub(crate) enum CaptureAttemptError {
+pub enum CaptureAttemptError {
     MutexWouldBlock,
     Refused(BackendError),
 }
@@ -328,11 +329,13 @@ struct StopOperation {
     result: Option<Result<(), BackendError>>,
     absent: Option<BackendError>,
     unsubmitted: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     execution: Arc<AtomicU64>,
 }
 
 /// Facts about the original exact-stop owner. 0=queued, 1=entered, 2=returned.
+#[cfg_attr(not(test), allow(dead_code))]
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 pub struct TestStopObservation {
@@ -429,7 +432,8 @@ pub struct RuntimeService<A> {
     /// A claimed poll must leave one maintenance turn after its guard finishes
     /// before drain schedules another producer over the completion barrier.
     poll_maintenance: Option<u64>,
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     poll_after_submit: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Producer enqueue notifications are counted independently of frame tokens.
     event_wake_epoch: Arc<AtomicU64>,
@@ -441,6 +445,7 @@ pub struct RuntimeService<A> {
     unsubmitted_stops: VecDeque<(SessionId, u64)>,
     stops: HashMap<(SessionId, u64), StopOperation>,
     stop_order: VecDeque<(SessionId, u64)>,
+    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     test_stop_dispatch: Option<(RuntimeLease, std::sync::mpsc::SyncSender<WorkerJob>)>,
     start_tx: Sender<ProducerResult<StartDelivery>>,
@@ -455,7 +460,7 @@ pub struct RuntimeService<A> {
     history_preview_policy: HistoryPreviewPolicy,
     agent_catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
     agent_profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
-    agents: Option<crate::agents::AgentDirectory>,
+    agents: Option<Arc<dyn SessionAgentDirectory>>,
     discovery_executor: Option<WorkerSpawner>,
     worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     event_ready_wake: Arc<Mutex<Option<EventReadyWake>>>,
@@ -465,7 +470,7 @@ pub struct RuntimeService<A> {
     setup_rx: Receiver<ProducerResult<()>>,
 }
 
-pub(crate) enum InspectionTransport {
+pub enum InspectionTransport {
     Session(SessionIntent),
     DiscoverSubagents,
     Subagent(minipi_agent_protocol::SubagentAction),
@@ -485,11 +490,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.logger = logger;
         self
     }
-    #[cfg(test)]
-    pub(crate) fn set_test_logger(&mut self, logger: minipi_logging::Logger) {
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_logger(&mut self, logger: minipi_logging::Logger) {
         self.logger = Some(logger);
     }
-    pub(crate) fn logger(&self) -> Option<&minipi_logging::Logger> {
+    pub fn logger(&self) -> Option<&minipi_logging::Logger> {
         self.logger.as_ref()
     }
     fn log_diagnostic_snapshot(&mut self) {
@@ -674,7 +680,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
         }
     }
-    pub(crate) fn begin_retirement(&mut self) {
+    pub fn begin_retirement(&mut self) {
         self.retiring = true;
         for owned in self.sessions.values() {
             if let Some((_, gate)) = &owned.queue_dispatch_gate {
@@ -683,12 +689,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn retirement_started(&self) -> bool {
+    pub fn retirement_started(&self) -> bool {
         self.retiring
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_producer_sequence(&mut self, next: u64) {
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_producer_sequence(&mut self, next: u64) {
         let mut state = self
             .producers
             .try_lock()
@@ -697,8 +704,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         assert!(next >= state.next);
         state.next = next;
     }
-    #[cfg(test)]
-    pub(crate) fn test_unowned_poll(&self) -> Result<(), BackendError> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_unowned_poll(&self) -> Result<(), BackendError> {
         self.poll_tx
             .send(ProducerResult {
                 id: 0,
@@ -707,7 +715,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .map_err(|_| BackendError::new(ErrorCode::Closed, "poll result receiver closed"))
     }
 
-    pub(crate) fn retirement_ready(&self) -> Result<bool, BackendError> {
+    pub fn retirement_ready(&self) -> Result<bool, BackendError> {
         let producers = self.producers.try_lock().map_err(producer_lock_error)?;
         if !producers.running.is_empty() {
             return Ok(false);
@@ -765,7 +773,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             submitted: false,
         })
     }
-    pub(crate) fn retirement_producers_running(&self) -> Result<bool, BackendError> {
+    pub fn retirement_producers_running(&self) -> Result<bool, BackendError> {
         Ok(!self
             .producers
             .try_lock()
@@ -815,7 +823,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             poll_rx,
             poll_in_flight: false,
             poll_maintenance: None,
-            #[cfg(test)]
+            #[cfg_attr(not(test), allow(dead_code))]
+            #[cfg(any(test, feature = "test-support"))]
             poll_after_submit: None,
             event_wake_epoch: Arc::new(AtomicU64::new(0)),
             drained_event_epoch: 0,
@@ -826,6 +835,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             unsubmitted_stops: VecDeque::new(),
             stops: HashMap::new(),
             stop_order: VecDeque::new(),
+            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             test_stop_dispatch: None,
             start_tx,
@@ -850,9 +860,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn permission_consumer(
-        &self,
-    ) -> minipi_domain::session::permission::PermissionConsumer {
+    pub fn permission_consumer(&self) -> minipi_domain::session::permission::PermissionConsumer {
         self.permission_consumer.clone()
     }
     pub fn with_agent_profile(
@@ -865,14 +873,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn agent_profile(&self) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
         self.agent_profile.clone()
     }
-    pub fn with_agent_directory(mut self, agents: Option<crate::agents::AgentDirectory>) -> Self {
+    pub fn with_agent_directory(mut self, agents: Option<Arc<dyn SessionAgentDirectory>>) -> Self {
         self.agents = agents;
         self
     }
-    pub(crate) fn agent_directory(&self) -> Option<crate::agents::AgentDirectory> {
+    pub fn agent_directory(&self) -> Option<Arc<dyn SessionAgentDirectory>> {
         self.agents.clone()
     }
-    pub(crate) fn session_profile(
+    pub fn session_profile(
         &self,
         id: &SessionId,
     ) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
@@ -881,7 +889,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             None => self.agent_profile.clone(),
         }
     }
-    pub(crate) fn session_storage_root(
+    pub fn session_storage_root(
         &self,
         id: &SessionId,
         workspace: &Path,
@@ -891,7 +899,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             None => Ok(self.session_root.clone()),
         }
     }
-    pub(crate) fn session_catalog(
+    pub fn session_catalog(
         &self,
         id: &SessionId,
     ) -> Result<
@@ -903,7 +911,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             None => Ok(self.agent_catalog.clone()),
         }
     }
-    pub(crate) fn opening_catalog(
+    pub fn opening_catalog(
         &self,
         id: &SessionId,
         agent: Option<&str>,
@@ -929,7 +937,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             Ok((agent.map(str::to_owned), self.agent_catalog.clone()))
         }
     }
-    pub(crate) fn bind_selected_agent(
+    pub fn bind_selected_agent(
         &self,
         id: &SessionId,
         agent: Option<&str>,
@@ -1050,7 +1058,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Ok(())
     }
 
-    pub(crate) fn open_with_native(
+    pub fn open_with_native(
         &mut self,
         workspace: WorkspaceKey,
         summary: SessionSummary,
@@ -1092,7 +1100,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Adopt an adapter-confirmed locator only for the current live owner.
     /// A later settings read cannot silently replace an existing native source.
-    pub(crate) fn refresh_native_identity(&mut self, id: &SessionId) -> Option<SessionId> {
+    pub fn refresh_native_identity(&mut self, id: &SessionId) -> Option<SessionId> {
         let identity = self.agent_catalog.confirmed_identity(id)?;
         let owned = self.sessions.get_mut(id)?;
         owned.native = Some(identity.locator.clone());
@@ -1100,7 +1108,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Some(identity.session_id)
     }
 
-    pub(crate) fn native_session_id(&self, id: &SessionId) -> Option<&SessionId> {
+    pub fn native_session_id(&self, id: &SessionId) -> Option<&SessionId> {
         self.sessions
             .get(id)?
             .native_identity
@@ -1108,7 +1116,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .map(|native| &native.session_id)
     }
 
-    pub(crate) fn confirm_native_source(
+    pub fn confirm_native_source(
         &mut self,
         id: &SessionId,
         generation: u64,
@@ -1156,11 +1164,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.agent_catalog = catalog;
         self
     }
-    pub(crate) fn agent_catalog(&self) -> Arc<dyn minipi_agent_protocol::AgentCatalog> {
+    pub fn agent_catalog(&self) -> Arc<dyn minipi_agent_protocol::AgentCatalog> {
         self.agent_catalog.clone()
     }
 
-    pub(crate) fn session_root(&self) -> &Path {
+    pub fn session_root(&self) -> &Path {
         &self.session_root
     }
 
@@ -1171,7 +1179,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self
     }
 
-    pub(crate) fn opening_workers(&self) -> WorkerSpawner {
+    pub fn opening_workers(&self) -> WorkerSpawner {
         self.opening_executor.clone()
     }
 
@@ -1180,7 +1188,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self
     }
 
-    pub(crate) fn history_preview_policy(&self) -> HistoryPreviewPolicy {
+    pub fn history_preview_policy(&self) -> HistoryPreviewPolicy {
         self.history_preview_policy.clone()
     }
 
@@ -1190,7 +1198,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self
     }
 
-    pub(crate) fn discovery_workers(&self) -> WorkerSpawner {
+    pub fn discovery_workers(&self) -> WorkerSpawner {
         self.discovery_executor
             .clone()
             .unwrap_or_else(|| self.opening_workers())
@@ -1240,7 +1248,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .is_some_and(|owned| owned.host.start_token.is_some())
     }
 
-    pub(crate) fn release_capture(&self, id: &SessionId) -> Result<ReleaseCapture, BackendError> {
+    pub fn release_capture(&self, id: &SessionId) -> Result<ReleaseCapture, BackendError> {
         self.try_release_capture(id).map_err(|error| match error {
             CaptureAttemptError::MutexWouldBlock => {
                 BackendError::new(ErrorCode::Busy, "runtime ownership is contended")
@@ -1249,10 +1257,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
-    pub(crate) fn release_ownership(
-        &self,
-        id: &SessionId,
-    ) -> Result<ReleaseOwnership, BackendError> {
+    pub fn release_ownership(&self, id: &SessionId) -> Result<ReleaseOwnership, BackendError> {
         let owned = self.sessions.get(id).ok_or_else(|| {
             BackendError::new(ErrorCode::NotOpen, "runtime authority is not retained")
         })?;
@@ -1264,7 +1269,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
-    pub(crate) fn try_release_capture(
+    pub fn try_release_capture(
         &self,
         id: &SessionId,
     ) -> Result<ReleaseCapture, CaptureAttemptError> {
@@ -1317,7 +1322,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Completes a successful preflight after preparation retires unsent work.
     /// Actual runtime status stays the observed preflight status; commitment
     /// revalidates it. Do not reacquire the runtime mutex after effects begin.
-    pub(crate) fn refresh_prepared_release_capture(
+    pub fn refresh_prepared_release_capture(
         &self,
         id: &SessionId,
         capture: &mut ReleaseCapture,
@@ -1336,7 +1341,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Ok(())
     }
 
-    pub(crate) fn release_result(
+    pub fn release_result(
         &self,
         id: &SessionId,
         generation: u64,
@@ -1346,7 +1351,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// An unsent prompt may wait for this exact automatic stop. This recognizes
     /// retained retirement ownership, not physical worker occupancy or success.
-    pub(crate) fn pending_automatic_retirement(&self, id: &SessionId) -> Option<u64> {
+    pub fn pending_automatic_retirement(&self, id: &SessionId) -> Option<u64> {
         if self.retirement_started() {
             return None;
         }
@@ -1361,6 +1366,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .map(|_| generation)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_idle_stop_pending(&self, id: &SessionId, generation: u64) -> bool {
         self.sessions
@@ -1372,6 +1378,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 .is_some_and(|operation| !operation.unsubmitted && operation.result.is_none())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_observe_stop(&self, lease: &RuntimeLease) -> Option<TestStopObservation> {
         if lease.service != self.service {
@@ -1394,6 +1401,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Capture one original job by exact owner; ordinary polls never use this seam.
+    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_capture_next_stop(
         &mut self,
@@ -1415,7 +1423,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .is_some_and(|generation| self.stops.contains_key(&(id.clone(), generation)))
     }
 
-    pub(crate) fn tick_releases(&mut self, now: Instant) {
+    pub fn tick_releases(&mut self, now: Instant) {
         for ((id, _), operation) in &mut self.stops {
             if operation.result.is_none()
                 && let Some(error) = operation.absent.take()
@@ -1430,7 +1438,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn release_capacity(&self, additional: usize) -> Result<(), BackendError> {
+    pub fn release_capacity(&self, additional: usize) -> Result<(), BackendError> {
         if self
             .stops
             .iter()
@@ -1450,7 +1458,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Accepted-command receipt for a correlated request id, if still pending.
-    pub(crate) fn queue_response_matches(
+    pub fn queue_response_matches(
         &self,
         id: &SessionId,
         request: &str,
@@ -1467,7 +1475,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             })
     }
 
-    pub(crate) fn queue_payload_matches(
+    pub fn queue_payload_matches(
         &self,
         id: &SessionId,
         request: &str,
@@ -1498,13 +1506,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .and_then(|owned| owned.host.correlate(request_id))
     }
 
-    pub(crate) fn set_settings_context(&mut self, id: &SessionId, context: u64) {
+    pub fn set_settings_context(&mut self, id: &SessionId, context: u64) {
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.host.settings_context = context;
         }
     }
 
-    pub(crate) fn history_pending(&self, id: &SessionId) -> bool {
+    pub fn history_pending(&self, id: &SessionId) -> bool {
         self.sessions.get(id).is_some_and(|owned| {
             owned
                 .host
@@ -1514,7 +1522,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
-    pub(crate) fn pending_settings_read(&self, id: &SessionId, context: u64) -> Option<String> {
+    pub fn pending_settings_read(&self, id: &SessionId, context: u64) -> Option<String> {
         self.sessions
             .get(id)?
             .host
@@ -1524,19 +1532,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .map(|(request, _)| request.clone())
     }
 
-    pub(crate) fn has_settings_read(&self, id: &SessionId, request: &str, context: u64) -> bool {
+    pub fn has_settings_read(&self, id: &SessionId, request: &str, context: u64) -> bool {
         self.sessions
             .get(id)
             .and_then(|owned| owned.host.pending.get(request))
             .is_some_and(|receipt| receipt.kind == "get_state" && receipt.context == context)
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_pending_command(
-        &self,
-        id: &SessionId,
-        request: &str,
-    ) -> Option<&PendingCommand> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_pending_command(&self, id: &SessionId, request: &str) -> Option<&PendingCommand> {
         self.sessions
             .get(id)
             .and_then(|owned| owned.host.pending.get(request))
@@ -1558,7 +1563,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Check static implementation support before startup, custody changes or
     /// transport. Direct hosts without a profile retain adapter-owned refusal;
     /// absence is not advertised as support to clients.
-    pub(crate) fn validate_intent(
+    pub fn validate_intent(
         &self,
         id: &SessionId,
         intent: &SessionIntent,
@@ -1609,7 +1614,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Distinguish internal lock contention before any command effect from an
     /// agent refusal. Only the former authorizes a retained unsent read retry.
-    pub(crate) fn try_send_command(
+    pub fn try_send_command(
         &mut self,
         id: &SessionId,
         command: SessionIntent,
@@ -1683,7 +1688,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn queue_control_pending(&self, id: &SessionId) -> bool {
+    pub fn queue_control_pending(&self, id: &SessionId) -> bool {
         self.queue_physical
             .iter()
             .any(|p| &p.lease.session.session == id && !p.pending.is_empty())
@@ -1694,7 +1699,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Eligibility uses service-owned close, release and idle-release intent.
-    pub(crate) fn extension_lifecycle_open(&self, id: &SessionId) -> bool {
+    pub fn extension_lifecycle_open(&self, id: &SessionId) -> bool {
         self.sessions.get(id).is_some_and(|owned| {
             owned.close_open
                 && owned.host.quarantined.is_none()
@@ -1703,7 +1708,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
-    pub(crate) fn validate_subagent_action(
+    pub fn validate_subagent_action(
         &self,
         id: &SessionId,
         action: &minipi_agent_protocol::SubagentAction,
@@ -1733,7 +1738,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Status and the original absolute deadline are checked at transport admission.
-    pub(crate) fn send_inspection_command(
+    pub fn send_inspection_command(
         &mut self,
         lease: &RuntimeLease,
         command: impl Into<InspectionTransport>,
@@ -1748,7 +1753,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             })
     }
 
-    pub(crate) fn native_compact_idle(&self, id: &SessionId) -> bool {
+    pub fn native_compact_idle(&self, id: &SessionId) -> bool {
         self.sessions.get(id).is_some_and(|owned| {
             owned.host.start_token.is_none()
                 && owned.host.pending_prompt.is_none()
@@ -1769,7 +1774,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
-    pub(crate) fn try_send_inspection_command(
+    pub fn try_send_inspection_command(
         &mut self,
         lease: &RuntimeLease,
         command: impl Into<InspectionTransport>,
@@ -1922,14 +1927,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Ok(request)
     }
 
-    pub(crate) fn forget_inspection_discovery(&mut self, id: &SessionId, receipt: &str) {
+    pub fn forget_inspection_discovery(&mut self, id: &SessionId, receipt: &str) {
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.host.pending.remove(receipt);
         }
     }
 
     /// Extension replies never enter the ordinary host pending map.
-    pub(crate) fn deliver_extension_response(
+    pub fn deliver_extension_response(
         &mut self,
         lease: &RuntimeLease,
         response: minipi_agent_protocol::ExtensionReply,
@@ -2036,7 +2041,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             })
     }
 
-    pub(crate) fn try_validate_queue_lifecycle(
+    pub fn try_validate_queue_lifecycle(
         &self,
         lease: &RuntimeLease,
     ) -> Result<(), CaptureAttemptError> {
@@ -2052,7 +2057,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Only an explicitly non-queuing agent may skip clear and queue custody.
     /// An absent profile keeps the legacy adapter-owned admission policy.
-    pub(crate) fn stop_requires_queue_clear(&self, id: &SessionId) -> bool {
+    pub fn stop_requires_queue_clear(&self, id: &SessionId) -> bool {
         use minipi_agent_protocol::Capability;
         self.session_profile(id).is_none_or(|profile| {
             [
@@ -2067,7 +2072,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Actual transport admission and generation check share the supervisor lock.
     /// The host owns all issued IDs; Backend receives no transport receipt.
-    pub(crate) fn send_queue_phase(
+    pub fn send_queue_phase(
         &mut self,
         lease: &RuntimeLease,
         abort: bool,
@@ -2076,7 +2081,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.send_queue_effect(lease, abort, false, deadline)
     }
 
-    pub(crate) fn resume_queue(
+    pub fn resume_queue(
         &mut self,
         lease: &RuntimeLease,
         deadline: Instant,
@@ -2305,7 +2310,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Ok(())
     }
 
-    pub(crate) fn finish_queue_control(&mut self, lease: &RuntimeLease, deadline: Instant) {
+    pub fn finish_queue_control(&mut self, lease: &RuntimeLease, deadline: Instant) {
         if self
             .queue_physical
             .iter()
@@ -2332,7 +2337,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Initial abort authority for a non-queuing Stop, or new user authority after
     /// reconciliation. Never substitute this deadline into an old receipt.
-    pub(crate) fn send_initial_abort(
+    pub fn send_initial_abort(
         &mut self,
         lease: &RuntimeLease,
         deadline: Instant,
@@ -2358,7 +2363,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Transfer correlation before semantic cleanup. No timeout or logical
     /// opening transition can conclude these accepted physical effects.
-    pub(crate) fn detach_queue_receipts(
+    pub fn detach_queue_receipts(
         &mut self,
         lease: &RuntimeLease,
         operation: minipi_api::RequestId,
@@ -2410,7 +2415,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         true
     }
 
-    pub(crate) fn own_queue_control(
+    pub fn own_queue_control(
         &mut self,
         operation: minipi_api::RequestId,
         lease: RuntimeLease,
@@ -2422,7 +2427,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// A fresh Stop waiting for an older detached response must already inhibit
     /// automatic dispatch when that older owner's last response releases its hold.
     /// The successor has its own original deadline, but no send authority yet.
-    pub(crate) fn protect_queue_successor(
+    pub fn protect_queue_successor(
         &mut self,
         operation: minipi_api::RequestId,
         lease: &RuntimeLease,
@@ -2487,7 +2492,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn release_queue_owner(&mut self, lease: &RuntimeLease, deadline: Instant) {
+    pub fn release_queue_owner(&mut self, lease: &RuntimeLease, deadline: Instant) {
         let operation = self
             .queue_owners
             .iter()
@@ -2519,7 +2524,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn retry_queue_custody_releases(&mut self) {
+    pub fn retry_queue_custody_releases(&mut self) {
         let Ok(mut runtime) = self.runtime.try_lock() else {
             return;
         };
@@ -2552,7 +2557,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Some(producers)
     }
 
-    pub(crate) fn completed_queue_drains(&self) -> Vec<(minipi_api::RequestId, RuntimeLease)> {
+    pub fn completed_queue_drains(&self) -> Vec<(minipi_api::RequestId, RuntimeLease)> {
         let Some(_producers) = self.queue_drain_accounting_guard() else {
             return Vec::new();
         };
@@ -2572,11 +2577,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .collect()
     }
 
-    pub(crate) fn finish_queue_drain(
-        &mut self,
-        operation: &minipi_api::RequestId,
-        lease: &RuntimeLease,
-    ) {
+    pub fn finish_queue_drain(&mut self, operation: &minipi_api::RequestId, lease: &RuntimeLease) {
         let Some(index) = self
             .queue_physical
             .iter()
@@ -2591,7 +2592,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn take_detached_queue_response(
+    pub fn take_detached_queue_response(
         &mut self,
         id: &SessionId,
         generation: u64,
@@ -2628,7 +2629,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// A correlated response can arrive in the same turn that observes expiry.
     /// Transfer that already-consumed receipt and proof before terminal cleanup.
-    pub(crate) fn retain_correlated_queue_response(
+    pub fn retain_correlated_queue_response(
         &mut self,
         operation: minipi_api::RequestId,
         lease: RuntimeLease,
@@ -2660,7 +2661,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         serde_json::to_vec(&serde_json::json!({"success":response.success,"queued":response.queued(),"clear":clear})).expect("JSON typed proof serialization").into_boxed_slice()
     }
 
-    pub(crate) fn finish_detached_queue_response(
+    pub fn finish_detached_queue_response(
         &mut self,
         operation: &minipi_api::RequestId,
         lease: &RuntimeLease,
@@ -2707,7 +2708,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn queue_projection(
+    pub fn queue_projection(
         &self,
         key: &minipi_api::identity::SessionKey,
         busy: bool,
@@ -2743,13 +2744,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .collect()
     }
 
-    pub(crate) fn queue_item_ready(&self, id: &SessionId) -> bool {
+    pub fn queue_item_ready(&self, id: &SessionId) -> bool {
         self.sessions
             .get(id)
             .is_some_and(|o| !o.host.pending.values().any(|p| p.kind == "prompt"))
     }
 
-    pub(crate) fn queue_inventory(
+    pub fn queue_inventory(
         &self,
         lease: &RuntimeLease,
     ) -> Vec<(
@@ -2778,7 +2779,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// The queue owner bypasses only its own exclusion marker, never lifecycle
     /// validation. Each replay still has one host-owned transport receipt.
-    pub(crate) fn replay_queue_payload(
+    pub fn replay_queue_payload(
         &mut self,
         lease: &RuntimeLease,
         payload: &super::runtime::host::AcceptedPrompt,
@@ -2949,18 +2950,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Retain the intent behind Backend's opening/source validation.
-    #[cfg(test)]
-    pub(crate) fn hold_prompt(
-        &mut self,
-        id: &SessionId,
-        text: String,
-        queue: bool,
-        mode: ComposerMode,
-    ) {
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_prompt(&mut self, id: &SessionId, text: String, queue: bool, mode: ComposerMode) {
         self.hold_prompt_with_images(id, text, Vec::new(), queue, mode);
     }
 
-    pub(crate) fn hold_prompt_with_images(
+    pub fn hold_prompt_with_images(
         &mut self,
         id: &SessionId,
         text: String,
@@ -2982,7 +2978,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Authorize only the currently retained version after matching reads settle.
-    pub(crate) fn authorize_prompt(&mut self, id: &SessionId, version: u64) {
+    pub fn authorize_prompt(&mut self, id: &SessionId, version: u64) {
         if let Some(owned) = self.sessions.get_mut(id)
             && owned
                 .host
@@ -2994,7 +2990,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn set_prompt_input_policy(
+    pub fn set_prompt_input_policy(
         &mut self,
         id: &SessionId,
         generation: Option<u64>,
@@ -3011,7 +3007,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Mirror synchronized authority without needing the runtime lock to revoke
     /// it. Obtaining a missing generation-local handle may be retried; until
     /// then the producer's default-denied gate cannot dispatch.
-    pub(crate) fn set_queue_dispatch_authority(
+    pub fn set_queue_dispatch_authority(
         &mut self,
         id: &SessionId,
         generation: Option<u64>,
@@ -3055,7 +3051,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn revoke_queue_dispatch(&mut self, id: &SessionId) {
+    pub fn revoke_queue_dispatch(&mut self, id: &SessionId) {
         if let Some((_, gate)) = self
             .sessions
             .get(id)
@@ -3066,7 +3062,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Runtime attachment may progress while Backend projects its ready inputs.
-    pub(crate) fn pause_prompt_delivery(&mut self, paused: bool) {
+    pub fn pause_prompt_delivery(&mut self, paused: bool) {
         self.prompt_delivery_paused = paused;
     }
 
@@ -3630,7 +3626,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Some((text.clone(), images.clone(), *queue, *mode))
     }
 
-    pub(crate) fn matching_prompt_images(
+    pub fn matching_prompt_images(
         &self,
         id: &SessionId,
         message: &minipi_domain::session::message::NormalizedMessage,
@@ -3638,13 +3634,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.sessions.get(id)?.host.matching_prompt_request(message)
     }
 
-    pub(crate) fn consume_prompt_images(&mut self, id: &SessionId, request: &str) {
+    pub fn consume_prompt_images(&mut self, id: &SessionId, request: &str) {
         if let Some(owned) = self.sessions.get_mut(id) {
             owned.host.consume_prompt_request(request);
         }
     }
 
-    pub(crate) fn consume_dispatched_prompt(
+    pub fn consume_dispatched_prompt(
         &mut self,
         id: &SessionId,
         generation: u64,
@@ -3671,7 +3667,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         queued
     }
 
-    pub(crate) fn prompt_image_response(
+    pub fn prompt_image_response(
         &mut self,
         id: &SessionId,
         response: &minipi_agent_protocol::AgentResponse,
@@ -3687,7 +3683,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         None
     }
 
-    pub(crate) fn cleared_prompt_payload(
+    pub fn cleared_prompt_payload(
         &mut self,
         id: &SessionId,
         steering: Vec<String>,
@@ -3699,7 +3695,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .unwrap_or_default()
     }
 
-    pub(crate) fn take_retained_prompt_images(
+    pub fn take_retained_prompt_images(
         &mut self,
         id: &SessionId,
     ) -> Vec<super::runtime::host::AcceptedPrompt> {
@@ -3787,7 +3783,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let tx = self.poll_tx.clone();
         let wake = self.worker_wake.clone();
         let polled_epoch = self.event_wake_epoch.load(Ordering::SeqCst);
-        #[cfg(test)]
+        #[cfg_attr(not(test), allow(dead_code))]
+        #[cfg(any(test, feature = "test-support"))]
         let after_submit = self.poll_after_submit.take();
         self.workers.spawn(Box::new(move || {
             let events = match runtime.lock() {
@@ -3800,7 +3797,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     value: (polled_epoch, events),
                 })
                 .is_ok();
-            #[cfg(test)]
+            #[cfg_attr(not(test), allow(dead_code))]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(after_submit) = after_submit {
                 after_submit();
             }
@@ -4022,12 +4020,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         self.stop_generation_until(id, generation, Instant::now() + STOP_TIMEOUT);
     }
 
-    pub(crate) fn stop_generation_until(
-        &mut self,
-        id: SessionId,
-        generation: u64,
-        deadline: Instant,
-    ) {
+    pub fn stop_generation_until(&mut self, id: SessionId, generation: u64, deadline: Instant) {
         if self.generation(&id) == Some(generation) {
             self.revoke_queue_dispatch(&id);
         }
@@ -4058,6 +4051,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 result: None,
                 absent: None,
                 unsubmitted: true,
+                #[cfg_attr(not(test), allow(dead_code))]
                 #[cfg(any(test, feature = "test-support"))]
                 execution: Arc::new(AtomicU64::new(0)),
             },
@@ -4125,8 +4119,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .get_mut(&(id.clone(), generation))
             .expect("owned stop")
             .unsubmitted = false;
+        #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         let execution = Arc::clone(&self.stops[&(id.clone(), generation)].execution);
+        #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         let capture = if self.test_stop_dispatch.as_ref().is_some_and(|(lease, _)| {
             lease.service == self.service
@@ -4142,6 +4138,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             None
         };
         let job: WorkerJob = Box::new(move || {
+            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             execution.store(1, Ordering::SeqCst);
             let result = match runtime.lock() {
@@ -4231,9 +4228,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             }
             drop(runtime);
             drop(producer);
+            #[cfg_attr(not(test), allow(dead_code))]
             #[cfg(any(test, feature = "test-support"))]
             execution.store(2, Ordering::SeqCst);
         });
+        #[cfg_attr(not(test), allow(dead_code))]
         #[cfg(any(test, feature = "test-support"))]
         if let Some(sender) = capture {
             sender
@@ -4490,17 +4489,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     /// Actual outstanding reservation; a retry without a worker is not a token.
-    pub(crate) fn start_reservation(&self, id: &SessionId) -> Option<u64> {
+    pub fn start_reservation(&self, id: &SessionId) -> Option<u64> {
         self.sessions.get(id)?.host.start_token
     }
 
-    pub(crate) fn start_attempt(&self, id: &SessionId) -> Option<&StartAttemptObservation> {
+    pub fn start_attempt(&self, id: &SessionId) -> Option<&StartAttemptObservation> {
         self.sessions.get(id)?.start_attempt.as_ref()
     }
 
     /// Read-only admission revalidation for an observer of startup ownership.
     /// Does not capture selection, retry, flush a prompt, or access the driver.
-    pub(crate) fn runtime_intent_guard(&self, id: &SessionId) -> Result<(), ExecutionFeedback> {
+    pub fn runtime_intent_guard(&self, id: &SessionId) -> Result<(), ExecutionFeedback> {
         if self.retiring {
             return Err(ExecutionFeedback::Stopping);
         }
@@ -4632,7 +4631,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub(crate) fn delivered_prompt(&self, id: &SessionId) -> Option<(u64, RuntimeLease)> {
+    pub fn delivered_prompt(&self, id: &SessionId) -> Option<(u64, RuntimeLease)> {
         let receipt = self.sessions.get(id)?.host.last_prompt_delivery.as_ref()?;
         Some((
             receipt.version,
@@ -4640,22 +4639,24 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         ))
     }
 
-    pub(crate) fn prompt_failure(&self, id: &SessionId) -> Option<(u64, PromptFailure)> {
+    pub fn prompt_failure(&self, id: &SessionId) -> Option<(u64, PromptFailure)> {
         self.sessions.get(id)?.prompt_failure.clone()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_runtime(&self) -> Arc<Mutex<A>> {
         Arc::clone(&self.runtime)
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_start_retry(&self, id: &SessionId) -> Option<u8> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_start_retry(&self, id: &SessionId) -> Option<u8> {
         self.sessions.get(id)?.host.start_retry
     }
 
     /// Retire unsent work synchronously; cancellation cannot re-arm its worker.
-    pub(crate) fn retire_prompt(&mut self, id: &SessionId) {
+    pub fn retire_prompt(&mut self, id: &SessionId) {
         if let Some(owned) = self.sessions.get_mut(id) {
             if let Some(attempt) = &mut owned.start_attempt
                 && attempt.terminal.is_none()
@@ -4705,7 +4706,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }) || self.retiring_starts.contains_key(id)
     }
 
-    pub(crate) fn settled_idle_candidate(
+    pub fn settled_idle_candidate(
         &mut self,
         id: &SessionId,
         now: Instant,
@@ -4727,11 +4728,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             })
     }
 
-    pub(crate) fn note_settled(
-        &mut self,
-        lease: &RuntimeLease,
-        now: Instant,
-    ) -> Result<(), BackendError> {
+    pub fn note_settled(&mut self, lease: &RuntimeLease, now: Instant) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
         let id = &lease.session.session;
         if self.retiring || !self.extension_lifecycle_open(id) {
@@ -4759,7 +4756,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Ok(())
     }
 
-    pub(crate) fn try_release_settled(
+    pub fn try_release_settled(
         &mut self,
         lease: &RuntimeLease,
         now: Instant,

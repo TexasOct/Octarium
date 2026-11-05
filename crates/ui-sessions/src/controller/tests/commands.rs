@@ -1486,7 +1486,7 @@ fn a_refused_send_keeps_the_draft_and_registers_no_pending_request(cx: &mut Test
     );
     let controller = probe.controller.borrow();
     // B5: the in-flight request table moved to
-    // minipi_backend::sessions::service::RuntimeService; the runtime spy shows
+    // minipi_sessions::service::RuntimeService; the runtime spy shows
     // which commands the Backend actually delivered.
     let command_types = probe
         .owner

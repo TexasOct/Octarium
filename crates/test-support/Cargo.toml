@@ -12,6 +12,7 @@ ui      = ["dep:minipi-ui-theme", "dep:minipi-component", "dep:gpui-kit"]
 gpui-kit                = { workspace = true, features = ["test-support"], optional = true }
 minipi-api.workspace    = true
 minipi-backend          = { workspace = true, features = ["test-support"] }
+minipi-sessions         = { workspace = true, features = ["test-support"] }
 minipi-store.workspace = true
 minipi-component        = { workspace = true, optional = true }
 minipi-domain.workspace = true

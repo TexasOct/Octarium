@@ -58,7 +58,7 @@ target.
 | `minipi-store` (`crates/store`) | UI metadata, drafts, split store paths, atomic writes | `minipi-api`, `minipi-domain` |
 | `minipi-workspaces` (`crates/workspaces`) | Registry, admission tokens, generations | `minipi-api`, `minipi-store` |
 | `minipi-backend-files` (`crates/backend-files`) | File reads/writes, revisions, fences | `minipi-api`, `minipi-store`, `minipi-workspaces` |
-| `minipi-backend-sessions` (`crates/backend-sessions`) | Session lifecycle, projection, persistence timing | `minipi-api`, `minipi-store` |
+| `minipi-sessions` (`crates/sessions`) | Session lifecycle, projection, runtime host, scheduling, session log inventory | `minipi-api`, `minipi-domain`, `minipi-store`, `minipi-logging` |
 
 The daemon (`apps/minipi-daemon`) keeps its own modules for the small services and
 receives the composition that `LocalBackendOwner` performs today:
@@ -108,7 +108,7 @@ Leaves first, so each step deletes code instead of creating a cycle.
 | 1 | `persistence` → `crates/store` | store, draft and path tests |
 | 2 | `workspaces` → `crates/workspaces` | registry and admission tests |
 | 3 | `files` → `crates/backend-files` | file fence and save tests |
-| 4 | `sessions` → `crates/backend-sessions` | session lifecycle and projection tests |
+| 4 | `sessions` → `crates/sessions` | session lifecycle, projection and queue-control tests |
 | 5 | `instrumentation`, `agents`, `terminal`, `git` → daemon modules | their tests move with them; `LocalBackendOwner` keeps calling them |
 | 6 | `backend` module splits into dispatch groups inside the daemon | `crates/backend/tests` |
 | 7 | delete `crates/backend` once the desktop is a protocol client | full workspace gate |
@@ -122,4 +122,5 @@ Step 5 needs the allocator move first: `try_allocate_service_id` lives in
 | Date | State |
 | --- | --- |
 | 2026-11-05 | Daemon owns the backend process: store, agents, owner, `backend.info`, drained shutdown. |
+| 2026-11-05 | Sessions extracted: `sessions.rs` + `sessions/**` moved to `minipi-sessions` (`crates/sessions`). The session log inventory moved with it (step 5 keeps only `agents`, `terminal`, `git`): the cluster uses 22 of its 37 public event/context items and the inventory is one validated list, so splitting it would duplicate specs and change the validated workspace inventory. The backend aliases both internally (`pub(crate) use minipi_sessions as sessions;`, `pub(crate) use minipi_sessions::instrumentation;`); `AgentDirectory` reaches the scheduler through the `SessionAgentDirectory` trait the backend implements. The crate is `minipi-sessions`, not the earlier `minipi-backend-sessions` placeholder. |
 | 2026-11-05 | Locale policy left the backend: it is 50 lines with one consumer, so it lives in `apps/minipi-desktop/src/locale.rs` + `os_locale.rs`. `crates/backend` no longer re-exports it or depends on `sys-locale`, and no `minipi-settings` crate exists. |

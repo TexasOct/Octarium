@@ -4,7 +4,7 @@ name              = "minipi-backend"
 version.workspace = true
 
 [features]
-test-support = ["minipi-store/test-support"]
+test-support = ["minipi-sessions/test-support", "minipi-store/test-support"]
 
 [dependencies]
 alacritty_terminal.workspace    = true
@@ -14,6 +14,7 @@ minipi-agent-protocol.workspace = true
 minipi-api.workspace            = true
 minipi-domain.workspace         = true
 minipi-logging.workspace        = true
+minipi-sessions.workspace       = true
 minipi-store.workspace          = true
 notify                          = "=7.0.0"
 portable-pty.workspace          = true
@@ -22,5 +23,6 @@ tempfile.workspace              = true
 
 [dev-dependencies]
 minipi-pi.workspace    = true
+minipi-sessions        = { workspace = true, features = ["test-support"] }
 minipi-store           = { workspace = true, features = ["test-support"] }
 sha2.workspace         = true

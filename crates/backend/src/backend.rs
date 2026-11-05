@@ -140,7 +140,7 @@ struct Inner {
     permission_consumer: minipi_domain::session::permission::PermissionConsumer,
     terminal_ingress: terminal_agents::Sender,
     terminal_sequence: AtomicU64,
-    agents: Option<crate::agents::AgentDirectory>,
+    agents: Option<Arc<dyn minipi_sessions::agents::SessionAgentDirectory>>,
     workspace: WorkspaceKey,
     profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
     command_started: Arc<Mutex<HashMap<RequestId, std::time::Instant>>>,

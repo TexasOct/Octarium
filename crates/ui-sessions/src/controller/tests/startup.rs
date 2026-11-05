@@ -49,7 +49,7 @@ fn close_during_start_requires_fresh_approval_before_reopen(cx: &mut TestAppCont
     run_jobs(&probe);
     let completed = std::thread::scope(|scope| {
         let (dispatch, receive) =
-            std::sync::mpsc::sync_channel::<minipi_backend::sessions::service::WorkerJob>(1);
+            std::sync::mpsc::sync_channel::<minipi_sessions::service::WorkerJob>(1);
         let (entered, acquired) = std::sync::mpsc::sync_channel(1);
         let (release, resume) = std::sync::mpsc::sync_channel(1);
         let (done, completed) = std::sync::mpsc::sync_channel(1);

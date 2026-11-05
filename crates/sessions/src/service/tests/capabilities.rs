@@ -5,7 +5,7 @@ use minipi_agent_protocol::{
 };
 
 use super::*;
-use crate::sessions::{resource::ComposerMode, runtime::host::AcceptedPrompt};
+use crate::{resource::ComposerMode, runtime::host::AcceptedPrompt};
 
 struct MinimalProfile;
 impl AgentProfile for MinimalProfile {

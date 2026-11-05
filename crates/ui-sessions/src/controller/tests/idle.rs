@@ -34,7 +34,7 @@ fn job_count(probe: &super::Probe) -> usize {
 fn stop_observation(
     probe: &super::Probe,
     lease: &minipi_api::identity::RuntimeLease,
-) -> minipi_backend::sessions::service::TestStopObservation {
+) -> minipi_sessions::service::TestStopObservation {
     probe
         .owner
         .worker
@@ -49,7 +49,7 @@ fn held_idle_job(
     id: &SessionId,
 ) -> (
     minipi_api::identity::RuntimeLease,
-    minipi_backend::sessions::service::WorkerJob,
+    minipi_sessions::service::WorkerJob,
 ) {
     open(probe, cx, &id.0);
     attach(probe, cx, id);

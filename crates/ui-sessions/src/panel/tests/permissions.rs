@@ -20,7 +20,7 @@ use super::{
     SessionPanel, SessionResource, activate, focus_composer, paint, summary, visible_draft,
 };
 
-type Source = minipi_backend::sessions::SessionResource;
+type Source = minipi_sessions::SessionResource;
 fn event(source: &mut Source, kind: AgentEvent) {
     source.route_runtime_event(AgentEnvelope {
         session_id: source.summary().id.clone(),

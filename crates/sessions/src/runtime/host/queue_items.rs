@@ -1,5 +1,5 @@
 use super::SessionRuntimeHost;
-use crate::sessions::ComposerMode;
+use crate::ComposerMode;
 
 #[test]
 fn partial_clear_retains_foreign_caption_occurrences_equal_to_an_original() {

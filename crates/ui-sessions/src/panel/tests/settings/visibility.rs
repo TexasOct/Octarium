@@ -84,7 +84,7 @@ fn session_controls_follow_live_agent_facts_and_stay_visible_while_synchronizing
         });
     }
     source.resource.settings.begin(
-        minipi_backend::sessions::SettingsStage::Synchronizing,
+        minipi_sessions::SettingsStage::Synchronizing,
         std::time::Instant::now(),
     );
     source.publish(&resource, cx);

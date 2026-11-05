@@ -2,7 +2,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::sessions::service::EVENT_QUOTA;
+use crate::service::EVENT_QUOTA;
 
 fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::AtomicUsize>) {
     let id = SessionId::new("budget");

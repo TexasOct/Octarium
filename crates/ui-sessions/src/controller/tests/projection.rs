@@ -429,9 +429,8 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
             );
             assert!(probe.owner.jobs.lock().unwrap().is_empty());
             let start = std::thread::scope(|scope| {
-                let (run, receive) = std::sync::mpsc::sync_channel::<
-                    minipi_backend::sessions::service::WorkerJob,
-                >(1);
+                let (run, receive) =
+                    std::sync::mpsc::sync_channel::<minipi_sessions::service::WorkerJob>(1);
                 let (entered, acquired) = std::sync::mpsc::sync_channel(1);
                 let (release, resume) = std::sync::mpsc::sync_channel(1);
                 struct Release(std::sync::mpsc::SyncSender<()>);

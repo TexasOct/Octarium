@@ -499,7 +499,7 @@ impl SessionResource {
             .observe(minipi_agent_protocol::ObservationOrigin::Synthetic);
         self.note_observed_exit(code, &observation);
     }
-    pub(crate) fn note_observed_exit(
+    pub fn note_observed_exit(
         &mut self,
         code: Option<i32>,
         observation: &minipi_agent_protocol::AgentObservation,

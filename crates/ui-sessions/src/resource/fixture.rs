@@ -12,7 +12,7 @@ use super::SessionResource;
 use crate::domain::SessionSummary;
 
 pub(crate) struct PresentationSource {
-    pub(crate) resource: minipi_backend::sessions::SessionResource,
+    pub(crate) resource: minipi_sessions::SessionResource,
     key: SessionKey,
     service: ServiceId,
     revision: u64,
@@ -34,7 +34,7 @@ impl PresentationSource {
                 session: summary.id.clone(),
             },
             service: ServiceId { backend, epoch: 1 },
-            resource: minipi_backend::sessions::SessionResource::new(summary),
+            resource: minipi_sessions::SessionResource::new(summary),
             revision: 0,
             // This fixture's historical queue tests model a fully capable agent.
             // Capability-limited tests replace this explicit observation.

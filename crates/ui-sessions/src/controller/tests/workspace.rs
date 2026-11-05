@@ -126,7 +126,7 @@ fn workspace_preparation_refuses_actually_running_start_until_close_retires_it(
     super::run_jobs(&probe);
     let start_request = std::thread::scope(|scope| {
         let (run, receive) =
-            std::sync::mpsc::sync_channel::<minipi_backend::sessions::service::WorkerJob>(1);
+            std::sync::mpsc::sync_channel::<minipi_sessions::service::WorkerJob>(1);
         let (entered, acquired) = std::sync::mpsc::sync_channel(1);
         let (release, resume) = std::sync::mpsc::sync_channel(1);
         struct Release(std::sync::mpsc::SyncSender<()>);

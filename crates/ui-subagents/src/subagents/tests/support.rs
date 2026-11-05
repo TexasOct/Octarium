@@ -44,7 +44,7 @@ pub(super) fn toggle_tree(cx: &mut VisualTestContext) {
 pub(super) struct SessionSource {
     backend: Arc<ControlledBackend>,
     sessions: SessionsHandle,
-    authority: minipi_backend::sessions::SessionResource,
+    authority: minipi_sessions::SessionResource,
     key: SessionKey,
 }
 
@@ -80,7 +80,7 @@ impl SessionSource {
         };
         sessions.open_retained_initialized(summary.clone(), None, window, cx);
         backend.complete_open();
-        let authority = minipi_backend::sessions::SessionResource::new(summary);
+        let authority = minipi_sessions::SessionResource::new(summary);
         Self {
             backend,
             sessions,
@@ -101,7 +101,7 @@ impl SessionSource {
     pub(super) fn update<C: gpui_kit::AppContext>(
         &mut self,
         cx: &mut C,
-        apply: impl FnOnce(&mut minipi_backend::sessions::SessionResource),
+        apply: impl FnOnce(&mut minipi_sessions::SessionResource),
     ) {
         apply(&mut self.authority);
         self.publish(cx);

@@ -5,7 +5,7 @@ use std::sync::{
 };
 
 use super::*;
-use crate::sessions::RuntimeAdapter;
+use crate::RuntimeAdapter;
 
 #[test]
 fn claimed_empty_poll_waits_for_original_guard_then_leaves_a_maintenance_turn() {
@@ -324,7 +324,7 @@ fn host_fifo_hold_precedes_clear_and_covers_replay_abort_and_exact_owner_release
         .host
         .pending
         .retain(|_, p| p.kind != "clear_queue");
-    let payload = crate::sessions::runtime::host::AcceptedPrompt {
+    let payload = crate::runtime::host::AcceptedPrompt {
         request_id: "original-queued".into(),
         text: "same payload".into(),
         images: vec![],
@@ -374,7 +374,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
     h.run_start(&id);
     let lease = h.service.lease(&id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
-    let payload = crate::sessions::runtime::host::AcceptedPrompt {
+    let payload = crate::runtime::host::AcceptedPrompt {
         request_id: "queued".into(),
         text: "never leak".into(),
         images: vec![],

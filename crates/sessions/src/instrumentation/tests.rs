@@ -79,7 +79,7 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         };
         assert!(matches!(
             resource.route_runtime_event((event).into()),
-            crate::sessions::resource::RoutedEvent::Applied
+            crate::resource::RoutedEvent::Applied
         ));
     }
     resource.apply_session_event((PiEvent::AgentSettled).into());
@@ -219,7 +219,7 @@ sys.stdout.flush()
                     let before = crate::instrumentation::state(resource.runtime_state());
                     assert!(matches!(
                         resource.route_runtime_event(*event),
-                        crate::sessions::resource::RoutedEvent::Applied
+                        crate::resource::RoutedEvent::Applied
                     ));
                     expected.push((
                         context,
@@ -292,7 +292,7 @@ sys.stdout.flush()
     ));
     assert!(matches!(
         resource.route_runtime_event((stale).into()),
-        crate::sessions::resource::RoutedEvent::Rejected(_)
+        crate::resource::RoutedEvent::Rejected(_)
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     let active = logger.diagnostic_observation();
@@ -562,7 +562,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.attach_runtime(1).unwrap();
     if matches!(
         resource.request_close(Instant::now()),
-        crate::sessions::resource::CloseRequest::AwaitDecision
+        crate::resource::CloseRequest::AwaitDecision
     ) {
         resource.confirm_stop_and_close(Instant::now()).unwrap();
     }
@@ -599,7 +599,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     };
     assert!(matches!(
         resource.route_runtime_event((event).into()),
-        crate::sessions::resource::RoutedEvent::Rejected(_)
+        crate::resource::RoutedEvent::Rejected(_)
     ));
     let messages: Vec<_> = resource
         .conversation()

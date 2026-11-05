@@ -41,7 +41,7 @@ fn neutral_unknown_origin_survives_routing_without_decoding_native_type() {
 
 #[test]
 fn agent_end_and_compaction_preserve_busy_until_actual_settlement() {
-    use crate::sessions::resource::routing::runtime_state_after;
+    use crate::resource::routing::runtime_state_after;
 
     let mut state = RuntimeState::Running;
     for (event, expected) in [

@@ -97,7 +97,8 @@ impl std::error::Error for RuntimeAttachError {}
 
 /// Identity of the timeline row a scroll view is anchored to.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct ScrollAnchor {
     /// Stable identity of the anchored timeline item. Item identity is the
     /// authoritative part of the anchor.
@@ -117,13 +118,15 @@ pub(crate) struct ScrollAnchor {
 /// changes. The retained panel's `MessageScrollerState` owns the live viewport;
 /// this model does not restore a row or promise any pixel-offset persistence.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct TimelineScrollState {
     follow_tail: bool,
     anchor: Option<ScrollAnchor>,
 }
 
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 impl Default for TimelineScrollState {
     fn default() -> Self {
         Self {
@@ -133,7 +136,8 @@ impl Default for TimelineScrollState {
     }
 }
 
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 impl TimelineScrollState {
     /// True while the viewport tracks new timeline items.
     pub(crate) fn is_following_tail(&self) -> bool {
@@ -277,7 +281,8 @@ struct WorkspacePreparation {
 }
 
 /// Test-only progress simulation; the controller uses supervisor stop outcomes.
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CloseProgress {
     NotClosing,
@@ -328,10 +333,10 @@ pub enum RoutedEvent {
 
 /// Private identity allocation; retains no resource or execution authority.
 #[derive(Clone, Debug)]
-pub(crate) struct RetainedOwner(std::sync::Arc<()>);
+pub struct RetainedOwner(std::sync::Arc<()>);
 
 impl RetainedOwner {
-    pub(crate) fn same_owner(&self, other: &Self) -> bool {
+    pub fn same_owner(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
@@ -371,7 +376,8 @@ pub struct SessionResource {
     /// Queue admission tolerates same-owner live appends, not history replacement.
     queue_source_revision: u64,
     presentation: PresentationState,
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     scroll: TimelineScrollState,
     close: ClosePhase,
     workspace_preparation: Option<WorkspacePreparation>,
@@ -379,11 +385,11 @@ pub struct SessionResource {
 }
 
 mod commands;
-pub(crate) use commands::command_name;
+pub use commands::command_name;
 mod observation;
 mod provenance;
 mod routing;
-pub(crate) mod settings;
+pub mod settings;
 pub use provenance::{BlockIdentity, TranscriptRevision};
 mod state;
 mod workspace;

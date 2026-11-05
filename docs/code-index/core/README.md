@@ -15,12 +15,14 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-client` | Client connection: opening handshake, typed frame exchange under negotiated bounds | [client](../../../apps/minipi-client/README.md) |
 | `minipi-codex` | Native App Server, opaque native thread identities/public resume, bounded protocol/process controls; Desktop-registered with external-provider/native UI acceptance still open | [codex](../../../crates/codex/README.md) |
 | `minipi-acp` | Official ACP SDK connection, shared domain stream projection and experimental Codex ACP runtime registration | [acp](../../../crates/acp/README.md) |
-| `minipi-backend` | Local service composition, retained sessions, files, persistence, workspace policy or PTYs | [backend](../../../crates/backend/README.md) |
+| `minipi-backend` | Local service composition, agent directory, Git or PTYs | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |
 | `minipi-logging` | Independent safe logging, paired storage, temporary diagnostics or capture health | [logging](../../../crates/logging/README.md) |
 | `minipi-pi` | JSONL/RPC, subprocess ownership, saved history or session-free SDK discovery | [pi](../../../crates/pi/README.md) |
 | `minipi-protocol` | Remote wire envelope, frame bounds, limit negotiation or opening handshake | [protocol](../../../crates/protocol/README.md) |
+| `minipi-sessions` | Retained session projection, runtime host, scheduling, queue custody or session log inventory | [sessions](../../../crates/sessions/README.md) |
+| `minipi-store` | Metadata/draft persistence, workspace registry or contained workspace files | [store](../../../crates/store/README.md) |
 | `minipi-test-support` | Cross-crate Backend fixtures, summary builders, performance observations or optional UI setup | [test-support](../../../crates/test-support/README.md) |
 | `minipi-transport` | Frame transport trait, bounded memory duplex or connect/accept handshake driver | [transport](../../../crates/transport/README.md) |
 
@@ -29,7 +31,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | Change | First route | Follow-through |
 | --- | --- | --- |
 | Add a typed service operation | [API vocabulary](../../../crates/api/README.md#module-routes) | [Backend dispatch and original completions](../../../crates/backend/README.md#typed-backend) |
-| Decode a Pi event into retained conversation state | [Pi protocol](../../../crates/pi/README.md#module-routes) | [Domain projection](../../../crates/domain/README.md#module-routes), then [Backend resource routing](../../../crates/backend/README.md#retained-session-state-and-runtime) |
+| Decode a Pi event into retained conversation state | [Pi protocol](../../../crates/pi/README.md#module-routes) | [Domain projection](../../../crates/domain/README.md#module-routes), then [Sessions resource routing](../../../crates/sessions/README.md#module-routes) |
 | Restore a saved session without starting Pi | [Pi saved history](../../../crates/pi/README.md#module-routes) | [Backend opening and preview](../../../crates/backend/README.md#typed-backend) |
 | Change a persisted preference | [Domain settings](../../../crates/domain/README.md#module-routes) | [Backend client writer](../../../crates/backend/README.md#files-persistence-and-workspaces), then [i18n](../../../crates/i18n/README.md) for localized presentation |
 | Change a workspace or dock identity | [Domain workspace](../../../crates/domain/README.md#module-routes) | [Backend validation and host ownership](../../../crates/backend/README.md) |
@@ -45,7 +47,8 @@ of those business owners and has not yet replaced their application emitters.
 Shared test support has a
 headless default and an explicitly selected `ui` feature for consumer tests.
 
-The typed Backend owns retained headless session resources;
+The [sessions crate](../../../crates/sessions/README.md) owns retained headless
+session resources; the typed Backend composes it and
 [Sessions](../../../crates/ui-sessions/README.md) keeps separate client presentation.
 Follow the specific facade and caller before changing execution or close ownership.
 [Legacy continuation](../../spec/sessions/legacy-session-continuation-contract.md)

@@ -1,0 +1,73 @@
+# minipi-sessions
+
+[Core index](../../docs/code-index/core/README.md)
+
+Per-session runtime coordination and retained state, independent of GPUI. The
+crate owns the session half of the local backend: the retained
+`SessionResource` projection, the `SessionRuntimeHost` execution seam, the
+`RuntimeService` scheduling authority, and the session logging inventory.
+Nothing here knows about GPUI, the desktop, or backend composition.
+
+| Entry | Purpose |
+| --- | --- |
+| [Cargo.toml](Cargo.toml) | Package `minipi-sessions`; API, domain, protocol, logging and store dependencies |
+| [src/lib.rs](src/lib.rs) | Public module declarations and crate-root exports |
+| [resource](src/resource.rs) | Retained conversation, presentation, generation, close and settings state |
+| [runtime](src/runtime.rs) | Neutral runtime vocabulary and the per-session execution host |
+| [service](src/service.rs) | Scheduling authority: starts, stops, queue custody, drains and maintenance |
+| [instrumentation](src/instrumentation.rs) | Session event specs, log contexts and the validated inventory |
+| [agents](src/agents.rs) | `SessionAgentDirectory` seam the backend implements for catalogs and bindings |
+
+## Module routes
+
+| Source | Responsibility | Contract route |
+| --- | --- | --- |
+| [resource](src/resource.rs), [routing](src/resource/routing.rs), [state](src/resource/state.rs), [settings](src/resource/settings.rs) | Generation admission, presentation transitions and separate local/recorded/confirmed selection | [Retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [observation](src/resource/observation.rs), [provenance](src/resource/provenance.rs), [workspace](src/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [runtime host](src/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [service](src/service.rs), [adapter](src/service/adapter.rs), [neutral vocabulary](src/runtime.rs) | Headless scheduling, exact-generation stops, enqueue wake/nonwaiting drain and the injectable `SessionRuntimeHost`; `RuntimeAdapter` is its compatibility name | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [instrumentation](src/instrumentation.rs) | Bounded, reviewable event fields for session start, dispatch and stop | [Logging policy](../../docs/spec/architecture/logging-contract.md) |
+
+The native session startup budget is 60 seconds from admission, including worker
+scheduling, filesystem/SDK discovery and the adapter handshake. Adapter-specific
+handshake deadlines still apply within that outer budget. Expiry retires the
+original attempt; a late generation cannot attach and must be stopped. The
+separate 10-second stop budget is unchanged.
+
+## Rules
+
+`minipi-sessions` must not depend on `minipi-backend`, `minipi-ui-*` or the
+apps. The backend aliases the crate internally
+(`pub(crate) use minipi_sessions as sessions;`) and calls the crate paths
+directly; there is no public facade. The backend implements
+`agents::SessionAgentDirectory` and supplies it through
+`RuntimeService::with_agent_directory`, so catalog and binding policy stays in
+the backend while the session scheduler only sees the seam. Test-only hooks are
+compiled under `cfg(test)` or the `test-support` feature; the production build
+never sees them.
+
+## Tests
+
+| Entry | What to inspect |
+| --- | --- |
+| [resource tests](src/resource/tests.rs), [routing](src/resource/tests/routing.rs) | Retained projection, generation admission and stream routing |
+| [settings tests](src/resource/settings/tests.rs), [provenance tests](src/resource/provenance/tests.rs) | Separate selection facts and transcript invalidation |
+| [host tests](src/runtime/host/tests.rs) | Accepted receipts, unsent prompts and queue receive custody |
+| [service tests](src/service/tests.rs), [cases](src/service/tests/) | Starts, exact stops, queue control, drains, readiness and controller polling |
+| [logging tests](src/service/tests/logging.rs), [instrumentation tests](src/instrumentation/tests.rs) | Session event inventory and paired log identity |
+
+## Checks
+
+Scoped commands run from the repository root:
+
+```sh
+cargo ck -p minipi-sessions
+cargo ckt -p minipi-sessions
+cargo nextest run -p minipi-sessions --lib
+```
+
+Test-support changes also need the feature build:
+
+```sh
+cargo ck -p minipi-sessions --features test-support
+```

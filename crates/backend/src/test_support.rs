@@ -341,20 +341,3 @@ impl crate::app::RuntimeDependencies {
         .with_profile(Arc::new(minipi_pi::agent::PiAgent))
     }
 }
-impl<A: crate::sessions::RuntimeAdapter + 'static> crate::sessions::RuntimeService<A> {
-    pub(crate) fn with_runtime(
-        service: minipi_api::ServiceId,
-        runtime: A,
-        workers: crate::sessions::WorkerSpawner,
-        root: PathBuf,
-    ) -> Self {
-        Self::with_catalog_runtime(
-            service,
-            runtime,
-            workers,
-            root,
-            Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
-        )
-        .with_agent_profile(Some(Arc::new(minipi_pi::agent::PiAgent)))
-    }
-}

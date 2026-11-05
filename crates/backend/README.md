@@ -53,13 +53,11 @@ These children are private to that implementation.
 
 ## Retained session state and runtime
 
-| Source | Responsibility | Contract route |
-| --- | --- | --- |
-| [sessions facade](src/sessions.rs), [resource](src/sessions/resource.rs) | Retained conversation, presentation, generation and close state owned by the headless Backend worker | [UI/resource boundary](../../docs/spec/ui/ui-module-guidelines.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
-| [resource routing](src/sessions/resource/routing.rs), [state](src/sessions/resource/state.rs), [settings](src/sessions/resource/settings.rs) | Generation admission, state transitions and separate local/recorded/confirmed selection | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
-| [resource observation](src/sessions/resource/observation.rs), [provenance](src/sessions/resource/provenance.rs), [workspace](src/sessions/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [runtime host](src/sessions/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| [service](src/sessions/service.rs), [adapter](src/sessions/service/adapter.rs), [neutral vocabulary](src/runtime.rs) | Headless scheduling, exact-generation stops, enqueue wake/nonwaiting drain and injectable `AgentRuntimeHost`; `RuntimeAdapter` is its compatibility name | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
+The session cluster lives in [minipi-sessions](../sessions/README.md): the retained
+`SessionResource` projection, the per-session runtime host and the scheduling
+`RuntimeService`. The backend aliases it `pub(crate) use minipi_sessions as
+sessions;` and supplies the `SessionAgentDirectory` implementation, so session
+code never calls back into backend composition.
 
 The native session startup budget is 60 seconds from admission, including worker
 scheduling, filesystem/SDK discovery and the adapter handshake. Adapter-specific

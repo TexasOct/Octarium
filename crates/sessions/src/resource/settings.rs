@@ -46,7 +46,7 @@ pub struct SettingsFailure {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct DeferredSettingsRead {
+pub struct DeferredSettingsRead {
     pub lease: minipi_api::identity::RuntimeLease,
     pub context: u64,
     pub deadline: Instant,
@@ -56,14 +56,14 @@ pub(crate) struct DeferredSettingsRead {
 
 #[derive(Clone, Debug, Default)]
 pub struct SessionSettings {
-    pub(crate) bootstrap_read: Option<(u64, u64, String)>,
-    pub(crate) unsent_reads: Vec<DeferredSettingsRead>,
+    pub bootstrap_read: Option<(u64, u64, String)>,
+    pub unsent_reads: Vec<DeferredSettingsRead>,
     pub context: u64,
     pub confirmed: Option<SelectionSnapshot>,
     pub runtime_confirmed: bool,
     /// Only a fully settled correlated selection/levels/history operation sets
     /// this generation-local admission fact. Notifications never do.
-    pub(crate) synchronized: bool,
+    pub synchronized: bool,
     /// Transient tab choices. Only correlated runtime reads confirm a runtime.
     pub local: Option<SelectionSnapshot>,
     pub local_explicit: bool,
@@ -169,7 +169,7 @@ impl SessionSettings {
             });
         }
     }
-    pub(crate) fn uncertain(&self) -> bool {
+    pub fn uncertain(&self) -> bool {
         self.failure.as_ref().is_some_and(|failure| {
             matches!(
                 failure.kind,
@@ -177,12 +177,12 @@ impl SessionSettings {
             )
         })
     }
-    pub(crate) fn arm_explicit_recovery(&mut self) {
+    pub fn arm_explicit_recovery(&mut self) {
         if self.uncertain() && self.operation.is_some() {
             self.recovery_context = Some(self.context);
         }
     }
-    pub(crate) fn finish_explicit_recovery(&mut self) {
+    pub fn finish_explicit_recovery(&mut self) {
         if self.recovery_context == Some(self.context)
             && self
                 .confirmed
@@ -209,11 +209,7 @@ impl SessionSettings {
     }
     /// Revisions are scoped to the currently confirmed runtime. Equal snapshots
     /// are harmless for correlated reads; unsolicited duplicates are ignored.
-    pub(crate) fn accepts_selection(
-        &self,
-        selection: &SelectionSnapshot,
-        unsolicited: bool,
-    ) -> bool {
+    pub fn accepts_selection(&self, selection: &SelectionSnapshot, unsolicited: bool) -> bool {
         if !self.runtime_confirmed {
             return true;
         }
@@ -234,7 +230,7 @@ impl SessionSettings {
 
     /// Installs a single complete discovered observation. Does not acknowledge a
     /// command, finish an operation, infer idleness or discharge uncertainty.
-    pub(crate) fn observe_selection(&mut self, selection: SelectionSnapshot) {
+    pub fn observe_selection(&mut self, selection: SelectionSnapshot) {
         if let Some(facts) = &selection.settings {
             self.models = facts.models.clone();
             self.levels = facts.thinking_levels.clone();

@@ -18,7 +18,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -340,7 +343,10 @@ impl LocalBackendHost {
                 let runtime = runtime
                     .with_logger(runtime_policy.logger().cloned())
                     .with_agent_profile(runtime_policy.profile())
-                    .with_agent_directory(runtime_policy.agent_directory());
+                    .with_agent_directory(runtime_policy.agent_directory().map(|directory| {
+                        Arc::new(directory)
+                            as Arc<dyn minipi_sessions::agents::SessionAgentDirectory>
+                    }));
                 let runtime =
                     runtime.with_history_preview_policy(runtime_policy.history_preview_policy());
                 let runtime = match runtime_policy.opening_executor() {

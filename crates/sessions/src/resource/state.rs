@@ -1,9 +1,12 @@
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 use super::CloseProgress;
-#[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
 use super::TimelineScrollState;
 use super::{
     ClosePhase, CloseRequest, CloseStateError, ComposerMode, ConversationDrafts, ConversationState,
@@ -41,7 +44,8 @@ impl SessionResource {
             prompt_history_revision: 0,
             queue_source_revision: 0,
             presentation: PresentationState::default(),
-            #[cfg(test)]
+            #[cfg_attr(not(test), allow(dead_code))]
+            #[cfg(any(test, feature = "test-support"))]
             scroll: TimelineScrollState::default(),
             close: ClosePhase::Open,
             workspace_preparation: None,
@@ -49,7 +53,8 @@ impl SessionResource {
         }
     }
 
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_stop_grace(mut self, grace: Duration) -> Self {
         self.stop_grace = grace;
         self
@@ -60,7 +65,7 @@ impl SessionResource {
         self
     }
 
-    pub(crate) fn with_session_identity(mut self, context: &minipi_logging::LogContext) -> Self {
+    pub fn with_session_identity(mut self, context: &minipi_logging::LogContext) -> Self {
         self.observation_producer = self.observation_producer.with_session_identity(context);
         self
     }
@@ -85,7 +90,7 @@ impl SessionResource {
     }
 
     /// Captures identity that survives this owner's in-place state transitions.
-    pub(crate) fn retained_owner(&self) -> super::RetainedOwner {
+    pub fn retained_owner(&self) -> super::RetainedOwner {
         self.retained_owner.clone()
     }
 
@@ -94,11 +99,11 @@ impl SessionResource {
         &self.summary.id
     }
 
-    pub(crate) fn native_session_id(&self) -> Option<&SessionId> {
+    pub fn native_session_id(&self) -> Option<&SessionId> {
         self.native_session_id.as_ref()
     }
 
-    pub(crate) fn adopt_native_session_id(&mut self, native: SessionId) {
+    pub fn adopt_native_session_id(&mut self, native: SessionId) {
         self.native_session_id = Some(native);
     }
 
@@ -135,13 +140,15 @@ impl SessionResource {
     }
 
     /// Sets or clears the unread catalog badge.
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_unread_activity(&mut self, unread: bool) {
         self.summary.unread_activity = unread;
     }
 
     /// Records the last observed activity timestamp for the catalog.
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_last_activity(&mut self, last_activity: u64) {
         self.summary.last_activity = last_activity;
     }
@@ -266,7 +273,8 @@ impl SessionResource {
     /// completion for a superseded runtime cannot detach its replacement. The
     /// generation high-water mark is kept so late events from the old runtime
     /// still fail the generation check.
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn detach_runtime(&mut self, lease: RuntimeLease) -> bool {
         if self.runtime.attached && self.runtime.generation == lease.generation {
             self.permissions.clear();
@@ -293,11 +301,11 @@ impl SessionResource {
         &mut self.conversation
     }
 
-    pub(crate) fn prompt_history_revision(&self) -> u64 {
+    pub fn prompt_history_revision(&self) -> u64 {
         self.prompt_history_revision
     }
 
-    pub(crate) fn queue_source_revision(&self) -> u64 {
+    pub fn queue_source_revision(&self) -> u64 {
         self.queue_source_revision
     }
 
@@ -375,12 +383,14 @@ impl SessionResource {
             && matches!(self.close, ClosePhase::Open | ClosePhase::Decision { .. })
     }
 
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn scroll(&self) -> &TimelineScrollState {
         &self.scroll
     }
 
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn scroll_mut(&mut self) -> &mut TimelineScrollState {
         &mut self.scroll
     }
@@ -508,7 +518,8 @@ impl SessionResource {
     }
 
     /// Reports whether the graceful deadline elapsed in isolated tests.
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn poll_close(&mut self, now: Instant) -> CloseProgress {
         match self.close {
             ClosePhase::Stopping {

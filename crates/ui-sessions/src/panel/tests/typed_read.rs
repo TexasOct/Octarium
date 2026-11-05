@@ -5,10 +5,8 @@ use minipi_api::{
     Backend, Command, CommandResult, Query, QueryResult,
     requests::{RequestHandle, RequestPoll},
 };
-use minipi_backend::{
-    backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker},
-    sessions::service::RuntimeAdapter,
-};
+use minipi_backend::backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use minipi_sessions::service::RuntimeAdapter;
 use minipi_store::{
     persistence::{DraftStore, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
@@ -280,9 +278,9 @@ impl Fixture {
             },
             FakeRuntime(trace.clone()),
             if inline_jobs {
-                minipi_backend::sessions::service::WorkerSpawner::new(|job| job())
+                minipi_sessions::service::WorkerSpawner::new(|job| job())
             } else {
-                minipi_backend::sessions::service::WorkerSpawner::threaded()
+                minipi_sessions::service::WorkerSpawner::threaded()
             },
             session_root,
             &project.id,

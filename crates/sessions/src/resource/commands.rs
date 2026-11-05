@@ -26,7 +26,7 @@ impl SessionResource {
             .and(self.command_inventory.as_ref())
     }
 
-    pub(crate) fn command_inventory_version(&self) -> u64 {
+    pub fn command_inventory_version(&self) -> u64 {
         self.command_inventory_version
     }
 
@@ -37,7 +37,7 @@ impl SessionResource {
 
     /// Atomically adopt a bounded full observation. Equal revisions are legal
     /// only for a matching read of exactly the same inventory, never a live event.
-    pub(crate) fn adopt_command_inventory(
+    pub fn adopt_command_inventory(
         &mut self,
         inventory: minipi_agent_protocol::response::CommandInventory,
         live: bool,
@@ -67,7 +67,8 @@ impl SessionResource {
     }
 
     /// Fixture-only prompt inventory uses the same canonical owner as discovery.
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn cache_prompt_commands(&mut self, names: impl IntoIterator<Item = String>) {
         let inventory = minipi_agent_protocol::response::CommandInventory {
             commands: names
@@ -238,7 +239,7 @@ impl SessionResource {
 
 /// The command name a submitted prompt starts with, e.g. `trellis-start`.
 /// Paths and other first tokens containing `/` are not commands.
-pub(crate) fn command_name(text: &str) -> Option<&str> {
+pub fn command_name(text: &str) -> Option<&str> {
     let token = text.split_whitespace().next()?;
     let name = token.strip_prefix('/')?;
     (!name.is_empty()

@@ -5,7 +5,7 @@ use std::{collections::HashMap, time::Instant};
 
 use minipi_domain::session::{DraftMode, PromptImage};
 
-use crate::sessions::resource::ComposerMode;
+use crate::resource::ComposerMode;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedPrompt {
@@ -55,7 +55,7 @@ pub struct PromptReceipt {
 /// checks them; it cannot spawn, poll, or stop a runtime.
 pub struct SessionRuntimeHost<F> {
     pub settings_context: u64,
-    pub pending_settings: Option<crate::sessions::resource::settings::SettingsIntent>,
+    pub pending_settings: Option<crate::resource::settings::SettingsIntent>,
     pub pending_settings_deadline: Option<Instant>,
     pub history_refresh: bool,
     pub pending: HashMap<String, PendingCommand>,

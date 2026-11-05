@@ -481,6 +481,73 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> minipi_api::snapshots::Setti
     }
 }
 
+/// The session runtime sees the directory through this seam, so the session
+/// cluster depends on the interface rather than on the backend.
+impl minipi_sessions::agents::SessionAgentDirectory for AgentDirectory {
+    fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
+        AgentDirectory::profile(self, id)
+    }
+    fn session_root(&self, id: &SessionId, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
+        AgentDirectory::session_root(self, id, workspace)
+    }
+    fn bound_catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
+        AgentDirectory::bound_catalog(self, id)
+    }
+    fn candidate_key(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<AgentKey, BackendError> {
+        AgentDirectory::candidate_key(self, id, requested)
+    }
+    fn candidate_catalog(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<Arc<dyn AgentCatalog>, BackendError> {
+        AgentDirectory::candidate_catalog(self, id, requested)
+    }
+    fn bind_selected(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<AgentKey, BackendError> {
+        AgentDirectory::bind_selected(self, id, requested)
+    }
+    fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
+        AgentDirectory::key(self, id)
+    }
+    fn descriptors(&self) -> Vec<minipi_api::snapshots::AgentOption> {
+        AgentDirectory::descriptors(self)
+    }
+    fn default_key(&self) -> AgentKey {
+        AgentDirectory::default_key(self)
+    }
+    fn project_catalog(
+        &self,
+        registry: &minipi_store::workspaces::WorkspaceRegistryAdapter,
+        project: &ProjectId,
+    ) -> Result<ModelCatalog, String> {
+        AgentDirectory::project_catalog(self, registry, project)
+    }
+    fn project_settings(
+        &self,
+        registry: &minipi_store::workspaces::WorkspaceRegistryAdapter,
+        project: &ProjectId,
+        agent: Option<&str>,
+    ) -> Result<minipi_api::snapshots::ProjectAgentSettings, String> {
+        AgentDirectory::project_settings(self, registry, project, agent)
+    }
+    fn choose_project(
+        &self,
+        registry: &minipi_store::workspaces::WorkspaceRegistryAdapter,
+        project: &ProjectId,
+        key: &str,
+    ) -> Result<(), BackendError> {
+        AgentDirectory::choose_project(self, registry, project, key)
+    }
+}
+
 struct DirectoryHost {
     directory: AgentDirectory,
     hosts: HashMap<AgentKey, Box<dyn AgentRuntimeHost>>,

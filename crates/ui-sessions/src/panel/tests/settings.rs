@@ -24,7 +24,7 @@ fn model(provider: &str, id: &str, name: &str) -> minipi_agent_protocol::Availab
 fn connected_settings_failure_offers_a_read_retry_without_consuming_the_draft(
     cx: &mut TestAppContext,
 ) {
-    use minipi_backend::sessions::{SettingsFailure, SettingsFailureKind};
+    use minipi_sessions::{SettingsFailure, SettingsFailureKind};
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.session_settings_required = true;
     source.resource.attach_runtime(1).unwrap();

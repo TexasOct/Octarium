@@ -7,13 +7,14 @@ pub mod agents;
 pub mod app;
 pub mod backend;
 pub mod git;
-pub mod instrumentation;
 mod runtime;
-pub mod sessions;
 pub mod terminal;
 
-// Temporary internal aliases: the state layer lives in `minipi-store` and has
-// no public facade on the backend.
+// Temporary internal aliases: the state layer lives in `minipi-store`, the
+// session cluster in `minipi-sessions`; neither has a public facade on the
+// backend.
+pub(crate) use minipi_sessions as sessions;
+pub(crate) use minipi_sessions::instrumentation;
 pub(crate) use minipi_store::{files, persistence, workspaces};
 
 #[cfg(test)]

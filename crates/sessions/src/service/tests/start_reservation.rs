@@ -138,7 +138,7 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
         &id,
         "held".into(),
         false,
-        crate::sessions::resource::ComposerMode::Steer,
+        crate::resource::ComposerMode::Steer,
     );
     let first = h.service.deferred_prompt(&id).unwrap().version;
     h.service.authorize_prompt(&id, first + 1);
@@ -165,7 +165,7 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
         &id,
         "changed".into(),
         false,
-        crate::sessions::resource::ComposerMode::Steer,
+        crate::resource::ComposerMode::Steer,
     );
     let changed = h.service.deferred_prompt(&id).unwrap().version;
     assert!(changed > first);
@@ -278,7 +278,7 @@ fn deferred_attached_delivery_retries_busy_and_records_the_real_version_and_leas
         &id,
         "exact\n".into(),
         false,
-        crate::sessions::resource::ComposerMode::Steer,
+        crate::resource::ComposerMode::Steer,
     );
     let version = harness.service.deferred_prompt(&id).unwrap().version;
     assert!(version > 0);
@@ -457,19 +457,13 @@ fn deferred_prompt_keeps_version_until_changed() {
     let mut harness = Harness::new();
     let id = SessionId::new("a");
     harness.open("a");
-    harness.service.defer_prompt(
-        &id,
-        " hello ".to_owned(),
-        false,
-        crate::sessions::ComposerMode::Steer,
-    );
+    harness
+        .service
+        .defer_prompt(&id, " hello ".to_owned(), false, crate::ComposerMode::Steer);
     let first = harness.service.deferred_prompt(&id).expect("deferred");
-    harness.service.defer_prompt(
-        &id,
-        " hello ".to_owned(),
-        false,
-        crate::sessions::ComposerMode::Steer,
-    );
+    harness
+        .service
+        .defer_prompt(&id, " hello ".to_owned(), false, crate::ComposerMode::Steer);
     assert_eq!(
         harness
             .service
@@ -478,12 +472,9 @@ fn deferred_prompt_keeps_version_until_changed() {
             .version,
         first.version
     );
-    harness.service.defer_prompt(
-        &id,
-        "hello".to_owned(),
-        false,
-        crate::sessions::ComposerMode::Steer,
-    );
+    harness
+        .service
+        .defer_prompt(&id, "hello".to_owned(), false, crate::ComposerMode::Steer);
     assert_ne!(
         harness
             .service

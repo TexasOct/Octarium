@@ -38,7 +38,7 @@ const GENERATION: u64 = 41;
 struct SessionSource {
     backend: Arc<ControlledBackend>,
     sessions: SessionsHandle,
-    authority: minipi_backend::sessions::SessionResource,
+    authority: minipi_sessions::SessionResource,
     key: SessionKey,
 }
 
@@ -63,7 +63,7 @@ impl SessionSource {
         let source = Self {
             backend,
             sessions,
-            authority: minipi_backend::sessions::SessionResource::new(summary),
+            authority: minipi_sessions::SessionResource::new(summary),
             key,
         };
         source.publish(cx);
@@ -90,7 +90,7 @@ impl SessionSource {
     fn update<C: gpui_kit::AppContext>(
         &mut self,
         cx: &mut C,
-        apply: impl FnOnce(&mut minipi_backend::sessions::SessionResource),
+        apply: impl FnOnce(&mut minipi_sessions::SessionResource),
     ) {
         apply(&mut self.authority);
         self.publish(cx);

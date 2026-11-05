@@ -115,7 +115,7 @@ fn lifecycle_ack_is_serviced_while_poll_batch_is_deferred(cx: &mut TestAppContex
     // bounded event intake, so both sessions settle while the retained poll
     // batch is still deferred. The former per-batch `processed`/`deferred`
     // accounting moved to
-    // `minipi_backend::sessions::service::RuntimeService::drain`.
+    // `minipi_sessions::service::RuntimeService::drain`.
     for _ in 0..8 {
         drain_all(&probe, cx);
         if resource_entity(&probe, &next).read_with(cx, |r, _| r.has_runtime())

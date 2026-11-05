@@ -18,8 +18,8 @@ use gpui_kit::{
     Context, Entity, IntoElement, ParentElement as _, Render, TestAppContext, VisualTestContext,
     Window, div,
 };
-use minipi_backend::sessions::service::MAX_START_RETRIES;
 use minipi_domain::session::message::{ExtensionMethod, ExtensionRequest};
+use minipi_sessions::service::MAX_START_RETRIES;
 use runtime::FakeRuntime;
 use serde_json::{Value, json};
 

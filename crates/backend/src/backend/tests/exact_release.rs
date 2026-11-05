@@ -1,3 +1,5 @@
+use minipi_api::CommandResult;
+
 use super::*;
 
 #[test]
@@ -954,4 +956,88 @@ fn exact_release_controls_workspace_requires_approval_and_closes_dormant() {
             matches!(progress.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::QueryResult::ReleaseProgress(progress))) if progress.pending.is_empty() && progress.released.is_empty() && progress.failures.is_empty())
         );
     }
+}
+
+/// Release observers must wait for stop registration: while the commit is
+/// pending no stop is submitted, a duplicate commit joins the original, and
+/// the commit dispatches exactly one stop for the observed generation.
+#[test]
+fn actual_release_observers_wait_for_stop_registration() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "held-stop-accounting");
+    let generation = h
+        .worker
+        .attached_generation(&key)
+        .expect("attached generation");
+    let preparation = exact_preparation(&mut h);
+    assert_eq!(preparation.leases.len(), 1);
+    assert_eq!(preparation.leases[0].generation, generation);
+    exact_approve(&mut h, &preparation);
+    h.run_jobs();
+    h.worker.inner.run_once();
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
+    let original = h
+        .backend
+        .command(Command::CommitWorkspaceRelease {
+            token: preparation.token.clone(),
+        })
+        .unwrap();
+    let request_id = original.id().clone();
+    h.worker.inner.run_once();
+    assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
+    let duplicate = h
+        .backend
+        .command(Command::CommitWorkspaceRelease {
+            token: preparation.token,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(matches!(original.try_poll().unwrap(), RequestPoll::Pending));
+    assert!(matches!(
+        duplicate.try_poll().unwrap(),
+        RequestPoll::Pending
+    ));
+    assert!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls
+            .is_empty()
+    );
+    h.run_jobs();
+    h.worker.inner.run_once();
+    h.run_jobs();
+    h.worker.inner.run_once();
+    h.worker.inner.pump();
+    assert!(matches!(
+        original.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert!(matches!(
+        duplicate.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert_eq!(original.id(), &request_id);
+    assert_eq!(
+        h.worker
+            .state
+            .runtime
+            .test_runtime()
+            .lock()
+            .unwrap()
+            .stop_calls,
+        vec![(key.session.clone(), generation)]
+    );
 }

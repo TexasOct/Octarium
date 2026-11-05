@@ -195,9 +195,7 @@ fn owner_start_deadline_keeps_draft_reserves_worker_and_allows_fresh_submit_afte
     let (request, start) = held_prompt(&probe, cx, &id);
     let queued = probe.owner.jobs.lock().unwrap().len();
     // A real owner deadline, no ignored client Instant and no renewed lease.
-    std::thread::sleep(
-        minipi_backend::sessions::service::START_TIMEOUT + Duration::from_millis(20),
-    );
+    std::thread::sleep(minipi_sessions::service::START_TIMEOUT + Duration::from_millis(20));
     pulse(&probe, cx);
     let original_error = terminal_error(&request, ErrorCode::DeadlineExceeded);
     let start_error = terminal_error(&start, ErrorCode::WorkerFailed);
@@ -315,9 +313,7 @@ fn owner_matching_attachment_survives_original_start_deadline(cx: &mut TestAppCo
         Some(lease.generation)
     );
     // Waiting a full timeout from attachment also crosses the earlier reservation.
-    std::thread::sleep(
-        minipi_backend::sessions::service::START_TIMEOUT + Duration::from_millis(20),
-    );
+    std::thread::sleep(minipi_sessions::service::START_TIMEOUT + Duration::from_millis(20));
     pulse(&probe, cx);
     assert_eq!(generation(&probe, &id), attached);
     assert_eq!(

@@ -1,0 +1,21 @@
+[package]
+edition.workspace = true
+name              = "minipi-sessions"
+version.workspace = true
+
+[features]
+test-support = ["dep:minipi-pi"]
+
+[dependencies]
+minipi-agent-protocol.workspace = true
+minipi-api.workspace            = true
+minipi-domain.workspace         = true
+minipi-logging.workspace        = true
+minipi-pi                       = { workspace = true, optional = true }
+minipi-store.workspace          = true
+serde_json.workspace            = true
+
+[dev-dependencies]
+anyhow.workspace    = true
+minipi-pi.workspace = true
+tempfile.workspace  = true

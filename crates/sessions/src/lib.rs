@@ -1,9 +1,30 @@
 //! Per-session runtime coordination and retained state, independent of GPUI.
+//!
+//! The crate owns the session lifecycle half of the local backend: the retained
+//! [`SessionResource`] projection, the [`runtime::host::SessionRuntimeHost`]
+//! execution seam, the [`service::RuntimeService`] scheduling authority, and the
+//! session logging inventory in [`instrumentation`].
 
-pub(crate) mod resource;
-pub(crate) mod runtime;
+use minipi_domain as domain;
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
+use minipi_pi as pi;
+#[cfg(test)]
+use minipi_store::workspaces;
 
+/// The crate's own root, so test modules written for `crate::sessions::…`
+/// resolve unchanged now that the cluster is its own crate.
+#[cfg(test)]
+pub(crate) use crate as sessions;
+
+pub mod agents;
+pub mod instrumentation;
+pub mod resource;
+pub mod runtime;
 pub mod service;
+#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 
 pub use resource::{
     BlockIdentity, ClosePhase, CloseRequest, CloseStateError, ComposerMode, EventRejection,
