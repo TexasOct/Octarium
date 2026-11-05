@@ -7,8 +7,8 @@ fn draft() -> FileDraft {
         text: "retained".into(),
         baseline_text: None,
         baseline_fingerprint: None,
-        line_ending: minipi_backend::files::LineEnding::None,
-        source_state: minipi_backend::persistence::DraftSourceState::Deleted,
+        line_ending: minipi_store::files::LineEnding::None,
+        source_state: minipi_store::persistence::DraftSourceState::Deleted,
     }
 }
 #[test]

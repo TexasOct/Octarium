@@ -7,14 +7,16 @@ use std::{
 use minipi_api::{BackendId, Capabilities, CommandResult, WorkspaceKey};
 use minipi_backend::{
     backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id},
-    files::{FileServiceAdapter, WorkspaceService},
-    persistence::{DraftStore, UiMetadataStore},
     sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner},
-    workspaces::WorkspaceRegistryAdapter,
 };
 use minipi_domain::{
     RuntimeState, SessionId, SessionSummary,
     workspace::{WorkspaceDefinition, WorkspaceId},
+};
+use minipi_store::{
+    files::{FileServiceAdapter, WorkspaceService},
+    persistence::{DraftStore, UiMetadataStore},
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 #[derive(Default)]

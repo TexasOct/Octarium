@@ -3,13 +3,10 @@ mod codex;
 
 use std::time::Duration;
 
-use minipi_backend::{
-    app::{AppServices, StartupConfig},
-    persistence::*,
-    workspaces::dock::WorkspaceSnapshot,
-};
+use minipi_backend::app::{AppServices, StartupConfig};
 use minipi_desktop::startup::LocalStartup;
 use minipi_domain::workspace::*;
+use minipi_store::{persistence::*, workspaces::dock::WorkspaceSnapshot};
 use minipi_ui_app::{
     client::{
         SessionDiscovery, StartupView, WorkspaceCapture, WorkspaceCaptureWriter,
@@ -20,10 +17,10 @@ use minipi_ui_app::{
 
 #[test]
 fn original_nonempty_scoped_discovery_partitions_catalog_and_restores_prior_history() {
-    use minipi_backend::workspaces::dock::{
+    use minipi_domain::{SessionId, workspace::WorkspacePanelPayload};
+    use minipi_store::workspaces::dock::{
         SessionHistoryState, SessionWorkspaceState, encode_panel_snapshot,
     };
-    use minipi_domain::{SessionId, workspace::WorkspacePanelPayload};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let sessions = root.join("session-files");
@@ -114,12 +111,12 @@ fn original_nonempty_scoped_discovery_partitions_catalog_and_restores_prior_hist
         .dock
         .center
         .children
-        .push(minipi_backend::workspaces::dock::PanelSnapshot {
-            panel_name: minipi_backend::workspaces::dock::TAB_PANEL_NAME.into(),
+        .push(minipi_store::workspaces::dock::PanelSnapshot {
+            panel_name: minipi_store::workspaces::dock::TAB_PANEL_NAME.into(),
             children: leaves,
-            info: minipi_backend::workspaces::dock::PanelSnapshotInfo::Tabs { active_index: 0 },
+            info: minipi_store::workspaces::dock::PanelSnapshotInfo::Tabs { active_index: 0 },
         });
-    if let minipi_backend::workspaces::dock::PanelSnapshotInfo::Stack { sizes, .. } =
+    if let minipi_store::workspaces::dock::PanelSnapshotInfo::Stack { sizes, .. } =
         &mut snapshot.dock.center.info
     {
         *sizes = vec![600.0];
@@ -280,7 +277,7 @@ fn canonical_registered_capture_persists_geometry_to_original_generation() {
     assert_eq!(restored.layout.workspace, workspace);
     assert!(restored.sessions.is_empty());
     let restored_dock = serde_json::to_value(&restored.layout.dock).unwrap();
-    let canonical: minipi_backend::workspaces::dock::DockSnapshot =
+    let canonical: minipi_store::workspaces::dock::DockSnapshot =
         serde_json::from_value(restored_dock).unwrap();
     assert_eq!(canonical, state.snapshots[&workspace].dock);
     let scope = resources.selected.as_ref().unwrap();

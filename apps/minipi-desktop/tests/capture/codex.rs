@@ -1,7 +1,8 @@
 //! Cold desktop resources use the persisted owner, not the new project default.
 use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
-use minipi_backend::{app::RuntimeDependencies, workspaces::dock::encode_panel_snapshot};
+use minipi_backend::app::RuntimeDependencies;
 use minipi_domain::{TimelineItem, workspace::WorkspacePanelPayload};
+use minipi_store::workspaces::dock::encode_panel_snapshot;
 use minipi_ui_app::client::{SessionCapture, SessionRegistration};
 use serde_json::json;
 
@@ -163,14 +164,14 @@ fn cold_start_restores_bound_pathless_codex_history_when_discovery_fails_after_d
         .dock
         .center
         .children
-        .push(minipi_backend::workspaces::dock::PanelSnapshot {
-            panel_name: minipi_backend::workspaces::dock::TAB_PANEL_NAME.into(),
+        .push(minipi_store::workspaces::dock::PanelSnapshot {
+            panel_name: minipi_store::workspaces::dock::TAB_PANEL_NAME.into(),
             children: vec![encode_panel_snapshot(&WorkspacePanelPayload::Session(
                 session.session.clone(),
             ))],
-            info: minipi_backend::workspaces::dock::PanelSnapshotInfo::Tabs { active_index: 0 },
+            info: minipi_store::workspaces::dock::PanelSnapshotInfo::Tabs { active_index: 0 },
         });
-    if let minipi_backend::workspaces::dock::PanelSnapshotInfo::Stack { sizes, .. } =
+    if let minipi_store::workspaces::dock::PanelSnapshotInfo::Stack { sizes, .. } =
         &mut snapshot.dock.center.info
     {
         *sizes = vec![600.];

@@ -56,8 +56,8 @@ fn session_dock(
     workspace: WorkspaceId,
     root: &std::path::Path,
     session: minipi_domain::SessionId,
-) -> minipi_backend::workspaces::dock::DockSnapshot {
-    use minipi_backend::workspaces::dock::*;
+) -> minipi_store::workspaces::dock::DockSnapshot {
+    use minipi_store::workspaces::dock::*;
     let mut snapshot = WorkspaceSnapshot::for_workspace(workspace, root);
     snapshot.dock.center.children = vec![PanelSnapshot {
         panel_name: TAB_PANEL_NAME.into(),

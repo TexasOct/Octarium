@@ -8,12 +8,12 @@ use std::{
 use minipi_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
 };
-use minipi_backend::{
-    app::{LocalBackendHost, RuntimeDependencies, activate_for_desktop},
-    persistence::{ActivationV1, DraftStore, UiMetadataStore, UiStateV3, read_generation},
-};
+use minipi_backend::app::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
 use minipi_codex::CodexConfig;
 use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use minipi_store::persistence::{
+    ActivationV1, DraftStore, UiMetadataStore, UiStateV3, read_generation,
+};
 
 #[path = "backend_registration/installed.rs"]
 mod installed;
@@ -67,10 +67,7 @@ fn assert_backend_first_send(mode: &str) {
     );
     state.snapshots.insert(
         workspace.clone(),
-        minipi_backend::workspaces::dock::WorkspaceSnapshot::for_workspace(
-            workspace.clone(),
-            &root,
-        ),
+        minipi_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();

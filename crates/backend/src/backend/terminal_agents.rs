@@ -440,11 +440,11 @@ mod tests {
 
         use crate::{
             backend::LocalBackendConfig,
-            files::{WorkspaceService, api::FileServiceAdapter},
+            files::{FileServiceAdapter, WorkspaceService},
             persistence::paths_for_metadata_store,
             sessions::service::{RuntimeService, WorkerSpawner},
             test_support::{Runtime, Trace, reader, stores},
-            workspaces::api::WorkspaceRegistryAdapter,
+            workspaces::WorkspaceRegistryAdapter,
         };
         let stores = stores();
         let runtime = RuntimeService::with_runtime(

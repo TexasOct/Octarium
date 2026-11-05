@@ -216,12 +216,25 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
                 .snapshots
                 .get(&self.workspace().workspace)
                 .ok_or("workspace snapshot unavailable")?;
-            let report = features.dock.restore(&saved.layout.dock, |layout| {
-                let mut snapshot = prior.clone();
-                snapshot.dock = minipi_ui_framework::dock_from_gpui(layout);
-                minipi_backend::workspaces::dock::WorkspaceSnapshotAdapter::validate_for_restore(&snapshot, &service, |id| resources.0.writer.metadata.session_owner(id) == Some(&self.workspace().workspace))
-                    .map(|_| ()).map_err(|e| e.to_string())
-            }, window, cx)?;
+            let report = features.dock.restore(
+                &saved.layout.dock,
+                |layout| {
+                    let mut snapshot = prior.clone();
+                    snapshot.dock = minipi_ui_framework::dock_from_gpui(layout);
+                    minipi_store::workspaces::dock::WorkspaceSnapshotAdapter::validate_for_restore(
+                        &snapshot,
+                        &service,
+                        |id| {
+                            resources.0.writer.metadata.session_owner(id)
+                                == Some(&self.workspace().workspace)
+                        },
+                    )
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+                },
+                window,
+                cx,
+            )?;
             if let Some(logger) = &resources.0.metadata.logger {
                 logger.emit(
                     if report.rejected.is_empty() && report.admission_errors.is_empty() {

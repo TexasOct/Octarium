@@ -8,10 +8,8 @@ use std::{
 
 use minipi_agent_protocol::*;
 use minipi_api::{CommandResult, WorkspaceKey};
-use minipi_backend::{
-    app::{LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll},
-    persistence::{DraftStore, UiMetadataStore},
-    workspaces::WorkspaceRegistryAdapter,
+use minipi_backend::app::{
+    LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll,
 };
 use minipi_domain::{
     SessionId,
@@ -20,6 +18,10 @@ use minipi_domain::{
         message::{ContentBlock, MessageRole, NormalizedMessage},
     },
     workspace::{WorkspaceDefinition, WorkspaceId},
+};
+use minipi_store::{
+    persistence::{DraftStore, UiMetadataStore},
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 use super::{TestAppContext, probe_with_backend, resource_entity};
@@ -276,7 +278,7 @@ fn discovered_opaque_candidate_controller_retains_history_with_and_without_initi
                 Some("historical-row")
             );
         }
-        let state: minipi_backend::persistence::BackendStateV1 =
+        let state: minipi_store::persistence::BackendStateV1 =
             serde_json::from_slice(&std::fs::read(state_path).unwrap()).unwrap();
         assert_eq!(state.session_bindings.len(), usize::from(!explicit_fresh));
         assert_eq!(

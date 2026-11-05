@@ -1,6 +1,6 @@
-use minipi_backend::workspaces::registry::ProjectIdExt as _;
 use minipi_desktop::project_validation::validate_project_directory;
 use minipi_domain::workspace::ProjectId;
+use minipi_store::workspaces::registry::ProjectIdExt as _;
 
 #[test]
 fn background_validation_preserves_canonical_identity_unicode_name_and_description() {

@@ -27,7 +27,7 @@ use minipi_api::{Backend as _, BackendId};
 
 use crate::{
     backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
-    files::{WorkspaceService, api::FileServiceAdapter},
+    files::{FileServiceAdapter, WorkspaceService},
     persistence::{
         DraftScope, DraftStore, FilesClientPersistence, GenerationDraftStore, MemorySessionDrafts,
         MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
@@ -35,7 +35,7 @@ use crate::{
         paths_for_metadata_store, read_generation,
     },
     sessions::service::RuntimeService,
-    workspaces::api::WorkspaceRegistryAdapter,
+    workspaces::WorkspaceRegistryAdapter,
 };
 
 /// A fresh generation name for the first activation. A monotonic process

@@ -1,14 +1,14 @@
 //! Consuming transfer keeps the original writer and absolute deadline.
 use std::time::Instant;
 
-use minipi_backend::persistence::{
+use minipi_store::persistence::{
     PersistenceCoordinator, PersistenceEvent, PersistenceFinalization, UiStateV3,
 };
 use minipi_ui_app::ports::ClientWriterPort;
 pub struct LocalClientWriter(pub PersistenceCoordinator);
-pub struct LocalPreferenceWriter(pub minipi_backend::persistence::ClientPreferenceCoordinator);
+pub struct LocalPreferenceWriter(pub minipi_store::persistence::ClientPreferenceCoordinator);
 pub struct LocalMetadataFinalization(PersistenceFinalization);
-pub struct LocalPreferenceFinalization(minipi_backend::persistence::ClientPreferenceFinalization);
+pub struct LocalPreferenceFinalization(minipi_store::persistence::ClientPreferenceFinalization);
 
 impl minipi_ui_app::persistence::CloseWriter for LocalClientWriter {
     type Finalization = LocalMetadataFinalization;
@@ -24,7 +24,7 @@ impl minipi_ui_app::persistence::CloseWriter for LocalPreferenceWriter {
 }
 impl minipi_ui_app::persistence::WriterFinalization for LocalMetadataFinalization {
     fn poll(&mut self) -> Option<minipi_ui_app::persistence::WriterOutcome> {
-        use minipi_backend::persistence::PersistenceFinalizeOutcome as Native;
+        use minipi_store::persistence::PersistenceFinalizeOutcome as Native;
         use minipi_ui_app::persistence::WriterOutcome;
         self.0.poll().map(|outcome| match outcome {
             Native::Persisted { revision } => WriterOutcome::Persisted { revision },
@@ -38,7 +38,7 @@ impl minipi_ui_app::persistence::WriterFinalization for LocalMetadataFinalizatio
 }
 impl minipi_ui_app::persistence::WriterFinalization for LocalPreferenceFinalization {
     fn poll(&mut self) -> Option<minipi_ui_app::persistence::WriterOutcome> {
-        use minipi_backend::persistence::ClientPreferenceFinalizeOutcome as Native;
+        use minipi_store::persistence::ClientPreferenceFinalizeOutcome as Native;
         use minipi_ui_app::persistence::WriterOutcome;
         self.0.poll().map(|outcome| match outcome {
             Native::Persisted { revision } => WriterOutcome::Persisted { revision },

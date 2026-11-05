@@ -24,7 +24,7 @@ impl NativeStartupResources {
         &self,
         command: minipi_api::Command,
         direct: impl FnOnce(
-            minipi_backend::workspaces::WorkspaceRegistryAdapter,
+            minipi_store::workspaces::WorkspaceRegistryAdapter,
         ) -> Result<minipi_api::CommandResult, minipi_api::BackendError>,
     ) -> Result<minipi_api::CommandResult, String> {
         let owner = self.0.owner.as_ref().ok_or("backend owner unavailable")?;
@@ -67,7 +67,7 @@ impl NativeStartupResources {
         }
         for w in registry.workspaces {
             candidate.snapshots.entry(w.id.clone()).or_insert_with(|| {
-                minipi_backend::workspaces::dock::WorkspaceSnapshot::for_workspace(
+                minipi_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
                     w.id.clone(),
                     w.project_id.as_path(),
                 )
@@ -223,7 +223,7 @@ impl NativeStartupResources {
             .get(&id)
             .ok_or("workspace unavailable")?;
         let root = definition.project_id.as_path().to_path_buf();
-        let service = minipi_backend::files::WorkspaceService::for_workspace(&root, id.clone())
+        let service = minipi_store::files::WorkspaceService::for_workspace(&root, id.clone())
             .map_err(|e| e.to_string())?
             .with_logger(self.0.metadata.logger.clone());
         let owner = self.0.owner.as_mut().ok_or("backend owner unavailable")?;

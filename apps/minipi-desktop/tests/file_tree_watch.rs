@@ -8,13 +8,10 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, VisualTestContext, Window, test::TestWindowExt as _,
 };
-use minipi_backend::{
-    app::{AppServices, StartupConfig},
-    persistence::*,
-    workspaces::dock::WorkspaceSnapshot,
-};
+use minipi_backend::app::{AppServices, StartupConfig};
 use minipi_desktop::startup::{LocalStartup, NativeStartupResources};
 use minipi_domain::workspace::*;
+use minipi_store::{persistence::*, workspaces::dock::WorkspaceSnapshot};
 use minipi_ui_app::ports::StartupPort;
 use minipi_ui_files::FilesNavigator;
 

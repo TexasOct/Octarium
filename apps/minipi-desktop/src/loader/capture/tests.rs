@@ -37,7 +37,7 @@ fn initial_readback_seeds_owned_saved_and_pathless_history_without_discovery() {
             ));
         }
     }
-    let mut metadata = minipi_backend::persistence::UiStateV3::default();
+    let mut metadata = minipi_store::persistence::UiStateV3::default();
     metadata.workspaces.insert(
         workspace.clone(),
         WorkspaceDefinition {
@@ -189,7 +189,7 @@ fn open_released_records_and_unknown_provenance_survive_live_overlay() {
             )));
     }
     let dock = serde_json::from_value(serde_json::to_value(&snapshot.dock).unwrap()).unwrap();
-    let mut metadata = minipi_backend::persistence::UiStateV3::default();
+    let mut metadata = minipi_store::persistence::UiStateV3::default();
     metadata.snapshots.insert(workspace.clone(), snapshot);
     let sessions = [&ids[0], &ids[3]]
         .into_iter()

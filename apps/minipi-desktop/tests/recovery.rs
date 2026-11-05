@@ -1,10 +1,8 @@
 use std::time::{Duration, Instant};
 
-use minipi_backend::{
-    app::{AppServices, StartupConfig},
-    persistence::*,
-};
+use minipi_backend::app::{AppServices, StartupConfig};
 use minipi_desktop::startup::{LocalStartup, LocalStartupRecovery};
+use minipi_store::persistence::*;
 use minipi_ui_app::ports::{StartupPort, StartupRecovery};
 
 #[test]
@@ -149,7 +147,7 @@ fn retained_activated_writer_cannot_gain_different_repaired_store_layout_authori
     assert!(resources.owner.is_some());
     let next = resources.writer.schedule_fonts(Default::default()).unwrap();
     assert_eq!(next, first + 1);
-    let snapshot = minipi_backend::workspaces::dock::empty_dock_state();
+    let snapshot = minipi_store::workspaces::dock::empty_dock_state();
     let error = resources
         .writer
         .schedule_workspace_capture(WorkspaceCapture {

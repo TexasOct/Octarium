@@ -12,11 +12,11 @@ use std::{
 
 use anyhow::Result;
 use minipi_api::Capabilities as ApiCapabilities;
-use minipi_backend::{
-    app::{LocalBackendOwner, OwnerShutdownPoll, StartupConfig, desktop_capabilities},
-    persistence::{DraftStore, UiMetadataStore},
+use minipi_backend::app::{
+    LocalBackendOwner, OwnerShutdownPoll, StartupConfig, desktop_capabilities,
 };
 use minipi_protocol::{BackendInfo, Capabilities, Epoch, LifetimePolicy};
+use minipi_store::persistence::{DraftStore, UiMetadataStore};
 
 /// Workspaces a daemon admits at once; the owner does the admission.
 const WORKSPACE_CAPACITY: usize = 64;

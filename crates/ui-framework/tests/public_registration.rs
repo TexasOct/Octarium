@@ -7,13 +7,13 @@ use gpui_kit::{
     AppContext as _, TestAppContext,
     component::dock::{DockArea, DockPlacement, InsertTarget, PanelInfo, PanelState},
 };
-use minipi_backend::{
-    files::WorkspaceService,
-    workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},
-};
 use minipi_domain::workspace::{
     DecodedPanelPayload, WorkspacePanelPayload, WorkspaceTabKey, decode_panel_payload,
     encode_panel_payload,
+};
+use minipi_store::{
+    files::WorkspaceService,
+    workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},
 };
 use minipi_ui_framework::{
     HostScope, PanelKey, PanelKind, PanelRegistry, UnavailablePanel, dock_from_gpui,

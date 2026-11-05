@@ -35,6 +35,9 @@ fn main() -> Result<()> {
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
     let mut host = Host::open(StartupConfig::from_environment(), epoch())?;
+    // Handle termination before the socket can be reached: once a client can
+    // connect, a stop request must drain rather than kill the process.
+    install_signal_handlers();
     println!(
         "minipi-daemon owns backend {} at epoch {} with {} capabilities",
         host.info().backend_id,
@@ -52,7 +55,6 @@ fn main() -> Result<()> {
         acceptor.path().display()
     );
 
-    install_signal_handlers();
     acceptor
         .set_nonblocking(true)
         .context("making the listening socket pollable")?;

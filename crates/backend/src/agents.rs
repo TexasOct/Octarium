@@ -11,7 +11,7 @@ use minipi_agent_protocol::*;
 use minipi_api::{BackendError, ErrorCode, WorkspaceKey};
 use minipi_domain::{SessionId, workspace::ProjectId};
 
-use crate::workspaces::api::WorkspaceRegistryAdapter;
+use crate::workspaces::WorkspaceRegistryAdapter;
 
 #[cfg(test)]
 mod tests;

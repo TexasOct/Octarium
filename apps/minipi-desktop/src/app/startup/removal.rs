@@ -327,8 +327,8 @@ impl NativeStartupResources {
                 .as_mut()
                 .ok_or("activated client writer unavailable")?
                 .schedule_captured_workspace_removal(
-                    minipi_backend::persistence::CapturedClientWorkspaceRemoval::new(
-                        minipi_backend::persistence::ClientWorkspaceRemoval {
+                    minipi_store::persistence::CapturedClientWorkspaceRemoval::new(
+                        minipi_store::persistence::ClientWorkspaceRemoval {
                             backend_id: authority.backend_id.clone(),
                             workspaces: ids.clone(),
                             projects,
@@ -351,7 +351,7 @@ impl NativeStartupResources {
                 std::thread::sleep(Duration::from_millis(2));
             }
             let receipt = registry
-                .remove_captured(minipi_backend::workspaces::CapturedRegistryRemoval {
+                .remove_captured(minipi_store::workspaces::CapturedRegistryRemoval {
                     authority: authority.clone(),
                     workspaces: ids,
                     project: request.project.as_ref().map(|p| p.id.clone()),

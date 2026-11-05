@@ -31,7 +31,7 @@ pub(super) fn read_preview(
     .map_err(|error| BackendError::new(ErrorCode::ReadFailed, error.to_string()))?;
     let (path, bytes, fingerprint) = directory
         .capture_history_preview(relative, policy.max_bytes)
-        .map_err(|error| crate::files::api::map_file_error(&session.workspace, error))?;
+        .map_err(|error| crate::files::map_file_error(&session.workspace, error))?;
     let native = catalog.native_ref(&workspace_root, &path).ok_or_else(|| {
         BackendError::new(ErrorCode::Unsupported, "history source is unsupported")
     })?;

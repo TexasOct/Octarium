@@ -93,7 +93,7 @@ struct Spy {
     files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
     empty_sessions: bool,
     initial_summary: Option<minipi_domain::SessionSummary>,
-    diagnostic_writer: Option<Arc<Mutex<minipi_backend::persistence::ClientPreferenceCoordinator>>>,
+    diagnostic_writer: Option<Arc<Mutex<minipi_store::persistence::ClientPreferenceCoordinator>>>,
     navigation_removals: usize,
     navigation_removal_failure: Option<bool>,
     backend: Option<BackendHandle>,
@@ -1266,7 +1266,7 @@ fn mounted_native_app_composed(
     syntax_directory: Option<std::path::PathBuf>,
     logger: Option<minipi_logging::Logger>,
     actual_backend: Option<BackendHandle>,
-    diagnostic_writer: Option<Arc<Mutex<minipi_backend::persistence::ClientPreferenceCoordinator>>>,
+    diagnostic_writer: Option<Arc<Mutex<minipi_store::persistence::ClientPreferenceCoordinator>>>,
 ) -> MountedNativeApp {
     use std::{cell::RefCell, rc::Rc};
     cx.update(|cx| {

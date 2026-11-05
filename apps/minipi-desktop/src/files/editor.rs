@@ -1,11 +1,11 @@
 //! Canonical Backend policy with per-resource completion ownership.
 use std::sync::{Arc, Mutex, mpsc};
 
-use minipi_backend::{
+use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use minipi_store::{
     files::*,
     persistence::{DraftSourceState, DraftStore, FileDraft},
 };
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
 use minipi_ui_files::client::*;
 
 use crate::files::drafts::store::LocalDraftCapture;
