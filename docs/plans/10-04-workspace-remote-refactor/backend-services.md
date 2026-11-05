@@ -55,10 +55,14 @@ target.
 
 | Crate (dir) | Owns | Depends on |
 | --- | --- | --- |
-| `minipi-store` (`crates/store`) | UI metadata, drafts, split store paths, atomic writes | `minipi-api`, `minipi-domain` |
-| `minipi-workspaces` (`crates/workspaces`) | Registry, admission tokens, generations | `minipi-api`, `minipi-store` |
-| `minipi-backend-files` (`crates/backend-files`) | File reads/writes, revisions, fences | `minipi-api`, `minipi-store`, `minipi-workspaces` |
+| `minipi-store` (`crates/store`) | UI metadata, drafts, split store paths, workspace registry, file revisions/fences | `minipi-api`, `minipi-domain` |
 | `minipi-backend-sessions` (`crates/backend-sessions`) | Session lifecycle, projection, persistence timing | `minipi-api`, `minipi-store` |
+
+`persistence`, `workspaces` and `files` cannot leave one at a time: `workspaces`
+uses `persistence` 29 times, `persistence` uses `workspaces` 21 times and `files`
+12 times. They are one state layer (21k lines) and move as one crate; splitting
+them further would need shared key/value types first, which is not worth a
+separate crate while the daemon is the only process reading them.
 
 The daemon (`apps/minipi-daemon`) keeps its own modules for the small services and
 receives the composition that `LocalBackendOwner` performs today:
@@ -105,13 +109,25 @@ Leaves first, so each step deletes code instead of creating a cycle.
 
 | Step | Move | Green gate |
 | --- | --- | --- |
-| 1 | `persistence` → `crates/store` | store, draft and path tests |
-| 2 | `workspaces` → `crates/workspaces` | registry and admission tests |
-| 3 | `files` → `crates/backend-files` | file fence and save tests |
-| 4 | `sessions` → `crates/backend-sessions` | session lifecycle and projection tests |
-| 5 | `instrumentation`, `agents`, `terminal`, `git` → daemon modules | their tests move with them; `LocalBackendOwner` keeps calling them |
-| 6 | `backend` module splits into dispatch groups inside the daemon | `crates/backend/tests` |
-| 7 | delete `crates/backend` once the desktop is a protocol client | full workspace gate |
+| 1 | `persistence` + `workspaces` + `files` → `crates/store` | store, draft, registry and file-fence tests |
+| 2 | `sessions` → `crates/backend-sessions` | session lifecycle and projection tests |
+| 3 | `instrumentation`, `agents`, `terminal`, `git` → daemon modules | their tests move with them; `LocalBackendOwner` keeps calling them |
+| 4 | `backend` module splits into dispatch groups inside the daemon | `crates/backend/tests` |
+| 5 | delete `crates/backend` once the desktop is a protocol client | full workspace gate |
+
+During a move, `crates/backend` keeps a `pub(crate) use minipi_store as persistence;`
+style alias so call sites inside the crate do not churn; the alias is deleted with
+the crate. Consumers outside the crate (the desktop today) import the new crate
+directly — no public re-export, ever.
+
+## Parallel execution
+
+Steps 1 and 4 are large but sequential; the only independent lanes are (a) the
+state-layer move and (b) prep moves such as the `ServiceId` allocator leaving
+`crates/backend/src/backend.rs` for `minipi-api::identity`. Lanes run in separate
+git worktrees (`refactor/store`, `refactor/service-id`) and are integrated by
+merging into `main` after both are green, because every lane touches
+`Cargo.toml`/`Cargo.lock` and the final integration happens inside the daemon.
 
 Step 5 needs the allocator move first: `try_allocate_service_id` lives in
 `crates/backend/src/backend.rs` and `git` calls it, so it moves to
@@ -122,4 +138,5 @@ Step 5 needs the allocator move first: `try_allocate_service_id` lives in
 | Date | State |
 | --- | --- |
 | 2026-11-05 | Daemon owns the backend process: store, agents, owner, `backend.info`, drained shutdown. |
+| 2026-11-05 | ServiceId allocation moved to `minipi_api::identity` (`allocate_service_id`, `allocate_service_id_or_panic`); the backend keeps delegating signatures, so `git` can leave the crate next. |
 | 2026-11-05 | Locale policy left the backend: it is 50 lines with one consumer, so it lives in `apps/minipi-desktop/src/locale.rs` + `os_locale.rs`. `crates/backend` no longer re-exports it or depends on `sys-locale`, and no `minipi-settings` crate exists. |
