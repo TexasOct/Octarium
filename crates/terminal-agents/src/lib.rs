@@ -221,9 +221,21 @@ fn random_hex() -> Result<String, String> {
 }
 
 fn resolve(spec: &ProgramSpec) -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os(spec.env_override) {
+    resolve_program(
+        spec,
+        std::env::var_os(spec.env_override).as_deref(),
+        std::env::var_os("PATH").as_deref(),
+    )
+}
+
+fn resolve_program(
+    spec: &ProgramSpec,
+    explicit: Option<&std::ffi::OsStr>,
+    search_path: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
         let path = PathBuf::from(path);
-        return if path.is_absolute() && path.is_file() {
+        return if path.is_absolute() && executable_file(&path) {
             Ok(path)
         } else {
             Err(format!(
@@ -232,32 +244,29 @@ fn resolve(spec: &ProgramSpec) -> Result<PathBuf, String> {
             ))
         };
     }
-    let mut directories: Vec<PathBuf> = std::env::var_os("PATH")
+    let directories: Vec<PathBuf> = search_path
         .map(|p| {
-            std::env::split_paths(&p)
+            std::env::split_paths(p)
                 .filter(|p| p.is_absolute())
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        directories.extend(spec.home_dirs.iter().map(|dir| home.join(dir)));
-    }
-    directories.extend([
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        PathBuf::from("/usr/bin"),
-    ]);
     directories
         .into_iter()
         .map(|p| p.join(spec.program))
-        .find(|p| p.is_file())
+        .find(|p| executable_file(p))
         .ok_or_else(|| {
             format!(
-                "{} executable not found; configure {}",
+                "{} executable not found on the launch PATH; configure {} with an absolute executable path",
                 spec.program, spec.env_override
             )
         })
+}
+
+fn executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 fn probe_version(executable: &Path, directory: &Path) -> Result<String, String> {
@@ -301,6 +310,43 @@ fn wait_for_version_probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn executable_resolution_only_uses_explicit_override_or_launch_path() {
+        use std::{ffi::OsStr, os::unix::fs::PermissionsExt as _};
+        let spec = adapter(TerminalAgentKind::ClaudeCode).program();
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("custom-install");
+        let second = directory.path().join("another-install");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        let first_program = first.join(spec.program);
+        let second_program = second.join(spec.program);
+        fs::copy(version_script(&first, "2.1.318"), &first_program).unwrap();
+        fs::copy(version_script(&second, "2.1.318"), &second_program).unwrap();
+        let search = std::env::join_paths([&first, &second]).unwrap();
+        assert_eq!(
+            resolve_program(&spec, None, Some(&search)).unwrap(),
+            first_program
+        );
+        assert_eq!(
+            resolve_program(&spec, Some(second_program.as_os_str()), Some(&search)).unwrap(),
+            second_program,
+        );
+        // A broken explicit override must not silently run another installation.
+        assert!(
+            resolve_program(&spec, Some(OsStr::new("relative/claude")), Some(&search)).is_err()
+        );
+        assert!(resolve_program(&spec, Some(OsStr::new("")), Some(&search)).is_err());
+        assert!(resolve_program(&spec, None, None).is_err());
+        assert!(resolve_program(&spec, None, Some(OsStr::new(".:relative:"))).is_err());
+        fs::set_permissions(&first_program, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            resolve_program(&spec, None, Some(&search)).unwrap(),
+            second_program
+        );
+        assert!(resolve_program(&spec, Some(first_program.as_os_str()), Some(&search)).is_err());
+    }
 
     fn version_script(directory: &Path, version: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;

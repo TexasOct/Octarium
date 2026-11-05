@@ -16,7 +16,6 @@ impl TerminalAgentAdapter for Pi {
         ProgramSpec {
             program: "pi",
             env_override: "MINIPI_PI_BIN",
-            home_dirs: &[".pi/agent/bin", ".local/bin"],
         }
     }
 

@@ -169,7 +169,7 @@ production dependencies 继续排除具体 agent crate。
 Backend run owner 协调其生命周期；具体 adapter 不额外启动第二份 CLI。
 普通终端当前的 login-shell 行为保持独立，受管理 agent 通过明确的 executable、
 argv、cwd、captured environment 启动，不向 shell 拼接用户命令字符串。
-登录环境解析与用户 PATH 可用性需做真实启动验收。
+可执行文件只从显式 `MINIPI_*_BIN` 或启动环境的绝对 PATH 项定位，并检查可执行权限；不追加 home-relative、Homebrew 或系统目录兜底。图形应用的 PATH 与交互 shell 不同，应通过启动环境或显式配置解决，不能用本机安装布局冒充通用规则。安装位置与原生存储 authority 分离。
 
 ## 观察通道和一致性
 
@@ -240,7 +240,7 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 
 - OpenCode 读取当前所选根会话的 `title`，跟随空闲重命名与会话路由；子会话标题不覆盖根会话。
 - Pi 在原生 checkpoint 读取 `sessionManager.getSessionName()`；读取不可用与明确清空分开处理。
-- Claude Code 仅读取 hook 指定 transcript 中匹配 session 的 `custom-title`/`ai-title`；显式重命名优先。Codex 仅读取 `$CODEX_HOME/session_index.jsonl` 的匹配 `id`/`thread_name`。两者是 best-effort 原生存储格式，不冒充公开 hook 标题 API。
+- Claude Code 使用原生 hook 标题、hook 指定 transcript 中匹配 session 的 `custom-title`/`ai-title` 及其 title-only sidecar；显式重命名优先。Codex 私有名称源只读取显式指定的 `MINIPI_CODEX_SESSION_INDEX` / `MINIPI_CODEX_STATE_DB` 文件，不从 HOME、CODEX_HOME 或数据库版本号猜路径。两种文件源均为可选，observer 创建时捕获；未知位置保持不可用，不影响原生工作状态捕捉。私有存储格式不冒充公开标题 API。
 - 私有元数据读者采用非阻塞打开、descriptor regular-file 校验、有界增量读取、完整 JSONL 记录与替换/截断防护；不写原生文件，不转发 transcript 路径、提示词或原始记录。名称去除控制字符并限制为 256 字符。切换会话会清除旧标题，迟到帧和已退役的 observer producer 不能覆盖新标题。
 
 验证：adapter/API/ui-terminal 的 87 个 nextest 测试通过（42/13/32；adapter 内含 9 个实际资产 Node 场景），Backend 终端状态 8 个测试通过。覆盖空闲重命名、显式清空、不可用保持、根/子会话隔离、producer reload、延迟握手、分块/超大记录/文件重写及没有 PTY 输出的真实 GPUI 标签刷新。工作区 fmt、全目标 check、全 feature clippy 均通过。全量串行测试停在 Backend 的 `production_initial_candidate_and_rebound_keep_policy_roots_identities_and_release`（`crates/backend/src/app/backend_host/binding/tests/runtime_dependencies.rs:281`，`backend admission is busy`；976 个通过），该项隔离重跑通过；未宣称全工作区测试通过。名称同步尚未完成四个原生 TUI 的手工端到端验收。
@@ -250,7 +250,7 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 修复名称来源覆盖不足，而非在 UI 推测标题；仍使用同一个 `session_name` 展示字段，不改 Desktop、工作状态或 resume 身份。
 
 - Claude Code 的 helper 保留原生 `session_title`，启动时 transcript 尚未创建也能显示名称。hook 名称以接收时的文件 EOF 为 checkpoint，旧 transcript 历史不能覆盖新名称或复活已清除的名称；后续重命名仍可观察。同一 session 的 transcript 路径迁移会重新绑定读者。
-- Codex 的默认 `threads.title` 不一定出现在 `session_index.jsonl`。新增 adapter 私有的只读 SQLite 查询，分别处理原生默认标题、显式 `name` 与 index fallback；当前原生清空优先于旧 index。数据库不可用时保留已知 metadata。非默认 VFS 限制数据库/WAL/SHM 的写入、创建与初始化；锁定、未知 schema 或低权限失败不影响 agent 会话。读取预算、受支持目录与 config/profile 限制见 [crate README](../../../crates/terminal-agents/README.md#native-session-names)。
+- Codex 的默认 `threads.title` 不一定出现在 `session_index.jsonl`。新增 adapter 私有的只读 SQLite 查询，分别处理原生默认标题、显式 `name` 与 index fallback；当前原生清空优先于旧 index。数据库不可用时保留已知 metadata。非默认 VFS 限制数据库/WAL/SHM 的写入、创建与初始化；锁定、未知 schema 或低权限失败不影响 agent 会话。读取预算、显式可选 metadata 文件路径与无隐式回退规则见 [crate README](../../../crates/terminal-agents/README.md#native-session-names)。
 
 隔离真实 CLI 控制使用实际 `PreparedAgent`、helper、Unix receiver 与 codec：Claude Code 2.1.318 在启动时发布 `--name` 名称，之后 `/rename` 更新；Codex 0.166.0 在 index 尚不存在时发布原生数据库默认标题，之后 `/rename` 更新。使用临时 homes、合成输入与本地 fixture，不读取既有用户会话；不把此控制等同于生产 Dock 或 provider/桌面全链路验收。
 
@@ -322,6 +322,16 @@ terminal-agent 的恢复链路原先确实只到 adapter 参数，Dock 仅保存
 ui-app **120/121**，唯一失败仍为既有 `production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`（`crates/ui-app/src/app/tests/selected_controls/subagents.rs:115`）。最终工作区 fmt、全目标 check、全 feature clippy 均通过；全量串行测试在 Backend lib 停止，1017 项通过、2 项失败、1 项忽略：`production_initial_candidate_and_rebound_keep_policy_roots_identities_and_release`（`crates/backend/src/app/backend_host/binding/tests/runtime_dependencies.rs:243`，`backend admission is busy`）和 `ordinary_file_replacement_does_not_invalidate_unrelated_expanded_branches`（`crates/backend/src/files/watch/tests.rs:17`，`native structure event not delivered`）。两个失败项随后各自隔离重跑均通过；本轮未改动这些失败路径，不宣称全工作区测试通过。
 
 最终工作区日志为 `/tmp/minipi-name-followup-verified-{fmt,check,clippy,tests}.log`，ui-app 日志为 `/tmp/minipi-name-followup-verified-ui-app.log`；112 项 scoped 与 Backend/Dock 控制日志为 `/tmp/minipi-name-followup-{core,backend,dock,owner}-final3.log`。三种原生 CLI 最终控制见 `/tmp/minipi-name-followup-native-final3.jsonl`，未命名 Claude 补充控制见 `/tmp/minipi-name-followup-native-claude-unnamed-final3.jsonl`。
+
+### 安装位置与存储 authority 去假设（2026-11-05）
+
+移除四个 adapter 的 `ProgramSpec.home_dirs` 和 resolver 内置安装目录。只认绝对 `MINIPI_*_BIN` 或启动进程 PATH 中的绝对项，并验证文件可执行；错误的显式配置不再落到另一份安装。图形应用 PATH 不包含 CLI 时，必须配置启动环境或可执行文件，而不是拼接本机的 `.local/bin`、Homebrew 等目录。
+
+Codex 私有名称 reader 不再推导 `$HOME/.codex`、`session_index.jsonl` 或 `state_5.sqlite`。改用可选的精确文件配置 `MINIPI_CODEX_SESSION_INDEX` / `MINIPI_CODEX_STATE_DB`，创建 observer 时捕获，纳入恢复上下文校验。两个来源互不依赖；未配置或不能确认的来源保持不可用，不影响 CLI 自身的存储规则、启动、工作状态与原生会话身份。Claude/Pi 保留原生给出的 session 文件，OpenCode 保留原生 API 查询；不从可执行文件所在目录推导数据目录。
+
+验证：adapter 的 72 项 nextest 测试通过（含实际资产 Node 场景）。新增纯 resolver 输入控制覆盖任意安装路径、PATH 顺序、显式 override 优先、无隐式回退、不可执行文件与非法 override；metadata 控制覆盖只配置数据库、只配置 index、两者缺失/非法时不可用，以及自定义数据库文件名且不创建猜测路径。实际用户安装、私有配置与历史均未读取；ACP 并行改动不在本轮范围。
+
+最终验证使用仅含本轮暂存内容的独立快照，排除 ACP / 消息分组的并行修改：全 workspace 格式、all-targets check 与 all-features Clippy 通过；adapter 72 项测试通过，7 个修改路径主动 LSP 检查无诊断。全量测试在 Backend 文件监听用例 `ordinary_file_replacement_does_not_invalidate_unrelated_expanded_branches` 失败（`native structure event not delivered`，1018 passed / 1 failed / 1 ignored）；该用例单独复测通过，不能据此宣称全量测试通过。日志见 `/tmp/minipi-portable-index-final-{fmt,check,clippy,tests,adapter,watch-retry}.log`。
 
 ## 验收清单
 

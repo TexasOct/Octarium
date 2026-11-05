@@ -7,6 +7,7 @@ use crate::{
 
 pub(crate) struct Codec {
     adapter: &'static dyn TerminalAgentAdapter,
+    configured_name_source: Option<crate::names::Source>,
     kind: TerminalAgentKind,
     resume_enabled: bool,
     resume_observed: bool,
@@ -25,6 +26,7 @@ impl Codec {
     pub fn new(kind: TerminalAgentKind) -> Self {
         Self {
             adapter: adapter(kind),
+            configured_name_source: adapter(kind).configured_name_source(),
             kind,
             resume_enabled: false,
             resume_observed: false,
@@ -51,8 +53,8 @@ impl Codec {
         // not evidence that the CLI has loaded it or that observation is live.
         self.name_watch = self
             .adapter
-            .session_name_path(transcript)
-            .map(crate::names::Watch::new);
+            .session_name_source(transcript, self.configured_name_source.as_ref())
+            .map(crate::names::Watch::from_source);
     }
     fn observe_locator(
         &mut self,
@@ -203,15 +205,17 @@ impl Codec {
             }
         }
         self.observe_locator(&frame.session, frame.transcript.as_deref(), &mut result);
-        if let Some(path) = self.adapter.session_name_path(frame.transcript.as_deref())
-            && self
-                .name_watch
-                .as_ref()
-                .is_none_or(|watch| watch.path() != path)
+        if let Some(source) = self.adapter.session_name_source(
+            frame.transcript.as_deref(),
+            self.configured_name_source.as_ref(),
+        ) && self
+            .name_watch
+            .as_ref()
+            .is_none_or(|watch| watch.source() != &source)
         {
             // A new native locator owns its own current metadata. Checkpoint
             // only a name supplied by this frame, not a prior path's history.
-            self.name_watch = Some(crate::names::Watch::new(path));
+            self.name_watch = Some(crate::names::Watch::from_source(source));
         }
         if let Some(name) = self.adapter.hook_session_name(&frame) {
             if let Some(watch) = &mut self.name_watch {
@@ -718,13 +722,12 @@ mod tests {
         .unwrap();
         let mut codec = Codec::new(TerminalAgentKind::Codex);
         codec.expect_resume("saved-codex".into());
+        codec.configured_name_source = Some(crate::names::Source::index(path));
         codec.watch_resume_name(None);
         assert!(
             codec.name_watch.is_some(),
             "restore starts metadata observation before a hook arrives"
         );
-        // Isolate the native index fixture without modifying process-global HOME.
-        codec.name_watch = Some(crate::names::Watch::new(path));
         assert_eq!(
             codec.poll_name(),
             vec![O::SessionName {
@@ -762,7 +765,10 @@ mod tests {
         let events = codec.decode(hook_frame("SessionReady", "saved"));
         assert!(!events.contains(&O::SessionName { name: None }));
         assert_eq!(
-            codec.name_watch.as_ref().map(crate::names::Watch::path),
+            codec
+                .name_watch
+                .as_ref()
+                .and_then(|watch| watch.source().index.as_deref()),
             Some(path.as_path())
         );
         assert_eq!(codec.name.as_deref(), Some("Saved name"));

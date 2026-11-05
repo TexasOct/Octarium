@@ -30,7 +30,6 @@ impl TerminalAgentAdapter for Codex {
         ProgramSpec {
             program: "codex",
             env_override: "MINIPI_CODEX_BIN",
-            home_dirs: &[".local/bin"],
         }
     }
 
@@ -91,22 +90,19 @@ impl TerminalAgentAdapter for Codex {
         matches!(event, "SessionStart" | "SessionReady" | "UserPromptSubmit")
     }
 
-    fn session_name_path(&self, _: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
-        let home = std::env::var_os("CODEX_HOME")
-            .filter(|home| !home.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".codex"))
-            })?;
-        home.is_absolute().then(|| home.join("session_index.jsonl"))
+    fn configured_name_source(&self) -> Option<crate::names::Source> {
+        name::source(
+            std::env::var_os("MINIPI_CODEX_SESSION_INDEX").as_deref(),
+            std::env::var_os("MINIPI_CODEX_STATE_DB").as_deref(),
+        )
     }
 
     fn current_session_name(
         &self,
-        path: &std::path::Path,
+        source: &crate::names::Source,
         session: &str,
     ) -> Option<crate::names::CurrentName> {
-        name::read(path.parent()?, session)
+        name::read(source.metadata.as_deref()?, session)
     }
 
     fn session_name(

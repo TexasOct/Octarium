@@ -12,22 +12,29 @@ use crate::names::{CurrentName, clean};
 
 mod read_only;
 
-pub(super) fn read(directory: &Path, session: &str) -> Option<CurrentName> {
+pub(super) fn source(
+    index: Option<&std::ffi::OsStr>,
+    database: Option<&std::ffi::OsStr>,
+) -> Option<crate::names::Source> {
+    fn absolute(value: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
+        let path = std::path::PathBuf::from(value?);
+        path.is_absolute().then_some(path)
+    }
+    let index = absolute(index);
+    let metadata = absolute(database);
+    (index.is_some() || metadata.is_some()).then_some(crate::names::Source { index, metadata })
+}
+
+pub(super) fn read(database: &Path, session: &str) -> Option<CurrentName> {
     // The Unix VFS can fchown a WAL/SHM as root, even for read-only opens.
     // Ordinary desktop use is unprivileged; decline privileged observation.
     if unsafe { libc::geteuid() } == 0 {
         return None;
     }
-    let home = std::env::var_os("CODEX_SQLITE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| directory.to_owned());
-    if !home.is_absolute() {
+    if !database.is_absolute() {
         return None;
     }
-    read_database(&home.join("state_5.sqlite"), session)
-        .ok()
-        .flatten()
+    read_database(database, session).ok().flatten()
 }
 
 fn read_database(path: &Path, session: &str) -> rusqlite::Result<Option<CurrentName>> {

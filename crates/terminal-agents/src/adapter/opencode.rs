@@ -26,7 +26,6 @@ impl TerminalAgentAdapter for OpenCode {
         ProgramSpec {
             program: "opencode",
             env_override: "MINIPI_OPENCODE_BIN",
-            home_dirs: &[".opencode/bin"],
         }
     }
 

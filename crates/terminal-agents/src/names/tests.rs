@@ -16,6 +16,42 @@ fn poll(watch: &mut Watch, kind: TerminalAgentKind, session: &str) -> Name {
 }
 
 #[test]
+fn codex_metadata_uses_an_explicit_database_without_inventing_an_index_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("custom-state.sqlite");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.execute_batch(
+        "CREATE TABLE threads(id TEXT PRIMARY KEY, title TEXT NOT NULL, name TEXT);\n         INSERT INTO threads VALUES('s1','Native configured title',NULL);",
+    ).unwrap();
+    let mut watch = Watch::from_source(Source {
+        index: None,
+        metadata: Some(database),
+    });
+    if unsafe { libc::geteuid() } == 0 {
+        // The production reader deliberately declines privileged SQLite opens.
+        assert_eq!(poll(&mut watch, TerminalAgentKind::Codex, "s1"), None);
+        assert!(!directory.path().join("session_index.jsonl").exists());
+        return;
+    }
+    assert_eq!(
+        poll(&mut watch, TerminalAgentKind::Codex, "s1"),
+        Some(Some("Native configured title".into())),
+    );
+    connection
+        .execute(
+            "UPDATE threads SET name='Configured rename' WHERE id='s1'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        poll(&mut watch, TerminalAgentKind::Codex, "s1"),
+        Some(Some("Configured rename".into())),
+    );
+    assert!(!directory.path().join("session_index.jsonl").exists());
+    assert!(!directory.path().join("state_5.sqlite").exists());
+}
+
+#[test]
 fn claude_sidecar_name_is_visible_before_transcript_creation_and_tracks_rename() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("transcript.jsonl");

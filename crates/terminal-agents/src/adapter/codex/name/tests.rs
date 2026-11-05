@@ -21,6 +21,44 @@ fn writer(path: &Path) -> Connection {
 }
 
 #[test]
+fn metadata_authority_requires_explicit_absolute_file_paths() {
+    use std::ffi::OsStr;
+    assert_eq!(source(None, None), None);
+    assert_eq!(
+        source(
+            Some(OsStr::new("")),
+            Some(OsStr::new("relative/state.sqlite"))
+        ),
+        None
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let index = directory.path().join("custom-index.jsonl");
+    let database = directory.path().join("custom-state.sqlite");
+    assert_eq!(
+        source(Some(index.as_os_str()), None),
+        Some(crate::names::Source {
+            index: Some(index.clone()),
+            metadata: None
+        }),
+    );
+    assert_eq!(
+        source(None, Some(database.as_os_str())),
+        Some(crate::names::Source {
+            index: None,
+            metadata: Some(database.clone())
+        }),
+    );
+    assert_eq!(
+        source(Some(index.as_os_str()), Some(database.as_os_str())),
+        Some(crate::names::Source {
+            index: Some(index),
+            metadata: Some(database)
+        }),
+    );
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn native_default_explicit_name_and_clear_are_distinct_from_missing() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("state_5.sqlite");

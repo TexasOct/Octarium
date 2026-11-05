@@ -31,7 +31,6 @@ impl TerminalAgentAdapter for ClaudeCode {
         ProgramSpec {
             program: "claude",
             env_override: "MINIPI_CLAUDE_BIN",
-            home_dirs: &[".local/bin"],
         }
     }
 
@@ -94,21 +93,23 @@ impl TerminalAgentAdapter for ClaudeCode {
         frame.name.clone()
     }
 
-    fn session_name_path(
+    fn session_name_source(
         &self,
         transcript: Option<&std::path::Path>,
-    ) -> Option<std::path::PathBuf> {
+        _configured: Option<&crate::names::Source>,
+    ) -> Option<crate::names::Source> {
         transcript
             .filter(|path| path.is_absolute())
-            .map(std::path::Path::to_path_buf)
+            .map(|path| crate::names::Source::index(path.to_owned()))
     }
 
     fn current_session_name(
         &self,
-        path: &std::path::Path,
+        source: &crate::names::Source,
         session: &str,
     ) -> Option<crate::names::CurrentName> {
         use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _, path::Component};
+        let path = source.index.as_deref()?;
         // Native Claude also writes a title-only sidecar, including when the
         // transcript has not been created yet. Never treat a session ID as a
         // path: it must be exactly one ordinary directory component.

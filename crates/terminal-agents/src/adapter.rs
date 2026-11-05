@@ -36,7 +36,6 @@ impl TerminalAgentResume {
 pub(crate) struct ProgramSpec {
     pub program: &'static str,
     pub env_override: &'static str,
-    pub home_dirs: &'static [&'static str],
 }
 
 pub(crate) struct LaunchContext<'a> {
@@ -140,13 +139,21 @@ pub(crate) trait TerminalAgentAdapter: Send + Sync {
     fn hook_session_name(&self, _frame: &crate::hooks::Frame) -> crate::names::Name {
         None
     }
-    /// Optional read-only native metadata, kept entirely behind the adapter.
-    fn session_name_path(&self, _transcript: Option<&Path>) -> Option<std::path::PathBuf> {
+    /// Capture explicit display-metadata authority once per launch. Native
+    /// session evidence can supply a different source without guessing a home.
+    fn configured_name_source(&self) -> Option<crate::names::Source> {
         None
+    }
+    fn session_name_source(
+        &self,
+        _transcript: Option<&Path>,
+        configured: Option<&crate::names::Source>,
+    ) -> Option<crate::names::Source> {
+        configured.cloned()
     }
     fn current_session_name(
         &self,
-        _path: &Path,
+        _source: &crate::names::Source,
         _session: &str,
     ) -> Option<crate::names::CurrentName> {
         None

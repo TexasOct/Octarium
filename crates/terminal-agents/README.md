@@ -46,6 +46,31 @@ available for explicit caller-selected launches. They do not provide the durable
 workspace-bound restore contract. Below-floor/unknown versions can still launch
 through those entrypoints without observation; durable `restore` refuses them.
 
+## Executable and storage authority
+
+Executable discovery uses only an absolute `MINIPI_CLAUDE_BIN`,
+`MINIPI_CODEX_BIN`, `MINIPI_OPENCODE_BIN` or `MINIPI_PI_BIN` override, or the
+absolute entries of the launch process's `PATH`, in order. Candidates must be
+regular executable files. An invalid override is an error, not permission to
+run another installation. There are no inferred home-relative, Homebrew or
+system-directory fallbacks. A graphical app may inherit a different `PATH` from
+an interactive shell; configure the executable or launch environment explicitly
+rather than running a login shell or guessing an installation location.
+
+Executable installation and native session storage are independent. MiniPi does
+not infer a storage home from the executable, `$HOME`, or local-machine layout.
+Claude and Pi supply native transcript/session-file paths; OpenCode uses its
+native session API. Codex's optional private display-name readers require exact
+absolute `MINIPI_CODEX_SESSION_INDEX` and/or `MINIPI_CODEX_STATE_DB` file paths.
+Each may be omitted independently. These paths are captured once per observer
+and included in restore-context validation; readers do not reread ambient
+storage variables on each poll. Neither `CODEX_HOME` nor `CODEX_SQLITE_HOME`
+alone proves the effective metadata files, because native config/profile or a
+wrapper can redirect storage. Without explicit metadata paths, Codex still
+launches and reports native work/session identity, but its private index/database
+name sources are unavailable. The CLI remains responsible for its own native
+storage defaults; MiniPi does not override them to make observation work.
+
 ## Exact restart/resume
 
 A restore checks its record version, product, canonical workspace/executable,
@@ -170,8 +195,9 @@ fallbacks are copied from native APIs, not generated summaries.
   resurrect a cleared rename, while later metadata remains observable. A changed
   transcript path for the same session gets a fresh reader.
 - Codex's default title is separate from its explicit name/index. The adapter
-  reads the current `threads.title`/`threads.name` from `state_5.sqlite`, then uses
-  matching `id`/`thread_name` index records as a fallback when the native name
+  reads the current `threads.title`/`threads.name` from the exact optional
+  `MINIPI_CODEX_STATE_DB` file, then uses matching `id`/`thread_name` records from
+  the exact optional `MINIPI_CODEX_SESSION_INDEX` file when the native name
   column is unavailable. A current native rename/clear wins over stale index
   data; unavailable reads preserve the last known metadata. The native title is
   used as supplied, never reconstructed from a prompt. A validated restore starts
@@ -185,10 +211,11 @@ initialization. It observes live committed WAL data without requesting a
 checkpoint. Queries have no busy wait, a 10 ms/20,000 VM-operation cancellation
 budget, bounded SQL/value sizes and schema checks. Missing, locked or unknown
 storage is unavailable, not a startup error or a name clear. Privileged processes
-skip this lookup. `CODEX_SQLITE_HOME` supports an absolute database directory;
-otherwise the database is sought in `CODEX_HOME` (default `~/.codex`). A different
-`sqlite_home` selected only by Codex config/profile or wrapper-local environment
-is not currently resolved by MiniPi; index observation remains available.
+skip this lookup. Both file sources are explicit and optional: there is no
+`HOME`/`CODEX_HOME` fallback, directory probing, or inferred database filename.
+Unknown effective storage is unavailable, not a reason to inspect another
+installation's files. Codex config/profile and wrapper-local storage selection
+are not independently resolved by MiniPi.
 
 The JSONL readers are private to their adapters: regular descriptors only,
 nonblocking open, 256 KiB per 500 ms poll, complete JSONL records up to 8 KiB,

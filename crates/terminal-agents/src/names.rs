@@ -133,6 +133,23 @@ pub(crate) fn records(bytes: &[u8]) -> impl DoubleEndedIterator<Item = serde_jso
     })
 }
 
+/// Exact display-metadata paths, supplied explicitly or by the native agent.
+/// Neither path is inferred from an install directory or a user's home.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    pub index: Option<PathBuf>,
+    pub metadata: Option<PathBuf>,
+}
+
+impl Source {
+    pub(crate) fn index(path: PathBuf) -> Self {
+        Self {
+            index: Some(path),
+            metadata: None,
+        }
+    }
+}
+
 struct NameCheckpoint {
     identity: Option<(u64, u64)>,
     end: u64,
@@ -140,7 +157,7 @@ struct NameCheckpoint {
 }
 
 pub(crate) struct Watch {
-    path: PathBuf,
+    source: Source,
     stamp: Option<(u64, Option<SystemTime>)>,
     next: Instant,
     identity: Option<(u64, u64)>,
@@ -158,9 +175,14 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
+    #[cfg(test)]
     pub(crate) fn new(path: PathBuf) -> Self {
+        Self::from_source(Source::index(path))
+    }
+
+    pub(crate) fn from_source(source: Source) -> Self {
         Self {
-            path,
+            source,
             stamp: None,
             next: Instant::now(),
             identity: None,
@@ -178,14 +200,19 @@ impl Watch {
         }
     }
 
-    pub(crate) fn path(&self) -> &std::path::Path {
-        &self.path
+    pub(crate) fn source(&self) -> &Source {
+        &self.source
     }
 
     pub(crate) fn seed(&mut self, name: Option<String>) {
         // Capture receipt-time EOF, not the end of a later bounded scan. New
         // records must remain observable even while historical data is read.
-        let metadata = fs::metadata(&self.path).ok().filter(|m| m.is_file());
+        let metadata = self
+            .source
+            .index
+            .as_ref()
+            .and_then(|path| fs::metadata(path).ok())
+            .filter(|m| m.is_file());
         self.checkpoint = Some(NameCheckpoint {
             identity: metadata.as_ref().map(|m| (m.dev(), m.ino())),
             end: metadata.as_ref().map_or(0, |m| m.len()),
@@ -202,7 +229,7 @@ impl Watch {
         }
         self.next = Instant::now() + Duration::from_millis(500);
         let file_name = self.poll_file(adapter, session);
-        if let Some(native) = adapter.current_session_name(&self.path, session) {
+        if let Some(native) = adapter.current_session_name(&self.source, session) {
             self.native = Some(native);
         }
         let candidate = if let Some(native) = &self.native {
@@ -238,7 +265,7 @@ impl Watch {
         let mut file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
-            .open(&self.path)
+            .open(self.source.index.as_ref()?)
             .ok()?;
         let metadata = file.metadata().ok()?;
         if !metadata.is_file() {
