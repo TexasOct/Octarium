@@ -77,6 +77,45 @@ fn aliases_unknown_and_absent_language_use_existing_registry() {
     }
 }
 
+#[gpui_kit::test]
+fn readonly_files_detect_names_case_sensitive_extensions_and_shebangs(cx: &mut TestAppContext) {
+    cx.update(|cx| set_readonly_resources(ResourceRegistry::bundled().unwrap(), None, None, cx));
+    let syntax = cx.new(|_| ReadonlySyntax::default());
+    for (path, source, expected) in [
+        ("nested/code.rs", "fn demo() {}\n", "source.rust"),
+        ("nested/Makefile", "all:\n\techo ok\n", "source.makefile"),
+        ("file.c", "int main() {}\n", "source.c"),
+        ("file.C", "class Demo {};\n", "source.c++"),
+        (
+            "bin/script",
+            "#!/usr/bin/env python3\nprint('雪')\n",
+            "source.python",
+        ),
+    ] {
+        syntax.update(cx, |syntax, cx| {
+            syntax.highlight_file(source.into(), std::path::Path::new(path), true, cx);
+            assert_eq!(syntax.key.as_ref().unwrap().language, expected, "{path}");
+        });
+    }
+    syntax.update(cx, |syntax, cx| {
+        assert!(
+            syntax
+                .highlight_file(
+                    "literal 雪\n".into(),
+                    std::path::Path::new("unknown.zzzz"),
+                    true,
+                    cx
+                )
+                .is_empty()
+        );
+        assert!(syntax.key.is_none());
+        assert!(
+            syntax.worker.is_none(),
+            "unsupported files release the old parser"
+        );
+    });
+}
+
 #[test]
 fn php_fence_without_opening_tag_uses_source_grammar() {
     let registry = ResourceRegistry::bundled().unwrap();

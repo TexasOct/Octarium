@@ -21,7 +21,7 @@ parsing, stale completion rejection or recoloring without changing editor text.
 | --- | --- | --- |
 | [build.rs](build.rs), [bundled.rs](src/bundled.rs), [resources](resources/syntax) | Automatically discovered embedded grammar/theme closure, upstream source and licenses | [Resource provenance](resources/syntax/README.md) |
 | [registry.rs](src/registry.rs) | Resource catalogs/diagnostics, bounded discovery/import, candidate validation and independent accepted revisions | [Resource acceptance](../../docs/spec/ui/syntax-resource-binding-contract.md) |
-| [readonly.rs](src/readonly.rs) | Owner-scoped Markdown code scopes and foreground-only ranges; existing app resource binding, no I/O | [Readonly cache below](#readonly-markdown-cache) |
+| [readonly.rs](src/readonly.rs) | Owner-scoped code scopes and foreground-only ranges for Markdown and captured Git sources; existing app resource binding, no I/O | [Readonly cache below](#readonly-code-cache) |
 | [parsing.rs](src/parsing.rs) | Color-independent scopes, line checkpoints and cancelable worker-owned parsing | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [editor.rs](src/editor.rs), [adapter](src/editor/adapter.rs) | Per-buffer factory, parser work/replies, theme refresh, production dispatch and owner/revision guards | [Retained editor contract](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [service](src/editor/service.rs) | App-scoped resource I/O, coalesced import/reload, automatic scans and change events | [Resource service](../../docs/spec/ui/syntax-resource-binding-contract.md) |
@@ -70,11 +70,15 @@ cargo check -p minipi-ui-syntax --all-targets --locked --offline
 cargo test -p minipi-ui-syntax --lib --locked --offline -- --test-threads=1
 ```
 
-## Readonly Markdown cache
+## Readonly code cache
 
 `set_readonly_resources` publishes the existing application resource service's
 registry and independent light/dark theme selections. `ReadonlySyntax` is retained
-per mounted code leaf. Its parse key is exact UTF-8 source, canonical language,
+per mounted code leaf or selected Git source side. `highlight_file` detects a
+file's canonical language from its lexical path and first line using that same
+published registry; it performs no file I/O. Git parses each complete original
+Before/After source, then projects foreground ranges into visible aligned rows.
+Syntax never replaces diff backgrounds, alignment or original-source Copy. Its parse key is exact UTF-8 source, canonical language,
 accepted syntax allocation and revision; the selected theme allocation owns
 palette invalidation. Theme-only changes remap scopes without parsing or changing
 fonts. Pending, unknown, absent and failed parses return no color overrides.

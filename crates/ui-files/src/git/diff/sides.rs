@@ -1,17 +1,77 @@
 //! One vertical viewport owns both columns, so placeholder and real rows
 //! cannot desynchronize. Horizontal movement shares one offset; gutters stay put.
+use std::{ops::Range, path::PathBuf, sync::Arc};
+
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    AnyElement, AppContext as _, Context, Entity, HighlightStyle, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _, StyledText, Subscription,
     TestSupportExt as _, Window, component::StyledExt as _, div, rems, uniform_list,
 };
+use minipi_api::git::GitCommitFile;
 use minipi_component::{clipboard::CopyButton, controls::icon_action};
 use minipi_i18n::message::MessageId;
+use minipi_ui_syntax::{ForegroundHighlights, ReadonlySyntax};
 use minipi_ui_theme::{MaterialTokens, typography};
 
 use super::{
     CommitDiffWindow,
     alignment::{Aligned, Cell, Kind},
 };
+
+/// Two whole-source parsers belong to this captured comparison, never its
+/// virtual rows. Observations repaint both native and docked owners on completion.
+pub(super) struct SideSyntax {
+    before: Entity<ReadonlySyntax>,
+    after: Entity<ReadonlySyntax>,
+    before_path: PathBuf,
+    after_path: PathBuf,
+    before_colors: ForegroundHighlights,
+    after_colors: ForegroundHighlights,
+    _subscriptions: [Subscription; 2],
+}
+impl SideSyntax {
+    pub(super) fn new(file: &GitCommitFile, cx: &mut Context<CommitDiffWindow>) -> Self {
+        let before = cx.new(|_| ReadonlySyntax::default());
+        let after = cx.new(|_| ReadonlySyntax::default());
+        let subscriptions = [
+            cx.observe(&before, |_, _, cx| cx.notify()),
+            cx.observe(&after, |_, _, cx| cx.notify()),
+        ];
+        // Lexical language hints only, not native paths or Files authority.
+        let path = |path: &minipi_api::git::GitPath| {
+            PathBuf::from(String::from_utf8_lossy(path.as_bytes()).as_ref())
+        };
+        Self {
+            before,
+            after,
+            before_path: path(file.original_path.as_ref().unwrap_or(&file.path)),
+            after_path: path(&file.path),
+            before_colors: Arc::from([]),
+            after_colors: Arc::from([]),
+            _subscriptions: subscriptions,
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn test_owners(&self) -> [gpui_kit::WeakEntity<ReadonlySyntax>; 2] {
+        [self.before.downgrade(), self.after.downgrade()]
+    }
+    pub(super) fn colors(&self) -> (ForegroundHighlights, ForegroundHighlights) {
+        (self.before_colors.clone(), self.after_colors.clone())
+    }
+    pub(super) fn refresh(
+        &mut self,
+        aligned: &Aligned,
+        dark: bool,
+        cx: &mut Context<CommitDiffWindow>,
+    ) {
+        self.before_colors = self.before.update(cx, |syntax, cx| {
+            syntax.highlight_file(aligned.before.clone(), &self.before_path, dark, cx)
+        });
+        self.after_colors = self.after.update(cx, |syntax, cx| {
+            syntax.highlight_file(aligned.after.clone(), &self.after_path, dark, cx)
+        });
+    }
+}
 
 impl CommitDiffWindow {
     pub(super) fn render_sides(
@@ -26,6 +86,11 @@ impl CommitDiffWindow {
         let font = source.font.clone();
         let row_height = typography::FILE_TREE_LABEL.line_height;
         let width_rem = source.width_rem;
+        let (before_colors, after_colors) = self
+            .syntax
+            .as_ref()
+            .map(SideSyntax::colors)
+            .unwrap_or_else(|| (Arc::from([]), Arc::from([])));
 
         let measured = self.side_width.clone();
         let max_offset = (width_rem - measured.get()).max(0.);
@@ -103,6 +168,7 @@ impl CommitDiffWindow {
                                         .child(cell(
                                             row.before.as_ref(),
                                             &source.before,
+                                            &before_colors,
                                             true,
                                             &tokens,
                                             offset,
@@ -113,6 +179,7 @@ impl CommitDiffWindow {
                                         .child(cell(
                                             row.after.as_ref(),
                                             &source.after,
+                                            &after_colors,
                                             false,
                                             &tokens,
                                             offset,
@@ -176,6 +243,7 @@ impl CommitDiffWindow {
 fn cell(
     cell: Option<&Cell>,
     source: &str,
+    colors: &[(Range<usize>, HighlightStyle)],
     before: bool,
     tokens: &MaterialTokens,
     offset: f32,
@@ -262,15 +330,43 @@ fn cell(
                         .w(rems(width_rem))
                         .whitespace_nowrap()
                         .text_color(color)
-                        .child(
-                            cell.map(|cell| {
-                                source[cell.range.clone()]
-                                    .trim_end_matches(['\r', '\n'])
-                                    .replace('\t', "    ")
-                            })
-                            .unwrap_or_default(),
-                        ),
+                        .child({
+                            let (text, highlights) = line_text(source, cell, colors);
+                            StyledText::new(text).with_highlights(highlights)
+                        }),
                 ),
         )
+}
+/// Intersect sorted whole-source byte spans with this original line, then
+/// project onto the existing display-only tab expansion. Copy still uses source.
+pub(super) fn line_text(
+    source: &str,
+    cell: Option<&Cell>,
+    colors: &[(Range<usize>, HighlightStyle)],
+) -> (SharedString, Vec<(Range<usize>, HighlightStyle)>) {
+    let Some(cell) = cell else {
+        return (SharedString::default(), Vec::new());
+    };
+    let line = source[cell.range.clone()].trim_end_matches(['\r', '\n']);
+    let tabs: Vec<usize> = line.match_indices('\t').map(|(ix, _)| ix).collect();
+    let display_offset = |offset| offset + 3 * tabs.partition_point(|tab| *tab < offset);
+    let start = cell.range.start;
+    let end = start + line.len();
+    let first = colors.partition_point(|(range, _)| range.end <= start);
+    let highlights = colors[first..]
+        .iter()
+        .take_while(|(range, _)| range.start < end)
+        .filter_map(|(range, style)| {
+            let left = range.start.max(start);
+            let right = range.end.min(end);
+            (left < right).then(|| {
+                (
+                    display_offset(left - start)..display_offset(right - start),
+                    *style,
+                )
+            })
+        })
+        .collect();
+    (line.replace('\t', "    ").into(), highlights)
 }
 use gpui_kit::prelude::FluentBuilder as _;

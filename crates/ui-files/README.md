@@ -36,6 +36,11 @@ pages per workspace host; secondary native windows reuse commits with a separate
 four-window limit per Git pane. Saved commit entries restore unavailable rather
 than reconstructing live repository authority. Alignment and text measurement
 run on the background executor; blank alignment cells never alter source Copy.
+Each selected comparison retains two `ui-syntax` owners over complete original
+sources, with independent old/new filename detection, foreground-only syntax on
+diff backgrounds and existing app resource/theme refresh. Selection or accepted
+close releases both parsers. The commit tree shares the Git drawer's half-rem
+indentation, compact row typography and original Files icons.
 
 The Files tree and its Dock tabs use [Atom Material Icons](resources/atom-material-icons/README.md)
 with upstream filename/extension/folder associations, open/closed folder artwork

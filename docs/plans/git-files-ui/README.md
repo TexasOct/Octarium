@@ -64,9 +64,15 @@ AppView or workspace.
 
 The left tree groups the full commit's changed files by their actual repository
 hierarchy (including file→directory collisions), using the original Files Atom
-Material filename/folder icon resolver. The right pane defaults to aligned
-Before/After source sides with original line numbers, added/deleted backgrounds,
-blank alignment cells and one shared vertical viewport. Horizontal wheel/buttons
+Material filename/folder icon resolver. Its half-rem ancestor indentation,
+compact row typography and status lane match the Git drawer. The right pane
+defaults to aligned Before/After source sides with original line numbers,
+added/deleted backgrounds, blank alignment cells and one shared vertical viewport.
+Two retained `ui-syntax` owners parse the complete original sources using the
+published app registry and independent old/new filenames (including renames).
+Visible rows project foreground-only syntax ranges without replacing diff
+backgrounds; theme refresh recolors scopes without parsing. Selection and accepted
+close release those owners. Horizontal wheel/buttons
 move both sides together while line-number gutters remain fixed. Before/After
 Copy writes the original source, never placeholders; original patch Copy and an
 optional syntax-enhanced unified view remain available. Root/parent/first-parent

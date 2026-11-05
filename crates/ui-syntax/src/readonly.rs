@@ -194,6 +194,23 @@ impl Drop for ReadonlySyntax {
     }
 }
 impl ReadonlySyntax {
+    /// Detect a readonly file's language from its lexical path and first line,
+    /// using the application's accepted resources. The path grants no file I/O.
+    pub fn highlight_file(
+        &mut self,
+        source: SharedString,
+        path: &std::path::Path,
+        dark: bool,
+        cx: &mut Context<Self>,
+    ) -> ForegroundHighlights {
+        let language = cx.try_global::<Resources>().map(|resources| {
+            resources
+                .registry
+                .detect(path, source.lines().next().unwrap_or_default())
+        });
+        self.highlight(source, language.as_deref(), dark, cx)
+    }
+
     /// Schedule only changed code/language/assets. Pending, unsupported or failed
     /// parses remain literal. Theme-only refresh reuses color-independent scopes.
     pub fn highlight(

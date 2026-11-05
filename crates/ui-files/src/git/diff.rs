@@ -9,10 +9,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Task, TestSupportExt as _, WeakEntity, Window, WindowOptions,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, WeakEntity, Window,
+    WindowOptions,
     component::{
-        StyledExt as _,
+        ActiveTheme as _, Icon, IconName, StyledExt as _,
         list::ListItem,
         scroll::ScrollableElement as _,
         tree::{Tree, TreeState},
@@ -105,6 +106,7 @@ pub(super) struct CommitDiffWindow {
     error: Option<String>,
     document: Option<minipi_ui_text::TextDocument>,
     aligned: Option<alignment::Aligned>,
+    syntax: Option<sides::SideSyntax>,
     unified: bool,
     diff_scroll: gpui_kit::UniformListScrollHandle,
     horizontal_offset: f32,
@@ -223,10 +225,7 @@ impl CommitDiffWindow {
                 if let Some(owner) = close.borrow().clone() {
                     window.defer(cx, move |window, cx| {
                         let _ = owner.update(cx, |view, cx| {
-                            view.closed = true;
-                            view.generation += 1;
-                            view.pending.take();
-                            view.queued = None;
+                            view.retire();
                             view.host.as_ref().expect("standalone host").resolve_close(
                                 &request,
                                 CloseResolution::Accepted,
@@ -257,6 +256,7 @@ impl CommitDiffWindow {
                     error: None,
                     document: None,
                     aligned: None,
+                    syntax: None,
                     unified: false,
                     diff_scroll: Default::default(),
                     horizontal_offset: 0.,
@@ -295,6 +295,7 @@ impl CommitDiffWindow {
             error: None,
             document: None,
             aligned: None,
+            syntax: None,
             unified: false,
             diff_scroll: Default::default(),
             horizontal_offset: 0.,
@@ -311,6 +312,7 @@ impl CommitDiffWindow {
         self.generation += 1;
         self.pending.take();
         self.queued = None;
+        self.syntax = None;
     }
     fn load_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closed || self.pending.is_some() {
@@ -347,6 +349,7 @@ impl CommitDiffWindow {
         self.selected = Some(file.clone());
         self.document = None;
         self.aligned = None;
+        self.syntax = None;
         self.horizontal_offset = 0.;
         self.message = None;
         self.error = None;
@@ -479,7 +482,10 @@ impl CommitDiffWindow {
                     GitDiffContent::Sides { patch, .. } => {
                         match aligned.unwrap_or_else(|| Err("Missing aligned source result".into()))
                         {
-                            Ok(aligned) => self.aligned = Some(*aligned),
+                            Ok(aligned) => {
+                                self.syntax = Some(sides::SideSyntax::new(&file, cx));
+                                self.aligned = Some(*aligned);
+                            }
                             Err(error) => self.error = Some(error),
                         }
                         self.document = Some(minipi_ui_text::TextDocument::new(
@@ -536,32 +542,72 @@ impl CommitDiffWindow {
 }
 impl Render for CommitDiffWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let (Some(syntax), Some(aligned)) = (&mut self.syntax, &self.aligned) {
+            syntax.refresh(aligned, cx.theme().mode.is_dark(), cx);
+        }
         let tokens = MaterialTokens::current(cx);
         let primary = typography::INTERFACE_PRIMARY;
         let secondary = typography::INTERFACE_SECONDARY;
         let weak = cx.weak_entity();
         let files = self.files.clone();
         let lookup = self.lookup.clone();
+        let locale = self.locale;
         let tree = Tree::new(&self.tree, move |_, entry, selected, window, cx| {
             let id = entry.item().id.clone();
             let label = entry.item().label.clone();
             let file = lookup.get(&id).map(|ix| files[*ix].clone());
             let folder = file.is_none();
             let owner = weak.clone();
-            let mut row = ListItem::new(id)
+            let accessible = file
+                .as_ref()
+                .map(|file| {
+                    format!(
+                        "{} — {}",
+                        String::from_utf8_lossy(file.path.as_bytes()),
+                        I18n::new(locale).tr(super::model::description(file.change), &[])
+                    )
+                })
+                .unwrap_or_else(|| label.to_string());
+            let mut row = ListItem::new(id.clone())
                 .selected(selected)
                 .h(typography::INTERFACE_CONTROL_HEIGHT)
                 .px_2()
                 .py_0()
-                .accessibility_label(label.clone())
+                .min_w_0()
+                .accessibility_label(accessible.clone())
+                .tooltip(move |window, cx| {
+                    minipi_component::overlay::tooltip(accessible.clone()).build(window, cx)
+                })
                 .child(
                     div()
                         .h_flex()
-                        .gap_2()
+                        .w_full()
+                        .gap_1()
                         .min_w_0()
-                        .pl(rems(entry.depth() as f32))
                         .child(
                             div()
+                                .h_flex()
+                                .min_w_0()
+                                .flex_shrink_1()
+                                // Unlike drawer headings, every depth here is
+                                // a real ancestor. Use the same half-rem step.
+                                .child(div().w(rems(entry.depth() as f32 * 0.5)).flex_shrink_1())
+                                .child(div().w_3().h_4().flex_shrink_0().children(folder.then(
+                                    || {
+                                        Icon::new(if entry.is_expanded() {
+                                            IconName::ChevronDown
+                                        } else {
+                                            IconName::ChevronRight
+                                        })
+                                        .size(typography::INTERFACE_ICON)
+                                        .text_color(tokens.on_surface_variant)
+                                    },
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .id(format!("commit-tree-icon-{id}"))
+                                .test_support()
                                 .size(typography::INTERFACE_ICON)
                                 .flex_shrink_0()
                                 .children(crate::navigator::tree_icon_element(
@@ -574,11 +620,13 @@ impl Render for CommitDiffWindow {
                         )
                         .child(
                             div()
+                                .id(format!("commit-tree-name-{id}"))
+                                .test_support()
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(rems(1.5))
                                 .truncate()
-                                .text_size(primary.size)
-                                .line_height(primary.line_height)
+                                .text_size(typography::FILE_TREE_LABEL.size)
+                                .line_height(typography::FILE_TREE_LABEL.line_height)
                                 .when_some(
                                     file.as_ref()
                                         .and_then(|f| super::model::tone(f.change, false)),
@@ -587,7 +635,21 @@ impl Render for CommitDiffWindow {
                                 .child(label),
                         )
                         .when_some(file.as_ref(), |row, file| {
-                            row.child(super::model::symbol(file.change))
+                            row.child(
+                                div()
+                                    .id(format!("commit-tree-status-{id}"))
+                                    .test_support()
+                                    .w_3()
+                                    .flex_shrink_0()
+                                    .text_center()
+                                    .text_size(typography::INTERFACE_SECONDARY.size)
+                                    .line_height(typography::INTERFACE_SECONDARY.line_height)
+                                    .when_some(
+                                        super::model::tone(file.change, false),
+                                        |badge, tone| badge.text_color(tone.color(&tokens)),
+                                    )
+                                    .child(super::model::symbol(file.change)),
+                            )
                         }),
                 );
             if let Some(file) = file {
@@ -836,6 +898,8 @@ impl CommitDiffWindow {
                 .line_height(typography::BODY_SMALL.line_height)
                 .child(
                     div()
+                        .id("commit-diff-content")
+                        .test_support()
                         .p_3()
                         .min_w_0()
                         .child(document.render_code(Some("diff"), cx.theme().mode.is_dark())),

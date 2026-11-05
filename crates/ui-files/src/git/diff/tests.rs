@@ -2,6 +2,52 @@ use minipi_api::git::*;
 mod switching;
 
 #[test]
+fn syntax_spans_follow_original_utf8_lines_crlf_tabs_and_placeholders() {
+    use gpui_kit::{HighlightStyle, rgba};
+    let source = "head\r\n\t雪\tvalue\r\n";
+    let colors = vec![
+        (
+            0..10,
+            HighlightStyle {
+                color: Some(rgba(0xff0000ff).into()),
+                ..Default::default()
+            },
+        ),
+        (
+            10..source.len(),
+            HighlightStyle {
+                color: Some(rgba(0x00ff00ff).into()),
+                ..Default::default()
+            },
+        ),
+    ];
+    let cell = super::alignment::Cell {
+        line: 2,
+        range: 6..source.len(),
+        kind: super::alignment::Kind::Added,
+    };
+    let (text, spans) = super::sides::line_text(source, Some(&cell), &colors);
+    assert_eq!(text.as_ref(), "    雪    value");
+    assert_eq!(spans, vec![(0..7, colors[0].1), (7..16, colors[1].1)]);
+    for (range, style) in &spans {
+        assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
+        assert_eq!(
+            *style,
+            HighlightStyle {
+                color: style.color,
+                ..Default::default()
+            }
+        );
+    }
+    let (plain, spans) = super::sides::line_text(source, Some(&cell), &[]);
+    assert_eq!(plain, text);
+    assert!(spans.is_empty());
+    let (placeholder, spans) = super::sides::line_text(source, None, &colors);
+    assert!(placeholder.is_empty() && spans.is_empty());
+    assert_eq!(source, "head\r\n\t雪\tvalue\r\n");
+}
+
+#[test]
 fn paired_alignment_keeps_line_numbers_placeholders_and_source_bytes() {
     use super::alignment::{Kind, align};
     let result = align(
