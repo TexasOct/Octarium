@@ -3,7 +3,7 @@
 //! The crate owns the session lifecycle half of the local backend: the retained
 //! [`SessionResource`] projection, the [`runtime::host::SessionRuntimeHost`]
 //! execution seam, the [`service::RuntimeService`] scheduling authority, and the
-//! session logging inventory in [`instrumentation`].
+//! session logging inventory in `minipi-telemetry`.
 
 use minipi_domain as domain;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -18,7 +18,7 @@ use minipi_store::workspaces;
 pub(crate) use crate as sessions;
 
 pub mod agents;
-pub mod instrumentation;
+pub(crate) use minipi_telemetry as instrumentation;
 pub mod resource;
 pub mod runtime;
 pub mod service;

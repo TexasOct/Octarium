@@ -1,5 +1,6 @@
-//! Backend-owned agent access. Desktop supplies implementations; callers see
-//! descriptors and project/session-scoped settings, never concrete adapters.
+//! Agent directory: which agents exist, their durable session bindings and the
+//! project/session-scoped settings a caller may read. Desktop supplies the
+//! implementations; callers see descriptors, never concrete adapters.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -10,8 +11,10 @@ use std::{
 use minipi_agent_protocol::*;
 use minipi_api::{BackendError, ErrorCode, WorkspaceKey};
 use minipi_domain::{SessionId, workspace::ProjectId};
+use minipi_store::workspaces::WorkspaceRegistryAdapter;
 
-use crate::workspaces::WorkspaceRegistryAdapter;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 #[cfg(test)]
 mod tests;
@@ -40,11 +43,7 @@ impl AgentDirectory {
             native_bindings: Default::default(),
         })
     }
-    pub(crate) fn scoped(
-        &self,
-        registry: WorkspaceRegistryAdapter,
-        workspace: WorkspaceKey,
-    ) -> Self {
+    pub fn scoped(&self, registry: WorkspaceRegistryAdapter, workspace: WorkspaceKey) -> Self {
         Self {
             registry: self.registry.clone(),
             legacy: self.legacy.clone(),
@@ -54,11 +53,11 @@ impl AgentDirectory {
             native_bindings: Default::default(),
         }
     }
-    pub(crate) fn with_storage_override(mut self, root: Option<PathBuf>) -> Self {
+    pub fn with_storage_override(mut self, root: Option<PathBuf>) -> Self {
         self.storage_override = root;
         self
     }
-    pub(crate) fn native_identity(&self, id: &SessionId) -> Option<NativeSessionIdentity> {
+    pub fn native_identity(&self, id: &SessionId) -> Option<NativeSessionIdentity> {
         if let Some((registry, scope)) = &self.scope {
             return registry
                 .session_binding(id)
@@ -85,7 +84,7 @@ impl AgentDirectory {
                 detail: "Saved session has no confirmed native binding".into(),
             })
     }
-    pub(crate) fn bound_catalog(
+    pub fn bound_catalog(
         &self,
         id: &SessionId,
     ) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
@@ -125,7 +124,7 @@ impl AgentDirectory {
             .map_err(|e| BackendError::new(ErrorCode::Rejected, e.to_string()))?;
         if let Some((registry, scope)) = &self.scope {
             registry.confirm_session_launch(
-                crate::persistence::SessionBinding::new(
+                minipi_store::persistence::SessionBinding::new(
                     id.clone(),
                     scope.workspace.clone(),
                     key.clone(),
@@ -151,7 +150,7 @@ impl AgentDirectory {
         bindings.insert(id.clone(), (key.clone(), native));
         Ok(())
     }
-    pub(crate) fn resolution_known(&self, key: &str) -> bool {
+    pub fn resolution_known(&self, key: &str) -> bool {
         self.registry
             .profile(&AgentKey::new(key))
             .is_ok_and(|profile| !matches!(profile.availability(), AgentAvailability::Unknown))
@@ -184,19 +183,19 @@ impl AgentDirectory {
         options.sort_by(|a, b| a.key.cmp(&b.key));
         options
     }
-    pub(crate) fn registration(&self, key: &str) -> Result<AgentRegistration, BackendError> {
+    pub fn registration(&self, key: &str) -> Result<AgentRegistration, BackendError> {
         self.registry
             .registration(&AgentKey::new(key))
             .map_err(|_| BackendError::new(ErrorCode::Unsupported, "Agent is not registered"))
     }
-    pub(crate) fn default_key(&self) -> AgentKey {
+    pub fn default_key(&self) -> AgentKey {
         self.legacy.clone()
     }
-    pub(crate) fn bind(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
+    pub fn bind(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
         self.bind_selected(id, None)
     }
     /// Resolve provenance and registration before any durable ownership change.
-    pub(crate) fn candidate_key(
+    pub fn candidate_key(
         &self,
         id: &SessionId,
         requested: Option<&str>,
@@ -246,7 +245,7 @@ impl AgentDirectory {
         self.registration(key.as_str())?;
         Ok(key)
     }
-    pub(crate) fn candidate_catalog(
+    pub fn candidate_catalog(
         &self,
         id: &SessionId,
         requested: Option<&str>,
@@ -255,7 +254,7 @@ impl AgentDirectory {
             .catalog
             .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "Agent has no catalog"))
     }
-    pub(crate) fn bind_selected(
+    pub fn bind_selected(
         &self,
         id: &SessionId,
         requested: Option<&str>,
@@ -278,7 +277,7 @@ impl AgentDirectory {
             .insert(id.clone(), key.clone());
         Ok(key)
     }
-    pub(crate) fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
+    pub fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
         if let Some((registry, workspace)) = &self.scope {
             return registry
                 .session_agent(&workspace.workspace, id, self.legacy.as_str())?
@@ -300,15 +299,12 @@ impl AgentDirectory {
             .cloned()
             .unwrap_or_else(|| self.legacy.clone()))
     }
-    pub(crate) fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
+    pub fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
         self.key(id)
             .ok()
             .and_then(|key| self.registry.profile(&key).ok())
     }
-    pub(crate) fn catalog(
-        &self,
-        id: &SessionId,
-    ) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
+    pub fn catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
         let key = self.key(id).map_err(|error| AgentCatalogError::Denied {
             detail: error.to_string(),
         })?;
@@ -316,7 +312,7 @@ impl AgentDirectory {
             .catalog(&key)
             .map_err(|error| error.as_catalog_error())
     }
-    pub(crate) fn session_root(
+    pub fn session_root(
         &self,
         id: &SessionId,
         workspace: &Path,
@@ -326,7 +322,7 @@ impl AgentDirectory {
             None => self.catalog(id)?.storage_root(workspace),
         }
     }
-    pub(crate) fn project_catalog(
+    pub fn project_catalog(
         &self,
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
@@ -341,7 +337,7 @@ impl AgentDirectory {
             .model_catalog(project.as_path())
             .map_err(|error| error.to_string())
     }
-    pub(crate) fn project_settings(
+    pub fn project_settings(
         &self,
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
@@ -378,7 +374,7 @@ impl AgentDirectory {
             },
         ))
     }
-    pub(crate) fn choose_project(
+    pub fn choose_project(
         &self,
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
@@ -388,7 +384,7 @@ impl AgentDirectory {
         registry.set_project_agent(project, key.to_owned(), self.legacy.as_str())?;
         Ok(())
     }
-    pub(crate) fn host(&self) -> Box<dyn AgentRuntimeHost> {
+    pub fn host(&self) -> Box<dyn AgentRuntimeHost> {
         Box::new(DirectoryHost {
             directory: self.clone(),
             hosts: HashMap::new(),
@@ -398,7 +394,7 @@ impl AgentDirectory {
             identities: HashMap::new(),
         })
     }
-    pub(crate) fn composite_catalog(&self) -> Arc<dyn AgentCatalog> {
+    pub fn composite_catalog(&self) -> Arc<dyn AgentCatalog> {
         Arc::new(DirectoryCatalog(self.clone(), None, None))
     }
 }
@@ -478,73 +474,6 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> minipi_api::snapshots::Setti
         levels,
         catalog_loaded: true,
         ..Default::default()
-    }
-}
-
-/// The session runtime sees the directory through this seam, so the session
-/// cluster depends on the interface rather than on the backend.
-impl minipi_sessions::agents::SessionAgentDirectory for AgentDirectory {
-    fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
-        AgentDirectory::profile(self, id)
-    }
-    fn session_root(&self, id: &SessionId, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        AgentDirectory::session_root(self, id, workspace)
-    }
-    fn bound_catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
-        AgentDirectory::bound_catalog(self, id)
-    }
-    fn candidate_key(
-        &self,
-        id: &SessionId,
-        requested: Option<&str>,
-    ) -> Result<AgentKey, BackendError> {
-        AgentDirectory::candidate_key(self, id, requested)
-    }
-    fn candidate_catalog(
-        &self,
-        id: &SessionId,
-        requested: Option<&str>,
-    ) -> Result<Arc<dyn AgentCatalog>, BackendError> {
-        AgentDirectory::candidate_catalog(self, id, requested)
-    }
-    fn bind_selected(
-        &self,
-        id: &SessionId,
-        requested: Option<&str>,
-    ) -> Result<AgentKey, BackendError> {
-        AgentDirectory::bind_selected(self, id, requested)
-    }
-    fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
-        AgentDirectory::key(self, id)
-    }
-    fn descriptors(&self) -> Vec<minipi_api::snapshots::AgentOption> {
-        AgentDirectory::descriptors(self)
-    }
-    fn default_key(&self) -> AgentKey {
-        AgentDirectory::default_key(self)
-    }
-    fn project_catalog(
-        &self,
-        registry: &minipi_store::workspaces::WorkspaceRegistryAdapter,
-        project: &ProjectId,
-    ) -> Result<ModelCatalog, String> {
-        AgentDirectory::project_catalog(self, registry, project)
-    }
-    fn project_settings(
-        &self,
-        registry: &minipi_store::workspaces::WorkspaceRegistryAdapter,
-        project: &ProjectId,
-        agent: Option<&str>,
-    ) -> Result<minipi_api::snapshots::ProjectAgentSettings, String> {
-        AgentDirectory::project_settings(self, registry, project, agent)
-    }
-    fn choose_project(
-        &self,
-        registry: &minipi_store::workspaces::WorkspaceRegistryAdapter,
-        project: &ProjectId,
-        key: &str,
-    ) -> Result<(), BackendError> {
-        AgentDirectory::choose_project(self, registry, project, key)
     }
 }
 

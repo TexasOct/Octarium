@@ -4,7 +4,7 @@ use std::{
 };
 
 use minipi_api::error::ErrorCode;
-use minipi_backend::git::{GitCancellation, GitController, GitOptions};
+use minipi_git::{GitCancellation, GitController, GitOptions};
 
 use super::support::{Repository, git, key};
 

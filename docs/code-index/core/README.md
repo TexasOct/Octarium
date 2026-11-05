@@ -11,18 +11,21 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | Package | Read when changing | Crate index |
 | --- | --- | --- |
 | `minipi-agent-protocol` | Neutral profile/registration, runtime, catalog and optional ports | [agent](../../../crates/agent-protocol/README.md) |
+| `minipi-agents` | Agent directory: registrations, durable session bindings, project/session settings and composite catalogs | [agents](../../../crates/agents/README.md) |
 | `minipi-api` | Typed commands, queries, identities, admission or observer delivery | [api](../../../crates/api/README.md) |
 | `minipi-client` | Client connection: opening handshake, typed frame exchange under negotiated bounds | [client](../../../apps/minipi-client/README.md) |
 | `minipi-codex` | Native App Server, opaque native thread identities/public resume, bounded protocol/process controls; Desktop-registered with external-provider/native UI acceptance still open | [codex](../../../crates/codex/README.md) |
 | `minipi-acp` | Official ACP SDK connection, shared domain stream projection and experimental Codex ACP runtime registration | [acp](../../../crates/acp/README.md) |
 | `minipi-backend` | Local service composition, agent directory, Git or PTYs | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
+| `minipi-git` | Installed-Git inspection, explicit local mutations, commit manifests and patches | [git](../../../crates/git/README.md) |
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |
 | `minipi-logging` | Independent safe logging, paired storage, temporary diagnostics or capture health | [logging](../../../crates/logging/README.md) |
 | `minipi-pi` | JSONL/RPC, subprocess ownership, saved history or session-free SDK discovery | [pi](../../../crates/pi/README.md) |
 | `minipi-protocol` | Remote wire envelope, frame bounds, limit negotiation or opening handshake | [protocol](../../../crates/protocol/README.md) |
 | `minipi-sessions` | Retained session projection, runtime host, scheduling, queue custody or session log inventory | [sessions](../../../crates/sessions/README.md) |
 | `minipi-store` | Metadata/draft persistence, workspace registry or contained workspace files | [store](../../../crates/store/README.md) |
+| `minipi-telemetry` | Backend evidence: event specs, field inventory and request/service log contexts | [telemetry](../../../crates/telemetry/README.md) |
 | `minipi-test-support` | Cross-crate Backend fixtures, summary builders, performance observations or optional UI setup | [test-support](../../../crates/test-support/README.md) |
 | `minipi-transport` | Frame transport trait, bounded memory duplex or connect/accept handshake driver | [transport](../../../crates/transport/README.md) |
 

@@ -1,6 +1,7 @@
-#[path = "capture_verifier.rs"]
+//! Backend-owned evidence tests: they drive real sessions, resources, workers
+//! and writers, so the seam they exercise lives in `minipi-telemetry` while the
+//! cases stay beside the code that emits them.
 mod capture_verifier;
-mod daily_identity;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -79,7 +80,7 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         };
         assert!(matches!(
             resource.route_runtime_event((event).into()),
-            crate::resource::RoutedEvent::Applied
+            crate::sessions::resource::RoutedEvent::Applied
         ));
     }
     resource.apply_session_event((PiEvent::AgentSettled).into());
@@ -219,7 +220,7 @@ sys.stdout.flush()
                     let before = crate::instrumentation::state(resource.runtime_state());
                     assert!(matches!(
                         resource.route_runtime_event(*event),
-                        crate::resource::RoutedEvent::Applied
+                        crate::sessions::resource::RoutedEvent::Applied
                     ));
                     expected.push((
                         context,
@@ -292,7 +293,7 @@ sys.stdout.flush()
     ));
     assert!(matches!(
         resource.route_runtime_event((stale).into()),
-        crate::resource::RoutedEvent::Rejected(_)
+        crate::sessions::resource::RoutedEvent::Rejected(_)
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     let active = logger.diagnostic_observation();
@@ -472,8 +473,8 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
         },
         sequence: 1,
     };
-    let a = serde_json::to_value(super::request_context(&logger, &a)).unwrap();
-    let b = serde_json::to_value(super::request_context(&logger, &b)).unwrap();
+    let a = serde_json::to_value(crate::instrumentation::request_context(&logger, &a)).unwrap();
+    let b = serde_json::to_value(crate::instrumentation::request_context(&logger, &b)).unwrap();
     assert_ne!(a["request_ref"], b["request_ref"]);
     let first = minipi_agent_protocol::observation::ObservationProducer::default();
     let second = minipi_agent_protocol::observation::ObservationProducer::default();
@@ -562,7 +563,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.attach_runtime(1).unwrap();
     if matches!(
         resource.request_close(Instant::now()),
-        crate::resource::CloseRequest::AwaitDecision
+        crate::sessions::resource::CloseRequest::AwaitDecision
     ) {
         resource.confirm_stop_and_close(Instant::now()).unwrap();
     }
@@ -599,7 +600,7 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     };
     assert!(matches!(
         resource.route_runtime_event((event).into()),
-        crate::resource::RoutedEvent::Rejected(_)
+        crate::sessions::resource::RoutedEvent::Rejected(_)
     ));
     let messages: Vec<_> = resource
         .conversation()

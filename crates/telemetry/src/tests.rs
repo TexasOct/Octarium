@@ -1,7 +1,7 @@
-use minipi_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
-use minipi_logging::{IdentityKind, LogContext};
+use std::time::Duration;
 
-use super::*;
+use minipi_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
+use minipi_logging::{IdentityKind, LogContext, LoggingOptions};
 
 #[test]
 fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebinding() {
@@ -23,8 +23,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
         workspace: minipi_domain::workspace::WorkspaceId::parse("PRIVATE_workspace").unwrap(),
     };
     let session = "PRIVATE_session";
-    let canonical =
-        crate::instrumentation::service_context(&logger, &service, Some(&workspace), Some(session));
+    let canonical = crate::service_context(&logger, &service, Some(&workspace), Some(session));
     let operation = logger
         .reference(IdentityKind::Operation, None, "PRIVATE_operation")
         .unwrap();
@@ -43,7 +42,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
     assert_ne!(first["runtime_owner_ref"], second["runtime_owner_ref"]);
     assert!(first.get("operation_id").is_none());
     for replacement in [
-        crate::instrumentation::service_context(
+        crate::service_context(
             &logger,
             &minipi_api::ServiceId {
                 epoch: 2,
@@ -52,7 +51,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
             Some(&workspace),
             Some(session),
         ),
-        crate::instrumentation::service_context(
+        crate::service_context(
             &logger,
             &service,
             Some(&minipi_api::WorkspaceKey {
@@ -62,7 +61,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
             }),
             Some(session),
         ),
-        crate::instrumentation::service_context(
+        crate::service_context(
             &logger,
             &service,
             Some(&workspace),

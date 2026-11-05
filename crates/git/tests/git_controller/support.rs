@@ -4,8 +4,8 @@ use minipi_api::{
     git::{GitMutation, GitPath},
     identity::{BackendId, WorkspaceKey},
 };
-use minipi_backend::git::{GitCancellation, GitController, GitOptions};
 use minipi_domain::workspace::WorkspaceId;
+use minipi_git::{GitCancellation, GitController, GitOptions};
 use tempfile::TempDir;
 
 pub(super) struct Repository {

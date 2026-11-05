@@ -17,7 +17,7 @@ use minipi_api::{
     git::*,
     identity::{BackendId, WorkspaceKey},
 };
-use minipi_backend::git::{GitCancellation, GitController, GitOptions};
+use minipi_git::{GitCancellation, GitController, GitOptions};
 use minipi_domain::workspace::WorkspaceId;
 
 use super::{entry, snapshot};

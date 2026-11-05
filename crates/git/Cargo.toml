@@ -1,0 +1,12 @@
+[package]
+edition.workspace = true
+name              = "minipi-git"
+version.workspace = true
+
+[dependencies]
+libc.workspace       = true
+minipi-api.workspace = true
+tempfile.workspace   = true
+
+[dev-dependencies]
+minipi-domain.workspace = true

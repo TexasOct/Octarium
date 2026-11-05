@@ -11,18 +11,22 @@ alacritty_terminal.workspace    = true
 anyhow.workspace                = true
 libc.workspace                  = true
 minipi-agent-protocol.workspace = true
+minipi-agents.workspace         = true
 minipi-api.workspace            = true
 minipi-domain.workspace         = true
+minipi-git.workspace            = true
 minipi-logging.workspace        = true
 minipi-sessions.workspace       = true
 minipi-store.workspace          = true
+minipi-telemetry.workspace      = true
 notify                          = "=7.0.0"
 portable-pty.workspace          = true
 serde_json.workspace            = true
 tempfile.workspace              = true
 
 [dev-dependencies]
-minipi-pi.workspace    = true
-minipi-sessions        = { workspace = true, features = ["test-support"] }
-minipi-store           = { workspace = true, features = ["test-support"] }
-sha2.workspace         = true
+minipi-agents       = { workspace = true, features = ["test-support"] }
+minipi-pi.workspace = true
+minipi-sessions     = { workspace = true, features = ["test-support"] }
+minipi-store        = { workspace = true, features = ["test-support"] }
+sha2.workspace      = true

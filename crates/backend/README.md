@@ -10,7 +10,7 @@ private implementation paths are navigation targets, not cross-crate APIs.
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `minipi-backend`, headless dependencies and `test-support` feature |
-| [src/lib.rs](src/lib.rs) | Public app/backend/files/git/persistence/sessions/settings/terminal/workspaces facades |
+| [src/lib.rs](src/lib.rs) | Public app/backend/sessions/settings/terminal facades; crate-private aliases for the extracted state, Git, agent-directory and telemetry layers |
 | [backend facade](src/backend.rs) | LocalBackend handle and mutable worker composition behind `minipi_api::Backend` |
 
 ## Construction and host ownership
@@ -113,19 +113,13 @@ new tree can adopt it. Full behavior/lifecycle limits are documented by the
 
 ## Git controller
 
-[GitController](src/git.rs) is a blocking, headless local service over installed
-Git, using neutral [API values](../api/src/git.rs). See the
-[controller contract and usage](docs/git-controller.md) for scope, worker ownership,
-capabilities, safe mutations and error handling. It is not yet wired into
-`Backend::command/query`, snapshot subscriptions or a UI refresh scheduler.
-
-| Source | Responsibility |
-| --- | --- |
-| [git facade](src/git.rs) | Canonical workspace/repository binding, observation incarnation/revision and Busy admission |
-| [process](src/git/process.rs) | Argument-array subprocesses, deadline/cancel/output bounds and Unix process-group cleanup |
-| [parse](src/git/parse.rs) | Porcelain v2/NUL status, worktree and config parsing; byte-preserving paths |
-| [mutation](src/git/mutation.rs) | Explicit file stage/unstage, branch create/switch, safe linked-worktree CRUD and locks |
-| [public tests](tests/git_controller.rs), [parser tests](src/git/tests.rs) | Isolated real repositories, containment, unusual paths, conflicts, process controls and no-fetch reads |
+The blocking, headless Git controller is the [`minipi-git` crate](../git/README.md),
+over installed Git and neutral [API values](../api/src/git.rs). See the
+[controller contract and usage](../git/docs/git-controller.md) for scope, worker
+ownership, capabilities, safe mutations and error handling. The backend keeps
+only a crate-private `git` alias for the extraction, so no `minipi-backend::git`
+path exists. The controller is not yet wired into `Backend::command/query`,
+snapshot subscriptions or a UI refresh scheduler.
 
 ## Tests and scoped checks
 
@@ -149,9 +143,8 @@ cargo clippy -p minipi-backend --all-targets --all-features --locked --offline -
 cargo test -p minipi-backend --all-targets --locked --offline -- --test-threads=1
 ```
 
-For Git, use
-`cargo test -p minipi-backend --test git_controller --locked --offline -- --test-threads=1`
-and `cargo test -p minipi-backend --lib git::tests --locked --offline -- --test-threads=1`.
+For Git, use `cargo nextest run -p minipi-git`; the scoped commands are in the
+[minipi-git crate](../git/README.md#checks).
 
 For the typed worker branch, use
 `cargo test -p minipi-backend --lib backend::tests --locked --offline -- --test-threads=1`.
@@ -184,13 +177,13 @@ runtime-composition receipts retain their original source and integration limits
 ## Safe instrumentation (candidate)
 
 `RuntimeDependencies::with_logger` injects an optional clone; no Domain/API logging
-dependency is added. Owner inventories: `src/instrumentation.rs`,
-`files/instrumentation.rs`, `persistence/instrumentation.rs`, and
-`terminal/instrumentation.rs`. Original request call sites inspect the winning
-completion boolean before terminal evidence; retained polls are not terminal.
-Producer observations survive service/worker/resource/correlation rejections;
-direct local synthetic application keeps its original distinct admission rules.
-`instrumentation/tests.rs`, `backend/tests/logging.rs`, physical-save and writer
+dependency is added. The evidence seam lives in `minipi-telemetry` (`crate::instrumentation`
+here); the backend keeps its own inventories in `files/instrumentation.rs`,
+`persistence/instrumentation.rs` and `terminal/instrumentation.rs`. Original request
+call sites inspect the winning completion boolean before terminal evidence; retained
+polls are not terminal. Producer observations survive service/worker/resource/correlation
+rejections; direct local synthetic application keeps its original distinct admission
+rules. `src/instrumentation_tests.rs`, `backend/tests/logging.rs`, physical-save and writer
 retirement tests cover privacy, quiet INFO, actual EOF/stdout routes, stale/cancel,
 late results and bounded capture. Catalog detail gaps are explicit in the
 [coverage matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
@@ -215,7 +208,7 @@ full native provenance with stable local IDs in OpeningState, without durable
 membership writes or confirmed routing-cache mutation. Retaining a discovered
 session atomically claims only that exact candidate; the 512 membership cap does
 not limit enumeration. Confirmed native bindings reopen without discovery. See
-[discovery/retention regressions](src/agents/tests/discovery_retention.rs). `RuntimeDependencies::from_catalog`
+[discovery/retention regressions](src/agents_owner_tests/discovery_retention.rs). `RuntimeDependencies::from_catalog`
 injects the same catalog into host storage policy, worker reads and project defaults;
 Pi composition owns the concrete implementation. Active child commands use the
 optional `SubagentObserver` port and typed discovered capabilities; passive facts
@@ -282,7 +275,7 @@ fence so normal appends do not supersede it. See the
 Production depends on [minipi-agent-protocol](../agent-protocol/README.md); Pi is an explicit dev
 fixture dependency only. Desktop supplies `RuntimeDependencies::from_registry`
 with Pi/Codex registrations and an explicit legacy key; single-registration
-composition remains supported. [AgentDirectory](src/agents.rs) owns access,
+composition remains supported. [AgentDirectory](../agents/src/lib.rs) owns access,
 project defaults, immutable session bindings, model conversion and dispatch. `AppServices`, direct Host constructors
 and `RuntimeService::with_catalog_runtime` require captured dependencies; none
 selects Pi or probes Node. Private unit fixtures compose Pi deliberately; test

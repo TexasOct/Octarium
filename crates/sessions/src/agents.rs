@@ -73,3 +73,79 @@ pub trait SessionAgentDirectory: Send + Sync {
         key: &str,
     ) -> Result<(), BackendError>;
 }
+
+impl SessionAgentDirectory for minipi_agents::AgentDirectory {
+    fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
+        minipi_agents::AgentDirectory::profile(self, id)
+    }
+
+    fn session_root(&self, id: &SessionId, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
+        minipi_agents::AgentDirectory::session_root(self, id, workspace)
+    }
+
+    fn bound_catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
+        minipi_agents::AgentDirectory::bound_catalog(self, id)
+    }
+
+    fn candidate_key(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<AgentKey, BackendError> {
+        minipi_agents::AgentDirectory::candidate_key(self, id, requested)
+    }
+
+    fn candidate_catalog(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<Arc<dyn AgentCatalog>, BackendError> {
+        minipi_agents::AgentDirectory::candidate_catalog(self, id, requested)
+    }
+
+    fn bind_selected(
+        &self,
+        id: &SessionId,
+        requested: Option<&str>,
+    ) -> Result<AgentKey, BackendError> {
+        minipi_agents::AgentDirectory::bind_selected(self, id, requested)
+    }
+
+    fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
+        minipi_agents::AgentDirectory::key(self, id)
+    }
+
+    fn descriptors(&self) -> Vec<AgentOption> {
+        minipi_agents::AgentDirectory::descriptors(self)
+    }
+
+    fn default_key(&self) -> AgentKey {
+        minipi_agents::AgentDirectory::default_key(self)
+    }
+
+    fn project_catalog(
+        &self,
+        registry: &WorkspaceRegistryAdapter,
+        project: &ProjectId,
+    ) -> Result<ModelCatalog, String> {
+        minipi_agents::AgentDirectory::project_catalog(self, registry, project)
+    }
+
+    fn project_settings(
+        &self,
+        registry: &WorkspaceRegistryAdapter,
+        project: &ProjectId,
+        agent: Option<&str>,
+    ) -> Result<ProjectAgentSettings, String> {
+        minipi_agents::AgentDirectory::project_settings(self, registry, project, agent)
+    }
+
+    fn choose_project(
+        &self,
+        registry: &WorkspaceRegistryAdapter,
+        project: &ProjectId,
+        key: &str,
+    ) -> Result<(), BackendError> {
+        minipi_agents::AgentDirectory::choose_project(self, registry, project, key)
+    }
+}

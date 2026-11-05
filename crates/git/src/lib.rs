@@ -1,7 +1,8 @@
-//! Headless Git controller over installed Git. Calls are blocking: execute on
-//! a host background worker, never in GPUI render/update. A controller is bound
-//! to one canonical workspace directory and serializes operations with Busy
-//! admission (no unbounded internal queue). It does not register workspaces.
+//! Headless Git controller over installed Git, shared by the local backend
+//! and its clients' host adapters. Calls are blocking: execute on a host
+//! background worker, never in GPUI render/update. A controller is bound to one
+//! canonical workspace directory and serializes operations with Busy admission
+//! (no unbounded internal queue). It does not register workspaces.
 mod diff;
 mod mutation;
 mod parse;
@@ -22,7 +23,7 @@ use minipi_api::{
         GitBranch, GitMutation, GitMutationReceipt, GitObservation, GitRemote, GitRepository,
         GitSnapshot, GitStatus, GitWorktree,
     },
-    identity::{ResourceKey, ServiceId, WorkspaceKey},
+    identity::{ResourceKey, ServiceId, WorkspaceKey, allocate_service_id},
 };
 use process::Operation;
 pub use process::{GitCancellation, GitOptions};
@@ -65,7 +66,7 @@ impl GitController {
         read_status(&op, &repository)?;
         read_worktrees(&op, &repository)?;
         let binding_identity = binding_identity(&repository)?;
-        let service = crate::backend::try_allocate_service_id(workspace.backend.clone())?;
+        let service = allocate_service_id(workspace.backend.clone())?;
         Ok(Self {
             service,
             workspace,
