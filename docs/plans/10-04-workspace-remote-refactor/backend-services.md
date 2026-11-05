@@ -36,41 +36,48 @@ Total: ~106k lines in one crate, one test-support feature, one compile unit.
 
 ## Rule: crate or module
 
-Size decides the shape. A module becomes a crate only when it is big enough to
-justify its own build unit **and** more than one binary needs it. Everything else
-is a module inside the process that runs it.
+Size decides the shape, and a second consumer overrides size. A module becomes a
+crate when it is big enough to justify its own build unit, or when another crate
+needs it; everything else is a module inside the process that runs it.
 
 | Situation | Destination |
 | --- | --- |
-| Large and shared (store, files, sessions, workspaces) | a workspace crate |
-| Small and used by the daemon only (instrumentation, agents, terminal, git) | a module under `apps/minipi-daemon/src/` |
-| Small and used by the desktop only (locale policy) | a module under `apps/minipi-desktop/src/` |
-| The in-process `Backend` implementation | becomes daemon dispatch; no crate survives it |
+| Large and shared (store, sessions, host, service) | a workspace crate |
+| Needed by another crate but small (agents, telemetry, git) | a workspace crate, because the consumer lives elsewhere |
+| Used by one process only and small (terminal, locale policy) | a module inside that process (`apps/minipi-desktop/src/`) |
+| The in-process `Backend` implementation | becomes `minipi-service`; the daemon calls it, no facade survives |
 
 Threshold in practice: below ~2,000 lines a module costs more as a crate than it
-saves, because every crate adds a manifest, a README, an index row and a check
-target.
+saves — unless another crate needs it. `agents` (2,656 including tests) and
+`telemetry` (1,839) are under the line but cannot stay behind: `minipi-sessions`
+calls them, so leaving them in the backend would make the session crate depend on
+the crate it is replacing.
 
 ## Target crates
 
 | Crate (dir) | Owns | Depends on |
 | --- | --- | --- |
 | `minipi-store` (`crates/store`) | UI metadata, drafts, split store paths, workspace registry, file revisions/fences | `minipi-api`, `minipi-domain` |
-| `minipi-backend-sessions` (`crates/backend-sessions`) | Session lifecycle, projection, persistence timing | `minipi-api`, `minipi-store` |
+| `minipi-git` (`crates/git`) | Git controller, diff parsing, commit inspection, real-repository tests | `minipi-api` |
+| `minipi-agents` (`crates/agents`) | `AgentDirectory`: which agents exist, session bindings, settings snapshot | `minipi-agent-protocol`, `minipi-api`, `minipi-store` |
+| `minipi-telemetry` (`crates/telemetry`) | Backend evidence: event specs, field inventory, service context | `minipi-api`, `minipi-logging` |
+| `minipi-sessions` (`crates/sessions`) | Session lifecycle, projection, persistence timing | `minipi-api`, `minipi-agents`, `minipi-store`, `minipi-telemetry` |
+| `minipi-host` (`crates/host`) | Composition, admission, rebind, execution reservations, shutdown, `RuntimeDependencies` | `minipi-api`, `minipi-agents`, `minipi-service`, `minipi-store` |
+| `minipi-service` (`crates/service`) | The `Backend` state machine: dispatch, queue, opening, release, permissions, inspection | `minipi-api`, `minipi-agents`, `minipi-sessions`, `minipi-store`, `minipi-telemetry` |
 
 `persistence`, `workspaces` and `files` cannot leave one at a time: `workspaces`
 uses `persistence` 29 times, `persistence` uses `workspaces` 21 times and `files`
-12 times. They are one state layer (21k lines) and move as one crate; splitting
-them further would need shared key/value types first, which is not worth a
-separate crate while the daemon is the only process reading them.
+12 times. They are one state layer (21k lines) and move as one crate.
 
-The daemon (`apps/minipi-daemon`) keeps its own modules for the small services and
-receives the composition that `LocalBackendOwner` performs today:
-`instrumentation`, `agents`, `terminal`, `git`, plus `dispatch` (the wire-facing
-replacement for the in-process `Backend` implementation).
+The daemon (`apps/minipi-daemon`) keeps only what belongs to the process: `main`
+(socket, signals, accept loop), `dispatch` (the wire-facing replacement for the
+in-process `Backend` implementation), and `host.rs` wiring, which builds the
+`minipi_host` owner around the `minipi_service` worker. `terminal` leaves the
+backend for `apps/minipi-desktop/src/workspaces/terminal/`: PTY spawn is
+client-side and the backend only admits it.
 
 The desktop keeps `locale` policy (`apps/minipi-desktop/src/locale.rs`,
-`os_locale.rs`): it is 50 lines with a single consumer, so it is not a crate.
+`os_locale.rs`): 50 lines with a single consumer, so it is not a crate.
 
 ## End state
 
@@ -110,28 +117,33 @@ Leaves first, so each step deletes code instead of creating a cycle.
 | Step | Move | Green gate |
 | --- | --- | --- |
 | 1 | `persistence` + `workspaces` + `files` → `crates/store` | store, draft, registry and file-fence tests |
-| 2 | `sessions` → `crates/backend-sessions` | session lifecycle and projection tests |
-| 3 | `instrumentation`, `agents`, `terminal`, `git` → daemon modules | their tests move with them; `LocalBackendOwner` keeps calling them |
-| 4 | `backend` module splits into dispatch groups inside the daemon | `crates/backend/tests` |
-| 5 | delete `crates/backend` once the desktop is a protocol client | full workspace gate |
+| 2 | `git` → `crates/git` | controller and real-repository tests |
+| 3 | `agents` → `crates/agents` | agent directory tests |
+| 4 | `instrumentation` → `crates/telemetry` | event inventory tests |
+| 5 | `sessions` → `crates/sessions` | session lifecycle and projection tests |
+| 6 | `app` → `crates/host` | host, binding, reservations and shutdown tests |
+| 7 | `backend` → `crates/service` (package `minipi-service`; the old module name disappears) | the moved backend tests, unchanged |
+| 8 | daemon composes `minipi-host` + `minipi-service`; `dispatch` answers more than `backend.info` | daemon end-to-end tests |
+| 9 | `terminal` → `apps/minipi-desktop/src/workspaces/terminal/` | PTY tests move with it |
+| 10 | delete `crates/backend` once the desktop is a protocol client | full workspace gate |
 
 During a move, `crates/backend` keeps a `pub(crate) use minipi_store as persistence;`
 style alias so call sites inside the crate do not churn; the alias is deleted with
-the crate. Consumers outside the crate (the desktop today) import the new crate
-directly — no public re-export, ever.
+the crate. Consumers outside the crate import the new crate directly — no public
+re-export, ever.
 
 ## Parallel execution
 
-Steps 1 and 4 are large but sequential; the only independent lanes are (a) the
-state-layer move and (b) prep moves such as the `ServiceId` allocator leaving
-`crates/backend/src/backend.rs` for `minipi-api::identity`. Lanes run in separate
-git worktrees (`refactor/store`, `refactor/service-id`) and are integrated by
-merging into `main` after both are green, because every lane touches
-`Cargo.toml`/`Cargo.lock` and the final integration happens inside the daemon.
+Lanes run in separate git worktrees and merge into `main` after each is green,
+because every lane touches `Cargo.toml`/`Cargo.lock`. Observed order:
+`refactor/store` (step 1), `refactor/service-id` (the allocator that unblocked
+step 2), `refactor/git` (step 2), `refactor/sessions` (step 5).
 
-Step 5 needs the allocator move first: `try_allocate_service_id` lives in
-`crates/backend/src/backend.rs` and `git` calls it, so it moves to
-`minipi-api::identity` when `git` leaves the crate.
+Steps 3 and 4 are forced before 5: `sessions/service.rs` calls `agents`, and
+`sessions/**` calls `telemetry` 32 times. Steps 6 and 7 are sequential: `host`
+constructs the worker at `app/backend_host.rs:507-513`, so `service` can only
+leave once that constructor is a parameter. The daemon then passes
+`minipi_service`'s constructor in and `dispatch` routes `OperationRequest`s to it.
 
 ## Progress
 
@@ -141,3 +153,4 @@ Step 5 needs the allocator move first: `try_allocate_service_id` lives in
 | 2026-11-05 | ServiceId allocation moved to `minipi_api::identity` (`allocate_service_id`, `allocate_service_id_or_panic`); the backend keeps delegating signatures, so `git` can leave the crate next. |
 | 2026-11-05 | Locale policy left the backend: it is 50 lines with one consumer, so it lives in `apps/minipi-desktop/src/locale.rs` + `os_locale.rs`. `crates/backend` no longer re-exports it or depends on `sys-locale`, and no `minipi-settings` crate exists. |
 | 2026-11-05 | `git` left the backend as the `minipi-git` crate (controller, parser, commit inspection and real-repository tests). The backend keeps only a crate-private `git` alias; consumers import `minipi_git` directly, and the controller allocates its `ServiceId` through `minipi_api::identity`. |
+| 2026-11-05 | `git` merged as `minipi-git` (33/33 tests). Plan revised: `sessions`, `agents` and `telemetry` stay separate crates, `host` and `service` are separate crates, and the remaining backend module becomes `minipi-service`. |
