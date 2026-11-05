@@ -112,13 +112,18 @@ action or successful adoption may schedule again. A failed revision never counts
 as durable success.
 
 Close freezes mutations, captures outgoing session state before release, and
-schedules current preferences and one explicit final metadata snapshot. Both
-consumed persistence coordinators receive remaining time from one absolute
-deadline. Missing writer, scheduling failure, write error or timeout produces
+schedules current preferences and one explicit final metadata snapshot. Before
+committing close, schedule the current Settings preferences even when no workspace
+is selected. Missing resources/writer or scheduling refusal leaves close
+uncommitted. Capture the writer deadline immediately before this scheduling call;
+both consumed persistence coordinators receive remaining time from that same
+absolute deadline. Missing writer, scheduling failure, write error or timeout produces
 `CloseFlushOutcome::Failed` under the existing window-removal policy. Preserve
 combined errors; do not renew the timeout or retry from Drop. Already-started
 I/O may finish later. This shared persistence deadline does not include the
-separate backend-host shutdown timeout. The optional finalizer's `None` branch
+separate backend-host shutdown timeout, captured once when owner retirement
+begins. Neither component's expiry truncates the other's remaining budget.
+The optional finalizer's `None` branch
 alone returns success; production close must first pass the mandatory preference
 scheduling check, which rejects a missing writer.
 
@@ -205,11 +210,12 @@ localized error, recover from actual validated host paths/generation and consume
 both finalizers against the same deadline.
 
 ```text
-schedule_client_preferences()?  // Missing writer is an error.
+writer_deadline = now + CLOSE_FLUSH_TIMEOUT
+schedule_client_preferences()?  // Mandatory even without selection; missing writer is an error.
 schedule_final_close_snapshot()?
-deadline = now + CLOSE_FLUSH_TIMEOUT
-finalize(preferences, remaining(deadline))
-finalize(metadata, remaining(deadline))
+finalize(preferences, remaining(writer_deadline))
+finalize(metadata, remaining(writer_deadline))
+// Backend owner retirement captures its own shutdown deadline.
 ```
 
 ## 8. Project and workspace registration after activation

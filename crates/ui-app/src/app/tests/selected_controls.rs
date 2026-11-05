@@ -86,6 +86,9 @@ impl minipi_ui_files::client::FilePolicyFactory for Files {
 #[derive(Default)]
 struct Spy {
     workspace_captures: Vec<WorkspaceCapture>,
+    preferences: Vec<Preferences>,
+    fail_preferences: bool,
+    retirement_deadline: Option<std::time::Instant>,
     syntax_directory: Option<std::path::PathBuf>,
     files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
     empty_sessions: bool,
@@ -1082,8 +1085,14 @@ fn pending_session_commit(
 
 // Review rework: these fixtures enter through the real captured WindowHost request.
 impl ClientPreferencesWriter for Resources {
-    fn schedule_preferences(&mut self, _: Preferences) -> Result<u64, String> {
-        Ok(1)
+    fn schedule_preferences(&mut self, preferences: Preferences) -> Result<u64, String> {
+        let mut spy = self.spy.lock().unwrap();
+        spy.preferences.push(preferences);
+        if spy.fail_preferences {
+            Err("final preferences refused".into())
+        } else {
+            Ok(1)
+        }
     }
     fn schedule_fonts(
         &mut self,
@@ -1191,7 +1200,8 @@ impl NativeWindowResources for Resources {
         deadline: std::time::Instant,
     ) -> std::sync::mpsc::Receiver<Result<(), String>> {
         let mut spy = self.spy.lock().unwrap();
-        assert_eq!(spy.native_deadline, Some(deadline));
+        spy.retirement_deadline = Some(deadline);
+        assert!(deadline >= spy.native_deadline.unwrap());
         spy.native_retired += 1;
         let (send, receive) = std::sync::mpsc::channel();
         send.send(Ok(())).unwrap();

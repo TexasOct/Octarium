@@ -1,9 +1,15 @@
 use super::*;
 
-fn root_precommit_refusal(cx: &mut TestAppContext, active: bool) {
+fn root_precommit_refusal(cx: &mut TestAppContext, active: bool, preferences: bool) {
     let backend = ClosingBackend::new(active);
     let (root, host, spy, mut visual) = mounted_native_app(cx, backend.clone(), None);
-    spy.lock().unwrap().fail_native_admission = true;
+    {
+        let mut state = spy.lock().unwrap();
+        state.fail_native_admission = !preferences;
+        state.fail_preferences = preferences;
+        state.preferences.clear();
+        state.workspace_captures.clear();
+    }
     let id = minipi_domain::SessionId::new("anchor");
     let sessions = root.read_with(&visual, |root, _| {
         root.selected.as_ref().unwrap().sessions.clone()
@@ -28,9 +34,16 @@ fn root_precommit_refusal(cx: &mut TestAppContext, active: bool) {
         });
     }
     poll_native_root(&root, &mut visual);
+    let token = backend.prepare();
+    for _ in 0..100 {
+        visual.run_until_parked();
+        poll_native_root(&root, &mut visual);
+        if !host.is_closing() {
+            break;
+        }
+    }
     assert!(!host.is_closing());
     assert!(!root.read_with(&visual, |root, _| root.closing));
-    let token = backend.prepare();
     poll_native_root(&root, &mut visual);
     let cancel = backend.next();
     assert!(
@@ -50,6 +63,12 @@ fn root_precommit_refusal(cx: &mut TestAppContext, active: bool) {
     });
     assert_eq!(spy.lock().unwrap().native_retired, 0);
     assert_eq!(spy.lock().unwrap().native_cancelled, 1);
+    if preferences {
+        let state = spy.lock().unwrap();
+        assert_eq!(state.preferences.len(), 1);
+        assert!(state.workspace_captures.is_empty());
+        assert!(backend.pending.lock().unwrap().is_empty());
+    }
 }
 #[gpui_kit::test]
 fn root_precommit_refusal_cases(cx: &mut TestAppContext) {
@@ -58,7 +77,8 @@ fn root_precommit_refusal_cases(cx: &mut TestAppContext) {
         ("active confirm withdraws original preparation", true),
     ] {
         eprintln!("root precommit refusal case: {label}");
-        root_precommit_refusal(cx, active);
+        root_precommit_refusal(cx, active, false);
+        root_precommit_refusal(cx, active, true);
     }
 }
 #[gpui_kit::test]
@@ -194,9 +214,13 @@ fn rework_root_terminal_physically_settles_before_native_bundle_retirement(
     );
     // This root has no Session presentations; the terminal still has its admitted start guard.
     let retained = root.update(&mut visual, |root, _| root.selected.take());
+    spy.lock().unwrap().preferences.clear();
     assert!(!visual.simulate_close());
     poll_native_root(&root, &mut visual);
+    std::thread::sleep(std::time::Duration::from_millis(2));
     poll_native_root(&root, &mut visual);
+    assert!(root.read_with(&visual, |root, _| root.selected.is_none()));
+    assert_eq!(spy.lock().unwrap().preferences.len(), 1);
     assert!(runtime.requests.load(std::sync::atomic::Ordering::SeqCst) > 0);
     assert_eq!(
         spy.lock().unwrap().native_retired,
@@ -216,5 +240,9 @@ fn rework_root_terminal_physically_settles_before_native_bundle_retirement(
         std::thread::yield_now();
     }
     assert_eq!(spy.lock().unwrap().native_retired, 1);
+    {
+        let state = spy.lock().unwrap();
+        assert!(state.retirement_deadline.unwrap() > state.native_deadline.unwrap());
+    }
     drop(retained);
 }

@@ -18,6 +18,7 @@ use crate::client::{
 type DraftResult = Result<Vec<minipi_ui_files::client::DraftPersisted>, String>;
 pub(super) struct Work {
     pub(super) deadline: Instant,
+    writer_deadline: Option<Instant>,
     pub(super) keys: Vec<CloseIntentKey>,
     capture: Option<WorkspaceCapture>,
     pub(super) files: Option<minipi_ui_files::FilesCapture>,
@@ -339,6 +340,9 @@ where
                     && self.native_sessions_complete(&work.keys)
                 {
                     let deadline = work.deadline;
+                    let writer_deadline = work
+                        .writer_deadline
+                        .expect("final preferences scheduled before commit");
                     let result = (|| -> Result<_, String> {
                         if let Some(features) = &mut self.selected {
                             features.subagents.hide_presentations(cx);
@@ -409,8 +413,10 @@ where
                                         terminal_error = result.err();
                                     }
                                 }
-                                let retirement = resources
-                                    .retire_window_classified(worker_executor.clone(), deadline);
+                                let retirement = resources.retire_window_classified(
+                                    worker_executor.clone(),
+                                    writer_deadline,
+                                );
                                 loop {
                                     if let Some(result) = receive_classified(&retirement) {
                                         let result = terminal_error.map_or(result, |detail| {
@@ -636,6 +642,7 @@ where
             let deadline = Instant::now() + crate::persistence::CLOSE_FLUSH_TIMEOUT;
             let mut work = Work {
                 deadline,
+                writer_deadline: None,
                 keys: Vec::new(),
                 capture: None,
                 files: None,
@@ -869,6 +876,22 @@ where
                 }
             }
             work.log_phase = "persistence";
+            // Mandatory even with no selected workspace: degraded startup may
+            // have no activated writer. Reject that before consuming captures.
+            let preferences = self.settings.read(cx).preferences().clone();
+            let writer_deadline = Instant::now() + crate::persistence::CLOSE_FLUSH_TIMEOUT;
+            self.startup
+                .as_mut()
+                .and_then(|s| s.resources_mut())
+                .and_then(|s| s.resources.as_mut())
+                .ok_or_else(|| ("startup resources unavailable".into(), false))?
+                .schedule_preferences(crate::client::Preferences {
+                    appearance: preferences.appearance,
+                    theme_preset: preferences.theme_preset,
+                    locale_override: preferences.locale_override,
+                })
+                .map_err(|error| (error, false))?;
+            work.writer_deadline = Some(writer_deadline);
             for scope in &mut work.extra {
                 if let Some(mut capture) = scope.capture.take() {
                     self.terminals.refresh_restore_capture(

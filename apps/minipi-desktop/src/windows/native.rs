@@ -10,6 +10,20 @@ use minipi_ui_app::{client::*, ports::StartupPort};
 
 use crate::app::startup::{LocalStartup, NativeSelectedDescriptor, NativeStartupResources};
 
+/// Completion or expiry of one component cannot shorten the other's budget.
+fn retirement_delivery_ready(
+    now: Instant,
+    owner_pending: bool,
+    owner_deadline: Instant,
+    writers_done: bool,
+    writer_deadline: Instant,
+) -> bool {
+    (!owner_pending || now >= owner_deadline) && (writers_done || now >= writer_deadline)
+}
+
+#[cfg(test)]
+mod tests;
+
 pub struct NativeStartup(pub LocalStartup);
 impl StartupPort for NativeStartup {
     type Resources = NativeStartupResources;
@@ -363,13 +377,17 @@ impl NativeWindowResources for NativeStartupResources {
         executor
             .spawn(async move {
                 let mut owner = owner;
+                // Backend retirement has its own once-captured budget. Writer
+                // time spent preparing/releasing must not consume it.
+                let backend_deadline =
+                    Instant::now() + minipi_backend::app::BACKEND_SHUTDOWN_TIMEOUT;
                 let mut errors = Vec::new();
                 let mut failure = None;
                 let reason = |error: &minipi_api::BackendError| {
                     CloseFailureReason::from_backend_code(error.code)
                 };
                 if let Some(owner) = &mut owner
-                    && let Err(error) = owner.0.begin_shutdown_until(deadline)
+                    && let Err(error) = owner.0.begin_shutdown_until(backend_deadline)
                 {
                     failure.get_or_insert((ClosePhase::Owner, reason(&error)));
                     errors.push(error.to_string());
@@ -421,7 +439,15 @@ impl NativeWindowResources for NativeStartupResources {
                         pending = owner.0.shutdown_workers_pending();
                     }
                     if let Some(send) = delivery.take() {
-                        if (!pending && flush_result.is_some()) || Instant::now() >= deadline {
+                        // Each pending component keeps its original independent
+                        // budget. Writer expiry cannot truncate owner shutdown.
+                        if retirement_delivery_ready(
+                            Instant::now(),
+                            pending,
+                            backend_deadline,
+                            flush_result.is_some(),
+                            deadline,
+                        ) {
                             if pending || flush_result.is_none() {
                                 failure.get_or_insert((
                                     ClosePhase::Retirement,
