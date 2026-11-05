@@ -70,7 +70,7 @@ fn legacy_file_adopts_native_header_only_after_current_opening_acceptance() {
                 let another = SessionId::new("another-local");
                 directory.bind(&another).unwrap();
                 f.registry
-                    .confirm_session_binding(crate::persistence::SessionBinding::new(
+                    .confirm_session_binding(minipi_store::persistence::SessionBinding::new(
                         another,
                         f.workspace.workspace.clone(),
                         AgentKey::new("first"),

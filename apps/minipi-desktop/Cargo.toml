@@ -14,6 +14,7 @@ gpui-kit.workspace               = true
 markdown.workspace               = true
 minipi-acp.workspace             = true
 minipi-agent-protocol.workspace  = true
+minipi-agents.workspace          = true
 minipi-api.workspace             = true
 minipi-backend.workspace         = true
 minipi-builtin-agents.workspace  = true

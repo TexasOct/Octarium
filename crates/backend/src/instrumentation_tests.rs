@@ -1,6 +1,7 @@
-#[path = "capture_verifier.rs"]
+//! Backend-owned evidence tests: they drive real sessions, resources, workers
+//! and writers, so the seam they exercise lives in `minipi-telemetry` while the
+//! cases stay beside the code that emits them.
 mod capture_verifier;
-mod daily_identity;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -472,8 +473,8 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
         },
         sequence: 1,
     };
-    let a = serde_json::to_value(super::request_context(&logger, &a)).unwrap();
-    let b = serde_json::to_value(super::request_context(&logger, &b)).unwrap();
+    let a = serde_json::to_value(crate::instrumentation::request_context(&logger, &a)).unwrap();
+    let b = serde_json::to_value(crate::instrumentation::request_context(&logger, &b)).unwrap();
     assert_ne!(a["request_ref"], b["request_ref"]);
     let first = minipi_agent_protocol::observation::ObservationProducer::default();
     let second = minipi_agent_protocol::observation::ObservationProducer::default();

@@ -10,7 +10,7 @@ private implementation paths are navigation targets, not cross-crate APIs.
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `minipi-backend`, headless dependencies and `test-support` feature |
-| [src/lib.rs](src/lib.rs) | Public app/backend/sessions/settings/terminal facades; crate-private aliases for the extracted state and Git layers |
+| [src/lib.rs](src/lib.rs) | Public app/backend/sessions/settings/terminal facades; crate-private aliases for the extracted state, Git, agent-directory and telemetry layers |
 | [backend facade](src/backend.rs) | LocalBackend handle and mutable worker composition behind `minipi_api::Backend` |
 
 ## Construction and host ownership
@@ -179,13 +179,13 @@ runtime-composition receipts retain their original source and integration limits
 ## Safe instrumentation (candidate)
 
 `RuntimeDependencies::with_logger` injects an optional clone; no Domain/API logging
-dependency is added. Owner inventories: `src/instrumentation.rs`,
-`files/instrumentation.rs`, `persistence/instrumentation.rs`, and
-`terminal/instrumentation.rs`. Original request call sites inspect the winning
-completion boolean before terminal evidence; retained polls are not terminal.
-Producer observations survive service/worker/resource/correlation rejections;
-direct local synthetic application keeps its original distinct admission rules.
-`instrumentation/tests.rs`, `backend/tests/logging.rs`, physical-save and writer
+dependency is added. The evidence seam lives in `minipi-telemetry` (`crate::instrumentation`
+here); the backend keeps its own inventories in `files/instrumentation.rs`,
+`persistence/instrumentation.rs` and `terminal/instrumentation.rs`. Original request
+call sites inspect the winning completion boolean before terminal evidence; retained
+polls are not terminal. Producer observations survive service/worker/resource/correlation
+rejections; direct local synthetic application keeps its original distinct admission
+rules. `src/instrumentation_tests.rs`, `backend/tests/logging.rs`, physical-save and writer
 retirement tests cover privacy, quiet INFO, actual EOF/stdout routes, stale/cancel,
 late results and bounded capture. Catalog detail gaps are explicit in the
 [coverage matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
@@ -210,7 +210,7 @@ full native provenance with stable local IDs in OpeningState, without durable
 membership writes or confirmed routing-cache mutation. Retaining a discovered
 session atomically claims only that exact candidate; the 512 membership cap does
 not limit enumeration. Confirmed native bindings reopen without discovery. See
-[discovery/retention regressions](src/agents/tests/discovery_retention.rs). `RuntimeDependencies::from_catalog`
+[discovery/retention regressions](src/agents_owner_tests/discovery_retention.rs). `RuntimeDependencies::from_catalog`
 injects the same catalog into host storage policy, worker reads and project defaults;
 Pi composition owns the concrete implementation. Active child commands use the
 optional `SubagentObserver` port and typed discovered capabilities; passive facts
@@ -277,7 +277,7 @@ fence so normal appends do not supersede it. See the
 Production depends on [minipi-agent-protocol](../agent-protocol/README.md); Pi is an explicit dev
 fixture dependency only. Desktop supplies `RuntimeDependencies::from_registry`
 with Pi/Codex registrations and an explicit legacy key; single-registration
-composition remains supported. [AgentDirectory](src/agents.rs) owns access,
+composition remains supported. [AgentDirectory](../agents/src/lib.rs) owns access,
 project defaults, immutable session bindings, model conversion and dispatch. `AppServices`, direct Host constructors
 and `RuntimeService::with_catalog_runtime` require captured dependencies; none
 selects Pi or probes Node. Private unit fixtures compose Pi deliberately; test

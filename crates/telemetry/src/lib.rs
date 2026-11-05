@@ -13,7 +13,7 @@ const STATES: &[&str] = &[
 ];
 use minipi_api::{BackendError, ErrorCode, RequestId, ServiceId, WorkspaceKey};
 use minipi_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
-pub(crate) fn service_context(
+pub fn service_context(
     logger: &Logger,
     service: &ServiceId,
     workspace: Option<&WorkspaceKey>,
@@ -50,7 +50,7 @@ pub(crate) fn service_context(
     }
     context
 }
-pub(crate) fn request_context(logger: &Logger, request: &RequestId) -> LogContext {
+pub fn request_context(logger: &Logger, request: &RequestId) -> LogContext {
     let service = logger
         .reference(
             IdentityKind::Service,
@@ -74,7 +74,7 @@ pub(crate) fn request_context(logger: &Logger, request: &RequestId) -> LogContex
         .with_reference(IdentityKind::Request, request_ref.clone())
         .with_reference(IdentityKind::Operation, request_ref)
 }
-pub(crate) fn start_context(
+pub fn start_context(
     logger: &Logger,
     service: &ServiceId,
     workspace: &WorkspaceKey,
@@ -92,7 +92,7 @@ pub(crate) fn start_context(
         context
     }
 }
-pub(crate) fn delivered_context(
+pub fn delivered_context(
     logger: &Logger,
     receipt: &minipi_api::commands::DeliveryReceipt,
 ) -> LogContext {
@@ -125,7 +125,7 @@ pub(crate) fn delivered_context(
     .with_reference(IdentityKind::Request, request.clone())
     .with_reference(IdentityKind::Operation, request)
 }
-pub(crate) fn attached_context(
+pub fn attached_context(
     logger: &Logger,
     request: &RequestId,
     lease: &minipi_api::identity::RuntimeLease,
@@ -159,7 +159,7 @@ pub(crate) fn attached_context(
     .with_reference(IdentityKind::Request, request_ref.clone())
     .with_reference(IdentityKind::Operation, request_ref)
 }
-pub(crate) const OPERATIONS: &[&str] = &[
+pub const OPERATIONS: &[&str] = &[
     "open_session",
     "create_session",
     "runtime_attachment",
@@ -197,7 +197,7 @@ pub(crate) const OPERATIONS: &[&str] = &[
     "acknowledge_recovery",
     "unknown",
 ];
-pub(crate) fn operation(command: &minipi_api::Command) -> &'static str {
+pub fn operation(command: &minipi_api::Command) -> &'static str {
     use minipi_api::Command::*;
     match command {
         OpenSession { .. } | OpenSessionAt { .. } | OpenSessionInitialized { .. } => "open_session",
@@ -240,7 +240,7 @@ pub(crate) fn operation(command: &minipi_api::Command) -> &'static str {
     }
 }
 /// Outer success can carry a typed failed phase; it is not confirmed total effect.
-pub(crate) fn command_failure(
+pub fn command_failure(
     result: &Result<minipi_api::CommandResult, BackendError>,
 ) -> Option<&BackendError> {
     match result {
@@ -260,9 +260,7 @@ pub(crate) fn command_failure(
         _ => None,
     }
 }
-pub(crate) fn result_kind(
-    result: &Result<minipi_api::CommandResult, BackendError>,
-) -> &'static str {
+pub fn result_kind(result: &Result<minipi_api::CommandResult, BackendError>) -> &'static str {
     use minipi_api::CommandResult::*;
     match result {
         Err(_) => "failed",
@@ -285,7 +283,7 @@ pub(crate) fn result_kind(
         },
     }
 }
-pub(crate) fn reason(error: &BackendError) -> &'static str {
+pub fn reason(error: &BackendError) -> &'static str {
     match error.code {
         ErrorCode::Cancelled => "cancelled",
         ErrorCode::StaleGeneration | ErrorCode::StaleRevision => "superseded",
@@ -297,7 +295,7 @@ pub(crate) fn reason(error: &BackendError) -> &'static str {
         _ => "unknown",
     }
 }
-pub(crate) fn state(state: &minipi_domain::RuntimeState) -> &'static str {
+pub fn state(state: &minipi_domain::RuntimeState) -> &'static str {
     use minipi_domain::RuntimeState::*;
     match state {
         Dormant => "dormant",
@@ -382,63 +380,63 @@ const RESULT_FIELDS: &[FieldSpec] = &[
         ]),
     ),
 ];
-pub(crate) static PROMPT_DELIVERED: EventSpec = EventSpec::new(
+pub static PROMPT_DELIVERED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.prompt.delivered",
     "Prompt admitted to downstream transport",
     RESULT_FIELDS,
 );
-pub(crate) static PROMPT_FAILED: EventSpec = EventSpec::new(
+pub static PROMPT_FAILED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Error,
     "runtime.prompt.delivery_failed",
     "Prompt delivery failed",
     RESULT_FIELDS,
 );
-pub(crate) static PROMPT_CANCELLED: EventSpec = EventSpec::new(
+pub static PROMPT_CANCELLED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.prompt.delivery_cancelled",
     "Prompt delivery cancelled",
     RESULT_FIELDS,
 );
-pub(crate) static PROMPT_SUPERSEDED: EventSpec = EventSpec::new(
+pub static PROMPT_SUPERSEDED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.prompt.superseded",
     "Prompt delivery superseded",
     RESULT_FIELDS,
 );
-pub(crate) static OP_COMPLETED: EventSpec = EventSpec::new(
+pub static OP_COMPLETED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.operation.completed",
     "Original command completed",
     RESULT_FIELDS,
 );
-pub(crate) static RESTORE_OPENED: EventSpec = EventSpec::new(
+pub static RESTORE_OPENED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.session.restored",
     "Restored session opened",
     RESULT_FIELDS,
 );
-pub(crate) static OP_FAILED: EventSpec = EventSpec::new(
+pub static OP_FAILED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Error,
     "runtime.operation.failed",
     "Original command failed",
     RESULT_FIELDS,
 );
-pub(crate) static DISPOSITION: EventSpec = EventSpec::new(
+pub static DISPOSITION: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.request.disposition",
     "Original request disposition observed",
     RESULT_FIELDS,
 );
-pub(crate) static CANCEL_REQUESTED: EventSpec = EventSpec::new(
+pub static CANCEL_REQUESTED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.cancel.requested",
@@ -458,49 +456,49 @@ const STATE_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("before", FieldKind::Label(STATES)),
     FieldSpec::new("after", FieldKind::Label(STATES)),
 ];
-pub(crate) static STATE_CHANGED: EventSpec = EventSpec::new(
+pub static STATE_CHANGED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.state.changed",
     "Canonical runtime state changed",
     STATE_FIELDS,
 );
-pub(crate) static PARENT_SETTLED: EventSpec = EventSpec::new(
+pub static PARENT_SETTLED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.parent.settled",
     "Parent activity settlement observed",
     STATE_FIELDS,
 );
-pub(crate) static RETRY_SCHEDULED: EventSpec = EventSpec::new(
+pub static RETRY_SCHEDULED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Warn,
     "runtime.retry.scheduled",
     "Runtime retry scheduled",
     STATE_FIELDS,
 );
-pub(crate) static RETRY_RECOVERED: EventSpec = EventSpec::new(
+pub static RETRY_RECOVERED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.retry.recovered",
     "Runtime retry recovered",
     STATE_FIELDS,
 );
-pub(crate) static COMPACTION_STARTED: EventSpec = EventSpec::new(
+pub static COMPACTION_STARTED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.compaction.started",
     "Runtime compaction started",
     STATE_FIELDS,
 );
-pub(crate) static COMPACTION_FINISHED: EventSpec = EventSpec::new(
+pub static COMPACTION_FINISHED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.compaction.finished",
     "Runtime compaction finished",
     STATE_FIELDS,
 );
-pub(crate) static WORK_INTERRUPTED: EventSpec = EventSpec::new(
+pub static WORK_INTERRUPTED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.work.interrupted",
@@ -542,42 +540,42 @@ const START_FIELDS: &[FieldSpec] = &[
     ),
     FieldSpec::new("duration_ms", FieldKind::Unsigned),
 ];
-pub(crate) static START_REQUESTED: EventSpec = EventSpec::new(
+pub static START_REQUESTED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.start.requested",
     "Runtime start operation registered",
     START_FIELDS,
 );
-pub(crate) static START_COMPLETED: EventSpec = EventSpec::new(
+pub static START_COMPLETED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "runtime.start.completed",
     "Runtime start adopted by service",
     START_FIELDS,
 );
-pub(crate) static START_FAILED: EventSpec = EventSpec::new(
+pub static START_FAILED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Error,
     "runtime.start.failed",
     "Runtime start operation failed",
     START_FIELDS,
 );
-pub(crate) static STOP_COMPLETED: EventSpec = EventSpec::new(
+pub static STOP_COMPLETED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Info,
     "runtime.stop.completed",
     "Exact generation stop completed",
     RESULT_FIELDS,
 );
-pub(crate) static STOP_FAILED: EventSpec = EventSpec::new(
+pub static STOP_FAILED: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Error,
     "runtime.stop.failed",
     "Exact generation stop failed",
     RESULT_FIELDS,
 );
-pub(crate) static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
+pub static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
     "minipi::workspace",
     Level::Info,
     "persistence.activation.completed",
@@ -606,7 +604,7 @@ pub(crate) static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
         ),
     ],
 );
-pub(crate) static ACTIVATION_FAILED: EventSpec = EventSpec::new(
+pub static ACTIVATION_FAILED: EventSpec = EventSpec::new(
     "minipi::workspace",
     Level::Error,
     "persistence.activation.failed",
@@ -635,7 +633,7 @@ pub(crate) static ACTIVATION_FAILED: EventSpec = EventSpec::new(
         ),
     ],
 );
-pub(crate) static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
+pub static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "diagnostic.runtime_owner.snapshot",
@@ -651,7 +649,7 @@ pub(crate) static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
         ),
     ],
 );
-pub(crate) static SESSION_QUEUE_SNAPSHOT: EventSpec = EventSpec::new(
+pub static SESSION_QUEUE_SNAPSHOT: EventSpec = EventSpec::new(
     "minipi::runtime",
     Level::Debug,
     "diagnostic.runtime_queue.snapshot",

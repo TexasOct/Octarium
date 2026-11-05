@@ -174,7 +174,7 @@ impl Drop for SeedDiscovery {
 fn project_settings_snapshot(
     settings: minipi_agent_protocol::ModelCatalog,
 ) -> minipi_api::snapshots::SettingsSnapshot {
-    minipi_backend::agents::settings_snapshot(&settings)
+    minipi_agents::settings_snapshot(&settings)
 }
 
 #[cfg(test)]

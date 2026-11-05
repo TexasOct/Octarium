@@ -1,0 +1,14 @@
+[package]
+edition.workspace = true
+name              = "minipi-telemetry"
+version.workspace = true
+
+[dependencies]
+minipi-api.workspace     = true
+minipi-domain.workspace  = true
+minipi-logging.workspace = true
+
+[dev-dependencies]
+minipi-agent-protocol.workspace = true
+serde_json.workspace            = true
+tempfile.workspace              = true
