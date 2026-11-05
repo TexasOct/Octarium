@@ -14,7 +14,7 @@ use minipi_api::{
         GitObservation,
     },
 };
-use minipi_backend::git::{GitCancellation, GitController, GitOptions};
+use minipi_git::{GitCancellation, GitController, GitOptions};
 use minipi_ui_files::git::{GitCancel, GitCompletion, GitJob, GitReadJob, GitService};
 
 pub(crate) struct LocalGit {

@@ -1,11 +1,11 @@
 # Headless Git controller
 
-[Backend README](../README.md) · [API values](../../api/src/git.rs) ·
+[Crate README](../README.md) · [API values](../../api/src/git.rs) ·
 [original Git preview design](../../../docs/plans/10-12-git-readonly-tracking/design.md)
 
 ## Scope
 
-`minipi_backend::git::GitController` implements the local logic requested after
+`minipi_git::GitController` implements the local logic requested after
 the read-only preview design. It reuses installed Git rather than introducing a
 second repository engine. Commit patch inspection additionally uses the existing
 workspace `tempfile` dependency for private, automatically removed blob snapshots.
@@ -73,7 +73,7 @@ can change the same repository, so revisions are not an external lock.
 
 ```rust,no_run
 use minipi_api::{git::{GitMutation, GitPath}, identity::WorkspaceKey};
-use minipi_backend::git::{GitCancellation, GitController, GitOptions};
+use minipi_git::{GitCancellation, GitController, GitOptions};
 use std::path::Path;
 
 fn example(workspace: WorkspaceKey, registered_root: &Path)
@@ -108,8 +108,8 @@ loading/error state. The controller itself executes at most one child at a time.
 
 Every result carries the existing `WorkspaceKey`, canonical common Git directory,
 per-worktree Git directory/root, selected workspace root and revision. Each open
-allocates a fresh `ServiceId` through the existing Backend epoch allocator,
-including a reopen within the same backend lifetime. Compare the service and
+allocates a fresh `ServiceId` through the shared `minipi_api::identity` epoch
+allocator, including a reopen within the same backend lifetime. Compare the service and
 workspace binding before revisions; an old controller's revision is never a new
 controller's version. Revisions advance before effects and are checked against
 overflow. Snapshots are timestamped observations across commands, not atomic Git
@@ -182,11 +182,11 @@ so a failed follow-up read cannot hide the original successful write.
 
 Public behavior uses isolated real repositories under
 [`tests/git_controller.rs`](../tests/git_controller.rs), with parser-only controls
-in [`src/git/tests.rs`](../src/git/tests.rs). Run from the workspace root:
+in [`src/tests.rs`](../src/tests.rs). Run from the workspace root:
 
 ```sh
-cargo test -p minipi-backend --test git_controller --locked --offline -- --test-threads=1
-cargo test -p minipi-backend --lib git::tests --locked --offline -- --test-threads=1
+cargo nextest run -p minipi-git
+cargo test -p minipi-git --doc
 ```
 
 Coverage includes staged/unstaged overlap, initial and detached HEAD, unusual

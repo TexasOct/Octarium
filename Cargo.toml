@@ -16,6 +16,7 @@ minipi-builtin-agents  = { path = "crates/builtin-agents" }
 minipi-codex           = { path = "crates/codex" }
 minipi-component       = { path = "crates/ui-component" }
 minipi-domain          = { path = "crates/domain" }
+minipi-git             = { path = "crates/git" }
 minipi-i18n            = { path = "crates/i18n" }
 minipi-logging         = { path = "crates/logging" }
 minipi-pi              = { path = "crates/pi" }

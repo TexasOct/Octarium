@@ -140,3 +140,4 @@ Step 5 needs the allocator move first: `try_allocate_service_id` lives in
 | 2026-11-05 | Daemon owns the backend process: store, agents, owner, `backend.info`, drained shutdown. |
 | 2026-11-05 | ServiceId allocation moved to `minipi_api::identity` (`allocate_service_id`, `allocate_service_id_or_panic`); the backend keeps delegating signatures, so `git` can leave the crate next. |
 | 2026-11-05 | Locale policy left the backend: it is 50 lines with one consumer, so it lives in `apps/minipi-desktop/src/locale.rs` + `os_locale.rs`. `crates/backend` no longer re-exports it or depends on `sys-locale`, and no `minipi-settings` crate exists. |
+| 2026-11-05 | `git` left the backend as the `minipi-git` crate (controller, parser, commit inspection and real-repository tests). The backend keeps only a crate-private `git` alias; consumers import `minipi_git` directly, and the controller allocates its `ServiceId` through `minipi_api::identity`. |

@@ -17,6 +17,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-acp` | Official ACP SDK connection, shared domain stream projection and experimental Codex ACP runtime registration | [acp](../../../crates/acp/README.md) |
 | `minipi-backend` | Local service composition, retained sessions, files, persistence, workspace policy or PTYs | [backend](../../../crates/backend/README.md) |
 | `minipi-domain` | Neutral values, conversation projection, workspace identities or preferences | [domain](../../../crates/domain/README.md) |
+| `minipi-git` | Installed-Git inspection, explicit local mutations, commit manifests and patches | [git](../../../crates/git/README.md) |
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |
 | `minipi-logging` | Independent safe logging, paired storage, temporary diagnostics or capture health | [logging](../../../crates/logging/README.md) |
 | `minipi-pi` | JSONL/RPC, subprocess ownership, saved history or session-free SDK discovery | [pi](../../../crates/pi/README.md) |

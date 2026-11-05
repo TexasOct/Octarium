@@ -2,7 +2,7 @@ use minipi_api::{
     error::ErrorCode,
     git::{GitChange, GitMutation},
 };
-use minipi_backend::git::GitCancellation;
+use minipi_git::GitCancellation;
 
 use super::support::{Repository, controller, git, path};
 

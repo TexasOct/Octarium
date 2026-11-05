@@ -1,8 +1,8 @@
 use minipi_api::{ErrorCode, git::*};
-use minipi_backend::git::GitCancellation;
+use minipi_git::GitCancellation;
 
 use super::support::{Repository, git, path};
-fn target(controller: &minipi_backend::git::GitController) -> GitCommitTarget {
+fn target(controller: &minipi_git::GitController) -> GitCommitTarget {
     let observation = controller.observe(&GitCancellation::default()).unwrap();
     GitCommitTarget {
         service: observation.service,

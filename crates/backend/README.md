@@ -10,7 +10,7 @@ private implementation paths are navigation targets, not cross-crate APIs.
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `minipi-backend`, headless dependencies and `test-support` feature |
-| [src/lib.rs](src/lib.rs) | Public app/backend/files/git/persistence/sessions/settings/terminal/workspaces facades |
+| [src/lib.rs](src/lib.rs) | Public app/backend/sessions/settings/terminal facades; crate-private aliases for the extracted state and Git layers |
 | [backend facade](src/backend.rs) | LocalBackend handle and mutable worker composition behind `minipi_api::Backend` |
 
 ## Construction and host ownership
@@ -115,19 +115,13 @@ new tree can adopt it. Full behavior/lifecycle limits are documented by the
 
 ## Git controller
 
-[GitController](src/git.rs) is a blocking, headless local service over installed
-Git, using neutral [API values](../api/src/git.rs). See the
-[controller contract and usage](docs/git-controller.md) for scope, worker ownership,
-capabilities, safe mutations and error handling. It is not yet wired into
-`Backend::command/query`, snapshot subscriptions or a UI refresh scheduler.
-
-| Source | Responsibility |
-| --- | --- |
-| [git facade](src/git.rs) | Canonical workspace/repository binding, observation incarnation/revision and Busy admission |
-| [process](src/git/process.rs) | Argument-array subprocesses, deadline/cancel/output bounds and Unix process-group cleanup |
-| [parse](src/git/parse.rs) | Porcelain v2/NUL status, worktree and config parsing; byte-preserving paths |
-| [mutation](src/git/mutation.rs) | Explicit file stage/unstage, branch create/switch, safe linked-worktree CRUD and locks |
-| [public tests](tests/git_controller.rs), [parser tests](src/git/tests.rs) | Isolated real repositories, containment, unusual paths, conflicts, process controls and no-fetch reads |
+The blocking, headless Git controller is the [`minipi-git` crate](../git/README.md),
+over installed Git and neutral [API values](../api/src/git.rs). See the
+[controller contract and usage](../git/docs/git-controller.md) for scope, worker
+ownership, capabilities, safe mutations and error handling. The backend keeps
+only a crate-private `git` alias for the extraction, so no `minipi-backend::git`
+path exists. The controller is not yet wired into `Backend::command/query`,
+snapshot subscriptions or a UI refresh scheduler.
 
 ## Tests and scoped checks
 
@@ -151,9 +145,8 @@ cargo clippy -p minipi-backend --all-targets --all-features --locked --offline -
 cargo test -p minipi-backend --all-targets --locked --offline -- --test-threads=1
 ```
 
-For Git, use
-`cargo test -p minipi-backend --test git_controller --locked --offline -- --test-threads=1`
-and `cargo test -p minipi-backend --lib git::tests --locked --offline -- --test-threads=1`.
+For Git, use `cargo nextest run -p minipi-git`; the scoped commands are in the
+[minipi-git crate](../git/README.md#checks).
 
 For the typed worker branch, use
 `cargo test -p minipi-backend --lib backend::tests --locked --offline -- --test-threads=1`.

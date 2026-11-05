@@ -4607,6 +4607,7 @@ dependencies = [
  "minipi-agent-protocol",
  "minipi-api",
  "minipi-domain",
+ "minipi-git",
  "minipi-logging",
  "minipi-pi",
  "minipi-store",
@@ -4694,6 +4695,7 @@ dependencies = [
  "minipi-builtin-agents",
  "minipi-codex",
  "minipi-domain",
+ "minipi-git",
  "minipi-i18n",
  "minipi-logging",
  "minipi-pi",
@@ -4720,6 +4722,16 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "minipi-git"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "minipi-api",
+ "minipi-domain",
+ "tempfile",
 ]
 
 [[package]]
@@ -4876,9 +4888,9 @@ dependencies = [
  "markdown",
  "mermaid-rs-renderer",
  "minipi-api",
- "minipi-backend",
  "minipi-component",
  "minipi-domain",
+ "minipi-git",
  "minipi-i18n",
  "minipi-store",
  "minipi-ui-framework",

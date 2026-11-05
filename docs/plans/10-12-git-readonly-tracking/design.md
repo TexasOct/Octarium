@@ -3,7 +3,7 @@
 Shared preview design: [parent](../10-12-file-preview-git/design.md).
 A subsequent user-directed headless delivery adds status/branch queries, safe
 stage/unstage and branch switching, linked-worktree management and remote query.
-See the [implemented controller scope](../../../crates/backend/docs/git-controller.md).
+See the [implemented controller scope](../../../crates/git/docs/git-controller.md).
 This does not close the diff/graph, UI, refresh or workspace-opening requirements
 below; those remain planning/integration work.
 
