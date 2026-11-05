@@ -4,7 +4,11 @@ use minipi_agent_protocol::AgentKey;
 fn the_shared_registry_registers_every_built_in_agent() {
     let registry = super::registry();
     assert_eq!(registry.len(), 3);
-    for key in [minipi_pi::agent::KEY, minipi_codex::KEY, minipi_acp::agent::KEY] {
+    for key in [
+        minipi_pi::agent::KEY,
+        minipi_codex::KEY,
+        minipi_acp::agent::KEY,
+    ] {
         let key = AgentKey::new(key);
         assert!(registry.contains(&key), "{} is registered", key.as_str());
         assert!(

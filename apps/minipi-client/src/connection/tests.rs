@@ -200,8 +200,13 @@ fn a_request_returns_its_result_and_skips_interleaved_events() {
             request.id.clone(),
             minipi_protocol::Outcome::completed(serde_json::json!({"ok": true})),
         );
-        let reply = encode(FrameKind::Result, ChannelId::CONTROL, &result, &session.limits)
-            .expect("a result frame");
+        let reply = encode(
+            FrameKind::Result,
+            ChannelId::CONTROL,
+            &result,
+            &session.limits,
+        )
+        .expect("a result frame");
         lane.send(&reply).expect("the result");
         request
     });

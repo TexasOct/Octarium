@@ -17,8 +17,8 @@ use minipi_api::{
     git::*,
     identity::{BackendId, WorkspaceKey},
 };
-use minipi_git::{GitCancellation, GitController, GitOptions};
 use minipi_domain::workspace::WorkspaceId;
+use minipi_git::{GitCancellation, GitController, GitOptions};
 
 use super::{entry, snapshot};
 use crate::{
