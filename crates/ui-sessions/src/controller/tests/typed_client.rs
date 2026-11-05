@@ -2657,6 +2657,62 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn observation_refresh_retirement_notifies_the_original_presentation_after_receipt_settles(
+    cx: &mut TestAppContext,
+) {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::super::typed_client::tests::CommandBackend;
+
+    let backend = CommandBackend::new(16);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("refresh-retired-notification");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+    drain_all(&probe, cx);
+    let entity = resource_entity(&probe, &id);
+    let receipt = probe
+        .controller
+        .borrow_mut()
+        .refresh_subagent_observation(&id)
+        .unwrap();
+    let original = backend.next();
+    backend.mutate_session(&id, |snapshot| snapshot.generation = None);
+    drain_all(&probe, cx);
+    assert!(receipt.outcome().is_none());
+
+    // Subscribe only after retirement adoption so that event cannot satisfy the
+    // assertion. The terminal receipt must itself wake the retained surface.
+    let observed = Rc::new(RefCell::new(None));
+    let output = observed.clone();
+    let _subscription = probe.root.update(cx, |_, cx| {
+        cx.observe(&entity, move |_, _, _| {
+            *output.borrow_mut() = receipt.outcome();
+        })
+    });
+    original
+        .completion
+        .complete(Err(BackendError::new(
+            ErrorCode::NotRunning,
+            "runtime exited",
+        )))
+        .unwrap();
+    drain_all(&probe, cx);
+    assert!(matches!(
+        observed.borrow().as_ref(),
+        Some(Err(BackendError {
+            code: ErrorCode::StaleGeneration,
+            ..
+        }))
+    ));
+}
+
+#[gpui_kit::test]
 fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_ownership(
     cx: &mut TestAppContext,
 ) {
@@ -2832,9 +2888,7 @@ fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_o
 }
 
 #[gpui_kit::test]
-fn saved_dormant_rename_waits_for_attachment_then_uses_persistent_pi_rename(
-    cx: &mut TestAppContext,
-) {
+fn saved_dormant_rename_dispatches_one_retained_backend_intent(cx: &mut TestAppContext) {
     use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(16);
     let (p, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
@@ -2851,26 +2905,19 @@ fn saved_dormant_rename_waits_for_attachment_then_uses_persistent_pi_rename(
         .inner
         .rename_session(&id, "Persisted B".into(), true)
         .unwrap();
-    let attach = backend.next();
-    assert!(
-        matches!(attach.payload, Command::EnsureSessionRuntime { ref session } if session == &backend.session(&id.0))
-    );
-    attach
-        .completion
-        .complete(Ok(CommandResult::RuntimeAttached {
-            lease: backend.lease(&id.0, 1),
-        }))
-        .unwrap();
-    p.controller.borrow_mut().drain(cx);
     let rename = backend.next();
     assert!(
         matches!(rename.payload, Command::RenameSession { ref session, ref name } if session == &backend.session(&id.0) && name == "Persisted B")
     );
+    // Neither polling the pending request nor its terminal result sends a second command.
+    p.controller.borrow_mut().drain(cx);
+    assert!(backend.try_next().is_none());
     rename
         .completion
         .complete(Ok(CommandResult::Applied { revision: 1 }))
         .unwrap();
     p.controller.borrow_mut().drain(cx);
+    assert!(backend.try_next().is_none());
 }
 
 #[test]

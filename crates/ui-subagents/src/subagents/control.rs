@@ -6,10 +6,12 @@ use std::time::Instant;
 
 use gpui_kit::component::input::TextareaState;
 use minipi_domain::session::subagents::observation::{
-    ControlDeliveryState, ObservationControlReceipt, ObservationSteerRequest, ObservationTarget,
+    ControlDeliveryState, ObservationControlReceipt, ObservationSteerRequest,
 };
 #[cfg(test)]
-use minipi_domain::session::subagents::observation::{ObservationNode, ObservationNodeKind};
+use minipi_domain::session::subagents::observation::{
+    ObservationNode, ObservationNodeKind, ObservationTarget,
+};
 
 pub(super) struct AgentViewState {
     pub(super) identity: AgentIdentity,
@@ -28,10 +30,8 @@ pub(super) struct AgentViewState {
 
 struct ChildRefresh {
     receipt: minipi_ui_sessions::ObservationRefreshReceipt,
-    target: ObservationTarget,
     pending: bool,
     error: Option<String>,
-    deadline: Option<Task<()>>,
 }
 
 impl SubagentsSurface {
@@ -204,13 +204,6 @@ impl SubagentsSurface {
                 .as_ref()
                 .is_some_and(|a| a.identity.observed().is_some())
         {
-            let Some(target) = self
-                .selected
-                .as_ref()
-                .and_then(|row| row.observation.clone())
-            else {
-                return;
-            };
             let result = self
                 .controller
                 .upgrade()
@@ -228,33 +221,10 @@ impl SubagentsSurface {
                 });
             match result {
                 Ok(receipt) => {
-                    let request = receipt.request_id().clone();
-                    let deadline = cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_secs(12))
-                            .await;
-                        let _ = this.update(cx, |surface, cx| {
-                            if let Some(refresh) = surface
-                                .agent
-                                .as_mut()
-                                .and_then(|agent| agent.refresh.as_mut())
-                                && refresh.pending
-                                && refresh.receipt.request_id() == &request
-                            {
-                                refresh.pending = false;
-                                refresh.error =
-                                    Some("Refresh timed out. Try Refresh again.".into());
-                                refresh.deadline = None;
-                                cx.notify();
-                            }
-                        });
-                    });
                     self.agent.as_mut().unwrap().refresh = Some(ChildRefresh {
                         receipt,
-                        target,
                         pending: true,
                         error: None,
-                        deadline: Some(deadline),
                     });
                     self.inspection_suspended = false;
                     self.detail_dirty = true;
@@ -290,47 +260,17 @@ impl SubagentsSurface {
         }
     }
 
-    pub(super) fn sync_refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(refresh) = self.agent.as_ref().and_then(|agent| agent.refresh.as_ref()) else {
+    pub(super) fn sync_refresh(&mut self) {
+        let Some(refresh) = self.agent.as_mut().and_then(|agent| agent.refresh.as_mut()) else {
             return;
         };
-        if !refresh.pending {
-            return;
-        }
-        let generation = self
-            .resource
-            .read_with(cx, |resource, _| resource.runtime_generation());
-        let target_current = self
-            .selected
-            .as_ref()
-            .and_then(|row| row.observation.as_ref())
-            == Some(&refresh.target)
-            && self
-                .agent
-                .as_ref()
-                .and_then(|agent| agent.identity.observed())
-                == Some(&refresh.target.identity);
-        let reconciled = self.observation_connected
-            && self
-                .rows(&HashSet::new())
-                .iter()
-                .any(|row| row.observation.as_ref() == Some(&refresh.target));
-        let result = if generation != Some(refresh.receipt.generation()) || !target_current {
-            Some(Err(
-                "Refresh belongs to a retired child or runtime. Try Refresh again.".into(),
-            ))
-        } else {
-            match refresh.receipt.outcome() {
-                Some(Err(error)) => Some(Err(error.to_string())),
-                Some(Ok(())) if reconciled => Some(Ok(())),
-                _ => None,
-            }
-        };
-        if let Some(result) = result {
-            let refresh = self.agent.as_mut().unwrap().refresh.as_mut().unwrap();
+        if refresh.pending
+            && let Some(result) = refresh.receipt.outcome()
+        {
+            // Recovery, deadlines and runtime fencing belong to Backend. A
+            // missing child in a recovered inventory is not a UI retry policy.
             refresh.pending = false;
-            refresh.error = result.err();
-            refresh.deadline = None;
+            refresh.error = result.err().map(|error| error.to_string());
         }
     }
 

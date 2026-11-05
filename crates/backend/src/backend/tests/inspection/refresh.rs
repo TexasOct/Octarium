@@ -102,36 +102,6 @@ session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::
 }
 
 #[test]
-fn explicit_observation_refresh_rediscovers_without_snapshot_or_ready_on_running_lease() {
-    let mut h = harness();
-    let key = open_and_attach(&mut h, "observation-recovery");
-    seed(&mut h, &key);
-    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
-    let handle = h
-        .backend
-        .command(Command::RefreshSubagentObservation {
-            lease: lease.clone(),
-        })
-        .unwrap();
-    h.worker.run_once();
-    let receipt = h.issued("get_commands");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
-session_id:key.session.clone(),generation:lease.generation,kind:crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-observe","source":"extension"}]}}))) });
-    h.drain_runtime();
-    assert!(matches!(
-        handle.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
-    ));
-    assert_eq!(
-        h.trace.lock().unwrap().commands.last().unwrap().2["message"],
-        "/minipi-subagents-observe"
-    );
-    let before = h.command_count("prompt");
-    h.drain_runtime();
-    assert_eq!(h.command_count("prompt"), before);
-}
-
-#[test]
 fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_reader() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "reader-withdrawal");

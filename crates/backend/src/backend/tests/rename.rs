@@ -1,6 +1,8 @@
 //! Original rename request identity remains independent of later accepted work.
 use super::*;
 
+mod continuation;
+
 fn title_files(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     let mut entries = Vec::new();
     if root.exists() {
@@ -572,11 +574,18 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     let version = pending.id().clone();
     let slot = Some(pending);
     h.worker.run_once();
-    assert!(
-        matches!(slot.as_ref().unwrap().try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Starting)
-    );
+    assert!(matches!(
+        slot.as_ref().unwrap().try_poll().unwrap(),
+        RequestPoll::Pending
+    ));
     assert_eq!(h.command_count("set_session_name"), 0);
     h.settle_start(&key.session);
+    h.worker.run_once();
+    assert!(matches!(
+        slot.as_ref().unwrap().try_poll().unwrap(),
+        RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+    ));
+    assert_eq!(h.command_count("set_session_name"), 1);
     let newer = h
         .backend
         .command(Command::RenameSession {
@@ -591,19 +600,21 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     ));
     debug_assert_eq!(slot.as_ref().expect("pending rename").id(), &version);
     assert_ne!(newer.id(), &version);
-    assert!(
-        matches!(slot.as_ref().unwrap().try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Starting)
-    );
+    assert!(matches!(
+        slot.as_ref().unwrap().try_poll().unwrap(),
+        RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+    ));
     assert_eq!(
         public_snapshot(&mut h, &key).summary.name.as_deref(),
         Some("new accepted name")
     );
-    assert_eq!(h.command_count("set_session_name"), 1);
+    assert_eq!(h.command_count("set_session_name"), 2);
     let trace = h.trace.lock().unwrap();
     assert_eq!(
         trace
             .commands
             .iter()
+            .rev()
             .find(|(_, _, command)| command["type"] == "set_session_name")
             .unwrap()
             .2["name"],

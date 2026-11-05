@@ -10,7 +10,13 @@ pub(super) struct PendingRuntimeIntent {
     starting_published: bool,
     failure_published: bool,
     diagnostic_published: bool,
-    observers: Vec<CommandCompletion>,
+    observers: Vec<RuntimeIntentObserver>,
+}
+
+struct RuntimeIntentObserver {
+    completion: CommandCompletion,
+    rename: Option<String>,
+    deadline: Option<std::time::Instant>,
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -18,7 +24,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let slots = std::mem::take(&mut self.state.runtime_intents);
         for slot in slots.into_values() {
             for observer in slot.observers {
-                self.finish_runtime_intent_observer(observer, Err(super::retirement::closed()));
+                self.finish_runtime_intent_observer(
+                    observer.completion,
+                    Err(super::retirement::closed()),
+                );
             }
         }
     }
@@ -29,13 +38,86 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state
             .runtime_intents
             .values()
-            .any(|slot| slot.observers.iter().any(|o| o.id() == request))
+            .any(|slot| slot.observers.iter().any(|o| o.completion.id() == request))
             .then_some(RetainedOutcome::Pending(
                 minipi_api::requests::RequestPhase::Executing,
             ))
     }
 
+    #[cfg(test)]
+    pub(super) fn expire_rename_observer(&mut self, request: &RequestId) {
+        let observer = self
+            .state
+            .runtime_intents
+            .values_mut()
+            .flat_map(|slot| &mut slot.observers)
+            .find(|observer| observer.completion.id() == request && observer.rename.is_some())
+            .expect("retained rename observer");
+        observer.deadline = Some(std::time::Instant::now());
+    }
+
     pub(super) fn admit_runtime_intent(&mut self, key: SessionKey, completion: CommandCompletion) {
+        self.admit_runtime_continuation(key, completion, None);
+    }
+
+    pub(super) fn admit_rename(
+        &mut self,
+        key: SessionKey,
+        name: String,
+        completion: CommandCompletion,
+    ) {
+        let name = name.trim().to_owned();
+        let preflight = (|| {
+            self.validate_session(&key)?;
+            if !self.state.sessions.contains_key(&key.session)
+                || !self.state.runtime.is_open(&key.session)
+            {
+                return Err(BackendError::new(ErrorCode::NotOpen, "session is not open"));
+            }
+            if name.is_empty() {
+                return Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "session name is empty",
+                ));
+            }
+            if self.prompt_prepared(&key) {
+                return Err(BackendError::new(
+                    ErrorCode::Busy,
+                    "session is prepared for release",
+                ));
+            }
+            match self.state.runtime.runtime_intent_guard(&key.session) {
+                Ok(()) | Err(ExecutionFeedback::Starting) => {}
+                Err(error) => return Err(feedback_error(&key, error)),
+            }
+            self.state
+                .runtime
+                .validate_intent(
+                    &key.session,
+                    &minipi_agent_protocol::SessionIntent::RenameSession {
+                        name: Some(name.clone()),
+                    },
+                )
+                .map_err(|error| feedback_error(&key, error.into()))?;
+            Ok(())
+        })();
+        if let Err(error) = preflight {
+            completion.mark_no_effect();
+            self.finish_runtime_intent_observer(completion, Err(error));
+            return;
+        }
+        self.admit_runtime_continuation(key, completion, Some(name));
+    }
+
+    fn admit_runtime_continuation(
+        &mut self,
+        key: SessionKey,
+        completion: CommandCompletion,
+        rename: Option<String>,
+    ) {
+        let deadline = rename
+            .as_ref()
+            .map(|_| std::time::Instant::now() + crate::sessions::service::START_TIMEOUT);
         if let Err(error) = self.validate_session(&key) {
             completion.mark_no_effect();
             self.finish_runtime_intent_observer(completion, Err(error));
@@ -94,23 +176,125 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 diagnostic_published: false,
             })
             .observers
-            .push(completion);
+            .push(RuntimeIntentObserver {
+                completion,
+                rename,
+                deadline,
+            });
         self.advance_runtime_intents();
     }
 
     pub(super) fn advance_runtime_intents(&mut self) {
         let ids: Vec<_> = self.state.runtime_intents.keys().cloned().collect();
         for id in ids {
+            let now = std::time::Instant::now();
+            let mut expired = Vec::new();
+            self.state
+                .runtime_intents
+                .get_mut(&id)
+                .expect("pending intent")
+                .observers
+                .retain_mut(|observer| {
+                    if observer.deadline.is_some_and(|deadline| now >= deadline) {
+                        expired.push(observer.completion.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            for completion in expired {
+                self.finish_runtime_intent_observer(
+                    completion,
+                    Err(BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        "rename startup deadline exceeded",
+                    )),
+                );
+            }
+            if self.state.runtime_intents[&id].observers.is_empty() {
+                self.state.runtime_intents.remove(&id);
+                continue;
+            }
             let key = self.state.runtime_intents[&id].key.clone();
-            let result = self.advance_runtime_intent(&id, &key);
-            if let Some(result) = result {
-                let slot = self
-                    .state
+            // Unlike explicit Connect, Rename may not start through failed reads.
+            // Gate each observer before shared startup/adoption, including when
+            // an independent Connect has already attached a runtime.
+            let rename_reads = self
+                .validate_session(&key)
+                .and_then(|()| self.prompt_reads_ready(&key));
+            if let Err(error) = &rename_reads {
+                let mut failed = Vec::new();
+                self.state
                     .runtime_intents
-                    .remove(&id)
-                    .expect("pending intent");
-                for observer in slot.observers {
-                    self.finish_runtime_intent_observer(observer, result.clone());
+                    .get_mut(&id)
+                    .expect("pending intent")
+                    .observers
+                    .retain_mut(|observer| {
+                        if observer.rename.is_some() {
+                            failed.push(observer.completion.clone());
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                for completion in failed {
+                    self.finish_runtime_intent_observer(completion, Err(error.clone()));
+                }
+            }
+            let rename_ready = matches!(rename_reads, Ok(true));
+            if self.state.runtime_intents[&id].observers.is_empty() {
+                self.state.runtime_intents.remove(&id);
+                continue;
+            }
+            let allow_start = rename_ready
+                || self.state.runtime_intents[&id]
+                    .observers
+                    .iter()
+                    .any(|observer| observer.rename.is_none());
+            let result = self.advance_runtime_intent(&id, &key, allow_start);
+            if let Some(result) = result {
+                let observers = std::mem::take(
+                    &mut self
+                        .state
+                        .runtime_intents
+                        .get_mut(&id)
+                        .expect("pending intent")
+                        .observers,
+                );
+                for observer in observers {
+                    if !rename_ready && observer.rename.is_some() && result.is_ok() {
+                        self.state
+                            .runtime_intents
+                            .get_mut(&id)
+                            .expect("pending intent")
+                            .observers
+                            .push(observer);
+                        continue;
+                    }
+                    let result = match (&observer.rename, &result) {
+                        (Some(name), Ok(CommandResult::RuntimeAttached { lease })) => {
+                            if observer
+                                .deadline
+                                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+                            {
+                                Err(BackendError::new(
+                                    ErrorCode::DeadlineExceeded,
+                                    "rename startup deadline exceeded",
+                                ))
+                            } else {
+                                self.queue_mutation_guard(&Command::RenameSession {
+                                    session: key.clone(),
+                                    name: name.clone(),
+                                })
+                                .and_then(|()| self.rename_session(lease.clone(), name.clone()))
+                            }
+                        }
+                        _ => result.clone(),
+                    };
+                    self.finish_runtime_intent_observer(observer.completion, result);
+                }
+                if self.state.runtime_intents[&id].observers.is_empty() {
+                    self.state.runtime_intents.remove(&id);
                 }
             }
         }
@@ -120,6 +304,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         key: &SessionKey,
+        allow_start: bool,
     ) -> Option<Result<CommandResult, BackendError>> {
         if let Err(error) = self.validate_session(key) {
             return Some(Err(error));
@@ -339,6 +524,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             return None;
         }
+        if !allow_start {
+            return None;
+        }
         match self.runtime_intent_reads_ready(key) {
             Ok(false) => return None,
             Err(error) => return Some(Err(error)),
@@ -364,14 +552,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // An admitted first Prompt owns authorization until its reads settle.
             // Join its startup after authorization instead of terminating this observer.
             Err(ExecutionFeedback::Starting) => None,
-            Ok(_) => self.advance_runtime_intent(id, key),
+            Ok(_) => self.advance_runtime_intent(id, key, allow_start),
             Err(ExecutionFeedback::Busy) if self.state.runtime_intents[id].attempt.is_some() => {
                 None
             }
             Err(ExecutionFeedback::StartFailed(_))
                 if self.state.runtime_intents[id].attempt.is_some() =>
             {
-                self.advance_runtime_intent(id, key)
+                self.advance_runtime_intent(id, key, allow_start)
             }
             Err(ExecutionFeedback::StartFailed(message)) => {
                 Some(Err(BackendError::new(ErrorCode::WorkerFailed, message)))

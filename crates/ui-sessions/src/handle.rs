@@ -52,8 +52,9 @@ pub struct SessionsHandle {
     controller: Rc<RefCell<SessionController>>,
 }
 
-/// One explicit rediscovery's original command receipt. Completion is published
-/// through the retained session observation; reading this never sends a command.
+/// One explicit rediscovery's original command receipt. Backend completes it
+/// after observation recovery or terminal failure, not merely dispatch. Completion
+/// is published through the session observation; reading never sends a command.
 /// There is no terminal registry: the caller and the bounded command queue own it.
 #[derive(Clone)]
 pub struct ObservationRefreshReceipt {

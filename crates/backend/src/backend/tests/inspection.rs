@@ -2,6 +2,7 @@ use super::*;
 use crate::domain::session::subagents::{SubagentEvent, SubagentSnapshot};
 
 mod command_discovery;
+mod observation_refresh;
 mod refresh;
 mod steering;
 mod typed_inspection;

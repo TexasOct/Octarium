@@ -90,6 +90,7 @@ impl LocalBackend {
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(crate) fn begin_retirement(&mut self) {
         self.state.runtime.begin_retirement();
+        self.retire_inspections();
         self.retire_runtime_intents();
         self.retire_native_commands();
         self.retire_permission_decisions();
@@ -113,6 +114,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // request still physically in a receiver queue.
         self.retire_history_previews();
         self.run_once();
+        self.retire_inspections();
         self.retire_history_previews();
         self.retire_runtime_intents();
         self.retire_native_commands();

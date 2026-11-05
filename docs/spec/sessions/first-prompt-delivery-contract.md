@@ -115,8 +115,10 @@ removes observation without cancelling admitted work or replaying it.
 `hold_prompt` stores an unready version. `ensure_runtime` rejects an unready
 current slot with Starting before attached/start-token readiness, supervisor
 access or selection capture. RenameSession and attached settings startup converge
-on that guard. Attachment can progress, but flush requires the authorized matching
-version. Existing eligible service `defer_prompt` callers retain their behavior.
+on that guard. Backend retains RenameSession through its own successful read
+fence and exact attachment; it cannot authorize a held first prompt or start
+through failed reads. Attachment can progress, but prompt flush requires the
+authorized matching version. Existing eligible service `defer_prompt` callers retain their behavior.
 
 Matching history/catalog reads spend zero startup contention attempts. After
 successful inputs and explicit choices settle, capture separate provider/model/

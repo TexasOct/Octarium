@@ -7,7 +7,7 @@
 Use this contract when an asynchronous command must survive ordinary startup
 transitions of one retained session and reject a newly opened owner with an
 equal `SessionKey`. It covers the private canonical resource identity used by
-`EnsureSessionRuntime`. Broader B5, failure, timeout, replacement, publication,
+`EnsureSessionRuntime` and the runtime continuation of `RenameSession`. Broader B5, failure, timeout, replacement, publication,
 UI and desktop acceptance are not established by the historical receipts below.
 The bounded attachment, failure,
 timeout and attached-close/reopen controls below do not accept those broader
@@ -20,7 +20,19 @@ The selected public command and terminal result are:
 ```rust
 Command::EnsureSessionRuntime { session: SessionKey }
 CommandResult::RuntimeAttached { lease: RuntimeLease }
+Command::RenameSession { session: SessionKey, name: String }
+CommandResult::Applied { revision: u64 }
 ```
+Persistent rename retains its original request through opening reads and exact
+runtime attachment; UI submits no follow-up command. Validate the name, scope,
+capability and lifecycle before starting. Unlike explicit Connect, rename requires
+successful history/catalog reads. Each rename keeps its own payload and original
+startup deadline, even when sharing an attachment attempt. Before dispatch,
+revalidate the exact lease, capability and release/queue guards. Failure,
+retirement or deadline settles that original outcome; late startup cannot replay
+it. `Applied` means native transport admission and retained title publication,
+not durable native acknowledgment. Dormant unsaved display metadata continues to
+use `SetSessionTitle` without startup.
 
 The Backend keeps identity private to its crate:
 

@@ -40,16 +40,13 @@ fn controlled_attachment_settings_initialization_requires_runtime_availability()
         ));
         assert!(before.generation.is_none());
         assert!(before.settings.failure.is_none());
-        let rename = handle
-            .command(Command::RenameSession {
+        let ensure = handle
+            .command(Command::EnsureSessionRuntime {
                 session: key.clone(),
-                name: "controlled".into(),
             })
             .unwrap();
         step.pump();
-        assert!(
-            matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Starting)
-        );
+        assert!(matches!(ensure.try_poll().unwrap(), RequestPoll::Pending));
         // Physically finish the original start before its completion is adopted.
         step.run_jobs();
         let guard = hold_runtime.then(|| runtime.lock().unwrap());
@@ -84,6 +81,10 @@ fn controlled_attachment_settings_initialization_requires_runtime_availability()
                 assert!(Instant::now() < deadline, "attachment reads did not settle");
             }
         };
+        assert!(matches!(
+            ensure.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { .. }))
+        ));
         let commands = trace.lock().unwrap().commands.clone();
         // Keep the actual queued runtime owner alive through bounded retirement
         // and physically return every scheduled producer before reporting red.

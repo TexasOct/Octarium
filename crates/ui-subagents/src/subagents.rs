@@ -464,7 +464,7 @@ impl SubagentsSurface {
         if withdraw {
             self.cancel_deferred(cx);
         }
-        self.sync_refresh(cx);
+        self.sync_refresh();
         let changed = previous_revision
             != self
                 .observed

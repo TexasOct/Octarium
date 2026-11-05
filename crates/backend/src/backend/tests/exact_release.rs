@@ -559,17 +559,13 @@ fn exact_close_tokens_reject_dormant_reopen_revision_and_start_changes_without_c
                     .conversation_mut();
             }
             _ => {
-                let rename = h
-                    .backend
-                    .command(Command::RenameSession {
-                        session: key.clone(),
-                        name: "starts a runtime".into(),
-                    })
+                // Adversarial fixture: mutate the underlying runtime behind
+                // the captured token. Public intents refuse prepared owners.
+                h.worker
+                    .state
+                    .runtime
+                    .ensure_runtime(&key.session, Default::default())
                     .unwrap();
-                h.worker.inner.run_once();
-                assert!(
-                    matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Starting)
-                );
             }
         }
         let commit = h

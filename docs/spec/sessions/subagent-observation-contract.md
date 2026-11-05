@@ -204,9 +204,17 @@ uses typed `RefreshSubagentObservation { lease }` and bounded extension discover
 Only registration of `minipi-subagents-observe` permits dispatch of the fixed
 `/minipi-subagents-observe` command. That command rediscovers producer capabilities
 and reconciles observations even if the recovered producer emits no READY event.
-The restored validated snapshot can then admit exact detail again. This is an
-explicit operation with the existing ten-second deadline and pending limits;
-there is no idle retry, dormant-runtime start or relaxed detail admission.
+Backend retains the original request and capacity slot through discovery,
+dispatch and adoption of a validated current-owner snapshot received after
+admission. Dispatch acknowledgement alone does not complete recovery; an already
+cached snapshot is not fresh evidence. Snapshot-before-discovery-completion and
+same-revision republication are valid, as are rotated or removed child captures.
+Retraction clears pending recovery evidence. Backend owns the single ten-second
+deadline and retires the original completion on owner/runtime retirement. The UI
+only presents this outcome; it does not run a second recovery timer or require an
+old child target to reappear. The restored validated snapshot can then admit
+exact detail again. This is an explicit operation with the existing pending
+limits; there is no idle retry, dormant-runtime start or relaxed detail admission.
 
 ## Admission and retention
 

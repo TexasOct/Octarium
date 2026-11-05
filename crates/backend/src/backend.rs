@@ -842,6 +842,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             self.handoff_prompt_bootstrap_source(&id, bootstrap_source, false);
                             if let Some(event) = manual_event {
                                 self.observe_manual_compact(&id, generation, &event);
+                                self.observe_refresh_snapshot(&id, generation, &event);
                             }
                             if let Some(request) = consumed_request {
                                 self.state.runtime.consume_prompt_images(&id, &request);
@@ -1179,6 +1180,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_runtime_intent(session, completion);
             return;
         }
+        if let Command::RenameSession { session, name } = payload {
+            self.admit_rename(session, name, completion);
+            return;
+        }
         if let Command::Prompt {
             session,
             text,
@@ -1321,7 +1326,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ErrorCode::InvalidInput,
                 "prompt requires its admitted completion",
             )),
-            Command::RenameSession { session, name } => self.rename_session(session, name),
+            Command::RenameSession { .. } => Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "rename requires its admitted completion",
+            )),
             Command::SetSessionTitle { session, name } => self.set_session_title(session, name),
             Command::EnsureSessionRuntime { .. } => Err(BackendError::new(
                 ErrorCode::InvalidInput,

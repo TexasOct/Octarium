@@ -26,7 +26,10 @@ use crate::{
 pub(super) struct PendingInspection {
     lease: RuntimeLease,
     request: HiddenSubagentRequest,
-    receipt: String,
+    /// Cleared after rediscovery dispatch; the original completion then waits
+    /// for an adopted observation under the same deadline and capacity slot.
+    receipt: Option<String>,
+    observation_seen: bool,
     deadline: Instant,
     completion: CommandCompletion,
 }
@@ -95,9 +98,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .inspections
                 .remove(&key)
                 .expect("captured discovery");
-            self.state
-                .runtime
-                .forget_inspection_discovery(&lease.session.session, &pending.receipt);
+            if let Some(receipt) = &pending.receipt {
+                self.state
+                    .runtime
+                    .forget_inspection_discovery(&lease.session.session, receipt);
+            }
             self.finish_inspection(
                 pending.completion,
                 Err(BackendError::new(
@@ -126,6 +131,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         request: &HiddenSubagentRequest,
     ) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
+        if self.state.runtime.retirement_started() {
+            return Err(super::retirement::closed());
+        }
         let resource = self
             .state
             .sessions
@@ -314,7 +322,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     PendingInspection {
                         lease,
                         request,
-                        receipt,
+                        receipt: Some(receipt),
+                        observation_seen: false,
                         deadline,
                         completion,
                     },
@@ -335,12 +344,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         response: &RpcResponse,
     ) {
         let Some(key) = self.state.inspections.iter().find_map(|(key, pending)| {
-            (&key.0 == id && pending.receipt == receipt && pending.lease.generation == generation)
+            (&key.0 == id
+                && pending.receipt.as_deref() == Some(receipt)
+                && pending.lease.generation == generation)
                 .then(|| key.clone())
         }) else {
             return;
         };
-        let pending = self
+        let mut pending = self
             .state
             .inspections
             .remove(&key)
@@ -350,32 +361,127 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let result = self
             .validate_inspection(&pending.lease, &pending.request)
             .and_then(|()| {
+                if Instant::now() >= pending.deadline {
+                    return Err(BackendError::new(ErrorCode::DeadlineExceeded, "inspection discovery expired"));
+                }
                 if !response.success || response.command.as_deref() != Some("get_commands")
                     || !matches!(&response.payload, minipi_agent_protocol::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
                 {
                     return Err(BackendError::new(ErrorCode::Unsupported, "inspection extension command unavailable"));
                 }
                 self.state.runtime.send_inspection_command(&pending.lease, pending.request.action(), pending.deadline)?;
-                Ok(match pending.request {
+                Ok(match &pending.request {
                     HiddenSubagentRequest::Rediscovery(_) => CommandResult::Applied { revision: 0 },
                     HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Observation(
                         request,
                     )) => CommandResult::ObservationInspectionDispatched {
-                        lease: pending.lease,
-                        request,
+                        lease: pending.lease.clone(),
+                        request: request.clone(),
                     },
                     HiddenSubagentRequest::Steering(request) => {
                         CommandResult::ChildSteeringDispatched {
-                            lease: pending.lease,
-                            request,
+                            lease: pending.lease.clone(),
+                            request: request.clone(),
                         }
                     }
                 })
             });
-        if result.is_err() {
-            self.withdraw_child_reader(&reader_lease, &reader_id);
+        if result.is_ok() && matches!(pending.request, HiddenSubagentRequest::Rediscovery(_)) {
+            pending.receipt = None;
+            self.state.inspections.insert(key, pending);
+            self.settle_observation_refreshes(id, generation);
+        } else {
+            if result.is_err() {
+                self.withdraw_child_reader(&reader_lease, &reader_id);
+            }
+            self.finish_inspection(pending.completion, result);
         }
-        self.finish_inspection(pending.completion, result);
+    }
+
+    /// Only post-admission evidence that survived the authoritative reducer can
+    /// settle recovery. Equal revisions and rotated capture identities are valid;
+    /// an old cache, a hint or a rejected snapshot cannot settle a request.
+    pub(super) fn observe_refresh_snapshot(
+        &mut self,
+        id: &SessionId,
+        generation: u64,
+        event: &minipi_domain::session::event::SessionEvent,
+    ) {
+        use minipi_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
+        let minipi_domain::session::event::SessionEvent::Subagents(SubagentEvent::Observation(
+            ObservationEvent::Snapshot(snapshot),
+        )) = event
+        else {
+            return;
+        };
+        let observed = self.state.sessions.get(id).is_some_and(|resource| {
+            let retained = &resource.conversation().subagent_observation;
+            retained.connected
+                && snapshot.as_deref().is_some_and(|snapshot| {
+                    retained.snapshot.as_ref() == Some(snapshot)
+                        && resource.native_session_id().map(|id| id.0.as_str())
+                            == Some(snapshot.owner_session_uuid.as_str())
+                })
+        });
+        // A rejected frame must not erase previously adopted evidence. An
+        // explicit retraction does: dispatch alone cannot recover a disconnect.
+        if observed || snapshot.is_none() {
+            for pending in self.state.inspections.values_mut().filter(|pending| {
+                &pending.lease.session.session == id
+                    && pending.lease.generation == generation
+                    && matches!(pending.request, HiddenSubagentRequest::Rediscovery(_))
+            }) {
+                pending.observation_seen = observed;
+            }
+        }
+        self.settle_observation_refreshes(id, generation);
+    }
+
+    fn settle_observation_refreshes(&mut self, id: &SessionId, generation: u64) {
+        let ready: Vec<_> = self
+            .state
+            .inspections
+            .iter()
+            .filter_map(|(key, pending)| {
+                (&pending.lease.session.session == id
+                    && pending.lease.generation == generation
+                    && pending.receipt.is_none()
+                    && pending.observation_seen)
+                    .then_some(key.clone())
+            })
+            .collect();
+        for key in ready {
+            let pending = self
+                .state
+                .inspections
+                .remove(&key)
+                .expect("observed refresh");
+            let result = self
+                .validate_inspection(&pending.lease, &pending.request)
+                .and_then(|()| {
+                    if Instant::now() >= pending.deadline {
+                        Err(BackendError::new(
+                            ErrorCode::DeadlineExceeded,
+                            "observation refresh expired",
+                        ))
+                    } else {
+                        Ok(CommandResult::Applied { revision: 0 })
+                    }
+                });
+            self.finish_inspection(pending.completion, result);
+        }
+    }
+
+    pub(super) fn retire_inspections(&mut self) {
+        for (_, pending) in std::mem::take(&mut self.state.inspections) {
+            if let Some(receipt) = &pending.receipt {
+                self.state
+                    .runtime
+                    .forget_inspection_discovery(&pending.lease.session.session, receipt);
+            }
+            self.withdraw_child_reader(&pending.lease, pending.request.request_id());
+            self.finish_inspection(pending.completion, Err(super::retirement::closed()));
+        }
     }
 
     pub(super) fn expire_inspections(&mut self, now: Instant) {
@@ -397,15 +503,20 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .inspections
                 .remove(&id)
                 .expect("retained discovery");
-            self.state
-                .runtime
-                .forget_inspection_discovery(&id.0, &pending.receipt);
+            if let Some(receipt) = &pending.receipt {
+                self.state
+                    .runtime
+                    .forget_inspection_discovery(&id.0, receipt);
+            }
             self.withdraw_child_reader(&pending.lease, pending.request.request_id());
             let error = self
                 .validate_inspection(&pending.lease, &pending.request)
                 .err()
                 .unwrap_or_else(|| {
-                    BackendError::new(ErrorCode::DeadlineExceeded, "inspection discovery expired")
+                    BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        "subagent observation request expired",
+                    )
                 });
             self.finish_inspection(pending.completion, Err(error));
         }

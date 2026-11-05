@@ -500,10 +500,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(super) fn rename_session(
         &mut self,
-        session: SessionKey,
+        lease: RuntimeLease,
         name: String,
     ) -> Result<CommandResult, BackendError> {
-        self.validate_session(&session)?;
+        self.validate_lease(&lease)?;
+        let session = lease.session;
+        if self.prompt_prepared(&session) {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "session is prepared for release",
+            ));
+        }
         if name.trim().is_empty() {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
@@ -521,17 +528,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .validate_intent(&session.session, &command)
             .map_err(|error| feedback_error(&session, error.into()))?;
-        let readiness = self
-            .state
-            .runtime
-            .ensure_runtime(&session.session, self.startup_selection(&session.session))
-            .map_err(|feedback| feedback_error(&session, feedback))?;
-        if readiness == ExecutionReady::Starting {
-            return Err(BackendError::new(
-                ErrorCode::Starting,
-                "runtime start is in flight",
-            ));
-        }
         self.state
             .runtime
             .send_command(&session.session, command)

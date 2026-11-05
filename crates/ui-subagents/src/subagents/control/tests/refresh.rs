@@ -248,8 +248,8 @@ fn successful_refresh_order(cx: &mut TestAppContext, snapshot_first: bool) {
     draw(cx);
     if !snapshot_first {
         assert!(
-            surface.read_with(cx, |s, _| s.refresh_pending()),
-            "ack alone is not a reconciled snapshot"
+            !surface.read_with(cx, |s, _| s.refresh_pending()),
+            "Backend's recovered outcome is authoritative, even before snapshot projection"
         );
         assert!(
             source.backend.try_next().is_none(),
@@ -266,13 +266,12 @@ fn successful_refresh_order(cx: &mut TestAppContext, snapshot_first: bool) {
     assert_eq!(
         request.target,
         surface.read_with(cx, |s, _| s
-            .agent
+            .selected
             .as_ref()
             .unwrap()
-            .refresh
+            .observation
             .as_ref()
             .unwrap()
-            .target
             .clone())
     );
     assert!(source.backend.try_next().is_none());
@@ -319,21 +318,30 @@ fn refresh_lifecycle_successful_order_cases(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn refresh_lifecycle_missing_snapshot_times_out_and_keeps_copy(cx: &mut TestAppContext) {
+fn refresh_lifecycle_has_no_ui_deadline_and_keeps_copy_until_backend_settles(
+    cx: &mut TestAppContext,
+) {
     let ((surface, mut source, _), cx) = setup(cx);
     disconnect_refresh_fixture(&surface, &mut source, cx);
     cx.update(|window, cx| window.click("sa-refresh", cx));
     draw(cx);
-    source
-        .backend
-        .next()
-        .completion
-        .complete(Ok(CommandResult::Applied { revision: 0 }))
-        .unwrap();
-    source.sessions.drain(cx);
+    let original = source.backend.next();
+    cx.executor().advance_clock(Duration::from_secs(60));
     draw(cx);
     assert!(surface.read_with(cx, |s, _| s.refresh_pending()));
-    cx.executor().advance_clock(Duration::from_secs(12));
+    assert_retained_copy(cx);
+    assert!(
+        source.backend.try_next().is_none(),
+        "UI cannot invent a deadline or retry"
+    );
+    original
+        .completion
+        .complete(Err(minipi_api::BackendError::new(
+            minipi_api::ErrorCode::DeadlineExceeded,
+            "Observation refresh timed out in Backend",
+        )))
+        .unwrap();
+    source.sessions.drain(cx);
     draw(cx);
     assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
     cx.update(|window, _| {
@@ -410,7 +418,10 @@ fn refresh_lifecycle_retired_generation_rejects_late_success(cx: &mut TestAppCon
     });
     source.publish_generation(GENERATION + 1, cx);
     draw(cx);
-    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
+    assert!(
+        surface.read_with(cx, |s, _| s.refresh_pending()),
+        "the original Backend receipt owns retirement completion"
+    );
     original
         .completion
         .complete(Ok(CommandResult::Applied { revision: 0 }))
@@ -434,7 +445,9 @@ fn refresh_lifecycle_retired_generation_rejects_late_success(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn refresh_lifecycle_foreign_epoch_cannot_settle_or_open_detail(cx: &mut TestAppContext) {
+fn refresh_lifecycle_recovered_new_epoch_does_not_require_old_child_target(
+    cx: &mut TestAppContext,
+) {
     let ((surface, mut source, _), cx) = setup(cx);
     let mut foreign = disconnect_refresh_fixture(&surface, &mut source, cx);
     cx.update(|window, cx| window.click("sa-refresh", cx));
@@ -453,19 +466,21 @@ fn refresh_lifecycle_foreign_epoch_cannot_settle_or_open_detail(cx: &mut TestApp
         .unwrap();
     source.sessions.drain(cx);
     draw(cx);
-    assert!(surface.read_with(cx, |s, _| s.refresh_pending()));
+    assert!(
+        !surface.read_with(cx, |s, _| s.refresh_pending()),
+        "a new epoch is valid recovery; only Backend settles it"
+    );
     assert!(
         source.backend.try_next().is_none(),
-        "same-name foreign epoch must not pass detail gate"
+        "a recovered inventory does not authorize inspection of the old exact target"
     );
-    cx.executor().advance_clock(Duration::from_secs(12));
-    draw(cx);
-    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
     assert_retained_copy(cx);
 }
 
 #[gpui_kit::test]
-fn refresh_lifecycle_late_ack_cannot_settle_new_explicit_retry(cx: &mut TestAppContext) {
+fn refresh_lifecycle_only_backend_terminal_result_allows_new_explicit_retry(
+    cx: &mut TestAppContext,
+) {
     let ((surface, mut source, _), cx) = setup(cx);
     disconnect_refresh_fixture(&surface, &mut source, cx);
     cx.update(|window, cx| window.click("sa-refresh", cx));
@@ -473,15 +488,18 @@ fn refresh_lifecycle_late_ack_cannot_settle_new_explicit_retry(cx: &mut TestAppC
     let original = source.backend.next();
     cx.executor().advance_clock(Duration::from_secs(12));
     draw(cx);
-    assert!(!surface.read_with(cx, |s, _| s.refresh_pending()));
-    // The backend command still owns its bounded slot. The child deadline must
-    // not bypass that ownership, even after its spinner has stopped.
+    assert!(surface.read_with(cx, |s, _| s.refresh_pending()));
+    // Backend owns both the pending slot and deadline; UI clocks cannot admit
+    // a second recovery or manufacture terminal failure.
     cx.update(|window, cx| window.click("sa-refresh", cx));
     draw(cx);
     assert!(source.backend.try_next().is_none());
     original
         .completion
-        .complete(Ok(CommandResult::Applied { revision: 0 }))
+        .complete(Err(minipi_api::BackendError::new(
+            minipi_api::ErrorCode::DeadlineExceeded,
+            "Observation refresh deadline exceeded",
+        )))
         .unwrap();
     source.sessions.drain(cx);
     draw(cx);
@@ -496,7 +514,7 @@ fn refresh_lifecycle_late_ack_cannot_settle_new_explicit_retry(cx: &mut TestAppC
     draw(cx);
     assert!(
         surface.read_with(cx, |s, _| s.refresh_pending()),
-        "old ack cannot clear the new receipt"
+        "the previous terminal outcome cannot clear the new receipt"
     );
 }
 

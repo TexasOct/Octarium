@@ -35,12 +35,8 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
                 })
                 .unwrap();
             h.worker.inner.run_once();
-            assert!(
-                matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-                if error.code == ErrorCode::Starting)
-            );
-            // Complete every scheduled start before pump, with both reads held.
-            // The failed rename is deliberately never retried.
+            assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
+            // The retained rename cannot authorize a start while either read is held.
             h.run_jobs();
             h.worker.inner.pump();
             let starts = h.trace.lock().unwrap().start_calls;
@@ -89,7 +85,11 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             );
             drop(trace);
             assert_eq!(h.command_count("prompt"), 1);
-            assert_eq!(h.command_count("set_session_name"), 0);
+            assert!(matches!(
+                rename.try_poll().unwrap(),
+                RequestPoll::Ready(Ok(_))
+            ));
+            assert_eq!(h.command_count("set_session_name"), 1);
             assert_eq!(h.command_count("set_model"), 0);
             assert_eq!(h.command_count("set_thinking_level"), 0);
             assert_eq!(fs::read(path).unwrap(), bytes);
@@ -188,10 +188,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
                 })
                 .unwrap();
             h.worker.inner.run_once();
-            assert!(
-                matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-                if error.code == ErrorCode::Starting)
-            );
+            assert!(matches!(rename.try_poll().unwrap(), RequestPoll::Pending));
             h.run_jobs();
             h.worker.inner.pump();
             assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
@@ -215,6 +212,9 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
             assert_eq!(h.trace.lock().unwrap().start_calls, 0);
             assert_eq!(h.command_count("prompt"), 0);
             assert_eq!(h.command_count("set_session_name"), 0);
+            assert!(
+                matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::ReadFailed)
+            );
             assert_eq!(fs::read(&path).unwrap(), expected);
             fs::write(&path, &bytes).unwrap();
             h.worker.state.offline_reader = Arc::new(|_| Ok(local_catalog("a")));
@@ -254,18 +254,13 @@ fn first_prompt_rejects_an_incidental_pre_read_runtime_instead_of_adopting_it() 
     h.held_saved_open(&key);
     h.run_held_job(0);
     let mut reads = std::mem::take(&mut *h.jobs.lock().unwrap());
-    let rename = h
-        .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "start before admission".into(),
-        })
+    // Deliberately bypass Backend's read gate to preserve the adversarial
+    // incidental-generation case. Public Rename now waits for those reads.
+    h.worker
+        .state
+        .runtime
+        .ensure_runtime(&key.session, Default::default())
         .unwrap();
-    h.worker.inner.run_once();
-    assert!(
-        matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-        if error.code == ErrorCode::Starting)
-    );
     h.run_jobs(); // actual incidental start completes, but has not attached
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     let prompt = admit_test_prompt(&mut h, &key, "not on this pre-read generation");
@@ -294,7 +289,7 @@ fn first_prompt_rejects_an_incidental_pre_read_runtime_instead_of_adopting_it() 
 }
 
 #[test]
-fn first_prompt_replaces_a_pre_read_rename_retry_with_eligible_selection() {
+fn first_prompt_replaces_a_pre_read_incidental_retry_with_eligible_selection() {
     let mut h = harness();
     h.worker.state.offline_reader = Arc::new(|_| Ok(local_catalog("b")));
     let key = h.session_key("rename-retry");
@@ -304,18 +299,13 @@ fn first_prompt_replaces_a_pre_read_rename_retry_with_eligible_selection() {
     let mut reads = std::mem::take(&mut *h.jobs.lock().unwrap());
     let runtime = h.worker.state.runtime.test_runtime();
     let guard = runtime.lock().unwrap();
-    let rename = h
-        .backend
-        .command(Command::RenameSession {
-            session: key.clone(),
-            name: "contended before reads".into(),
-        })
-        .unwrap();
-    h.worker.inner.run_once();
-    assert!(
-        matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-        if error.code == ErrorCode::Busy)
-    );
+    assert!(matches!(
+        h.worker
+            .state
+            .runtime
+            .ensure_runtime(&key.session, Default::default()),
+        Err(crate::sessions::service::ExecutionFeedback::Busy)
+    ));
     assert_eq!(
         h.worker.state.runtime.test_start_retry(&key.session),
         Some(0)

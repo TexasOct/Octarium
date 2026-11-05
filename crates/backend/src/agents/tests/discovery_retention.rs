@@ -236,6 +236,95 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
 }
 
 #[test]
+fn discovery_reports_changed_native_locator_without_rebinding_or_launching() {
+    for changed in [false, true] {
+        let f = fixture();
+        let trace = Arc::new(Trace::default());
+        f.registry
+            .admit_native_sessions(
+                &f.workspace.workspace,
+                vec![(
+                    SessionId::new("bound-local"),
+                    AgentKey::new("second"),
+                    NativeSessionIdentity::new(
+                        SessionId::new("native"),
+                        NativeSessionRef::opaque(
+                            "second",
+                            if changed {
+                                "previous-location"
+                            } else {
+                                "native"
+                            },
+                        ),
+                    ),
+                )],
+            )
+            .unwrap();
+        let mut owner = LocalBackendOwner::open(
+            &f.store,
+            &f.drafts,
+            None,
+            RuntimeDependencies::from_registry(
+                registry(&trace, [&[], &["native"]]),
+                AgentKey::new("first"),
+            )
+            .unwrap(),
+            NonZeroUsize::new(2).unwrap(),
+        )
+        .unwrap();
+        let token = owner.acquire_workspace(f.workspace.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let handle = loop {
+            match owner.poll_workspace(&token).unwrap() {
+                WorkspaceAcquirePoll::Ready { handle, .. } => break handle,
+                WorkspaceAcquirePoll::Pending => {
+                    assert!(std::time::Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                WorkspaceAcquirePoll::Failed(error) => panic!("{error}"),
+            }
+        };
+        let path = f.paths.backend_state_path("agents");
+        let before = std::fs::read(&path).unwrap();
+        let outcome = retry(|| {
+            handle.query(Query::DiscoverSessions {
+                workspace: f.workspace.clone(),
+            })
+        })
+        .wait_timeout(Duration::from_secs(5))
+        .unwrap();
+        if changed {
+            let RequestPoll::Ready(Err(error)) = outcome else {
+                panic!("expected discovery conflict: {outcome:?}")
+            };
+            assert_eq!(error.code, ErrorCode::ReadFailed);
+            assert!(
+                error
+                    .detail
+                    .contains("Native locator changed during discovery"),
+                "{error:?}"
+            );
+        } else {
+            let RequestPoll::Ready(Ok(QueryResult::Sessions(sessions))) = outcome else {
+                panic!("expected stable discovery: {outcome:?}")
+            };
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].key.session, SessionId::new("bound-local"));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(trace.launches.lock().unwrap().is_empty());
+        owner.begin_shutdown(Duration::from_secs(3)).unwrap();
+        loop {
+            match owner.poll_shutdown().unwrap() {
+                OwnerShutdownPoll::Complete => break,
+                OwnerShutdownPoll::Pending => std::thread::sleep(Duration::from_millis(2)),
+                OwnerShutdownPoll::Failed(error) => panic!("{error}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn exact_retention_rejects_alias_changed_locator_and_foreign_owner_before_commit() {
     let f = fixture();
     let agent = AgentKey::new("second");

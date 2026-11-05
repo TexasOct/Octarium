@@ -140,6 +140,10 @@ pub enum Command {
         images: Vec<minipi_domain::session::PromptImage>,
         mode: PromptMode,
     },
+    /// Persistent rename with one retained original outcome. Backend validates
+    /// before startup, waits for opening reads and exact runtime attachment under
+    /// the original deadline, then revalidates and dispatches once. UI must not
+    /// split this into EnsureSessionRuntime followed by a second rename request.
     RenameSession {
         session: SessionKey,
         name: String,
@@ -186,6 +190,8 @@ pub enum Command {
         request: minipi_domain::session::subagents::observation::ObservationInspectRequest,
     },
     /// Explicit read-only rediscovery on an already running exact lease.
+    /// Completes after dispatch AND adoption of a current-owner observation
+    /// received after admission, under one backend-owned deadline.
     RefreshSubagentObservation {
         lease: RuntimeLease,
     },

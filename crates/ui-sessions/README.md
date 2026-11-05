@@ -51,6 +51,9 @@ For command bugs, follow handle → thin adapter → `authority.rs` →
 not construct or decode native reply JSON. Backend owns method, lease, version
 and deadline validation; each agent adapter owns native encoding. The panel sink
 reports command admission, not terminal delivery confirmation.
+Persistent rename submits one `RenameSession` command; Backend owns startup
+continuation and its original outcome. Unattached unsaved title edits use
+`SetSessionTitle` without starting a runtime.
 For stale observations, start with
 `typed_client.rs` and `resource/client.rs`. Close sequencing has its own large
 implementation in `controller/authority/close.rs`.

@@ -51,7 +51,6 @@ enum Purpose {
         lease: minipi_api::identity::RuntimeLease,
         outcome: std::rc::Rc<std::cell::RefCell<Option<Result<(), BackendError>>>>,
     },
-    RenameAfterStart(String),
     QueueItem,
     Queue {
         stop: bool,
@@ -575,24 +574,17 @@ impl SessionController {
         name: String,
         saved: bool,
     ) -> Result<(), CommandFeedback> {
-        if self
-            .backend_authority
-            .as_ref()
-            .is_some_and(|authority| authority.leases.contains_key(id))
+        if saved
+            || self
+                .backend_authority
+                .as_ref()
+                .is_some_and(|authority| authority.leases.contains_key(id))
         {
             let session = self.backend_key(id)?;
             self.retain_backend_command(
                 id,
                 Command::RenameSession { session, name },
                 Purpose::Mutation,
-            )?;
-            Ok(())
-        } else if saved {
-            let session = self.backend_key(id)?;
-            self.retain_backend_command(
-                id,
-                Command::EnsureSessionRuntime { session },
-                Purpose::RenameAfterStart(name),
             )?;
             Ok(())
         } else {
@@ -1033,7 +1025,15 @@ impl SessionController {
                     }
                 };
                 *receipt.borrow_mut() = Some(result);
-                if current && let Some(resource) = self.resource(&pending.session) {
+                // A retired runtime still settles this presentation's original
+                // receipt. Notify its current incarnation without projecting an
+                // old completion into a replacement session.
+                if self
+                    .sessions
+                    .get(&pending.session)
+                    .is_some_and(|owned| owned.open_token == pending.incarnation)
+                    && let Some(resource) = self.resource(&pending.session)
+                {
                     resource.update(cx, |_, cx| cx.notify());
                 }
                 changed = true;
@@ -1059,25 +1059,6 @@ impl SessionController {
                 .get(&pending.session)
                 .is_some_and(|owned| owned.open_token == pending.incarnation)
             {
-                continue;
-            }
-            if let Purpose::RenameAfterStart(name) = &pending.purpose
-                && outcome.result.is_ok()
-            {
-                let result = self.backend_key(&pending.session).and_then(|session| {
-                    self.retain_backend_command(
-                        &pending.session,
-                        Command::RenameSession {
-                            session,
-                            name: name.clone(),
-                        },
-                        Purpose::Mutation,
-                    )
-                });
-                if let Err(error) = result {
-                    self.backend_failure(&pending.session, &error, false, cx);
-                }
-                changed = true;
                 continue;
             }
             let _owner = outcome.owner;

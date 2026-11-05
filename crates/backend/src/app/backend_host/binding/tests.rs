@@ -995,15 +995,14 @@ fn attach(
         open.wait_timeout(Duration::from_secs(2)).unwrap(),
         RequestPoll::Ready(Ok(_))
     ));
-    let rename = issue_admitted(|| {
-        handle.command(Command::RenameSession {
+    let ensure = issue_admitted(|| {
+        handle.command(Command::EnsureSessionRuntime {
             session: key.clone(),
-            name: "controlled".into(),
         })
     });
     assert!(matches!(
-        rename.wait_timeout(Duration::from_secs(2)).unwrap(),
-        RequestPoll::Ready(Err(_))
+        ensure.wait_timeout(Duration::from_secs(2)).unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { .. }))
     ));
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -1260,18 +1259,13 @@ fn stepped_attach(f: &mut Fixture, step: &Stepper) {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(1));
     }
-    let rename = handle
-        .command(Command::RenameSession {
+    let ensure = handle
+        .command(Command::EnsureSessionRuntime {
             session: key.clone(),
-            name: "controlled".into(),
         })
         .unwrap();
     step.pump();
-    assert!(
-        matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Starting),
-        "queued start must remain the original Starting refusal: {:?}",
-        rename.try_poll().unwrap()
-    );
+    assert!(matches!(ensure.try_poll().unwrap(), RequestPoll::Pending));
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         step.run_jobs();
@@ -1288,6 +1282,10 @@ fn stepped_attach(f: &mut Fixture, step: &Stepper) {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(1));
     }
+    assert!(matches!(
+        ensure.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { .. }))
+    ));
 }
 
 fn step_to_commit_validation(f: &mut Fixture, step: &Stepper, token: &HostTransition) {
@@ -1739,17 +1737,13 @@ fn controlled_attach(f: &mut Fixture, step: &Stepper, name: &str) {
         assert!(Instant::now() < deadline);
         thread::yield_now();
     }
-    let rename = handle
-        .command(Command::RenameSession {
+    let ensure = handle
+        .command(Command::EnsureSessionRuntime {
             session: key.clone(),
-            name: "controlled".into(),
         })
         .unwrap();
     step.pump();
-    assert!(
-        matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-        if error.code == minipi_api::ErrorCode::Starting)
-    );
+    assert!(matches!(ensure.try_poll().unwrap(), RequestPoll::Pending));
     loop {
         step.run_jobs();
         let query = handle
@@ -1766,6 +1760,10 @@ fn controlled_attach(f: &mut Fixture, step: &Stepper, name: &str) {
         assert!(Instant::now() < deadline);
         thread::yield_now();
     }
+    assert!(matches!(
+        ensure.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::RuntimeAttached { .. }))
+    ));
     // Physically return queued poll/start jobs before any release capture.
     step.run_jobs();
 }

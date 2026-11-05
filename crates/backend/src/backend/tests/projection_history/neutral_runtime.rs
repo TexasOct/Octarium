@@ -323,12 +323,16 @@ fn identity_and_single_flight_refusals_precede_capability_checks() {
     let mut h =
         harness_with_agent_policy(None, None, None, None, Arc::new(ReasoningProfile(false)));
     let key = h.session_key("precedence");
-    assert_eq!(
-        h.worker
-            .rename_session(key.clone(), "name".into())
-            .unwrap_err()
-            .code,
-        ErrorCode::NotOpen
+    let rename = h
+        .backend
+        .command(Command::RenameSession {
+            session: key.clone(),
+            name: "name".into(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::NotOpen)
     );
     assert_eq!(
         h.worker
@@ -477,12 +481,16 @@ fn unsupported_mutations_refuse_before_startup_draft_or_settings_changes() {
         .drafts_mut()
         .prompt = "keep original draft".into();
     let original = h.worker.state.sessions[&key.session].settings.local.clone();
-    assert_eq!(
-        h.worker
-            .rename_session(key.clone(), "changed".into())
-            .unwrap_err()
-            .code,
-        ErrorCode::Unsupported
+    let rename = h
+        .backend
+        .command(Command::RenameSession {
+            session: key.clone(),
+            name: "changed".into(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(rename.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Unsupported)
     );
     assert_eq!(
         h.worker
