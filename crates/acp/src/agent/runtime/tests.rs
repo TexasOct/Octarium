@@ -3,8 +3,6 @@ use minipi_domain::session::{
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };
 
-use super::{HISTORY_BYTES, retained_entry_bytes};
-
 mod queue;
 mod usage;
 
@@ -128,18 +126,25 @@ fn stopped_leaf_reclaims_heavy_state_only_after_terminal_drain_custody_and_holds
 }
 
 #[test]
-fn retained_history_counts_normalized_assistant_content_even_without_raw_body() {
-    let entry = |size| SessionEntry {
-        meta: EntryMeta::new(None, None, None, serde_json::Value::Null),
-        kind: SessionEntryKind::Message(NormalizedMessage::new(
+fn retained_history_spills_large_normalized_content_without_a_session_lifetime_limit() {
+    let store = crate::storage::Store::default();
+    for index in 0..5 {
+        let id = format!("large-{index}");
+        let mut message = NormalizedMessage::new(
             MessageRole::Assistant,
-            vec![ContentBlock::Text("x".repeat(size))],
+            vec![ContentBlock::Text("x".repeat(2 * 1024 * 1024))],
             serde_json::Value::Null,
-        )),
-    };
-    assert!(retained_entry_bytes(&entry(4096)) >= 4096);
-    assert_eq!(
-        retained_entry_bytes(&entry(HISTORY_BYTES + 1)),
-        HISTORY_BYTES + 1
-    );
+        );
+        message.source_entry_id = Some(id.clone());
+        let entry = SessionEntry {
+            meta: EntryMeta::new(Some(id.clone()), None, None, serde_json::Value::Null),
+            kind: SessionEntryKind::Message(message),
+        };
+        store.put_entry(&entry).unwrap();
+        assert_eq!(store.entry(&id).unwrap().as_ref(), Some(&entry));
+    }
+    let full = store.entries(None).unwrap().unwrap();
+    assert_eq!(full.len(), 5);
+    assert_eq!(store.entries(Some("large-2")).unwrap().unwrap(), full[3..]);
+    assert!(store.entries(Some("missing")).unwrap().is_none());
 }

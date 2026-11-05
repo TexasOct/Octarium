@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod capacity;
+
 fn updates(values: Vec<Value>) -> Vec<acp::SessionNotification> {
     values
         .into_iter()
@@ -365,17 +367,21 @@ fn plans_and_absolute_usage_are_retained_without_prompt_outcomes() {
 }
 
 #[test]
-fn normalized_expansion_is_bounded_and_foreign_or_orphan_replay_is_refused() {
+fn large_aggregate_replay_is_lossless_and_foreign_replay_is_refused() {
     let mut projection = StreamProjection::new(acp::SessionId::new("native"), "attachment".into());
     let huge = (0..24)
         .map(|_| text("user_message_chunk", &"x".repeat(128 * 1024)))
         .collect();
+    let (batch, _) = projection
+        .replay(updates(huge), "authority".into())
+        .unwrap();
+    assert_eq!(batch.entries.len(), 1);
+    let message = messages(&batch)[0];
     assert_eq!(
-        projection
-            .replay(updates(huge), "authority".into())
-            .unwrap_err(),
-        StreamError::Capacity
+        message.blocks,
+        vec![ContentBlock::Text("x".repeat(24 * 128 * 1024))]
     );
+    assert_eq!(message.raw.as_array().unwrap().len(), 24);
     let mut foreign = updates(vec![text("user_message_chunk", "foreign")]);
     foreign[0].session_id = acp::SessionId::new("other");
     assert_eq!(

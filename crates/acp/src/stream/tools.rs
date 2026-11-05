@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::{StreamError, StreamProjection, content};
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Tool {
     call: acp::ToolCall,
     id: String,
@@ -31,16 +32,13 @@ impl StreamProjection {
         if source_id.trim().is_empty() {
             return Err(StreamError::InvalidContent);
         }
-        if let Some(previous) = self.tools.get(&source_id) {
+        if let Some(previous) = self.tool(&source_id)? {
             if previous.call == call {
                 return Ok(Vec::new());
             }
             return self.tool_snapshot(source_id, call, false);
         }
         let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
-        if self.tools.len() >= 1024 {
-            return Err(StreamError::Capacity);
-        }
         let id = if self.replaying {
             self.key(&["history", "tool", &source_id])
         } else {
@@ -70,9 +68,9 @@ impl StreamProjection {
         let bytes = serde_json::to_vec(&call)
             .map_err(|_| StreamError::InvalidContent)?
             .len();
-        self.tools.insert(
-            source_id.clone(),
-            Tool {
+        self.save_tool(
+            &source_id,
+            &Tool {
                 call: call.clone(),
                 id,
                 name,
@@ -84,7 +82,7 @@ impl StreamProjection {
                 bytes,
                 terminals: Default::default(),
             },
-        );
+        )?;
         self.tool_snapshot(source_id, call, true)
     }
 
@@ -93,7 +91,7 @@ impl StreamProjection {
         update: &acp::ToolCallUpdate,
     ) -> Result<Vec<SessionEvent>, StreamError> {
         let id = update.tool_call_id.to_string();
-        let previous = self.tools.get(&id).ok_or(StreamError::OrphanTool)?;
+        let previous = self.tool(&id)?.ok_or(StreamError::OrphanTool)?;
         let mut call = previous.call.clone();
         call.update(update.fields.clone());
         if call == previous.call && update.meta.is_none() {
@@ -115,7 +113,7 @@ impl StreamProjection {
         call: acp::ToolCall,
         initial: bool,
     ) -> Result<Vec<SessionEvent>, StreamError> {
-        let tool = self.tools.get(&source_id).ok_or(StreamError::OrphanTool)?;
+        let mut tool = self.tool(&source_id)?.ok_or(StreamError::OrphanTool)?;
         if tool.ended && !self.replaying {
             return Err(StreamError::ConflictingTool);
         }
@@ -268,17 +266,17 @@ impl StreamProjection {
             message.result_presentation = Some(presentation);
             events.push(self.entry(result_key, message));
         }
-        let tool = self
-            .tools
-            .get_mut(&source_id)
-            .ok_or(StreamError::OrphanTool)?;
         tool.bytes = terminals.bytes()
             + serde_json::to_vec(&call)
                 .map_err(|_| StreamError::InvalidContent)?
                 .len();
+        if tool.bytes > crate::connection::EVENT_BYTES {
+            return Err(StreamError::Capacity);
+        }
         tool.call = call;
         tool.terminals = terminals;
         tool.ended = ended;
+        self.save_tool(&source_id, &tool)?;
         Ok(events)
     }
 }

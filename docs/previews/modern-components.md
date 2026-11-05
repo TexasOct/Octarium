@@ -20,9 +20,10 @@
 ## Rex 材质迭代 · 2026-11-04
 
 - 保留 MiniPi 的工作区、双会话、标签、草稿、队列和辅助面板，不复制 Rex 的终端内容或品牌。
-- 采用暖石墨色、42px 窗口栏、39px 面板头（15px 默认字号）。工作区采用合并内容容器：会话与辅助面板共用 1px 外框和 10px 外圆角，内部零间隙、单条细线分隔；不增加面板阴影。
+- 采用中性石墨色、41px 窗口栏、38px 面板头（15px 默认字号）。窗口不画外框，只以阴影界定边界；工作区采用合并内容容器：会话与辅助面板共用一块阅读底色，内部零间隙、单条细线分隔；外框与圆角只属于窗口，工作区容器自身无边框、无圆角、无阴影。
+- 面板头与场景页头不铺底色，标签直接浮在阅读面上：未选中标签只有文字，选中标签用 `--raised` 浅底与 6px 圆角；搜索、选择器、次级按钮等外壳控件默认无填充，悬停才浮出浅底，强调色只用于运行状态点、选中工作区的 2px 内嵌竖条与外框聚焦环。
 - 按 [GPUI 能力调研](../plans/10-30-modern-ui-adoption/gpui-material-feasibility.md) 收敛为三档整窗背景：`?material=opaque|transparent|blurred`；默认 `blurred`，旧 `glass` 链接兼容为 `blurred`。透明保留背景细节，背景模糊柔化整窗后方；不模拟逐面板模糊、模糊半径或 Liquid Glass 折射。
-- 单层外壳染色不透明度默认 72%，可调 50–95%，不设置父级文字透明度。工作区内容底色固定 92%／浅色 94%，由容器统一绘制；会话、场景、设置与右侧辅助内容不重复铺底。面板头、输入和弹层使用实底；窄窗口覆盖式辅助面板也使用实底，避免内容穿透。
+- 单层外壳染色不透明度默认 72%，可调 50–95%，不设置父级文字透明度。工作区内容底色固定 92%／浅色 94%，由容器统一绘制；会话、场景、设置与右侧辅助内容不重复铺底。输入框与弹层使用实底，面板头保持透明；窄窗口覆盖式辅助面板也使用实底，避免内容穿透。
 - 背景为 `assets/modern-landscape.svg` 的本地静态绘图。`backdrop-filter` 仅在背景模糊模式作用于窗口容器；原生强度由系统决定，浏览器数值不作为原生承诺。
 - 通过 `data-material` 与 `data-effective-material` 分离所选材质和有效背景。「减少透明效果」仅模拟不透明降级，不读取系统设置；浏览器不支持模糊时也降级为不透明。降级不丢失所选模式和强度。
 - **预览专有例外**：没有改动生产 `DESIGN.md`，没有接入系统壁纸、原生透明窗口或 Vibrancy。材质同步 URL，强度与降级选项不持久化。
@@ -74,7 +75,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | 层 | 内容 | 约束 |
 | --- | --- | --- |
 | Token | `:root` / `[data-theme="light"]` 的颜色、间距、圆角、字号、阴影 | 只在此处出现原始色值；组件只用语义变量 |
-| Shell | `.application`、`.titlebar`、`.sidebar`、`.workspace-card`、`.inspector` | 外壳统一材质；工作区容器拥有唯一阅读底色、外框和外圆角；内部单线分隔，仅模拟窗口有阴影 |
+| Shell | `.application`、`.titlebar`、`.sidebar`、`.workspace-card`、`.inspector` | 外壳统一材质；工作区容器拥有唯一阅读底色，外框与圆角只属于窗口；内部单线分隔，仅模拟窗口有阴影 |
 | Primitive | `.icon-button`、`.label-button`、`.primary-action`、`select`、`.quiet-select`、`.segmented`、`.dialog`、`.toast` | 状态齐全，尺寸固定，不绑定业务 |
 | Component | 会话、活动链、输入区、选择器、文件、子代理、设置 | 组合原语，只表达一个对象 |
 | Scene | `.scene-*`、`.task-*`、`.result-line`、`.error-note` | 仅用于场景演示，不进入产品组件 |
@@ -103,15 +104,15 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 | 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C01 | 窗口标题栏 | `.titlebar`、`.brand`、`.wordmark`、`.traffic-lights` | 42px 高，继承外壳材质，无分隔线；品牌区与导航同宽 | `crates/ui-shell/src/view.rs` `conversation-chrome`、`window-brand-allocation` | ◐ 原生灯组与拖拽区由系统提供 |
+| C01 | 窗口标题栏 | `.titlebar`、`.brand`、`.wordmark`、`.traffic-lights` | 41px 高，继承外壳材质，无分隔线、无边框；品牌区与导航同宽 | `crates/ui-shell/src/view.rs` `conversation-chrome`、`window-brand-allocation` | ◐ 原生灯组与拖拽区由系统提供 |
 | C02 | 面包屑与标题动作 | `.breadcrumb`、`.title-actions`、`.preview-label`、`.settings-title`、`.material-toggle`、`#material-dialog` | 项目／工作区弱化；设置态显示分类标题；材质按钮打开实底对话框，三档材质、外壳强度与降级控件同步外观设置；新建页隐藏工作区上下文；Git 未注册 | 同上；标题栏点击不改名；原生材质入口未实现 | ◐ 材质控制为预览专有 |
 | C03 | 导航按钮 | `.icon-button` | 32px 方形，悬停填充，焦点 2px 外环 | `ui-component/src/controls.rs` `icon_action` | ✅ |
 | C04 | 工作区侧栏 | `.sidebar`、`.sidebar-heading`、`#workspace-view-toggle`、`.project-list`、`#workspace-flat`、`.sidebar-footer` | 与外壳同色；搜索行、底部设置；默认按项目分组，可切为无分组工作区列表；新建工作区页不保留导航选中行 | `ui-shell` 导航列；`⌘K` 搜索 | ◐ 分组与搜索为生产；平铺切换为预览新增 |
 | C05 | 项目组 | `.project-group`、`.project-heading`、`.disclosure` | 40px 行高，折叠箭头旋转 | `ui-shell` 项目展开 | ◐ 预览省略项目图标框 |
-| C06 | 工作区行 | `.workspace`、`.status-dot`、`.workspace-text`、`.project-badge` | 选中＝强调色文字＋浅底；状态点 6px；平铺视图为双行：工作区名在上、所属项目在下（长名省略并保留完整 tooltip） | `ui-sessions/src/panel/activity.rs` `tab_status` | ◐ 状态点未分阶段；平铺双行为预览新增 |
-| C07 | 工作区容器 | `.workspace-card` | 合并会话与抽屉，唯一阅读底色、1px 外框、10px 外圆角，无自身阴影；场景／设置复用此框 | `ui-shell/README.md` 连续表面 | ◐ 恢复合并容器，材质为预览提案 |
+| C06 | 工作区行 | `.workspace`、`.status-dot`、`.workspace-text`、`.project-badge` | 选中＝正文色、字重 600、悬停浅底与 2px 强调色内嵌竖条；状态点 6px，运行中标签页的状态点呼吸；平铺视图为双行：工作区名在上、所属项目在下（长名省略并保留完整 tooltip） | `ui-sessions/src/panel/activity.rs` `tab_status` | ◐ 状态点未分阶段；平铺双行为预览新增 |
+| C07 | 工作区容器 | `.workspace-card` | 合并会话与抽屉，唯一阅读底色；无自身边框、圆角与阴影，外框属于窗口；面板头不铺底色；场景／设置复用此框 | `ui-shell/README.md` 连续表面 | ◐ 合并容器，材质为预览提案 |
 | C08 | 分栏 | `.workspace-area`、`.conversation-pane` | 零间隙、无独立圆角／外框，仅后栏绘制 1px 左分隔线；双栏等宽；单栏时去除分隔线 | Dock 组与 `pane_tabs.rs` | ◐ 分栏保持独立状态，共用视觉容器 |
-| C09 | 辅助内容区 | `.inspector`、`.inspector-header`、`.inspector-toolbar` | 与会话共用内容底色和外框，仅保留左侧单线分隔；窄窗口覆盖态使用实底；当前为文件 / 子代理两段；关闭由标题栏入口与 Esc 承担；新建页隐藏；Git 未注册 | `ui-shell/src/view.rs` `render_drawer_menu`；worktree 增加 `DrawerPane::Git` | ◐ 预览未注册 Git |
+| C09 | 辅助内容区 | `.inspector`、`.inspector-header`、`.inspector-toolbar` | 与会话共用内容底色，仅保留左侧单线分隔；面板头透明，工具行的选择器无边框、悬停才出浅底；窄窗口覆盖态使用实底；当前为文件 / 子代理两段；关闭由标题栏入口与 Esc 承担；新建页隐藏；Git 未注册 | `ui-shell/src/view.rs` `render_drawer_menu`；worktree 增加 `DrawerPane::Git` | ◐ 预览未注册 Git |
 | C10 | 分段控件 | `.segmented` | 8px 容器、5px 选项，选项选中用 `--raised` | `ui-component/src/controls.rs` `segmented_choice` | ✅ |
 | C11 | 空状态 | `.empty-state` | 图标＋标题＋两行说明，居中 | `ui-subagents/src/empty.rs` | ✅ |
 
@@ -119,13 +120,13 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 | 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C12 | 面板头与标签 | `.pane-header`、`.tabs`、`.tab`、`.tab-name`、`.new-tab`、`.pane-options` | 39px 带材质底；标签 7.5px 圆角；选中用 `--raised` | `ui-component/src/pane_tabs.rs` `pane_band`/`pane_header`/`pane_tab`（40px 带、24px 标签、5px 圆角） | ◐ 密度接近，材质和圆角不同 |
+| C12 | 面板头与标签 | `.pane-header`、`.tabs`、`.tab`、`.tab-name`、`.new-tab`、`.pane-options` | 38px、无底色；标签 6px 圆角，未选中只有文字，选中用 `--raised`；标签起点与阅读列对齐 | `ui-component/src/pane_tabs.rs` `pane_band`/`pane_header`/`pane_tab`（40px 带、24px 标签、5px 圆角） | ◐ 密度接近，材质和圆角不同 |
 | C13 | 标签状态 | `.tab .status-dot`、`data-running` | 运行中强调色，静止时灰色 | `tab_status`：7px 圆点、按阶段变色、1400ms 呼吸 | ◐ 预览只有两种状态且无脉冲 |
-| C14 | 阅读列 | `.transcript`、`.messages`、`--reading-width` | 居中、52rem 上限、16–32px 内边距 | `ui-theme` `session_content_box()`（760px） | ◐ 宽度差异 |
-| C15 | 用户消息 | `.user-message` | 右对齐气泡，最大 90%，大圆角 | `ui-message` 用户结果体；会话输入区 | ✅ 语义一致 |
+| C14 | 阅读列 | `.transcript`、`.messages`、`--reading-width` | 居中、52rem 上限、28px 顶部内边距、横向 1–1.7rem | `ui-theme` `session_content_box()`（760px） | ◐ 宽度差异 |
+| C15 | 用户消息 | `.user-message` | 右对齐气泡，最大 88%，10px 圆角，实底无边框 | `ui-message` 用户结果体；会话输入区 | ✅ 语义一致 |
 | C16 | 附件与示意图 | `.attachment-message`、`.window-study`、`.attachment-caption` | 仅名称与构造示意图，不读取文件 | 会话图片附件；预览构造 | ○ 示意图为场景专用 |
-| C17 | 活动折叠组 | `.activity`、`summary`、`.activity-count`、`.chevron` | 36px 行、计数右对齐、展开后 inset 列表 | `ui-message` 投影分组；预览 README 的 36px 收起行 | ✅ 核心一致 |
-| C18 | 工具行 | `.tool-list`、`.tool-row`、`.verb`、`.target`、`.time`、`.detail-note` | 图标＋命令＋耗时；思考行弱化 | `ui-message` 信息行（状态在行首） | ◐ 预览缺输入／输出二级展开 |
+| C17 | 活动折叠组 | `.activity`、`summary`、`.activity-count`、`.chevron` | 透明收起行，悬停／展开只变文字色；计数右对齐 | `ui-message` 投影分组；预览 README 的 36px 收起行 | ✅ 核心一致 |
+| C18 | 工具行 | `.tool-list`、`.tool-row`、`.verb`、`.target`、`.time`、`.detail-note` | 完全无卡片与分隔线：31px 行、命令用等宽字体、耗时右对齐；思考行回退 UI 字体并弱化；说明行退为静音小字 | `ui-message` 信息行（状态在行首） | ◐ 预览缺输入／输出二级展开 |
 | C19 | 工作状态 | `.working`、`.spinner`、`.working-label` | 运行中＝spinner＋耗时，标签仅读屏；停止后＝方形＋“已停止”＋耗时；无胶囊与边框 | 标签状态与流式状态；生产无同款行 | ○ 预览专有 |
 | C20 | 消息内代码与差异 | `.code-output`、`.diff-add`、`.diff-remove` | 等宽、行内色块、可折行 | `ui-message` diff / 代码结果体 | ◐ 预览为静态着色 |
 
@@ -133,18 +134,18 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 | 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C21 | 输入框 | `.composer`、`.composer textarea`、`.composer-hint` | 1px 边界、10px 圆角、实底、聚焦强调色；默认高度 5.1rem | `ui-composer/src/composer.rs` `InputArea`、`frame()`（INPUT 圆角 10px、最小 5.5rem） | ◐ 高度参数不同 |
-| C22 | 输入动作 | `.composer-bottom`、`.attach-button`、`.stop-button`、`.send-button` | 发送始终主色，无文本时禁用；停止仅在运行时出现；运行中提交进入队列 | `round_action()`（2rem）、`session-stop`＋`session-composer-send` | ✅ 两个控件已拆开 |
-| C23 | 模型与思考选择器 | `.composer-picker`、原生 `select[hidden]` | 触发器只显示当前值；真实状态存在隐藏 select 中，按标签页保留 | `ui-sessions/src/panel/settings/model.rs`；`ui-component/src/picker.rs` | ✅ 状态归属一致 |
+| C21 | 输入框 | `.composer`、`.composer textarea`、`.composer-hint` | 1px 边界、13.5px 圆角、实底与轻投影；悬停不改边界，聚焦 1px 强调色外环；文本区 4.4rem；工具行透明、无分隔线，触发器默认无填充 | `ui-composer/src/composer.rs` `InputArea`、`frame()`（INPUT 圆角 10px、最小 5.5rem） | ◐ 高度与圆角参数不同 |
+| C22 | 输入动作 | `.composer-bottom`、`.attach-button`、`.stop-button`、`.send-button` | 发送／停止为 2rem 圆形；发送主色，无文本时禁用；停止仅在运行时出现、悬停才转危险色；运行中提交进入队列 | `round_action()`（2rem）、`session-stop`＋`session-composer-send` | ✅ 两个控件已拆开 |
+| C23 | 模型与思考选择器 | `.composer-picker`、原生 `select[hidden]` | 2rem 胶囊触发器，默认无填充、悬停浅底，只显示当前值；真实状态存在隐藏 select 中，按标签页保留 | `ui-sessions/src/panel/settings/model.rs`；`ui-component/src/picker.rs` | ✅ 状态归属一致 |
 | C24 | 上下文指示 | `.context-ring` | 静音图标，悬停标题说明百分比 | 会话模型设置区 | ◐ 生产中由 runtime 数据驱动，预览为构造值 |
-| C25 | 队列 | `.queue-list`、`.queue-item`、`.queue-ordinal`、`.queue-actions` | 序号、文本、置顶/编辑/删除；运行中提交入队；上限约 25% 面板高 | `ui-sessions/src/panel/queue.rs` `render_queue_cards`（图片计数、批量与忙时禁用） | ◐ 无图片计数与批量 |
+| C25 | 队列 | `.queue-list`、`.queue-item`、`.queue-ordinal`、`.queue-actions` | 透明行、无边框与卡片底色，序号为静音数字，悬停才浮出浅底；文本、置顶/编辑/删除；运行中提交入队；上限约 25% 面板高 | `ui-sessions/src/panel/queue.rs` `render_queue_cards`（图片计数、批量与忙时禁用） | ◐ 无图片计数与批量 |
 | C26 | 附件条 | `.attachments`、`.attachment-input` | 只显示文件名，声明不上传 | 会话附件 | ✅ |
 
 ### 2.4 弹层、选择与补全
 
 | 编号 | 组件 | 预览选择器 | 预览契约 | 生产对应 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| C27 | 选择器面板 | `.picker-surface`、`.picker-options`、`.picker-group`、`.picker-option`、`.check-slot`、`.picker-hint` | 细边框、无阴影、无标题栏；模型 21rem／思考 13.5rem；键盘行＝`--raised`＋1px 内环，选中＝勾选＋加粗 | `picker.rs` `PickerOptions`/`PickerChoice`、`overlay.rs` `framed_popover`（24rem、列表 240px） | ◐ 预览更窄、更轻，无 loading/empty/unavailable 状态 |
+| C27 | 选择器面板 | `.picker-surface`、`.picker-options`、`.picker-group`、`.picker-option`、`.check-slot`、`.picker-hint` | 细边框、无阴影、无标题栏；模型 21rem／思考 13.5rem；键盘行＝`--raised`，选中＝勾选＋加粗 | `picker.rs` `PickerOptions`/`PickerChoice`、`overlay.rs` `framed_popover`（24rem、列表 240px） | ◐ 预览更窄、更轻，无 loading/empty/unavailable 状态 |
 | C28 | 模型搜索 | `.picker-search-field`、`.picker-search` | 组合框语义、按提供方分组、无结果文案 | `PickerOptions.searchable`、`search_placeholder`、`empty` | ✅ 语义一致 |
 | C29 | `@` 文件补全 | `.completion`、`.completion-list`、`.completion-option`、`.completion-description` | 输入框上方卡片；↑↓/Tab/Enter；IME 安全 | `ui-sessions/src/panel/completion.rs` `composer-completion` | ◐ 生产为单卡＋状态行／重试；预览单卡简化 |
 | C30 | `/` 命令补全 | 同上，`kind === command` | 仅草稿开头触发；显示命令说明 | 同上 `kind == '/' && start == 0`；生产为说明卡＋列表两张 | ◐ 预览合并为一张 |
@@ -177,7 +178,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | C42 | 设置导航 | `#settings-sidebar`、`.settings-nav`、`.settings-nav-group`、`.settings-nav-label` | 210px 侧栏、分组标题、选中项强调浅底 | `ui-settings/src/view.rs` `settings-categories`（920×800 对话框、210px 栏） | ○ 整窗为目标形态，原生仍是对话框 |
 | C43 | 设置搜索 | `.settings-search`、`#settings-search`、`#settings-empty` | 只过滤分类名，无结果提示 | `settings-search`、`settings-search-empty` | ✅ |
 | C44 | 分类按钮 | `[data-setting]`、`[aria-current="page"]` | 选中＝浅底＋强调色；键盘 Tab/Enter | 原生 navigation 项 | ◐ 预览用 `aria-current` |
-| C45 | 设置页容器 | `.settings-page`、`.settings-content`、`.settings-intro`、`.settings-group`、`.settings-note` | 单滚动区、48rem 内容上限、分组细分隔线 | `settings-content` 单滚动区；`settings-category-title` | ✅ 容器语义一致 |
+| C45 | 设置页容器 | `.settings-page`、`.settings-content`、`.settings-intro`、`.settings-group`、`.settings-note` | 单滚动区、48rem 内容上限；分组与行以间距分隔，无横线 | `settings-content` 单滚动区；`settings-category-title` | ✅ 容器语义一致 |
 | C46 | 设置行 | `.settings-row`、`.settings-row small` | 左标签＋说明，右控件；行间 1px | `value_select` 行、`settings` 组件 | ✅ |
 | C47 | 外观预览块 | `.appearance-options`、`.appearance-mini`、`.appearance-name` | 三张模式卡（浅／深／系统），选中显示 ✓ | `view/appearance.rs` `selection_tile`（108px 预览）＋8 套色板 | ◐ 预览缺色板 grid |
 | C48 | 字体行 | `.font-row`、`.font-sample`、`[data-font-effective]` | 四个目标，显示“实际生效”与样例 | `view/fonts.rs`；`domain/settings/fonts.rs` `FontPreferences` | ✅ |
@@ -239,8 +240,8 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | 主题 | 预览 | 生产 | 影响 |
 | --- | --- | --- | --- |
 | 阅读宽度 | 52rem | 760px | 长文行长不同，需确认目标 |
-| 标签栏高度 | 39px | 40px（24px 标签） | 密度接近，仍需真实窗口确认 |
-| 圆角 | 5/7.5/10 | 4/6/8/10/12 | 更接近原生层级，非精确映射 |
+| 标签栏高度 | 37.5px | 40px（24px 标签） | 密度接近，仍需真实窗口确认 |
+| 圆角 | 6/8/12 | 4/6/8/10/12 | 更接近原生层级，非精确映射 |
 | 材质与抬升 | 三档整窗背景、单层可调外壳与不透明降级；面板无阴影 | 生产不透明、禁止新增阴影 | GPUI 可行性不等于原生实施；需协调 Root、Shell、Dock 填充与多窗口设置 |
 | 设置形态 | 整窗＋返回工作区 | 920×800 对话框 | 需产品决策后才能落地 |
 | 强调色 | 固定系统蓝 | 8 套主题 preset | 预览未展示色板 |
@@ -300,6 +301,26 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 - 预览与生产不一致时，在本表第 4 节登记，而不是静默改成“看起来一样”。
 
 ## 8. 验证记录
+### 2026-11-05 · 通透外壳的完整外观重构
+- 方向：中性石墨色替代偏绿的暖灰，去掉窗口外框，只留一层抬升阴影；面板头、辅助面板头、场景页头取消底色，标签、`+`、`⋯`、面包屑导航与材质入口全部浮在阅读面上。未选中标签只有文字，选中标签用 `--raised` 与 6px 圆角；搜索、模型／思考触发器、辅助面板选择器等外壳控件默认透明、悬停才浮出浅底。选中工作区加 2px 强调色内嵌竖条与悬停浅底；运行中会话的选中标签状态点做 2.4s 呼吸，`prefers-reduced-motion` 下自动关闭。输入框提为 13.5px 圆角、4.4rem 文本区与轻投影，工具行透明，模型与思考触发器统一为无填充。
+- 未改变内容区行为：DOM 标识、标签切换、草稿／滚动／模型保留、队列、附件、场景克隆、材质对话框、键盘与 Escape 回焦都保持原状；仅样式与几何变化。
+- 浏览器检查 **1084 项通过**（外壳断言改为“窗口无外框、面板头透明、选中标签是唯一 chrome 填充、控件保持实底”，几何 41.25／37.5px），输入区 **103 项通过**（新增 109.5px 输入框／66px 文本区／13.5px 圆角／非内嵌投影、透明面板头、无填充触发器），均无运行时与资源错误；报告 `/tmp/minipi-merged-workspace-check-report.json`、`/tmp/minipi-composer-style-check-report.json`。
+- 深浅色 390／900／1200px 截图核对：窗口边界由阴影承担，浅色下仍可辨；无标签裁切、无控件重叠、无阴影截断。截图只证明浏览器预览。
+- 语法检查通过（内联脚本与 9 个 `.mjs`），`git diff --check` 通过；LSP 仅剩既有的 Safari 输入法 `keyCode === 229` 告警。
+
+### 2026-11-05 · 样式元素简化
+- 窗口成为唯一外框：`.application` 使用 `1px var(--line)` 与 16px 圆角，`.workspace-card` 去掉边框、圆角与四周留白，内容贴齐窗口右侧与底部并被窗口圆角裁切，工作区内容仍由它单独铺 92%／94% 阅读底色。面板头、辅助面板头、场景页头只保留底色分带，删除全部下边线。
+- 控件去掉“线框”：搜索行改为实底无边框，选中工作区行只加粗不变色；输入区工具行取消分隔线与独立底色，思考控件取消竖线；停止按钮与模型／思考触发器取消边框，改用浅底；队列行、建议卡取消边框与卡片底色；分段控件取消容器底色；选择器键盘行取消内环；行内代码取消底片；设置分组与行取消横线，改用间距；示意图删除虚线对齐辅助线。
+- 浏览器检查 **1084 项通过**（原 892 项；断言改为“窗口唯一外框、面板内容精确贴齐、面板头只有底色”），输入区 **102 项通过**（新增无分隔工具行、无边框队列与选择器、纯文本行内代码、无横线设置行、选中行仅字重等 5 项），均无运行时错误；报告 `/tmp/minipi-merged-workspace-check-report.json`、`/tmp/minipi-composer-style-check-report.json`。
+- 语法检查通过（内联脚本与 9 个 `.mjs`），`git diff --check` 通过；LSP 仅剩既有的 Safari 输入法 `keyCode === 229` 告警。
+
+### 2026-11-05 · 输入区与内容区收敛
+
+- 输入区专项检查 **97 项通过**，无运行时错误：实底输入框与 1px 分隔工具行、12.8px 圆角／4.8rem 文本区、聚焦外环、禁用发送与运行中入队、停止按钮、附件、选择器与补全键盘、草稿／标签往返保留、四个场景克隆、减少动态效果。报告 `/tmp/minipi-composer-style-check-report.json`、脚本 `/tmp/minipi-composer-style-check.cjs`、截图 `/tmp/minipi-composer-{dark,light}-{390,900,1600}.jpg`。
+- 内容区继续做排版收敛：阅读列改为 28px 顶部、14.25px／1.82 正文；用户气泡放宽到 10px 圆角、88% 上限；折叠行 36px 透明，工具行 31px，命令用等宽字体、耗时右对齐，列表与说明行均无底色、无边框、无分隔线，说明行退为静音小字。计算样式核对深浅色下 `summary`、`tool-list`、`tool-row`、`detail-note` 均无填充与边线。
+- 浏览器检查复跑 **892 项通过**（材质、几何、场景与保留状态）与输入区 **97 项通过**，无运行时错误。
+- 本轮 workspace 验证：check、clippy 通过；fmt 仅报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs`；全量测试 1015 通过、4 项未改动的 backend 文件监听测试失败（`crates/backend/src/backend/child_history/watch/tests.rs:120`，`crates/backend/src/files/watch/tests.rs:17` ×3）。日志 `/tmp/minipi-composer-workspace-{fmt,check,clippy,test}.log`。
+- 浏览器截图只证明预览；原生 GPUI／macOS 材质、Safari／WebKit 与真实输入法仍未验收。
 
 ### 2026-11-04 · 单一工作区容器
 

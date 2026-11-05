@@ -4570,7 +4570,9 @@ dependencies = [
  "minipi-backend",
  "minipi-domain",
  "minipi-logging",
+ "rusqlite",
  "rustix",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -4612,8 +4614,28 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "sys-locale",
  "tempfile",
+]
+
+[[package]]
+name = "minipi-builtin-agents"
+version = "0.1.0"
+dependencies = [
+ "minipi-acp",
+ "minipi-agent-protocol",
+ "minipi-backend",
+ "minipi-codex",
+ "minipi-pi",
+]
+
+[[package]]
+name = "minipi-client"
+version = "0.1.0"
+dependencies = [
+ "minipi-protocol",
+ "minipi-transport",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4640,6 +4662,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "minipi-daemon"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "minipi-api",
+ "minipi-backend",
+ "minipi-builtin-agents",
+ "minipi-client",
+ "minipi-protocol",
+ "minipi-transport",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "minipi-desktop"
 version = "0.1.0"
 dependencies = [
@@ -4651,6 +4689,7 @@ dependencies = [
  "minipi-agent-protocol",
  "minipi-api",
  "minipi-backend",
+ "minipi-builtin-agents",
  "minipi-codex",
  "minipi-domain",
  "minipi-i18n",
@@ -4668,6 +4707,7 @@ dependencies = [
  "minipi-ui-theme",
  "minipi-ui-workspace",
  "serde_json",
+ "sys-locale",
  "tempfile",
 ]
 
@@ -4725,6 +4765,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "minipi-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "minipi-terminal-agents"
 version = "0.1.0"
 dependencies = [
@@ -4748,6 +4796,13 @@ dependencies = [
  "minipi-component",
  "minipi-domain",
  "minipi-ui-theme",
+]
+
+[[package]]
+name = "minipi-transport"
+version = "0.1.0"
+dependencies = [
+ "minipi-protocol",
 ]
 
 [[package]]

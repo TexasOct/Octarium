@@ -4,7 +4,9 @@ pub mod app;
 pub mod files;
 pub mod instrumentation;
 mod loader;
+pub mod locale;
 pub mod logging;
+pub mod os_locale;
 pub mod windows;
 pub mod workspaces;
 

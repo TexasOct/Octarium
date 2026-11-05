@@ -32,8 +32,8 @@ fn loaded_continuation_authority_closes_on_first_read_or_accepted_input() {
         let (mut host, session, _directory) = host("complete");
         let seed = entry("seed", "loaded");
         let run = host.run.as_mut().unwrap();
-        run.history_bytes = crate::agent::runtime::retained_entry_bytes(&seed);
-        run.history = vec![seed.clone()];
+        run.history = crate::storage::Store::default();
+        run.history.put_entry(&seed).unwrap();
         run.history_leaf = seed.meta.id.clone();
         run.bootstrap_history = Some(["seed".to_owned()].into_iter().collect());
         run.queue.clear();
@@ -106,7 +106,7 @@ fn loaded_continuation_authority_closes_on_first_read_or_accepted_input() {
         assert!(responses[0].success);
         if read {
             assert!(matches!(&responses[0].payload,
-                ResponsePayload::History(Some(batch)) if batch.entries == run.history));
+                ResponsePayload::History(Some(batch)) if batch.entries == run.history.entries(None).unwrap().unwrap()));
         } else {
             assert!(
                 matches!(responses[0].payload, ResponsePayload::Prompt { queued: actual } if actual == queued)

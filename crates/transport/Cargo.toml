@@ -1,0 +1,7 @@
+[package]
+edition.workspace = true
+name              = "minipi-transport"
+version.workspace = true
+
+[dependencies]
+minipi-protocol.workspace = true

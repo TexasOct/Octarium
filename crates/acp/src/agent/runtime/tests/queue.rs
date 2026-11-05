@@ -9,6 +9,7 @@ use minipi_domain::{
 use super::super::SessionHost;
 
 mod bootstrap;
+mod storage_failure;
 
 fn host(mode: &str) -> (SessionHost, SessionId, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
@@ -53,6 +54,9 @@ fn users(host: &SessionHost) -> usize {
         .as_ref()
         .unwrap()
         .history
+        .entries(None)
+        .unwrap()
+        .unwrap()
         .iter()
         .filter(|entry| {
             matches!(

@@ -1,0 +1,37 @@
+//! Wire format shared by a MiniPi client and a remote backend service.
+//!
+//! This crate owns bytes, not services: frame layout, version and ALPN identity,
+//! negotiated limits and the handshake envelopes. It depends on no other
+//! workspace crate, so the typed `minipi-api` vocabulary stays out of the wire
+//! contract and is mapped by the client and server adapters instead.
+//!
+//! Boundary rules:
+//! - Payloads are JSON for version 1. The frame header is fixed-width binary, so a different
+//!   payload codec later changes `codec` only.
+//! - Nothing here carries host paths, `Instant` deadlines or `Arc` sharing. Those are mapped into
+//!   wire values before encoding.
+//! - Limits travel in the handshake and are negotiated field-wise to the smaller value. A peer
+//!   never assumes a limit it did not receive.
+//!
+//! The reviewed decisions behind these values live in
+//! `docs/plans/10-04-define-remote-protocol/decisions.md`.
+mod backend;
+mod codec;
+mod frame;
+mod handshake;
+mod limits;
+mod operation;
+mod version;
+
+pub use backend::{BackendInfo, Capabilities, LifetimePolicy, OPERATION_BACKEND_INFO};
+pub use codec::{
+    CodecError, decode, decode_payload, deserialize, encode, encode_payload, serialize,
+};
+pub use frame::{ChannelId, FrameHeader, FrameKind, HEADER_BYTES};
+pub use handshake::{ClientIdentity, Epoch, Hello, Ready, Refusal, RefusalReason, ServerIdentity};
+pub use limits::{Limits, LimitsError, negotiate};
+pub use operation::{
+    CancelRequest, ErrorBody, NameError, OperationName, OperationRequest, OperationResult, Outcome,
+    RequestId,
+};
+pub use version::{ALPN, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, compatible};

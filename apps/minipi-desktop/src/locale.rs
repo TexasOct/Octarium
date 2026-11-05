@@ -1,7 +1,8 @@
 //! Preference policy: explicit override, ordered OS candidates, then English.
 
-use super::os_locale::OsLocaleSource;
-use crate::domain::settings::locale::{LocalePreference, SupportedLocale};
+use minipi_domain::settings::locale::{LocalePreference, SupportedLocale};
+
+use crate::os_locale::OsLocaleSource;
 
 pub fn resolve_locale<'a>(
     preference: LocalePreference,

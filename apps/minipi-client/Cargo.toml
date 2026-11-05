@@ -1,0 +1,10 @@
+[package]
+edition.workspace = true
+name              = "minipi-client"
+version.workspace = true
+
+[dependencies]
+minipi-protocol.workspace  = true
+minipi-transport.workspace = true
+serde.workspace            = true
+serde_json.workspace       = true

@@ -237,7 +237,7 @@ fn configuration_error(error: acp::Error) -> ConfigurationError {
 type StartupResponse = (
     InitializeResponse,
     NewSessionResponse,
-    Vec<SessionNotification>,
+    crate::storage::ReplayCapture,
 );
 
 pub(crate) struct DriverChannels {
@@ -267,7 +267,10 @@ pub(crate) async fn run(
     // budget before connect returns. Capture it separately, with strict byte and
     // count bounds; the response callback closes this receive-ordered frontier.
     let replay = Arc::new(Mutex::new(
-        options.resume.as_ref().map(|_| (Vec::new(), 0usize)),
+        options
+            .resume
+            .as_ref()
+            .map(|_| crate::storage::ReplayCapture::default()),
     ));
     let replay_updates = replay.clone();
     let replay_complete = replay.clone();
@@ -304,15 +307,13 @@ pub(crate) async fn run(
                     .map_err(|_| updates.fail("ACP update cannot be serialized"))?
                     .len();
                 let mut replay = replay_updates.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some((history, retained)) = replay.as_mut() {
-                    if bytes > MAX_UPDATE_BYTES
-                        || history.len() >= 4096
-                        || retained.saturating_add(bytes) > EVENT_BYTES
-                    {
-                        return Err(updates.fail("ACP loaded history exceeds capacity"));
+                if let Some(history) = replay.as_mut() {
+                    if bytes > MAX_UPDATE_BYTES {
+                        return Err(updates.fail("ACP loaded history record exceeds capacity"));
                     }
-                    *retained += bytes;
-                    history.push(update);
+                    history
+                        .push(&update)
+                        .map_err(|detail| updates.fail(&detail))?;
                     return Ok(());
                 }
                 drop(replay);
@@ -426,7 +427,6 @@ pub(crate) async fn run(
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
                                 .take()
-                                .map(|(history, _)| history)
                                 .unwrap_or_default();
                             started.emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
                             Ok((response, history))
@@ -442,7 +442,7 @@ pub(crate) async fn run(
                             *expected.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(response.session_id.clone());
                             started.emit(Event::SessionStarted(Box::new(response.clone())), 0)?;
-                            Ok((response, Vec::new()))
+                            Ok((response, crate::storage::ReplayCapture::default()))
                         });
                         session_tx
                             .try_send(result)

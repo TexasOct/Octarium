@@ -1,3 +1,5 @@
+#[path = "runtime/capacity.rs"]
+mod capacity;
 #[path = "runtime/isolation.rs"]
 mod isolation;
 

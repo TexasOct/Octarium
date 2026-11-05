@@ -21,32 +21,8 @@ const CAPACITY: usize = 4096;
 // decisions, then publish lifecycle evidence. Keep that burst together; the
 // stream retains all later observations until the next semantic poll.
 const DRAIN_HEADROOM: usize = 64;
-const HISTORY_BYTES: usize = 8 * 1024 * 1024;
-
 #[cfg(test)]
 mod tests;
-
-fn retained_entry_bytes(entry: &SessionEntry) -> usize {
-    // Count normalized content as well as raw metadata, without allocating a
-    // second transcript or maintaining a parallel message serializer.
-    struct ByteCount(usize);
-    impl std::fmt::Write for ByteCount {
-        fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0 = self.0.saturating_add(text.len());
-            if self.0 > HISTORY_BYTES {
-                Err(std::fmt::Error)
-            } else {
-                Ok(())
-            }
-        }
-    }
-    let mut count = ByteCount(0);
-    if std::fmt::write(&mut count, format_args!("{entry:?}")).is_err() {
-        HISTORY_BYTES + 1
-    } else {
-        count.0
-    }
-}
 
 /// One conversation owns its ACP process, source and terminal drain.
 pub(super) struct SessionHost {
@@ -66,8 +42,8 @@ struct Run {
     stream: AcpStream,
     producer: ObservationProducer,
     queue: VecDeque<AgentEnvelope>,
-    history: Vec<SessionEntry>,
-    history_bytes: usize,
+    history: crate::storage::Store,
+    history_failed: bool,
     history_leaf: Option<String>,
     history_usage: Option<minipi_domain::session::usage::UsageSnapshot>,
     /// Immutable Load-seeded IDs. The first accepted snapshot/input closes this
@@ -103,33 +79,42 @@ impl Run {
         });
     }
     fn retain_history_entry(&mut self, entry: SessionEntry, imported: bool) {
-        let existing = entry.meta.id.as_ref().and_then(|id| {
-            self.history
-                .iter()
-                .position(|old| old.meta.id.as_ref() == Some(id))
-        });
-        let old_bytes = existing.map_or(0, |index| retained_entry_bytes(&self.history[index]));
-        let bytes = self
-            .history_bytes
-            .saturating_sub(old_bytes)
-            .saturating_add(retained_entry_bytes(&entry));
-        if (existing.is_none() && self.history.len() >= CAPACITY) || bytes > HISTORY_BYTES {
-            self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
-                code: "acp_history_capacity".into(),
-                detail: "ACP retained history capacity exceeded".into(),
-            }));
-            self.stopping = true;
-            let _ = self.stream.shutdown(Duration::ZERO);
+        if self.history_failed {
             return;
         }
-        self.history_bytes = bytes;
-        if let Some(index) = existing {
-            if self.history[index] != entry {
+        let retained = (|| {
+            let id = entry
+                .meta
+                .id
+                .as_deref()
+                .ok_or("ACP history entry has no identity")?;
+            let previous = self.history.entry(id)?;
+            if previous.as_ref() != Some(&entry) {
+                self.history.put_entry(&entry)?;
+            }
+            Ok::<_, String>(previous)
+        })();
+        let existing = match retained {
+            Ok(existing) => existing,
+            Err(detail) => {
+                // Drain terminal receipts normally, but never repeat one
+                // storage fault for every later entry in the same batch.
+                self.history_failed = true;
+                self.emit(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {
+                    code: "acp_history_storage".into(),
+                    detail,
+                }));
+                self.stopping = true;
+                let _ = self.stream.shutdown(Duration::ZERO);
+                return;
+            }
+        };
+        if let Some(previous) = existing {
+            if previous != entry {
                 let bootstrap = imported
                     && self.bootstrap_history.as_ref().is_some_and(|ids| {
                         entry.meta.id.as_ref().is_some_and(|id| ids.contains(id))
                     });
-                self.history[index] = entry.clone();
                 self.emit(if bootstrap {
                     AgentEvent::HistoryBootstrapEntryUpdated(Box::new(entry))
                 } else {
@@ -139,7 +124,6 @@ impl Run {
             return;
         }
         self.history_leaf = entry.meta.id.clone();
-        self.history.push(entry.clone());
         self.emit(AgentEvent::Session(SessionEvent::EntryAppended { entry }));
     }
 
@@ -739,17 +723,15 @@ impl AgentRuntimeHost for SessionHost {
             });
         }
         let history = stream.take_history();
-        let history_bytes = history
-            .entries
-            .iter()
-            .map(retained_entry_bytes)
-            .sum::<usize>();
-        if history.entries.len() > CAPACITY || history_bytes > HISTORY_BYTES {
-            return Err(AgentStartError::Transport {
-                detail: "ACP loaded history exceeds retained capacity".into(),
-                phase: "acp_load",
-                reason: "history_capacity",
-            });
+        let retained_history = crate::storage::Store::default();
+        for entry in &history.entries {
+            retained_history
+                .put_entry(entry)
+                .map_err(|detail| AgentStartError::Transport {
+                    detail,
+                    phase: "acp_load",
+                    reason: "history_storage",
+                })?;
         }
         self.retained_native = Some((request.session.clone(), native.clone()));
         self.next_generation = next_generation;
@@ -768,8 +750,8 @@ impl AgentRuntimeHost for SessionHost {
                     .filter_map(|entry| entry.meta.id.clone())
                     .collect()
             }),
-            history: history.entries,
-            history_bytes,
+            history: retained_history,
+            history_failed: false,
             history_leaf: history.leaf_id,
             history_usage: history.usage,
             streaming: false,
@@ -953,18 +935,21 @@ impl AgentRuntimeHost for SessionHost {
             SessionIntent::Abort => unreachable!("reserved cancellation admission"),
             SessionIntent::ReadSelection => ResponsePayload::Selection(Ok(run.selection())),
             SessionIntent::ReadHistory { anchor } => {
-                let start = match anchor {
-                    HistoryAnchor::Head => 0,
-                    HistoryAnchor::After(id) => run
-                        .history
-                        .iter()
-                        .position(|entry| entry.meta.id.as_deref() == Some(id.as_str()))
-                        .map(|i| i + 1)
-                        .ok_or(AgentCommandError::InvalidCommand)?,
+                let after = match &anchor {
+                    HistoryAnchor::Head => None,
+                    HistoryAnchor::After(id) => Some(id.as_str()),
                 };
+                let entries = run
+                    .history
+                    .entries(after)
+                    .map_err(|detail| AgentCommandError::Rejected {
+                        code: Some("acp_history_storage".into()),
+                        message: detail,
+                    })?
+                    .ok_or(AgentCommandError::InvalidCommand)?;
                 run.bootstrap_history = None;
                 ResponsePayload::History(Some(HistoryBatch {
-                    entries: run.history[start..].to_vec(),
+                    entries,
                     leaf_id: run.history_leaf.clone(),
                     usage: run.history_usage.clone(),
                     hooks: Vec::new(),

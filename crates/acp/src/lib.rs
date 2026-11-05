@@ -6,6 +6,7 @@ mod driver;
 mod history;
 mod permissions;
 mod process;
+mod storage;
 mod stream;
 
 pub use agent_client_protocol as protocol;

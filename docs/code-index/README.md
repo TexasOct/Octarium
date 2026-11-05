@@ -50,6 +50,7 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Core | `minipi-i18n` | [Typed copy and Fluent catalogs](../../crates/i18n/README.md) |
 | Core | `minipi-logging` | [Safe events, client storage, diagnostics and health](../../crates/logging/README.md) |
 | Core | `minipi-test-support` | [Shared headless and opt-in UI fixtures](../../crates/test-support/README.md) |
+| [Daemon](https://github.com/) | `minipi-daemon` | [Local backend socket, opening handshake and keepalive](../../apps/minipi-daemon/README.md) |
 | [Desktop composition](desktop/README.md) | `minipi-desktop` | [Executable, native adapters and launch composition](../../apps/minipi-desktop/README.md) |
 | Desktop | `minipi-ui-app` | [Application ownership, startup, workspaces and shutdown](../../crates/ui-app/README.md) |
 | Desktop | `minipi-ui-shell` | [Shell slots, chrome, drawers and notices](../../crates/ui-shell/README.md) |

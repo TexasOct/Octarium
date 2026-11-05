@@ -12,7 +12,6 @@ pub mod instrumentation;
 pub mod persistence;
 mod runtime;
 pub mod sessions;
-pub mod settings;
 pub mod terminal;
 pub mod workspaces;
 

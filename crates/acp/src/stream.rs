@@ -28,6 +28,7 @@ pub enum StreamError {
     InvalidContent,
     OrphanTool,
     ConflictingTool,
+    Storage(String),
     Connection(ConnectionError),
 }
 
@@ -58,7 +59,20 @@ pub enum StreamEvent {
 struct PreparedPrompt {
     raw: Value,
     blocks: Vec<ContentBlock>,
-    bytes: usize,
+}
+
+/// Runtime completion is drained one message at a time, before its source
+/// receipt. Cold content must never be expanded into a lifetime-sized queue.
+struct PromptCompletion {
+    receipt: u64,
+    next: usize,
+    state: ActivityState,
+    stop: Option<String>,
+    error: Option<String>,
+    source_result: Value,
+    fallback: bool,
+    refusal: Option<StreamError>,
+    source: Option<Event>,
 }
 
 struct Turn {
@@ -79,8 +93,7 @@ pub struct StreamProjection {
     /// Loaded source messages can receive detached continuation; they never own
     /// an accepted prompt receipt or synthesize a live turn lifecycle.
     imported_turn: Option<Turn>,
-    tools: BTreeMap<String, tools::Tool>,
-    retained: usize,
+    tools: crate::storage::Store,
     parent: Option<String>,
     last_receipt: u64,
     usage_sequence: u64,
@@ -97,8 +110,7 @@ impl StreamProjection {
             scope,
             turn: None,
             imported_turn: None,
-            tools: BTreeMap::new(),
-            retained: 0,
+            tools: crate::storage::Store::default(),
             parent: None,
             last_receipt: 0,
             usage_sequence: 0,
@@ -106,6 +118,19 @@ impl StreamProjection {
             replay_scope: None,
             history_parents: BTreeMap::new(),
         }
+    }
+
+    fn tool(&self, id: &str) -> Result<Option<tools::Tool>, StreamError> {
+        self.tools.get("tools", id).map_err(StreamError::Storage)
+    }
+
+    fn save_tool(&self, id: &str, tool: &tools::Tool) -> Result<(), StreamError> {
+        self.tools
+            .put("tools", id, tool)
+            .map_err(StreamError::Storage)?;
+        self.tools
+            .put("imported-tools", id, &tool.imported)
+            .map_err(StreamError::Storage)
     }
 
     fn key(&self, parts: &[&str]) -> String {
@@ -118,12 +143,11 @@ impl StreamProjection {
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), StreamError> {
-        if bytes > crate::connection::MAX_UPDATE_BYTES
-            || self.retained.saturating_add(bytes) > crate::connection::EVENT_BYTES
-        {
+        // Bound each source record. Lifetime tool/history bytes live in the
+        // private spill store and are not in-flight transport pressure.
+        if bytes > crate::connection::MAX_UPDATE_BYTES {
             return Err(StreamError::Capacity);
         }
-        self.retained += bytes;
         Ok(())
     }
 
@@ -162,24 +186,20 @@ impl StreamProjection {
         }
         let raw = serde_json::to_value(prompt).map_err(|_| StreamError::InvalidContent)?;
         let bytes = raw.to_string().len();
-        let retained = self.tools.values().map(|tool| tool.bytes).sum::<usize>();
-        if bytes > crate::connection::MAX_UPDATE_BYTES
-            || retained.saturating_add(bytes) > crate::connection::EVENT_BYTES
-        {
+        if bytes > crate::connection::MAX_UPDATE_BYTES {
             return Err(StreamError::Capacity);
         }
         let blocks = prompt
             .iter()
             .map(content::block)
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(PreparedPrompt { raw, blocks, bytes })
+        Ok(PreparedPrompt { raw, blocks })
     }
 
     /// All fallible source conversion and capacity checks precede wire admission.
     fn commit_prompt(&mut self, receipt: u64, prepared: PreparedPrompt) -> Vec<SessionEvent> {
         debug_assert!(receipt > self.last_receipt && self.turn.is_none());
-        let PreparedPrompt { raw, blocks, bytes } = prepared;
-        self.retained = self.tools.values().map(|tool| tool.bytes).sum::<usize>() + bytes;
+        let PreparedPrompt { raw, blocks } = prepared;
         let id = self.key(&["prompt", &receipt.to_string()]);
         let user_id = self.key(&[&id, "user"]);
         let mut message = NormalizedMessage::new(MessageRole::User, blocks, raw);
@@ -205,7 +225,7 @@ impl StreamProjection {
         if notification.session_id != self.session {
             return Err(StreamError::ForeignSession);
         }
-        if !self.replaying && self.is_imported_continuation(&notification.update) {
+        if !self.replaying && self.is_imported_continuation(&notification.update)? {
             return self.imported_continuation(notification);
         }
         // Usage is an absolute session observation, including between turns.
@@ -298,18 +318,39 @@ impl StreamProjection {
             self.key(&[&turn_id, "assistant"])
         };
         let normalized = content::block(&chunk.content)?;
+        // Only a small hot set of accumulators stays in RAM. A producer can
+        // return to an older message without losing its exact accumulated text.
         let turn = self.turn.as_mut().ok_or(StreamError::NoActivePrompt)?;
+        if !turn.messages.contains_key(&key) && turn.messages.len() >= 16 {
+            let oldest = turn
+                .messages
+                .keys()
+                .next()
+                .cloned()
+                .ok_or(StreamError::InvalidContent)?;
+            let message = turn
+                .messages
+                .get(&oldest)
+                .ok_or(StreamError::InvalidContent)?;
+            self.tools
+                .put_message(&oldest, message)
+                .map_err(StreamError::Storage)?;
+            turn.messages.remove(&oldest);
+        }
+        if !turn.messages.contains_key(&key)
+            && let Some(message) = self.tools.message(&key).map_err(StreamError::Storage)?
+        {
+            turn.messages.insert(key.clone(), message);
+        }
         if !turn.messages.contains_key(&key) {
-            if turn.messages.len() >= 512 {
-                return Err(StreamError::Capacity);
-            }
             let mut message = NormalizedMessage::new(
                 MessageRole::Assistant,
                 Vec::new(),
                 json!({"protocol":"acp","messageId":chunk.message_id,"chunks":[]}),
             );
             message.producer_message_id = Some(key.clone());
-            message.state = Some(ActivityState::Running);
+            // ACP content chunks do not report per-message lifecycle. The
+            // prompt response settles these messages; tool status cannot.
             turn.messages.insert(key.clone(), message);
             turn.order.push(key.clone());
         }
@@ -360,6 +401,14 @@ impl StreamProjection {
                 message: message.clone(),
             });
         }
+        // Per-message safety is distinct from lifetime conversation history.
+        if serde_json::to_vec(&crate::history::encode(message))
+            .map_err(|_| StreamError::InvalidContent)?
+            .len()
+            > crate::connection::EVENT_BYTES
+        {
+            return Err(StreamError::Capacity);
+        }
         Ok(events)
     }
 
@@ -372,7 +421,20 @@ impl StreamProjection {
         if turn.receipt != receipt {
             return Err(StreamError::ReceiptMismatch);
         }
-        let mut turn = self.turn.take().ok_or(StreamError::NoActivePrompt)?;
+        // Resolve cold records before consuming the turn. A failed disk read
+        // must leave its receipt and producer identities available to refusal.
+        let mut messages = Vec::with_capacity(turn.order.len());
+        for key in &turn.order {
+            let message = match turn.messages.get(key) {
+                Some(message) => message.clone(),
+                None => self
+                    .tools
+                    .message(key)
+                    .map_err(StreamError::Storage)?
+                    .ok_or(StreamError::InvalidContent)?,
+            };
+            messages.push((key.clone(), message));
+        }
         let (state, stop, error) = match result {
             Ok(response) => (
                 if response.stop_reason == acp::StopReason::Cancelled {
@@ -396,20 +458,176 @@ impl StreamProjection {
                 Some(error.clone()),
             ),
         };
-        if error.is_some() && turn.messages.is_empty() {
+        if error.is_some() && messages.is_empty() {
             let key = self.key(&[&turn.id, "failure"]);
             let mut message =
                 NormalizedMessage::new(MessageRole::Assistant, Vec::new(), Value::Null);
             message.producer_message_id = Some(key.clone());
-            turn.messages.insert(key.clone(), message);
-            turn.order.push(key);
+            messages.push((key, message));
         }
-        let mut events = Vec::new();
+        self.turn = None;
+        Ok(self.terminal_messages(receipt, messages, state, stop, error, result.as_ref().ok()))
+    }
+
+    fn start_completion(
+        &mut self,
+        source: &Event,
+        refusal: Option<StreamError>,
+    ) -> Result<PromptCompletion, StreamError> {
+        let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
+        let (receipt, result) = match &source {
+            Event::PromptFinished { id, result } if refusal.is_none() => (*id, result.clone()),
+            _ => (
+                turn.receipt,
+                Err(format!(
+                    "ACP stream projection refused: {}",
+                    refusal.as_ref().ok_or(StreamError::InvalidContent)?
+                )),
+            ),
+        };
+        if turn.receipt != receipt {
+            return Err(StreamError::ReceiptMismatch);
+        }
+        let (state, stop, error) = match &result {
+            Ok(response) if response.stop_reason == acp::StopReason::Cancelled => {
+                (ActivityState::Cancelled, Some("aborted".into()), None)
+            }
+            Ok(response) => (
+                ActivityState::Succeeded,
+                serde_json::to_value(response.stop_reason)
+                    .map_err(|_| StreamError::InvalidContent)?
+                    .as_str()
+                    .map(str::to_owned),
+                None,
+            ),
+            Err(detail) => (
+                ActivityState::Failed,
+                Some("error".into()),
+                Some(detail.clone()),
+            ),
+        };
+        if error.is_some() && turn.order.is_empty() {
+            let key = self.key(&[&turn.id, "failure"]);
+            let mut message =
+                NormalizedMessage::new(MessageRole::Assistant, Vec::new(), Value::Null);
+            message.producer_message_id = Some(key.clone());
+            let turn = self.turn.as_mut().ok_or(StreamError::NoActivePrompt)?;
+            turn.order.push(key.clone());
+            turn.messages.insert(key, message);
+        }
+        Ok(PromptCompletion {
+            receipt,
+            next: 0,
+            state,
+            stop,
+            error,
+            source_result: serde_json::to_value(result.as_ref().ok())
+                .map_err(|_| StreamError::InvalidContent)?,
+            fallback: false,
+            refusal,
+            source: None,
+        })
+    }
+
+    fn completion_step(
+        &mut self,
+        completion: &mut PromptCompletion,
+    ) -> Result<(Vec<SessionEvent>, bool), StreamError> {
+        let turn = self.turn.as_ref().ok_or(StreamError::NoActivePrompt)?;
+        if turn.receipt != completion.receipt {
+            return Err(StreamError::ReceiptMismatch);
+        }
+        if let Some(key) = turn.order.get(completion.next).cloned() {
+            let mut message = if let Some(message) = turn.messages.get(&key) {
+                message.clone()
+            } else {
+                match self.tools.message(&key) {
+                    Ok(Some(message)) => message,
+                    _ if completion.fallback => {
+                        // Only this unavailable producer gets an empty terminal
+                        // marker. An unrelated cold fault must not erase other
+                        // readable messages while retiring their previews.
+                        let mut message =
+                            NormalizedMessage::new(MessageRole::Assistant, Vec::new(), Value::Null);
+                        message.producer_message_id = Some(key.clone());
+                        message
+                    }
+                    Ok(None) => return Err(StreamError::InvalidContent),
+                    Err(detail) => return Err(StreamError::Storage(detail)),
+                }
+            };
+            message.state = Some(completion.state);
+            message.stop_reason = completion.stop.clone();
+            message.is_error = completion.error.is_some();
+            message.error_message = completion.error.clone();
+            let events = vec![
+                SessionEvent::MessageEnd {
+                    message: message.clone(),
+                },
+                self.entry(key, message),
+            ];
+            completion.next += 1;
+            return Ok((events, false));
+        }
+        self.turn = None;
+        Ok((
+            vec![
+                SessionEvent::TurnEnd {
+                    raw: json!({"promptReceipt":completion.receipt,"stopReason":completion.stop,"sourceResult":completion.source_result}),
+                },
+                SessionEvent::AgentEnd { will_retry: false },
+                SessionEvent::AgentSettled,
+            ],
+            true,
+        ))
+    }
+
+    /// Refusal must remain terminal even if the cold store itself is broken.
+    /// Missing cold content is not invented; exact producer IDs still retire
+    /// every preview and one failed message records the unavailable evidence.
+    #[cfg(test)]
+    fn refuse_prompt(&mut self, detail: String) -> Vec<SessionEvent> {
+        let Some(turn) = self.turn.as_ref() else {
+            return Vec::new();
+        };
+        let receipt = turn.receipt;
+        if let Ok(events) = self.finish_prompt(receipt, &Err(detail.clone())) {
+            return events;
+        }
+        let Some(mut turn) = self.turn.take() else {
+            return Vec::new();
+        };
+        let mut messages = Vec::with_capacity(turn.order.len());
         for key in turn.order {
-            let mut message = turn
-                .messages
-                .remove(&key)
-                .ok_or(StreamError::InvalidContent)?;
+            let message = turn.messages.remove(&key).unwrap_or_else(|| {
+                let mut message =
+                    NormalizedMessage::new(MessageRole::Assistant, Vec::new(), Value::Null);
+                message.producer_message_id = Some(key.clone());
+                message
+            });
+            messages.push((key, message));
+        }
+        self.terminal_messages(
+            receipt,
+            messages,
+            ActivityState::Failed,
+            Some("error".into()),
+            Some(detail),
+            None,
+        )
+    }
+
+    fn terminal_messages(
+        &mut self,
+        receipt: u64,
+        messages: Vec<(String, NormalizedMessage)>,
+        state: ActivityState,
+        stop: Option<String>,
+        error: Option<String>,
+        source_result: Option<&acp::PromptResponse>,
+    ) -> Vec<SessionEvent> {
+        let mut events = Vec::new();
+        for (key, mut message) in messages {
             message.state = Some(state);
             message.stop_reason = stop.clone();
             message.is_error = error.is_some();
@@ -421,12 +639,12 @@ impl StreamProjection {
         }
         events.extend([
             SessionEvent::TurnEnd {
-                raw: json!({"promptReceipt":receipt,"stopReason":stop,"sourceResult":result.as_ref().ok()}),
+                raw: json!({"promptReceipt":receipt,"stopReason":stop,"sourceResult":source_result}),
             },
             SessionEvent::AgentEnd { will_retry: false },
             SessionEvent::AgentSettled,
         ]);
-        Ok(events)
+        events
     }
 }
 
@@ -442,6 +660,7 @@ pub struct AcpStream {
     batch_open: bool,
     wake: Option<EventWake>,
     poisoned: bool,
+    completion: Option<PromptCompletion>,
     history: minipi_domain::session::history::HistoryBatch,
 }
 
@@ -473,6 +692,7 @@ impl AcpStream {
             batch_open: false,
             wake: None,
             poisoned: false,
+            completion: None,
             history,
         })
     }
@@ -589,7 +809,7 @@ impl AcpStream {
     }
 
     pub(crate) fn batch_pending(&self) -> bool {
-        !self.pending.is_empty() || !self.sources.is_empty()
+        !self.pending.is_empty() || self.completion.is_some() || !self.sources.is_empty()
     }
 
     /// Never starts another source snapshot. A terminal/configuration event
@@ -598,17 +818,80 @@ impl AcpStream {
         if let Some(event) = self.pending.pop_front() {
             return Some(event);
         }
-        while let Some(event) = self.sources.pop_front() {
+        loop {
+            if let Some(mut completion) = self.completion.take() {
+                let step = self.projection.completion_step(&mut completion);
+                let (events, done) = match step {
+                    Ok(step) => step,
+                    Err(error) => {
+                        completion.state = ActivityState::Failed;
+                        completion.stop = Some("error".into());
+                        completion.error = Some(format!("ACP stream projection refused: {error}"));
+                        completion.fallback = true;
+                        completion.refusal.get_or_insert(error);
+                        // The fallback uses retained IDs/hot records only.
+                        match self.projection.completion_step(&mut completion) {
+                            Ok(step) => step,
+                            Err(error) => {
+                                self.pending.push_back(StreamEvent::Refused(error));
+                                self.poisoned = true;
+                                let _ = self.connection.shutdown(std::time::Duration::ZERO);
+                                if let Some(source) = completion.source {
+                                    self.pending.push_back(StreamEvent::Source(source));
+                                }
+                                return self.pending.pop_front();
+                            }
+                        }
+                    }
+                };
+                self.pending
+                    .extend(events.into_iter().map(StreamEvent::Session));
+                if done {
+                    if let Some(error) = completion.refusal {
+                        self.pending.push_back(StreamEvent::Refused(error));
+                        self.poisoned = true;
+                        let _ = self.connection.shutdown(std::time::Duration::ZERO);
+                    }
+                    if let Some(source) = completion.source {
+                        self.pending.push_back(StreamEvent::Source(source));
+                    }
+                } else {
+                    self.completion = Some(completion);
+                }
+                return self.pending.pop_front();
+            }
+            let Some(event) = self.sources.pop_front() else {
+                break;
+            };
             if self.poisoned {
                 return Some(StreamEvent::Source(event));
             }
-            let imported = matches!(&event, Event::Update(update)
-                if self.projection.is_imported_continuation(&update.update));
-            let mapped = match &event {
+            if matches!(&event, Event::PromptFinished { .. }) && self.projection.turn.is_some() {
+                match self.projection.start_completion(&event, None) {
+                    Ok(mut completion) => {
+                        completion.source = Some(event);
+                        self.completion = Some(completion);
+                        continue;
+                    }
+                    Err(error) => {
+                        self.pending.push_back(StreamEvent::Refused(error));
+                        self.poisoned = true;
+                        let _ = self.connection.shutdown(std::time::Duration::ZERO);
+                        self.pending.push_back(StreamEvent::Source(event));
+                        return self.pending.pop_front();
+                    }
+                }
+            }
+            let provenance = match &event {
+                Event::Update(update) => self.projection.is_imported_continuation(&update.update),
+                _ => Ok(false),
+            };
+            let imported = provenance.as_ref().copied().unwrap_or(false);
+            let mapped = provenance.and_then(|_| match &event {
                 Event::Update(update) => self.projection.notification(update),
                 Event::PromptFinished { id, result } => self.projection.finish_prompt(*id, result),
                 _ => Ok(Vec::new()),
-            };
+            });
             match mapped {
                 Ok(events) => self
                     .pending
@@ -619,15 +902,14 @@ impl AcpStream {
                         event => StreamEvent::Session(event),
                     })),
                 Err(error) => {
-                    if let Some(turn) = &self.projection.turn {
-                        let receipt = turn.receipt;
-                        if let Ok(events) = self.projection.finish_prompt(
-                            receipt,
-                            &Err(format!("ACP stream projection refused: {error}")),
-                        ) {
-                            self.pending
-                                .extend(events.into_iter().map(StreamEvent::Session));
-                        }
+                    if self.projection.turn.is_some()
+                        && let Ok(mut completion) = self
+                            .projection
+                            .start_completion(&event, Some(error.clone()))
+                    {
+                        completion.source = Some(event);
+                        self.completion = Some(completion);
+                        continue;
                     }
                     self.pending.push_back(StreamEvent::Refused(error));
                     self.poisoned = true;

@@ -617,10 +617,14 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                     },
                 })
             });
-            assert!(matches!(
-                changed.wait_timeout(Duration::from_secs(3)).unwrap(),
-                RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
-            ));
+            let outcome = changed.wait_timeout(Duration::from_secs(3)).unwrap();
+            assert!(
+                matches!(
+                    outcome,
+                    RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+                ),
+                "option mutation outcome: {outcome:?}"
+            );
             let after = await_settings(handle, session, |s| {
                 s.operation.is_none()
                     && s.failure.is_none()

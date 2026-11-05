@@ -8,10 +8,10 @@ use serde_json::Value;
 
 use super::StreamError;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Terminals(BTreeMap<String, Buffer>);
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Buffer {
     output: String,
     exit: Option<Value>,

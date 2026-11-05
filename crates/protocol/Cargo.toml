@@ -1,0 +1,8 @@
+[package]
+edition.workspace = true
+name              = "minipi-protocol"
+version.workspace = true
+
+[dependencies]
+serde.workspace      = true
+serde_json.workspace = true

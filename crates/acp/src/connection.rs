@@ -145,7 +145,7 @@ pub struct AcpConnection {
     session_id: SessionId,
     initialized: InitializeResponse,
     session_response: NewSessionResponse,
-    startup_history: Mutex<Vec<SessionNotification>>,
+    startup_history: Mutex<crate::storage::ReplayCapture>,
     commands: async_channel::Sender<Command>,
     cancel: async_channel::Sender<()>,
     cancel_requested: Arc<AtomicU64>,
@@ -327,7 +327,7 @@ impl AcpConnection {
         Ok(id)
     }
 
-    pub(crate) fn take_startup_history(&self) -> Vec<SessionNotification> {
+    pub(crate) fn take_startup_history(&self) -> crate::storage::ReplayCapture {
         std::mem::take(
             &mut *self
                 .startup_history

@@ -15,6 +15,9 @@ use minipi_domain::{
 };
 use serde_json::{Value, json};
 
+#[path = "stream/message_state.rs"]
+mod message_state;
+
 fn projector() -> (StreamProjection, ConversationState) {
     let mut projection =
         StreamProjection::new(acp::SessionId::new("session"), "attachment-1".into());

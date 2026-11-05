@@ -25,7 +25,7 @@ pub(super) fn empty_history() -> HistoryBatch {
 impl StreamProjection {
     pub(super) fn replay(
         &mut self,
-        updates: Vec<acp::SessionNotification>,
+        updates: impl crate::storage::ReplaySource,
         scope: String,
     ) -> Result<(HistoryBatch, Vec<StreamEvent>), StreamError> {
         self.replaying = true;
@@ -38,43 +38,53 @@ impl StreamProjection {
             None
         };
         self.replaying = false;
-        // Retained source tool facts remain available for legitimate late updates.
-        self.retained = self.tools.values().map(|tool| tool.bytes).sum();
         result
     }
 
-    pub(super) fn is_imported_continuation(&self, update: &acp::SessionUpdate) -> bool {
+    pub(super) fn is_imported_continuation(
+        &self,
+        update: &acp::SessionUpdate,
+    ) -> Result<bool, StreamError> {
         let Some(imported) = &self.imported_turn else {
-            return false;
+            return Ok(false);
         };
-        match update {
+        Ok(match update {
             acp::SessionUpdate::AgentMessageChunk(chunk)
             | acp::SessionUpdate::AgentThoughtChunk(chunk) => {
-                self.turn.is_none()
-                    || chunk.message_id.as_ref().is_some_and(|id| {
-                        let key = serde_json::json!([
-                            self.replay_scope.as_deref().unwrap_or(&self.scope),
-                            self.session,
-                            ["history", "message", &id.to_string()]
-                        ])
-                        .to_string();
-                        imported.messages.contains_key(&key)
-                    })
+                if self.turn.is_none() {
+                    true
+                } else if let Some(id) = &chunk.message_id {
+                    let key = serde_json::json!([
+                        self.replay_scope.as_deref().unwrap_or(&self.scope),
+                        self.session,
+                        ["history", "message", &id.to_string()]
+                    ])
+                    .to_string();
+                    imported.messages.contains_key(&key)
+                        || self
+                            .tools
+                            .contains("messages", &key)
+                            .map_err(StreamError::Storage)?
+                } else {
+                    false
+                }
             }
             acp::SessionUpdate::ToolCall(call) => {
                 self.turn.is_none()
                     || self
                         .tools
-                        .get(&call.tool_call_id.to_string())
-                        .is_some_and(|tool| tool.imported)
+                        .get::<bool>("imported-tools", &call.tool_call_id.to_string())
+                        .map_err(StreamError::Storage)?
+                        .unwrap_or(false)
             }
             acp::SessionUpdate::ToolCallUpdate(update) => self
                 .tools
-                .get(&update.tool_call_id.to_string())
-                .is_some_and(|tool| tool.imported),
+                .get::<bool>("imported-tools", &update.tool_call_id.to_string())
+                .map_err(StreamError::Storage)?
+                .unwrap_or(false),
             acp::SessionUpdate::Plan(_) => self.turn.is_none(),
             _ => false,
-        }
+        })
     }
 
     pub(super) fn imported_continuation(
@@ -96,13 +106,10 @@ impl StreamProjection {
                 .turn
                 .as_ref()
                 .map(|turn| {
-                    turn.order
+                    turn.messages
                         .iter()
-                        .filter_map(|id| {
-                            let message = turn.messages.get(id)?;
-                            (previous.get(id) != Some(message))
-                                .then(|| (id.clone(), message.clone()))
-                        })
+                        .filter(|&(id, message)| previous.get(id) != Some(message))
+                        .map(|(id, message)| (id.clone(), message.clone()))
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
@@ -111,10 +118,22 @@ impl StreamProjection {
                 entries.push(self.entry(id, message));
             }
         }
+        let spilled = (|| {
+            if let Some(turn) = &mut self.turn {
+                for (id, message) in &turn.messages {
+                    self.tools
+                        .put_message(id, message)
+                        .map_err(StreamError::Storage)?;
+                }
+                turn.messages.clear();
+            }
+            Ok::<_, StreamError>(())
+        })();
         self.imported_turn = self.turn.take();
         self.turn = live;
         self.replaying = false;
         let mut events = mapped?;
+        spilled?;
         events.retain(|event| {
             !matches!(
                 event,
@@ -129,7 +148,7 @@ impl StreamProjection {
 
     fn replay_updates(
         &mut self,
-        updates: Vec<acp::SessionNotification>,
+        updates: impl crate::storage::ReplaySource,
     ) -> Result<(HistoryBatch, Vec<StreamEvent>), StreamError> {
         let mut batch = empty_history();
         let mut source = Vec::new();
@@ -137,7 +156,8 @@ impl StreamProjection {
         let mut retained = 0usize;
         let fallback_keys = fallback_user_keys(&updates)?;
         let mut user_open: Option<(Option<String>, String)> = None;
-        for (position, update) in updates.into_iter().enumerate() {
+        for position in 0..updates.len() {
+            let update = updates.get(position).map_err(StreamError::Storage)?;
             if update.session_id != self.session {
                 return Err(StreamError::ForeignSession);
             }
@@ -247,12 +267,8 @@ impl StreamProjection {
                         }
                     }
                     if let Some(turn) = &self.turn {
-                        for id in &turn.order {
-                            let mut message = turn
-                                .messages
-                                .get(id)
-                                .ok_or(StreamError::InvalidContent)?
-                                .clone();
+                        for (id, accumulated) in &turn.messages {
+                            let mut message = accumulated.clone();
                             // Historical chunks alone prove no prompt outcome.
                             message.state = None;
                             store(
@@ -288,16 +304,6 @@ impl StreamProjection {
             );
             parent = entry.meta.id.clone();
         }
-        // Parent IDs are part of retained storage too.
-        if batch
-            .entries
-            .iter()
-            .map(crate::history::entry_bytes)
-            .sum::<usize>()
-            > crate::connection::EVENT_BYTES
-        {
-            return Err(StreamError::Capacity);
-        }
         self.history_parents = batch
             .entries
             .iter()
@@ -320,12 +326,13 @@ impl StreamProjection {
                         .get("chunks")
                         .is_some_and(serde_json::Value::is_array)
                     && let Some(id) = &entry.meta.id
-                    && !turn.messages.contains_key(id)
                 {
-                    turn.order.push(id.clone());
-                    turn.messages.insert(id.clone(), message.clone());
+                    self.tools
+                        .put_message(id, message)
+                        .map_err(StreamError::Storage)?;
                 }
             }
+            turn.messages.clear();
         }
         batch.leaf_id = parent.clone();
         self.parent = parent;
@@ -336,27 +343,37 @@ impl StreamProjection {
 /// ID-less user chunks have no producer identity. Use the complete contiguous
 /// source run plus its equal-run occurrence, never a global replay position.
 fn fallback_user_keys(
-    updates: &[acp::SessionNotification],
+    updates: &impl crate::storage::ReplaySource,
 ) -> Result<BTreeMap<usize, String>, StreamError> {
     use sha2::{Digest, Sha256};
     let mut keys = BTreeMap::new();
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut index = 0;
     while index < updates.len() {
-        if !matches!(&updates[index].update, acp::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
+        if !matches!(&updates.get(index).map_err(StreamError::Storage)?.update, acp::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
         {
             index += 1;
             continue;
         }
         let start = index;
-        while index < updates.len()
-            && matches!(&updates[index].update, acp::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
-        {
+        let mut digest = Sha256::new();
+        // Hash the exact JSON sequence incrementally; never allocate an entire
+        // contiguous anonymous run merely to identify it.
+        digest.update(b"[");
+        while index < updates.len() {
+            let update = updates.get(index).map_err(StreamError::Storage)?;
+            if !matches!(&update.update, acp::SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none())
+            {
+                break;
+            }
+            if index > start {
+                digest.update(b",");
+            }
+            digest.update(serde_json::to_vec(&update).map_err(|_| StreamError::InvalidContent)?);
             index += 1;
         }
-        let bytes =
-            serde_json::to_vec(&updates[start..index]).map_err(|_| StreamError::InvalidContent)?;
-        let digest = format!("{:x}", Sha256::digest(bytes));
+        digest.update(b"]");
+        let digest = format!("{:x}", digest.finalize());
         let occurrence = occurrences.entry(digest.clone()).or_default();
         keys.insert(start, format!("{digest}:{}", *occurrence));
         *occurrence += 1;
@@ -372,13 +389,16 @@ fn store(
     mut message: NormalizedMessage,
 ) -> Result<(), StreamError> {
     message.source_entry_id = Some(id.clone());
+    let encoded = crate::history::encode(&message);
+    if serde_json::to_vec(&encoded)
+        .map_err(|_| StreamError::InvalidContent)?
+        .len()
+        > crate::connection::EVENT_BYTES
+    {
+        return Err(StreamError::Capacity);
+    }
     let entry = SessionEntry {
-        meta: EntryMeta::new(
-            Some(id.clone()),
-            None,
-            None,
-            crate::history::encode(&message),
-        ),
+        meta: EntryMeta::new(Some(id.clone()), None, None, encoded),
         kind: SessionEntryKind::Message(message),
     };
     let old = positions.get(&id).map_or(0, |index| {
@@ -387,15 +407,9 @@ fn store(
     let bytes = retained
         .saturating_sub(old)
         .saturating_add(crate::history::entry_bytes(&entry));
-    if bytes > crate::connection::EVENT_BYTES {
-        return Err(StreamError::Capacity);
-    }
     if let Some(index) = positions.get(&id) {
         batch.entries[*index] = entry;
     } else {
-        if batch.entries.len() >= 4096 {
-            return Err(StreamError::Capacity);
-        }
         positions.insert(id, batch.entries.len());
         batch.entries.push(entry);
     }

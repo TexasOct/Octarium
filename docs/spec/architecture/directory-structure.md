@@ -26,6 +26,8 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | Package | Location | Responsibility |
 | --- | --- | --- |
 | `minipi-desktop` | `apps/minipi-desktop` | `minipi-ui` binary, GPUI initialization, window/native launch wiring |
+| `minipi-client` | `apps/minipi-client` | Client connection layer: opening handshake and typed frame exchange for a future `RemoteBackend` |
+| `minipi-daemon` | `apps/minipi-daemon` | Local backend daemon: private socket, opening handshake and keepalive |
 | `minipi-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
 | `minipi-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `minipi-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |

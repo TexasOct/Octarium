@@ -13,8 +13,11 @@ jiff.workspace                  = true
 minipi-agent-protocol.workspace = true
 minipi-domain.workspace         = true
 minipi-logging.workspace        = true
+rusqlite.workspace              = true
+serde.workspace                 = true
 serde_json.workspace            = true
 sha2.workspace                  = true
+tempfile.workspace              = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
@@ -22,4 +25,3 @@ rustix = { version = "1", features = ["process"] }
 [dev-dependencies]
 minipi-api.workspace     = true
 minipi-backend.workspace = true
-tempfile.workspace       = true

@@ -1,10 +1,9 @@
 use std::cell::Cell;
 
+use minipi_domain::settings::locale::{LocalePreference, SupportedLocale};
+
 use super::{resolve_locale, select_preference};
-use crate::{
-    domain::settings::locale::{LocalePreference, SupportedLocale},
-    settings::os_locale::OsLocaleSource,
-};
+use crate::os_locale::OsLocaleSource;
 
 struct Candidates(Cell<usize>);
 impl OsLocaleSource for Candidates {

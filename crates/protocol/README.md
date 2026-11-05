@@ -1,0 +1,68 @@
+# minipi-protocol
+
+[Core index](../../docs/code-index/core/README.md)
+
+Wire envelope between the desktop client and a remote Backend host. This crate
+owns bytes: protocol version and ALPN, the fixed frame header, channel identities,
+bounded payload encoding, numeric limits and the opening handshake. It carries no
+service operations yet — request, result and event payloads are added here as
+their own DTOs, mapped from `minipi-api` rather than serialized straight off it,
+so the wire stays free of host paths, `Instant` and `Arc` values.
+
+Accepted decisions that this crate implements are recorded in the
+[remote protocol decisions](../../docs/plans/10-04-define-remote-protocol/decisions.md).
+
+| Entry | Purpose |
+| --- | --- |
+| [Cargo.toml](Cargo.toml) | `minipi-protocol`; `serde` and `serde_json` only, no host services |
+| [src/lib.rs](src/lib.rs) | Module declarations, re-exports and the boundary rules |
+
+## Module routes
+
+| Source | Responsibility | Contract route |
+| --- | --- | --- |
+| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `minipi/1`, compatibility predicate | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
+| [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
+| [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
+| [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../research/remote-contracts.md) |
+| [handshake](src/handshake.rs) | `Hello`, `Ready`, `Refusal`/`RefusalReason`, `Epoch` and `ServerIdentity` | [Remote contracts](../../research/remote-contracts.md) |
+| [operation](src/operation.rs) | `RequestId`, validated `OperationName`, `Outcome`/`ErrorBody`, `OperationResult` and `CancelRequest` | [Operation identity (D5)](../../docs/plans/10-04-define-remote-protocol/decisions.md#d5-operation-identity-retention-and-crash-outcomes) |
+
+## Rules
+
+- Payloads are JSON encoded inside the binary header. The header stays binary and
+  fixed-width so a transport can bound memory before allocating a payload.
+- Clients and servers may add payload fields; they may not reuse or retype them.
+  `compatible` accepts the documented version window instead of a version bump for
+  additive changes.
+- Numeric limits are data, not constants at the call site: `negotiate` takes the
+  field-wise minimum of both offers, and `Limits::validate` refuses zero and
+  above-ceiling values before the handshake replies.
+- Frames that belong to the connection itself (`Hello`, `Ready`, `Refuse`, `Ping`,
+  `Pong`) travel on `ChannelId::CONTROL`; a stream lane refuses them.
+- The operation envelope carries lineage and outcome, not arguments: the schema
+  that owns an operation names it (`OperationName`) and maps its own payload, so
+  an unknown operation is a structured refusal instead of a parse failure. An
+  `Unknown` outcome is honest state, not an error to retry blindly.
+- Unknown frame kinds and non-zero reserved flags are protocol errors: a peer must
+  not silently skip kinds it does not understand.
+
+## Tests and check entrypoints
+
+| Entry | What to inspect |
+| --- | --- |
+| [frame tests](src/frame/tests.rs) | Kind round-trips, control-lane placement, short input, unknown version, reserved flags and per-lane payload bounds |
+| [codec tests](src/codec/tests.rs) | Typed and pre-encoded payloads, unknown-field tolerance, truncation versus trailing bytes, encode-side and decode-side size refusal |
+| [limits tests](src/limits/tests.rs) | Defaults as the ceiling, zero and above-ceiling refusal, field-wise negotiation, per-lane frame limits |
+| [handshake tests](src/handshake/tests.rs) | Version window, invalid offers, negotiated `Ready`, epoch precision, refusal wire shape |
+| [operation tests](src/operation/tests.rs) | Status tags, epoch as a decimal string at the `u128` ceiling, name validation, unknown-field tolerance, cancel payload |
+
+Run from the workspace root:
+
+```sh
+cargo check -p minipi-protocol --all-targets --locked --offline
+cargo clippy -p minipi-protocol --all-targets --all-features --locked --offline -- -D warnings
+cargo nextest run -p minipi-protocol --lib
+```
+
+Formatting and combined workspace checks remain in the root README.

@@ -12,6 +12,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | --- | --- | --- |
 | `minipi-agent-protocol` | Neutral profile/registration, runtime, catalog and optional ports | [agent](../../../crates/agent-protocol/README.md) |
 | `minipi-api` | Typed commands, queries, identities, admission or observer delivery | [api](../../../crates/api/README.md) |
+| `minipi-client` | Client connection: opening handshake, typed frame exchange under negotiated bounds | [client](../../../apps/minipi-client/README.md) |
 | `minipi-codex` | Native App Server, opaque native thread identities/public resume, bounded protocol/process controls; Desktop-registered with external-provider/native UI acceptance still open | [codex](../../../crates/codex/README.md) |
 | `minipi-acp` | Official ACP SDK connection, shared domain stream projection and experimental Codex ACP runtime registration | [acp](../../../crates/acp/README.md) |
 | `minipi-backend` | Local service composition, retained sessions, files, persistence, workspace policy or PTYs | [backend](../../../crates/backend/README.md) |
@@ -19,7 +20,9 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-i18n` | Typed UI copy, Fluent catalogs, formatting or fallback diagnostics | [i18n](../../../crates/i18n/README.md) |
 | `minipi-logging` | Independent safe logging, paired storage, temporary diagnostics or capture health | [logging](../../../crates/logging/README.md) |
 | `minipi-pi` | JSONL/RPC, subprocess ownership, saved history or session-free SDK discovery | [pi](../../../crates/pi/README.md) |
+| `minipi-protocol` | Remote wire envelope, frame bounds, limit negotiation or opening handshake | [protocol](../../../crates/protocol/README.md) |
 | `minipi-test-support` | Cross-crate Backend fixtures, summary builders, performance observations or optional UI setup | [test-support](../../../crates/test-support/README.md) |
+| `minipi-transport` | Frame transport trait, bounded memory duplex or connect/accept handshake driver | [transport](../../../crates/transport/README.md) |
 
 ## Routes across crates
 

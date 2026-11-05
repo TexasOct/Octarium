@@ -32,4 +32,10 @@ The service API from `10-04-extract-backend-capabilities` must be accepted. Prot
 
 ## Decisions required before implementation review
 
-Resolve encoding/code generation, numeric limits, compatibility window, credential enrollment, replay/deduplication retention and crash boundaries, and file revision/transfer semantics. Protobuf and ALPN minipi/1 are proposed defaults pending this review.
+Resolved for protocol v1 in [decisions.md](decisions.md): JSON payloads without
+code generation (D1), version window `1` with ALPN `minipi/1` (D2), framing and
+lane bounds (D3), the limits table (D4), request identity/dedup/unknown outcomes
+(D5), epoch cursors and replay (D6), file revisions and staging (D7), transport
+authentication profiles (D8) and disconnect lifetime (D9). Protobuf was not
+selected. Delta events, the permission request pair and bulk transfer remain open
+and are listed at the end of that page.

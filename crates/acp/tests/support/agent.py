@@ -149,11 +149,13 @@ for line in sys.stdin:
         if mode.startswith("history"):
             # More than the ordinary 128 event channel; the response is the
             # authoritative replay frontier, not an inferred quiet interval.
-            for index in range(150):
+            count = 2200 if mode == "history-large" else 150
+            padding = ":" + "x" * 2048 if mode == "history-large" else ""
+            for index in range(count):
                 update({"sessionUpdate": "user_message_chunk", "messageId": f"user-{index}",
-                        "content": {"type": "text", "text": f"history user {index}"}})
+                        "content": {"type": "text", "text": f"history user {index}{padding}"}})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": f"assistant-{index}",
-                        "content": {"type": "text", "text": f"history answer {index}"}})
+                        "content": {"type": "text", "text": f"history answer {index}{padding}"}})
             update({"sessionUpdate": "tool_call", "toolCallId": "historical-read", "title": "Read original file",
                     "kind": "read", "status": "in_progress", "rawInput": {"path": "original.txt"}})
             update({"sessionUpdate": "tool_call_update", "toolCallId": "historical-read",

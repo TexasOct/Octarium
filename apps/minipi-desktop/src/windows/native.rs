@@ -583,8 +583,8 @@ pub fn open_with_logging_lifetime(
 }
 
 pub(super) fn system_locale() -> minipi_domain::settings::locale::SupportedLocale {
-    minipi_backend::settings::locale::resolve_with_source(
+    crate::locale::resolve_with_source(
         minipi_domain::settings::locale::LocalePreference::System,
-        &minipi_backend::settings::os_locale::SystemLocales,
+        &crate::os_locale::SystemLocales,
     )
 }

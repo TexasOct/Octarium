@@ -76,9 +76,9 @@ AC1–AC9、其余语义适配、通用 command/skill 排队及 OS／selected-pr
 
 | 任务 | 迁移时状态 | 所属规划 | 需求 |
 | --- | --- | --- | --- |
-| Cargo workspace 与远程 Pi host 重构 | 规划中 | — | [需求](10-04-workspace-remote-refactor/prd.md) |
+| Cargo workspace 与远程 Pi host 重构 | 进行中；本机 daemon 已持有 backend，服务拆分顺序已定 | — | [需求](10-04-workspace-remote-refactor/prd.md) · [服务拆分](10-04-workspace-remote-refactor/backend-services.md) |
 | 后端服务与 UI 能力拆分 | 进行中 | Workspace 与远程 host | [需求](../../.archive/10-04-extract-backend-capabilities/prd.md) |
-| 远程应用协议 | 规划中 | Workspace 与远程 host | [需求](10-04-define-remote-protocol/prd.md) |
+| 远程应用协议 | 进行中；v1 envelope、codec、握手、单连接客户端与本机 daemon 握手已实现，操作 DTO 与 mapping 待做 | Workspace 与远程 host | [需求](10-04-define-remote-protocol/prd.md) · [决策](10-04-define-remote-protocol/decisions.md) |
 | TCP TLS 远程 Pi host | 规划中 | Workspace 与远程 host | [需求](10-04-implement-remote-tcp-host/prd.md) |
 | SSH 远程 host 启动 | 规划中 | Workspace 与远程 host | [需求](10-04-ssh-host-bootstrap/prd.md) |
 | QUIC 与远程恢复 | 规划中 | Workspace 与远程 host | [需求](10-04-add-quic-recovery/prd.md) |
