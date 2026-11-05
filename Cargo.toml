@@ -22,6 +22,7 @@ minipi-i18n            = { path = "crates/i18n" }
 minipi-logging         = { path = "crates/logging" }
 minipi-pi              = { path = "crates/pi" }
 minipi-protocol        = { path = "crates/protocol" }
+minipi-service         = { path = "crates/service" }
 minipi-sessions        = { path = "crates/sessions" }
 minipi-store           = { path = "crates/store" }
 minipi-telemetry       = { path = "crates/telemetry" }

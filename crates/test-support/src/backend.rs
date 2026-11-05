@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use minipi_backend::backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
 use minipi_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
 use minipi_store::{
     files::{FileServiceAdapter, WorkspaceService},
@@ -72,7 +72,7 @@ pub fn compose_with_spawner_and_runtime<R: RuntimeAdapter + 'static>(
     initial: Option<minipi_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>, Arc<Mutex<R>>) {
     let mut service = RuntimeService::with_catalog_runtime(
-        minipi_backend::backend::allocate_service_id(config.backend_id.clone()),
+        minipi_service::allocate_service_id(config.backend_id.clone()),
         adapter,
         spawner,
         session_root,

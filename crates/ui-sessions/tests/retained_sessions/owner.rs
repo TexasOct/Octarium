@@ -5,7 +5,7 @@ use std::{
 };
 
 use minipi_api::{BackendId, Capabilities, CommandResult, WorkspaceKey};
-use minipi_backend::backend::{
+use minipi_service::{
     LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id,
 };
 use minipi_domain::{

@@ -10,8 +10,8 @@ private implementation paths are navigation targets, not cross-crate APIs.
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `minipi-backend`, headless dependencies and `test-support` feature |
-| [src/lib.rs](src/lib.rs) | Public app/backend/sessions/settings/terminal facades; crate-private aliases for the extracted state, Git, agent-directory and telemetry layers |
-| [backend facade](src/backend.rs) | LocalBackend handle and mutable worker composition behind `minipi_api::Backend` |
+| [src/lib.rs](src/lib.rs) | Public app/sessions/settings/terminal facades; crate-private aliases for the extracted state machine, Git, agent-directory and telemetry layers |
+| [service state machine](../service/src/lib.rs) | `LocalBackend` handle and mutable worker composition behind `minipi_api::Backend`, owned by the `minipi-service` crate |
 
 ## Construction and host ownership
 
@@ -31,25 +31,16 @@ The UI/desktop caller owns asynchronous request/page identity and publication.
 is a separate explicit durable mutation. Workspace-scoped `Query::ProjectAgentSettings`
 runs through retained background opening producers, never on the event pump.
 
-## Typed Backend
+## Typed service state machine
 
-The [backend worker](src/backend.rs) owns mutable service
-state and request pumping; the [API](../api/README.md) owns public operation vocabulary.
-These children are private to that implementation.
-
-| Source | Responsibility | Contract route |
-| --- | --- | --- |
-| [session](src/backend/session.rs) | Session command/query dispatch into real composed services | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [opening](src/backend/opening.rs), [history_preview](src/backend/history_preview.rs) | Dormant history/catalog workers and captured-source previews without canonical session registration | [Saved opening/history](../../docs/spec/sessions/saved-opening-history-contract.md) |
-| [prompt](src/backend/prompt.rs), [runtime_intent](src/backend/runtime_intent.rs) | Original prompt/attachment/rename continuations and retained-owner checks | [First-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md), [retained owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
-| [session_projection](src/backend/session_projection.rs) | Correlated attached settings/history reads | [Settings](../../docs/spec/sessions/session-settings-contract.md) |
-| [queue_control](src/backend/queue_control.rs), [queue_reconciliation](src/backend/queue_reconciliation.rs) | Queue phase observers, original outcomes and recovery ledger | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| [extension](src/backend/extension.rs), [editor_text](src/backend/editor_text.rs) | Dialog incarnation authority and accepted editor-intent observation | [Extension reply/observation](../../docs/spec/sessions/extension-reply-contract.md) |
-| [permissions](src/backend/permissions.rs) | Original permission decision completion, retained owner/lease/deadline, bounded unsent mutex-contention waits and no-replay settlement custody | [Session decisions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
-| [inspection](src/backend/inspection.rs), [child_history](src/backend/child_history.rs), [watch](src/backend/child_history/watch.rs) | Hidden subagent inspection, read-only child history and native change invalidation. Withdrawn captures are retained under identity de-duplication, 8-per-parent/256-global count limits and a 64 MiB estimated-byte budget that evicts oldest-first | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
-| [preparation_admission](src/backend/preparation_admission.rs), [release](src/backend/release.rs) | Bounded preparation admission, exact captured authority and retained release progress | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [retirement](src/backend/retirement.rs), [idle](src/backend/idle.rs) | Admission fencing, terminal handoff and injected idle-retirement seam | [Current continuation/lifetime scope](../../docs/spec/sessions/legacy-session-continuation-contract.md) |
-| [native_commands](src/backend/native_commands.rs) | Agent compaction intent on the exact lease, with original completion and deadline custody; native encoding stays in the adapter | [Manual compaction](../../docs/spec/architecture/pi-rpc-gui-contract.md#manual-compaction) |
+The state machine behind `minipi_api::Backend` is the [`minipi-service` crate](../service/README.md):
+`LocalBackend` and `LocalBackendWorker` own mutable service state and request
+pumping, while the [API](../api/README.md) owns the public operation vocabulary.
+The backend aliases it crate-privately (`pub(crate) use minipi_service as
+backend;`) and imports `minipi_service::…` paths directly, so no
+`minipi_backend::backend` path exists. The request, queue, opening, release,
+permission, inspection and terminal-agent children live in that crate and are
+routed from [its module table](../service/README.md#module-routes).
 
 ## Retained session state and runtime
 
@@ -81,7 +72,7 @@ separate 10-second stop budget is unchanged.
 | [dock](src/workspaces/dock.rs), [restore](src/workspaces/restore.rs), [mount](src/workspaces/mount.rs), [switch](src/workspaces/switch.rs) | Neutral saved layout validation, prepared mount descriptors and retained switch phase | [Dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | [settings](../../apps/minipi-desktop/src/locale.rs) | Moved out: preference/OS locale resolution policy lives in the desktop, its only consumer | [Locale boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [terminal](src/terminal.rs), [managed](src/terminal/managed.rs), [environment](src/terminal/environment.rs), [wait](src/terminal/wait.rs) | Retained PTY process/I/O ownership, managed adapter/observer cleanup custody, coalesced readiness wake and login environment | [Terminal tabs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [terminal_agents](src/backend/terminal_agents.rs) | Bounded observation ingress and single-writer terminal-agent state/name projection; names do not change activity, and the PTY remains the physical owner | [Terminal agent plan](../../docs/plans/11-02-terminal-agent-adaptation/README.md) |
+| [terminal_agents](../service/src/terminal_agents.rs) | Bounded observation ingress and single-writer terminal-agent state/name projection; names do not change activity, and the PTY remains the physical owner | [Terminal agent plan](../../docs/plans/11-02-terminal-agent-adaptation/README.md) |
 
 Unix PTY I/O waits for input wake or PTY readiness rather than a fixed 8 ms
 poll. Enqueue precedes wake; bounded command/read turns, FIFO partial writes and
@@ -123,12 +114,10 @@ snapshot subscriptions or a UI refresh scheduler.
 
 ## Tests and scoped checks
 
+The typed state machine's own cases live in the [service test table](../service/README.md#tests).
+
 | Entry | Coverage route |
 | --- | --- |
-| [backend tests root](src/backend/tests.rs) | Composed typed API behaviors; mounted children group opening, initialization, projection, requests, queues and inspection |
-| [prompt ownership](src/backend/tests/prompt_ownership.rs), [runtime intent](src/backend/tests/runtime_intent.rs) | Original request and retained-owner lifecycle controls |
-| [inspection tests](src/backend/tests/inspection.rs), [observation recovery](src/backend/tests/inspection/observation_refresh.rs), [watch tests](src/backend/child_history/watch/tests.rs), [retention tests](src/backend/child_history/tests.rs) | Composed observation routes, backend-owned recovery completion/deadlines/retirement, watcher invalidation/failure controls and retained-capture eviction |
-| [permission tests](src/backend/permissions/tests.rs) | Exact original outcomes, mutex contention without duplicate delivery, unsent owner/request/deadline revalidation, no-replay custody and final idle-settlement admission |
 | [runtime service tests](src/sessions/service/tests.rs), [capability admission](src/sessions/service/tests/capabilities.rs), [resource tests](src/sessions/resource/tests.rs) | Scheduling/adapter controls, optional-feature refusal before effects and pure retained-state trees |
 | [host tests](src/app/backend_host/tests.rs), [binding](src/app/backend_host/binding/tests.rs), [owner](src/app/backend_host/owner/tests.rs), [services](src/app/services/tests.rs) | Actual construction, replacement, ownership and captured dependency policy |
 | [file service tests](src/files/service/tests.rs), [resource tests](src/files/resource/tests.rs), [file API tests](src/files/api/tests.rs), [watch tests](src/files/watch/tests.rs) | Filesystem safety, retained policy, typed adaptation, real create/delete/rename/deep events, bounded errors and worker retirement |
@@ -147,7 +136,8 @@ For Git, use `cargo nextest run -p minipi-git`; the scoped commands are in the
 [minipi-git crate](../git/README.md#checks).
 
 For the typed worker branch, use
-`cargo test -p minipi-backend --lib backend::tests --locked --offline -- --test-threads=1`.
+`cargo nextest run -p minipi-service --locked --offline`; the [service
+README](../service/README.md#checks) lists its scoped forms.
 Choose the owning module filter for narrower work; follow the root README for
 formatting and combined gates. Offline commands require the locked cache.
 
@@ -155,7 +145,7 @@ formatting and combined gates. Offline commands require the locked cache.
 
 The [API](../api/README.md), [domain](../domain/README.md) and [Pi](../pi/README.md) pages cover the adjacent
 headless seams; [test support](../test-support/README.md) composes controlled services.
-The [typed worker](src/backend.rs) owns the retained
+The [typed worker](../service/src/lib.rs) owns the retained
 headless resources. [Sessions](../ui-sessions/README.md) keeps a
 [separate GPUI client resource](../ui-sessions/src/resource.rs)
 and uses Backend commands/snapshots; its
@@ -330,7 +320,7 @@ the title, while absent file retains the known file.
 
 The [non-Pi Owner flow](src/app/backend_host/owner/tests/neutral.rs) exercises real
 registration, scoped reservations, saved opening, prompt, stop/release, shared
-opaque conflict/retry and Pathless behavior. [Typed summary projection](src/backend/tests/projection_history/neutral_runtime.rs)
+opaque conflict/retry and Pathless behavior. [Typed summary projection](../service/src/tests/projection_history/neutral_runtime.rs)
 checks stale context/generation fences; [dependency architecture](../agent-protocol/tests/architecture.rs)
 checks production dependency graphs. These are scoped tests, not whole-workspace
 or native/provider acceptance.

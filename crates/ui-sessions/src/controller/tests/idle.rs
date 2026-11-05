@@ -15,7 +15,7 @@ fn attach(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &Sessi
 /// Backend-owned idle grace these cases drive.
 ///
 /// Settlement, the grace deadline and the exact-stop reservation all live in
-/// `minipi_backend::backend::idle` and use real time, so the fixture supplies a
+/// `minipi_service::idle` and use real time, so the fixture supplies a
 /// millisecond policy instead of a wall-clock wait.
 fn idle_probe(cx: &mut TestAppContext) -> (super::Probe, &mut gpui_kit::VisualTestContext) {
     probe_with_lifetime(

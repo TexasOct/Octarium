@@ -27,7 +27,7 @@
 [controller authority](../../crates/ui-sessions/src/controller/authority.rs) →
 [retained typed requests](../../crates/ui-sessions/src/controller/typed_client/commands.rs) →
 [API commands](../../crates/api/src/commands.rs) →
-[Backend prompt admission](../../crates/backend/src/backend/prompt.rs) →
+[Backend prompt admission](../../crates/service/src/prompt.rs) →
 [session runtime service](../../crates/backend/src/sessions/service.rs) →
 [Pi supervisor](../../crates/pi/src/process/supervisor.rs)。
 
@@ -36,7 +36,7 @@
 采纳到 [client resource](../../crates/ui-sessions/src/resource/client.rs)，再由
 [Message](../../crates/ui-message/README.md) / [Text](../../crates/ui-text/README.md)呈现。
 Backend runtime resource 与 GPUI client resource 是不同 owner。
-saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs) 和
+saved opening 走 [Backend opening](../../crates/service/src/opening.rs) 和
 [Pi saved history](../../crates/pi/src/history/saved.rs)，不应从只读历史入口推断已启动进程。
 
 规范：[会话操作契约](../spec/sessions/README.md)、[Pi boundary](../spec/architecture/pi-rpc-gui-contract.md)。
@@ -53,16 +53,16 @@ saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs)
 [Subagents browser/surface](../../crates/ui-subagents/README.md#follow-the-cross-owner-seams)展示。
 
 主动 inspection/child history 反向经过 [Sessions inspection](../../crates/ui-sessions/src/controller/inspection.rs)
-和 authority，进入 [Backend inspection](../../crates/backend/src/backend/inspection.rs)、
-[child history](../../crates/backend/src/backend/child_history.rs) 与
-[watch invalidation](../../crates/backend/src/backend/child_history/watch.rs)。
+和 authority，进入 [Backend inspection](../../crates/service/src/inspection.rs)、
+[child history](../../crates/service/src/child_history.rs) 与
+[watch invalidation](../../crates/service/src/child_history/watch.rs)。
 结果由 [canonical child transcript](../../crates/ui-subagents/src/stream/canonical.rs) 交给共享 Message；
 未 hydrate 时保留真实的 messages/literal/task/output fallback。child steering 也通过 typed authority，
 观察或视图存在不赋予 runtime start/stop 权限。
 
 规范：[subagent observation](../spec/sessions/subagent-observation-contract.md)。
 验证：[Subagents tests](../../crates/ui-subagents/README.md#tests-and-scoped-verification)、
-[Backend inspection tests](../../crates/backend/src/backend/tests/inspection.rs)、
+[Backend inspection tests](../../crates/service/src/tests/inspection.rs)、
 [Pi bridge tests](../../crates/pi/tests/node/subagents_bridge.test.mjs)。
 
 ## 工作区选择与显式关闭
@@ -76,7 +76,7 @@ saved opening 走 [Backend opening](../../crates/backend/src/backend/opening.rs)
 显式关闭：framework 捕获 close intent →
 [App close coordination](../../crates/ui-app/src/app/host_close.rs) →
 [Sessions exact close](../../crates/ui-sessions/src/controller/authority/close.rs) →
-[Backend release](../../crates/backend/src/backend/release.rs)。原生窗口关闭由
+[Backend release](../../crates/service/src/release.rs)。原生窗口关闭由
 [App native close](../../crates/ui-app/src/app/native.rs) 另行协调 feature 与 writer，
 具体 adapter 在 [Desktop persistence](../../apps/minipi-desktop/src/app/persistence.rs)。
 这些路线共享资源身份约束，但普通选择、tab close、window close、headless rebind 不是同一个动作。

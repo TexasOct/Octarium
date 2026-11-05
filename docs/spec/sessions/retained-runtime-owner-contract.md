@@ -193,7 +193,7 @@ unchanged.
 
 Sources: [resource marker](../../../crates/backend/src/sessions/resource.rs),
 [normal constructor](../../../crates/backend/src/sessions/resource/state.rs),
-[canonical retain/remove](../../../crates/backend/src/backend/session.rs),
-[opening transitions](../../../crates/backend/src/backend/opening.rs),
-[pending runtime intent](../../../crates/backend/src/backend/runtime_intent.rs),
-and [public controls](../../../crates/backend/src/backend/tests/runtime_intent.rs).
+[canonical retain/remove](../../../crates/service/src/session.rs),
+[opening transitions](../../../crates/service/src/opening.rs),
+[pending runtime intent](../../../crates/service/src/runtime_intent.rs),
+and [public controls](../../../crates/service/src/tests/runtime_intent.rs).

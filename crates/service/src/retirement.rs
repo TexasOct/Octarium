@@ -78,7 +78,7 @@ impl Admission {
     }
 }
 impl LocalBackend {
-    pub(crate) fn begin_retirement(&self) -> Result<(), BackendError> {
+    pub fn begin_retirement(&self) -> Result<(), BackendError> {
         self.inner
             .admission
             .try_lock()
@@ -88,7 +88,7 @@ impl LocalBackend {
     }
 }
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
-    pub(crate) fn begin_retirement(&mut self) {
+    pub fn begin_retirement(&mut self) {
         self.state.runtime.begin_retirement();
         self.retire_inspections();
         self.retire_runtime_intents();
@@ -101,7 +101,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
     /// The fence and all original completion phases are checked together.
     /// Pending semantic work keeps the worker alive under the host deadline.
-    pub(crate) fn finish_retirement(&mut self) -> Result<bool, BackendError> {
+    pub fn finish_retirement(&mut self) -> Result<bool, BackendError> {
         let inner = Arc::clone(&self.inner);
         let mut admission = inner.admission.try_lock().map_err(lock_error)?;
         if !admission.retiring {

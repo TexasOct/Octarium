@@ -23,6 +23,7 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 | `minipi-logging` | Independent safe logging, paired storage, temporary diagnostics or capture health | [logging](../../../crates/logging/README.md) |
 | `minipi-pi` | JSONL/RPC, subprocess ownership, saved history or session-free SDK discovery | [pi](../../../crates/pi/README.md) |
 | `minipi-protocol` | Remote wire envelope, frame bounds, limit negotiation or opening handshake | [protocol](../../../crates/protocol/README.md) |
+| `minipi-service` | Local service state machine: dispatch, ownership queue, opening, release, permissions or inspection | [service](../../../crates/service/README.md) |
 | `minipi-sessions` | Retained session projection, runtime host, scheduling, queue custody or session log inventory | [sessions](../../../crates/sessions/README.md) |
 | `minipi-store` | Metadata/draft persistence, workspace registry or contained workspace files | [store](../../../crates/store/README.md) |
 | `minipi-telemetry` | Backend evidence: event specs, field inventory and request/service log contexts | [telemetry](../../../crates/telemetry/README.md) |
@@ -33,9 +34,9 @@ its manifest, facade, meaningful module groups, contracts and validation seams.
 
 | Change | First route | Follow-through |
 | --- | --- | --- |
-| Add a typed service operation | [API vocabulary](../../../crates/api/README.md#module-routes) | [Backend dispatch and original completions](../../../crates/backend/README.md#typed-backend) |
+| Add a typed service operation | [API vocabulary](../../../crates/api/README.md#module-routes) | [Service dispatch and original completions](../../../crates/service/README.md#module-routes) |
 | Decode a Pi event into retained conversation state | [Pi protocol](../../../crates/pi/README.md#module-routes) | [Domain projection](../../../crates/domain/README.md#module-routes), then [Sessions resource routing](../../../crates/sessions/README.md#module-routes) |
-| Restore a saved session without starting Pi | [Pi saved history](../../../crates/pi/README.md#module-routes) | [Backend opening and preview](../../../crates/backend/README.md#typed-backend) |
+| Restore a saved session without starting Pi | [Pi saved history](../../../crates/pi/README.md#module-routes) | [Service opening and preview](../../../crates/service/README.md#module-routes) |
 | Change a persisted preference | [Domain settings](../../../crates/domain/README.md#module-routes) | [Backend client writer](../../../crates/backend/README.md#files-persistence-and-workspaces), then [i18n](../../../crates/i18n/README.md) for localized presentation |
 | Change a workspace or dock identity | [Domain workspace](../../../crates/domain/README.md#module-routes) | [Backend validation and host ownership](../../../crates/backend/README.md) |
 | Reuse a fixture across feature crates | [Shared test support](../../../crates/test-support/README.md) | Keep private helpers in their current crate/test tree |

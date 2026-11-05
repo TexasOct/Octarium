@@ -38,7 +38,7 @@ typed inspection sink. Dispatch/cancellation enters
 and [authority](../ui-sessions/src/controller/authority.rs), then
 [Backend](../backend/README.md). Protocol validation, complete session-file capture
 and worker scheduling do not belong in this view; continue in the captured [AgentCatalog](../agent-protocol/src/catalog.rs) adapter
-and [Backend child history](../backend/src/backend/child_history.rs).
+and [service child history](../service/src/child_history.rs).
 
 Canonical history and bounded inspection evidence are distinct rendering paths.
 `ChildTranscript` selects and replays typed active ancestry, deliberately

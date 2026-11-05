@@ -230,7 +230,7 @@ fn typed_snapshot_keeps_interleaved_native_previews_and_tool_in_receive_order() 
     };
     let service = ServiceId { backend, epoch: 1 };
     let snapshot = |resource: &SessionResource| {
-        minipi_backend::backend::session_snapshot(resource, &key, &service, None, None, None, false)
+        minipi_service::session_snapshot(resource, &key, &service, None, None, None, false)
     };
     let identified = |id: &str, block| {
         let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![block], json!({}));

@@ -230,7 +230,7 @@ their own owners. See [the evidence record](../../../.archive/10-04-extract-back
 
 ### 2. Signatures
 
-Current private constructors in backend/src/backend.rs are:
+Current private constructors in the [service state machine](../../../crates/service/src/lib.rs) are:
 
 ```rust
 fn session_snapshot(resource: &SessionResource, key: &SessionKey,

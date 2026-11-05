@@ -462,7 +462,7 @@ The original interrupted control remains exit 101 with 29 passed, 4 failed,
 ### 1. Scope and trigger
 
 Only dormant-local-selection is accepted by the independent recheck. Apply this
-contract to `crates/backend/src/backend/session.rs` and `backend/tests.rs`.
+contract to `crates/service/src/session.rs` and `crates/service/src/tests.rs`.
 Saved opening/history has a subsequent independent PASS under
 [its backend contract](saved-opening-history-contract.md). First-prompt/deferred
 receipts are subsequently accepted under [their delivery contract](first-prompt-delivery-contract.md).

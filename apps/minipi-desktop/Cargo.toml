@@ -24,6 +24,7 @@ minipi-git.workspace             = true
 minipi-i18n.workspace            = true
 minipi-logging.workspace         = true
 minipi-pi.workspace              = true
+minipi-service.workspace         = true
 minipi-store.workspace           = true
 minipi-terminal-agents.workspace = true
 minipi-ui-app.workspace          = true

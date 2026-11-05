@@ -68,7 +68,7 @@ impl Harness {
             LocalBackendConfig {
                 backend_id: stores.workspace.backend.clone(),
                 workspace: stores.workspace.clone(),
-                capabilities: crate::app::desktop_capabilities(),
+                capabilities: crate::capabilities::desktop(),
                 offline_reader: reader(),
             },
             runtime,

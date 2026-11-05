@@ -4,8 +4,9 @@
 
 ## 1. Scope and trigger
 
-Apply this contract to private `crates/backend/src/backend/opening.rs`,
-session dispatch in `backend/session.rs`, and admission/pump in `backend.rs`.
+Apply this contract to private `crates/service/src/opening.rs`,
+session dispatch in `crates/service/src/session.rs`, and admission/pump in
+`crates/service/src/lib.rs`.
 Independent `recheck-opening-workspace-preparation.json` records PASS for this
 bounded opening/history increment after the preserved workspace-guard REWORK.
 First-prompt/deferred receipts are subsequently independently accepted under

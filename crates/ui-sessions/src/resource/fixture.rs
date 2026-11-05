@@ -50,7 +50,7 @@ impl PresentationSource {
 
     pub(crate) fn publish(&mut self, target: &Entity<SessionResource>, cx: &mut impl AppContext) {
         self.revision = self.revision.checked_add(1).unwrap();
-        let mut snapshot = minipi_backend::backend::session_snapshot(
+        let mut snapshot = minipi_service::session_snapshot(
             &self.resource,
             &self.key,
             &self.service,

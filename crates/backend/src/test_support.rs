@@ -297,30 +297,6 @@ pub(crate) fn stores() -> Stores {
     }
 }
 
-/// Records dropped by the bounded, non-blocking log sink (lock contention or a
-/// full queue), as opposed to records removed by a semantic filter.
-pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
-    let files = &health["files_json"];
-    health["control_dropped"].as_u64().unwrap_or(0)
-        + files["contention_dropped"].as_u64().unwrap_or(0)
-        + files["queue_dropped"]
-            .as_array()
-            .map(|levels| levels.iter().filter_map(serde_json::Value::as_u64).sum())
-            .unwrap_or(0)
-}
-
-/// Semantic settings fixtures; Pi decoding stays behind the implementation.
-pub(crate) fn decode_agent_model(
-    value: serde_json::Value,
-) -> Result<minipi_agent_protocol::AvailableModel, String> {
-    crate::pi::protocol::decode_model(value).map(Into::into)
-}
-pub(crate) fn decode_agent_selection(
-    value: serde_json::Value,
-) -> Result<minipi_agent_protocol::SessionSelection, String> {
-    crate::pi::protocol::decode_selection(value).map(Into::into)
-}
-
 // Deliberate Pi-backed adapter fixtures; never compiled into Backend production.
 impl Default for crate::app::RuntimeDependencies {
     fn default() -> Self {

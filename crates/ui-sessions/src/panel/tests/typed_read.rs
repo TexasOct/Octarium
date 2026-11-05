@@ -5,7 +5,7 @@ use minipi_api::{
     Backend, Command, CommandResult, Query, QueryResult,
     requests::{RequestHandle, RequestPoll},
 };
-use minipi_backend::backend::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
 use minipi_sessions::service::RuntimeAdapter;
 use minipi_store::{
     persistence::{DraftStore, UiMetadataStore},

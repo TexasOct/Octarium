@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_backend::backend::LocalBackendWorker;
+use minipi_service::LocalBackendWorker;
 use minipi_sessions::service::WorkerJob;
 
 use super::{

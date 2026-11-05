@@ -36,11 +36,11 @@ pub struct ScopedTerminalFactory {
     root: std::path::PathBuf,
     token: minipi_backend::app::WorkspaceAcquireToken,
     terminal: minipi_domain::workspace::WorkspaceTerminalId,
-    agent_admission: minipi_backend::backend::TerminalAgentAdmission,
+    agent_admission: minipi_service::TerminalAgentAdmission,
     restore: Option<minipi_api::terminal_agents::TerminalAgentRestore>,
     agent: Option<(
         minipi_api::terminal_agents::TerminalAgentKind,
-        minipi_backend::backend::TerminalAgentReporter,
+        minipi_service::TerminalAgentReporter,
     )>,
 }
 impl ScopedTerminalFactory {

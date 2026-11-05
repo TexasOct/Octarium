@@ -36,7 +36,7 @@ fn publish(
     target: &Entity<SessionResource>,
     cx: &mut VisualTestContext,
 ) {
-    backend.publish_session(minipi_backend::backend::session_snapshot(
+    backend.publish_session(minipi_service::session_snapshot(
         source,
         key,
         backend.service(),

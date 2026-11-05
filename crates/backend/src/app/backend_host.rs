@@ -882,24 +882,11 @@ pub fn activate_with_logger(
     result
 }
 
-/// The local backend's capability advertisement. Kept here so the desktop and
-/// tests share one declaration.
+/// The local backend's capability advertisement. The declaration lives in
+/// `minipi-service` beside the capacities it advertises; the desktop and its
+/// tests keep reaching it through the app.
 pub fn desktop_capabilities() -> minipi_api::Capabilities {
-    // The queue capacities are non-zero compile-time constants; a `min` fallback
-    // keeps this total without an infallible `expect`.
-    let nonzero =
-        |value: usize| std::num::NonZeroUsize::new(value).unwrap_or(std::num::NonZeroUsize::MIN);
-    minipi_api::Capabilities {
-        sessions: true,
-        settings: true,
-        extensions: true,
-        files: true,
-        file_save: true,
-        workspace_registry: true,
-        request_capacity: nonzero(crate::backend::REQUEST_CAPACITY),
-        subscription_capacity: nonzero(crate::backend::SUBSCRIPTION_CAPACITY),
-        lifetime: minipi_api::LocalLifetimePolicy::desktop(),
-    }
+    minipi_service::capabilities::desktop()
 }
 
 #[cfg(test)]

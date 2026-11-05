@@ -41,7 +41,15 @@ use minipi_api::{
     },
     snapshots::SessionSnapshot,
 };
+pub(crate) use minipi_domain as domain;
 use minipi_domain::session::catalog::SessionCatalog;
+#[cfg(test)]
+use minipi_pi as pi;
+pub(crate) use minipi_sessions as sessions;
+#[cfg(test)]
+pub(crate) use minipi_store::persistence;
+pub(crate) use minipi_store::{files, workspaces};
+pub(crate) use minipi_telemetry as instrumentation;
 
 use crate::{
     domain::SessionId,
@@ -61,10 +69,20 @@ pub const SUBSCRIPTION_CAPACITY: usize = 256;
 pub const OUTCOME_CAPACITY: usize = 1024;
 
 type CommandRequest = RequestHandle<CommandResult>;
+pub mod capabilities;
 mod command_completion;
+mod runtime;
 mod terminal_agents;
+#[cfg(test)]
+mod test_support;
+
 use command_completion::CommandCompletion;
 pub use terminal_agents::{TerminalAgentAdmission, TerminalAgentReporter};
+
+/// The crate's own root, so test modules written for `crate::backend::…`
+/// resolve unchanged now that the state machine is its own crate.
+#[cfg(test)]
+pub(crate) use crate as backend;
 type QueryRequest = RequestHandle<QueryResult>;
 type QueryCompletion = Completion<QueryResult>;
 
@@ -185,11 +203,8 @@ pub struct LocalBackendConfig {
 }
 
 impl LocalBackend {
-    #[cfg(test)]
-    pub(crate) fn test_with_admission_held(
-        &self,
-        held: impl FnOnce(Self),
-    ) -> Result<(), BackendError> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_with_admission_held(&self, held: impl FnOnce(Self)) -> Result<(), BackendError> {
         let guard = self
             .inner
             .admission
@@ -696,7 +711,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
     /// Application-owned scopes retain healthy processes through quiet turns.
     /// Explicit release and physical retirement keep their existing authority.
-    pub(crate) fn retain_until_explicit_close(&mut self) {
+    pub fn retain_until_explicit_close(&mut self) {
         self.retain_until_close = true;
     }
 
@@ -1605,7 +1620,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         Ok(snapshot)
     }
 
-    pub(super) fn input_capabilities(
+    pub(crate) fn input_capabilities(
         &self,
         id: &SessionId,
     ) -> Option<minipi_api::snapshots::InputCapabilities> {
@@ -1626,7 +1641,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         })
     }
 
-    pub(super) fn decorate_agent_settings(
+    pub(crate) fn decorate_agent_settings(
         &self,
         id: &SessionId,
         settings: &mut minipi_api::snapshots::SettingsSnapshot,
@@ -1965,7 +1980,7 @@ pub fn allocate_service_id(backend_id: BackendId) -> ServiceId {
 
 /// Fallible form used by the backend host, the git controller and desktop
 /// startup, which must surface a structured error instead of panicking.
-pub(crate) fn try_allocate_service_id(backend_id: BackendId) -> Result<ServiceId, BackendError> {
+pub fn try_allocate_service_id(backend_id: BackendId) -> Result<ServiceId, BackendError> {
     minipi_api::identity::allocate_service_id(backend_id)
 }
 

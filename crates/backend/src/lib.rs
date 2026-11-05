@@ -7,7 +7,6 @@ use minipi_domain as domain;
 use minipi_pi as pi;
 
 pub mod app;
-pub mod backend;
 mod runtime;
 pub mod terminal;
 
@@ -21,6 +20,7 @@ pub(crate) use minipi_agents as agents;
     reason = "backend-internal `crate::git` paths have no caller after the tests moved"
 )]
 pub(crate) use minipi_git as git;
+pub(crate) use minipi_service as backend;
 pub(crate) use minipi_sessions as sessions;
 pub(crate) use minipi_store::{files, persistence, workspaces};
 pub(crate) use minipi_telemetry as instrumentation;

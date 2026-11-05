@@ -108,7 +108,7 @@ impl SessionSource {
     }
 
     fn publish(&self, cx: &mut impl gpui_kit::AppContext) {
-        let snapshot = minipi_backend::backend::session_snapshot(
+        let snapshot = minipi_service::session_snapshot(
             &self.authority,
             &self.key,
             self.backend.service(),

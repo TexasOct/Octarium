@@ -694,7 +694,7 @@ fn continue_prompt_failure_restores_cleared_draft_but_preserves_later_edit(
             }
         );
         // B5: the pending prompt intent moved to
-        // minipi_backend::backend::prompt; a retired intent leaves no further
+        // minipi_service::prompt; a retired intent leaves no further
         // delivery attempt behind.
         let attempts = probe.owner.runtime.lock().unwrap().start_calls;
         probe.controller.borrow_mut().advance(cx);
