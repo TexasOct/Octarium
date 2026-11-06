@@ -1,5 +1,5 @@
-use minipi_api::commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent};
-use minipi_domain::session::{
+use octarium_api::commands::{ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent};
+use octarium_domain::session::{
     history::{HistoryBatch, SessionEntryKind},
     message::{ContentBlock, MessageRole},
 };
@@ -12,7 +12,7 @@ fn logged_config(mode: &str, log: &std::path::Path) -> AcpAgentConfig {
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
             mode.into(),
         ])
-        .env("MINIPI_ACP_FIXTURE_METHOD_LOG", log.to_str().unwrap())
+        .env("OCTARIUM_ACP_FIXTURE_METHOD_LOG", log.to_str().unwrap())
 }
 fn methods(log: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(log)
@@ -21,7 +21,7 @@ fn methods(log: &std::path::Path) -> Vec<serde_json::Value> {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
-fn history(handle: &minipi_api::BackendHandle, session: &minipi_api::SessionKey) -> HistoryBatch {
+fn history(handle: &octarium_api::BackendHandle, session: &octarium_api::SessionKey) -> HistoryBatch {
     let request = retry(|| {
         handle.query(Query::History {
             session: session.clone(),
@@ -35,8 +35,8 @@ fn history(handle: &minipi_api::BackendHandle, session: &minipi_api::SessionKey)
     }
 }
 fn await_history(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
     ready: impl Fn(&HistoryBatch) -> bool,
 ) -> HistoryBatch {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -70,10 +70,10 @@ fn text(batch: &HistoryBatch, prefix: &str) -> Option<String> {
     })
 }
 fn discover_open(
-    handle: &minipi_api::BackendHandle,
+    handle: &octarium_api::BackendHandle,
     workspace: &WorkspaceKey,
     log: &std::path::Path,
-) -> minipi_api::SessionKey {
+) -> octarium_api::SessionKey {
     let discovered = retry(|| {
         handle.query(Query::DiscoverSessions {
             workspace: workspace.clone(),
@@ -109,7 +109,7 @@ fn discover_open(
     });
     let outcome = request.wait_timeout(Duration::from_secs(5)).unwrap();
     assert!(
-        matches!(outcome, RequestPoll::Ready(Err(ref error)) if error.code == minipi_api::ErrorCode::NotRunning),
+        matches!(outcome, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::NotRunning),
         "dormant history must not claim a loaded empty conversation: {outcome:?}"
     );
     let methods = methods(log);
@@ -138,9 +138,9 @@ fn discover_open(
     session
 }
 fn attach(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
-) -> minipi_api::snapshots::SettingsSnapshot {
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
+) -> octarium_api::snapshots::SettingsSnapshot {
     let request = retry(|| {
         handle.command(Command::EnsureSessionRuntime {
             session: session.clone(),
@@ -296,7 +296,7 @@ fn first_text_input_connects_and_discovers_settings_without_an_explicit_connect(
 
 #[test]
 fn first_input_does_not_replay_cached_models_into_session_discovered_settings() {
-    use minipi_api::commands::{InitialModel, SessionInitialState, ThinkingChoice};
+    use octarium_api::commands::{InitialModel, SessionInitialState, ThinkingChoice};
     let directory = tempfile::tempdir().unwrap();
     let log = directory.path().join("methods.jsonl");
     with_workspace(

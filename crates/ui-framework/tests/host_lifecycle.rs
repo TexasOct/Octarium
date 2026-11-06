@@ -1,5 +1,5 @@
 use gpui_kit::{AppContext as _, TestAppContext, component::dock::DockArea};
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     CloseResolution, DockHost, PanelKey, PanelKind, PanelRegistration, PanelRegistry,
     UnavailablePanel,
 };

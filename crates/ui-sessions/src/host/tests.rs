@@ -1,5 +1,5 @@
 use gpui_kit::{AppContext as _, TestAppContext, component::dock::DockArea};
-use minipi_ui_framework::{CloseResolution, DockHost};
+use octarium_ui_framework::{CloseResolution, DockHost};
 
 use super::*;
 
@@ -11,7 +11,7 @@ fn retained_session_uses_legacy_wire_and_rejects_mismatched_admission(cx: &mut T
     cx.update(|window, cx| {
         let id = SessionId::new("host-session");
         let resource = cx.new(|_| {
-            crate::SessionResource::new(minipi_domain::SessionSummary {
+            crate::SessionResource::new(octarium_domain::SessionSummary {
                 id: id.clone(),
                 session_file: None,
                 workspace_root: "/workspace".into(),
@@ -33,7 +33,7 @@ fn retained_session_uses_legacy_wire_and_rejects_mismatched_admission(cx: &mut T
         assert_eq!(state.panel_name, SESSION_PANEL_NAME);
         assert_eq!(
             state,
-            minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Session(id.clone()))
+            octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Session(id.clone()))
         );
         let mut host = DockHost::from_area(area.clone(), registry);
         let wrong = session_registration(

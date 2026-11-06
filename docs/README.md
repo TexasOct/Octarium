@@ -1,4 +1,4 @@
-# MiniPi 文档导航
+# Octarium 文档导航
 
 从任务出发：先读相关契约，再定位 crate owner，最后选择对应验证。
 只修改一个 crate 时，直接从其 `Cargo.toml` 旁的 README 开始；跨 crate 改动再读调用链。
@@ -13,7 +13,7 @@
 | 修改共享外观、组件、窗口或本地化 | [项目设计](../DESIGN.md)、[UI 契约](spec/ui/README.md) | [Surfaces](code-index/surfaces/README.md) | [共享 UI 与本地化](code-index/verification.md#共享-ui-与本地化) |
 | 新增测试、迁移模块或跨层复用 | [工程规范与方法](spec/engineering/README.md) | [Test support](../crates/test-support/README.md)、对应 owner 的 README | [验证选择](code-index/verification.md) |
 | 新增 framework 页面 | [Page development](../crates/ui-framework/docs/adding-a-page.md) | [Framework](../crates/ui-framework/README.md)、[Dock 调用链](code-index/flows.md#dock-页面接入与恢复) | [启动与工作区](code-index/verification.md#启动与工作区) |
-| 打包或发布 Desktop | [Packaging runbook](plans/desktop-distribution/packaging.md)、[macOS release](plans/desktop-distribution/macos-release.md) | [Desktop](../apps/minipi-desktop/README.md) | 对应 runbook 的平台验收 |
+| 打包或发布 Desktop | [Packaging runbook](plans/desktop-distribution/packaging.md)、[macOS release](plans/desktop-distribution/macos-release.md) | [Desktop](../apps/octarium-desktop/README.md) | 对应 runbook 的平台验收 |
 
 ## 文档各自负责什么
 

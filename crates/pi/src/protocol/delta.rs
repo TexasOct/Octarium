@@ -1,4 +1,4 @@
-use minipi_domain::session::message::MessageDelta;
+use octarium_domain::session::message::MessageDelta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

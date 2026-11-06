@@ -143,7 +143,7 @@ fn actual_recovery_to_former_source_uses_a_fresh_service_without_reviving_lease_
     assert!(matches!(
         outcome.try_poll().unwrap(),
         RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            octarium_api::requests::RetainedOutcome::Command(Ok(_))
         )))
     ));
     let stale = f
@@ -153,7 +153,7 @@ fn actual_recovery_to_former_source_uses_a_fresh_service_without_reviving_lease_
         .command(Command::ReleaseSession { lease })
         .unwrap();
     assert!(
-        matches!(stale.wait_timeout(Duration::from_secs(2)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::StaleService)
+        matches!(stale.wait_timeout(Duration::from_secs(2)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::StaleService)
     );
     assert_eq!(trace.lock().unwrap().starts, 1);
     assert_eq!(trace.lock().unwrap().stops, 1);
@@ -190,10 +190,10 @@ fn actual_none_source_recovers_to_none_without_service_worker_runtime_or_invente
                 )
             },
             Arc::new(|_| {
-                Ok(minipi_agent_protocol::ModelCatalog {
+                Ok(octarium_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent_protocol::ModelDefaults {
+                    default: octarium_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -268,7 +268,7 @@ fn actual_host_missing_catalog_submission_fails_real_join_and_refuses_recovery_w
     let (trace, release) = inject(&mut f);
     drop(release);
     trace.lock().unwrap().panic_catalog = true;
-    let key = minipi_api::SessionKey {
+    let key = octarium_api::SessionKey {
         workspace: f.a.clone(),
         session: crate::domain::SessionId::new("actual-catalog-fault"),
     };

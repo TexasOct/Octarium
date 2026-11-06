@@ -1,8 +1,8 @@
-use minipi_api::{
+use octarium_api::{
     error::ErrorCode,
     git::{GitChange, GitMutation},
 };
-use minipi_git::GitCancellation;
+use octarium_git::GitCancellation;
 
 use super::support::{Repository, controller, git, path};
 
@@ -322,12 +322,12 @@ fn conflict_dimensions_are_not_flattened() {
 
 #[test]
 fn escaping_paths_are_rejected_at_the_api_boundary() {
-    assert!(minipi_api::git::GitPath::new(Vec::new()).is_err());
+    assert!(octarium_api::git::GitPath::new(Vec::new()).is_err());
     for bytes in [b"../x".as_slice(), b"/absolute", b"a//b", b"a\0b", b"a/./b"] {
-        assert!(minipi_api::git::GitPath::new(bytes.to_vec()).is_err());
+        assert!(octarium_api::git::GitPath::new(bytes.to_vec()).is_err());
     }
     assert_eq!(
-        minipi_api::git::GitPath::new(b"bad-\xff".to_vec())
+        octarium_api::git::GitPath::new(b"bad-\xff".to_vec())
             .unwrap()
             .as_bytes(),
         b"bad-\xff"

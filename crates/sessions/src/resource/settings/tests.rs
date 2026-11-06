@@ -61,12 +61,12 @@ fn synchronization_accounts_for_all_three_outcomes_and_exit_is_honest() {
 #[test]
 fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fields() {
     let s = SessionSettings {
-        recorded: Some(minipi_agent_protocol::RecordedSelection {
-            model: Some(minipi_agent_protocol::ModelIdentity {
+        recorded: Some(octarium_agent_protocol::RecordedSelection {
+            model: Some(octarium_agent_protocol::ModelIdentity {
                 provider: "removed".into(),
                 id: "old".into(),
             }),
-            thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
+            thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
             ..Default::default()
         }),
         local: Some(
@@ -80,28 +80,28 @@ fn startup_keeps_the_resolved_snapshot_without_restoring_unavailable_recorded_fi
     assert!(selected.thinking.is_none());
 }
 
-fn discovered(revision: u64, model: &str) -> minipi_agent_protocol::SessionSelection {
-    let model = minipi_agent_protocol::AvailableModel {
+fn discovered(revision: u64, model: &str) -> octarium_agent_protocol::SessionSelection {
+    let model = octarium_agent_protocol::AvailableModel {
         provider: "session-only".into(),
         id: model.into(),
         name: model.into(),
         reasoning: true,
         metadata: Default::default(),
     };
-    minipi_agent_protocol::SessionSelection {
+    octarium_agent_protocol::SessionSelection {
         session_id: "remote".into(),
         model: Some(model.clone()),
-        thinking_level: Some(minipi_agent_protocol::ThinkingLevel::from(
+        thinking_level: Some(octarium_agent_protocol::ThinkingLevel::from(
             "opaque-effort".to_string(),
         )),
         settings: Some(
-            minipi_agent_protocol::SessionSettingsFacts::discovered(
+            octarium_agent_protocol::SessionSettingsFacts::discovered(
                 revision,
                 vec![model],
                 true,
                 true,
             )
-            .with_thinking_levels(vec![minipi_agent_protocol::ThinkingLevel::from(
+            .with_thinking_levels(vec![octarium_agent_protocol::ThinkingLevel::from(
                 "opaque-effort".to_string(),
             )]),
         ),
@@ -150,16 +150,16 @@ fn discovered_observations_replace_atomically_without_settlement_or_recovery() {
 #[test]
 fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
     let mut s = SessionSettings {
-        recorded: Some(minipi_agent_protocol::RecordedSelection {
-            model: Some(minipi_agent_protocol::ModelIdentity {
+        recorded: Some(octarium_agent_protocol::RecordedSelection {
+            model: Some(octarium_agent_protocol::ModelIdentity {
                 provider: "physical".into(),
                 id: "answer".into(),
             }),
-            preceding_model_change: Some(minipi_agent_protocol::ModelIdentity {
+            preceding_model_change: Some(octarium_agent_protocol::ModelIdentity {
                 provider: "router".into(),
                 id: "auto".into(),
             }),
-            thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
+            thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
             has_messages: true,
         }),
         catalog_error: Some("settings could not be read".into()),
@@ -176,6 +176,6 @@ fn unreadable_catalog_leaves_saved_startup_resolution_to_pi() {
     assert_eq!(selected.model.unwrap().id, "local");
     assert_eq!(
         selected.thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::Max)
+        Some(octarium_agent_protocol::ThinkingLevel::Max)
     );
 }

@@ -20,8 +20,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, size,
 };
-use minipi_component::menu::DropdownMenu as _;
-use minipi_domain::workspace::DOCK_STATE_VERSION;
+use octarium_component::menu::DropdownMenu as _;
+use octarium_domain::workspace::DOCK_STATE_VERSION;
 
 use crate::{
     domain::settings::locale::SupportedLocale,
@@ -206,10 +206,10 @@ impl TabGroupRenderer for MaterialTabGroup {
                 let ix = *ix;
                 let selected = !group.is_collapsed() && Some(panel.panel_id(cx)) == displayed;
                 let title = panel_title(panel, window, cx);
-                let tab = minipi_component::pane_tabs::themed_dock_tab(
+                let tab = octarium_component::pane_tabs::themed_dock_tab(
                     visible_ix, selected, false, &tokens, cx,
                 );
-                tab.group(minipi_component::pane_tabs::dock_hover_group(
+                tab.group(octarium_component::pane_tabs::dock_hover_group(
                     panel.view().entity_id(),
                 ))
                 .set_position(visible_ix + 1, visible.len())
@@ -227,7 +227,7 @@ impl TabGroupRenderer for MaterialTabGroup {
                                 drag.set_drag_offset(offset);
                                 drag.set_preview_size(size(
                                     gpui_kit::rems(15.).to_pixels(window.rem_size()),
-                                    minipi_component::pane_tabs::PANE_ITEM_HEIGHT
+                                    octarium_component::pane_tabs::PANE_ITEM_HEIGHT
                                         .to_pixels(window.rem_size()),
                                 ));
                                 cx.new(|_| TabDragPreview {
@@ -267,7 +267,7 @@ impl TabGroupRenderer for MaterialTabGroup {
             .test_support()
             .flex_1()
             .min_w(px(32.))
-            .h(minipi_component::pane_tabs::PANE_CONTROL_HEIGHT)
+            .h(octarium_component::pane_tabs::PANE_CONTROL_HEIGHT)
             .rounded(theme::shape::CONTROL)
             .when(!group.is_collapsed() && group.is_droppable(), |space| {
                 space
@@ -293,7 +293,7 @@ impl TabGroupRenderer for MaterialTabGroup {
                     })
             });
 
-        minipi_component::pane_tabs::dock_tabs("tab-bar")
+        octarium_component::pane_tabs::dock_tabs("tab-bar")
             .px_2()
             .rounded_t(theme::shape::PANEL)
             .bg(tokens.surface_container_low)
@@ -382,8 +382,8 @@ fn toolbar(
     );
     let options_label = i18n.tr(MessageId::WorkspacePanelOptions, &[]);
     let close_label = i18n.tr(MessageId::WorkspaceCloseTab, &[]);
-    let new_session_label = minipi_component::shortcuts::AGENT_LABEL;
-    let new_terminal_label = minipi_component::shortcuts::TERMINAL_LABEL;
+    let new_session_label = octarium_component::shortcuts::AGENT_LABEL;
+    let new_terminal_label = octarium_component::shortcuts::TERMINAL_LABEL;
     let menu_zoom_label = zoom_label.clone();
 
     div()
@@ -404,7 +404,7 @@ fn toolbar(
                 bar.children(buttons.into_iter().map(|button| {
                     button
                         .with_size(gpui_kit::component::Size::Medium)
-                        .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                        .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
                         .ghost()
                         .tab_stop(false)
                 }))
@@ -412,7 +412,7 @@ fn toolbar(
         )
         .when(zoomed || toolbar_zoom, |bar| {
             bar.child(
-                minipi_component::controls::chrome_icon_action(
+                octarium_component::controls::chrome_icon_action(
                     "zoom",
                     if zoomed {
                         IconName::Minimize
@@ -421,7 +421,7 @@ fn toolbar(
                     },
                     zoom_label.clone(),
                 )
-                .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
                 .tab_stop(false)
                 .selected(zoomed)
                 .on_click({
@@ -432,12 +432,12 @@ fn toolbar(
         })
         .child(
             // One session affordance per tab group, immediately left of the menu.
-            minipi_component::controls::chrome_icon_action(
+            octarium_component::controls::chrome_icon_action(
                 "new-session",
                 IconName::Plus,
                 new_session_label,
             )
-            .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
             .primary()
             .on_click({
                 let owner = owner.clone();
@@ -448,12 +448,12 @@ fn toolbar(
             }),
         )
         .child(
-            minipi_component::controls::chrome_icon_action(
+            octarium_component::controls::chrome_icon_action(
                 "menu",
                 IconName::Ellipsis,
                 options_label.clone(),
             )
-            .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
             .tab_stop(false)
             .dropdown_menu_with_anchor(Anchor::TopRight, {
                 let owner = owner.clone();
@@ -499,7 +499,7 @@ impl Render for TabDragPreview {
         let tokens = MaterialTokens::current(cx);
         div()
             .w(gpui_kit::rems(15.))
-            .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .h(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
             .h_flex()
             .items_center()
             .px(theme::spacing::SM)

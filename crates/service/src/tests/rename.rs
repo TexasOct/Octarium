@@ -27,7 +27,7 @@ fn title_rejects_a_genuinely_registered_foreign_workspace_without_effects() {
     fs::create_dir(&foreign_root).unwrap();
     fs::write(foreign_root.join("source.txt"), b"foreign exact source\n").unwrap();
     fs::write(h.project_root.join("source.txt"), b"local exact source\n").unwrap();
-    let minipi_api::CommandResult::ProjectRegistered(project) = h
+    let octarium_api::CommandResult::ProjectRegistered(project) = h
         .worker
         .state
         .registry
@@ -137,7 +137,7 @@ fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("real close preparation")
@@ -201,7 +201,7 @@ fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::NotOpen)
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::NotOpen)
     );
     assert!(!h.worker.state.sessions.contains_key(&key.session));
     assert_eq!(h.trace.lock().unwrap().commands, commands);
@@ -224,8 +224,8 @@ fn title_refuses_real_starting_attached_and_closed_without_execution_effects() {
 
 fn refused_title(
     h: &mut Harness,
-    target: minipi_api::SessionKey,
-    retained: &minipi_api::SessionKey,
+    target: octarium_api::SessionKey,
+    retained: &octarium_api::SessionKey,
     code: ErrorCode,
 ) {
     let before = public_snapshot(h, retained);
@@ -262,7 +262,7 @@ fn refused_title(
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == code)
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == code)
     );
     assert_eq!(request.id(), &id);
     let after = public_snapshot(h, retained);
@@ -321,7 +321,7 @@ fn title_scope_and_real_preparations_refuse_without_mutation() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("real session preparation")
@@ -366,7 +366,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: minipi_api::commands::SessionOpenSource::Pathless,
+            source: octarium_api::commands::SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -390,7 +390,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
     );
     assert_eq!(
         initial.settings.local.as_ref().unwrap().thinking,
-        Some(minipi_api::commands::ThinkingChoice("high".into()))
+        Some(octarium_api::commands::ThinkingChoice("high".into()))
     );
     assert_eq!(
         initial
@@ -424,7 +424,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         h.worker.run_once();
         assert!(matches!(
             handle.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+            RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
         ));
         assert_eq!(handle.id(), &id);
         let snapshot = public_snapshot(&mut h, &key);
@@ -438,13 +438,13 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         assert_eq!(snapshot.settings.levels, initial.settings.levels);
         assert_eq!(snapshot.settings.context, initial.settings.context);
         let mut observed = false;
-        while let minipi_api::events::SubscriptionPoll::Event(event) =
+        while let octarium_api::events::SubscriptionPoll::Event(event) =
             bootstrap.subscription.try_poll().unwrap()
         {
             assert_eq!(event.cursor.service, cursor.service);
             assert_eq!(event.cursor.revision, cursor.revision + 1);
             cursor = event.cursor;
-            if let minipi_api::events::BackendEvent::SessionChanged(value) = event.value {
+            if let octarium_api::events::BackendEvent::SessionChanged(value) = event.value {
                 assert_eq!(value.key, key);
                 assert_eq!(value.summary.name.as_deref(), expected);
                 observed = true;
@@ -459,7 +459,7 @@ fn dormant_title_metadata_is_scoped_normalized_and_never_starts_runtime() {
         assert!(matches!(
             outcome.try_poll().unwrap(),
             RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                minipi_api::requests::RetainedOutcome::Command(Ok(_))
+                octarium_api::requests::RetainedOutcome::Command(Ok(_))
             )))
         ));
         assert_eq!(h.trace.lock().unwrap().commands, commands);
@@ -542,7 +542,7 @@ fn dormant_title_refuses_real_held_offline_history_then_accepts_new_request() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::Busy)
+        matches!(outcome.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::Busy)
     );
     assert!(h.trace.lock().unwrap().commands.is_empty());
 }
@@ -555,7 +555,7 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: minipi_api::commands::SessionOpenSource::Pathless,
+            source: octarium_api::commands::SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -583,7 +583,7 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     h.worker.run_once();
     assert!(matches!(
         slot.as_ref().unwrap().try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
     ));
     assert_eq!(h.command_count("set_session_name"), 1);
     let newer = h
@@ -602,7 +602,7 @@ fn controller_rename_version_invariant_has_canonical_request_owner() {
     assert_ne!(newer.id(), &version);
     assert!(matches!(
         slot.as_ref().unwrap().try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
     ));
     assert_eq!(
         public_snapshot(&mut h, &key).summary.name.as_deref(),

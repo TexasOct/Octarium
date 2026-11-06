@@ -10,7 +10,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_ui_framework::encode_panel_state;
+use octarium_ui_framework::encode_panel_state;
 
 use super::SessionPanel;
 use crate::{
@@ -197,7 +197,7 @@ impl SessionPanel {
             let keyboard_save = save.clone();
             let keyboard_focus = save_focus.clone();
             let confirm_save = save.clone();
-            minipi_component::dialog::surface(dialog, cx)
+            octarium_component::dialog::surface(dialog, cx)
                 .w(window.rem_size() * 27.5)
                 .title(title)
                 // Default confirmation uses the same validation as the input
@@ -226,7 +226,7 @@ impl SessionPanel {
                                 .child(label.clone()),
                         )
                         .child(
-                            minipi_component::input::input(&input_for_dialog)
+                            octarium_component::input::input(&input_for_dialog)
                                 .id("session-rename-input")
                                 .accessibility_id("session-rename-input")
                                 .aria_label(label)
@@ -243,11 +243,11 @@ impl SessionPanel {
                         ),
                 )
                 .footer(
-                    minipi_component::dialog::actions()
+                    octarium_component::dialog::actions()
                         .items_center()
                         .w_full()
                         .child(
-                            minipi_component::controls::button("cancel-session-rename")
+                            octarium_component::controls::button("cancel-session-rename")
                                 .ghost()
                                 .label(cancel_label)
                                 .on_click(move |_, window, cx| {
@@ -256,7 +256,7 @@ impl SessionPanel {
                                 }),
                         )
                         .child(
-                            minipi_component::controls::button("save-session-rename")
+                            octarium_component::controls::button("save-session-rename")
                                 .primary()
                                 .label(save_label)
                                 .on_click(move |_, window, cx| {
@@ -309,7 +309,7 @@ impl Panel for SessionPanel {
                     .and_then(|conversation| conversation.extension_title.clone()),
                 |title, text| {
                     title.tooltip(move |window, cx| {
-                        minipi_component::overlay::tooltip(text.clone()).build(window, cx)
+                        octarium_component::overlay::tooltip(text.clone()).build(window, cx)
                     })
                 },
             )

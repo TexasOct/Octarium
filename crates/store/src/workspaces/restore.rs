@@ -1,4 +1,4 @@
-use minipi_domain::{SessionId, workspace::WorkspaceRestoreResolver};
+use octarium_domain::{SessionId, workspace::WorkspaceRestoreResolver};
 
 use super::dock::{
     ValidatedWorkspaceSnapshot, WorkspaceRestoreError, WorkspaceSnapshot, WorkspaceSnapshotAdapter,

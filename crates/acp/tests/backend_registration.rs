@@ -5,21 +5,21 @@ mod history;
 mod queue;
 use std::time::{Duration, Instant};
 
-use minipi_acp::{agent, protocol::AcpAgentConfig};
-use minipi_agent_protocol::{AgentKey, AgentRegistry};
-use minipi_api::{
+use octarium_acp::{agent, protocol::AcpAgentConfig};
+use octarium_agent_protocol::{AgentKey, AgentRegistry};
+use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
 };
-use minipi_domain::{
+use octarium_domain::{
     ActivityKind, ActivityState, ConversationPhase,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
-use minipi_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
-use minipi_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
+use octarium_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
+use octarium_store::persistence::{DraftStore, UiMetadataStore, UiStateV3};
 
 #[test]
 fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_before_send() {
-    use minipi_domain::session::PromptImage;
+    use octarium_domain::session::PromptImage;
     for mode in ["complete", "images"] {
         let config = AcpAgentConfig::new("python3").args([
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
@@ -47,7 +47,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
                 );
             } else {
                 assert!(
-                    matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == minipi_api::ErrorCode::Rejected && error.detail.contains("ImagesUnsupported")),
+                    matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("ImagesUnsupported")),
                     "unsupported image: {result:?}"
                 );
                 let query = retry(|| {
@@ -79,7 +79,7 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
             });
             let result = oversized.wait_timeout(Duration::from_secs(5)).unwrap();
             assert!(
-                matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == minipi_api::ErrorCode::Rejected && error.detail.contains("ContentTooLarge")),
+                matches!(result, RequestPoll::Ready(Err(ref error)) if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("ContentTooLarge")),
                 "oversized prompt: {result:?}"
             );
         });
@@ -88,8 +88,8 @@ fn first_image_prompt_waits_for_discovery_and_backend_rejects_invalid_content_be
 
 #[test]
 fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_changing_settings() {
-    use minipi_api::identity::RuntimeLease;
-    use minipi_domain::session::permission::PermissionDecision;
+    use octarium_api::identity::RuntimeLease;
+    use octarium_domain::session::permission::PermissionDecision;
     for option in ["allow", "deny"] {
         let config = AcpAgentConfig::new("python3").args([
             format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
@@ -153,7 +153,7 @@ fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_ch
                 })
             });
             assert!(
-                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
             );
             let reply = retry(|| {
                 handle.command(Command::DecidePermission {
@@ -178,7 +178,7 @@ fn permissions_use_the_exact_live_lease_and_original_reply_completion_without_ch
                 })
             });
             assert!(
-                matches!(duplicate.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+                matches!(duplicate.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
             );
             loop {
                 let query = retry(|| {
@@ -219,15 +219,15 @@ fn registered_acp_bootstraps_and_delivers_the_first_prompt_without_a_model_catal
 #[ignore = "explicit installed Codex ACP and current-provider model request in a disposable workspace"]
 fn installed_codex_acp_registration_delivers_the_first_backend_prompt() {
     assert_first_prompt(
-        minipi_acp::codex_config(),
-        "This is a registration diagnostic in a disposable workspace. Execute exactly one shell command: printf minipi_acp_registration_probe. Do not inspect files, environment, configuration or network. Then briefly acknowledge completion.",
-        Some("minipi_acp_registration_probe"),
+        octarium_acp::codex_config(),
+        "This is a registration diagnostic in a disposable workspace. Execute exactly one shell command: printf octarium_acp_registration_probe. Do not inspect files, environment, configuration or network. Then briefly acknowledge completion.",
+        Some("octarium_acp_registration_probe"),
     );
 }
 
 fn with_workspace(
     config: AcpAgentConfig,
-    test: impl FnOnce(&minipi_api::BackendHandle, &minipi_api::WorkspaceKey),
+    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::WorkspaceKey),
 ) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("workspace");
@@ -257,7 +257,7 @@ fn with_workspace(
     );
     state.snapshots.insert(
         workspace.clone(),
-        minipi_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
+        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();
@@ -292,7 +292,7 @@ fn with_workspace(
 
 fn with_session(
     config: AcpAgentConfig,
-    test: impl FnOnce(&minipi_api::BackendHandle, &minipi_api::SessionKey),
+    test: impl FnOnce(&octarium_api::BackendHandle, &octarium_api::SessionKey),
 ) {
     with_workspace(config, |handle, workspace| {
         let created = retry(|| {
@@ -354,7 +354,7 @@ fn assert_first_prompt(config: AcpAgentConfig, prompt: &str, marker: Option<&str
             else {
                 panic!("session snapshot unavailable")
             };
-            let succeeded = snapshot.conversation.activities.values().any(|a| a.kind == ActivityKind::Tool && a.state == ActivityState::Succeeded && marker.is_none_or(|marker| a.output.as_ref().is_some_and(|output| output.iter().any(|block| matches!(block, minipi_domain::session::message::ContentBlock::Text(text) if text.contains(marker))))));
+            let succeeded = snapshot.conversation.activities.values().any(|a| a.kind == ActivityKind::Tool && a.state == ActivityState::Succeeded && marker.is_none_or(|marker| a.output.as_ref().is_some_and(|output| output.iter().any(|block| matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text.contains(marker))))));
             if snapshot.conversation.phase == ConversationPhase::Settled && succeeded {
                 break;
             }
@@ -369,9 +369,9 @@ fn assert_first_prompt(config: AcpAgentConfig, prompt: &str, marker: Option<&str
 }
 
 fn read_settings(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
-) -> minipi_api::snapshots::SettingsSnapshot {
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
+) -> octarium_api::snapshots::SettingsSnapshot {
     let query = retry(|| {
         handle.query(Query::Settings {
             session: session.clone(),
@@ -386,10 +386,10 @@ fn read_settings(
 }
 
 fn await_settings(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
-    ready: impl Fn(&minipi_api::snapshots::SettingsSnapshot) -> bool,
-) -> minipi_api::snapshots::SettingsSnapshot {
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
+    ready: impl Fn(&octarium_api::snapshots::SettingsSnapshot) -> bool,
+) -> octarium_api::snapshots::SettingsSnapshot {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let settings = read_settings(handle, session);
@@ -406,7 +406,7 @@ fn await_settings(
 
 #[test]
 fn explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation() {
-    use minipi_api::commands::{
+    use octarium_api::commands::{
         ModelChoice, SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice,
     };
     let config = AcpAgentConfig::new("python3").args([
@@ -470,7 +470,7 @@ fn explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mu
             })
         });
         assert!(
-            matches!(unfenced.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+            matches!(unfenced.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
         );
         let changed = retry(|| {
             handle.command(Command::Settings {
@@ -514,7 +514,7 @@ fn explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mu
             })
         });
         assert!(
-            matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+            matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
         );
         let fence = SessionSettingsFence::new(
             after.confirmed_lease.clone().unwrap(),
@@ -551,8 +551,8 @@ fn explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mu
 
 #[test]
 fn additional_session_options_are_live_fenced_mutations_not_offline_preferences() {
-    use minipi_api::commands::{SessionSettingsFence, SettingsChange, SettingsIntent};
-    use minipi_domain::session::settings::SessionOptionChange;
+    use octarium_api::commands::{SessionSettingsFence, SettingsChange, SettingsIntent};
+    use octarium_domain::session::settings::SessionOptionChange;
     for (mode, id, value) in [
         ("options", "config:fast-key", "true"),
         ("legacy-mode", "mode", "auto"),
@@ -586,7 +586,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(naked.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+                matches!(naked.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
             );
             let invalid = retry(|| {
                 handle.command(Command::Settings {
@@ -601,7 +601,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+                matches!(invalid.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
             );
             let changed = retry(|| {
                 handle.command(Command::Settings {
@@ -641,7 +641,7 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
                 })
             });
             assert!(
-                matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+                matches!(stale.wait_timeout(Duration::from_secs(3)).unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
             );
             let query = retry(|| {
                 handle.query(Query::Session {
@@ -658,12 +658,12 @@ fn additional_session_options_are_live_fenced_mutations_not_offline_preferences(
     }
 }
 
-fn retry<T>(mut operation: impl FnMut() -> Result<T, minipi_api::BackendError>) -> T {
+fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match operation() {
             Ok(value) => return value,
-            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
                 assert!(Instant::now() < until, "Backend admission remained busy");
                 std::thread::sleep(Duration::from_millis(2));
             }

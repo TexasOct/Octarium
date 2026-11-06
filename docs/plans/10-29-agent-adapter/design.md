@@ -3,7 +3,7 @@
 Desktop injects Pi and Codex registrations through
 `RuntimeDependencies::from_registry`. Backend's `AgentDirectory` owns agent
 lookup, project defaults, immutable session bindings, catalogs and host dispatch.
-The renamed `minipi-agent-protocol` supplies neutral vocabulary and ports only.
+The renamed `octarium-agent-protocol` supplies neutral vocabulary and ports only.
 [Codex](../../../crates/codex/README.md) is selectable, but selectable does not mean
 provider/native acceptance or practical feature parity. Backend and UI production dependency graphs exclude concrete adapters;
 explicit dev dependencies retain deliberate adapter fixtures. The shared fixture
@@ -13,11 +13,11 @@ library uses neutral requests and requires an injected catalog.
 | --- | --- |
 | [agent-protocol](../../../crates/agent-protocol/README.md) | Semantic identity, capabilities, intents/results, launch, profile/registry/factory and ports |
 | [Pi adapter](../../../crates/pi/src/agent.rs) | Native wire/process/storage/version policy and actual registration |
-| [desktop](../../../apps/minipi-desktop/src/agents/registration.rs) | Assemble and inject concrete registrations; forward typed requests/data |
+| [desktop](../../../apps/octarium-desktop/src/agents/registration.rs) | Assemble and inject concrete registrations; forward typed requests/data |
 | [Backend](../../../crates/backend/README.md#agent-dependency-boundary) | Original receipts, exact generations, saved openings, reservations and lifecycle scheduling |
 | Domain / API / UI | Normalized product facts, public service requests and retained presentation |
 
-The Rust dependency direction is `Backend -> minipi-agent-protocol <- adapter`, with
+The Rust dependency direction is `Backend -> octarium-agent-protocol <- adapter`, with
 Desktop injecting registrations and Backend selecting the session owner. The logical runtime path is
 Backend → agent port → the chosen implementation. Test-only adapter dependencies
 remain explicitly permitted; production neutrality does not require deleting
@@ -117,7 +117,7 @@ initial Codex App Server slice now has version-matched 0.165.0 schema evidence,
 actual installed initialize/thread smoke and deterministic Backend injection.
 It now uses persistent native threads, Backend-owned immutable native bindings
 and public resume hydration, and is registered in Desktop. The earlier
-MiniPi-owned transcript descriptors have been removed; public history does not
+Octarium-owned transcript descriptors have been removed; public history does not
 recover notification-only hook outcomes or usage observations. The explicit-release/native-resume control
 passes without changing production lifetime policy. Real provider/tool/approval
 acceptance remains separate; see the

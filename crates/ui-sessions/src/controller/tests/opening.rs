@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     ModelCapabilities, ModelCatalog, ModelCatalogReader, ModelIdentity, ThinkingLevel,
 };
-use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
+use octarium_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
 use serde_json::json;
 
 use super::{
@@ -172,7 +172,7 @@ fn held_initial_saved_read_preserves_explicit_choice_exact_rows_and_attached_sou
     deliver(&p, cx);
     assert!(matches!(
         original.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     assert_eq!(p.owner.runtime.lock().unwrap().start_calls, 0);
     assert_eq!(resource_entity(&p, &id).entity_id(), entity);
@@ -244,7 +244,7 @@ fn held_initial_saved_read_preserves_explicit_choice_exact_rows_and_attached_sou
     assert_eq!(p.controller.borrow().sessions[&id].open_token, token);
     assert_eq!(original.id(), &original_id);
     assert_eq!(p.owner.runtime.lock().unwrap().start_calls, 1);
-    let minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(delivered))) =
+    let octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(delivered))) =
         original.try_poll().unwrap()
     else {
         panic!("original held prompt must deliver through attachment")
@@ -890,7 +890,7 @@ fn delayed_saved_virtual_selection_resolves_in_both_worker_orders_before_one_pro
                 let mut data = catalog("b");
                 if registered {
                     data.models.push(
-                        serde_json::from_value::<minipi_agent_protocol::AvailableModel>(json!({
+                        serde_json::from_value::<octarium_agent_protocol::AvailableModel>(json!({
                             "provider":"router","id":"auto","name":"Router","reasoning":true
                         }))
                         .unwrap(),

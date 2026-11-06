@@ -1,1 +1,1 @@
-pub(super) use minipi_ui_message::image_viewer::*;
+pub(super) use octarium_ui_message::image_viewer::*;

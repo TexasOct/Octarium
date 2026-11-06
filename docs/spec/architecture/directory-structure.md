@@ -17,7 +17,7 @@ Current B5 work supersedes that historical six-member inventory: actual Cargo
 and the historical [decomposition plan](../../../.archive/10-04-extract-backend-capabilities/prd.md)
 govern the feature split. The user-directed shared test library adds the eighteenth
 member after the seventeen-package feature extraction. Later registrations of
-`minipi-ui-framework`, `minipi-ui-theme` and `minipi-component` extend that historical
+`octarium-ui-framework`, `octarium-ui-theme` and `octarium-component` extend that historical
 inventory; re-read Cargo metadata rather than hard-coding a member count. Do not recreate historical
 UI facades below to repair intentionally deferred production Desktop assembly.
 
@@ -25,36 +25,36 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 
 | Package | Location | Responsibility |
 | --- | --- | --- |
-| `minipi-desktop` | `apps/minipi-desktop` | `minipi-ui` binary, GPUI initialization, window/native launch wiring |
-| `minipi-client` | `apps/minipi-client` | Client connection layer: opening handshake and typed frame exchange for a future `RemoteBackend` |
-| `minipi-daemon` | `apps/minipi-daemon` | Local backend daemon: private socket, opening handshake and keepalive |
-| `minipi-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
-| `minipi-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
-| `minipi-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
-| `minipi-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
-| `minipi-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences |
-| `minipi-component` | `crates/ui-component` | Shared widgets built on `gpui-kit` and `minipi-ui-theme` |
-| `minipi-ui-framework` | `crates/ui-framework` | Dock hosting, panel registry, lossless layout adaptation, shared panel codec |
-| `minipi-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, retained editor highlight adapter |
-| `minipi-ui-files` | `crates/ui-files` | Retained file navigator/editor surfaces and the `SaveActiveFile` action |
+| `octarium-desktop` | `apps/octarium-desktop` | `octarium-ui` binary, GPUI initialization, window/native launch wiring |
+| `octarium-client` | `apps/octarium-client` | Client connection layer: opening handshake and typed frame exchange for a future `RemoteBackend` |
+| `octarium-daemon` | `apps/octarium-daemon` | Local backend daemon: private socket, opening handshake and keepalive |
+| `octarium-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
+| `octarium-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
+| `octarium-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
+| `octarium-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
+| `octarium-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences |
+| `octarium-component` | `crates/ui-component` | Shared widgets built on `gpui-kit` and `octarium-ui-theme` |
+| `octarium-ui-framework` | `crates/ui-framework` | Dock hosting, panel registry, lossless layout adaptation, shared panel codec |
+| `octarium-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, retained editor highlight adapter |
+| `octarium-ui-files` | `crates/ui-files` | Retained file navigator/editor surfaces and the `SaveActiveFile` action |
 
 The desktop is the sole default member. Preserve these commands and entry points:
 
 ```sh
-cargo run --locked --bin minipi-ui
-cargo build --bin minipi-ui --locked --offline
-cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline
-cargo test -p minipi-ui-theme --test native_input_width --locked --offline
+cargo run --locked --bin octarium-ui
+cargo build --bin octarium-ui --locked --offline
+cargo test -p octarium-ui-theme --test native_markdown_width --locked --offline
+cargo test -p octarium-ui-theme --test native_input_width --locked --offline
 ```
 
 ```rust
 // Desktop initializes Kit and themes before constructing the window.
 gpui_kit::init(cx);
-minipi_ui_theme::register_themes(cx);
-minipi_ui_app::launch::open_app(cx, close, build); // ui-app owns the window seam
+octarium_ui_theme::register_themes(cx);
+octarium_ui_app::launch::open_app(cx, close, build); // ui-app owns the window seam
 ```
 
-`minipi_ui_app::launch::open_app` is the application-owned seam onto the retained
+`octarium_ui_app::launch::open_app` is the application-owned seam onto the retained
 `AppView`; the framework installs the root and intercepts window close. UI
 descendants keep their restricted visibility. Backend feature modules export
 selected neutral types through their facades; private implementation paths are
@@ -76,8 +76,8 @@ not a cross-package API.
   `crates/ui-files/src/editor.rs`; backend owns file resource policy
   and `crates/backend/src/files/editor/io.rs`.
 - Persisted `AppearancePreference` and `ThemePreset` identities live in
-  `crates/domain/src/settings/appearance.rs`. The `minipi-ui-theme` traits supply
-  palette and presentation helpers, and `minipi-component` retains the shared
+  `crates/domain/src/settings/appearance.rs`. The `octarium-ui-theme` traits supply
+  palette and presentation helpers, and `octarium-component` retains the shared
   widgets; feature crates depend on both directly, with no re-export facade.
   Preserve their serde values, defaults and backend `UiStateV3`
   (`METADATA_VERSION = 3`). Dock wire types remain in backend and GPUI
@@ -109,7 +109,7 @@ not a cross-package API.
   deleted rather than retained as legacy alternatives. No scripts live under Rust
   `src/` or data-only `tests/fixtures/`. Pi loads `assets/app-bridge.mjs` by explicit
   path, not ambient extension discovery. `source-layout.test.mjs` guards these rules.
-  Shared agent intents/operations belong to `minipi-agent-protocol`; native command
+  Shared agent intents/operations belong to `octarium-agent-protocol`; native command
   names and image/prompt wire encoders belong to the implementing agent, not domain.
 - Pi/domain integration tests live in `crates/pi/tests/`, including
   the saved-entry and session-title fixtures. UI architecture checks live in
@@ -121,7 +121,7 @@ not a cross-package API.
   expression under the test-only performance module in
   `crates/ui-sessions/src/controller/tests.rs`; do not add another.
 - The `native_markdown_width` and `native_input_width` targets belong to
-  `minipi-ui-theme` with `harness = false` and read their source/width/theme inputs
+  `octarium-ui-theme` with `harness = false` and read their source/width/theme inputs
   from `crates/ui-theme/tests/`. Preserve those inputs.
 - Inherit existing runtime dependencies from the workspace without changing
   versions or features. UI's dev GPUI dependency stays exactly `=0.7.0` with
@@ -130,7 +130,7 @@ not a cross-package API.
 
 ### Test configuration across packages
 
-`minipi-test-support` centralizes shared fixtures. Feature consumers select it
+`octarium-test-support` centralizes shared fixtures. Feature consumers select it
 only through dev-dependencies and cfg(test) imports. Its headless default provides
 Backend composition/control, summary builders and performance observations; ui
 optionally selects Shared/Kit test initialization. Keep distinct initialization
@@ -182,20 +182,20 @@ cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked --offline
 cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
 cargo test --workspace --all-targets --locked --offline -- --test-threads=1
-cargo check -p minipi-domain -p minipi-pi -p minipi-backend -p minipi-i18n --all-targets --locked --offline
-cargo test -p minipi-domain -p minipi-pi -p minipi-backend -p minipi-i18n --all-targets --locked --offline -- --test-threads=1
-cargo tree -p minipi-domain -e normal,build,dev --locked --offline
-cargo tree -p minipi-pi -e normal,build,dev --locked --offline
-cargo tree -p minipi-backend -e normal,build,dev --locked --offline
-cargo tree -p minipi-i18n -e normal,build,dev --locked --offline
-cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
-cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1
+cargo check -p octarium-domain -p octarium-pi -p octarium-backend -p octarium-i18n --all-targets --locked --offline
+cargo test -p octarium-domain -p octarium-pi -p octarium-backend -p octarium-i18n --all-targets --locked --offline -- --test-threads=1
+cargo tree -p octarium-domain -e normal,build,dev --locked --offline
+cargo tree -p octarium-pi -e normal,build,dev --locked --offline
+cargo tree -p octarium-backend -e normal,build,dev --locked --offline
+cargo tree -p octarium-i18n -e normal,build,dev --locked --offline
+cargo test -p octarium-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
+cargo test -p octarium-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1
 node --test crates/pi/tests/node/offline-settings.test.mjs
 ```
 
 Offline checks require cached locked dependencies; SDK discovery requires Node
-on PATH or `MINIPI_NODE_PATH`. Keep one Cargo owner per checkout/target, actual
+on PATH or `OCTARIUM_NODE_PATH`. Keep one Cargo owner per checkout/target, actual
 exits and complete logs. Compare source/resource destinations, file modes,
 external lock records, test identities and assertions with the accepted live
 baseline. Preserve serialization, generation/command order, close policy,
@@ -204,7 +204,7 @@ selection and retained resource identities. Virtual-window acceptance follows
 
 ## 7. Wrong and correct
 
-Wrong: add `minipi-pi` as a dev dependency of domain to retain a protocol fixture.
+Wrong: add `octarium-pi` as a dev dependency of domain to retain a protocol fixture.
 Correct: keep pure reducer tests in domain and place the decoder/projection
 integration assertions in Pi's `tests/domain_projection.rs`.
 

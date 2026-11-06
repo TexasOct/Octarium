@@ -1,5 +1,5 @@
 //! UI commands translated by Desktop into its activated client writer.
-use minipi_domain::{
+use octarium_domain::{
     settings::{
         appearance::{AppearancePreference, ThemePreset},
         fonts::FontPreferences,
@@ -22,7 +22,7 @@ pub struct Preferences {
 pub struct StartupPreferences {
     pub preferences: Preferences,
     pub fonts: FontPreferences,
-    pub syntax: minipi_domain::settings::syntax::SyntaxThemePreferences,
+    pub syntax: octarium_domain::settings::syntax::SyntaxThemePreferences,
     pub diagnostic: Option<String>,
     pub metadata_changed: bool,
 }
@@ -65,7 +65,7 @@ pub trait ClientWriteEvents {
 pub struct WorkspaceLayoutCapture {
     pub workspace: WorkspaceId,
     pub dock: gpui_kit::component::dock::DockAreaState,
-    pub expanded_paths: Vec<minipi_domain::workspace::WorkspaceFileId>,
+    pub expanded_paths: Vec<octarium_domain::workspace::WorkspaceFileId>,
     pub session_width: f32,
     pub session_visible: bool,
     pub files_width: f32,
@@ -76,10 +76,10 @@ pub struct WorkspaceLayoutCapture {
 /// history merge against its prior record; absence here does not delete a tab.
 #[derive(Clone, Debug)]
 pub struct SessionCapture {
-    pub id: minipi_domain::SessionId,
-    pub summary: minipi_domain::SessionSummary,
+    pub id: octarium_domain::SessionId,
+    pub summary: octarium_domain::SessionSummary,
     pub prompt: String,
-    pub displayed: Option<minipi_api::snapshots::Selection>,
+    pub displayed: Option<octarium_api::snapshots::Selection>,
 }
 
 #[derive(Clone)]
@@ -98,8 +98,8 @@ pub trait WorkspaceCaptureWriter {
 /// Readable validated registry/navigation portion of startup. Activation and
 /// one-shot repaired-owner recovery remain capabilities of Desktop's owner.
 pub struct StartupWorkspaces {
-    pub projects: Vec<minipi_domain::workspace::ProjectMetadata>,
-    pub workspaces: Vec<minipi_domain::workspace::WorkspaceDefinition>,
+    pub projects: Vec<octarium_domain::workspace::ProjectMetadata>,
+    pub workspaces: Vec<octarium_domain::workspace::WorkspaceDefinition>,
     pub navigation: Navigation,
 }
 
@@ -123,7 +123,7 @@ pub use crate::hosting::SelectedFeatures;
 
 #[derive(Clone)]
 pub enum MaterialIntent {
-    Navigation(minipi_ui_workspace::navigation::NavigationIntent),
+    Navigation(octarium_ui_workspace::navigation::NavigationIntent),
     NewSession {
         target: gpui_kit::component::dock::NodeId,
     },
@@ -132,7 +132,7 @@ pub enum MaterialIntent {
     },
     NewTerminalAgent {
         target: gpui_kit::component::dock::NodeId,
-        kind: minipi_api::terminal_agents::TerminalAgentKind,
+        kind: octarium_api::terminal_agents::TerminalAgentKind,
     },
 }
 
@@ -145,8 +145,8 @@ pub struct MaterialCallbacks(pub std::rc::Rc<MaterialIntentSink>);
 /// Native partitions actual scoped discovery using canonical ownership; Root
 /// retains the full UI index independently of retained/open session resources.
 pub struct DiscoveredCatalog {
-    pub owned: Vec<minipi_domain::SessionSummary>,
-    pub unowned: Vec<minipi_domain::SessionSummary>,
+    pub owned: Vec<octarium_domain::SessionSummary>,
+    pub unowned: Vec<octarium_domain::SessionSummary>,
 }
 pub type CatalogSink = std::rc::Rc<dyn Fn(DiscoveredCatalog, &mut gpui_kit::App)>;
 
@@ -217,19 +217,19 @@ impl CloseFailureReason {
             Self::PartialTeardown => "partial_teardown",
         }
     }
-    pub fn from_backend_code(code: minipi_api::ErrorCode) -> Self {
+    pub fn from_backend_code(code: octarium_api::ErrorCode) -> Self {
         match code {
-            minipi_api::ErrorCode::DeadlineExceeded => Self::DeadlineExceeded,
-            minipi_api::ErrorCode::WorkerFailed => Self::WorkerFailed,
-            minipi_api::ErrorCode::Busy => Self::Busy,
-            minipi_api::ErrorCode::Closed => Self::Closed,
-            minipi_api::ErrorCode::StaleService
-            | minipi_api::ErrorCode::StaleGeneration
-            | minipi_api::ErrorCode::StaleRevision => Self::Superseded,
-            minipi_api::ErrorCode::ReadFailed => Self::ReadFailed,
-            minipi_api::ErrorCode::WriteFailed => Self::WriteFailed,
-            minipi_api::ErrorCode::PartialTeardown => Self::PartialTeardown,
-            minipi_api::ErrorCode::Rejected => Self::Rejected,
+            octarium_api::ErrorCode::DeadlineExceeded => Self::DeadlineExceeded,
+            octarium_api::ErrorCode::WorkerFailed => Self::WorkerFailed,
+            octarium_api::ErrorCode::Busy => Self::Busy,
+            octarium_api::ErrorCode::Closed => Self::Closed,
+            octarium_api::ErrorCode::StaleService
+            | octarium_api::ErrorCode::StaleGeneration
+            | octarium_api::ErrorCode::StaleRevision => Self::Superseded,
+            octarium_api::ErrorCode::ReadFailed => Self::ReadFailed,
+            octarium_api::ErrorCode::WriteFailed => Self::WriteFailed,
+            octarium_api::ErrorCode::PartialTeardown => Self::PartialTeardown,
+            octarium_api::ErrorCode::Rejected => Self::Rejected,
             _ => Self::Unknown,
         }
     }
@@ -341,9 +341,9 @@ pub trait NativeWindowResources:
 
 #[derive(Clone)]
 pub struct NavigationRemoval {
-    pub authority: Option<minipi_api::commands::CapturedRegistryAuthority>,
-    pub workspaces: Vec<minipi_domain::workspace::WorkspaceDefinition>,
-    pub project: Option<minipi_domain::workspace::ProjectMetadata>,
+    pub authority: Option<octarium_api::commands::CapturedRegistryAuthority>,
+    pub workspaces: Vec<octarium_domain::workspace::WorkspaceDefinition>,
+    pub project: Option<octarium_domain::workspace::ProjectMetadata>,
 }
 
 #[derive(Debug)]
@@ -364,14 +364,14 @@ impl NavigationRemovalFailure {
 /// original resources, without exposing their mutable authority.
 pub trait DiscoveryRequest<R>: 'static {
     fn poll(&mut self, resources: &R) -> Result<Option<DiscoveryReadback>, String>;
-    fn cancel(&mut self) -> Result<minipi_api::Cancellation, String>;
+    fn cancel(&mut self) -> Result<octarium_api::Cancellation, String>;
 }
 
 /// Session-free project settings read. The application runs this future on its
 /// background executor; constructing it must not acquire/create a workspace.
 pub type ProjectSettingsRead = std::pin::Pin<
     Box<
-        dyn std::future::Future<Output = Result<minipi_api::snapshots::SettingsSnapshot, String>>
+        dyn std::future::Future<Output = Result<octarium_api::snapshots::SettingsSnapshot, String>>
             + Send,
     >,
 >;
@@ -412,11 +412,11 @@ pub trait SessionDiscovery: Sized + 'static {
 /// constructors. No mutable backend owner is exposed to the root.
 pub trait SelectedBinding<R> {
     fn workspace_root(&self) -> &std::path::Path;
-    type TerminalFactory: minipi_ui_terminal::runtime::TerminalFactory;
+    type TerminalFactory: octarium_ui_terminal::runtime::TerminalFactory;
     fn terminal_factory(
         &self,
         resources: &R,
-        terminal: &minipi_domain::workspace::WorkspaceTerminalId,
+        terminal: &octarium_domain::workspace::WorkspaceTerminalId,
     ) -> Result<Self::TerminalFactory, String>;
     fn construct_selected(
         &self,
@@ -430,33 +430,33 @@ pub trait SelectedBinding<R> {
 }
 
 pub type SessionRegistrationRead = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<minipi_domain::SessionSummary, String>> + Send>,
+    Box<dyn std::future::Future<Output = Result<octarium_domain::SessionSummary, String>> + Send>,
 >;
 
 pub trait SessionRegistration {
     /// Adopt only the already admitted identity into the host's presentation cache.
     fn adopt_registered_session(
         &mut self,
-        _workspace: &minipi_api::WorkspaceKey,
-        _summary: &minipi_domain::SessionSummary,
+        _workspace: &octarium_api::WorkspaceKey,
+        _summary: &octarium_domain::SessionSummary,
     ) -> Result<(), String> {
         Ok(())
     }
     /// Capture admission only; production persistence executes off the UI thread.
     fn begin_register_new_session(
         &mut self,
-        workspace: &minipi_api::WorkspaceKey,
-        occupied: &[minipi_domain::SessionId],
-        _initial: Option<minipi_api::commands::SessionInitialState>,
+        workspace: &octarium_api::WorkspaceKey,
+        occupied: &[octarium_domain::SessionId],
+        _initial: Option<octarium_api::commands::SessionInitialState>,
     ) -> Result<SessionRegistrationRead, String> {
         let result = self.register_new_session(workspace, occupied);
         Ok(Box::pin(async move { result }))
     }
     fn register_new_session(
         &mut self,
-        workspace: &minipi_api::WorkspaceKey,
-        occupied: &[minipi_domain::SessionId],
-    ) -> Result<minipi_domain::SessionSummary, String>;
+        workspace: &octarium_api::WorkspaceKey,
+        occupied: &[octarium_domain::SessionId],
+    ) -> Result<octarium_domain::SessionSummary, String>;
 }
 
 /// Durable registry work and retained acquisition; ordinary selection never releases.
@@ -471,7 +471,7 @@ pub enum NavigationOperation {
         name: String,
     },
     Rename {
-        target: minipi_ui_workspace::navigation::NavigationRenameTarget,
+        target: octarium_ui_workspace::navigation::NavigationRenameTarget,
         name: String,
     },
 }

@@ -1,6 +1,6 @@
 //! Queued input owns a history-replacement fence, not the active turn's tail.
-use minipi_api::commands::PromptMode;
-use minipi_domain::session::{
+use octarium_api::commands::PromptMode;
+use octarium_domain::session::{
     conversation::HistoryApplyMode, event::SessionEvent, history::HistoryBatch,
 };
 
@@ -8,10 +8,10 @@ use super::*;
 
 fn admit(
     h: &mut Harness,
-    key: &minipi_api::identity::SessionKey,
+    key: &octarium_api::identity::SessionKey,
     mode: PromptMode,
     text: &str,
-) -> minipi_api::RequestHandle<CommandResult> {
+) -> octarium_api::RequestHandle<CommandResult> {
     let handle = h
         .backend
         .command(Command::Prompt {

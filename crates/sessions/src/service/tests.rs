@@ -12,9 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::RecordedSelection;
-use minipi_api::identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey};
-use minipi_domain::workspace::WorkspaceId;
+use octarium_agent_protocol::RecordedSelection;
+use octarium_api::identity::{BackendId, RuntimeLease, ServiceId, WorkspaceKey};
+use octarium_domain::workspace::WorkspaceId;
 
 use super::{
     ExecutionFeedback, ExecutionReady, RetiringStart, RoutedExecutionEvent, RuntimeService,
@@ -62,7 +62,7 @@ struct FakeRuntime {
     next_generation: u64,
     start_calls: usize,
     startup_selections: Vec<(SessionId, RecordedSelection)>,
-    launches: Vec<minipi_agent_protocol::AgentLaunchRequest>,
+    launches: Vec<octarium_agent_protocol::AgentLaunchRequest>,
     start_error: Option<String>,
     native_file: Option<std::path::PathBuf>,
     stop_outcome: Option<RuntimeStopOutcome>,
@@ -82,7 +82,7 @@ struct FakeRuntime {
     refuse_dispatch_hold: bool,
     dispatch_holds: Arc<std::sync::atomic::AtomicUsize>,
     send_dispatch_holds: Vec<(&'static str, usize)>,
-    dispatch_gate: minipi_agent_protocol::QueueDispatchGate,
+    dispatch_gate: octarium_agent_protocol::QueueDispatchGate,
 }
 
 impl FakeRuntime {
@@ -97,30 +97,30 @@ impl FakeRuntime {
     }
 }
 
-impl minipi_agent_protocol::QueueCustody for FakeRuntime {
+impl octarium_agent_protocol::QueueCustody for FakeRuntime {
     fn dispatch_policy(
         &mut self,
         _: &SessionId,
         _: u64,
-    ) -> minipi_agent_protocol::QueueDispatchPolicy {
+    ) -> octarium_agent_protocol::QueueDispatchPolicy {
         if self.host_managed_queue {
-            minipi_agent_protocol::QueueDispatchPolicy::HostManaged
+            octarium_agent_protocol::QueueDispatchPolicy::HostManaged
         } else {
-            minipi_agent_protocol::QueueDispatchPolicy::Remote
+            octarium_agent_protocol::QueueDispatchPolicy::Remote
         }
     }
     fn hold_dispatch(
         &mut self,
         id: &SessionId,
         generation: u64,
-    ) -> Option<minipi_agent_protocol::QueueDispatchHold> {
+    ) -> Option<octarium_agent_protocol::QueueDispatchHold> {
         use std::sync::atomic::Ordering;
         if self.refuse_dispatch_hold || self.running.get(id) != Some(&generation) {
             return None;
         }
         let held = self.dispatch_holds.clone();
         held.fetch_add(1, Ordering::SeqCst);
-        Some(minipi_agent_protocol::QueueDispatchHold::new(move || {
+        Some(octarium_agent_protocol::QueueDispatchHold::new(move || {
             held.fetch_sub(1, Ordering::SeqCst);
         }))
     }
@@ -128,7 +128,7 @@ impl minipi_agent_protocol::QueueCustody for FakeRuntime {
         &mut self,
         id: &SessionId,
         generation: u64,
-    ) -> Option<minipi_agent_protocol::QueueDispatchGate> {
+    ) -> Option<octarium_agent_protocol::QueueDispatchGate> {
         (self.host_managed_queue && self.running.get(id) == Some(&generation))
             .then(|| self.dispatch_gate.clone())
     }
@@ -136,9 +136,9 @@ impl minipi_agent_protocol::QueueCustody for FakeRuntime {
         &mut self,
         id: &SessionId,
         generation: u64,
-        _: &minipi_agent_protocol::Receipt,
-        intent: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        _: &octarium_agent_protocol::Receipt,
+        intent: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         if self.running.get(id) != Some(&generation) {
             return Err(RuntimeCommandError::NotRunning {
                 session_id: id.clone(),
@@ -160,7 +160,7 @@ impl minipi_agent_protocol::QueueCustody for FakeRuntime {
 }
 
 impl super::RuntimeAdapter for FakeRuntime {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         if self.custody_unavailable {
             None
         } else {
@@ -190,12 +190,12 @@ impl super::RuntimeAdapter for FakeRuntime {
 
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let mut native = crate::test_support::native_identity(&request);
         if let Some(path) = &self.native_file {
-            native.locator = minipi_agent_protocol::NativeSessionRef::file(path);
+            native.locator = octarium_agent_protocol::NativeSessionRef::file(path);
         }
         self.launches.push(request.clone());
         let session_id = request.session;
@@ -219,8 +219,8 @@ impl super::RuntimeAdapter for FakeRuntime {
             self.running.insert(session_id, self.next_generation);
             Ok(self.next_generation)
         })()
-        .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
-        .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
+        .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
+        .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",
             reason: "unknown",
@@ -230,14 +230,14 @@ impl super::RuntimeAdapter for FakeRuntime {
     fn send(
         &mut self,
         _session_id: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         self.send_dispatch_holds.push((
             command.name(),
             self.dispatch_holds
                 .load(std::sync::atomic::Ordering::SeqCst),
         ));
-        if let minipi_agent_protocol::SessionIntent::Prompt { text, .. } = &command {
+        if let octarium_agent_protocol::SessionIntent::Prompt { text, .. } = &command {
             self.semantic_prompt_texts.push(text.clone());
         }
         let command = crate::pi::agent::commands::encode_intent(command)?;
@@ -247,12 +247,12 @@ impl super::RuntimeAdapter for FakeRuntime {
         }
         self.ordinary_commands.push(command);
         if self.distinct_command_ids {
-            Ok(minipi_agent_protocol::Receipt::new(format!(
+            Ok(octarium_agent_protocol::Receipt::new(format!(
                 "extension-control-{}",
                 self.ordinary_commands.len()
             )))
         } else {
-            Ok(minipi_agent_protocol::Receipt::new(
+            Ok(octarium_agent_protocol::Receipt::new(
                 "fake-request".to_owned(),
             ))
         }
@@ -281,7 +281,7 @@ impl super::RuntimeAdapter for FakeRuntime {
     fn extension_response_typed(
         &mut self,
         session_id: &SessionId,
-        response: minipi_agent_protocol::ExtensionReply,
+        response: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         let response: crate::pi::protocol::ExtensionUiResponse = response.into();
 
@@ -307,7 +307,7 @@ impl super::RuntimeAdapter for FakeRuntime {
 struct Harness {
     service: RuntimeService<FakeRuntime>,
     jobs: JobQueue,
-    request_sequence: minipi_api::requests::RequestSequence,
+    request_sequence: octarium_api::requests::RequestSequence,
     /// Owned session root so the start worker's directory creation succeeds.
     _root: tempfile::TempDir,
 }
@@ -318,8 +318,8 @@ fn admitted_queue_owner(
     h: &mut Harness,
     lease: &RuntimeLease,
     deadline: Instant,
-) -> minipi_api::requests::RequestHandle<()> {
-    let (queue, _receiver) = minipi_api::requests::RequestQueue::<(), ()>::bounded_with_sequence(
+) -> octarium_api::requests::RequestHandle<()> {
+    let (queue, _receiver) = octarium_api::requests::RequestQueue::<(), ()>::bounded_with_sequence(
         h.request_sequence.clone(),
         std::num::NonZeroUsize::new(1).unwrap(),
     );
@@ -342,7 +342,7 @@ impl Harness {
         Self {
             service,
             jobs,
-            request_sequence: minipi_api::requests::RequestSequence::new(service_id()),
+            request_sequence: octarium_api::requests::RequestSequence::new(service_id()),
             _root: root,
         }
     }
@@ -419,7 +419,7 @@ fn summary(id: &str) -> SessionSummary {
 
 fn exited(id: &SessionId, generation: u64) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Exited { code: Some(0) },
@@ -432,7 +432,7 @@ fn response(id: &SessionId, generation: u64, request: &str) -> RuntimeEvent {
     let raw = serde_json::json!({"type": "response", "id": request, "success": true});
     let decoded = crate::pi::protocol::decode_record(raw);
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(decoded),
@@ -452,7 +452,7 @@ impl<A: super::RuntimeAdapter + 'static> RuntimeService<A> {
 mod unsubmitted_exact_stop {
     use std::time::Instant;
 
-    use minipi_api::ErrorCode;
+    use octarium_api::ErrorCode;
 
     use super::{Arc, Duration, Harness, SessionId};
 

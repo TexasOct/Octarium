@@ -1,8 +1,8 @@
 //! Stream rendering, synchronization and viewport restoration; no session host access.
 pub use input as transcript_input;
-use minipi_domain as domain;
-use minipi_i18n as i18n;
-use minipi_ui_theme as theme;
+use octarium_domain as domain;
+use octarium_i18n as i18n;
+use octarium_ui_theme as theme;
 pub mod content;
 mod document;
 pub mod groups;
@@ -35,8 +35,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use minipi_domain::session::message::ExtensionNotificationLevel;
-use minipi_ui_text::markdown::{FileOpenHost, FileOpenSink};
+use octarium_domain::session::message::ExtensionNotificationLevel;
+use octarium_ui_text::markdown::{FileOpenHost, FileOpenSink};
 
 use self::{
     information::FrameStamp,
@@ -68,7 +68,7 @@ pub struct ConversationRender<'a> {
     pub locale: &'a locale::SessionLocale,
     pub focus: &'a gpui_kit::FocusHandle,
     pub file_open: Option<&'a FileOpenSink>,
-    pub file_images: Option<&'a minipi_ui_text::image::ImageLoader>,
+    pub file_images: Option<&'a octarium_ui_text::image::ImageLoader>,
     pub events: TranscriptEvents,
     pub expanded: DisclosureRead,
     pub retry_enabled: bool,

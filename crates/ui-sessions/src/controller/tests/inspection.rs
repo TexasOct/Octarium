@@ -1,4 +1,4 @@
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentEvent, SubagentInspectionRequest, SubagentInspectionTarget, SubagentSnapshot,
     observation::{ObservationEvent, ObservationInspectRequest},
 };
@@ -190,7 +190,7 @@ fn answer(
     }
 }
 fn positive() -> Value {
-    json!({"commands":[{"name":"minipi-subagents-inspect","source":"extension","description":"inspect","sourceInfo":{"path":"installed"}}]})
+    json!({"commands":[{"name":"octarium-subagents-inspect","source":"extension","description":"inspect","sourceInfo":{"path":"installed"}}]})
 }
 fn prompt_count(probe: &Probe) -> usize {
     probe
@@ -239,8 +239,8 @@ fn draft_parity(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
 }
 
 /// Runs one typed Backend command to its receipt.
-fn backend_command(probe: &Probe, command: minipi_api::Command) -> minipi_api::CommandResult {
-    use minipi_api::Backend as _;
+fn backend_command(probe: &Probe, command: octarium_api::Command) -> octarium_api::CommandResult {
+    use octarium_api::Backend as _;
     let request = probe
         .owner
         .backend
@@ -250,12 +250,12 @@ fn backend_command(probe: &Probe, command: minipi_api::Command) -> minipi_api::C
     loop {
         probe.controller.borrow_mut().step();
         match request.try_poll().expect("retained command") {
-            minipi_api::RequestPoll::Pending => {
+            octarium_api::RequestPoll::Pending => {
                 assert!(Instant::now() < deadline, "the Backend command completed");
                 std::thread::yield_now();
             }
-            minipi_api::RequestPoll::Ready(Ok(result)) => return result,
-            minipi_api::RequestPoll::Ready(Err(error)) => {
+            octarium_api::RequestPoll::Ready(Ok(result)) => return result,
+            octarium_api::RequestPoll::Ready(Err(error)) => {
                 panic!("the Backend refused the command: {error:?}")
             }
         }
@@ -317,11 +317,11 @@ fn missing_malformed_failed_and_wrong_source_discovery_never_send_prompt(cx: &mu
         (false, positive()),
         (
             true,
-            json!({"commands":[{"name":"minipi-subagents-inspect","source":"prompt"}]}),
+            json!({"commands":[{"name":"octarium-subagents-inspect","source":"prompt"}]}),
         ),
         (
             true,
-            json!({"commands":[{"name":"minipi-subagents-inspect"}]}),
+            json!({"commands":[{"name":"octarium-subagents-inspect"}]}),
         ),
     ] {
         let request = inspect(&probe, &id, cx);
@@ -539,11 +539,11 @@ fn transport_backpressure_and_workspace_preparation_send_no_inspection(cx: &mut 
     // prompt reaches Pi.
     let prepared = backend_command(
         &probe,
-        minipi_api::Command::PrepareWorkspaceRelease {
+        octarium_api::Command::PrepareWorkspaceRelease {
             workspace: probe.owner.workspace.clone(),
         },
     );
-    let minipi_api::CommandResult::Prepared(preparation) = prepared else {
+    let octarium_api::CommandResult::Prepared(preparation) = prepared else {
         panic!("an actual workspace release preparation");
     };
     drain_all(&probe, cx);
@@ -551,13 +551,13 @@ fn transport_backpressure_and_workspace_preparation_send_no_inspection(cx: &mut 
     assert_eq!(prompt_count(&probe), 0);
     let cancelled = backend_command(
         &probe,
-        minipi_api::Command::CancelWorkspaceRelease {
+        octarium_api::Command::CancelWorkspaceRelease {
             token: preparation.token,
         },
     );
     assert!(matches!(
         cancelled,
-        minipi_api::CommandResult::Applied { .. }
+        octarium_api::CommandResult::Applied { .. }
     ));
     drain_all(&probe, cx);
     draft_parity(&probe, &id, cx);
@@ -565,7 +565,7 @@ fn transport_backpressure_and_workspace_preparation_send_no_inspection(cx: &mut 
 
 #[gpui_kit::test]
 fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestAppContext) {
-    use minipi_api::{Backend as _, Query, QueryResult, RequestPoll};
+    use octarium_api::{Backend as _, Query, QueryResult, RequestPoll};
     fn query(probe: &Probe, query: Query) -> QueryResult {
         let handle = probe
             .owner
@@ -653,7 +653,7 @@ fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestA
                 request: original.clone()
             }
         ),
-        QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Pending(_))
+        QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Pending(_))
     ));
     probe
         .controller
@@ -679,9 +679,9 @@ fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestA
                 request: original.clone()
             }
         ),
-        QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(
-            minipi_api::BackendError {
-                code: minipi_api::ErrorCode::NotRunning,
+        QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(
+            octarium_api::BackendError {
+                code: octarium_api::ErrorCode::NotRunning,
                 ..
             }
         )))
@@ -719,9 +719,9 @@ fn inspection_sink_is_weak_and_exit_retirement_discards_discovery(cx: &mut TestA
     );
     assert!(matches!(
         query(&probe, Query::RequestOutcome { request: original }),
-        QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(
-            minipi_api::BackendError {
-                code: minipi_api::ErrorCode::NotRunning,
+        QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(
+            octarium_api::BackendError {
+                code: octarium_api::ErrorCode::NotRunning,
                 ..
             }
         )))
@@ -902,7 +902,7 @@ fn final_dispatch_rechecks_registration_barrier(cx: &mut TestAppContext) {
 fn backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy_jobs(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::{Command, CommandResult};
+    use octarium_api::{Command, CommandResult};
 
     use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
@@ -952,7 +952,7 @@ fn backend_inspection_uses_typed_dispatch_and_original_completion_without_legacy
 
 #[gpui_kit::test]
 fn backend_inspection_deadline_completion_preserves_ui_drafts(cx: &mut TestAppContext) {
-    use minipi_api::{BackendError, Command, CommandResult, ErrorCode};
+    use octarium_api::{BackendError, Command, CommandResult, ErrorCode};
 
     use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);

@@ -9,7 +9,7 @@ fn monitoring_stream_admission_rejects_regression_retired_attempt_and_foreign_ta
     source.backend.next();
     let SubagentInspectionRequest::Observation(request) =
         surface.read_with(cx, |s, _| s.request.clone().unwrap());
-    let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let mut raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
         "stream":{"attempt":"first","sequence":2,"sessionId":"child","messages":[{"key":"one","role":"assistant","kind":"text","text":"answer","phase":"streaming"}]}});
     for (attempt, revision, sequence, node, expected) in [
@@ -96,7 +96,7 @@ fn monitoring_dirty_in_flight_drains_once_and_idle_close_reconnect_are_event_dri
     );
     let reply_for = |request: &SubagentInspectionRequest, revision| {
         let SubagentInspectionRequest::Observation(request) = request;
-        let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":revision,
+        let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":revision,
             "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
             "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
             "stream":{"attempt":"attempt","sequence":revision,"sessionId":"child","messages":[{"key":"text","role":"assistant","kind":"text","text":"live answer","phase":"streaming"}]}});
@@ -213,7 +213,7 @@ fn execution_failure_remains_visible_when_canonical_history_recovers_projection_
     let SubagentInspectionRequest::Observation(request) =
         surface.read_with(cx, |s, _| s.request.clone().unwrap());
     source.backend.next();
-    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "status":"failed","executionError":"Subagent timed out after 1800000ms.",
         "fields":{"task":"absent","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
@@ -320,7 +320,7 @@ fn assert_multiblock_copy_handoff(cx: &mut TestAppContext, thinking: bool) {
             "rawMessage":envelope,"content":[block],"canonicalId":"canonical","phase":"complete"})
         })
         .collect();
-    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "status":"failed","executionError":"Attempt A execution failed",
         "fields":{"task":"absent","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
@@ -430,7 +430,7 @@ fn monitoring_canonical_id_merge_and_history_failure_keep_good_batch(cx: &mut Te
         surface.read_with(cx, |s, _| s.request.clone().unwrap());
     source.backend.next();
     let entry = json!({"type":"message","id":"canonical","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"committed"}]}});
-    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[{"kind":"text","role":"assistant","text":"compatibility duplicate"}],
         "fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
         "history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"error":"Native monitoring failed; Refresh to retry","truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
@@ -475,7 +475,7 @@ fn monitoring_history_before_commit_mapping_keeps_coherent_capture_until_exact_i
     source.backend.next();
     let SubagentInspectionRequest::Observation(request) =
         surface.read_with(cx, |s, _| s.request.clone().unwrap());
-    let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let mut raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
         "history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},
         "stream":{"attempt":"a","sequence":1,"sessionId":"child","messages":[{"key":"one","role":"assistant","kind":"text","text":"answer","phase":"complete"}]}});

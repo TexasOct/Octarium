@@ -47,7 +47,7 @@ fn captured_session_override_reaches_actual_host_discovery() {
     services.metadata_store.save(&state).unwrap();
     let mut unselected = services.open_backend(None).unwrap();
     assert!(unselected.handle().is_none());
-    let key = minipi_api::WorkspaceKey {
+    let key = octarium_api::WorkspaceKey {
         backend: unselected.backend_id().clone(),
         workspace,
     };
@@ -62,11 +62,11 @@ fn captured_session_override_reaches_actual_host_discovery() {
     let request = host
         .handle()
         .unwrap()
-        .query(minipi_api::Query::DiscoverSessions {
+        .query(octarium_api::Query::DiscoverSessions {
             workspace: key.clone(),
         })
         .unwrap();
-    let minipi_api::RequestPoll::Ready(Ok(minipi_api::QueryResult::Sessions(records))) =
+    let octarium_api::RequestPoll::Ready(Ok(octarium_api::QueryResult::Sessions(records))) =
         request.wait_timeout(Duration::from_secs(2)).unwrap()
     else {
         panic!("configured discovery did not finish");

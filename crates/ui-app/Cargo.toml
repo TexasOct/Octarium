@@ -1,35 +1,35 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-app"
+name              = "octarium-ui-app"
 version.workspace = true
 
 [dependencies]
 gpui-kit.workspace            = true
-minipi-api.workspace          = true
-minipi-component.workspace    = true
-minipi-domain.workspace       = true
-minipi-i18n.workspace         = true
-minipi-logging.workspace      = true
-minipi-ui-composer.workspace  = true
-minipi-ui-files.workspace     = true
-minipi-ui-framework.workspace = true
-minipi-ui-sessions.workspace  = true
-minipi-ui-settings.workspace  = true
-minipi-ui-shell.workspace     = true
-minipi-ui-subagents.workspace = true
-minipi-ui-syntax.workspace    = true
-minipi-ui-terminal.workspace  = true
-minipi-ui-theme.workspace     = true
-minipi-ui-workspace.workspace = true
+octarium-api.workspace          = true
+octarium-component.workspace    = true
+octarium-domain.workspace       = true
+octarium-i18n.workspace         = true
+octarium-logging.workspace      = true
+octarium-ui-composer.workspace  = true
+octarium-ui-files.workspace     = true
+octarium-ui-framework.workspace = true
+octarium-ui-sessions.workspace  = true
+octarium-ui-settings.workspace  = true
+octarium-ui-shell.workspace     = true
+octarium-ui-subagents.workspace = true
+octarium-ui-syntax.workspace    = true
+octarium-ui-terminal.workspace  = true
+octarium-ui-theme.workspace     = true
+octarium-ui-workspace.workspace = true
 
 [dev-dependencies]
 alacritty_terminal.workspace = true
 anyhow.workspace             = true
 gpui-kit                     = { workspace = true, features = ["test-support"] }
-minipi-agent-protocol.workspace       = true
-minipi-service.workspace     = true
-minipi-sessions.workspace    = true
-minipi-store.workspace = true
-minipi-pi.workspace          = true
+octarium-agent-protocol.workspace       = true
+octarium-service.workspace     = true
+octarium-sessions.workspace    = true
+octarium-store.workspace = true
+octarium-pi.workspace          = true
 serde_json.workspace         = true
 tempfile.workspace           = true

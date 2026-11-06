@@ -1,4 +1,4 @@
-use minipi_api::{Backend as _, commands::ExtensionAnswer};
+use octarium_api::{Backend as _, commands::ExtensionAnswer};
 
 use super::{
     CloseRequest, CommandFeedback, ConversationPhase, Duration, ExtensionMethod, ExtensionRequest,
@@ -15,14 +15,14 @@ fn attach(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: &Sessi
 /// Backend-owned idle grace these cases drive.
 ///
 /// Settlement, the grace deadline and the exact-stop reservation all live in
-/// `minipi_service::idle` and use real time, so the fixture supplies a
+/// `octarium_service::idle` and use real time, so the fixture supplies a
 /// millisecond policy instead of a wall-clock wait.
 fn idle_probe(cx: &mut TestAppContext) -> (super::Probe, &mut gpui_kit::VisualTestContext) {
     probe_with_lifetime(
         cx,
-        minipi_api::LocalLifetimePolicy {
+        octarium_api::LocalLifetimePolicy {
             idle_grace: Duration::from_millis(2),
-            ..minipi_api::LocalLifetimePolicy::desktop()
+            ..octarium_api::LocalLifetimePolicy::desktop()
         },
     )
 }
@@ -33,8 +33,8 @@ fn job_count(probe: &super::Probe) -> usize {
 
 fn stop_observation(
     probe: &super::Probe,
-    lease: &minipi_api::identity::RuntimeLease,
-) -> minipi_sessions::service::TestStopObservation {
+    lease: &octarium_api::identity::RuntimeLease,
+) -> octarium_sessions::service::TestStopObservation {
     probe
         .owner
         .worker
@@ -48,8 +48,8 @@ fn held_idle_job(
     cx: &mut gpui_kit::VisualTestContext,
     id: &SessionId,
 ) -> (
-    minipi_api::identity::RuntimeLease,
-    minipi_sessions::service::WorkerJob,
+    octarium_api::identity::RuntimeLease,
+    octarium_sessions::service::WorkerJob,
 ) {
     open(probe, cx, &id.0);
     attach(probe, cx, id);
@@ -172,7 +172,7 @@ fn uncertain_stop_slots(cx: &mut TestAppContext, mode: &str, before_adoption: bo
     }
     assert!(matches!(
         prompt.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     assert_eq!(stop_observation(&probe, &lease).execution_stage, 0);
     {
@@ -249,23 +249,23 @@ fn uncertain_stop_slots(cx: &mut TestAppContext, mode: &str, before_adoption: bo
         .clone()
         .expect("original stop receipt adopted");
     let expected = match mode {
-        "absent" => Err(minipi_api::ErrorCode::NotRunning),
-        "replacement" => Err(minipi_api::ErrorCode::StaleGeneration),
-        "terminal-timeout" => Err(minipi_api::ErrorCode::DeadlineExceeded),
-        "stale-timeout" => Err(minipi_api::ErrorCode::UnknownOutcome),
+        "absent" => Err(octarium_api::ErrorCode::NotRunning),
+        "replacement" => Err(octarium_api::ErrorCode::StaleGeneration),
+        "terminal-timeout" => Err(octarium_api::ErrorCode::DeadlineExceeded),
+        "stale-timeout" => Err(octarium_api::ErrorCode::UnknownOutcome),
         "projected-absent" | "timeout" => Ok(()),
         _ => unreachable!(),
     };
     assert_eq!(result.as_ref().map(|_| ()).map_err(|e| e.code), expected);
     let outcome = prompt.try_poll().unwrap();
-    let minipi_api::RequestPoll::Ready(Err(refusal)) = outcome else {
+    let octarium_api::RequestPoll::Ready(Err(refusal)) = outcome else {
         panic!("original {mode} refusal missing: {outcome:?}")
     };
     assert_eq!(
         refusal.code,
         match mode {
-            "projected-absent" => minipi_api::ErrorCode::WorkerFailed,
-            "timeout" => minipi_api::ErrorCode::Stopping,
+            "projected-absent" => octarium_api::ErrorCode::WorkerFailed,
+            "timeout" => octarium_api::ErrorCode::Stopping,
             _ => expected.unwrap_err(),
         }
     );
@@ -348,7 +348,7 @@ fn uncertain_stop_slots(cx: &mut TestAppContext, mode: &str, before_adoption: bo
         assert_eq!(after.owns_generation, !projected);
         assert_eq!(prompt.id(), &request);
         assert!(
-            matches!(prompt.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error == refusal)
+            matches!(prompt.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error == refusal)
         );
         assert!(probe.controller.borrow().is_open(&id));
         assert_eq!(resource_entity(&probe, &id).entity_id(), entity);
@@ -441,7 +441,7 @@ fn uncertain_stop_slots(cx: &mut TestAppContext, mode: &str, before_adoption: bo
             );
         });
         assert!(
-            matches!(prompt.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error == refusal)
+            matches!(prompt.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error == refusal)
         );
         let runtime = probe.owner.runtime.lock().unwrap();
         assert_eq!(runtime.start_calls, 1);
@@ -517,7 +517,7 @@ fn explicit_restart_after_exact_idle_stop_failure_restores_original_slot(cx: &mu
     for _ in 0..16 {
         if matches!(
             original_prompt.try_poll().unwrap(),
-            minipi_api::RequestPoll::Ready(_)
+            octarium_api::RequestPoll::Ready(_)
         ) {
             break;
         }
@@ -557,7 +557,7 @@ fn explicit_restart_after_exact_idle_stop_failure_restores_original_slot(cx: &mu
     );
     assert_eq!(first.result, Ok(live));
     assert_eq!(failed.result.as_ref().unwrap_err(), "restart denied");
-    let minipi_api::RequestPoll::Ready(Err(failure)) = original_prompt.try_poll().unwrap() else {
+    let octarium_api::RequestPoll::Ready(Err(failure)) = original_prompt.try_poll().unwrap() else {
         panic!("original failed-start request not terminal")
     };
     assert!(failure.detail.contains("restart denied"));
@@ -670,7 +670,7 @@ fn late_activity_while_idle_stop_is_held_cannot_reopen_delivery(cx: &mut TestApp
         .original_prompt_handle(&id);
     assert!(matches!(
         prompt.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
     assert_eq!(stop_observation(&probe, &lease).execution_stage, 0);
@@ -692,7 +692,7 @@ fn late_activity_while_idle_stop_is_held_cannot_reopen_delivery(cx: &mut TestApp
     let replacement = generation(&probe, &id);
     assert_ne!(replacement, live);
     let delivery = |poll| match poll {
-        minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) => {
+        octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) => {
             (receipt.lease, receipt.request, receipt.prompt_version)
         }
         other => panic!("original delivery: {other:?}"),
@@ -887,7 +887,7 @@ fn real_reserved_stop_restores_dirty_images_and_foreign_ack_cannot_restart(
     probe.owner.worker.borrow_mut().run_once();
     assert!(matches!(
         original.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     probe.controller.borrow_mut().adopt(cx);
     resource.read_with(cx, |r, _| {
@@ -912,14 +912,14 @@ fn real_reserved_stop_restores_dirty_images_and_foreign_ack_cannot_restart(
     assert_eq!(terminal.lease, lease);
     assert_eq!(terminal.deadline, initial_stop.deadline);
     assert_eq!(terminal.execution_stage, 2);
-    let minipi_api::RequestPoll::Ready(Err(refusal)) = original.try_poll().unwrap() else {
+    let octarium_api::RequestPoll::Ready(Err(refusal)) = original.try_poll().unwrap() else {
         panic!("foreign stop must settle original request")
     };
-    assert_eq!(refusal.code, minipi_api::ErrorCode::UnknownOutcome);
+    assert_eq!(refusal.code, octarium_api::ErrorCode::UnknownOutcome);
     for _ in 0..4 {
         pump_without_jobs(&probe, cx);
         assert!(
-            matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error == refusal)
+            matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error == refusal)
         );
         assert_eq!(resource_entity(&probe, &id).entity_id(), entity);
         assert_eq!(stop_observation(&probe, &lease).result, terminal.result);
@@ -940,7 +940,7 @@ fn real_reserved_stop_restores_dirty_images_and_foreign_ack_cannot_restart(
             .all(|command| command["type"] != "prompt")
     );
     assert!(
-        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::UnknownOutcome)
+        matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::UnknownOutcome)
     );
 }
 
@@ -958,7 +958,7 @@ fn schedule_idle_stop(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext
         let running = probe.owner.runtime.lock().unwrap().running.clone();
         running.iter().any(|(id, generation)| {
             probe.owner.worker.borrow_mut().test_idle_stop_pending(
-                &minipi_api::SessionKey {
+                &octarium_api::SessionKey {
                     workspace: probe.owner.workspace.clone(),
                     session: id.clone(),
                 },
@@ -1167,9 +1167,9 @@ fn settled_timer_waits_for_grace_and_new_work_cancels_it(cx: &mut TestAppContext
     // before it elapses, and a cancelled settlement releases nothing after it.
     let (probe, cx) = probe_with_lifetime(
         cx,
-        minipi_api::LocalLifetimePolicy {
+        octarium_api::LocalLifetimePolicy {
             idle_grace: Duration::from_millis(50),
-            ..minipi_api::LocalLifetimePolicy::desktop()
+            ..octarium_api::LocalLifetimePolicy::desktop()
         },
     );
     open(&probe, cx, "work-cancels");
@@ -1219,7 +1219,7 @@ fn async_snapshot(runs: serde_json::Value, omitted: serde_json::Value) -> PiEven
         "omitted":omitted,"runs":runs
     }))
     .unwrap();
-    PiEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Snapshot(
+    PiEvent::Subagents(octarium_domain::session::subagents::SubagentEvent::Snapshot(
         Some(Box::new(snapshot)),
     ))
 }
@@ -1440,7 +1440,7 @@ fn idle_tick_defers_busy_runtime_lock_and_retries_without_losing_timer(cx: &mut 
     drop(guard);
     schedule_idle_stop(&probe, cx);
     assert!(probe.owner.worker.borrow_mut().test_idle_stop_pending(
-        &minipi_api::SessionKey {
+        &octarium_api::SessionKey {
             workspace: probe.owner.workspace.clone(),
             session: id.clone()
         },
@@ -1455,8 +1455,8 @@ fn idle_tick_defers_busy_runtime_lock_and_retries_without_losing_timer(cx: &mut 
 
 fn native_liveness(id: &SessionId, active: bool, registered: bool) -> PiEvent {
     let raw = json!({"type":"extension_ui_request","method":"setStatus",
-        "statusKey":"minipi-session-liveness",
-        "statusText":json!({"kind":"minipi.session-liveness","version":1,
+        "statusKey":"octarium-session-liveness",
+        "statusText":json!({"kind":"octarium.session-liveness","version":1,
             "sessionId":id.0,"active":active,"subagentsRegistered":registered}).to_string()});
     let super::DecodedRecord::Event(event) = crate::pi::protocol::decode_record(raw) else {
         panic!("expected typed liveness observation")
@@ -1542,7 +1542,7 @@ fn native_notification_and_wake_ownership_survives_parent_settlement(cx: &mut Te
 
 #[gpui_kit::test]
 fn async_snapshot_work_keeps_a_settled_ui_parent_runtime_alive(cx: &mut TestAppContext) {
-    use minipi_domain::session::subagents::{SubagentEvent, SubagentSnapshot};
+    use octarium_domain::session::subagents::{SubagentEvent, SubagentSnapshot};
 
     for state in ["queued", "running"] {
         for nested in [false, true] {

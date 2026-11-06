@@ -3,19 +3,19 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use minipi_api::{
+use octarium_api::{
     BackendError, ErrorCode,
     identity::{EditorTextVersion, EventCursor, RuntimeLease},
     snapshots::SessionSnapshot,
 };
-use minipi_domain::{ConversationDrafts, SessionSummary, session::DraftMode};
+use octarium_domain::{ConversationDrafts, SessionSummary, session::DraftMode};
 
 use super::{SessionsViewPolicy, TranscriptRead};
 
 #[derive(Debug)]
 struct HistoryPreview {
-    request: minipi_api::RequestId,
-    value: std::sync::Arc<minipi_api::history_preview::SessionHistoryPreview>,
+    request: octarium_api::RequestId,
+    value: std::sync::Arc<octarium_api::history_preview::SessionHistoryPreview>,
 }
 
 #[derive(Debug)]
@@ -36,11 +36,11 @@ pub(crate) struct ClientPresentation {
 
 impl ClientPresentation {
     pub(crate) fn new(mut summary: SessionSummary, view_policy: SessionsViewPolicy) -> Self {
-        summary.name = minipi_domain::session::catalog::explicit_name(summary.name.as_deref());
+        summary.name = octarium_domain::session::catalog::explicit_name(summary.name.as_deref());
         summary.name_display = summary
             .name
             .as_deref()
-            .map(|name| std::sync::Arc::from(minipi_domain::session::catalog::display_title(name)));
+            .map(|name| std::sync::Arc::from(octarium_domain::session::catalog::display_title(name)));
         Self {
             initial_summary: summary,
             snapshot: None,
@@ -197,7 +197,7 @@ impl ClientPresentation {
         Some((read, &mut self.expanded))
     }
 
-    pub(crate) fn conversation(&self) -> Option<&minipi_domain::ConversationSnapshot> {
+    pub(crate) fn conversation(&self) -> Option<&octarium_domain::ConversationSnapshot> {
         if let Some(Ok(preview)) = &self.preview {
             return Some(&preview.value.conversation);
         }

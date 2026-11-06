@@ -2,7 +2,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
-use minipi_domain::workspace::{ProjectId, WorkspaceId};
+use octarium_domain::workspace::{ProjectId, WorkspaceId};
 
 use crate::navigation::{NavigationIntent, Navigator, ProjectRow, WorkspaceRow};
 
@@ -10,7 +10,7 @@ use crate::navigation::{NavigationIntent, Navigator, ProjectRow, WorkspaceRow};
 fn project_disclosure_and_quiet_menu_remain_keyboard_reachable(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let project = ProjectId::from_persisted_path(std::path::Path::new("/tmp/disclosure")).unwrap();

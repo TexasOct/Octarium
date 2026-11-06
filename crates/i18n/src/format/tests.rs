@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jiff::tz::TimeZone;
-use minipi_domain::settings::locale::SupportedLocale::{EnUs, ZhCn};
+use octarium_domain::settings::locale::SupportedLocale::{EnUs, ZhCn};
 
 use crate::{
     catalog::Catalog,

@@ -568,7 +568,7 @@ fn missing_subagent_owner_prunes_its_group_and_preserves_legacy_active_tab() {
     let missing = SessionId::new("missing-agent-owner");
     let session = encode_panel_snapshot(&WorkspacePanelPayload::Session(SessionId::new("keep")));
     let terminal = encode_panel_snapshot(&WorkspacePanelPayload::Terminal(
-        minipi_domain::workspace::WorkspaceTerminalId::parse("keep-terminal").unwrap(),
+        octarium_domain::workspace::WorkspaceTerminalId::parse("keep-terminal").unwrap(),
     ));
     let auxiliary = encode_panel_snapshot(&WorkspacePanelPayload::Subagents(missing.clone()));
     let mut state = snapshot(&resolver, vec![session.clone(), terminal.clone()]);

@@ -10,7 +10,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, Window, component::Root, div, px, test::TestWindowExt as _,
 };
-use minipi_domain::{
+use octarium_domain::{
     ActivityItem, ConversationPhase, TimelineItem,
     session::{
         activity::{ActivityTiming, ObservedToolTiming},
@@ -219,7 +219,7 @@ fn transcript_timer_batch_remeasures_changed_groups_with_one_notification(cx: &m
 
 #[gpui_kit::test]
 fn transcript_timer_sync_preserves_pause_resume_completion_and_removal(cx: &mut TestAppContext) {
-    minipi_test_support::app::init_sessions_app(cx);
+    octarium_test_support::app::init_sessions_app(cx);
     let mut transcript = state(cx);
     let timeline = fixture(1);
     let started_at = cx.executor().now() - Duration::from_secs(5);
@@ -317,7 +317,7 @@ fn transcript_timer_sync_preserves_pause_resume_completion_and_removal(cx: &mut 
 
 #[gpui_kit::test]
 fn sub_second_tool_duration_renders_milliseconds_instead_of_a_flat_zero(cx: &mut TestAppContext) {
-    minipi_test_support::app::init_sessions_app(cx);
+    octarium_test_support::app::init_sessions_app(cx);
     let mut transcript = state(cx);
     let timeline = fixture(1);
     let timings = BTreeMap::from([(

@@ -1,5 +1,5 @@
 //! Actual Desktop registration → Backend queue custody → SDK peer controls.
-use minipi_api::{
+use octarium_api::{
     commands::{
         ModelChoice, QueueItemAction, QueueItemDisposition, SessionSettingsFence, SettingsChange,
         SettingsIntent,
@@ -7,7 +7,7 @@ use minipi_api::{
     identity::RuntimeLease,
     snapshots::SessionSnapshot,
 };
-use minipi_domain::session::{
+use octarium_domain::session::{
     conversation::TimelineItem,
     message::{ContentBlock, MessageRole},
     queue::QueuePauseReason,
@@ -16,8 +16,8 @@ use minipi_domain::session::{
 use super::*;
 
 fn snapshot(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
 ) -> Box<SessionSnapshot> {
     let query = retry(|| {
         handle.query(Query::Session {
@@ -32,8 +32,8 @@ fn snapshot(
     snapshot
 }
 fn until(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
     ready: impl Fn(&SessionSnapshot) -> bool,
 ) -> Box<SessionSnapshot> {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -75,9 +75,9 @@ fn users(snapshot: &SessionSnapshot) -> Vec<String> {
         .collect()
 }
 fn connect(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
-) -> minipi_api::snapshots::SettingsSnapshot {
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
+) -> octarium_api::snapshots::SettingsSnapshot {
     let request = retry(|| {
         handle.command(Command::EnsureSessionRuntime {
             session: session.clone(),
@@ -102,8 +102,8 @@ fn connect(
     settings
 }
 fn send(
-    handle: &minipi_api::BackendHandle,
-    session: &minipi_api::SessionKey,
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
     text: &str,
     mode: PromptMode,
 ) {
@@ -245,7 +245,7 @@ fn one_registration_isolates_new_sessions_settings_history_and_physical_stop() {
         let lease_b = before_b.confirmed_lease.clone().unwrap();
         assert_eq!(&lease_a.session, a);
         assert_eq!(lease_b.session, b);
-        let model = |settings: &minipi_api::snapshots::SettingsSnapshot| {
+        let model = |settings: &octarium_api::snapshots::SettingsSnapshot| {
             settings
                 .confirmed
                 .as_ref()

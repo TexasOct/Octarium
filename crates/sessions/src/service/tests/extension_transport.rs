@@ -66,7 +66,7 @@ fn extension_expired_deadline_cannot_override_retained_start_reservation() {
             .deliver_extension_response(&lease, typed_extension_reply().into(), Some(deadline))
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Starting
+        octarium_api::ErrorCode::Starting
     );
     assert_eq!(h.service.generation(&id), Some(generation));
     assert_eq!(h.service.sessions[&id].host.start_token, Some(55));
@@ -144,7 +144,7 @@ fn extension_transport_is_dedicated_and_retains_all_unrelated_issued_receipts() 
 
 #[test]
 fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock() {
-    use minipi_api::ErrorCode;
+    use octarium_api::ErrorCode;
     let mut h = Harness::new();
     let id = SessionId::new("extension-admission");
     h.open(&id.0);
@@ -266,7 +266,7 @@ fn extension_transport_checks_status_and_deadline_inside_actual_admission_lock()
 
 #[test]
 fn extension_transport_refuses_authoritative_idle_release_start_queue_and_close_intent() {
-    use minipi_api::ErrorCode;
+    use octarium_api::ErrorCode;
     let mut h = Harness::new();
     let id = SessionId::new("extension-lifecycle");
     h.open(&id.0);

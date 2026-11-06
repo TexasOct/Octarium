@@ -1,6 +1,6 @@
 //! Explicit connection discovers session-only settings without submitting a draft.
 use gpui_kit::{Context, IntoElement as _, component::Disableable as _};
-use minipi_api::{Command, CommandResult, ErrorCode, commands::SettingsIntent};
+use octarium_api::{Command, CommandResult, ErrorCode, commands::SettingsIntent};
 
 use super::super::SessionPanel;
 use crate::{i18n::message::MessageId, resource::ClosePhase};
@@ -36,7 +36,7 @@ impl SessionPanel {
                 })
             },
         );
-        minipi_component::controls::quiet_action("session-settings-connect")
+        octarium_component::controls::quiet_action("session-settings-connect")
             .track_focus(
                 self.settings_toolbar
                     .focus(super::toolbar::Control::Connect),
@@ -81,7 +81,7 @@ impl SessionPanel {
             ErrorCode::Rejected => MessageId::SessionSettingsRejected,
             _ => MessageId::SessionSettingsReadFailed,
         });
-        minipi_component::controls::quiet_action("session-settings-retry")
+        octarium_component::controls::quiet_action("session-settings-retry")
             .track_focus(self.settings_toolbar.focus(super::toolbar::Control::Retry))
             .compact()
             .label(self.text(MessageId::SessionSettingsRetry))

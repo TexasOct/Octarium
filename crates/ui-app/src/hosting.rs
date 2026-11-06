@@ -5,9 +5,9 @@ use std::{
 };
 
 use gpui_kit::{AnyView, App, Window};
-use minipi_component::shortcuts::{AGENT_LABEL, Shortcut, TERMINAL_LABEL};
-use minipi_domain::SessionId;
-use minipi_ui_framework::{
+use octarium_component::shortcuts::{AGENT_LABEL, Shortcut, TERMINAL_LABEL};
+use octarium_domain::SessionId;
+use octarium_ui_framework::{
     CloseRequest, DockAction, DockActions, DockHost, PanelKey, PanelKind, PanelRegistration,
     PanelRegistry, RestoreOutcome, RestoreRequest,
 };
@@ -17,26 +17,26 @@ use minipi_ui_framework::{
 /// The host supplies live system discovery; explicit preferences take priority
 /// without consulting the system source.
 pub fn preference_locale(
-    preferences: &minipi_ui_settings::SettingsPreferences,
-    system_locale: impl FnOnce() -> minipi_domain::settings::locale::SupportedLocale,
-) -> minipi_domain::settings::locale::SupportedLocale {
-    let preference = minipi_domain::settings::locale::LocalePreference::from_persisted(
+    preferences: &octarium_ui_settings::SettingsPreferences,
+    system_locale: impl FnOnce() -> octarium_domain::settings::locale::SupportedLocale,
+) -> octarium_domain::settings::locale::SupportedLocale {
+    let preference = octarium_domain::settings::locale::LocalePreference::from_persisted(
         preferences.locale_override.as_deref(),
     );
     match preference {
-        minipi_domain::settings::locale::LocalePreference::Explicit(locale) => locale,
-        minipi_domain::settings::locale::LocalePreference::System => system_locale(),
+        octarium_domain::settings::locale::LocalePreference::Explicit(locale) => locale,
+        octarium_domain::settings::locale::LocalePreference::System => system_locale(),
     }
 }
 
 /// The shell header's copy for one language. The host resolves it here so the
 /// shell keeps receiving plain strings and owns no locale authority.
 pub fn shell_labels(
-    locale: minipi_domain::settings::locale::SupportedLocale,
-) -> minipi_ui_shell::ShellLabels {
-    use minipi_i18n::message::MessageId;
-    let mut i18n = minipi_i18n::I18n::new(locale);
-    minipi_ui_shell::ShellLabels {
+    locale: octarium_domain::settings::locale::SupportedLocale,
+) -> octarium_ui_shell::ShellLabels {
+    use octarium_i18n::message::MessageId;
+    let mut i18n = octarium_i18n::I18n::new(locale);
+    octarium_ui_shell::ShellLabels {
         sessions: i18n.tr(MessageId::SessionNavigator, &[]).into(),
         files: i18n.tr(MessageId::FilePanelHeading, &[]).into(),
         settings: i18n.tr(MessageId::SettingsTitle, &[]).into(),
@@ -50,7 +50,7 @@ pub fn shell_labels(
 
 pub(crate) struct SessionClose {
     pub request: CloseRequest,
-    pub intent: minipi_ui_sessions::CloseIntentKey,
+    pub intent: octarium_ui_sessions::CloseIntentKey,
     pub registration: PanelRegistration,
     pub decision: bool,
     /// Local close approval dismisses the tab independently of runtime cleanup.
@@ -68,7 +68,7 @@ fn with_terminal_agent_actions(
     mut actions: Vec<DockAction>,
     callbacks: &crate::client::MaterialCallbacks,
 ) -> Vec<DockAction> {
-    use minipi_api::terminal_agents::TerminalAgentKind as Kind;
+    use octarium_api::terminal_agents::TerminalAgentKind as Kind;
     for (id, kind) in [
         ("new-terminal-claude-code", Kind::ClaudeCode),
         ("new-terminal-opencode", Kind::OpenCode),
@@ -89,34 +89,34 @@ fn with_terminal_agent_actions(
                     )
                 },
             )
-            .with_icon_data(minipi_ui_terminal::brand::svg(kind)),
+            .with_icon_data(octarium_ui_terminal::brand::svg(kind)),
         );
     }
     actions
 }
 
 pub struct SelectedFeatures {
-    pub(crate) syntax_binding: Option<(std::path::PathBuf, minipi_ui_syntax::SyntaxAppearance)>,
+    pub(crate) syntax_binding: Option<(std::path::PathBuf, octarium_ui_syntax::SyntaxAppearance)>,
     pub(crate) navigation_subscription: Option<gpui_kit::Subscription>,
-    pub sessions: minipi_ui_sessions::SessionsHandle,
-    pub files: minipi_ui_files::FilesSurface,
+    pub sessions: octarium_ui_sessions::SessionsHandle,
+    pub files: octarium_ui_files::FilesSurface,
     pub dock: DockHost,
     pub navigator: AnyView,
     /// Typed route to the real navigator, when the host supplied one, so a
     /// locale change re-labels the retained rows instead of remounting them.
-    navigator_entity: Option<gpui_kit::Entity<minipi_ui_workspace::navigation::Navigator>>,
+    navigator_entity: Option<gpui_kit::Entity<octarium_ui_workspace::navigation::Navigator>>,
     actions: DockActions,
     pub(crate) callbacks: crate::client::MaterialCallbacks,
-    locale: Option<minipi_domain::settings::locale::SupportedLocale>,
+    locale: Option<octarium_domain::settings::locale::SupportedLocale>,
     pub(crate) restores: Arc<Mutex<Vec<RestoreRequest>>>,
     pub(crate) close_requests: Arc<Mutex<Vec<CloseRequest>>>,
     pub(crate) registrations: HashMap<PanelKey, PanelRegistration>,
     pub(crate) session_closes: Vec<SessionClose>,
-    pub(crate) background_closes: HashMap<SessionId, minipi_ui_sessions::CloseIntentKey>,
+    pub(crate) background_closes: HashMap<SessionId, octarium_ui_sessions::CloseIntentKey>,
     pub(crate) file_host: crate::app::host_files::FileHosting,
-    pub(crate) commit_pages: HashMap<PanelKey, minipi_ui_files::git::host::CommitPage>,
+    pub(crate) commit_pages: HashMap<PanelKey, octarium_ui_files::git::host::CommitPage>,
     pub(crate) subagents: subagents::SubagentsOwner,
-    pub(crate) restore_report: minipi_ui_framework::RestoreReport,
+    pub(crate) restore_report: octarium_ui_framework::RestoreReport,
 }
 
 impl SelectedFeatures {
@@ -124,8 +124,8 @@ impl SelectedFeatures {
     /// `registry` before construction. Session/Terminal acquisition stays bound
     /// to this same selected-workspace owner, including delayed discovery.
     pub fn new(
-        sessions: minipi_ui_sessions::SessionsHandle,
-        files: minipi_ui_files::FilesSurface,
+        sessions: octarium_ui_sessions::SessionsHandle,
+        files: octarium_ui_files::FilesSurface,
         navigator: AnyView,
         mut registry: PanelRegistry,
         callbacks: crate::client::MaterialCallbacks,
@@ -134,7 +134,7 @@ impl SelectedFeatures {
     ) -> Result<Self, String> {
         let navigator_entity = navigator
             .clone()
-            .downcast::<minipi_ui_workspace::navigation::Navigator>()
+            .downcast::<octarium_ui_workspace::navigation::Navigator>()
             .ok();
         let navigation_subscription = navigator_entity.as_ref().map(|navigator| {
             let callbacks = callbacks.clone();
@@ -148,10 +148,10 @@ impl SelectedFeatures {
                 })
             })
         });
-        minipi_ui_sessions::register_session_kind(&mut registry)?;
-        minipi_ui_terminal::register_terminal_kind(&mut registry)?;
-        minipi_ui_files::host::register_file_kind(&mut registry)?;
-        minipi_ui_files::git::host::register_commit_kind(&mut registry)?;
+        octarium_ui_sessions::register_session_kind(&mut registry)?;
+        octarium_ui_terminal::register_terminal_kind(&mut registry)?;
+        octarium_ui_files::host::register_file_kind(&mut registry)?;
+        octarium_ui_files::git::host::register_commit_kind(&mut registry)?;
         let file_host = crate::app::host_files::FileHosting::new(&files, cx);
         let restores = Arc::new(Mutex::new(Vec::new()));
         for kind in ["session", "terminal", "file"] {
@@ -238,7 +238,7 @@ impl SelectedFeatures {
 
     /// Preserve rejected original outcomes and per-leaf reasons without
     /// abandoning the successfully restored workspace or its saved placeholders.
-    pub fn retain_restore_report(&mut self, mut report: minipi_ui_framework::RestoreReport) {
+    pub fn retain_restore_report(&mut self, mut report: octarium_ui_framework::RestoreReport) {
         self.restore_report.rejected.append(&mut report.rejected);
         self.restore_report
             .admission_errors
@@ -246,8 +246,8 @@ impl SelectedFeatures {
     }
 
     pub(crate) fn close_label(&self) -> gpui_kit::SharedString {
-        let mut i18n = minipi_i18n::I18n::new(self.locale.unwrap_or_default());
-        i18n.tr(minipi_i18n::message::MessageId::WorkspaceCloseTab, &[])
+        let mut i18n = octarium_i18n::I18n::new(self.locale.unwrap_or_default());
+        i18n.tr(octarium_i18n::message::MessageId::WorkspaceCloseTab, &[])
             .into()
     }
 
@@ -255,12 +255,12 @@ impl SelectedFeatures {
     /// selection is only an optional initial source, never opening authority.
     pub fn request_subagents(&self, cx: &App) {
         self.subagents
-            .request_placement(minipi_ui_subagents::SubagentPlacement::Dock, cx);
+            .request_placement(octarium_ui_subagents::SubagentPlacement::Dock, cx);
     }
 
     pub fn request_subagents_sidebar(&self, cx: &App) {
         self.subagents
-            .request_placement(minipi_ui_subagents::SubagentPlacement::Sidebar, cx);
+            .request_placement(octarium_ui_subagents::SubagentPlacement::Sidebar, cx);
     }
 
     /// A host-level create action appends at the center region's root group,
@@ -287,7 +287,7 @@ impl SelectedFeatures {
 
     /// Compatibility projection for shell hosts: counts may come from the
     /// focused conversation, while open state belongs to the workspace browser.
-    pub fn subagents_launcher(&self, cx: &App) -> Option<minipi_ui_shell::SubagentsLauncher> {
+    pub fn subagents_launcher(&self, cx: &App) -> Option<octarium_ui_shell::SubagentsLauncher> {
         let read = self.sessions.try_read().ok()?;
         let id = subagents::chrome_session(&self.sessions, cx);
         let summary = id
@@ -295,13 +295,13 @@ impl SelectedFeatures {
             .and_then(|id| {
                 read.observe_resource(id, cx, |resource| {
                     resource.conversation().map_or_else(
-                        minipi_ui_subagents::AgentSummary::default,
-                        minipi_ui_subagents::agent_summary,
+                        octarium_ui_subagents::AgentSummary::default,
+                        octarium_ui_subagents::agent_summary,
                     )
                 })
             })
             .unwrap_or_default();
-        Some(minipi_ui_shell::SubagentsLauncher {
+        Some(octarium_ui_shell::SubagentsLauncher {
             label: self.subagents.launcher_label(),
             count: summary.agents,
             running: summary.running,
@@ -310,7 +310,7 @@ impl SelectedFeatures {
     }
 
     fn subagents_dock_open(&self, cx: &App) -> bool {
-        minipi_ui_subagents::host::browser_key(self.dock.registry().scope())
+        octarium_ui_subagents::host::browser_key(self.dock.registry().scope())
             .ok()
             .and_then(|key| self.registrations.get(&key))
             .is_some_and(|registration| self.dock.is_mounted(registration, cx))
@@ -319,7 +319,7 @@ impl SelectedFeatures {
     /// Refresh host controls without replacing any retained content or callback.
     pub fn set_locale(
         &mut self,
-        locale: minipi_domain::settings::locale::SupportedLocale,
+        locale: octarium_domain::settings::locale::SupportedLocale,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -327,8 +327,8 @@ impl SelectedFeatures {
             return;
         }
         self.locale = Some(locale);
-        let mut i18n = minipi_i18n::I18n::new(locale);
-        use minipi_i18n::message::MessageId;
+        let mut i18n = octarium_i18n::I18n::new(locale);
+        use octarium_i18n::message::MessageId;
         let session = self.callbacks.clone();
         let terminal = self.callbacks.clone();
         self.actions.set_actions(
@@ -389,7 +389,7 @@ impl SelectedFeatures {
         self.sessions.set_locale(locale, window, cx);
         self.files.set_locale(locale, cx);
         if let Some(navigator) = &self.navigator_entity {
-            let labels = minipi_ui_workspace::navigation::NavigationLabels::localized(locale);
+            let labels = octarium_ui_workspace::navigation::NavigationLabels::localized(locale);
             navigator.update(cx, |navigator, cx| {
                 let unavailable = navigator.root_unavailable();
                 navigator.update_presentation(labels, unavailable, cx)
@@ -407,13 +407,13 @@ impl SelectedFeatures {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<bool, String> {
-        let key = minipi_ui_sessions::session_key(self.dock.registry().scope(), id)?;
+        let key = octarium_ui_sessions::session_key(self.dock.registry().scope(), id)?;
         if !self.registrations.contains_key(&key) && self.background_closes.contains_key(id) {
             return Err("session cleanup is still pending".into());
         }
         let registration = match self.registrations.get(&key) {
             Some(retained) => retained.clone(),
-            None => minipi_ui_sessions::session_registration(
+            None => octarium_ui_sessions::session_registration(
                 key.scope(),
                 id,
                 self.sessions.panel(id).ok_or("session panel unavailable")?,

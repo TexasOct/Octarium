@@ -16,9 +16,9 @@ use std::{
 use base64::Engine as _;
 use gpui_kit::{ClipboardEntry, ClipboardItem};
 use image::ImageDecoder as _;
-use minipi_domain::session::PromptImage;
-use minipi_i18n::message::MessageId;
-pub use minipi_ui_message::content::PreparedImage;
+use octarium_domain::session::PromptImage;
+use octarium_i18n::message::MessageId;
+pub use octarium_ui_message::content::PreparedImage;
 
 pub const MAX_IMAGES: usize = 12;
 pub(crate) const MAX_BYTES: usize = 20 * 1024 * 1024;

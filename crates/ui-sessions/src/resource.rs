@@ -2,11 +2,11 @@
 //! Observations are immutable API values; only drafts and presentation mutate here.
 
 use client::ClientPresentation;
-use minipi_api::snapshots::{SessionSnapshot, SettingsSnapshot};
-pub use minipi_domain::session::presentation::{
+use octarium_api::snapshots::{SessionSnapshot, SettingsSnapshot};
+pub use octarium_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
-use minipi_domain::session::{DraftMode, PromptImage};
+use octarium_domain::session::{DraftMode, PromptImage};
 
 use crate::domain::{
     ConversationDrafts, ConversationSnapshot, RuntimeState, SessionId, SessionSummary,
@@ -122,7 +122,7 @@ impl SessionResource {
         self.snapshot().map(|snapshot| &snapshot.settings)
     }
 
-    pub(crate) fn permissions(&self) -> &[minipi_domain::session::permission::PermissionRequest] {
+    pub(crate) fn permissions(&self) -> &[octarium_domain::session::permission::PermissionRequest] {
         self.snapshot()
             .map_or(&[], |snapshot| snapshot.permissions.as_slice())
     }
@@ -212,8 +212,8 @@ impl SessionResource {
                 || settings.failure.as_ref().is_some_and(|failure| {
                     matches!(
                         failure.code,
-                        minipi_api::ErrorCode::SynchronizationFailed
-                            | minipi_api::ErrorCode::UnknownOutcome
+                        octarium_api::ErrorCode::SynchronizationFailed
+                            | octarium_api::ErrorCode::UnknownOutcome
                     )
                 })
         });
@@ -230,7 +230,7 @@ impl SessionResource {
                     && snapshot
                         .queue
                         .iter()
-                        .any(|item| item.mode == minipi_api::commands::PromptMode::FollowUp)
+                        .any(|item| item.mode == octarium_api::commands::PromptMode::FollowUp)
             }),
             self.is_read_only_history()
                 || self.transition_prepared()
@@ -246,9 +246,9 @@ impl SessionResource {
     pub(crate) fn validate_input(
         &self,
         text: &str,
-        images: &[minipi_domain::session::PromptImage],
-    ) -> Result<(), minipi_domain::session::prompt::PromptInputError> {
-        use minipi_domain::session::prompt::{CommandTarget, PromptInputError, targeted_command};
+        images: &[octarium_domain::session::PromptImage],
+    ) -> Result<(), octarium_domain::session::prompt::PromptInputError> {
+        use octarium_domain::session::prompt::{CommandTarget, PromptInputError, targeted_command};
         if let Some(target) =
             targeted_command(text).map_err(|_| PromptInputError::CommandTargetInvalid)?
         {

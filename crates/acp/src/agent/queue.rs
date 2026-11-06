@@ -7,10 +7,10 @@ use std::{
     },
 };
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCommandError, AgentWake, QueueDispatchGate, QueueDispatchHold, Receipt,
 };
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     session::{PromptImage, queue::QueuePauseReason},
 };

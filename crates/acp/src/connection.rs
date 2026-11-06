@@ -30,7 +30,7 @@ pub struct SessionOptions {
     pub workspace: PathBuf,
     pub resume: Option<SessionId>,
     pub startup_timeout: Duration,
-    pub permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+    pub permission_consumer: octarium_domain::session::permission::PermissionConsumer,
     pub(crate) history_scope: Option<String>,
 }
 
@@ -47,7 +47,7 @@ impl SessionOptions {
 
     pub fn with_permission_consumer(
         mut self,
-        consumer: minipi_domain::session::permission::PermissionConsumer,
+        consumer: octarium_domain::session::permission::PermissionConsumer,
     ) -> Self {
         self.permission_consumer = consumer;
         self
@@ -109,7 +109,7 @@ pub enum Event {
     PermissionDenied {
         session: SessionId,
     },
-    PermissionRequested(minipi_domain::session::permission::PermissionRequest),
+    PermissionRequested(octarium_domain::session::permission::PermissionRequest),
     PermissionSettled {
         request: String,
         timed_out: bool,
@@ -213,7 +213,7 @@ impl AcpConnection {
         let exiting = shared.clone();
         let timeout = options.startup_timeout;
         let worker = std::thread::Builder::new()
-            .name("minipi-acp".into())
+            .name("octarium-acp".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     futures_lite::future::block_on(driver::run(
@@ -346,8 +346,8 @@ impl AcpConnection {
 
     /// Budget for the adapter's simple text/image content array, not the RPC
     /// envelope. Serializer parity is checked against the pinned SDK in tests.
-    pub fn input_policy(&self) -> minipi_domain::session::prompt::PromptInputPolicy {
-        use minipi_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
+    pub fn input_policy(&self) -> octarium_domain::session::prompt::PromptInputPolicy {
+        use octarium_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
         PromptInputPolicy::new(
             self.initialized
                 .agent_capabilities
@@ -450,10 +450,10 @@ impl AcpConnection {
     pub fn decide_permission(
         &self,
         request: String,
-        decision: minipi_domain::session::permission::PermissionDecision,
+        decision: octarium_domain::session::permission::PermissionDecision,
     ) -> Result<u64, ConnectionError> {
         if request.len() > 1024
-            || matches!(&decision, minipi_domain::session::permission::PermissionDecision::Select(option) if option.len() > 1024)
+            || matches!(&decision, octarium_domain::session::permission::PermissionDecision::Select(option) if option.len() > 1024)
         {
             return Err(ConnectionError::Backpressure);
         }

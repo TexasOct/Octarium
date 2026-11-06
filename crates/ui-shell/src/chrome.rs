@@ -7,7 +7,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, WindowControlArea, WindowOptions,
     component::InteractiveElementExt as _, div, prelude::FluentBuilder as _, px,
 };
-use minipi_ui_theme::MaterialTokens;
+use octarium_ui_theme::MaterialTokens;
 
 use crate::ShellView;
 
@@ -29,13 +29,13 @@ pub(crate) const MAIN_CHROME_HEIGHT: Pixels = px(42.);
 /// One boundary reserved below the vertically centred native control row.
 pub(crate) const MAIN_CHROME_DIVIDER_HEIGHT: Pixels = px(1.);
 /// Horizontal inset; vertical clearance comes from centring the control row.
-pub(crate) const MAIN_CHROME_INSET: Pixels = minipi_ui_theme::spacing::LG;
+pub(crate) const MAIN_CHROME_INSET: Pixels = octarium_ui_theme::spacing::LG;
 /// Space between the chrome's control groups.
-pub(crate) const MAIN_CHROME_GAP: Pixels = minipi_ui_theme::spacing::SM;
+pub(crate) const MAIN_CHROME_GAP: Pixels = octarium_ui_theme::spacing::SM;
 /// Continuous panes have no outer card gutter.
 pub(crate) const MAIN_CHROME_GUTTER: Pixels = px(0.);
 /// Legacy radius accessor retained for callers; shell panes no longer use it.
-pub(crate) const MAIN_CHROME_RADIUS: Pixels = minipi_ui_theme::shape::APPEARANCE_PANEL;
+pub(crate) const MAIN_CHROME_RADIUS: Pixels = octarium_ui_theme::shape::APPEARANCE_PANEL;
 #[cfg(target_os = "windows")]
 pub(crate) const WINDOWS_CONTROL_WIDTH: Pixels = px(35.);
 

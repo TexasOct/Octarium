@@ -7,8 +7,8 @@ use std::{
     },
 };
 
-use minipi_agent_protocol::{ModelCatalog as OfflineSettings, SavedOpening};
-use minipi_api::{
+use octarium_agent_protocol::{ModelCatalog as OfflineSettings, SavedOpening};
+use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult,
     identity::{SessionKey, WorkspaceKey},
     requests::RequestPhase,
@@ -30,10 +30,10 @@ pub(super) struct OpeningState {
     preview_finished: std::collections::VecDeque<PreviewPending>,
     preview_retired: bool,
     preview_fatal: Option<BackendError>,
-    preview_ids: std::collections::HashSet<minipi_api::RequestId>,
+    preview_ids: std::collections::HashSet<octarium_api::RequestId>,
     discovery: u64,
-    pub(super) native: HashMap<SessionId, minipi_agent_protocol::NativeSessionRef>,
-    pub(super) discovered: HashMap<SessionId, minipi_agent_protocol::SavedSession>,
+    pub(super) native: HashMap<SessionId, octarium_agent_protocol::NativeSessionRef>,
+    pub(super) discovered: HashMap<SessionId, octarium_agent_protocol::SavedSession>,
     pub(super) sessions: HashMap<SessionId, RetainedOpening>,
     pub(super) open_epochs: HashMap<SessionId, u64>,
     history_queries: Vec<(SessionKey, u64, Option<String>, QueryCompletion)>,
@@ -64,14 +64,14 @@ enum Outcome {
     Project(u64, Result<QueryResult, BackendError>),
     Discovery(
         u64,
-        Result<Vec<minipi_agent_protocol::SavedSession>, String>,
+        Result<Vec<octarium_agent_protocol::SavedSession>, String>,
     ),
     History(
         SessionKey,
         u64,
         u64,
         Box<Result<SavedOpening, String>>,
-        Arc<dyn minipi_agent_protocol::AgentCatalog>,
+        Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ),
     Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
 }
@@ -225,10 +225,10 @@ impl OpeningState {
     pub(super) fn snapshot(
         &self,
         id: &SessionId,
-    ) -> Option<minipi_api::snapshots::OpeningSnapshot> {
+    ) -> Option<octarium_api::snapshots::OpeningSnapshot> {
         self.sessions
             .get(id)
-            .map(|opening| minipi_api::snapshots::OpeningSnapshot {
+            .map(|opening| octarium_api::snapshots::OpeningSnapshot {
                 incarnation: opening.incarnation,
                 history_loading: opening.history_loading,
                 history_error: opening.history_error.clone(),
@@ -271,7 +271,7 @@ pub(super) fn session_error(
     detail: impl Into<String>,
 ) -> BackendError {
     let mut error = BackendError::new(code, detail);
-    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
         key.clone(),
     )));
     error
@@ -366,7 +366,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) -> Result<(), BackendError> {
         if self.opening_workspace_prepared(workspace) {
             let mut error = BackendError::new(ErrorCode::Busy, "Workspace release is prepared");
-            error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Workspace(
+            error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
                 workspace.clone(),
             )));
             return Err(error);
@@ -429,7 +429,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 Pending::Discover(key, completion) => {
                     let mut error = BackendError::new(ErrorCode::Rejected, detail);
                     error.resource =
-                        Some(Box::new(minipi_api::identity::ResourceKey::Workspace(key)));
+                        Some(Box::new(octarium_api::identity::ResourceKey::Workspace(key)));
                     self.complete_opening_query(completion, Err(error));
                 }
             }
@@ -476,7 +476,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
     pub(super) fn merge_catalog_sessions(
         &mut self,
-        sessions: Vec<minipi_agent_protocol::SavedSession>,
+        sessions: Vec<octarium_agent_protocol::SavedSession>,
     ) -> Result<(), BackendError> {
         // Stage provenance only. Enumeration is not durable ownership and may
         // contain more candidates than the workspace can retain.
@@ -609,8 +609,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::Settings { session, intent }
                 if matches!(
                     intent,
-                    minipi_api::commands::SettingsIntent::Refresh
-                        | minipi_api::commands::SettingsIntent::Retry
+                    octarium_api::commands::SettingsIntent::Refresh
+                        | octarium_api::commands::SettingsIntent::Retry
                 ) && self.state.runtime.generation(&session.session).is_none() =>
             {
                 match self.settings(session.clone(), intent.clone()) {
@@ -748,7 +748,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let actual = match self.complete_preview_fenced(&completion, result.clone()) {
                 Ok((true, written)) => written,
                 Ok((false, _)) => {
-                    let Ok(minipi_api::RequestPoll::Ready(actual)) =
+                    let Ok(octarium_api::RequestPoll::Ready(actual)) =
                         self.observe_preview(&completion)
                     else {
                         let pending = self
@@ -786,14 +786,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 match self.complete_preview_fenced(&pending.completion, candidate) {
                     Ok((true, written)) => Some(written),
                     Ok((false, _)) => match self.observe_preview(&pending.completion) {
-                        Ok(minipi_api::RequestPoll::Ready(actual)) => Some(actual),
+                        Ok(octarium_api::RequestPoll::Ready(actual)) => Some(actual),
                         _ => None,
                     },
                     Err(_) => None,
                 }
             } else {
                 match self.observe_preview(&pending.completion) {
-                    Ok(minipi_api::RequestPoll::Ready(actual)) => Some(actual),
+                    Ok(octarium_api::RequestPoll::Ready(actual)) => Some(actual),
                     _ => None,
                 }
             };
@@ -905,7 +905,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn observe_preview(
         &mut self,
         completion: &QueryCompletion,
-    ) -> Result<minipi_api::RequestPoll<QueryResult>, BackendError> {
+    ) -> Result<octarium_api::RequestPoll<QueryResult>, BackendError> {
         let observed = completion.handle().try_poll();
         if let Err(error) = &observed
             && error.code != ErrorCode::Busy
@@ -920,7 +920,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(super) fn preview_request_outcome(
         &self,
-        request: &minipi_api::RequestId,
+        request: &octarium_api::RequestId,
     ) -> Result<Option<RetainedOutcome>, BackendError> {
         let pending = self
             .state
@@ -933,8 +933,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Ok(None);
         };
         Ok(Some(match pending.completion.handle().try_poll()? {
-            minipi_api::RequestPoll::Ready(actual) => RetainedOutcome::Query(actual.map(Box::new)),
-            minipi_api::RequestPoll::Pending => RetainedOutcome::Pending(RequestPhase::Executing),
+            octarium_api::RequestPoll::Ready(actual) => RetainedOutcome::Query(actual.map(Box::new)),
+            octarium_api::RequestPoll::Pending => RetainedOutcome::Pending(RequestPhase::Executing),
         }))
     }
 
@@ -1219,7 +1219,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 catalog
                     .model_catalog(workspace)
                     .map_err(|error| error.to_string())
-            }) as minipi_agent_protocol::ModelCatalogReader
+            }) as octarium_agent_protocol::ModelCatalogReader
         } else {
             self.state.offline_reader.clone()
         };
@@ -1296,7 +1296,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let current = resource.transcript_revision().sources;
         let current_catalog = opening.source_revision == current;
         for message in std::mem::take(&mut opening.deferred_catalog_diagnostics) {
-            resource.apply_session_event(minipi_domain::session::event::SessionEvent::Diagnostic {
+            resource.apply_session_event(octarium_domain::session::event::SessionEvent::Diagnostic {
                 message,
                 origin: crate::domain::DiagnosticOrigin::ModelDiscovery,
             });
@@ -1397,7 +1397,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .session_profile(&key.session)
             .is_some_and(|profile| {
-                profile.settings_discovery() == minipi_agent_protocol::SettingsDiscovery::Session
+                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
             })
         {
             return;
@@ -1877,10 +1877,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 }
 
 fn read_catalog_history(
-    catalog: &dyn minipi_agent_protocol::AgentCatalog,
+    catalog: &dyn octarium_agent_protocol::AgentCatalog,
     workspace: &std::path::Path,
     expected: &SessionId,
-    native: &minipi_agent_protocol::NativeSessionRef,
+    native: &octarium_agent_protocol::NativeSessionRef,
 ) -> Result<SavedOpening, String> {
     let opening = catalog
         .open_saved(workspace, expected, native)

@@ -7,7 +7,7 @@ use gpui_kit::{
     div,
     test::TestWindowExt as _,
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     DockActions, DockHost, PanelKey, PanelKind, PanelPresentation, PanelRegistration,
     PanelRegistry, RestoreOutcome,
 };
@@ -45,7 +45,7 @@ impl Render for Owner {
 #[gpui_kit::test]
 fn sample_opens_captures_and_reopens_via_registered_factory(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
-    let service = minipi_store::files::WorkspaceService::new(directory.path()).unwrap();
+    let service = octarium_store::files::WorkspaceService::new(directory.path()).unwrap();
     cx.update(gpui_kit::init);
     let restored = Arc::new(Mutex::new(Vec::<Entity<Page>>::new()));
     let (registry, original, key) = cx.update(|cx| {
@@ -139,7 +139,7 @@ fn sample_opens_captures_and_reopens_via_registered_factory(cx: &mut TestAppCont
                 .unwrap();
             assert!(owner.host.resolve_close(
                 &request,
-                minipi_ui_framework::CloseResolution::Accepted,
+                octarium_ui_framework::CloseResolution::Accepted,
                 window,
                 cx
             ));
@@ -149,12 +149,12 @@ fn sample_opens_captures_and_reopens_via_registered_factory(cx: &mut TestAppCont
                 .restore(
                     &saved,
                     |state| {
-                        use minipi_store::workspaces::dock::{
+                        use octarium_store::workspaces::dock::{
                             WorkspaceSnapshot, WorkspaceSnapshotAdapter,
                         };
                         let mut snapshot =
                             WorkspaceSnapshot::empty(&service).map_err(|e| e.to_string())?;
-                        snapshot.dock = minipi_ui_framework::dock_from_gpui(state);
+                        snapshot.dock = octarium_ui_framework::dock_from_gpui(state);
                         WorkspaceSnapshotAdapter::validate_for_restore(&snapshot, &service, |_| {
                             false
                         })
@@ -171,7 +171,7 @@ fn sample_opens_captures_and_reopens_via_registered_factory(cx: &mut TestAppCont
             assert!(owner.host.registry().get(&key).is_some());
             assert!(!owner.host.resolve_close(
                 &request,
-                minipi_ui_framework::CloseResolution::Accepted,
+                octarium_ui_framework::CloseResolution::Accepted,
                 window,
                 cx
             ));

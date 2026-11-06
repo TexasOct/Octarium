@@ -13,8 +13,8 @@ fn empty_full_replay_clearing_existing_history_still_rejects_unsent_prompt() {
             .runtime
             .send_command(
                 &key.session,
-                minipi_agent_protocol::SessionIntent::ReadHistory {
-                    anchor: minipi_agent_protocol::HistoryAnchor::Head,
+                octarium_agent_protocol::SessionIntent::ReadHistory {
+                    anchor: octarium_agent_protocol::HistoryAnchor::Head,
                 },
             )
             .unwrap();
@@ -43,13 +43,13 @@ fn empty_full_replay_clearing_existing_history_still_rejects_unsent_prompt() {
             .runtime
             .send_command(
                 &key.session,
-                minipi_agent_protocol::SessionIntent::ReadHistory {
-                    anchor: minipi_agent_protocol::HistoryAnchor::Head,
+                octarium_agent_protocol::SessionIntent::ReadHistory {
+                    anchor: octarium_agent_protocol::HistoryAnchor::Head,
                 },
             )
             .unwrap();
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({

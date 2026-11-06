@@ -62,7 +62,7 @@ impl<'de> Deserialize<'de> for Epoch {
 /// Who is connecting. Diagnostic only; authority comes from the transport.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ClientIdentity {
-    /// Product name, e.g. `minipi-desktop`.
+    /// Product name, e.g. `octarium-desktop`.
     pub name: String,
     /// Product version, for diagnostics.
     pub version: String,

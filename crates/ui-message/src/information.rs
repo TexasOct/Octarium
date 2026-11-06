@@ -233,8 +233,8 @@ fn semantic_kind(
         ),
         InformationKind::Tool => (
             match info.summary.category {
-                minipi_domain::session::tool::ToolCategory::Edit
-                | minipi_domain::session::tool::ToolCategory::Write => IconName::Code,
+                octarium_domain::session::tool::ToolCategory::Edit
+                | octarium_domain::session::tool::ToolCategory::Write => IconName::Code,
                 _ if info.summary.target.is_some() => IconName::FileText,
                 _ => IconName::Settings2,
             },
@@ -258,15 +258,15 @@ fn semantic_kind(
         ),
         InformationKind::Hook { state, live } => (
             match state {
-                minipi_domain::session::hook::HookState::Running => IconName::Clock,
-                minipi_domain::session::hook::HookState::Completed => IconName::Check,
-                minipi_domain::session::hook::HookState::Failed => IconName::CircleX,
-                minipi_domain::session::hook::HookState::Blocked => IconName::TriangleAlert,
-                minipi_domain::session::hook::HookState::Stopped => IconName::CircleMinus,
+                octarium_domain::session::hook::HookState::Running => IconName::Clock,
+                octarium_domain::session::hook::HookState::Completed => IconName::Check,
+                octarium_domain::session::hook::HookState::Failed => IconName::CircleX,
+                octarium_domain::session::hook::HookState::Blocked => IconName::TriangleAlert,
+                octarium_domain::session::hook::HookState::Stopped => IconName::CircleMinus,
             },
             match state {
-                minipi_domain::session::hook::HookState::Failed => tokens.error,
-                minipi_domain::session::hook::HookState::Blocked => tokens.warning,
+                octarium_domain::session::hook::HookState::Failed => tokens.error,
+                octarium_domain::session::hook::HookState::Blocked => tokens.warning,
                 _ => tokens.on_surface_variant,
             },
             format!(
@@ -441,7 +441,7 @@ fn tool_status(
         .justify_center()
         .text_color(color)
         .tooltip(move |window, cx| {
-            minipi_component::overlay::tooltip(text.clone()).build(window, cx)
+            octarium_component::overlay::tooltip(text.clone()).build(window, cx)
         })
         .child(glyph)
         .into_any_element()
@@ -517,7 +517,7 @@ pub(crate) fn render_group(
         .w_full()
         .min_w_0()
         .child(
-            minipi_component::controls::content_button(format!("{}-header", row.key.disclosure()))
+            octarium_component::controls::content_button(format!("{}-header", row.key.disclosure()))
                 .accessibility_label(label)
                 .w_full()
                 .min_w_0()
@@ -526,7 +526,7 @@ pub(crate) fn render_group(
                 .rounded(theme::shape::ROW)
                 .hover(move |s| s.bg(tokens.hover))
                 .tooltip(move |window, cx| {
-                    minipi_component::overlay::tooltip(disclosure.clone()).build(window, cx)
+                    octarium_component::overlay::tooltip(disclosure.clone()).build(window, cx)
                 })
                 .on_click(toggle)
                 .child(
@@ -843,7 +843,7 @@ pub(crate) fn render_with_file_host(
                             .font_family(mono.clone())
                             .text_color(tokens.on_surface_variant)
                             .tooltip(move |window, cx| {
-                                minipi_component::overlay::tooltip(full_target.clone())
+                                octarium_component::overlay::tooltip(full_target.clone())
                                     .build(window, cx)
                             })
                             .child(target.to_owned()),
@@ -873,7 +873,7 @@ pub(crate) fn render_with_file_host(
                     .test_support()
                     .flex_shrink_0()
                     .tooltip(move |window, cx| {
-                        minipi_component::overlay::tooltip(tooltip.clone()).build(window, cx)
+                        octarium_component::overlay::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .child(timer),
             )
@@ -933,7 +933,7 @@ pub(crate) fn render_with_file_host(
     if info.expandable {
         body = body.child(
             header.child(
-                minipi_component::controls::content_button(format!(
+                octarium_component::controls::content_button(format!(
                     "{}-header",
                     row.key.disclosure()
                 ))
@@ -1179,7 +1179,7 @@ fn render_full(
         let label = locale.text(MessageId::SessionDiagnosticRetry);
         contents = contents.child(
             div().h_flex().items_center().gap(theme::spacing::SM).child(
-                minipi_component::controls::button(format!(
+                octarium_component::controls::button(format!(
                     "{}-diagnostic-retry",
                     row.key.disclosure()
                 ))

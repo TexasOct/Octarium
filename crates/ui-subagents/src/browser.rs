@@ -10,8 +10,8 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_domain::{SessionId, settings::locale::SupportedLocale};
-use minipi_i18n::{I18n, message::MessageId};
+use octarium_domain::{SessionId, settings::locale::SupportedLocale};
+use octarium_i18n::{I18n, message::MessageId};
 
 use crate::{SubagentPlacement, SubagentsSurface, WorkspaceBrowserActions, theme};
 
@@ -369,7 +369,7 @@ impl Render for SubagentsBrowser {
             .flex_1()
             .min_w_0()
             .child(
-                minipi_component::selector::select(
+                octarium_component::selector::select(
                     "sa-conversation-selector",
                     &self.selector,
                     self.i18n.tr(MessageId::SubagentsConversation, &[]),

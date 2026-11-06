@@ -1,4 +1,4 @@
-use minipi_api::{
+use octarium_api::{
     BackendError,
     identity::{EventCursor, ExtensionRequestVersion, RuntimeLease},
     snapshots::SessionSnapshot,

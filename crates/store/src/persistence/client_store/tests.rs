@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     settings::appearance::{AppearancePreference, ThemePreset},
     workspace::{ProjectId, ProjectMetadata, WorkspacePanelPayload},
@@ -52,7 +52,7 @@ fn workspace_and_preference_patches_coalesce_in_either_order() {
             draft_store: &DraftStore::for_metadata_path(store.path()),
             paths: paths.clone(),
             generation: generation.into(),
-            backend_id: minipi_api::BackendId::parse("local-snapshot-test").unwrap(),
+            backend_id: octarium_api::BackendId::parse("local-snapshot-test").unwrap(),
         })
         .unwrap();
         let rollback = std::fs::read(store.path()).unwrap();
@@ -63,7 +63,7 @@ fn workspace_and_preference_patches_coalesce_in_either_order() {
         let registry = crate::workspaces::WorkspaceRegistryAdapter::open_published(
             paths.clone(),
             generation,
-            minipi_api::BackendId::parse("local-snapshot-test").unwrap(),
+            octarium_api::BackendId::parse("local-snapshot-test").unwrap(),
         )
         .unwrap();
         coordinator.set_snapshot_registry(registry);
@@ -154,7 +154,7 @@ fn stale_snapshot_cannot_resurrect_or_overwrite_a_new_membership_incarnation() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let metadata = UiMetadataStore::new(root.join("state.json"));
-        let backend_id = minipi_api::BackendId::parse("snapshot-fence").unwrap();
+        let backend_id = octarium_api::BackendId::parse("snapshot-fence").unwrap();
         let registry = crate::workspaces::WorkspaceRegistryAdapter::migrate_and_open(
             &metadata,
             &DraftStore::for_metadata_path(metadata.path()),
@@ -162,14 +162,14 @@ fn stale_snapshot_cannot_resurrect_or_overwrite_a_new_membership_incarnation() {
             backend_id,
         )
         .unwrap();
-        let minipi_api::CommandResult::ProjectRegistered(project) = registry
+        let octarium_api::CommandResult::ProjectRegistered(project) = registry
             .register_project(root.clone(), "Project".into(), None)
             .unwrap()
         else {
             panic!("project")
         };
-        let workspace = minipi_domain::workspace::WorkspaceDefinition {
-            id: minipi_domain::workspace::WorkspaceId::new(),
+        let workspace = octarium_domain::workspace::WorkspaceDefinition {
+            id: octarium_domain::workspace::WorkspaceId::new(),
             project_id: project.id,
             name: "Workspace".into(),
             session_ids: vec![],

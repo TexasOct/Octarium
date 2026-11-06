@@ -1,8 +1,8 @@
-use minipi_api::{
+use octarium_api::{
     error::ErrorCode,
     git::{GitMutation, GitWorktreeCheckout},
 };
-use minipi_git::GitCancellation;
+use octarium_git::GitCancellation;
 
 use super::support::{Repository, controller, git};
 

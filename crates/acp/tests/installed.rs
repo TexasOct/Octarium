@@ -4,10 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_acp::{
+use octarium_acp::{
     AcpStream, Event, SessionOptions, StreamEvent, codex_config, protocol::schema::v1 as acp,
 };
-use minipi_domain::{
+use octarium_domain::{
     ConversationState,
     session::{activity::ActivityState, conversation::ConversationPhase, message::ContentBlock},
 };
@@ -27,7 +27,7 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
     stream.set_event_ready_wake(Some(Arc::new(move || {
         let _ = wake_tx.send(());
     })));
-    stream.prompt(vec![acp::ContentBlock::Text(acp::TextContent::new("Run exactly one shell command: printf minipi_acp_probe . Do not read or change any files. After it returns, reply done."))]).unwrap();
+    stream.prompt(vec![acp::ContentBlock::Text(acp::TextContent::new("Run exactly one shell command: printf octarium_acp_probe . Do not read or change any files. After it returns, reply done."))]).unwrap();
     let mut state = ConversationState::default();
     let mut finished = false;
     let mut started = false;
@@ -40,7 +40,7 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
                     state.apply(event);
                 }
                 StreamEvent::ImportedHistoryEntry(entry) => {
-                    state.apply(minipi_domain::session::event::SessionEvent::EntryAppended {
+                    state.apply(octarium_domain::session::event::SessionEvent::EntryAppended {
                         entry: *entry,
                     })
                 }
@@ -66,7 +66,7 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
         !state.activities.is_empty(),
         "real command must enter the domain tool stream"
     );
-    assert!(state.activities.values().any(|activity| activity.state == ActivityState::Succeeded && activity.output.as_ref().is_some_and(|blocks| blocks.iter().any(|block| matches!(block, ContentBlock::Text(text) if text.contains("minipi_acp_probe"))))));
+    assert!(state.activities.values().any(|activity| activity.state == ActivityState::Succeeded && activity.output.as_ref().is_some_and(|blocks| blocks.iter().any(|block| matches!(block, ContentBlock::Text(text) if text.contains("octarium_acp_probe"))))));
     assert!(state.activities.values().all(|activity| !matches!(
         activity.state,
         ActivityState::Queued | ActivityState::Running

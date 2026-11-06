@@ -1,5 +1,5 @@
 //! Cached client state enters the real dormant-opening authority before reads.
-use minipi_api::commands::{
+use octarium_api::commands::{
     InitialModel, ModelChoice, SessionInitialState, SessionOpenSource, ThinkingChoice,
 };
 use serde_json::json;
@@ -104,7 +104,7 @@ fn initial(model: &str, thinking: &str) -> SessionInitialState {
 
 fn open_initialized(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     source: SessionOpenSource,
     initial: SessionInitialState,
 ) {
@@ -119,7 +119,7 @@ fn open_initialized(
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(open.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionOpened(ref opened))) if opened == key)
+        matches!(open.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionOpened(ref opened))) if opened == key)
     );
 }
 
@@ -257,7 +257,7 @@ fn repeated_initialization_cannot_replace_a_retained_current_choice_or_opening()
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Model(ModelChoice {
+            intent: octarium_api::commands::SettingsIntent::Model(ModelChoice {
                 provider: "p".into(),
                 id: "b".into(),
             }),
@@ -406,7 +406,7 @@ fn first_prompt_captures_initialized_selection_without_an_opening_rpc() {
         .command(Command::Prompt {
             session: key.clone(),
             text: "First real prompt".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.run_once();
@@ -437,7 +437,7 @@ fn initialized_opening_obeys_actual_workspace_preparation_and_cancellation() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Prepared(preparation))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
         prepare.try_poll().unwrap()
     else {
         panic!("actual workspace preparation");

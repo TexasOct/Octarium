@@ -1,7 +1,7 @@
 //! Daily-output regressions through original Backend receipts and real subprocesses.
 use std::time::Instant;
 
-use minipi_logging::{LogContext, LogScope, OperationOrigin};
+use octarium_logging::{LogContext, LogScope, OperationOrigin};
 
 use super::*;
 use crate::backend::allocate_service_id;
@@ -10,13 +10,13 @@ fn capture(
     filter: &str,
 ) -> (
     tempfile::TempDir,
-    minipi_logging::LoggingGuard,
-    minipi_logging::Logger,
+    octarium_logging::LoggingGuard,
+    octarium_logging::Logger,
     PathBuf,
 ) {
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_filter(filter)
@@ -46,7 +46,7 @@ fn records(directory: PathBuf) -> Vec<serde_json::Value> {
 
 #[test]
 fn restore_origin_survives_deferred_completion_user_open_stays_info_and_errors_remain() {
-    for filter in ["minipi=debug", "minipi=info"] {
+    for filter in ["octarium=debug", "octarium=info"] {
         let (_logs, guard, logger, directory) = capture(filter);
         let mut h = harness();
         h.worker.state.runtime.set_test_logger(logger.clone());
@@ -134,7 +134,7 @@ fn restore_origin_survives_deferred_completion_user_open_stays_info_and_errors_r
 fn actual_backend_process_prompt_local_and_observed_states_share_canonical_session_identity() {
     use std::os::unix::fs::PermissionsExt;
     let h = harness();
-    let (_logs, guard, logger, directory) = capture("minipi=debug");
+    let (_logs, guard, logger, directory) = capture("octarium=debug");
     let script = h._dir.path().join("PRIVATE_runtime");
     // Read barriers prevent EOF or eager events from racing generation adoption.
     // The protocol id is parsed from each real serialized command, not guessed.
@@ -143,7 +143,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | /usr/bin/sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   kind=$(printf '%s' "$line" | /usr/bin/sed -n 's/.*"type":"\([^"]*\)".*/\1/p')
   case "$kind" in
-    get_state) data='{"sessionId":"PRIVATE_daily","sessionFile":"/tmp/minipi-daily-native.jsonl","model":{"provider":"p","id":"m","name":"Model","reasoning":true},"thinkingLevel":"high"}';;
+    get_state) data='{"sessionId":"PRIVATE_daily","sessionFile":"/tmp/octarium-daily-native.jsonl","model":{"provider":"p","id":"m","name":"Model","reasoning":true},"thinkingLevel":"high"}';;
     get_available_thinking_levels) data='{"levels":["off","low","high"]}';;
     get_entries) data='{"entries":[],"leafId":null}';;
     prompt) data='{}';;
@@ -199,7 +199,7 @@ done
         .command(Command::Prompt {
             session: key.clone(),
             text: "PRIVATE_prompt".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     worker.run_once();

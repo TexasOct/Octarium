@@ -1,4 +1,4 @@
-use minipi_domain::{ActivityState, ConversationPhase, ConversationState, TimelineItem};
+use octarium_domain::{ActivityState, ConversationPhase, ConversationState, TimelineItem};
 
 use super::*;
 

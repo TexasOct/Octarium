@@ -1,5 +1,5 @@
 //! Foreground authority, separate from resolver and window facts.
-use minipi_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 pub(crate) struct Evidence {
     pub logger: Option<Logger>,
@@ -124,28 +124,28 @@ const STARTUP_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("restore_admission_error_count", FieldKind::Unsigned),
 ];
 pub(crate) static STARTUP_READY: EventSpec = EventSpec::new(
-    "minipi::app",
+    "octarium::app",
     Level::Info,
     "app.startup.ready",
     "Foreground startup mounted",
     STARTUP_FIELDS,
 );
 pub(crate) static STARTUP_DEGRADED: EventSpec = EventSpec::new(
-    "minipi::app",
+    "octarium::app",
     Level::Warn,
     "app.startup.degraded",
     "Foreground startup degraded",
     STARTUP_FIELDS,
 );
 pub(crate) static STARTUP_DISCARDED: EventSpec = EventSpec::new(
-    "minipi::app",
+    "octarium::app",
     Level::Debug,
     "app.startup.discarded",
     "Startup publication discarded",
     FIELDS,
 );
 pub(crate) static SWITCH_DISPOSITION: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Debug,
     "workspace.switch.disposition",
     "Workspace selection not admitted",
@@ -169,70 +169,70 @@ const SWITCH_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("to_workspace_ref", FieldKind::Reference),
 ];
 pub(crate) static SWITCH_REQUESTED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Debug,
     "workspace.switch.requested",
     "Workspace selection operation admitted",
     SWITCH_FIELDS,
 );
 pub(crate) static SWITCH_COMPLETED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Info,
     "workspace.switch.completed",
     "Changed workspace selection mounted",
     SWITCH_FIELDS,
 );
 pub(crate) static SWITCH_FAILED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Error,
     "workspace.switch.failed",
     "Workspace selection failed",
     SWITCH_FIELDS,
 );
 pub(crate) static REMOVAL_CANCELLED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Info,
     "workspace.removal.cancelled",
     "User declined workspace removal",
     FIELDS,
 );
 pub(crate) static CLOSE_REQUESTED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Info,
     "app.close.requested",
     "Original native close admitted",
     FIELDS,
 );
 pub(crate) static CLOSE_CANCELLED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Info,
     "app.close.cancelled",
     "User cancelled native close",
     FIELDS,
 );
 pub(crate) static CLOSE_REFUSED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Warn,
     "app.close.refused",
     "Native close refused before commit",
     FIELDS,
 );
 pub(crate) static CLOSE_COMPLETED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Info,
     "app.close.completed",
     "Native close cleanup resolved",
     FIELDS,
 );
 pub(crate) static CLOSE_FAILED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Error,
     "app.close.failed",
     "Native close failed after commit",
     FIELDS,
 );
 pub(crate) static CLOSE_DISPOSITION: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Debug,
     "app.close.disposition",
     "Native close not admitted",
@@ -290,50 +290,50 @@ const SNAPSHOT_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("switching", FieldKind::Boolean),
 ];
 pub(crate) static SNAPSHOT_STARTUP: EventSpec = EventSpec::new(
-    "minipi::app",
+    "octarium::app",
     Level::Debug,
     "diagnostic.startup.snapshot",
     "Current foreground startup state",
     SNAPSHOT_FIELDS,
 );
 pub(crate) static SNAPSHOT_SESSIONS: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "diagnostic.sessions.snapshot",
     "Current retained session counts",
     SNAPSHOT_FIELDS,
 );
 pub(crate) static SNAPSHOT_WIRE: EventSpec = EventSpec::new(
-    "minipi::runtime::wire",
+    "octarium::runtime::wire",
     Level::Debug,
     "diagnostic.wire.snapshot",
     "Detailed capture begins now",
     SNAPSHOT_FIELDS,
 );
 pub(crate) static SNAPSHOT_WORKSPACE: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Debug,
     "diagnostic.workspace.snapshot",
     "Current workspace transition state",
     SNAPSHOT_FIELDS,
 );
 pub(crate) static SNAPSHOT_FILES_TERMINAL: EventSpec = EventSpec::new(
-    "minipi::files",
+    "octarium::files",
     Level::Debug,
     "diagnostic.files_terminal.snapshot",
     "Current retained terminal count",
     SNAPSHOT_FIELDS,
 );
 pub(crate) static SNAPSHOT_UI: EventSpec = EventSpec::new(
-    "minipi::ui::performance",
+    "octarium::ui::performance",
     Level::Debug,
     "diagnostic.ui_performance.snapshot",
     "UI measurement availability",
     SNAPSHOT_FIELDS,
 );
 
-pub(crate) fn state_label(state: &minipi_domain::RuntimeState) -> &'static str {
-    use minipi_domain::RuntimeState::*;
+pub(crate) fn state_label(state: &octarium_domain::RuntimeState) -> &'static str {
+    use octarium_domain::RuntimeState::*;
     match state {
         Dormant => "dormant",
         Starting => "starting",
@@ -347,7 +347,7 @@ pub(crate) fn state_label(state: &minipi_domain::RuntimeState) -> &'static str {
     }
 }
 pub(crate) static SNAPSHOT_FEATURES: EventSpec = EventSpec::new(
-    "minipi::files",
+    "octarium::files",
     Level::Debug,
     "diagnostic.features.snapshot",
     "Current retained file and terminal resources",
@@ -364,7 +364,7 @@ pub(crate) static SNAPSHOT_FEATURES: EventSpec = EventSpec::new(
     ],
 );
 pub(crate) static SNAPSHOT_SESSION: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "diagnostic.session.snapshot",
     "Current retained runtime observation",
@@ -392,6 +392,6 @@ pub(crate) static SNAPSHOT_SESSION: EventSpec = EventSpec::new(
 mod tests {
     #[test]
     fn inventory_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }

@@ -1,5 +1,5 @@
 use gpui_kit::component::tree::TreeItem;
-use minipi_api::git::GitChange;
+use octarium_api::git::GitChange;
 
 use super::*;
 
@@ -150,7 +150,7 @@ fn painted_tree_keeps_folder_keys_actions_and_compact_aligned_geometry(
     use gpui_kit::{px, size, test::TestWindowExt as _};
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let rows = vec![
         row(

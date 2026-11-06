@@ -48,7 +48,7 @@ impl Aligned {
                     system
                         .layout_line(
                             &text,
-                            minipi_ui_theme::typography::FILE_TREE_LABEL
+                            octarium_ui_theme::typography::FILE_TREE_LABEL
                                 .size
                                 .to_pixels(rem),
                             &runs,

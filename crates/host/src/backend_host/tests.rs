@@ -171,9 +171,9 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
 
     let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
     let adopted = activate(&paths, &metadata, &drafts).unwrap();
-    let workspace = minipi_api::WorkspaceKey {
+    let workspace = octarium_api::WorkspaceKey {
         backend: adopted.backend_id.clone(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
     };
     let mut host = LocalBackendHost::open(
         &metadata,
@@ -194,12 +194,12 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
     assert_eq!(host.workspace(), Some(&workspace));
 
     // A registry query resolves through the activated durable registry.
-    let request = handle.query(minipi_api::Query::Registry).unwrap();
+    let request = handle.query(octarium_api::Query::Registry).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let snapshot = loop {
         match request.try_poll() {
-            Ok(minipi_api::RequestPoll::Ready(result)) => break result.unwrap(),
-            Ok(minipi_api::RequestPoll::Pending) => {
+            Ok(octarium_api::RequestPoll::Ready(result)) => break result.unwrap(),
+            Ok(octarium_api::RequestPoll::Pending) => {
                 // A transient lock contention is retried, not treated as a
                 // completion.
                 assert!(
@@ -208,7 +208,7 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
                 );
                 std::thread::sleep(Duration::from_millis(2));
             }
-            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
                 assert!(
                     std::time::Instant::now() < deadline,
                     "registry query stayed busy"
@@ -218,7 +218,7 @@ fn host_with_a_workspace_composes_a_backend_scoped_to_the_registered_root() {
             Err(other) => panic!("unexpected poll error: {other:?}"),
         }
     };
-    let minipi_api::QueryResult::Registry(registry) = snapshot else {
+    let octarium_api::QueryResult::Registry(registry) = snapshot else {
         panic!("expected a registry snapshot");
     };
     assert_eq!(registry.workspaces.len(), 1);
@@ -238,9 +238,9 @@ fn a_failed_worker_shutdown_is_reported_not_hidden() {
     metadata.save(&metadata_with_workspace(&root)).unwrap();
     let paths = SplitStorePaths::new(metadata_path.parent().unwrap());
     let adopted = activate(&paths, &metadata, &drafts).unwrap();
-    let workspace = minipi_api::WorkspaceKey {
+    let workspace = octarium_api::WorkspaceKey {
         backend: adopted.backend_id.clone(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse("ws-main").unwrap(),
     };
     let mut host = LocalBackendHost::open(
         &metadata,
@@ -304,7 +304,7 @@ fn shutdown_worker_panic_is_retained_as_failure() {
 }
 
 mod configured_discovery {
-    use minipi_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
+    use octarium_api::{Backend as _, Query, QueryResult, RequestPoll, WorkspaceKey};
 
     use super::{Duration, LocalBackendHost, activate, metadata_with_workspace, project_root};
     use crate::persistence::{DraftStore, UiMetadataStore, paths_for_metadata_store};

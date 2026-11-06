@@ -9,7 +9,7 @@ use gpui_kit::{
     Entity, Styled as _,
     component::input::{Input, Textarea},
 };
-use minipi_ui_theme::shape;
+use octarium_ui_theme::shape;
 
 /// Standard single-line field. Kit owns themed rest/focus/disabled appearance.
 /// Embedded fields can retain their existing appearance overrides.

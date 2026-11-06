@@ -27,7 +27,7 @@ Generated after the first Phase 1 batch (domain projection merge).
 | `domain` | 71 | 0 | 0 | 2249 | 7181 | 24% | 20 | 17 | 11 | 0 |
 | `i18n` | 21 | 0 | 0 | 842 | 1377 | 38% | 5 | 5 | 2 | 0 |
 | `logging` | 44 | 0 | 0 | 1616 | 3929 | 29% | 14 | 11 | 8 | 0 |
-| `minipi-desktop` | 57 | 11 | 0 | 5146 | 4497 | 53% | 24 | 25 | 19 | 0 |
+| `octarium-desktop` | 57 | 11 | 0 | 5146 | 4497 | 53% | 24 | 25 | 19 | 0 |
 | `pi` | 263 | 0 | 0 | 10585 | 9375 | 53% | 49 | 48 | 25 | 1 |
 | `terminal-agents` | 44 | 0 | 0 | 188 | 2552 | 7% | 9 | 1 | 4 | 0 |
 | `test-support` | 0 | 0 | 0 | 0 | 459 | 0% | 0 | 0 | 0 | 0 |
@@ -71,7 +71,7 @@ Generated after the first Phase 1 batch (domain projection merge).
 ## Dynamic baseline status
 
 `cargo nextest list --workspace --locked --offline` currently stops before
-listing because `minipi-ui-files` does not compile its test target:
+listing because `octarium-ui-files` does not compile its test target:
 
 ```text
 crates/ui-files/src/git/changes.rs:5: error[E0583]: file not found for module `tests`
@@ -83,7 +83,7 @@ test-simplification batch. It blocks a whole-workspace dynamic baseline. Scoped
 baselines still work:
 
 ```text
-cargo nextest run -p minipi-domain --lib --locked --offline
+cargo nextest run -p octarium-domain --lib --locked --offline
 Summary: 71 tests run, 71 passed
 ```
 
@@ -95,7 +95,7 @@ actual test/target count here before Phase 2 assertions change.
 Exact-body hash over 3,239 test functions found one group of ten identical
 bodies: `inventory_valid` / `event_inventory_is_valid`. Each validates a
 different crate's `INVENTORY` constant through
-`minipi_logging::validate_inventory`, so these are not removable duplicates.
+`octarium_logging::validate_inventory`, so these are not removable duplicates.
 
 A six-token shingle comparison over 3,010 tests with at least 40 tokens found
 only two pairs at Jaccard ≥ 0.82:
@@ -122,7 +122,7 @@ Five modules were extracted with 71 tests total:
 
 Direct nextest filter over those modules: **71 run, 71 passed**.
 
-Full `minipi-backend --lib` remains unreliable in this working tree. The
+Full `octarium-backend --lib` remains unreliable in this working tree. The
 terminal latency test
 `terminal::tests::latency::synchronized_frame_without_end_marker_eventually_becomes_visible`
 fails alone under both nextest and libtest, and a full parallel run produced
@@ -149,7 +149,7 @@ Pre-existing failures reproduced against the unsplit originals:
 - `ui-app`: `subagents::production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`.
 
 All test names and assertions were preserved. Cross-crate scoped compile check
-`cargo ck --tests -p minipi-ui-sessions -p minipi-ui-app -p minipi-backend`
+`cargo ck --tests -p octarium-ui-sessions -p octarium-ui-app -p octarium-backend`
 passes.
 
 Remaining largest files after these batches: `pi/src/process/supervisor/tests.rs`
@@ -175,7 +175,7 @@ Notes:
   one image helper path changed.
 
 Cross-crate scoped compile check
-`cargo ck --tests -p minipi-pi -p minipi-backend -p minipi-ui-sessions`
+`cargo ck --tests -p octarium-pi -p octarium-backend -p octarium-ui-sessions`
 passes.
 
 Cumulative Phase 1 result: six original monoliths split, all test bodies and
@@ -198,7 +198,7 @@ were adjusted to `super::super::`. A pre-existing unformatted untracked file,
 was left untouched.
 
 Cross-crate scoped compile check
-`cargo ck --tests -p minipi-backend -p minipi-ui-subagents` passes.
+`cargo ck --tests -p octarium-backend -p octarium-ui-subagents` passes.
 
 Cumulative result: all original large monoliths identified in Phase 1 are now
 split into behavior modules. Remaining work is micro-file consolidation,
@@ -216,8 +216,8 @@ Static duplication checks found no safe bulk-deletion target:
 First table-driven pilot: `ui-text` nested-reference boundary tests now share
 `nested_link_boundary` / `mixed_nested_link_boundary`. Four test names and all
 assertions are preserved. Diff: 59 insertions, 76 deletions. Validation:
-`cargo ck -p minipi-ui-text --tests` and
-`cargo nextest run -p minipi-ui-text --lib --locked --offline 'reference_label_ast_boundaries'`
+`cargo ck -p octarium-ui-text --tests` and
+`cargo nextest run -p octarium-ui-text --lib --locked --offline 'reference_label_ast_boundaries'`
 → **8 run, 8 passed**.
 
 See [phase2-audit.md](phase2-audit.md).
@@ -236,8 +236,8 @@ case loops, 12 test functions → 4:
 - `ui-sessions/.../controller/tests/idle.rs` 4 → 1
 - `ui-component/pane_tabs/tests.rs` 2 → 1
 
-Validation: scoped compile for `minipi-ui-app`, `minipi-ui-sessions`,
-`minipi-component` passed; merged tests passed (3 + 1 + 1). See
+Validation: scoped compile for `octarium-ui-app`, `octarium-ui-sessions`,
+`octarium-component` passed; merged tests passed (3 + 1 + 1). See
 [phase3.md](phase3.md).
 
 ### Phase 3 second wrapper batch
@@ -246,13 +246,13 @@ Seven more wrapper groups (14 tests) merged into case loops (7 tests):
 transcript layout/scroll, subagent monitoring/refresh, anchors, mixed nested
 link, and moderate table graphemes. Combined Phase 3 wrapper result:
 **26 test functions → 11 case-loop tests (−15)**. Scoped compile passed for
-`minipi-ui-sessions`, `minipi-ui-subagents`, `minipi-ui-text`; merged tests
+`octarium-ui-sessions`, `octarium-ui-subagents`, `octarium-ui-text`; merged tests
 passed 2 + 2 + 3. No one-line parameterized wrapper groups remain.
 
 ## Baseline restored and Phase 3 fixture pilot
 
 The `ui-files` Git test compile errors were resolved by the working tree's
-in-progress Git changes. `cargo ck -p minipi-ui-files --tests` now passes.
+in-progress Git changes. `cargo ck -p octarium-ui-files --tests` now passes.
 
 A raw `cargo nextest list --workspace` still stops on the four custom
 `harness = false` targets (theme width targets, component input, terminal cell
@@ -261,10 +261,10 @@ list. A usable list is:
 
 ```sh
 cargo nextest list --workspace \
-  --exclude minipi-component --exclude minipi-ui-theme --exclude minipi-ui-terminal
-cargo nextest list -p minipi-component --lib
-cargo nextest list -p minipi-ui-theme --lib
-cargo nextest list -p minipi-ui-terminal --lib
+  --exclude octarium-component --exclude octarium-ui-theme --exclude octarium-ui-terminal
+cargo nextest list -p octarium-component --lib
+cargo nextest list -p octarium-ui-theme --lib
+cargo nextest list -p octarium-ui-terminal --lib
 ```
 
 Result: **3,148 + 23 + 17 + 36 = 3,224 nextest-listable tests**, plus the four
@@ -274,7 +274,7 @@ Phase 3 fixture-level pilot: `ui-theme/src/fonts.rs` now has a pure
 `resolve_family(preferences, system_ui, system_mono, target)` used by `family`.
 A plain `#[test]` covers area overrides and system-default fallback without a
 GPUI app; the existing GPUI test still covers `apply`/`reapply` and theme-mode
-integration. Validation: `cargo ck -p minipi-ui-theme --tests` and
+integration. Validation: `cargo ck -p octarium-ui-theme --tests` and
 `nextest fonts::tests` → **2 run, 2 passed**.
 
 ### Phase 3 navigator fixture conversion

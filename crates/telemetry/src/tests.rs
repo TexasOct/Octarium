@@ -1,12 +1,12 @@
 use std::time::Duration;
 
-use minipi_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
-use minipi_logging::{IdentityKind, LogContext, LoggingOptions};
+use octarium_agent_protocol::{ObservationOrigin, observation::ObservationProducer};
+use octarium_logging::{IdentityKind, LogContext, LoggingOptions};
 
 #[test]
 fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebinding() {
     let root = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -14,13 +14,13 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
     )
     .unwrap();
     let logger = guard.logger();
-    let service = minipi_api::ServiceId {
-        backend: minipi_api::BackendId::parse("PRIVATE_backend").unwrap(),
+    let service = octarium_api::ServiceId {
+        backend: octarium_api::BackendId::parse("PRIVATE_backend").unwrap(),
         epoch: 1,
     };
-    let workspace = minipi_api::WorkspaceKey {
+    let workspace = octarium_api::WorkspaceKey {
         backend: service.backend.clone(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("PRIVATE_workspace").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse("PRIVATE_workspace").unwrap(),
     };
     let session = "PRIVATE_session";
     let canonical = crate::service_context(&logger, &service, Some(&workspace), Some(session));
@@ -44,7 +44,7 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
     for replacement in [
         crate::service_context(
             &logger,
-            &minipi_api::ServiceId {
+            &octarium_api::ServiceId {
                 epoch: 2,
                 ..service.clone()
             },
@@ -54,8 +54,8 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
         crate::service_context(
             &logger,
             &service,
-            Some(&minipi_api::WorkspaceKey {
-                workspace: minipi_domain::workspace::WorkspaceId::parse("PRIVATE_other_workspace")
+            Some(&octarium_api::WorkspaceKey {
+                workspace: octarium_domain::workspace::WorkspaceId::parse("PRIVATE_other_workspace")
                     .unwrap(),
                 ..workspace.clone()
             }),

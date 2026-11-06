@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use minipi_domain::session::message::ExtensionRequest;
+use octarium_domain::session::message::ExtensionRequest;
 
 #[derive(Default)]
 pub(super) struct ExtensionBinding {

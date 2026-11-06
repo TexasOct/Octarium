@@ -1,7 +1,7 @@
-# Magpie 的 macOS DMG 发行流程与 MiniPi 对照
+# Magpie 的 macOS DMG 发行流程与 Octarium 对照
 
 本次分析的是 `yetone/magpie` 及其独立发布仓库
-`yetone/magpie-releases`，以官方源码为证据，没有修改 MiniPi 的发行实现。
+`yetone/magpie-releases`，以官方源码为证据，没有修改 Octarium 的发行实现。
 
 ## 结论
 
@@ -10,7 +10,7 @@ DMG 由系统 `hdiutil` 制作；正式签名分支包含应用签名、DMG 签�
 Apple 公证、票据装订和 Gatekeeper 检查。它不是靠某个专门的桌面
 打包框架实现这些功能。[R1][U1]
 
-MiniPi 当前源码已有基础 DMG 和可选本机签名、公证入口。
+Octarium 当前源码已有基础 DMG 和可选本机签名、公证入口。
 更值得补齐的是正式 CI 的证书注入、强制签名公证门禁、DMG 签名和
 安装验收。自动更新可以另行实施，不必阻塞首次正式 DMG 发行。
 
@@ -78,7 +78,7 @@ hdiutil create -volname magpie -srcfolder "$STAGING" -ov -format UDZO "$DMG"
 
 源码仓库 `v*` tag 或手动触发通过 `repository_dispatch` 请求发布仓库构建。
 发布仓库生成资产、发布 GitHub Release；源码仓库随后镜像资产。
-源码和发行权限由此分开，但 MiniPi 规模较小时可用一个仓库的独立
+源码和发行权限由此分开，但 Octarium 规模较小时可用一个仓库的独立
 release workflow 实现，不必复制双仓库结构。[M3][R1]
 
 签名证书使用 `MAC_CERTIFICATE_P12` 和 `MAC_CERTIFICATE_PASSWORD`：
@@ -108,14 +108,14 @@ GUI 的最终调用链，不能断言所有更新均采用相同退出顺序。[
 缺失身份时 `team()` 返回空字符串，两个空值可以相等。正式更新应要求
 明确、非空的预期 Team ID，并单独设计恢复失败的处理。[U1]
 
-## MiniPi 当前差距与建议
+## Octarium 当前差距与建议
 
 对照以本地 HEAD `26f4994` 的源文件为基础：
 [打包脚本](../../../packaging/distribute.py)、
 [CI](../../../.github/workflows/desktop-artifacts.yml)、
 [当前发行说明](packaging.md)。
 
-| 环节 | MiniPi 源码现状 | 建议 |
+| 环节 | Octarium 源码现状 | 建议 |
 | --- | --- | --- |
 | 应用与 DMG | arm64 app、hdiutil UDZO、Applications 链接 | 保留基础布局，完善正式图标和 bundle ID |
 | 应用签名 | 可选本机 identity，否则 ad-hoc | 内部模式保留；正式发布缺身份立即失败 |
@@ -129,7 +129,7 @@ GUI 的最终调用链，不能断言所有更新均采用相同退出顺序。[
 建议顺序：确定发行身份与图标 → 完成真实安装验收 → 正式签名公证 CI →
 tag 触发可审阅 release → 根据需求扩展 Intel → 最后实现自动更新。
 
-MiniPi 继续只分发应用；用户安装的 Node、Pi agent **严格 >1.2.0**、
+Octarium 继续只分发应用；用户安装的 Node、Pi agent **严格 >1.2.0**、
 同源 SDK 和 plugins 不应因引入 DMG 发布流程而被重新捆绑或锁定。
 
 ## 验证边界
@@ -138,6 +138,6 @@ MiniPi 继续只分发应用；用户安装的 Node、Pi agent **严格 >1.2.0**
 没有下载其 DMG/ZIP 实物验证。结论描述可见实现，不能证明某次发行实物
 通过了 Developer ID、公证或 Gatekeeper。
 
-本次 MiniPi 的旧 `target/distribution/minipi-only/darwin-arm64/` 应用和
+本次 Octarium 的旧 `target/distribution/octarium-only/darwin-arm64/` 应用和
 DMG 已不存在，未重新构建。历史构建与挂载记录不能当作本次实物验证。
 上述对照表示源码具备哪些生成能力，不表示当前仍有已验签安装包。

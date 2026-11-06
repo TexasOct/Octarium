@@ -8,10 +8,10 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent_protocol::*;
-use minipi_api::{BackendError, ErrorCode, WorkspaceKey};
-use minipi_domain::{SessionId, workspace::ProjectId};
-use minipi_store::workspaces::WorkspaceRegistryAdapter;
+use octarium_agent_protocol::*;
+use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_domain::{SessionId, workspace::ProjectId};
+use octarium_store::workspaces::WorkspaceRegistryAdapter;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -124,7 +124,7 @@ impl AgentDirectory {
             .map_err(|e| BackendError::new(ErrorCode::Rejected, e.to_string()))?;
         if let Some((registry, scope)) = &self.scope {
             registry.confirm_session_launch(
-                minipi_store::persistence::SessionBinding::new(
+                octarium_store::persistence::SessionBinding::new(
                     id.clone(),
                     scope.workspace.clone(),
                     key.clone(),
@@ -155,7 +155,7 @@ impl AgentDirectory {
             .profile(&AgentKey::new(key))
             .is_ok_and(|profile| !matches!(profile.availability(), AgentAvailability::Unknown))
     }
-    pub fn descriptors(&self) -> Vec<minipi_api::snapshots::AgentOption> {
+    pub fn descriptors(&self) -> Vec<octarium_api::snapshots::AgentOption> {
         let mut options = self
             .registry
             .keys()
@@ -172,7 +172,7 @@ impl AgentDirectory {
                     ),
                     _ => None,
                 };
-                minipi_api::snapshots::AgentOption::new(
+                octarium_api::snapshots::AgentOption::new(
                     identity.key.as_str(),
                     identity.display_name,
                     !matches!(availability, AgentAvailability::Unavailable(_)),
@@ -342,29 +342,29 @@ impl AgentDirectory {
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
         agent: Option<&str>,
-    ) -> Result<minipi_api::snapshots::ProjectAgentSettings, String> {
+    ) -> Result<octarium_api::snapshots::ProjectAgentSettings, String> {
         let selected = registry
             .project_agent(project, self.legacy.as_str())
             .map_err(|e| e.to_string())?;
         let key = agent.unwrap_or(&selected);
         let registration = self.registration(key).map_err(|e| e.to_string())?;
         let session_settings_required = registration.profile.settings_discovery()
-            == minipi_agent_protocol::SettingsDiscovery::Session;
+            == octarium_agent_protocol::SettingsDiscovery::Session;
         let settings = match registration
             .catalog
             .ok_or("Agent has no catalog")?
             .model_catalog(project.as_path())
         {
             Ok(catalog) => settings_snapshot(&catalog),
-            Err(error) => minipi_api::snapshots::SettingsSnapshot {
+            Err(error) => octarium_api::snapshots::SettingsSnapshot {
                 catalog_error: Some(error.to_string()),
                 ..Default::default()
             },
         };
-        Ok(minipi_api::snapshots::ProjectAgentSettings::new(
+        Ok(octarium_api::snapshots::ProjectAgentSettings::new(
             self.descriptors(),
             key,
-            minipi_api::snapshots::SettingsSnapshot {
+            octarium_api::snapshots::SettingsSnapshot {
                 agent: Some(key.into()),
                 project_agent: Some(selected.clone()),
                 project: Some(project.clone()),
@@ -399,8 +399,8 @@ impl AgentDirectory {
     }
 }
 
-pub fn settings_snapshot(catalog: &ModelCatalog) -> minipi_api::snapshots::SettingsSnapshot {
-    use minipi_api::{
+pub fn settings_snapshot(catalog: &ModelCatalog) -> octarium_api::snapshots::SettingsSnapshot {
+    use octarium_api::{
         commands::{ModelChoice, ThinkingChoice},
         snapshots::*,
     };
@@ -480,10 +480,10 @@ pub fn settings_snapshot(catalog: &ModelCatalog) -> minipi_api::snapshots::Setti
 struct DirectoryHost {
     directory: AgentDirectory,
     hosts: HashMap<AgentKey, Box<dyn AgentRuntimeHost>>,
-    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+    permission_consumer: octarium_domain::session::permission::PermissionConsumer,
     wake: Option<AgentWake>,
-    logger: Option<minipi_logging::Logger>,
-    identities: HashMap<SessionId, minipi_logging::LogContext>,
+    logger: Option<octarium_logging::Logger>,
+    identities: HashMap<SessionId, octarium_logging::LogContext>,
 }
 impl DirectoryHost {
     fn selected(
@@ -507,20 +507,20 @@ impl DirectoryHost {
 impl AgentRuntimeHost for DirectoryHost {
     fn set_permission_consumer(
         &mut self,
-        consumer: minipi_domain::session::permission::PermissionConsumer,
+        consumer: octarium_domain::session::permission::PermissionConsumer,
     ) {
         self.permission_consumer = consumer.clone();
         for host in self.hosts.values_mut() {
             host.set_permission_consumer(consumer.clone());
         }
     }
-    fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+    fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.logger = logger.clone();
         for host in self.hosts.values_mut() {
             host.set_logger(logger.clone());
         }
     }
-    fn bind_session_identity(&mut self, id: &SessionId, identity: minipi_logging::LogContext) {
+    fn bind_session_identity(&mut self, id: &SessionId, identity: octarium_logging::LogContext) {
         self.identities.insert(id.clone(), identity);
     }
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
@@ -665,12 +665,12 @@ impl QueueCustody for DirectoryHost {
         &mut self,
         id: &SessionId,
         generation: u64,
-    ) -> minipi_agent_protocol::QueueDispatchPolicy {
+    ) -> octarium_agent_protocol::QueueDispatchPolicy {
         self.selected(id)
             .ok()
             .and_then(|host| host.queue_custody())
             .map_or(
-                minipi_agent_protocol::QueueDispatchPolicy::HostManaged,
+                octarium_agent_protocol::QueueDispatchPolicy::HostManaged,
                 |port| port.dispatch_policy(id, generation),
             )
     }
@@ -678,7 +678,7 @@ impl QueueCustody for DirectoryHost {
         &mut self,
         id: &SessionId,
         generation: u64,
-    ) -> Option<minipi_agent_protocol::QueueDispatchHold> {
+    ) -> Option<octarium_agent_protocol::QueueDispatchHold> {
         self.selected(id)
             .ok()?
             .queue_custody()?
@@ -688,7 +688,7 @@ impl QueueCustody for DirectoryHost {
         &mut self,
         id: &SessionId,
         generation: u64,
-    ) -> Option<minipi_agent_protocol::QueueDispatchGate> {
+    ) -> Option<octarium_agent_protocol::QueueDispatchGate> {
         self.selected(id)
             .ok()?
             .queue_custody()?
@@ -756,7 +756,7 @@ impl SubagentObserver for DirectoryHost {
     fn inspect(
         &mut self,
         id: &SessionId,
-        request: minipi_domain::session::subagents::SubagentInspectionRequest,
+        request: octarium_domain::session::subagents::SubagentInspectionRequest,
     ) -> Result<Receipt, AgentCommandError> {
         self.selected(id)?
             .subagents()
@@ -768,7 +768,7 @@ impl SubagentObserver for DirectoryHost {
     fn steer(
         &mut self,
         id: &SessionId,
-        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
     ) -> Result<Receipt, AgentCommandError> {
         self.selected(id)?
             .subagents()
@@ -791,9 +791,9 @@ impl AgentCatalog for DirectoryCatalog {
     }
     fn retained_history(
         &self,
-        entries: &[minipi_domain::session::history::EntryMeta],
+        entries: &[octarium_domain::session::history::EntryMeta],
         leaf: Option<String>,
-    ) -> Result<minipi_domain::session::history::HistoryBatch, AgentCatalogError> {
+    ) -> Result<octarium_domain::session::history::HistoryBatch, AgentCatalogError> {
         // This catalog is captured from the immutable session owner. Never probe
         // other adapters or use the currently selected project agent to decode.
         self.0
@@ -805,7 +805,7 @@ impl AgentCatalog for DirectoryCatalog {
     fn execution_source(
         &self,
         request: &AgentLaunchRequest,
-    ) -> Result<Option<minipi_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
+    ) -> Result<Option<octarium_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
         if self.0.scope.is_none() && self.0.registry.len() > 1 && request.resume.is_some() {
             return Err(AgentCatalogError::Denied {
                 detail: "Saved execution admission requires a workspace-scoped agent directory"
@@ -866,7 +866,7 @@ impl AgentCatalog for DirectoryCatalog {
         &self,
         expected: &SessionId,
         prefix: &[u8],
-    ) -> Result<minipi_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
         if self.0.scope.is_none() && self.0.registry.len() > 1 {
             return Err(AgentCatalogError::Unsupported);
         }
@@ -879,7 +879,7 @@ impl AgentCatalog for DirectoryCatalog {
                 detail: "Native source identity changed".into(),
             });
         }
-        Ok(minipi_agent_protocol::catalog::SavedSourceIdentity {
+        Ok(octarium_agent_protocol::catalog::SavedSourceIdentity {
             session: expected.clone(),
             ..identity
         })
@@ -946,7 +946,7 @@ impl AgentCatalog for DirectoryCatalog {
                             .map(|(id, _)| id.clone())
                     })
                     .unwrap_or_else(SessionId::new_provisional);
-                saved.binding = Some(minipi_agent_protocol::catalog::SavedSessionBinding {
+                saved.binding = Some(octarium_agent_protocol::catalog::SavedSessionBinding {
                     agent: key.clone(),
                     native,
                 });

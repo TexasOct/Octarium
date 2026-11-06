@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, fs};
 
-use minipi_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
+use octarium_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
 use serde_json::{Value, json};
 
 use super::{
@@ -30,7 +30,7 @@ impl TerminalAgentAdapter for ClaudeCode {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "claude",
-            env_override: "MINIPI_CLAUDE_BIN",
+            env_override: "OCTARIUM_CLAUDE_BIN",
         }
     }
 
@@ -251,7 +251,7 @@ fn first_user_label(record: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use minipi_api::terminal_agents::TerminalAgentKind;
+    use octarium_api::terminal_agents::TerminalAgentKind;
 
     use super::*;
     use crate::adapter::{adapter, resume};

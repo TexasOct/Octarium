@@ -4,14 +4,14 @@ import { randomUUID } from "node:crypto";
 // OpenCode's selected TUI session is the authority, not the server's next event.
 // Polling reads native state/route changes; elapsed silence is never evidence.
 export default {
-  id: "minipi-terminal-observer",
+  id: "octarium-terminal-observer",
   setup(api) {
-    const socket = process.env.MINIPI_OPENCODE_OBSERVER_SOCKET;
-    const token = process.env.MINIPI_OPENCODE_OBSERVER_TOKEN;
+    const socket = process.env.OCTARIUM_OPENCODE_OBSERVER_SOCKET;
+    const token = process.env.OCTARIUM_OPENCODE_OBSERVER_TOKEN;
     if (!socket || !token) return;
     const stream = randomUUID();
     let disposed = false;
-    const resume = process.env.MINIPI_OPENCODE_RESUME_SESSION;
+    const resume = process.env.OCTARIUM_OPENCODE_RESUME_SESSION;
     let restoring = Boolean(resume);
     let seq = 0;
     let selected;

@@ -10,7 +10,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_domain::workspace::{FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload};
+use octarium_domain::workspace::{FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload};
 
 use crate::{
     FilesResourceIdentity, FilesSurface,
@@ -115,7 +115,7 @@ impl BasePanel for FilePanel {
         }
     }
     fn dump(&self, _: &App) -> PanelState {
-        minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::File(self.file.clone()))
+        octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::File(self.file.clone()))
     }
 }
 impl Panel for FilePanel {

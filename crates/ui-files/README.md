@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-files` owns the lazy Files tree, canonical retained editor surfaces,
+`octarium-ui-files` owns the lazy Files tree, canonical retained editor surfaces,
 UI-side draft capture and file/preview presentation. Backend policy and injected
 jobs retain containment, I/O admission, durable drafts and save authority.
 
@@ -10,7 +10,7 @@ Read here for file-open deduplication, stale results, editor lifetime, save/clos
 controls, language selection, search, readonly image tabs or Markdown/Mermaid previews.
 
 - [Manifest](Cargo.toml)
-- [Facade, exports and compatible save-key initialization](src/lib.rs): forwards registration to `minipi_component::shortcuts`; Files retains the focused save handler.
+- [Facade, exports and compatible save-key initialization](src/lib.rs): forwards registration to `octarium_component::shortcuts`; Files retains the focused save handler.
 - [File/backend boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md)
 - [Syntax binding](../../docs/spec/ui/syntax-resource-binding-contract.md)
 
@@ -129,7 +129,7 @@ anchors and source Copy continue into [ui-text](../ui-text/README.md). Language 
   idle-I/O controls. [Structure-watch controls](src/navigator/tests/structure_watch.rs)
   cover hidden deferral, zero idle polls, no-op projection, scoped subscriptions
   and bounded listing dispatch. A held **real background dispatch** completion exercises
-  stale root adoption; Desktop's [real-event integration](../../apps/minipi-desktop/tests/file_tree_watch.rs)
+  stale root adoption; Desktop's [real-event integration](../../apps/octarium-desktop/tests/file_tree_watch.rs)
   covers filesystem create/delete/rename, new deep directory registration,
   inactive gaps, root rebind and close through the production adapter.
 - [Surface controls](src/surface/tests/controls.rs) and
@@ -147,8 +147,8 @@ anchors and source Copy continue into [ui-text](../ui-text/README.md). Language 
 The [root README](../../README.md) controls verification policy:
 
 ```sh
-cargo check -p minipi-ui-files --all-targets --locked --offline
-cargo test -p minipi-ui-files --lib --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-files --all-targets --locked --offline
+cargo test -p octarium-ui-files --lib --locked --offline -- --test-threads=1
 ```
 
 ## Delivery status

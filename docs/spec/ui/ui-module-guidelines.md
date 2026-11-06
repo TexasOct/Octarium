@@ -18,9 +18,9 @@ See [Directory Structure](../architecture/directory-structure.md) for current pa
 conversions and panel construction.
 
 Feature crates own their application entry points and GPUI state. Each consumer
-depends on `minipi-ui-theme` and `minipi-component` directly and keeps any local
+depends on `octarium-ui-theme` and `octarium-component` directly and keeps any local
 `theme` alias; there is no shared facade crate to import through, and the
-implementations live only in `minipi-ui-theme` and `minipi-component`. Keep child
+implementations live only in `octarium-ui-theme` and `octarium-component`. Keep child
 modules private by default. Add `pub(super)` or `pub(crate)` only when a real
 sibling or crate-level caller requires it. Do not expose nested UI paths as
 public API unless they are an intentional shared capability with real callers.
@@ -66,8 +66,8 @@ solely to hit a file-size target.
 - `shell` owns the application frame, platform chrome, global background events, close sequencing, and UI persistence orchestration. It does not decode raw Pi protocol or own filesystem containment.
 - `workspace` coordinates workspace navigation, dock state, and file surfaces. It consumes identities from `domain::workspace`, validated snapshots from `workspaces::dock`, open-tab registration from `workspaces::registry`, and file operations from `files`.
 - `sessions` coordinates session presentation and lifecycle. It consumes typed runtime/projection contracts from `pi` and `domain`; it must not duplicate protocol decoding.
-- `settings` owns appearance preference UI. Theme definitions and token ownership stay in `minipi-ui-theme`.
-- `minipi-component` contains feature-agnostic widgets with multiple real call sites. A single-use widget stays with its feature until reuse is demonstrated. Session status and shell notice chrome stay in their feature modules; `component/src/controls.rs` owns shared compact outline and icon actions.
+- `settings` owns appearance preference UI. Theme definitions and token ownership stay in `octarium-ui-theme`.
+- `octarium-component` contains feature-agnostic widgets with multiple real call sites. A single-use widget stays with its feature until reuse is demonstrated. Session status and shell notice chrome stay in their feature modules; `component/src/controls.rs` owns shared compact outline and icon actions.
 - A Rust descendant may access its ancestor's private items; a sibling cannot. Moving `AppView` to `app.rs` changes that relationship. Keep fields private and define narrow accessors or grouped state contracts for cross-feature coordination. Methods defined in a child module need an explicit restricted visibility when called from its parent. Do not expose every field or add a forwarding method solely to mask a wrong boundary.
 - `test_support` exists only under test configuration and is not a production API.
 
@@ -75,7 +75,7 @@ Dependencies point from app/features to shared UI components and existing servic
 
 ## Application shortcuts
 
-All MiniPi-owned shortcut definitions and registration live in
+All Octarium-owned shortcut definitions and registration live in
 `crates/ui-component/src/shortcuts.rs`. Its catalog owns stable command IDs,
 macOS/other-platform keystrokes, contexts and display hints; the private
 `shortcuts/actions.rs` module declares neutral Action types. Feature crates
@@ -83,8 +83,8 @@ consume those types rather than introducing another application keymap. Existing
 Settings, Workspace and Files action paths are compatibility re-exports of the
 same types, preserving serialized action names.
 
-Call `minipi_component::shortcuts::init(cx)` before native menu/window creation.
-`minipi_ui_app::init` delegates to it, and embedded hosts/legacy feature init
+Call `octarium_component::shortcuts::init(cx)` before native menu/window creation.
+`octarium_ui_app::init` delegates to it, and embedded hosts/legacy feature init
 functions may safely do the same: a GPUI Global makes registration idempotent
 per App, not per process or window. UI shortcut hints come from
 `shortcuts::Shortcut::hint()`, not separate platform strings.
@@ -114,8 +114,8 @@ excluded. The shared module must not depend on feature crates to discover action
 ## Shared components
 
 Font settings live in workspace UI's `settings/fonts.rs`, with the optional
-family model in `minipi-domain::settings::fonts` and live font resolution in
-`minipi_ui_theme::fonts`. Keep all four choices optional and use the retained
+family model in `octarium-domain::settings::fonts` and live font resolution in
+`octarium_ui_theme::fonts`. Keep all four choices optional and use the retained
 searchable Select for the installed font catalogue. UI font changes apply to
 the theme, composer and Markdown; Terminal/File each resolve their own area.
 `theme::fonts::reading_family` shares the existing macOS Helvetica Neue
@@ -207,7 +207,7 @@ area. Do not add flex gaps between slots or rewrite persisted split sizes for
 visual spacing. Tabs retain `shape::CONTROL`, neutral raised selection with
 `on_surface` and a separate hover fill, not `primary_container` selection.
 
-The Shell owns one 42 px window-wide native band with the MiniPi brand and real
+The Shell owns one 42 px window-wide native band with the Octarium brand and real
 project/workspace context. Dock tabs and the drawer heading sit below it. Keep the
 88 px macOS drag minimum and 280/480/180 px navigator/center/drawer minima. Native placement, restoration,
 controls and window dragging remain governed by
@@ -237,7 +237,7 @@ context; it does not claim an all-history index. Selecting a result uses normal
 navigation then selects the captured panel identity. Escape closes immediately
 and restores focus even with a query. Cmd/Ctrl+, opens the retained Settings
 surface, also when the sidebar is hidden. Native bootstrap registers these
-bindings through `minipi_component::shortcuts` before window/menu creation;
+bindings through `octarium_component::shortcuts` before window/menu creation;
 AppView also initializes that idempotent registry for embedded hosts. Production Dock creation controls keep `controls::quiet_action`, the
 original target NodeId, creation menu items and callbacks.
 
@@ -378,7 +378,7 @@ while its editor area retains the selected syntax palette's background. Resource
 status must be captured before synchronizing mutable Select state; holding a
 resource read across that synchronization conflicts with the mutable App borrow.
 
-`minipi_component::settings::value_select` is the common presentation for font,
+`octarium_component::settings::value_select` is the common presentation for font,
 syntax-theme and Language controls. It composes `selector::select`, using
 `surface_container` with `on_surface`, an `outline_variant` border and the stock
 focused/open border without an outer ring. The shared frame uses
@@ -669,7 +669,7 @@ struct TranscriptRead<'a> {
     completed: &'a [CompletionHandoff],
 }
 // impl<'a> TranscriptRead<'a>; same restricted visibility:
-fn from_snapshot(snapshot: &'a minipi_api::snapshots::SessionSnapshot) -> Self;
+fn from_snapshot(snapshot: &'a octarium_api::snapshots::SessionSnapshot) -> Self;
 fn from_legacy(resource: &'a crate::sessions::SessionResource) -> Self;
 // UI SessionResource facade; same restricted visibility:
 fn transcript_read(&self) -> TranscriptRead<'_>;

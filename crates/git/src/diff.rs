@@ -2,7 +2,7 @@
 //! helpers are used. Private temporary copies are removed when the job returns.
 use std::{fs, path::Path};
 
-use minipi_api::{BackendError, ErrorCode, git::*};
+use octarium_api::{BackendError, ErrorCode, git::*};
 
 use super::{
     GitController,

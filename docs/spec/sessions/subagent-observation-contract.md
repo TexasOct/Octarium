@@ -6,7 +6,7 @@ This records the locally implemented observation boundary. The earlier
 `10-12-all-subagent-tracking` task did not close full runner, adverse lifecycle
 or native Desktop acceptance; its linked progress artifact is not present in
 this checkout. Current acceptance scope and limitations are described below.
-Current production uses independent MiniPi Pi extensions and documented producer
+Current production uses independent Octarium Pi extensions and documented producer
 interfaces. It does not transform plugin source or install module-loader hooks.
 The former 0.83.1/0.81.0 patch implementations and 0.77.0 fork remain historical
 compatibility evidence, not production prerequisites. Do not downgrade or patch
@@ -112,7 +112,7 @@ bytes stay unchanged. Local evidence currently uses Pi 1.4.0 / pi-subagents
 - The existing retained Subagents Entity renders the feed across Dock and sidebar
   placements. Display row keys are not command targets.
 
-Active transport crosses `minipi_agent_protocol::SubagentObserver`, independently of passive
+Active transport crosses `octarium_agent_protocol::SubagentObserver`, independently of passive
 `SubagentEvents`. Pi exposes the optional port and normalizes bounded discovery
 into typed capabilities; an absent port or missing discovered operation refuses
 active work without suppressing passive facts. Exact observation identity/epoch,
@@ -160,8 +160,8 @@ Dedicated widget channels:
 
 | Widget | Prefix | JSON kind |
 | --- | --- | --- |
-| `minipi-subagents` | `MINIPI_SUBAGENTS_JSON:` | `minipi.subagents.snapshot` |
-| `minipi-subagents-inspect` | `MINIPI_SUBAGENTS_INSPECT_JSON:` | `minipi.subagents.inspect-reply` |
+| `octarium-subagents` | `OCTARIUM_SUBAGENTS_JSON:` | `octarium.subagents.snapshot` |
+| `octarium-subagents-inspect` | `OCTARIUM_SUBAGENTS_INSPECT_JSON:` | `octarium.subagents.inspect-reply` |
 
 Decode these before legacy async-v1. With negotiated
 `eventMonitoring.inventory="full-tree"`, the observation snapshot declares
@@ -201,8 +201,8 @@ the last correlated good reply. Explicit Refresh remains available.
 
 For a disconnected observed child on an existing running lease, toolbar Refresh
 uses typed `RefreshSubagentObservation { lease }` and bounded extension discovery.
-Only registration of `minipi-subagents-observe` permits dispatch of the fixed
-`/minipi-subagents-observe` command. That command rediscovers producer capabilities
+Only registration of `octarium-subagents-observe` permits dispatch of the fixed
+`/octarium-subagents-observe` command. That command rediscovers producer capabilities
 and reconciles observations even if the recovered producer emits no READY event.
 Backend retains the original request and capacity slot through discovery,
 dispatch and adoption of a validated current-owner snapshot received after
@@ -228,7 +228,7 @@ backend's pending-discovery owner and `CancelSubagentInspection` withdrawal.
 There is no native async inspect command, legacy reply cache or preview renderer.
 The UI validates the original typed request and current lease on completion.
 Fresh command discovery must identify the actual extension command. New targets use
-`/minipi-subagents-inspect <unpadded-base64url-json>`; arbitrary separators in
+`/octarium-subagents-inspect <unpadded-base64url-json>`; arbitrary separators in
 opaque IDs remain data.
 
 No inspection starts a dormant runtime, submits a model turn, changes drafts or
@@ -354,7 +354,7 @@ keeps an existing link instead of appending the capture again. Presentation
 follows the child across captures; dispatch, inspection and steer still address
 the exact live capture.
 
-Child conversation content uses validated typed canonical history and MiniPi's
+Child conversation content uses validated typed canonical history and Octarium's
 own bounded capture frames. An inspect reply names its producer. A plugin may
 authorize canonical history through its validated locator, but its preview
 messages, task, final output and live projections never enter the conversation
@@ -482,7 +482,7 @@ Existing request/control deadlines remain timeouts, not monitoring samplers.
 The former 0.81.0 producer patch supplied verified session paths; that is
 historical compatibility evidence, not an installation or upgrade instruction.
 Production no longer patches a producer. Already-running Pi processes retain
-cached modules, so loading changed MiniPi extensions requires a fresh runtime.
+cached modules, so loading changed Octarium extensions requires a fresh runtime.
 
 Current checks include ordinary Rust decoder compatibility, backend owner/
 generation routing, controller refusal/rechecks, retained GPUI pointer/Copy and
@@ -536,10 +536,10 @@ are not offered as selectable main conversations.
 
 ### 2. Signatures
 
-`WorkspaceTabKey::Agent { session_id, identity }` and `MiniPiAgentPanel` identify a
+`WorkspaceTabKey::Agent { session_id, identity }` and `OctariumAgentPanel` identify a
 Dock view. Its payload is `{kind:"agent", sessionId, identity}`; the nested identity
 contains only ownerSessionUuid/providerId/runId/nodeId. `sessionId` is the logical
-MiniPi parent; `ownerSessionUuid` is the native runtime owner and may differ.
+Octarium parent; `ownerSessionUuid` is the native runtime owner and may differ.
 Dock decoding validates their shapes without granting runtime authority. UI read
 preflight compares the target with the adopted observation's owner, epoch and
 exact node. Backend admission binds that native owner to the logical resource's
@@ -554,11 +554,11 @@ by `ObservationEvent::Control`, not that dispatch completion.
 ### 3. Contracts
 
 Discover `ping.capabilities.observedAgentControl.version === 1`.
-`/minipi-subagents-steer <base64url-json>` carries requestId, full target plus epoch,
+`/octarium-subagents-steer <base64url-json>` carries requestId, full target plus epoch,
 message, and boolean receiptOnly. Text is nonblank, UTF-8 ≤8 KiB; the encoded JSON
 is ≤24 KiB and the actual RPC frame is bounded. Receipt IDs match
-`[A-Za-z0-9_-]{1,128}`. Dedicated widget `minipi-subagents-control`, prefix
-`MINIPI_SUBAGENTS_CONTROL_JSON:`, kind `minipi.subagents.control-reply` carries
+`[A-Za-z0-9_-]{1,128}`. Dedicated widget `octarium-subagents-control`, prefix
+`OCTARIUM_SUBAGENTS_CONTROL_JSON:`, kind `octarium.subagents.control-reply` carries
 version/requestId/target/state/reason.
 
 Backend and UI inspection maps key by `(SessionId, requestId)`. At most four
@@ -610,7 +610,7 @@ The fork-bound native child-control test and its evidence environment gate have
 been removed with the obsolete producer harness. Current independent captures
 do not implement execution-owned steering; synthetic receipt tests do not certify
 that capability. Run `tests/node/installed/subagents-startup.test.mjs` under the Pi
-crate with `MINIPI_REQUIRE_PUBLIC_OBSERVER=1` for actual SDK/stock-plugin public
+crate with `OCTARIUM_REQUIRE_PUBLIC_OBSERVER=1` for actual SDK/stock-plugin public
 observation: foreground, detached and nested sessions, live/canonical receipts,
 parent settlement with child liveness and separate runner close proof. Those
 checks establish no capture-to-execution join or steering delivery. Virtual-window
@@ -646,17 +646,17 @@ without an exact observation identity do not invent a child target.
 
 ### 2. Signatures
 
-`minipi_ui_subagents::render_subagent_stream(id: &str,
+`octarium_ui_subagents::render_subagent_stream(id: &str,
 inspection: &ObservationInspection, locale: SupportedLocale, cx: &App) -> AnyElement`
 is a read-only renderer using the shared Markdown implementation.
-`minipi_ui_subagents` retains the Agent surface, scroll, event-driven detail, input and control
+`octarium_ui_subagents` retains the Agent surface, scroll, event-driven detail, input and control
 receipts; app UI composes it into the current workspace Dock.
 
 ### 3. Contracts
 
 The button calls the exact-target `OpenAgentSink`, which routes through app UI
 `Intent::Agent` → `SelectedFeatures::open_agent` →
-`minipi_ui_subagents::host::agent_key` and the current workspace Dock, reusing
+`octarium_ui_subagents::host::agent_key` and the current workspace Dock, reusing
 `WorkspaceTabKey::Agent` with the full owner/provider/run/node identity.
 The child view uses the shared transcript renderer for admitted canonical history
 and capture evidence, with user bubbles, assistant Markdown and attributed tools.

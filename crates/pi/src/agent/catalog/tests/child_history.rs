@@ -131,7 +131,7 @@ fn captured_child_accepts_complete_large_history_and_selects_exact_active_ancest
     records.push(json!({"type":"future-child-entry","id":"tail","parentId":"m3500","future":{"retained":true}}));
     std::fs::write(&path, child_bytes(dir.path(), &records)).unwrap();
     let captured = std::fs::read(&path).unwrap();
-    assert!(captured.len() > minipi_domain::session::subagents::MAX_INSPECTION_BYTES);
+    assert!(captured.len() > octarium_domain::session::subagents::MAX_INSPECTION_BYTES);
     std::fs::write(&path, b"replaced after capture\n").unwrap();
     let batch = PiCatalog::default()
         .read_child_history(
@@ -156,7 +156,7 @@ fn captured_child_accepts_complete_large_history_and_selects_exact_active_ancest
         assert_eq!(entry.meta.raw, records[n + usize::from(n > 1000)]);
     }
     assert!(
-        matches!(&batch.entries[3501].kind, minipi_domain::session::history::SessionEntryKind::Unknown { entry_type } if entry_type.as_deref() == Some("future-child-entry"))
+        matches!(&batch.entries[3501].kind, octarium_domain::session::history::SessionEntryKind::Unknown { entry_type } if entry_type.as_deref() == Some("future-child-entry"))
     );
     assert_eq!(std::fs::read(&path).unwrap(), b"replaced after capture\n");
 }

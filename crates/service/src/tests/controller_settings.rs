@@ -1,6 +1,6 @@
 //! Complete authority cases from the former controller, driven by its real owner.
-use minipi_agent_protocol::ThinkingLevel;
-use minipi_api::{
+use octarium_agent_protocol::ThinkingLevel;
+use octarium_api::{
     SessionKey,
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
 };
@@ -70,7 +70,7 @@ fn response_event(
     error: Option<&str>,
 ) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: generation(h, key),
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -227,7 +227,7 @@ fn actual_settings_transport_refusal_is_not_retried_as_lock_contention() {
     seed(&mut h, &key);
     let runtime = h.worker.state.runtime.test_runtime();
     runtime.lock().unwrap().send_error =
-        Some(minipi_agent_protocol::AgentCommandError::Backpressure {
+        Some(octarium_agent_protocol::AgentCommandError::Backpressure {
             session_id: key.session.clone(),
             capacity: 1,
         });
@@ -282,7 +282,7 @@ fn unopened_settings_requests_complete_not_open_without_disturbing_bootstrap() {
         let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {
             panic!("unopened settings request must complete with its structured error");
         };
-        assert_eq!(error.code, minipi_api::ErrorCode::NotOpen);
+        assert_eq!(error.code, octarium_api::ErrorCode::NotOpen);
         assert_eq!(error.detail, "session is not open");
         assert!(!h.worker.state.sessions.contains_key(&missing.session));
         assert_eq!(h.worker.state.sessions.len(), sessions);
@@ -324,7 +324,7 @@ fn unopened_settings_requests_complete_not_open_without_disturbing_bootstrap() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::WrongBackend)
+        matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::WrongBackend)
     );
     assert_eq!(h.trace.lock().unwrap().commands, commands);
 }
@@ -359,7 +359,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy)
+        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
     );
     assert_eq!(h.command_count("set_model"), 0);
     assert!(
@@ -369,7 +369,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .has_settings_read(&key.session, &request, context)
     );
     let exit = RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -382,7 +382,7 @@ fn replaced_bootstrap_context_and_retired_generation_refuse_stale_reads() {
             .is_none()
     );
     let event = RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: old.0,
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -424,7 +424,7 @@ fn explicit_refresh_and_accepted_setter_remain_single_flight() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy)
+        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
     );
     assert_eq!(h.command_count("set_model"), before);
     assert_eq!(
@@ -471,7 +471,7 @@ fn explicit_refresh_and_accepted_setter_remain_single_flight() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy)
+        matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
     );
     assert_eq!(h.trace.lock().unwrap().commands.len(), count);
     assert_eq!(
@@ -579,7 +579,7 @@ fn dormant_model_choice_does_not_mutate_a_detached_runtime_confirmation() {
             crate::test_support::decode_agent_selection(state(&key.session, "a", "high")).unwrap(),
         );
         resource.settings.models = vec![decode_model(model("a")).unwrap()];
-        resource.settings.local_capabilities = vec![minipi_agent_protocol::ModelCapabilities {
+        resource.settings.local_capabilities = vec![octarium_agent_protocol::ModelCapabilities {
             model: decode_model(model("a")).unwrap().identity(),
             levels: vec![ThinkingLevel::Off, ThinkingLevel::High],
             default_thinking: ThinkingLevel::High,
@@ -655,7 +655,7 @@ fn late_startup_state_and_old_levels_cannot_replace_model_default() {
     );
     let old_levels = h.issued("get_available_thinking_levels");
     let event = RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: a.session.clone(),
         generation: generation(&h, &a),
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -1146,7 +1146,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentStart))),
@@ -1155,7 +1155,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::MessageEnd {
@@ -1177,7 +1177,7 @@ fn registered_provider_failure_allows_model_change_before_agent_settled() {
     route(
         &mut h,
         RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: live,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentSettled))),

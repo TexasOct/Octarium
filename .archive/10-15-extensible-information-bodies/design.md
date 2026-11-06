@@ -6,20 +6,20 @@ Pre-archive status: native implementation **in progress**, authorized after the 
 
 ## 1. Architecture decision
 
-The parsing and adaptation seam is inside `minipi-pi`. Pi owns concrete wire models, tolerant codecs, entry/event dispatch, custom namespace dispatch, tool-schema recognition and normalization into domain-owned semantic values. Moving these branches to another crate under the name of a registry would violate the user's constraint.
+The parsing and adaptation seam is inside `octarium-pi`. Pi owns concrete wire models, tolerant codecs, entry/event dispatch, custom namespace dispatch, tool-schema recognition and normalization into domain-owned semantic values. Moving these branches to another crate under the name of a registry would violate the user's constraint.
 
-The presentation seam is now `minipi-ui-message`, shared by main and child hosts. It selects layouts and capabilities from neutral semantic families. Shared primitives and theme are `minipi-component`, `minipi-ui-theme` and text/syntax owners; they must not acquire Pi types to support information rendering. Pi is the first adapter, not a canonical transport schema. Future Agent adapters translate directly to domain facts, preserving their distinct capabilities and unknowns.
+The presentation seam is now `octarium-ui-message`, shared by main and child hosts. It selects layouts and capabilities from neutral semantic families. Shared primitives and theme are `octarium-component`, `octarium-ui-theme` and text/syntax owners; they must not acquire Pi types to support information rendering. Pi is the first adapter, not a canonical transport schema. Future Agent adapters translate directly to domain facts, preserving their distinct capabilities and unknowns.
 
 Dependency arrows point from consumer to dependency:
 
 ```text
-minipi-pi ---------> minipi-domain <--------- minipi-api
+octarium-pi ---------> octarium-domain <--------- octarium-api
      ^                    ^                      ^
      |                    |                      |
-     +------------- minipi-backend ---------------+
+     +------------- octarium-backend ---------------+
                           ^
                           |
-             minipi-ui-message ---------> component / text / syntax / theme / i18n
+             octarium-ui-message ---------> component / text / syntax / theme / i18n
 ```
 
 This is the required dependency slice, not the entire current Cargo graph. Current host adapters are `ui-sessions` and `ui-subagents`; use their READMEs rather than predecessor package names. Domain/API already lack a Pi Rust dependency, but some semantic interpretation remains in domain/UI. This task removes it from affected information paths. Domain/API must not add a Pi dependency, including dev dependencies to recover old fixtures.
@@ -28,11 +28,11 @@ This is the required dependency slice, not the entire current Cargo graph. Curre
 
 | Owner | Owns | Must not own |
 | --- | --- | --- |
-| `minipi-pi` | JSONL/RPC/history wire types; missing/null/wrong-type rules; Pi roles, stop reasons and custom names; validated tool/custom schemas; source envelope decomposition; source-comparison eligibility | GPUI elements, colors, localized labels, view disclosure, lifecycle command admission |
-| `minipi-domain` | Neutral message/information/process facts; replay and deduplication; visibility constraints; lifecycle transitions; semantic activity correlation and source identity | Reading Pi JSON fields, matching raw Pi/custom discriminator strings, Pi imports |
-| `minipi-backend` | Real session/workspace/runtime authority; receipt/generation validation; eligible commands; snapshot publication and source retrieval | Private payload-shape codecs, another information reducer, UI layout |
-| `minipi-api` | Existing transport-independent snapshots/commands with domain semantic data and typed capability facts | Pi wire records, per-source custom schemas, colors or GPUI values |
-| `minipi-ui-message` | Cached source-to-display projection; semantic presentation definitions; common frame/details; dedicated complex layouts; retained interaction and theme/locale rendering | Dispatch by `entry.type`/`customType`, schema-dependent field sniffing, fabricated process/action authority |
+| `octarium-pi` | JSONL/RPC/history wire types; missing/null/wrong-type rules; Pi roles, stop reasons and custom names; validated tool/custom schemas; source envelope decomposition; source-comparison eligibility | GPUI elements, colors, localized labels, view disclosure, lifecycle command admission |
+| `octarium-domain` | Neutral message/information/process facts; replay and deduplication; visibility constraints; lifecycle transitions; semantic activity correlation and source identity | Reading Pi JSON fields, matching raw Pi/custom discriminator strings, Pi imports |
+| `octarium-backend` | Real session/workspace/runtime authority; receipt/generation validation; eligible commands; snapshot publication and source retrieval | Private payload-shape codecs, another information reducer, UI layout |
+| `octarium-api` | Existing transport-independent snapshots/commands with domain semantic data and typed capability facts | Pi wire records, per-source custom schemas, colors or GPUI values |
+| `octarium-ui-message` | Cached source-to-display projection; semantic presentation definitions; common frame/details; dedicated complex layouts; retained interaction and theme/locale rendering | Dispatch by `entry.type`/`customType`, schema-dependent field sniffing, fabricated process/action authority |
 | Quiet preview | Samples and presentation review against normalized design cases | Production decoding authority or proof that a simulated phase/action exists |
 
 Opaque source values and source type labels may cross the seam for exact retention and inspection. Their fields must not control downstream business semantics. Generic JSON serialization, structural equality and literal text display are allowed. A blanket ban on `serde_json` or the string `customType` would incorrectly reject legitimate source inspection and fixture text.

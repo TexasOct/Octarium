@@ -111,14 +111,14 @@ App 具体 Backend 依赖、ignored 等价覆盖、原生验收仍开放，**B5 
 | B4 存储迁移与持久化 | 用户已验收，保留回归 | [PRD AC-B4](../../.archive/10-04-extract-backend-capabilities/prd.md) 已勾选；继续保留原始数据、失败写入和重复启动约束 |
 | B5 UI 能力包与后端解耦 | 用户已验收，任务完成 | AC-B5 已勾选；主工作区集成、现行业务契约和最终 Backend 回归见验收记录 |
 | 共享测试支撑库 | 已纳入 B5 用户验收 | [抽取报告](../../.archive/10-04-extract-backend-capabilities/research/test-support-extraction-report.md) 的原始 3 个失败保留为历史，不改写执行结果；当前关闭依据见 B5 验收记录 |
-| 远程协议、TCP TLS、QUIC、SSH | 远程协议 v1 envelope 已实现（[protocol](../../crates/protocol/README.md)、[transport](../../crates/transport/README.md)）；单连接客户端握手与受限收发已实现（[client](../../apps/minipi-client/README.md)）；本机 daemon 已是 backend 的持有进程：打开 store、组合内置 agent、持有 `LocalBackendOwner`、以 `backend.info` 公布身份与上限、SIGTERM 时先 drain 再退出（[daemon](../../apps/minipi-daemon/README.md)）；除 `backend.info` 外的操作按名拒绝；操作 DTO、mapping、RemoteBackend、完整服务端分发与全部网络传输仍未实现 | [决策](10-04-define-remote-protocol/decisions.md) 冻结了编码、边界、cursor/replay、文件与认证规则；[父计划](10-04-workspace-remote-refactor/implement.md) 保留各子任务依赖；本机 Pi JSONL 子进程 RPC 不构成远程后端 |
+| 远程协议、TCP TLS、QUIC、SSH | 远程协议 v1 envelope 已实现（[protocol](../../crates/protocol/README.md)、[transport](../../crates/transport/README.md)）；单连接客户端握手与受限收发已实现（[client](../../apps/octarium-client/README.md)）；本机 daemon 已是 backend 的持有进程：打开 store、组合内置 agent、持有 `LocalBackendOwner`、以 `backend.info` 公布身份与上限、SIGTERM 时先 drain 再退出（[daemon](../../apps/octarium-daemon/README.md)）；除 `backend.info` 外的操作按名拒绝；操作 DTO、mapping、RemoteBackend、完整服务端分发与全部网络传输仍未实现 | [决策](10-04-define-remote-protocol/decisions.md) 冻结了编码、边界、cursor/replay、文件与认证规则；[父计划](10-04-workspace-remote-refactor/implement.md) 保留各子任务依赖；本机 Pi JSONL 子进程 RPC 不构成远程后端 |
 
 当前源码入口：
 
-- [Desktop 原生组合](../../apps/minipi-desktop/src/windows/native.rs) 使用 `SessionsHandle::from_backend`，并构造 Files、Navigator、SelectedFeatures。
+- [Desktop 原生组合](../../apps/octarium-desktop/src/windows/native.rs) 使用 `SessionsHandle::from_backend`，并构造 Files、Navigator、SelectedFeatures。
 - [Application 宿主](../../crates/ui-app/src/hosting.rs) 组合功能页面和框架 DockHost。
 - [后端 API](../../crates/api/src/backend.rs) 定义 Backend 服务接口；[LocalBackend](../../crates/service/src/lib.rs) 提供本地实现。
-- [Desktop 文件适配器](../../apps/minipi-desktop/src/files.rs) 和 [终端适配器](../../apps/minipi-desktop/src/workspaces/terminal/) 注入本地实现；PTY 与终端代理生命周期随终端视图留在该目录。设计允许 Desktop 组合具体适配器；不能仅凭它们没有统一经过 BackendHandle 判定 B5 失败。
+- [Desktop 文件适配器](../../apps/octarium-desktop/src/files.rs) 和 [终端适配器](../../apps/octarium-desktop/src/workspaces/terminal/) 注入本地实现；PTY 与终端代理生命周期随终端视图留在该目录。设计允许 Desktop 组合具体适配器；不能仅凭它们没有统一经过 BackendHandle 判定 B5 失败。
 - 后端 host rebind 与修复后 recovery 有实现，但本次未找到窗口侧调用链；应先对照当前验收范围确认归属，不能直接追加成 B5 必做功能。
 
 ## 早期建议执行顺序与可验收任务（历史）

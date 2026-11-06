@@ -1,7 +1,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{AppContext as _, TestAppContext};
-use minipi_api::{
+use octarium_api::{
     BackendError, ErrorCode,
     git::{GitMutation, GitMutationReceipt},
 };
@@ -22,15 +22,15 @@ struct EmptyFiles;
 impl crate::client::FilePolicyFactory for EmptyFiles {
     fn resolve(
         &self,
-        _: &minipi_domain::workspace::WorkspaceId,
-        _: &minipi_domain::workspace::WorkspaceFileId,
+        _: &octarium_domain::workspace::WorkspaceId,
+        _: &octarium_domain::workspace::WorkspaceFileId,
     ) -> Result<Box<dyn crate::client::ResolveFileJob>, String> {
         Err("no open expected".into())
     }
     fn bind(
         &self,
-        _: &minipi_domain::workspace::WorkspaceId,
-        _: &minipi_domain::workspace::WorkspaceFileId,
+        _: &octarium_domain::workspace::WorkspaceId,
+        _: &octarium_domain::workspace::WorkspaceFileId,
     ) -> Result<Box<dyn crate::client::FilePolicy>, String> {
         Err("no open expected".into())
     }
@@ -139,7 +139,7 @@ fn original_write_success_is_distinct_from_read_failure_and_foreign_receipt(
         );
         assert_eq!(
             pane.notice,
-            Some(minipi_i18n::message::MessageId::GitWriteRefreshFailed)
+            Some(octarium_i18n::message::MessageId::GitWriteRefreshFailed)
         );
         assert_eq!(
             pane.observation.as_ref().unwrap().revision,
@@ -173,7 +173,7 @@ fn original_write_success_is_distinct_from_read_failure_and_foreign_receipt(
         );
         assert_eq!(
             pane.notice,
-            Some(minipi_i18n::message::MessageId::GitMutationUncertain)
+            Some(octarium_i18n::message::MessageId::GitMutationUncertain)
         );
         assert_eq!(pane.error.as_ref().unwrap().code, ErrorCode::Cancelled);
     });

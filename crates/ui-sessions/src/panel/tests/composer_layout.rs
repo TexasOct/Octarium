@@ -78,7 +78,7 @@ fn long_model_and_factual_context_keep_toolbar_lanes_inside_both_appearances(
             "thinkingLevel":"xhigh"
         })
     ).unwrap());
-    source.resource.settings.levels = vec![minipi_agent_protocol::ThinkingLevel::Xhigh];
+    source.resource.settings.levels = vec![octarium_agent_protocol::ThinkingLevel::Xhigh];
     source.resource.settings.levels_model = Some(
         crate::panel::tests::decode_agent_model(
             serde_json::json!({"provider":"alpha","id":"shared","name":name,"reasoning":true}),
@@ -149,16 +149,16 @@ fn long_model_and_factual_context_keep_toolbar_lanes_inside_both_appearances(
 
 #[gpui_kit::test]
 fn full_acp_controls_remain_bounded_at_narrow_width_and_large_text(cx: &mut TestAppContext) {
-    use minipi_agent_protocol::{SessionSettingsFacts, ThinkingLevel};
-    use minipi_domain::session::settings::SessionOption;
-    use minipi_sessions::{SettingsFailure, SettingsFailureKind};
+    use octarium_agent_protocol::{SessionSettingsFacts, ThinkingLevel};
+    use octarium_domain::session::settings::SessionOption;
+    use octarium_sessions::{SettingsFailure, SettingsFailureKind};
     let (mut source, resource, panel, cx) = super::setup_source(cx, 0);
     source.resource.attach_runtime(1).unwrap();
     source
         .resource
         .set_runtime_state(crate::domain::RuntimeState::Running);
     source.agent = Some("acp".into());
-    source.agents = vec![minipi_api::snapshots::AgentOption::new(
+    source.agents = vec![octarium_api::snapshots::AgentOption::new(
         "acp",
         "Codex ACP with an intentionally long agent label",
         true,

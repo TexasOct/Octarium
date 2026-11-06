@@ -1174,7 +1174,7 @@ import { QuietPlanner } from "./quiet-planner.mjs";
   $("#search-open").addEventListener("click", searchDialog);
   const systemDark = matchMedia("(prefers-color-scheme: dark)");
   const params = new URLSearchParams(location.search);
-  const appearanceKey = "minipi-quiet-preview-v1";
+  const appearanceKey = "octarium-quiet-preview-v1";
   let saved = {};
   try {
     saved = JSON.parse(localStorage.getItem(appearanceKey)) || {};
@@ -1216,7 +1216,7 @@ import { QuietPlanner } from "./quiet-planner.mjs";
   function settingsDialog() {
     const body = el("div");
     body.append(
-      el("p", "", "只调整此 Quiet 预览；不会修改 MiniPi 的原生设置。"),
+      el("p", "", "只调整此 Quiet 预览；不会修改 Octarium 的原生设置。"),
     );
     for (const [key, title, choices] of [
       [

@@ -21,7 +21,7 @@ Selection first used filenames dated October 20–26, then entry timestamps in `
 
 U was selected from 655 filenames; 63 matched the naming window and one research root was excluded. All 42 crew files matched. There were no malformed JSON lines, non-object lines or truncated JSONL tails in this sample. This is distinct from tool-output truncation.
 
-**U is not a proven main-session stratum.** Headers lack parent/source classification; directory placement and `minipi-*` IDs do not establish main identity. C is known crew child evidence. Do not combine them into a main/child share or overall distribution. Transcripts were not counted as a second corpus.
+**U is not a proven main-session stratum.** Headers lack parent/source classification; directory placement and `octarium-*` IDs do not establish main identity. C is known crew child evidence. Do not combine them into a main/child share or overall distribution. Transcripts were not counted as a second corpus.
 
 ## Calls, content blocks and sizes
 

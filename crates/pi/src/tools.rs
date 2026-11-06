@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod tests;
 
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
@@ -65,8 +65,8 @@ pub(crate) fn category(name: &str) -> ToolCategory {
         .map_or(ToolCategory::Generic, |(category, _)| *category)
 }
 
-pub(crate) fn profile() -> minipi_agent_protocol::ToolDisplayProfile {
-    let mut profile = minipi_agent_protocol::ToolDisplayProfile::new();
+pub(crate) fn profile() -> octarium_agent_protocol::ToolDisplayProfile {
+    let mut profile = octarium_agent_protocol::ToolDisplayProfile::new();
     for (category, names) in CATEGORIES {
         for name in *names {
             profile = profile

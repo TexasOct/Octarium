@@ -13,7 +13,7 @@ use gpui_kit::{
     div,
     test::TestWindowExt as _,
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     CloseRequest, CloseResolution, DockHost, HostScope, PanelKey, PanelKind, PanelPresentation,
     PanelRegistration, PanelRegistry,
 };

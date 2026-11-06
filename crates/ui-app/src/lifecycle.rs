@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
+use octarium_api::{BackendError, BackendHandle, WorkspaceKey};
 
 use crate::ports::{Poll, WorkspacePort};
 

@@ -19,7 +19,7 @@ fn open_session_admits_completes_and_retains_its_outcome() {
     let RequestPoll::Ready(result) = handle.try_poll().unwrap() else {
         panic!("expected a completed command");
     };
-    let minipi_api::CommandResult::SessionOpened(opened) = result.unwrap() else {
+    let octarium_api::CommandResult::SessionOpened(opened) = result.unwrap() else {
         panic!("expected a session-opened receipt");
     };
     assert_eq!(opened, key);
@@ -36,12 +36,12 @@ fn open_session_admits_completes_and_retains_its_outcome() {
     let RequestPoll::Ready(outcome) = outcome.try_poll().unwrap() else {
         panic!("expected an outcome");
     };
-    let minipi_api::QueryResult::RequestOutcome(retained) = outcome.unwrap() else {
+    let octarium_api::QueryResult::RequestOutcome(retained) = outcome.unwrap() else {
         panic!("expected a retained outcome");
     };
     assert!(matches!(
         retained,
-        minipi_api::requests::RetainedOutcome::Command(Ok(_))
+        octarium_api::requests::RetainedOutcome::Command(Ok(_))
     ));
 
     // The real runtime service retained the identity as a dormant open session.
@@ -131,7 +131,7 @@ fn querying_the_registry_reads_the_durable_adapter() {
     let RequestPoll::Ready(result) = handle.try_poll().unwrap() else {
         panic!("expected a registry result");
     };
-    let minipi_api::QueryResult::Registry(snapshot) = result.unwrap() else {
+    let octarium_api::QueryResult::Registry(snapshot) = result.unwrap() else {
         panic!("expected a registry snapshot");
     };
     assert_eq!(snapshot.workspaces.len(), 1);
@@ -148,7 +148,7 @@ fn a_foreign_workspace_scope_is_refused_before_any_effect() {
     let handle = h
         .backend
         .command(Command::OpenSession {
-            session: minipi_api::identity::SessionKey {
+            session: octarium_api::identity::SessionKey {
                 workspace: foreign,
                 session: SessionId::new("sess-foreign"),
             },
@@ -190,7 +190,7 @@ fn file_queries_drive_the_contained_service() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::FileResolved(key))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::FileResolved(key))) =
         resolve.try_poll().unwrap()
     else {
         panic!("expected a resolved file key");
@@ -206,7 +206,7 @@ fn file_queries_drive_the_contained_service() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::FileLoaded { text, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::FileLoaded { text, .. })) =
         load.try_poll().unwrap()
     else {
         panic!("expected loaded text");
@@ -232,14 +232,14 @@ fn handle_drop_does_not_cancel_or_replay_an_admitted_operation() {
         .query(Query::RequestOutcome { request: id })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::RequestOutcome(retained))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(retained))) =
         outcome.try_poll().unwrap()
     else {
         panic!("expected retained outcome");
     };
     assert!(matches!(
         retained,
-        minipi_api::requests::RetainedOutcome::Command(Ok(_))
+        octarium_api::requests::RetainedOutcome::Command(Ok(_))
     ));
     assert!(h.worker.is_session_open(&h.session_key("sess-drop")));
 }
@@ -269,7 +269,7 @@ fn open_session_uses_the_registered_root_not_the_process_cwd() {
 #[test]
 fn registering_a_project_persists_and_publishes_to_observers() {
     let mut h = harness();
-    use minipi_api::events::{BackendEvent, SubscriptionPoll};
+    use octarium_api::events::{BackendEvent, SubscriptionPoll};
     // Subscribe before the mutation so the event is observable under the hub's
     // single revision barrier.
     let bootstrap = h.backend.snapshot_subscribe(vec![], None).unwrap();
@@ -288,7 +288,7 @@ fn registering_a_project_persists_and_publishes_to_observers() {
     let RequestPoll::Ready(result) = handle.try_poll().unwrap() else {
         panic!("expected a registered project");
     };
-    let minipi_api::CommandResult::ProjectRegistered(project) = result.unwrap() else {
+    let octarium_api::CommandResult::ProjectRegistered(project) = result.unwrap() else {
         panic!("expected a project receipt");
     };
     assert_eq!(project.display_name, "Second");
@@ -315,7 +315,7 @@ fn a_rejected_registry_mutation_leaves_the_snapshot_unchanged() {
     // Removing the project that still owns the registered workspace is refused.
     let projects = h.backend.query(Query::Registry).unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::Registry(snapshot))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Registry(snapshot))) =
         projects.try_poll().unwrap()
     else {
         panic!("expected a registry snapshot");
@@ -357,7 +357,7 @@ fn saving_a_file_writes_through_the_contained_service_and_advances_generation() 
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::FileResolved(key))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::FileResolved(key))) =
         resolve.try_poll().unwrap()
     else {
         panic!("expected a resolved file key");
@@ -372,7 +372,7 @@ fn saving_a_file_writes_through_the_contained_service_and_advances_generation() 
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::FileStat { fingerprint, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::FileStat { fingerprint, .. })) =
         stat.try_poll().unwrap()
     else {
         panic!("expected a stat fingerprint");
@@ -384,8 +384,8 @@ fn saving_a_file_writes_through_the_contained_service_and_advances_generation() 
             file: key.clone(),
             generation: 0,
             text: Arc::new("edited".to_owned()),
-            line_ending: minipi_api::files::LineEnding::Lf,
-            target: minipi_api::files::SaveTarget::Existing {
+            line_ending: octarium_api::files::LineEnding::Lf,
+            target: octarium_api::files::SaveTarget::Existing {
                 expected: fingerprint,
             },
         })
@@ -394,7 +394,7 @@ fn saving_a_file_writes_through_the_contained_service_and_advances_generation() 
     let RequestPoll::Ready(result) = save.try_poll().unwrap() else {
         panic!("expected a terminal outcome");
     };
-    let minipi_api::CommandResult::FileSaved { generation, .. } = result.unwrap() else {
+    let octarium_api::CommandResult::FileSaved { generation, .. } = result.unwrap() else {
         panic!("expected a file-saved receipt");
     };
     assert_eq!(generation, 1, "a successful save advances the generation");
@@ -411,8 +411,8 @@ fn saving_a_file_writes_through_the_contained_service_and_advances_generation() 
             file: key,
             generation: 0,
             text: Arc::new("stale".to_owned()),
-            line_ending: minipi_api::files::LineEnding::Lf,
-            target: minipi_api::files::SaveTarget::RecreateConfirmed,
+            line_ending: octarium_api::files::LineEnding::Lf,
+            target: octarium_api::files::SaveTarget::RecreateConfirmed,
         })
         .unwrap();
     h.worker.run_once();
@@ -439,7 +439,7 @@ fn create_session_and_discover_reports_the_new_identity() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionCreated(created))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(created))) =
         create.try_poll().unwrap()
     else {
         panic!("expected a created session");
@@ -453,7 +453,7 @@ fn create_session_and_discover_reports_the_new_identity() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::Sessions(records))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Sessions(records))) =
         discover.try_poll().unwrap()
     else {
         panic!("expected session records");
@@ -504,11 +504,11 @@ fn a_first_prompt_on_a_dormant_session_defers_with_a_version() {
         .command(Command::Prompt {
             session: key.clone(),
             text: "hello".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) =
         prompt.try_poll().unwrap()
     else {
         panic!("expected a delivery receipt");
@@ -542,7 +542,7 @@ fn a_prompt_before_attachment_defers_and_records_a_version() {
         .command(Command::Prompt {
             session: key.clone(),
             text: "first-turn".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.run_once();
@@ -550,7 +550,7 @@ fn a_prompt_before_attachment_defers_and_records_a_version() {
     assert!(pending_version.is_some_and(|version| version > 0));
     assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
     h.settle_start(&key.session);
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) =
         prompt.try_poll().unwrap()
     else {
         panic!("expected a deferred delivery receipt");
@@ -593,8 +593,8 @@ fn rename_and_settings_setters_require_a_live_generation() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Model(
-                minipi_api::commands::ModelChoice {
+            intent: octarium_api::commands::SettingsIntent::Model(
+                octarium_api::commands::ModelChoice {
                     provider: "anthropic".into(),
                     id: "claude".into(),
                 },
@@ -614,8 +614,8 @@ fn rename_and_settings_setters_require_a_live_generation() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Model(
-                minipi_api::commands::ModelChoice {
+            intent: octarium_api::commands::SettingsIntent::Model(
+                octarium_api::commands::ModelChoice {
                     provider: "anthropic".into(),
                     id: "claude".into(),
                 },
@@ -623,7 +623,7 @@ fn rename_and_settings_setters_require_a_live_generation() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
         model.try_poll().unwrap()
     else {
         panic!("expected an applied setting");
@@ -635,7 +635,7 @@ fn rename_and_settings_setters_require_a_live_generation() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.run_once();
@@ -647,10 +647,10 @@ fn rename_and_settings_setters_require_a_live_generation() {
 
 #[test]
 fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explicit_selection() {
-    use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
+    use octarium_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
     let mut h = harness();
     let catalog = |default: &str| {
-        serde_json::from_value::<minipi_agent_protocol::ModelCatalog>(serde_json::json!({
+        serde_json::from_value::<octarium_agent_protocol::ModelCatalog>(serde_json::json!({
         "models": [
             {"provider":"p","id":"a","name":"A","reasoning":true},
             {"provider":"p","id":"b","name":"B","reasoning":false}
@@ -681,7 +681,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
             RequestPoll::Ready(Ok(_))
         ));
     }
-    let submit = |h: &mut Harness, key: &minipi_api::identity::SessionKey, intent| {
+    let submit = |h: &mut Harness, key: &octarium_api::identity::SessionKey, intent| {
         let handle = h
             .backend
             .command(Command::Settings {
@@ -703,7 +703,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
             .settings
             .startup_selection()
             .thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::High)
+        Some(octarium_agent_protocol::ThinkingLevel::High)
     );
     assert!(matches!(
         submit(
@@ -774,7 +774,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
         .get_mut(&a.session)
         .unwrap()
         .settings
-        .levels_model = Some(minipi_agent_protocol::ModelIdentity {
+        .levels_model = Some(octarium_agent_protocol::ModelIdentity {
         provider: "p".into(),
         id: "b".into(),
     });
@@ -801,12 +801,12 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
     assert_eq!(selected_a.model.unwrap().id, "a");
     assert_eq!(
         selected_a.thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::Low)
+        Some(octarium_agent_protocol::ThinkingLevel::Low)
     );
     assert_eq!(selected_b.model.unwrap().id, "b");
     assert_eq!(
         selected_b.thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::Off)
+        Some(octarium_agent_protocol::ThinkingLevel::Off)
     );
     for key in [&a, &b] {
         let settings = h.settings_snapshot(key);
@@ -825,8 +825,8 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
     let mut rejection_event = false;
     loop {
         match bootstrap.subscription.try_poll().unwrap() {
-            minipi_api::events::SubscriptionPoll::Event(event) => {
-                if let minipi_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+            octarium_api::events::SubscriptionPoll::Event(event) => {
+                if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
                     rejection_event |= snapshot
                         .settings
                         .failure
@@ -835,7 +835,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
                     last.insert(snapshot.key.session.clone(), snapshot.settings.clone());
                 }
             }
-            minipi_api::events::SubscriptionPoll::Empty => break,
+            octarium_api::events::SubscriptionPoll::Empty => break,
             other => panic!("unexpected subscription result: {other:?}"),
         }
     }
@@ -850,7 +850,7 @@ fn dormant_local_choices_are_independent_validated_and_refresh_preserves_explici
 
 #[test]
 fn dormant_settings_refuse_overlapping_operations_and_workspace_transition_without_starting() {
-    use minipi_api::commands::{SettingsIntent, ThinkingChoice};
+    use octarium_api::commands::{SettingsIntent, ThinkingChoice};
     let mut h = harness();
     let key = h.session_key("local-busy");
     h.worker.open_session(key.clone()).unwrap();
@@ -906,7 +906,7 @@ fn clear_queue_stop_work_and_release_use_the_exact_lease() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "lifecycle");
     let generation = h.worker.attached_generation(&key).unwrap();
-    let lease = minipi_api::identity::RuntimeLease {
+    let lease = octarium_api::identity::RuntimeLease {
         service: h.backend.identity(),
         session: key.clone(),
         generation,
@@ -928,18 +928,18 @@ fn clear_queue_stop_work_and_release_use_the_exact_lease() {
         true,
         Some(serde_json::json!({"steering":["  queued\n", ""],"followUp":["後で"]})),
     );
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::QueueControlled(receipt))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::QueueControlled(receipt))) =
         clear.try_poll().unwrap()
     else {
         panic!("expected a clear acknowledgement");
     };
-    assert_eq!(receipt.kind, minipi_api::QueueControlKind::ClearQueue);
+    assert_eq!(receipt.kind, octarium_api::QueueControlKind::ClearQueue);
     assert_eq!(receipt.lease, lease);
     assert_eq!(receipt.request, *clear.id());
     assert_eq!(receipt.operation, *clear.id());
     assert_eq!(
         receipt.clear.unwrap(),
-        minipi_api::QueuedText {
+        octarium_api::QueuedText {
             steering: vec!["  queued\n".into(), "".into()],
             follow_up: vec!["後で".into()],
             ..Default::default()
@@ -966,18 +966,18 @@ fn clear_queue_stop_work_and_release_use_the_exact_lease() {
     assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
     let abort_id = h.issued("abort");
     h.reply(&key, generation, &abort_id, true, None);
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::QueueControlled(receipt))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::QueueControlled(receipt))) =
         stop.try_poll().unwrap()
     else {
         panic!("expected a stop acknowledgement");
     };
-    assert_eq!(receipt.kind, minipi_api::QueueControlKind::StopWork);
+    assert_eq!(receipt.kind, octarium_api::QueueControlKind::StopWork);
     assert_eq!(receipt.lease, lease);
     assert_eq!(receipt.request, *stop.id());
     assert_eq!(receipt.operation, *stop.id());
     assert_eq!(
         receipt.clear.unwrap(),
-        minipi_api::QueuedText {
+        octarium_api::QueuedText {
             steering: vec!["stop queue".into()],
             follow_up: vec!["\t ".into()],
             ..Default::default()
@@ -1011,7 +1011,7 @@ fn clear_queue_stop_work_and_release_use_the_exact_lease() {
     assert!(matches!(release.try_poll().unwrap(), RequestPoll::Pending));
     h.run_jobs();
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Released { lease: released })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease: released })) =
         release.try_poll().unwrap()
     else {
         panic!("expected a release receipt");
@@ -1033,7 +1033,7 @@ fn session_close_prepare_cancel_and_commit_are_staged() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared {
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared {
         token,
         session: prepared_session,
         lease,
@@ -1053,7 +1053,7 @@ fn session_close_prepare_cancel_and_commit_are_staged() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
         cancel.try_poll().unwrap()
     else {
         panic!("expected cancel acceptance");
@@ -1068,7 +1068,7 @@ fn session_close_prepare_cancel_and_commit_are_staged() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("expected a second close preparation");
@@ -1083,7 +1083,7 @@ fn session_close_prepare_cancel_and_commit_are_staged() {
     assert!(matches!(commit.try_poll().unwrap(), RequestPoll::Pending));
     h.run_jobs();
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Released { lease })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease })) =
         commit.try_poll().unwrap()
     else {
         panic!("expected a commit release");
@@ -1124,7 +1124,7 @@ fn archive_and_restore_move_the_identity_between_orders() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
         archive.try_poll().unwrap()
     else {
         panic!("expected an archive acknowledgement");
@@ -1137,7 +1137,7 @@ fn archive_and_restore_move_the_identity_between_orders() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::Sessions(records))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Sessions(records))) =
         discover.try_poll().unwrap()
     else {
         panic!("expected records");
@@ -1154,7 +1154,7 @@ fn archive_and_restore_move_the_identity_between_orders() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
         restore.try_poll().unwrap()
     else {
         panic!("expected a restore acknowledgement");
@@ -1167,7 +1167,7 @@ fn archive_and_restore_move_the_identity_between_orders() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::Sessions(records))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Sessions(records))) =
         discover.try_poll().unwrap()
     else {
         panic!("expected records");

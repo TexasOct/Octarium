@@ -4,15 +4,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::AgentResponse as RpcResponse;
-use minipi_api::{
+use octarium_agent_protocol::AgentResponse as RpcResponse;
+use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueControlKind, QueueControlReceipt,
     QueuedText,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload},
     identity::{QueueItemId, RequestId, RuntimeLease, SessionKey},
     requests::RequestPhase,
 };
-use minipi_domain::session::DraftMode;
+use octarium_domain::session::DraftMode;
 
 use super::{CommandCompletion, LocalBackendWorker, RetainedOutcome};
 use crate::{
@@ -99,7 +99,7 @@ fn inventory_matches_payloads<'a>(
 
 fn queue_error(key: &SessionKey, code: ErrorCode, detail: impl Into<String>) -> BackendError {
     let mut error = BackendError::new(code, detail);
-    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
         key.clone(),
     )));
     error
@@ -268,7 +268,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let records = self.state.queue_reconciliation.snapshots();
         let result = self.inner.hub.publish(|state| {
             state.queue_recoveries = records;
-            minipi_api::events::BackendEvent::QueueRecoveriesChanged
+            octarium_api::events::BackendEvent::QueueRecoveriesChanged
         });
         match result {
             Ok(_) => {
@@ -340,7 +340,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn projected_queue(
         &self,
         key: &SessionKey,
-    ) -> Vec<minipi_api::snapshots::QueueItemSnapshot> {
+    ) -> Vec<octarium_api::snapshots::QueueItemSnapshot> {
         let mut cards = self
             .state
             .runtime
@@ -357,7 +357,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .iter()
                     .find(|(_, original)| original.request_id == p.request_id)
                 {
-                    cards.push(minipi_api::snapshots::QueueItemSnapshot {
+                    cards.push(octarium_api::snapshots::QueueItemSnapshot {
                         item: id.clone(),
                         text: p.text.clone(),
                         image_count: p.images.len(),
@@ -646,7 +646,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             let resource = &self.state.sessions[&lease.session.session];
             if !profile.is_some_and(|p| {
                 p.capabilities()
-                    .supports(minipi_agent_protocol::Capability::QueueResume)
+                    .supports(octarium_agent_protocol::Capability::QueueResume)
             }) {
                 return Err(queue_error(
                     &lease.session,
@@ -835,7 +835,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.state.runtime.send_queue_phase(&lease, false, deadline)
         }
         .map_err(|mut error| {
-            error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+            error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                 key.clone(),
             )));
             error
@@ -921,7 +921,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .try_validate_queue_lifecycle(lease)
             .map_err(|mut attempt| {
                 if let CaptureAttemptError::Refused(error) = &mut attempt {
-                    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                         key.clone(),
                     )));
                 }
@@ -1001,7 +1001,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .send_queue_phase(&slot.lease, true, slot.deadline)
                     {
                         error.resource = Some(Box::new(
-                            minipi_api::identity::ResourceKey::Session(slot.lease.session.clone()),
+                            octarium_api::identity::ResourceKey::Session(slot.lease.session.clone()),
                         ));
                         slot.abort = Some(Err(error));
                         self.finish_queue_control(slot);
@@ -1202,7 +1202,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .is_none_or(|profile| {
                             profile
                                 .capabilities()
-                                .supports(minipi_agent_protocol::Capability::QueueSteering)
+                                .supports(octarium_agent_protocol::Capability::QueueSteering)
                         });
                     if steering {
                         target.slot = DraftMode::Steer;
@@ -1440,7 +1440,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ] {
                 if let Some(error) = error {
                     resource.apply_session_event(
-                        minipi_domain::session::event::SessionEvent::Diagnostic {
+                        octarium_domain::session::event::SessionEvent::Diagnostic {
                             message: format!("Could not {phase}: {}", error.detail),
                             origin: crate::domain::DiagnosticOrigin::Unspecified,
                         },
@@ -1501,7 +1501,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         request: observer.id().clone(),
                         operation: slot.operation.clone(),
                         lease: slot.lease.clone(),
-                        observed: minipi_api::QueueRecoveryKey {
+                        observed: octarium_api::QueueRecoveryKey {
                             operation: observed.operation.clone(),
                             lease: observed.lease.clone(),
                         },

@@ -2,13 +2,13 @@
 
 use std::time::Instant;
 
-use minipi_api::{BackendError, CommandResult, identity::RuntimeLease};
+use octarium_api::{BackendError, CommandResult, identity::RuntimeLease};
 
 use super::*;
 
 fn snapshot(owner: &str, epoch: &str, revision: u64) -> serde_json::Value {
     serde_json::json!({
-        "kind":"minipi.subagents.snapshot", "version":1, "ownerSessionUuid":owner,
+        "kind":"octarium.subagents.snapshot", "version":1, "ownerSessionUuid":owner,
         "epoch":epoch, "revision":revision,
         "coverage":{"complete":false,"modes":[],"limitations":[]},
         "roots":[], "activeExecutions":0,
@@ -17,15 +17,15 @@ fn snapshot(owner: &str, epoch: &str, revision: u64) -> serde_json::Value {
 }
 
 fn publish(h: &mut Harness, lease: &RuntimeLease, snapshot: Option<serde_json::Value>) {
-    let lines = snapshot.map(|snapshot| vec![format!("MINIPI_SUBAGENTS_JSON:{snapshot}")]);
+    let lines = snapshot.map(|snapshot| vec![format!("OCTARIUM_SUBAGENTS_JSON:{snapshot}")]);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: lease.session.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
             serde_json::json!({
                 "type":"extension_ui_request", "method":"setWidget",
-                "widgetKey":"minipi-subagents", "widgetLines":lines,
+                "widgetKey":"octarium-subagents", "widgetLines":lines,
             }),
         )),
     });
@@ -61,12 +61,12 @@ fn refresh_waits_for_both_dispatch_and_post_admission_observation_in_either_orde
             &key,
             lease.generation,
             &receipt,
-            "minipi-subagents-observe",
+            "octarium-subagents-observe",
         );
         assert_eq!(h.command_count("prompt"), before + 1);
         assert_eq!(
             h.trace.lock().unwrap().commands.last().unwrap().2["message"],
-            "/minipi-subagents-observe"
+            "/octarium-subagents-observe"
         );
         if !snapshot_first {
             assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
@@ -80,8 +80,8 @@ fn refresh_waits_for_both_dispatch_and_post_admission_observation_in_either_orde
             assert!(matches!(
                 query.try_poll().unwrap(),
                 RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                    minipi_api::requests::RetainedOutcome::Pending(
-                        minipi_api::requests::RequestPhase::Executing,
+                    octarium_api::requests::RetainedOutcome::Pending(
+                        octarium_api::requests::RequestPhase::Executing,
                     )
                 ),))
             ));
@@ -127,7 +127,7 @@ fn refresh_requires_fresh_adopted_owner_evidence_not_cached_rejected_or_stale_fr
         &key,
         lease.generation,
         &receipt,
-        "minipi-subagents-observe",
+        "octarium-subagents-observe",
     );
     assert!(
         matches!(handle.try_poll().unwrap(), RequestPoll::Pending),
@@ -169,7 +169,7 @@ fn refresh_recovers_when_the_old_child_capture_is_removed_or_rotated() {
         &key,
         lease.generation,
         &receipt,
-        "minipi-subagents-observe",
+        "octarium-subagents-observe",
     );
     publish(
         &mut h,
@@ -203,7 +203,7 @@ fn refresh_retraction_clears_early_evidence_until_another_snapshot_is_adopted() 
         &key,
         lease.generation,
         &receipt,
-        "minipi-subagents-observe",
+        "octarium-subagents-observe",
     );
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
     publish(&mut h, &lease, Some(snapshot(&key.session.0, "epoch", 1)));
@@ -234,7 +234,7 @@ fn refresh_original_deadline_covers_discovery_and_recovery_without_replay() {
                 &key,
                 lease.generation,
                 &receipt,
-                "minipi-subagents-observe",
+                "octarium-subagents-observe",
             );
         }
         let before = h.command_count("prompt");
@@ -253,7 +253,7 @@ fn refresh_original_deadline_covers_discovery_and_recovery_without_replay() {
             &key,
             lease.generation,
             &receipt,
-            "minipi-subagents-observe",
+            "octarium-subagents-observe",
         );
         publish(&mut h, &lease, Some(snapshot(&key.session.0, "late", 1)));
         assert_eq!(
@@ -285,7 +285,7 @@ fn refresh_awaiting_observation_keeps_its_capacity_slot() {
             &key,
             lease.generation,
             &receipt,
-            "minipi-subagents-observe",
+            "octarium-subagents-observe",
         );
         assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
         handles.push(handle);
@@ -333,7 +333,7 @@ fn refresh_runtime_retirement_settles_the_original_request_without_a_surface() {
         &key,
         lease.generation,
         &receipt,
-        "minipi-subagents-observe",
+        "octarium-subagents-observe",
     );
     assert!(
         h.worker
@@ -373,7 +373,7 @@ fn backend_retirement_settles_both_refresh_phases_and_fences_late_dispatch() {
                 &key,
                 lease.generation,
                 &receipt,
-                "minipi-subagents-observe",
+                "octarium-subagents-observe",
             );
         }
         let before = h.command_count("prompt");
@@ -392,7 +392,7 @@ fn backend_retirement_settles_both_refresh_phases_and_fences_late_dispatch() {
             &key,
             lease.generation,
             &receipt,
-            "minipi-subagents-observe",
+            "octarium-subagents-observe",
         );
         publish(&mut h, &lease, Some(snapshot(&key.session.0, "late", 1)));
         assert_eq!(h.command_count("prompt"), before);

@@ -31,7 +31,7 @@ pub(crate) struct Fixture {
     shutdown_deadlines: Mutex<Vec<Instant>>,
     shutdown_failure: Mutex<Option<String>>,
     writes: Mutex<Vec<Vec<u8>>>,
-    agent: Mutex<Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>>>,
+    agent: Mutex<Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
 }
 impl Fixture {
     pub(crate) fn new() -> Self {
@@ -79,7 +79,7 @@ impl Fixture {
     }
     pub(crate) fn set_agent_snapshot(
         &self,
-        snapshot: minipi_api::terminal_agents::TerminalAgentSnapshot,
+        snapshot: octarium_api::terminal_agents::TerminalAgentSnapshot,
     ) {
         *self.agent.lock().unwrap() = Some(Arc::new(snapshot));
     }
@@ -116,7 +116,7 @@ impl TerminalRuntime for Fixture {
     fn cleanup_finished(&self) -> bool {
         self.reaped.load(Ordering::SeqCst)
     }
-    fn agent_snapshot(&self) -> Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>> {
+    fn agent_snapshot(&self) -> Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>> {
         self.agent.lock().unwrap().clone()
     }
     fn write(&self, bytes: Vec<u8>) -> Result<(), String> {

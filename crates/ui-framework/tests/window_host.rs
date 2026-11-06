@@ -14,7 +14,7 @@ use gpui_kit::{
     div,
     test::{TestAppContextExt as _, TestWindowExt as _},
 };
-use minipi_ui_framework::{CloseResolution, WindowCloseRequest, WindowHost, WindowSpec};
+use octarium_ui_framework::{CloseResolution, WindowCloseRequest, WindowHost, WindowSpec};
 
 struct Page {
     host: WindowHost,
@@ -165,7 +165,7 @@ fn open(cx: &mut TestAppContext) -> (WindowHost, Entity<Page>, VisualTestContext
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
 }

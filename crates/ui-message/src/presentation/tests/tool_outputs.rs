@@ -1,7 +1,7 @@
 //! Partial-output observation through the real borrowed projection path.
 use std::collections::BTreeMap;
 
-use minipi_domain::{
+use octarium_domain::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, StreamingMessage, TimelineItem,
     session::{
         message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -81,7 +81,7 @@ const PROSE_EPOCH: StreamEpoch = StreamEpoch {
 
 #[test]
 fn activity_invocation_with_conflicting_name_remains_visible() {
-    use minipi_domain::session::{event::SessionEvent, projection::ConversationState};
+    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     for source in ["call", "result", "stream"] {
         let mut state = ConversationState::default();
         match source {
@@ -148,7 +148,7 @@ fn activity_invocation_with_conflicting_name_remains_visible() {
 
 #[test]
 fn new_tool_start_replaces_arguments_and_disclosure_even_for_equal_names_and_args() {
-    use minipi_domain::session::{event::SessionEvent, projection::ConversationState};
+    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     for (end_first, next_path) in [(false, "new.rs"), (true, "new.rs"), (false, "old.rs")] {
         let mut state = ConversationState::default();
         let start = |path: &str| SessionEvent::ToolStart {
@@ -555,7 +555,7 @@ fn tool_outputs_deferred_stream_result_remains_authoritative_over_activity_lates
 }
 #[test]
 fn tool_outputs_final_activity_output_and_facts_are_stable_across_stream_passes() {
-    use minipi_domain::session::tool::{ToolCategory, ToolPresentation};
+    use octarium_domain::session::tool::{ToolCategory, ToolPresentation};
     for state in [ActivityState::Succeeded, ActivityState::Failed] {
         let mut activity = activity("live", state, Some("observed final"));
         activity.output_final = true;
@@ -592,7 +592,7 @@ fn tool_outputs_final_activity_output_and_facts_are_stable_across_stream_passes(
 fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
     use std::time::Instant;
 
-    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
 
     let timeline = vec![];
     let activities = BTreeMap::from([(
@@ -647,7 +647,7 @@ fn tool_outputs_live_tool_timing_is_stable_across_an_identical_stream_pass() {
 /// Real reducer events reach the shared presenter without a fake tool message stream.
 #[test]
 fn activity_only_tools_are_visible_during_reasoning_and_reconcile_once() {
-    use minipi_domain::session::{
+    use octarium_domain::session::{
         event::SessionEvent,
         projection::ConversationState,
         tool::{ToolCategory, ToolPresentation},
@@ -770,14 +770,14 @@ fn activity_only_tools_are_visible_during_reasoning_and_reconcile_once() {
                 unreachable!()
             };
             state.apply(SessionEvent::EntryAppended {
-                entry: minipi_domain::session::history::SessionEntry {
-                    meta: minipi_domain::session::history::EntryMeta::new(
+                entry: octarium_domain::session::history::SessionEntry {
+                    meta: octarium_domain::session::history::EntryMeta::new(
                         Some(format!("{id}:{part}")),
                         None,
                         None,
                         json!({}),
                     ),
-                    kind: minipi_domain::session::history::SessionEntryKind::Message(message),
+                    kind: octarium_domain::session::history::SessionEntryKind::Message(message),
                 },
             });
         }

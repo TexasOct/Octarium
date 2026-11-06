@@ -2,7 +2,7 @@
 
 [Logging owner](../README.md) · [Public facade](../src/lib.rs)
 
-Use this contract for human-assisted or AI-assisted **offline** analysis. MiniPi
+Use this contract for human-assisted or AI-assisted **offline** analysis. Octarium
 logging does not upload files, call a model or automatically infer root causes.
 Logs are observations, not an audit journal or the source of business state.
 
@@ -37,7 +37,7 @@ Required fields retain their type/meaning within v1; breaking changes need a new
 | `process_role` | `client` in this library. |
 | `record_seq` | Unsigned per-instance emitted-record sequence; shared by text/JSONL/stderr. Gaps are allowed. |
 | `level` | `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE`. |
-| `target` | Stable capability target, such as `minipi::runtime::wire`. |
+| `target` | Stable capability target, such as `octarium::runtime::wire`. |
 | `event` | Stable dotted event name from a reviewed schema. |
 | `message` | Fixed English explanation, not application content. |
 | `context` | Object containing explicitly supplied safe references and observation metadata. |

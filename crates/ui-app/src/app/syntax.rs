@@ -1,14 +1,14 @@
 //! One resource service feeds Settings and all retained workspace editors.
 use gpui_kit::{Context, Window};
-use minipi_ui_syntax::SyntaxAppearance;
+use octarium_ui_syntax::SyntaxAppearance;
 
 use super::AppView;
 
-impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
     fn syntax_appearance(&self, window: &Window, cx: &Context<Self>) -> SyntaxAppearance {
         let p = self.settings.read(cx).preferences();
         SyntaxAppearance {
-            dark: minipi_ui_theme::effective_mode(p.appearance, window.appearance()).is_dark(),
+            dark: octarium_ui_theme::effective_mode(p.appearance, window.appearance()).is_dark(),
             light_theme: p.syntax.light.clone(),
             dark_theme: p.syntax.dark.clone(),
         }
@@ -38,7 +38,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             return;
         };
         let appearance = self.syntax_appearance(window, cx);
-        minipi_ui_syntax::set_readonly_resources(
+        octarium_ui_syntax::set_readonly_resources(
             resources.read(cx).registry(),
             appearance.light_theme.clone(),
             appearance.dark_theme.clone(),

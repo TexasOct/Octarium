@@ -1227,7 +1227,7 @@ fn execution_code_summary_expands_independently_and_retains_source(cx: &mut Test
     let mut output = result("workflow", "original execution output\n\tcomplete bytes\n");
     if let TimelineItem::Message(message) = &mut output {
         message.tool_name = Some("subagent".into());
-        minipi_pi::tools::annotate(message);
+        octarium_pi::tools::annotate(message);
     }
     source.resource.conversation_mut().timeline.push(output);
     source.publish(&resource, cx);

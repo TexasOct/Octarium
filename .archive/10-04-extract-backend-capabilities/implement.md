@@ -87,7 +87,7 @@ and strict Clippy pass with exact per-file stable inventories. No whole current
 source/native-GUI acceptance or B5 completion follows from these scoped receipts.
 
 The user requests all local test_support infrastructure in one crate imported
-only by tests. `minipi-test-support` was added after the seventeen-member checkpoint;
+only by tests. `octarium-test-support` was added after the seventeen-member checkpoint;
 the current workspace has19 members following concurrent framework registration, with
 headless fixtures and optional Shared UI initialization. Sessions/Subagents use
 dev-dependencies plus cfg(test) imports; existing owner-private test observation
@@ -97,7 +97,7 @@ Root/local-lock integration and gates; a dedicated implementer owns only the new
 crate. No new task/worktree/staging/commit or production Desktop assembly.
 
 Follow the [mapping, dependency contract and acceptance plan](./research/test-support-extraction-plan.md).
-Actual source/index entry packet: `/tmp/minipi-test-support-before-8vlb8ssh`.
+Actual source/index entry packet: `/tmp/octarium-test-support-before-8vlb8ssh`.
 The previous raw-index observation is not an immutable staging baseline; preserve
 the actual current index and report further activity without restoring old bytes.
 
@@ -175,8 +175,8 @@ startup/workspace compilation is not accepted; legacy entry wiring, integration
 of original functions/tests and further within-owner merging remain deferred.
 
 See [scope report](./research/workspace-ui-boundary-restoration-report.md),
-[source mapping](./research/minipi-boundary-move-plan.json) and
-[resource mapping](./research/minipi-boundary-resource-map.json).
+[source mapping](./research/octarium-boundary-move-plan.json) and
+[resource mapping](./research/octarium-boundary-resource-map.json).
 AC-B5 and this task remain in progress.
 
 ## Historical execution: B5 after user acceptance of B1–B4
@@ -189,7 +189,7 @@ registration/interface synchronization/integration. This concurrent execution
 mode supersedes the earlier serial source scheduling for this wave, without
 changing the existing acceptance or preservation requirements.
 
-First primary integration: the substantive `minipi-syntax` library (41 files)
+First primary integration: the substantive `octarium-syntax` library (41 files)
 is registered, with byte-identical original seven-test/strict-Clippy inputs and
 verified original resource modes. Locked/offline metadata passed with 10 members
 members, unchanged Desktop default, all 903 external lock records unchanged,
@@ -232,7 +232,7 @@ The remaining product boundary is AC-B5: substantive feature/shared/Syntax/Text/
 
 The current remaining sequence is S0–S11 in [the complete crate decomposition plan](./research/b5-complete-crate-decomposition-plan.md) and [fine-grained UI plan](./research/b5-fine-grained-ui-plan.md): capture inputs; syntax core; neutral Files contracts/parity; typed Files and shared syntax scheduling; Text UI; Terminal UI; Subagents UI; Settings UI; Shell UI; atomic Application/Workspace/desktop integration; private Sessions module refinement; final verification/review. The refined seventeen-package target replaces the unexecuted eleven-package/P0–P7 proposal. Preserve all original failure receipts and the dirty index; a broad fixture-repair pass before extraction remains outside this priority.
 
-Entry snapshot: `/Users/texas/Workspace/.minipi-ui-recovery/b5-ui-capabilities-74z5ai13`, HEAD `e9843457cb025c9e89810c84e4d2248dd95dac5a`, 900 captured files and 903 external lock records. Preserve the current dirty checkout and exact Git index. Continue this task without a branch switch, new task, commit, push or archive. Follow the [B5 source ownership and gates](./research/b5-ui-capability-extraction.md); only one writer and one Cargo owner may use this checkout at a time.
+Entry snapshot: `/Users/texas/Workspace/.octarium-ui-recovery/b5-ui-capabilities-74z5ai13`, HEAD `e9843457cb025c9e89810c84e4d2248dd95dac5a`, 900 captured files and 903 external lock records. Preserve the current dirty checkout and exact Git index. Continue this task without a branch switch, new task, commit, push or archive. Follow the [B5 source ownership and gates](./research/b5-ui-capability-extraction.md); only one writer and one Cargo owner may use this checkout at a time.
 
 Foundation execution mechanically moves intact application UI into workspace-ui,
 temporarily including Sessions, Files and syntax implementation/resources/tests.
@@ -307,13 +307,13 @@ Planned serial verification commands for these stages, not executed by this
 documentation revision:
 
 ```bash
-cargo test -p minipi-backend --lib --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-api --test service_semantics --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --lib --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --test ui_architecture --locked --offline -j1 -- --test-threads=1
-cargo check -p minipi-api -p minipi-backend -p minipi-ui --all-targets --locked --offline -j1
-cargo clippy -p minipi-api -p minipi-pi -p minipi-backend -p minipi-ui --lib --tests --locked --offline -j1 -- -D warnings
-cargo tree -p minipi-backend -e normal,build --locked --offline
+cargo test -p octarium-backend --lib --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-api --test service_semantics --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-ui --lib --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-ui --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo check -p octarium-api -p octarium-backend -p octarium-ui --all-targets --locked --offline -j1
+cargo clippy -p octarium-api -p octarium-pi -p octarium-backend -p octarium-ui --lib --tests --locked --offline -j1 -- -D warnings
+cargo tree -p octarium-backend -e normal,build --locked --offline
 ```
 
 Use one Cargo owner with an isolated target and stable temporary roots. Validate
@@ -699,13 +699,13 @@ consumers begin; no downstream package substitutes its own interface.
 
 | ID | Depends on | Owner and write scope | Gate |
 | --- | --- | --- | --- |
-| B0-A | Approved current baseline/plan | I: minipi-api commands/queries/events/snapshots/errors/capabilities, BackendId/key definitions, public feature-handle contract and manifest registrations | Compile and test nonblocking requests, explicit admission/cancellation, atomic snapshot/subscription and overflow/resync contracts; freeze identity, local policy and metadata schemas; no GPUI/network edge |
-| B1-E | B0-A | Execution worker: minipi-backend backend/session runtime modules and dedicated headless lifecycle tests | Start/poll/stop authority works in isolated harness with generations, reservations, wake/drain, queues and exact release receipts |
-| B1-M | B0-A | Storage worker: minipi-backend persistence and files/workspaces service adapters; desktop client_state/migration implementation and dedicated migration tests | API-conformant file/workspace operations and versioned client/backend records; readable original data, scoped identities, migration/rollback fixtures |
+| B0-A | Approved current baseline/plan | I: octarium-api commands/queries/events/snapshots/errors/capabilities, BackendId/key definitions, public feature-handle contract and manifest registrations | Compile and test nonblocking requests, explicit admission/cancellation, atomic snapshot/subscription and overflow/resync contracts; freeze identity, local policy and metadata schemas; no GPUI/network edge |
+| B1-E | B0-A | Execution worker: octarium-backend backend/session runtime modules and dedicated headless lifecycle tests | Start/poll/stop authority works in isolated harness with generations, reservations, wake/drain, queues and exact release receipts |
+| B1-M | B0-A | Storage worker: octarium-backend persistence and files/workspaces service adapters; desktop client_state/migration implementation and dedicated migration tests | API-conformant file/workspace operations and versioned client/backend records; readable original data, scoped identities, migration/rollback fixtures |
 | B2-L | B1-E, B1-M | I: LocalBackend composition/public facades, metadata activation, UI SessionController/AppView and desktop bootstrap handoff | Desktop uses headless authority under unchanged local policy; dormant reads/first-prompt argv, contention/backpressure, idle release, save/close/switch and native-close callback paths pass Rust/TestPlatform tests |
-| B3-S | B2-L | Sessions UI worker: old UI session feature -> minipi-sessions-ui controller/view-model/views/commands/dialogs and feature tests | Session handle/event sinks compile; retained state, selection/disclosure/Markdown/scroller and subscription teardown tests preserved |
-| B3-F | B2-L | Files UI worker: old UI files feature -> minipi-files-ui controller/view-model/views/drafts-store and feature tests | File handle compiles; retained editor/drafts, save/conflict/recreate, revision/close and keyboard routing tests preserved |
-| B4-W | B3-S, B3-F | I: workspace UI -> minipi-workspace-ui; desktop shell/composition/settings; shared UI/theme registrations | Feature handles compose without cycles; dock/placeholder restore, two-phase switch/close, focus and shared-component paths pass Rust/TestPlatform tests |
+| B3-S | B2-L | Sessions UI worker: old UI session feature -> octarium-sessions-ui controller/view-model/views/commands/dialogs and feature tests | Session handle/event sinks compile; retained state, selection/disclosure/Markdown/scroller and subscription teardown tests preserved |
+| B3-F | B2-L | Files UI worker: old UI files feature -> octarium-files-ui controller/view-model/views/drafts-store and feature tests | File handle compiles; retained editor/drafts, save/conflict/recreate, revision/close and keyboard routing tests preserved |
+| B4-W | B3-S, B3-F | I: workspace UI -> octarium-workspace-ui; desktop shell/composition/settings; shared UI/theme registrations | Feature handles compose without cycles; dock/placeholder restore, two-phase switch/close, focus and shared-component paths pass Rust/TestPlatform tests |
 | B5-G | B4-W | I: full local/headless acceptance, live specs/context updates and final review | All AC-B1-AC-B5; package/lifetime/resource/assertion inventories, complete Rust and TestPlatform regression acceptance; separate native limits retained; no protocol implementation begins before this child is accepted |
 
 B1-E and B1-M run concurrently against the accepted API in separate backend subtrees. B1-M owns the storage adapter implementation; I owns shared backend composition and metadata activation. B1-E does not remove UI runtime code while B1-M is running. B2-L performs the actual single-owner runtime handoff after both implementations pass.
@@ -726,7 +726,7 @@ This is the original execution checklist, with its original completion markers.
 Current task acceptance is recorded above. In particular, the unchecked original
 B5-G frozen-source execution is not retroactively recorded as having run.
 
-- [x] B0-A: Register `minipi-api`; preserve all external Cargo lock records.
+- [x] B0-A: Register `octarium-api`; preserve all external Cargo lock records.
   Publish typed service contracts and scoped identities, verify ticket/drop/
   cancellation behavior, and freeze schema/feature-handle contracts.
 - [x] B1-E: Move the runtime adapter and lifecycle scheduling into backend.
@@ -741,8 +741,8 @@ B5-G frozen-source execution is not retroactively recorded as having run.
   L1 surface and L2 host/bootstrap are delivered. L3 typed production session
   client and full B2 semantics remain unaccepted. The following composition
   receipt records the earlier partial increment.
-  The composed service is landed in `minipi-backend` (`crates/minipi-backend/src/backend.rs`
-  + `backend/tests.rs`, registered in `lib.rs`) implementing `minipi_api::Backend`
+  The composed service is landed in `octarium-backend` (`crates/octarium-backend/src/backend.rs`
+  + `backend/tests.rs`, registered in `lib.rs`) implementing `octarium_api::Backend`
   over the B1-E `RuntimeService` and B1-M `FileServiceAdapter` /
   `WorkspaceRegistryAdapter` with the production `EventHub`/`RequestQueue`.
   11 headless integration tests drive real service paths (admission/completion,
@@ -781,16 +781,16 @@ registry overrides are part of this task.
 
 ```bash
 cargo metadata --locked --offline --no-deps --format-version 1
-cargo check -p minipi-api -p minipi-backend --all-targets --locked --offline -j1
-cargo test -p minipi-api -p minipi-backend --all-targets --locked --offline -j1 -- --test-threads=1
+cargo check -p octarium-api -p octarium-backend --all-targets --locked --offline -j1
+cargo test -p octarium-api -p octarium-backend --all-targets --locked --offline -j1 -- --test-threads=1
 cargo check --workspace --all-targets --locked --offline -j1
 cargo test --workspace --all-targets --locked --offline -j1 -- --test-threads=1
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings
-cargo tree -p minipi-api -e normal,build,dev --locked --offline
-cargo tree -p minipi-backend -e normal,build,dev --locked --offline
-node --test crates/minipi-pi/src/offline-settings.test.mjs
-cargo check -p minipi-desktop --example markdown-native-fixture --locked --offline -j1
+cargo tree -p octarium-api -e normal,build,dev --locked --offline
+cargo tree -p octarium-backend -e normal,build,dev --locked --offline
+node --test crates/octarium-pi/src/offline-settings.test.mjs
+cargo check -p octarium-desktop --example markdown-native-fixture --locked --offline -j1
 ```
 
 Before B1, tests must fail when service ownership is incorrectly tied to a view,
@@ -822,11 +822,11 @@ revalidation, failure drain/retry and shared persistence deadline. No Cargo
 or Rust changes were made by this documentation refresh.
 
 The source-backed proposal is
-`/Users/texas/.pi/agent/sessions/--Users-texas-Workspace-minipi-ui--/subagent-artifacts/outputs/b370e91d-9b2b-4b97-9869-893b09b11ac4/backend-capabilities/typed-session-handoff-after-rework.md`.
+`/Users/texas/.pi/agent/sessions/--Users-texas-Workspace-octarium-ui--/subagent-artifacts/outputs/b370e91d-9b2b-4b97-9869-893b09b11ac4/backend-capabilities/typed-session-handoff-after-rework.md`.
 Its observations are planning evidence, not executed backend regression proof.
 The independent adjacent `recheck-client-activation-loss.json` records
 `value.verdict = PASS` only for the preference seam. Preserve the recovery
-snapshot at `/Users/texas/Workspace/.minipi-ui-recovery/continue-backend-e5sgnuun/typed-session-start-qhiey3nr/`.
+snapshot at `/Users/texas/Workspace/.octarium-ui-recovery/continue-backend-e5sgnuun/typed-session-start-qhiey3nr/`.
 
 Backend owns runtime scheduling, reservations/leases, accepted correlation,
 confirmed settings, authoritative history/conversation and release records.
@@ -860,9 +860,9 @@ routed response; `settings_snapshot` hardcodes `confirmed_lease` and `failure`
 to None and publishes changes before runtime synchronization. This is a bounded
 prerequisite, not full session parity.
 
-Exclusive allowlist: `crates/minipi-backend/src/backend.rs`,
-`crates/minipi-backend/src/backend/session.rs`,
-`crates/minipi-backend/src/backend/tests.rs`; narrowly needed correlation helpers
+Exclusive allowlist: `crates/octarium-backend/src/backend.rs`,
+`crates/octarium-backend/src/backend/session.rs`,
+`crates/octarium-backend/src/backend/tests.rs`; narrowly needed correlation helpers
 in `sessions/runtime/host.rs` and `sessions/resource/settings.rs` under that crate.
 Prefer a private `backend/session_projection.rs` registered by `backend.rs`.
 No UI, persistence, domain, API, manifests or lockfile edits. Review any named
@@ -1137,7 +1137,7 @@ discovery across overflow/Busy, exact scope/cursor refusal, closure without
 release, bounded/fair intake and harmless late wakes. Original test bodies and
 the existing registration file prefix remain unchanged.
 
-Run fresh minipi-ui all-target check, the complete controller test filter and
+Run fresh octarium-ui all-target check, the complete controller test filter and
 ui_architecture directly and serially with --locked --offline -j1 and test
 threads1, /tmp/mpi-check/target and the frozen typed-observer-discovery-tmp root.
 Format temporary copies only; apply formatting hunks through apply_patch.
@@ -1367,8 +1367,8 @@ prepared candidate, recovery, AppServices and asynchronous AppView startup.
 Preserve the controlled compose_with fixtures and all original assertions.
 
 Add production-route controls in the three dedicated test modules. Run each
-named full suite once on final bytes: minipi-backend --lib, minipi-api
---test service_semantics, minipi-ui --lib, minipi-ui --test ui_architecture.
+named full suite once on final bytes: octarium-backend --lib, octarium-api
+--test service_semantics, octarium-ui --lib, octarium-ui --test ui_architecture.
 Use --locked --offline -j1 and --test-threads=1, the sole /tmp/mpi-check/target,
 and the frozen stable temporary root. Inspect target ownership before admission.
 Then run strict API/Pi/Backend/UI lib+tests Clippy, eleven-path read-only rustfmt
@@ -1391,9 +1391,9 @@ The unchanged full UI gate had two tool interruptions at60 and180 seconds,
 without terminal exit receipts. Keep their partial119/578 passing identities
 separate. The parent-authorized600-second attempt completed in225.28 seconds
 with646 passes and exit0. Tool-timeout authorities:
-/Users/texas/Workspace/.minipi-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-ui-tool-timeout-adjudication.md
+/Users/texas/Workspace/.octarium-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-ui-tool-timeout-adjudication.md
 and
-/Users/texas/Workspace/.minipi-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-ui-600-second-tool-adjudication.md.
+/Users/texas/Workspace/.octarium-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-ui-600-second-tool-adjudication.md.
 They change invocation timeouts only. Original Rust deadlines and test bodies
 remain unchanged. Both adjudicated fake_pi_for_commands callers executed and
 passed in the complete Rust UI gate; their helper/caller bytes and tempfile roots
@@ -2039,7 +2039,7 @@ close acknowledgment fixture. Native7604993280000 now executes19:18 pass/1 fail;
 borrow, removed-owner and aggregate cases pass. Remaining Raw placement is a real
 lost-behavior regression, not grounds to weaken its click/selection/scroll checks.
 Original HEAD e9843457cb025c9e89810c84e4d2248dd95dac5a file
-crates/minipi-ui/src/ui/subagents.rs hashes
+crates/octarium-ui/src/ui/subagents.rs hashes
 6302872be5db593491e03740455198e8e8f40473d0f5c86cad3f5123c349e94d and its full
 inspector692–948 has Task/Transcript/Output/Raw, original reply.source, errors,
 truncation and retained text styling. Current legacy Task-only source hashes
@@ -2305,7 +2305,7 @@ Current continuation advances the host and coordinated feature seams:
   provider handoff was rejected for omitted commandsRun report evidence; no
   source or test pass was lost, and the same owner repairs truthful reporting.
 - Shared1268251595000 seals1152478086000 full25 and1187647541000 strict on29
-  identical inputs. Sole new normal export minipi_ui::file_editor::SaveActiveFile
+  identical inputs. Sole new normal export octarium_ui::file_editor::SaveActiveFile
   preserves exact registered file_editor::SaveActiveFile identity and real GPUI
   construction/clone/equality. No handler/keybinding/IO policy moved into Shared.
   Parent copied it to quiescent Files through1325269747000 and Workspace through

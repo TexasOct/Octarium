@@ -1,4 +1,4 @@
-use minipi_domain::session::projection::ConversationState;
+use octarium_domain::session::projection::ConversationState;
 use serde_json::json;
 
 use super::*;
@@ -191,7 +191,7 @@ fn workflow_designation_is_source_owned_exact_and_refuses_ambiguity() {
 
 #[test]
 fn child_tool_evidence_uses_the_same_typed_output_and_invocation_facts() {
-    use minipi_domain::session::subagents::InspectionMessage;
+    use octarium_domain::session::subagents::InspectionMessage;
     let mut start: InspectionMessage = serde_json::from_value(json!({"role":"assistant","kind":"toolCall","text":"",
         "toolEvent":{"type":"tool_execution_start","toolCallId":"child-call","toolName":"read","args":{"path":"child.rs"}}})).unwrap();
     crate::agent::child::normalize_child_message(&mut start);

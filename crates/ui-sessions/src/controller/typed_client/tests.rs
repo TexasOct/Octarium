@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use minipi_api::{
+use octarium_api::{
     Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Cancellation, Capabilities,
     Command, CommandResult, ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle,
     RequestId, ServiceId, SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
@@ -119,7 +119,7 @@ fn coalesced_fresh_stop_keeps_each_request_and_the_first_operation() {
                 request: request.clone(),
                 operation: first.clone(),
                 lease: lease.clone(),
-                observed: minipi_api::commands::QueueRecoveryKey {
+                observed: octarium_api::commands::QueueRecoveryKey {
                     operation: original.id().clone(),
                     lease: lease.clone(),
                 },
@@ -195,17 +195,17 @@ pub(crate) struct CommandBackend {
     original_commands: Mutex<std::collections::HashMap<RequestId, Completion<CommandResult>>>,
     close_preparations: Mutex<std::collections::HashSet<RequestId>>,
     pub(in crate::controller) close_cancellations:
-        Mutex<Vec<(RequestId, minipi_api::requests::RequestPhase, Cancellation)>>,
+        Mutex<Vec<(RequestId, octarium_api::requests::RequestPhase, Cancellation)>>,
     pub(in crate::controller) admitted: AtomicUsize,
     busy_bootstrap: AtomicBool,
-    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
-    pub(in crate::controller) command_scopes: Mutex<Vec<Option<minipi_logging::OperationOrigin>>>,
+    permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    pub(in crate::controller) command_scopes: Mutex<Vec<Option<octarium_logging::OperationOrigin>>>,
 }
 
 impl CommandBackend {
     pub(in crate::controller) fn publish_recoveries(
         &self,
-        recoveries: Vec<minipi_api::commands::QueueRecoverySnapshot>,
+        recoveries: Vec<octarium_api::commands::QueueRecoverySnapshot>,
     ) {
         self.hub
             .publish(|snapshot| {
@@ -217,7 +217,7 @@ impl CommandBackend {
     pub(in crate::controller) fn mutate_session(
         &self,
         id: &SessionId,
-        mutate: impl FnOnce(&mut minipi_api::snapshots::SessionSnapshot),
+        mutate: impl FnOnce(&mut octarium_api::snapshots::SessionSnapshot),
     ) {
         self.hub
             .publish(|snapshot| {
@@ -348,10 +348,10 @@ impl CommandBackend {
         failure: Option<BackendError>,
         generation: Option<u64>,
     ) {
-        let snapshot = minipi_api::snapshots::SessionSnapshot {
+        let snapshot = octarium_api::snapshots::SessionSnapshot {
             key: self.session(&summary.id.0),
             generation,
-            input_capabilities: Some(minipi_api::snapshots::InputCapabilities::new(
+            input_capabilities: Some(octarium_api::snapshots::InputCapabilities::new(
                 true, true, true,
             )),
             permissions: Vec::new(),
@@ -359,7 +359,7 @@ impl CommandBackend {
             commands: None,
             transition_prepared: false,
             summary,
-            opening: Some(minipi_api::snapshots::OpeningSnapshot {
+            opening: Some(octarium_api::snapshots::OpeningSnapshot {
                 incarnation: 1,
                 history_loading,
                 history_error: None,
@@ -378,7 +378,7 @@ impl CommandBackend {
                 completed: Vec::new(),
             },
             conversation: (&crate::domain::ConversationState::default()).into(),
-            settings: minipi_api::snapshots::SettingsSnapshot {
+            settings: octarium_api::snapshots::SettingsSnapshot {
                 failure,
                 catalog_loaded: true,
                 ..Default::default()
@@ -401,16 +401,16 @@ impl Backend for CommandBackend {
     fn permission_consumer(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Result<minipi_domain::session::permission::PermissionConsumerGuard, BackendError> {
+    ) -> Result<octarium_domain::session::permission::PermissionConsumerGuard, BackendError> {
         self.service.validate_workspace(workspace)?;
         Ok(self.permission_consumer.acquire())
     }
     fn new_subagent_inspection(
         &self,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
-        use minipi_domain::session::subagents::{
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+        use octarium_domain::session::subagents::{
             SubagentInspectionRequest, SubagentInspectionTarget,
         };
         let request = match target {
@@ -424,9 +424,9 @@ impl Backend for CommandBackend {
 
     fn new_subagent_steering(
         &self,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
         crate::pi::protocol::subagents::observation::new_steer_request(target, text)
             .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
@@ -452,7 +452,7 @@ impl Backend for CommandBackend {
         self.command_scopes
             .lock()
             .unwrap()
-            .push(minipi_logging::LogScope::capture().map(|scope| scope.origin()));
+            .push(octarium_logging::LogScope::capture().map(|scope| scope.origin()));
         let close_preparation = matches!(&command, Command::PrepareSessionCloseAtBy { .. });
         let (handle, completion) = self.queue.admit(command)?;
         self.original_commands
@@ -480,8 +480,8 @@ impl Backend for CommandBackend {
         // Predecessor unit fixture: correlate the actual original Completion,
         // including its phase/result, rather than inventing admission evidence.
         let outcome = match original.handle().try_poll()? {
-            minipi_api::RequestPoll::Pending => RetainedOutcome::Pending(original.phase()?),
-            minipi_api::RequestPoll::Ready(result) => {
+            octarium_api::RequestPoll::Pending => RetainedOutcome::Pending(original.phase()?),
+            octarium_api::RequestPoll::Ready(result) => {
                 RetainedOutcome::Command(result.map(Box::new))
             }
         };
@@ -614,7 +614,7 @@ fn pending_open_does_not_starve_later_failure_or_replay_after_subscription_close
     let second = client
         .command(Command::Settings {
             session: backend.session("ready"),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     let settings = backend.next();

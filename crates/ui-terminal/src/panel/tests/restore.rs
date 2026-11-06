@@ -1,4 +1,4 @@
-use minipi_api::{
+use octarium_api::{
     BackendId, ServiceId, WorkspaceKey,
     terminal_agents::{
         TerminalAgentKind, TerminalAgentRestore, TerminalAgentRunId, TerminalAgentSnapshot,
@@ -20,7 +20,7 @@ fn snapshot(id: &WorkspaceTerminalId) -> TerminalAgentSnapshot {
         ),
         WorkspaceKey {
             backend,
-            workspace: minipi_domain::workspace::WorkspaceId::new(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
         },
         TerminalAgentKind::Pi,
     )
@@ -44,12 +44,12 @@ fn locator(panel: &TerminalPanel<Fixture>, cx: &App) -> Option<String> {
 fn pending_and_failed_restore_preserve_the_original_leaf_and_intent(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let id = WorkspaceTerminalId::new();
     let restore =
         TerminalAgentRestore::new(TerminalAgentKind::Pi).with_locator(Some("exact-target".into()));
-    let leaf = minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::ManagedTerminal {
+    let leaf = octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::ManagedTerminal {
         id: id.clone(),
         restore: restore.clone(),
     });
@@ -77,7 +77,7 @@ fn observed_selection_replaces_or_clears_target_but_startup_unknown_does_not(
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let id = WorkspaceTerminalId::new();
     let mut state = snapshot(&id);

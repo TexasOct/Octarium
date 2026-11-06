@@ -12,7 +12,7 @@ impl NewWorkspacePage {
         }
         let selected = self.agent.clone();
         let enabled = !self.busy && !self.catalog_loading;
-        let mut i18n = minipi_i18n::I18n::new(self.locale);
+        let mut i18n = octarium_i18n::I18n::new(self.locale);
         let label: SharedString = i18n.tr(MessageId::SessionAgentSelect, &[]).into();
         let value = self
             .agents
@@ -71,7 +71,7 @@ impl NewWorkspacePage {
                 &MaterialTokens::current(cx),
                 label.clone(),
                 label,
-                minipi_ui_composer::composer::setting_value("workspace-create-agent-value", value),
+                octarium_ui_composer::composer::setting_value("workspace-create-agent-value", value),
                 !enabled,
                 None,
                 window,

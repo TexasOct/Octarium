@@ -4,8 +4,8 @@ use gpui_kit::{
     TestAppContext, VisualContext as _,
     component::dock::{DockArea, DockPlacement, DockSkin, PanelHandle, PanelId},
 };
-use minipi_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
-use minipi_ui_workspace::dock::WorkspaceDockHandle;
+use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
+use octarium_ui_workspace::dock::WorkspaceDockHandle;
 
 use super::*;
 use crate::{runtime::TerminalFactory, test_support::Fixture};
@@ -107,7 +107,7 @@ fn terminal_panel_registry_survives_dock_replacement_and_reuses_saved_slot(
     ));
     assert_eq!(
         panel.read_with(cx, gpui_kit::component::dock::BasePanel::dump),
-        minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Terminal(id))
+        octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Terminal(id))
     );
 }
 
@@ -432,7 +432,7 @@ fn observed_shell_exit_claims_one_automatic_close_per_active_terminal(cx: &mut T
 
 #[gpui_kit::test]
 fn managed_agent_tab_is_retained_after_exit(cx: &mut TestAppContext) {
-    use minipi_api::{
+    use octarium_api::{
         WorkspaceKey,
         terminal_agents::{TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot},
     };
@@ -440,14 +440,14 @@ fn managed_agent_tab_is_retained_after_exit(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
     let id = WorkspaceTerminalId::new();
     let runtime = Arc::new(Fixture::new());
-    let service = minipi_api::ServiceId {
-        backend: minipi_api::BackendId::parse("test").unwrap(),
+    let service = octarium_api::ServiceId {
+        backend: octarium_api::BackendId::parse("test").unwrap(),
         epoch: 1,
     };
     runtime.set_agent_snapshot(TerminalAgentSnapshot::starting(
         TerminalAgentRunId::new(service, id.clone(), 0),
         WorkspaceKey {
-            backend: minipi_api::BackendId::parse("test").unwrap(),
+            backend: octarium_api::BackendId::parse("test").unwrap(),
             workspace: WorkspaceId::new(),
         },
         TerminalAgentKind::OpenCode,

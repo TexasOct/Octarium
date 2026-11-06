@@ -36,12 +36,12 @@ impl DiagnosticScope {
                     .is_some_and(|rest| rest.starts_with("::"))
         };
         match self {
-            Self::Startup => prefix("minipi::app"),
-            Self::Sessions => prefix("minipi::runtime") && !prefix("minipi::runtime::wire"),
-            Self::Wire => prefix("minipi::runtime::wire"),
-            Self::Workspace => prefix("minipi::workspace") || prefix("minipi::persistence"),
-            Self::FilesAndTerminal => prefix("minipi::files") || prefix("minipi::terminal"),
-            Self::UiPerformance => prefix("minipi::ui"),
+            Self::Startup => prefix("octarium::app"),
+            Self::Sessions => prefix("octarium::runtime") && !prefix("octarium::runtime::wire"),
+            Self::Wire => prefix("octarium::runtime::wire"),
+            Self::Workspace => prefix("octarium::workspace") || prefix("octarium::persistence"),
+            Self::FilesAndTerminal => prefix("octarium::files") || prefix("octarium::terminal"),
+            Self::UiPerformance => prefix("octarium::ui"),
         }
     }
 }

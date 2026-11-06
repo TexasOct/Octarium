@@ -1,4 +1,4 @@
-use minipi_domain::session::subagents::observation::ObservationIdentity;
+use octarium_domain::session::subagents::observation::ObservationIdentity;
 use serde_json::json;
 
 use super::*;
@@ -26,12 +26,12 @@ fn host_adapter_subagent_codecs_keep_exact_owner_provider_run_node_and_wire() {
             identity,
         };
         let key = registry
-            .decode_key(&minipi_ui_framework::encode_panel_state(&payload))
+            .decode_key(&octarium_ui_framework::encode_panel_state(&payload))
             .unwrap()
             .unwrap();
         assert_eq!(
             registry.encode_key(&key).unwrap(),
-            minipi_ui_framework::encode_panel_state(&payload)
+            octarium_ui_framework::encode_panel_state(&payload)
         );
         assert!(!keys.contains(&key));
         keys.push(key);
@@ -40,7 +40,7 @@ fn host_adapter_subagent_codecs_keep_exact_owner_provider_run_node_and_wire() {
     assert!(!keys.contains(&overview));
     assert_eq!(
         registry.encode_key(&overview).unwrap(),
-        minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Subagents(id.clone()))
+        octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Subagents(id.clone()))
     );
     let invalid: ObservationIdentity = serde_json::from_value(
         json!({"ownerSessionUuid":"", "providerId":"a", "runId":"b", "nodeId":"node"}),
@@ -67,7 +67,7 @@ fn observed_agent_host_key_preserves_distinct_logical_and_native_owners() {
         session_id: logical.clone(),
         identity: native.clone().into(),
     };
-    assert_eq!(wire, minipi_ui_framework::encode_panel_state(&payload));
+    assert_eq!(wire, octarium_ui_framework::encode_panel_state(&payload));
     assert_ne!(
         key,
         agent_key(
@@ -86,11 +86,11 @@ fn host_adapter_overview_reuses_surface_across_dock_removal_and_return(
     use std::rc::Rc;
 
     use gpui_kit::{AppContext as _, Focusable as _};
-    use minipi_api::{BackendId, WorkspaceKey};
-    use minipi_domain::workspace::WorkspaceId;
-    use minipi_test_support::backend::ControlledBackend;
-    use minipi_ui_framework::{CloseResolution, DockHost};
-    use minipi_ui_sessions::SessionsHandle;
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
+    use octarium_test_support::backend::ControlledBackend;
+    use octarium_ui_framework::{CloseResolution, DockHost};
+    use octarium_ui_sessions::SessionsHandle;
 
     use crate::{BrowserActions, SubagentsSurface};
     cx.update(gpui_kit::init);
@@ -106,7 +106,7 @@ fn host_adapter_overview_reuses_surface_across_dock_removal_and_return(
         let backend = ControlledBackend::for_workspace(16, workspace.clone());
         let sessions = SessionsHandle::from_backend(backend.handle(), workspace, None).unwrap();
         sessions.open_retained_initialized(
-            minipi_test_support::pi::session_summary(&id.0),
+            octarium_test_support::pi::session_summary(&id.0),
             None,
             window,
             cx,
@@ -141,7 +141,7 @@ fn host_adapter_overview_reuses_surface_across_dock_removal_and_return(
                 .unwrap();
         assert_eq!(
             registry.encode_key(registration.key()).unwrap(),
-            minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Subagents(id.clone()))
+            octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Subagents(id.clone()))
         );
         let mut host = DockHost::from_area(area.clone(), registry);
         assert!(host.open(registration.clone(), window, cx).unwrap());
@@ -188,7 +188,7 @@ fn workspace_browser_codec_has_no_session_membership_and_preserves_legacy_keys()
     register_subagents_kind(&mut registry).unwrap();
     register_agent_kind(&mut registry).unwrap();
     let payload = WorkspacePanelPayload::SubagentsBrowser;
-    let wire = minipi_ui_framework::encode_panel_state(&payload);
+    let wire = octarium_ui_framework::encode_panel_state(&payload);
     let key = browser_key(registry.scope()).unwrap();
     assert_eq!(registry.decode_key(&wire).unwrap(), Some(key.clone()));
     assert_eq!(registry.encode_key(&key).unwrap(), wire);

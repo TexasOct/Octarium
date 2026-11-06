@@ -174,7 +174,7 @@ impl SessionResource {
     pub fn apply_session_event(
         &mut self,
         event: SessionEvent,
-    ) -> minipi_agent_protocol::AgentObservation {
+    ) -> octarium_agent_protocol::AgentObservation {
         self.apply_session_event_at(event, std::time::Instant::now())
     }
 
@@ -182,10 +182,10 @@ impl SessionResource {
         &mut self,
         event: SessionEvent,
         now: std::time::Instant,
-    ) -> minipi_agent_protocol::AgentObservation {
+    ) -> octarium_agent_protocol::AgentObservation {
         let observation = self
             .observation_producer
-            .observe(minipi_agent_protocol::ObservationOrigin::Synthetic);
+            .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
         observation.trace(
             self.logger.as_ref(),
             &self.summary.id.0,
@@ -198,7 +198,7 @@ impl SessionResource {
         observation
     }
     fn foreign_native_owner(&self, event: &SessionEvent) -> bool {
-        matches!(event, SessionEvent::Subagents(minipi_domain::session::subagents::SubagentEvent::Observation(event))
+        matches!(event, SessionEvent::Subagents(octarium_domain::session::subagents::SubagentEvent::Observation(event))
             if event.owner().is_some_and(|owner| self.native_session_id().is_none_or(|native| owner != native.0)))
     }
 
@@ -206,7 +206,7 @@ impl SessionResource {
         &mut self,
         mut pi_event: SessionEvent,
         now: std::time::Instant,
-        observation: &minipi_agent_protocol::AgentObservation,
+        observation: &octarium_agent_protocol::AgentObservation,
     ) {
         if self.foreign_native_owner(&pi_event) {
             observation.trace(
@@ -234,7 +234,7 @@ impl SessionResource {
             return;
         }
         if let SessionEvent::EntryAppended { mut entry } = pi_event {
-            if let minipi_domain::session::history::SessionEntryKind::Message(message) =
+            if let octarium_domain::session::history::SessionEntryKind::Message(message) =
                 &mut entry.kind
             {
                 self.cache_first_message(message);
@@ -243,7 +243,7 @@ impl SessionResource {
             }
             for effect in self.conversation.apply_appended_entry(entry) {
                 match effect {
-                    minipi_domain::HistoryEffect::SessionName(name) => self.set_name(name),
+                    octarium_domain::HistoryEffect::SessionName(name) => self.set_name(name),
                 }
             }
             // Committed entries can replace prior live rows. Invalidate source
@@ -312,7 +312,7 @@ impl SessionResource {
                 }) && let Some(state) = self.settings.confirmed.as_mut()
                 {
                     state.thinking_level =
-                        Some(minipi_agent_protocol::ThinkingLevel::from(level.clone()));
+                        Some(octarium_agent_protocol::ThinkingLevel::from(level.clone()));
                 }
             }
             SessionEvent::MessageStart { message } => {
@@ -496,13 +496,13 @@ impl SessionResource {
     pub fn note_exit(&mut self, code: Option<i32>) {
         let observation = self
             .observation_producer
-            .observe(minipi_agent_protocol::ObservationOrigin::Synthetic);
+            .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
         self.note_observed_exit(code, &observation);
     }
     pub fn note_observed_exit(
         &mut self,
         code: Option<i32>,
-        observation: &minipi_agent_protocol::AgentObservation,
+        observation: &octarium_agent_protocol::AgentObservation,
     ) {
         let was_attached = self.runtime.attached;
         let before = crate::instrumentation::state(&self.summary.runtime_state);
@@ -583,7 +583,7 @@ impl SessionResource {
     /// Omit unfinished observations at confirmed terminal boundaries. A stop
     /// request alone is not a completion; no fabricated end time is recorded.
     pub(super) fn omit_running_tool_timings(&mut self) {
-        use minipi_domain::session::activity::ActivityTiming;
+        use octarium_domain::session::activity::ActivityTiming;
         self.conversation
             .tool_timings
             .retain(|_, observed| !matches!(observed.timing, ActivityTiming::Running { .. }));
@@ -598,7 +598,7 @@ impl SessionResource {
     }
 
     fn observe_tool_clock(&mut self, event: &SessionEvent, now: std::time::Instant) {
-        use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+        use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
         let (id, name, start) = match event {
             SessionEvent::ToolStart {
                 tool_call_id,
@@ -613,7 +613,7 @@ impl SessionResource {
             SessionEvent::ToolStateUpdated {
                 tool_call_id,
                 tool_name,
-                state: minipi_domain::ActivityState::Interrupted,
+                state: octarium_domain::ActivityState::Interrupted,
             } => {
                 // An interruption supplies no observed execution interval.
                 // Omit only this exact clock.
@@ -711,7 +711,7 @@ pub(super) fn runtime_state_after(event: &SessionEvent, current: &RuntimeState) 
         // authority: promoting them would bind an idle composer to a queue
         // draft until the next settlement, hiding the visible Prompt.
         SessionEvent::MessageStart { message }
-            if message.role == minipi_domain::session::message::MessageRole::Assistant =>
+            if message.role == octarium_domain::session::message::MessageRole::Assistant =>
         {
             RuntimeState::Running
         }

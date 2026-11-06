@@ -10,14 +10,14 @@ use gpui_kit::{
 };
 
 mod rows;
-pub use minipi_component::shortcuts::OpenWorkspaceSearch;
+pub use octarium_component::shortcuts::OpenWorkspaceSearch;
 use rows::icon_action;
 
 /// Compatibility entry point; shared UI owns all application key definitions.
 pub fn init(cx: &mut gpui_kit::App) {
-    minipi_component::shortcuts::init(cx);
+    octarium_component::shortcuts::init(cx);
 }
-use minipi_domain::workspace::{ProjectId, WorkspaceId};
+use octarium_domain::workspace::{ProjectId, WorkspaceId};
 
 use crate::theme::{self, MaterialTokens};
 
@@ -88,9 +88,9 @@ impl NavigationLabels {
     /// Resolve the whole navigator copy for one language. The host applies the
     /// result with [`Navigator::update_presentation`] on every locale change,
     /// which keeps the retained rows and rename editor in place.
-    pub fn localized(locale: minipi_domain::settings::locale::SupportedLocale) -> Self {
-        use minipi_i18n::message::MessageId;
-        let mut i18n = minipi_i18n::I18n::new(locale);
+    pub fn localized(locale: octarium_domain::settings::locale::SupportedLocale) -> Self {
+        use octarium_i18n::message::MessageId;
+        let mut i18n = octarium_i18n::I18n::new(locale);
         Self {
             projects: i18n.tr(MessageId::NavigatorWorkspaces, &[]),
             add_project: i18n.tr(MessageId::NavigatorAddProject, &[]),
@@ -290,7 +290,7 @@ impl Navigator {
             .px_3()
             .pb_3()
             .child(
-                minipi_component::controls::content_button("navigator-search")
+                octarium_component::controls::content_button("navigator-search")
                     .w_full()
                     .h(theme::typography::NAVIGATION_ROW_HEIGHT)
                     .px_2()
@@ -330,7 +330,7 @@ impl Navigator {
                         div()
                             .text_size(theme::typography::CHROME_SECONDARY.size)
                             .child(
-                                minipi_component::shortcuts::Shortcut::OpenWorkspaceSearch.hint(),
+                                octarium_component::shortcuts::Shortcut::OpenWorkspaceSearch.hint(),
                             ),
                     )
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavigationIntent::OpenSearch))),
@@ -468,7 +468,7 @@ impl Navigator {
                                 },
                             ))
                             .child(
-                                minipi_component::input::input(&edit.input)
+                                octarium_component::input::input(&edit.input)
                                     .id(input_id)
                                     .aria_label(self.labels.rename.clone()),
                             ),
@@ -479,14 +479,14 @@ impl Navigator {
                             .flex_shrink_0()
                             .gap(theme::spacing::XS)
                             .child(
-                                minipi_component::controls::button("save-row-rename")
+                                octarium_component::controls::button("save-row-rename")
                                     .primary()
                                     .compact()
                                     .label(self.labels.save.clone())
                                     .on_click(cx.listener(|view, _, _, cx| view.submit_rename(cx))),
                             )
                             .child(
-                                minipi_component::controls::button("cancel-row-rename")
+                                octarium_component::controls::button("cancel-row-rename")
                                     .ghost()
                                     .compact()
                                     .label(self.labels.cancel.clone())

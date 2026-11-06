@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation};
+use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation};
 use serde::{Deserialize, Serialize};
 
 use crate::codec::Codec;
@@ -75,9 +75,9 @@ pub(crate) enum ObservedTurn {
     Interrupted,
 }
 
-impl From<ObservedTurn> for minipi_api::terminal_agents::TerminalAgentTurn {
+impl From<ObservedTurn> for octarium_api::terminal_agents::TerminalAgentTurn {
     fn from(turn: ObservedTurn) -> Self {
-        use minipi_api::terminal_agents::TerminalAgentTurn as T;
+        use octarium_api::terminal_agents::TerminalAgentTurn as T;
         match turn {
             ObservedTurn::Unknown => T::Unknown,
             ObservedTurn::InProgress => T::InProgress,
@@ -196,7 +196,7 @@ fn hook_event(value: &serde_json::Value) -> String {
 /// Returns true only when the invocation belongs to this helper protocol.
 pub fn run_hook_helper() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--minipi-terminal-hook")) {
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--octarium-terminal-hook")) {
         return false;
     }
     let (Some(socket), Some(token)) = (args.next(), args.next()) else {

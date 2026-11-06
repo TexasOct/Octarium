@@ -8,7 +8,7 @@ use gpui_kit::{
     div,
     test::TestWindowExt as _,
 };
-use minipi_domain::{
+use octarium_domain::{
     session::subagents::observation::ObservationInspection, settings::locale::SupportedLocale,
 };
 use serde_json::json;
@@ -21,7 +21,7 @@ impl Render for StreamFixture {
         div()
             .size_full()
             .v_flex()
-            .child(minipi_ui_subagents::render_subagent_stream(
+            .child(octarium_ui_subagents::render_subagent_stream(
                 "public-live",
                 &self.inspection,
                 SupportedLocale::EnUs,
@@ -43,7 +43,7 @@ fn data(text: &str, sequence: u64) -> ObservationInspection {
         "truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0},"error":null
     });
     let raw = json!({
-        "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"public-request",
+        "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"public-request",
         "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"one","nodeId":"child:0","epoch":"epoch"},
         "revision":sequence,"messages":[],"history":history,
         "fields":{"task":"absent","transcript":"available","output":"absent"},
@@ -54,7 +54,7 @@ fn data(text: &str, sequence: u64) -> ObservationInspection {
         }]}
     });
     ObservationInspection {
-        history: Some(minipi_pi::history::entry::decode_history_batch(history)),
+        history: Some(octarium_pi::history::entry::decode_history_batch(history)),
         source: raw.to_string(),
         reply: normalized_reply(raw),
     }
@@ -64,8 +64,8 @@ fn data(text: &str, sequence: u64) -> ObservationInspection {
 fn public_stream_updates_running_output_after_call_commits(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let capture = Rc::new(RefCell::new(None));
     let retained = capture.clone();
@@ -77,8 +77,8 @@ fn public_stream_updates_running_output_after_call_commits(cx: &mut TestAppConte
         Root::new(view, window, cx)
     });
     let view = capture.borrow_mut().take().unwrap();
-    let running = minipi_i18n::I18n::new(SupportedLocale::EnUs)
-        .tr(minipi_i18n::message::MessageId::SessionActivityRunning, &[]);
+    let running = octarium_i18n::I18n::new(SupportedLocale::EnUs)
+        .tr(octarium_i18n::message::MessageId::SessionActivityRunning, &[]);
     draw(cx);
     let group_header = "session-display-9223372036854775810-header";
     cx.update(|window, cx| window.click(group_header, cx));
@@ -118,8 +118,8 @@ fn public_stream_updates_running_output_after_call_commits(cx: &mut TestAppConte
 
 fn normalized_reply(
     raw: serde_json::Value,
-) -> minipi_domain::session::subagents::observation::ObservationInspectReply {
+) -> octarium_domain::session::subagents::observation::ObservationInspectReply {
     let mut reply = serde_json::from_value(raw).unwrap();
-    minipi_pi::agent::child::normalize_observation_reply(&mut reply);
+    octarium_pi::agent::child::normalize_observation_reply(&mut reply);
     reply
 }

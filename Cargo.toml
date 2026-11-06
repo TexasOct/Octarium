@@ -1,5 +1,5 @@
 [workspace]
-default-members = ["apps/minipi-desktop"]
+default-members = ["apps/octarium-desktop"]
 members         = ["apps/*", "crates/*"]
 resolver        = "3"
 
@@ -8,41 +8,41 @@ edition = "2024"
 version = "0.1.0"
 
 [workspace.dependencies]
-minipi-acp             = { path = "crates/acp" }
-minipi-agent-protocol  = { path = "crates/agent-protocol" }
-minipi-agents          = { path = "crates/agents" }
-minipi-api             = { path = "crates/api" }
-minipi-builtin-agents  = { path = "crates/builtin-agents" }
-minipi-codex           = { path = "crates/codex" }
-minipi-component       = { path = "crates/ui-component" }
-minipi-domain          = { path = "crates/domain" }
-minipi-git             = { path = "crates/git" }
-minipi-host            = { path = "crates/host" }
-minipi-i18n            = { path = "crates/i18n" }
-minipi-logging         = { path = "crates/logging" }
-minipi-pi              = { path = "crates/pi" }
-minipi-protocol        = { path = "crates/protocol" }
-minipi-service         = { path = "crates/service" }
-minipi-sessions        = { path = "crates/sessions" }
-minipi-store           = { path = "crates/store" }
-minipi-telemetry       = { path = "crates/telemetry" }
-minipi-terminal-agents = { path = "crates/terminal-agents" }
-minipi-test-support    = { path = "crates/test-support" }
-minipi-transport       = { path = "crates/transport" }
-minipi-ui-app          = { path = "crates/ui-app" }
-minipi-ui-composer     = { path = "crates/ui-composer" }
-minipi-ui-files        = { path = "crates/ui-files" }
-minipi-ui-framework    = { path = "crates/ui-framework" }
-minipi-ui-message      = { path = "crates/ui-message" }
-minipi-ui-sessions     = { path = "crates/ui-sessions" }
-minipi-ui-settings     = { path = "crates/ui-settings" }
-minipi-ui-shell        = { path = "crates/ui-shell" }
-minipi-ui-subagents    = { path = "crates/ui-subagents" }
-minipi-ui-syntax       = { path = "crates/ui-syntax" }
-minipi-ui-terminal     = { path = "crates/ui-terminal" }
-minipi-ui-text         = { path = "crates/ui-text" }
-minipi-ui-theme        = { path = "crates/ui-theme" }
-minipi-ui-workspace    = { path = "crates/ui-workspace" }
+octarium-acp             = { path = "crates/acp" }
+octarium-agent-protocol  = { path = "crates/agent-protocol" }
+octarium-agents          = { path = "crates/agents" }
+octarium-api             = { path = "crates/api" }
+octarium-builtin-agents  = { path = "crates/builtin-agents" }
+octarium-codex           = { path = "crates/codex" }
+octarium-component       = { path = "crates/ui-component" }
+octarium-domain          = { path = "crates/domain" }
+octarium-git             = { path = "crates/git" }
+octarium-host            = { path = "crates/host" }
+octarium-i18n            = { path = "crates/i18n" }
+octarium-logging         = { path = "crates/logging" }
+octarium-pi              = { path = "crates/pi" }
+octarium-protocol        = { path = "crates/protocol" }
+octarium-service         = { path = "crates/service" }
+octarium-sessions        = { path = "crates/sessions" }
+octarium-store           = { path = "crates/store" }
+octarium-telemetry       = { path = "crates/telemetry" }
+octarium-terminal-agents = { path = "crates/terminal-agents" }
+octarium-test-support    = { path = "crates/test-support" }
+octarium-transport       = { path = "crates/transport" }
+octarium-ui-app          = { path = "crates/ui-app" }
+octarium-ui-composer     = { path = "crates/ui-composer" }
+octarium-ui-files        = { path = "crates/ui-files" }
+octarium-ui-framework    = { path = "crates/ui-framework" }
+octarium-ui-message      = { path = "crates/ui-message" }
+octarium-ui-sessions     = { path = "crates/ui-sessions" }
+octarium-ui-settings     = { path = "crates/ui-settings" }
+octarium-ui-shell        = { path = "crates/ui-shell" }
+octarium-ui-subagents    = { path = "crates/ui-subagents" }
+octarium-ui-syntax       = { path = "crates/ui-syntax" }
+octarium-ui-terminal     = { path = "crates/ui-terminal" }
+octarium-ui-text         = { path = "crates/ui-text" }
+octarium-ui-theme        = { path = "crates/ui-theme" }
+octarium-ui-workspace    = { path = "crates/ui-workspace" }
 
 alacritty_terminal = "=0.25.1"
 anyhow = "1.0"

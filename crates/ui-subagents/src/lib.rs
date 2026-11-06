@@ -1,7 +1,7 @@
 #![recursion_limit = "512"]
-use minipi_domain as domain;
-use minipi_i18n as i18n;
-use minipi_ui_theme as theme;
+use octarium_domain as domain;
+use octarium_i18n as i18n;
+use octarium_ui_theme as theme;
 mod browser;
 mod empty;
 pub mod host;
@@ -14,9 +14,9 @@ pub use browser::{ConversationSource, SubagentsBrowser};
 use domain::SessionId;
 use gpui_kit::{App, Window};
 #[cfg(test)]
-use minipi_pi as pi;
+use octarium_pi as pi;
 #[cfg(test)]
-use minipi_test_support as test_support;
+use octarium_test_support as test_support;
 pub use panel::{SubagentDockPanel, WorkspaceBrowserPanel};
 pub use stream::render_subagent_stream;
 pub use subagents::{AgentSummary, OpenAgentSink, SubagentsSurface, agent_summary};

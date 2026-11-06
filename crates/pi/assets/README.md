@@ -3,7 +3,7 @@
 [Crate owner and Rust module routes](../README.md)
 
 These are canonical production ESM `.mjs` sources. Rust embeds them through
-[`src/assets.rs`](../src/assets.rs); distributed MiniPi does not read repository
+[`src/assets.rs`](../src/assets.rs); distributed Octarium does not read repository
 `scripts/` or `tools/` files. No TypeScript build step is required.
 
 | Asset | Responsibility |
@@ -35,7 +35,7 @@ handlers themselves never veto execution.
 
 Child extension paths can be retained by detached/nested launches. The owner
 publishes immutable private modules/wrappers under
-`~/.cache/minipi/observer-extensions/<source-digest>/`, verified before reuse,
+`~/.cache/octarium/observer-extensions/<source-digest>/`, verified before reuse,
 with a finite 1,024-file per-source quota. Parent close revokes the socket/token,
 not the durable path; retained paths are not deleted while launch lifetime is
 unknown. Quota failure is explicit degradation, never eviction of a live grant.
@@ -61,7 +61,7 @@ become a new SDK/settings resolution root. See the
 
 ```sh
 node --test crates/pi/tests/node/*.test.mjs
-MINIPI_REQUIRE_PUBLIC_OBSERVER=1 node --test --test-concurrency=1 \
+OCTARIUM_REQUIRE_PUBLIC_OBSERVER=1 node --test --test-concurrency=1 \
   crates/pi/tests/node/installed/subagents-startup.test.mjs
 node --test --test-concurrency=1 crates/pi/tests/node/process-safety.test.mjs
 ```
@@ -77,9 +77,9 @@ never joined to plugin execution identity. These are not real-model or native
 Desktop acceptance runs, and do not certify steering or streaming after parent
 process exit.
 
-Configure `MINIPI_PI_SDK_PATH` and `PI_SUBAGENTS_CURRENT_ROOT` for another installed
+Configure `OCTARIUM_PI_SDK_PATH` and `PI_SUBAGENTS_CURRENT_ROOT` for another installed
 SDK/producer. Missing paths or non-macOS process identity support produce an
-explicit skip; `MINIPI_REQUIRE_PUBLIC_OBSERVER=1` turns that into failure. Other
+explicit skip; `OCTARIUM_REQUIRE_PUBLIC_OBSERVER=1` turns that into failure. Other
 SDK catalog controls retain their explicit environment gates. The fixture uses
 an isolated HOME/settings environment and an inherited Node network guard; this
 is defense-in-depth for a fixed offline fixture, not an OS sandbox. Authenticated
@@ -95,5 +95,5 @@ keep their original paths/hashes.
 
 Test-only process identity, lifecycle and network helpers live in
 [`tests/support/`](../tests/support/); the fork-bound native capture tooling is
-deleted. Shared agent operations remain in `minipi-agent-protocol`; other agents
+deleted. Shared agent operations remain in `octarium-agent-protocol`; other agents
 own their own resources.

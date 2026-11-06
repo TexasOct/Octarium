@@ -1,6 +1,6 @@
 //! Quiet dialog presentation shared by feature-owned modal state machines.
 use gpui_kit::{App, Div, IntoElement, ParentElement, Styled, div, rems};
-use minipi_ui_theme::{MaterialTokens, shape, spacing};
+use octarium_ui_theme::{MaterialTokens, shape, spacing};
 
 /// Apply the same chrome to Kit dialogs and retained confirmation surfaces.
 #[inline]

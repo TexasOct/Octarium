@@ -40,7 +40,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .values()
             .any(|slot| slot.observers.iter().any(|o| o.completion.id() == request))
             .then_some(RetainedOutcome::Pending(
-                minipi_api::requests::RequestPhase::Executing,
+                octarium_api::requests::RequestPhase::Executing,
             ))
     }
 
@@ -94,7 +94,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .runtime
                 .validate_intent(
                     &key.session,
-                    &minipi_agent_protocol::SessionIntent::RenameSession {
+                    &octarium_agent_protocol::SessionIntent::RenameSession {
                         name: Some(name.clone()),
                     },
                 )
@@ -498,8 +498,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     match self
                         .inner
                         .hub
-                        .publish(|_| minipi_api::events::BackendEvent::Diagnostic {
-                            resource: minipi_api::identity::ResourceKey::Session(key.clone()),
+                        .publish(|_| octarium_api::events::BackendEvent::Diagnostic {
+                            resource: octarium_api::identity::ResourceKey::Session(key.clone()),
                             error,
                         }) {
                         Ok(_) => {

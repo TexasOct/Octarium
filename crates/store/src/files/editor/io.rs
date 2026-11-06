@@ -10,7 +10,7 @@
 //! closed, a tab closed and reopened, a newer save started — is discarded
 //! instead of overwriting current state.
 
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use crate::files::{
     resource::{FileLoadRequest, FileSaveRequest, FileSaveTarget, FileStatRequest},
@@ -101,7 +101,7 @@ impl FileIoOutcome {
 #[derive(Clone, Debug)]
 pub struct FileIoExecutor {
     service: WorkspaceService,
-    log_context: minipi_logging::LogContext,
+    log_context: octarium_logging::LogContext,
 }
 
 impl FileIoExecutor {
@@ -112,7 +112,7 @@ impl FileIoExecutor {
         }
     }
 
-    pub fn with_log_context(mut self, context: minipi_logging::LogContext) -> Self {
+    pub fn with_log_context(mut self, context: octarium_logging::LogContext) -> Self {
         self.log_context = context;
         self
     }

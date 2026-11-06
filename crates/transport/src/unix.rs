@@ -2,7 +2,7 @@
 //!
 //! The local deployment binds a socket in a per-user directory with mode `0600`;
 //! a client on the same machine connects to that path. Framing and limits stay in
-//! `minipi-protocol`, so this module only moves complete frames.
+//! `octarium-protocol`, so this module only moves complete frames.
 //!
 //! `receive` reads the fixed header first and refuses a declared payload above
 //! [`Limits::CEILING`] before allocating, so a peer cannot ask for a buffer it
@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use minipi_protocol::{FrameHeader, HEADER_BYTES, Limits};
+use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits};
 
 use crate::{Transport, TransportError};
 

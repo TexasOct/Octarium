@@ -1,13 +1,13 @@
 //! Translation between shared session intents/operations and Pi's command
 //! vocabulary. No process state, request custody or lifecycle policy lives here.
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCommandError, HistoryAnchor, PromptDelivery, SessionIntent, SessionOperation,
 };
 
 use crate::protocol::{CommandKind, PiCommand, StreamingBehavior};
 
 pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCommandError> {
-    intent.validate_command_target(minipi_agent_protocol::AgentCapabilities::none())?;
+    intent.validate_command_target(octarium_agent_protocol::AgentCapabilities::none())?;
     let command = match intent {
         SessionIntent::Prompt {
             text,
@@ -28,12 +28,12 @@ pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCo
         },
         SessionIntent::DecidePermission { .. } => {
             return Err(AgentCommandError::Unsupported {
-                capability: minipi_agent_protocol::Capability::Approvals,
+                capability: octarium_agent_protocol::Capability::Approvals,
             });
         }
         SessionIntent::SetOption(_) => {
             return Err(AgentCommandError::Unsupported {
-                capability: minipi_agent_protocol::Capability::SessionOptions,
+                capability: octarium_agent_protocol::Capability::SessionOptions,
             });
         }
         SessionIntent::SetThinking { level } => PiCommand::SetThinkingLevel {
@@ -47,7 +47,7 @@ pub fn encode_intent(intent: SessionIntent) -> Result<serde_json::Value, AgentCo
         },
         SessionIntent::ResumeQueue => {
             return Err(AgentCommandError::Unsupported {
-                capability: minipi_agent_protocol::Capability::QueueResume,
+                capability: octarium_agent_protocol::Capability::QueueResume,
             });
         }
         SessionIntent::ClearQueue => PiCommand::ClearQueue,
@@ -90,7 +90,7 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
         CommandKind::GetAvailableThinkingLevels => SessionIntent::ReadThinkingLevels,
         CommandKind::GetCommands => SessionIntent::DiscoverCommands,
         CommandKind::SetModel => SessionIntent::SetModel {
-            model: minipi_agent_protocol::ModelIdentity::new(text("provider"), text("modelId")),
+            model: octarium_agent_protocol::ModelIdentity::new(text("provider"), text("modelId")),
         },
         CommandKind::SetThinkingLevel => SessionIntent::SetThinking {
             level: text("level").into(),
@@ -117,7 +117,7 @@ pub fn intent_from_command(command: serde_json::Value) -> Result<SessionIntent, 
                     images
                         .iter()
                         .filter_map(|v| {
-                            Some(minipi_domain::session::PromptImage {
+                            Some(octarium_domain::session::PromptImage {
                                 mime_type: v.get("mimeType")?.as_str()?.to_owned(),
                                 data: v.get("data")?.as_str()?.into(),
                                 display_name: None,

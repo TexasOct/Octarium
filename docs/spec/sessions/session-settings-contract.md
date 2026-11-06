@@ -59,7 +59,7 @@ The controller accepts `settings_intent<C: AppContext>(&mut self, id: &SessionId
 The composer orders its controls as agent, that agent's model, and thinking.
 Desktop injects all concrete registrations through `RuntimeDependencies::from_registry`;
 Backend's `AgentDirectory` owns lookup, catalog conversion, per-session capabilities,
-native source policy and runtime dispatch. `minipi-agent-protocol` is only the
+native source policy and runtime dispatch. `octarium-agent-protocol` is only the
 neutral vocabulary/ports crate, not the access service. UI and Desktop never
 reinterpret native messages to select an implementation.
 
@@ -110,7 +110,7 @@ runtime continuation use the exact session owner, not a global default.
 
 ### Agent-neutral capability seam
 
-The wire shapes below describe Pi only. Backend consumes `minipi-agent-protocol` intents,
+The wire shapes below describe Pi only. Backend consumes `octarium-agent-protocol` intents,
 selection values and registered capabilities; it does not require every agent
 to expose Pi's optional reasoning controls. A registered implementation without
 `ThinkingLevels` supplies no synthetic thinking value, receives no thinking-level
@@ -240,20 +240,20 @@ Do not add settings to `UiMetadata`, change global defaults, or patch Pi JSONL. 
 
 ### Installed SDK discovery
 
-`crates/pi/assets/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `MINIPI_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
+`crates/pi/assets/offline-settings.mjs` owns SDK discovery for both dormant catalogs and legacy history normalization. Explicit `OCTARIUM_PI_SDK_PATH` and `PI_PACKAGE_DIR` overrides remain authoritative: a bad explicit SDK directory fails rather than selecting another installation.
 
-A selected `MINIPI_PI_PATH` or PATH executable may be a package-owned binary or a managed shell launcher. Follow the launcher's real path and read its sibling `../install/current-version`; the SDK package is `install/releases/<version>/node_modules/@earendil-works/pi-coding-agent`. Walking executable parents alone cannot discover managed releases. Also support `PI_MANAGED_INSTALL_ROOT`. Preserve workspace Node package resolution ahead of the default `~/.pi/agent/install` fallback so an unrelated home installation cannot replace a working local package.
+A selected `OCTARIUM_PI_PATH` or PATH executable may be a package-owned binary or a managed shell launcher. Follow the launcher's real path and read its sibling `../install/current-version`; the SDK package is `install/releases/<version>/node_modules/@earendil-works/pi-coding-agent`. Walking executable parents alone cannot discover managed releases. Also support `PI_MANAGED_INSTALL_ROOT`. Preserve workspace Node package resolution ahead of the default `~/.pi/agent/install` fallback so an unrelated home installation cannot replace a working local package.
 
 Read the active version on every helper invocation. Accept only one release-directory name using letters, digits, `.`, `_`, `+`, and `-`; reject empty names, `.` and `..`, path separators, and whitespace. Confirm the SDK manifest's package name before importing. Missing or unusable automatic candidates may fall through to other candidates. Never scan for a highest release or execute a launcher to discover a package.
 
 | Environment key | Boundary meaning |
 | --- | --- |
-| `MINIPI_PI_SDK_PATH` | Explicit SDK package directory; highest priority |
+| `OCTARIUM_PI_SDK_PATH` | Explicit SDK package directory; highest priority |
 | `PI_PACKAGE_DIR` | Pi package-directory override |
-| `MINIPI_PI_PATH` | Selected Pi executable; resolve its own package or managed installation |
+| `OCTARIUM_PI_PATH` | Selected Pi executable; resolve its own package or managed installation |
 | `PI_MANAGED_INSTALL_ROOT` | Automatic managed-install root containing `current-version` and `releases/` |
 | `PI_CODING_AGENT_DIR` | Pi configuration directory, independent of the installation root |
-| `MINIPI_NODE_PATH` | Node executable used by the Rust helper boundary and its regression suite |
+| `OCTARIUM_NODE_PATH` | Node executable used by the Rust helper boundary and its regression suite |
 
 ### Retained interaction
 
@@ -306,7 +306,7 @@ Bad: use display names or filtered row indices as selection identity, infer leve
 - Backend (`backend/tests/attached_initialization.rs`): usable dormant reasoning catalog, actual first Prompt startup/delivery, automatic current-generation state/model-bound levels/history reads, stale/duplicate replies, thinking setter, and timeout/retry behind the original outstanding history receipt. Controlled host fixtures must answer the new initialization reads while preserving their original stop/join deadlines.
 - Rendered panel (`panel/tests/settings.rs`): actual pointer opening/search/click and arrow/Enter paths, originating session, settings-operation recheck, active-work model/thinking changes, unchanged drafts, confirmation focus, Escape, outside-click destination, locale/entity retention, checked thinking interaction, explicit unknown label, and all three draft slots.
 - Native review: final binary with isolated metadata/session roots; searchable provider groups, checked levels, accessible options, long/narrow/short layouts, both locales/themes, pointer/keyboard and focus behavior. Compare UI results with fixture RPC logs. Actual bundled Pi contract checks use dummy local providers and record zero provider requests.
-- SDK discovery (`crates/pi/tests/node/offline-settings.test.mjs`, also run by `minipi_pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
+- SDK discovery (`crates/pi/tests/node/offline-settings.test.mjs`, also run by `octarium_pi::offline` Cargo tests): invoke the complete embedded helper with isolated SDK/history fixtures. Cover default home and custom managed roots, direct/symlinked launchers, explicit override precedence, legacy package executables, workspace package resolution, active-version changes, malformed/missing metadata, and failure/fallback behavior. Assert the imported fixture identity and that no launcher ran. A real installed-SDK catalog smoke test must preserve configuration file contents and modification times.
 
 Run formatter, locked all-target check/test, strict Clippy, exact Fluent catalog tests, and UI architecture tests. Source/test evidence does not substitute for native popup behavior or actual Pi persistence evidence.
 
@@ -384,7 +384,7 @@ RuntimeService::history_pending(&self, id: &SessionId) -> bool
 
 The two last helpers are `pub(crate)` and were approved as a narrow service
 lease expansion. Projection is `pub(super)` in a private module. `RpcResponse`
-remains internal; no raw response bridge was added to `minipi-api`.
+remains internal; no raw response bridge was added to `octarium-api`.
 
 ### 3. Receipts and publication
 
@@ -679,7 +679,7 @@ startup stays on installed/cached data. Treat `refresh().errors` as per-provider
 diagnostics on stderr, then continue through the SDK's availability and default
 selection. One unreachable provider must not block other usable models or
 discard its own SDK-retained registered/cached fallback models. Do not invent
-fallback models in MiniPi or change the typed JSON result for diagnostics.
+fallback models in Octarium or change the typed JSON result for diagnostics.
 Share a 15-second AbortSignal between
 the explicit refresh and availability read. Preserve the Rust helper's outer
 25-second process deadline. Providers must honor `allowNetwork` and `signal`;
@@ -724,7 +724,7 @@ provider registrations, or throw away the entire catalog for one refresh error.
 
 ### 6. Tests required
 
-Run `MINIPI_PI_SDK_PATH=/absolute/sdk/package node --test
+Run `OCTARIUM_PI_SDK_PATH=/absolute/sdk/package node --test
 crates/pi/tests/node/offline-settings.test.mjs`. The twelve installed-SDK controls
 cover async ordinary/virtual registration and default/capability projection,
 local package loading, native CLI provider discovery, trusted/untrusted

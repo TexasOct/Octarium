@@ -276,7 +276,7 @@ fn activate_target_with_file_host(
             }
             window.open_dialog(cx, move |dialog, _, cx| {
                 let copy = target.clone();
-                minipi_component::dialog::surface(dialog, cx)
+                octarium_component::dialog::surface(dialog, cx)
                     .title(target.clone())
                     .child(
                         div()
@@ -292,7 +292,7 @@ fn activate_target_with_file_host(
                             .h_flex()
                             .justify_end()
                             .children(open.clone().map(|(host, target)| {
-                                minipi_component::controls::button("markdown-open-file")
+                                octarium_component::controls::button("markdown-open-file")
                                     .label(host.label.clone())
                                     .on_click(move |_, window, cx| {
                                         if (host.open)(&target, window, cx) {
@@ -300,7 +300,7 @@ fn activate_target_with_file_host(
                                         }
                                     })
                             }))
-                            .child(minipi_component::clipboard::CopyButton::new(
+                            .child(octarium_component::clipboard::CopyButton::new(
                                 "markdown-copy-target",
                                 Some(copy),
                                 target.clone(),
@@ -425,7 +425,7 @@ fn text_style(
 struct LiteralInline;
 impl MarkdownPlugin for LiteralInline {
     fn name(&self) -> &str {
-        "minipi-literal-inline"
+        "octarium-literal-inline"
     }
     fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
         matches!(
@@ -952,7 +952,7 @@ fn build_extensions(
                 updates::record_parse(id);
             }
             if literal {
-                return literal_node("minipi-literal-block", node, cx);
+                return literal_node("octarium-literal-block", node, cx);
             }
             if parser_context
                 .file_host
@@ -971,7 +971,7 @@ fn build_extensions(
             {
                 let source = cx.node_source(node)?.to_owned();
                 return Some(
-                    MarkdownNode::new("minipi-file-code", code.clone())
+                    MarkdownNode::new("octarium-file-code", code.clone())
                         .text(code.value)
                         .markdown(source),
                 );
@@ -980,7 +980,7 @@ fn build_extensions(
                 let source = cx.node_source(node)?.to_owned();
                 return Some(
                     MarkdownNode::new(
-                        "minipi-observed-block",
+                        "octarium-observed-block",
                         ObservedBlock {
                             source_offset: cx.offset() + node.position()?.start.offset,
                             index: index?,
@@ -1037,7 +1037,7 @@ fn build_extensions(
                 let source = cx.node_source(node)?.to_owned();
                 return Some(
                     MarkdownNode::new(
-                        "minipi-observed-block",
+                        "octarium-observed-block",
                         ObservedBlock {
                             source_offset: cx.offset() + node.position()?.start.offset,
                             index,
@@ -1052,14 +1052,14 @@ fn build_extensions(
                 );
             }
             if matches!(node, Node::Html(_) | Node::Math(_)) {
-                return literal_node("minipi-literal-block", node, cx);
+                return literal_node("octarium-literal-block", node, cx);
             }
             // Base 0.6.4 drops mdast List::start. Keep the maintained parser's
             // hierarchy and render its original ordinals at this seam.
             let items = list_items(node, cx)?;
             let source = cx.node_source(node)?.to_owned();
             Some(
-                MarkdownNode::new("minipi-list", ListDocument { items })
+                MarkdownNode::new("octarium-list", ListDocument { items })
                     .text(source.clone())
                     .markdown(source),
             )
@@ -1067,7 +1067,7 @@ fn build_extensions(
         .block_renderer(images::NAME, move |node, window, cx| {
             images::render(node, image_host.clone(), window, cx)
         })
-        .block_renderer("minipi-file-code", move |node, _, _| {
+        .block_renderer("octarium-file-code", move |node, _, _| {
             let code = node.data::<CodeContent>().expect("file code");
             if code
                 .language
@@ -1118,7 +1118,7 @@ fn build_extensions(
                 reference_context.typography,
             )
         })
-        .block_renderer("minipi-literal-block", |node, _, _| {
+        .block_renderer("octarium-literal-block", |node, _, _| {
             #[cfg(test)]
             BLOCK_RENDER_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let id = format!(
@@ -1132,7 +1132,7 @@ fn build_extensions(
                     .clone(),
             ))
         })
-        .block_renderer("minipi-list", move |node, _, _| {
+        .block_renderer("octarium-list", move |node, _, _| {
             #[cfg(test)]
             BLOCK_RENDER_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let list = node.data::<ListDocument>().expect("list parser data");
@@ -1151,7 +1151,7 @@ fn build_extensions(
                     0,
                 ))
         })
-        .block_renderer("minipi-observed-block", move |node, _, _| {
+        .block_renderer("octarium-observed-block", move |node, _, _| {
             #[cfg(test)]
             BLOCK_RENDER_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let block = node

@@ -78,7 +78,7 @@ pub(super) struct Payload {
     line_height: Pixels,
     verified: Option<(Option<Pixels>, bool)>,
     selected_background: Option<(Hsla, StyledText)>,
-    highlights: minipi_ui_syntax::ForegroundHighlights,
+    highlights: octarium_ui_syntax::ForegroundHighlights,
     colored: Option<StyledText>,
 }
 
@@ -127,7 +127,7 @@ impl Payload {
     }
 
     /// Colors never invalidate the measured/indexed geometry or Copy handle.
-    pub(super) fn set_highlights(&mut self, highlights: minipi_ui_syntax::ForegroundHighlights) {
+    pub(super) fn set_highlights(&mut self, highlights: octarium_ui_syntax::ForegroundHighlights) {
         if std::sync::Arc::ptr_eq(&self.highlights, &highlights) || self.highlights == highlights {
             return;
         }

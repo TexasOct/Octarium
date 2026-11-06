@@ -505,7 +505,7 @@ fn render_view(
                     .bottom(crate::theme::spacing::SM)
                     .opacity(visibility)
                     .child(
-                        minipi_component::controls::button((
+                        octarium_component::controls::button((
                             gpui_kit::ElementId::from("session-conversation-list"),
                             "jump-to-latest",
                         ))

@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use minipi_protocol::{ChannelId, FrameKind, Limits, encode};
+use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
 
 use crate::{
     Transport,
@@ -23,7 +23,7 @@ fn socket_path() -> PathBuf {
         .as_nanos();
     let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "minipi-unix-{}-{stamp}-{unique}.sock",
+        "octarium-unix-{}-{stamp}-{unique}.sock",
         std::process::id()
     ))
 }

@@ -1,6 +1,6 @@
 //! Typed queue actions and restoration of genuinely returned client drafts.
-use minipi_api::commands::{PromptMode, QueuePayload};
-use minipi_domain::session::DraftMode;
+use octarium_api::commands::{PromptMode, QueuePayload};
+use octarium_domain::session::DraftMode;
 
 use super::{AppContext, CommandFeedback, SessionController, SessionId};
 
@@ -8,7 +8,7 @@ use super::{AppContext, CommandFeedback, SessionController, SessionId};
 pub(crate) struct QueueTarget {
     pub generation: u64,
     pub request: String,
-    pub item: Option<minipi_api::identity::QueueItemId>,
+    pub item: Option<octarium_api::identity::QueueItemId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl SessionController {
     pub(super) fn restore_returned_queue<C: AppContext>(
         &mut self,
         id: &SessionId,
-        returned: &minipi_api::QueuedText,
+        returned: &octarium_api::QueuedText,
         cx: &mut C,
     ) {
         let payloads = [

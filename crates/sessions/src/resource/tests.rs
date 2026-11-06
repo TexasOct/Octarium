@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -47,7 +47,7 @@ fn resource(id: &str) -> SessionResource {
 
 fn event(session: &str, generation: u64, kind: RuntimeEventKind) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: SessionId::new(session),
         generation,
         kind,

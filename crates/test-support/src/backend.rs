@@ -6,9 +6,9 @@
 
 use std::path::PathBuf;
 
-use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use minipi_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
-use minipi_store::{
+use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use octarium_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
+use octarium_store::{
     files::{FileServiceAdapter, WorkspaceService},
     workspaces::WorkspaceRegistryAdapter,
 };
@@ -19,7 +19,7 @@ pub fn compose<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: minipi_agent_protocol::AgentRegistration,
+    registration: octarium_agent_protocol::AgentRegistration,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     compose_with_spawner(
         config,
@@ -43,8 +43,8 @@ pub fn compose_with_spawner<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: minipi_agent_protocol::AgentRegistration,
-    initial: Option<minipi_domain::SessionSummary>,
+    registration: octarium_agent_protocol::AgentRegistration,
+    initial: Option<octarium_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>) {
     let (backend, worker, _) = compose_with_spawner_and_runtime(
         config,
@@ -68,11 +68,11 @@ pub fn compose_with_spawner_and_runtime<R: RuntimeAdapter + 'static>(
     session_root: PathBuf,
     project: &ProjectId,
     registry: WorkspaceRegistryAdapter,
-    registration: minipi_agent_protocol::AgentRegistration,
-    initial: Option<minipi_domain::SessionSummary>,
+    registration: octarium_agent_protocol::AgentRegistration,
+    initial: Option<octarium_domain::SessionSummary>,
 ) -> (LocalBackend, LocalBackendWorker<R>, Arc<Mutex<R>>) {
     let mut service = RuntimeService::with_catalog_runtime(
-        minipi_service::allocate_service_id(config.backend_id.clone()),
+        octarium_service::allocate_service_id(config.backend_id.clone()),
         adapter,
         spawner,
         session_root,
@@ -115,7 +115,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use minipi_api::{
+use octarium_api::{
     Backend, BackendError, BackendHandle, Cancellation, Capabilities, Command, CommandResult,
     ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle, RequestId, ServiceId,
     SnapshotSubscription, Wake, WorkspaceKey,
@@ -127,7 +127,7 @@ use minipi_api::{
     },
     snapshots::{BackendSnapshot, RegistrySnapshot, SessionSnapshot},
 };
-use minipi_domain::workspace::{ProjectId, WorkspaceDefinition};
+use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
 
 type CommandReceiver = RequestReceiver<Command, CommandResult>;
 type QueryReceiver = RequestReceiver<Query, QueryResult>;
@@ -260,10 +260,10 @@ impl ControlledBackend {
             .get(request)
             .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "unknown original request"))?;
         let outcome = match original.handle().try_poll()? {
-            minipi_api::requests::RequestPoll::Pending => {
+            octarium_api::requests::RequestPoll::Pending => {
                 RetainedOutcome::Pending(original.phase()?)
             }
-            minipi_api::requests::RequestPoll::Ready(result) => {
+            octarium_api::requests::RequestPoll::Ready(result) => {
                 RetainedOutcome::Command(result.map(Box::new))
             }
         };
@@ -274,14 +274,14 @@ impl ControlledBackend {
 impl Backend for ControlledBackend {
     fn new_subagent_inspection(
         &self,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
-        use minipi_domain::session::subagents::{
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+        use octarium_domain::session::subagents::{
             SubagentInspectionRequest, SubagentInspectionTarget,
             observation::ObservationInspectRequest,
         };
-        if !(1..=minipi_domain::session::subagents::MAX_INSPECTION_MESSAGES).contains(&lines) {
+        if !(1..=octarium_domain::session::subagents::MAX_INSPECTION_MESSAGES).contains(&lines) {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "invalid fixture inspection limit",
@@ -300,12 +300,12 @@ impl Backend for ControlledBackend {
     }
     fn new_subagent_steering(
         &self,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
         Ok(
-            minipi_domain::session::subagents::observation::ObservationSteerRequest {
+            octarium_domain::session::subagents::observation::ObservationSteerRequest {
                 request_id: next_fixture_request(),
                 target,
                 message: text,

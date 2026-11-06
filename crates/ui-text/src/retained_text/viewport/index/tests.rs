@@ -65,7 +65,7 @@ fn original_bytes_and_every_public_shaped_glyph_keep_wrap_baselines_and_fonts(
 fn foreground_lookup_uses_original_utf8_bytes_and_literal_gaps() {
     let default = gpui_kit::Hsla::default();
     let accent = gpui_kit::Hsla { a: 0.5, ..default };
-    let colors: minipi_ui_syntax::ForegroundHighlights = vec![(
+    let colors: octarium_ui_syntax::ForegroundHighlights = vec![(
         3..9,
         gpui_kit::HighlightStyle {
             color: Some(accent),

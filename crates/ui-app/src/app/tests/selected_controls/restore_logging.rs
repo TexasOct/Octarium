@@ -5,8 +5,8 @@ fn logging_actual_dock_restore_seals_one_batch_without_claiming_hydration(cx: &m
     let backend = ClosingBackend::new(false);
     let (root, _spy, cx) = mounted_app(cx, backend.clone(), None);
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -14,7 +14,7 @@ fn logging_actual_dock_restore_seals_one_batch_without_claiming_hydration(cx: &m
     .unwrap();
     let logger = guard.logger();
     let directory = logger.directory().unwrap().to_path_buf();
-    let id = minipi_domain::SessionId::new("PRIVATE_restore");
+    let id = octarium_domain::SessionId::new("PRIVATE_restore");
     root.update_in(cx, |root, window, cx| {
         root.set_logger(Some(logger.clone()));
         let features = root.selected.as_mut().unwrap();
@@ -37,8 +37,8 @@ fn logging_actual_dock_restore_seals_one_batch_without_claiming_hydration(cx: &m
         }
         assert!(append(
             &mut saved.center,
-            minipi_ui_framework::encode_panel_state(
-                &minipi_domain::workspace::WorkspacePanelPayload::Session(id.clone())
+            octarium_ui_framework::encode_panel_state(
+                &octarium_domain::workspace::WorkspacePanelPayload::Session(id.clone())
             )
         ));
         let report = features

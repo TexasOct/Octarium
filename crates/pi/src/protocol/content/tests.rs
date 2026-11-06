@@ -1,4 +1,4 @@
-use minipi_domain::session::message::ContentBlock;
+use octarium_domain::session::message::ContentBlock;
 use serde_json::{Value, json};
 
 use super::{ContentBlockWire, normalize_block};

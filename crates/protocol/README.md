@@ -1,4 +1,4 @@
-# minipi-protocol
+# octarium-protocol
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -6,7 +6,7 @@ Wire envelope between the desktop client and a remote Backend host. This crate
 owns bytes: protocol version and ALPN, the fixed frame header, channel identities,
 bounded payload encoding, numeric limits and the opening handshake. It carries no
 service operations yet — request, result and event payloads are added here as
-their own DTOs, mapped from `minipi-api` rather than serialized straight off it,
+their own DTOs, mapped from `octarium-api` rather than serialized straight off it,
 so the wire stays free of host paths, `Instant` and `Arc` values.
 
 Accepted decisions that this crate implements are recorded in the
@@ -14,14 +14,14 @@ Accepted decisions that this crate implements are recorded in the
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `minipi-protocol`; `serde` and `serde_json` only, no host services |
+| [Cargo.toml](Cargo.toml) | `octarium-protocol`; `serde` and `serde_json` only, no host services |
 | [src/lib.rs](src/lib.rs) | Module declarations, re-exports and the boundary rules |
 
 ## Module routes
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `minipi/1`, compatibility predicate | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
+| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium/1`, compatibility predicate | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
 | [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
 | [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
 | [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../research/remote-contracts.md) |
@@ -60,9 +60,9 @@ Accepted decisions that this crate implements are recorded in the
 Run from the workspace root:
 
 ```sh
-cargo check -p minipi-protocol --all-targets --locked --offline
-cargo clippy -p minipi-protocol --all-targets --all-features --locked --offline -- -D warnings
-cargo nextest run -p minipi-protocol --lib
+cargo check -p octarium-protocol --all-targets --locked --offline
+cargo clippy -p octarium-protocol --all-targets --all-features --locked --offline -- -D warnings
+cargo nextest run -p octarium-protocol --lib
 ```
 
 Formatting and combined workspace checks remain in the root README.

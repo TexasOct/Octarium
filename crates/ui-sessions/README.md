@@ -1,4 +1,4 @@
-# minipi-ui-sessions
+# octarium-ui-sessions
 
 [Conversation features](../../docs/code-index/conversation/README.md) · [Code index](../../docs/code-index/README.md)
 
@@ -77,7 +77,7 @@ See [the actual-controller opaque-candidate regression](src/controller/tests/dis
 | --- | --- | --- |
 | Docked view and subscriptions | [panel.rs](src/panel.rs): retained state and subscriptions; [panel/dock.rs](src/panel/dock.rs): activation, title/menu and rename; [panel/view.rs](src/panel/view.rs): frame composition; [panel/notices.rs](src/panel/notices.rs): expiring feedback | [Stream controls](../../docs/spec/sessions/session-stream-controls-contract.md), [UI modules](../../docs/spec/ui/ui-module-guidelines.md) |
 | Main transcript host adapter | [panel/transcript.rs](src/panel/transcript.rs), [panel/view_state.rs](src/panel/view_state.rs): shared-message events, frame scheduling, disclosure/scroll probes and exact Copy | [Borrowed reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
-| Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/view.rs](src/panel/composer/view.rs), [panel/draft_binding.rs](src/panel/draft_binding.rs): draft submission and exact editor synchronization, then the shared `minipi_ui_composer` region, attachment rail, round actions, trigger chrome and model/thinking `Picker` | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/view.rs](src/panel/composer/view.rs), [panel/draft_binding.rs](src/panel/draft_binding.rs): draft submission and exact editor synchronization, then the shared `octarium_ui_composer` region, attachment rail, round actions, trigger chrome and model/thinking `Picker` | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Image input | [panel/attachments.rs](src/panel/attachments.rs), [panel/image_viewer.rs](src/panel/image_viewer.rs): import jobs, previews and re-export of the shared viewer; resource retains draft payloads | [Pending images](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
 | Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): backend completion reads, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extension_binding.rs](src/panel/extension_binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
@@ -108,7 +108,7 @@ Stop and Send independent and reachable. It does not create a supplemental row o
 change the original Agent/context appearance.
 
 The model and thinking triggers use the shared retained
-`minipi_component::picker::Picker`: grouped, searchable models and a compact
+`octarium_component::picker::Picker`: grouped, searchable models and a compact
 non-searchable level list. The picker owns the popup, search and list entities,
 preserves its query on locale/catalog refresh and restores trigger focus on close.
 Its popup width clamps to the viewport and scales with the interface; a short
@@ -174,7 +174,7 @@ runtime state. Virtual-clock coverage lives in [notice tests](src/panel/tests/no
 
 Shared projection, body rendering and scrolling continue in [ui-message](../ui-message/README.md).
 Child views and workspace subagent selection continue in [ui-subagents](../ui-subagents/README.md).
-The facade aliases `minipi_ui_message::transcript_input`; panel imports alias the
+The facade aliases `octarium_ui_message::transcript_input`; panel imports alias the
 message crate as `stream`, rather than declaring a second local stream tree.
 
 ## Tests and scoped verification
@@ -192,9 +192,9 @@ message crate as `stream`, rather than declaring a second local stream tree.
 Use the [root README](../../README.md) check shapes, scoped to this package:
 
 ```sh
-cargo check -p minipi-ui-sessions --all-targets --locked --offline
-cargo test -p minipi-ui-sessions --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-sessions --test retained_sessions --features test-support --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-sessions --all-targets --locked --offline
+cargo test -p octarium-ui-sessions --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-sessions --test retained_sessions --features test-support --locked --offline -- --test-threads=1
 ```
 
 The `test-support` feature forwards message probes for dependent feature tests;

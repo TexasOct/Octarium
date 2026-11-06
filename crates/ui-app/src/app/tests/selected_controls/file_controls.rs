@@ -1,8 +1,8 @@
 //! Exercise the production AppView bridge by clicking painted Stream links.
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
-use minipi_ui_files::client::{Wake, *};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_ui_files::client::{Wake, *};
 
 use super::*;
 
@@ -91,7 +91,7 @@ impl FilePolicy for Policy {
 }
 
 fn feed(backend: &ClosingBackend, source: &str) {
-    use minipi_domain::session::{
+    use octarium_domain::session::{
         conversation::TimelineItem,
         message::{ContentBlock, MessageRole, NormalizedMessage},
     };
@@ -109,7 +109,7 @@ fn feed(backend: &ClosingBackend, source: &str) {
                     Default::default(),
                 )));
             session.transcript.sources += 1;
-            minipi_api::events::BackendEvent::SessionChanged(state.sessions[0].clone())
+            octarium_api::events::BackendEvent::SessionChanged(state.sessions[0].clone())
         })
         .unwrap();
 }
@@ -158,12 +158,12 @@ fn stream_file_links_stay_in_the_owning_window_and_reuse_dirty_editors(cx: &mut 
     assert_eq!(binds_b.load(Ordering::SeqCst), 0);
     let panel = a.read_with(&va, |root, cx| {
         let f = root.selected.as_ref().unwrap();
-        let key = minipi_ui_files::host::file_key(f.dock.registry().scope(), &file).unwrap();
+        let key = octarium_ui_files::host::file_key(f.dock.registry().scope(), &file).unwrap();
         assert!(f.dock.is_mounted(f.registrations.get(&key).unwrap(), cx));
         files_a
             .panel(&file, cx)
             .unwrap()
-            .downcast::<minipi_ui_files::editor::RetainedEditor>()
+            .downcast::<octarium_ui_files::editor::RetainedEditor>()
             .ok()
             .unwrap()
     });
@@ -191,7 +191,7 @@ fn stream_file_links_stay_in_the_owning_window_and_reuse_dirty_editors(cx: &mut 
         root.selected
             .as_mut()
             .unwrap()
-            .open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)
+            .open_session(&octarium_domain::SessionId::new("anchor"), None, window, cx)
             .unwrap();
     });
     va.run_until_parked();
@@ -220,7 +220,7 @@ fn stream_file_links_stay_in_the_owning_window_and_reuse_dirty_editors(cx: &mut 
 #[gpui_kit::test]
 fn startup_supplies_syntax_settings_and_retained_file_themes(cx: &mut TestAppContext) {
     let directory =
-        std::env::temp_dir().join(format!("minipi-syntax-controls-{}", WorkspaceId::new()));
+        std::env::temp_dir().join(format!("octarium-syntax-controls-{}", WorkspaceId::new()));
     std::fs::create_dir_all(&directory).unwrap();
     let backend = ClosingBackend::new(false);
     let binds = Arc::new(AtomicUsize::new(0));
@@ -325,7 +325,7 @@ fn passive_file_acquisition_preserves_stream_and_closing_owner_refuses_link(
     root.read_with(&visual, |root, cx| {
         let f = root.selected.as_ref().unwrap();
         assert!(f.files.panel(&file, cx).is_some());
-        let key = minipi_ui_files::host::file_key(f.dock.registry().scope(), &file).unwrap();
+        let key = octarium_ui_files::host::file_key(f.dock.registry().scope(), &file).unwrap();
         assert!(!f.registrations.contains_key(&key));
     });
     feed(&backend, "[open][file]\n\n[file]: src/refused.rs\n");
@@ -370,7 +370,7 @@ fn saved_clean_file_slot_restores_passively_then_link_selects_the_same_slot(
         let f = root.selected.as_mut().unwrap();
         let panel = f
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap();
         let focus = panel.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -393,8 +393,8 @@ fn saved_clean_file_slot_restores_passively_then_link_selects_the_same_slot(
         }
         assert!(append(
             &mut saved.center,
-            minipi_ui_framework::encode_panel_state(
-                &minipi_domain::workspace::WorkspacePanelPayload::File(file.clone())
+            octarium_ui_framework::encode_panel_state(
+                &octarium_domain::workspace::WorkspacePanelPayload::File(file.clone())
             )
         ));
         let report = f.dock.restore(&saved, |_| Ok(()), window, cx).unwrap();
@@ -418,7 +418,7 @@ fn saved_clean_file_slot_restores_passively_then_link_selects_the_same_slot(
         poll_app(&root, &mut visual);
     }
     let editor = panel
-        .downcast::<minipi_ui_files::editor::RetainedEditor>()
+        .downcast::<octarium_ui_files::editor::RetainedEditor>()
         .ok()
         .unwrap();
     let input = editor.read_with(&visual, |editor, _| editor.editor().unwrap().clone());
@@ -470,7 +470,7 @@ fn markdown_preview_links_open_siblings_in_dock_and_refuse_closed_owner(cx: &mut
         files
             .panel(&file, cx)
             .unwrap()
-            .downcast::<minipi_ui_files::editor::RetainedEditor>()
+            .downcast::<octarium_ui_files::editor::RetainedEditor>()
             .ok()
             .unwrap()
     });
@@ -507,7 +507,7 @@ fn markdown_preview_links_open_siblings_in_dock_and_refuse_closed_owner(cx: &mut
         let features = root.selected.as_ref().unwrap();
         assert_eq!(files.selected(cx), Some(sibling.clone()));
         let key =
-            minipi_ui_files::host::file_key(features.dock.registry().scope(), &sibling).unwrap();
+            octarium_ui_files::host::file_key(features.dock.registry().scope(), &sibling).unwrap();
         assert!(
             features
                 .dock
@@ -551,7 +551,7 @@ fn native_clear_submits_existing_new_session_action_and_retains_old_panel(cx: &m
             .as_ref()
             .unwrap()
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap()
     });
     let before = root.read_with(&visual, |root, _| {
@@ -579,7 +579,7 @@ fn native_clear_submits_existing_new_session_action_and_retains_old_panel(cx: &m
         assert_eq!(sessions.read().open_ids().len(), before + 1);
         assert_eq!(
             sessions
-                .panel(&minipi_domain::SessionId::new("anchor"))
+                .panel(&octarium_domain::SessionId::new("anchor"))
                 .unwrap()
                 .entity_id(),
             panel.entity_id()
@@ -599,7 +599,7 @@ fn native_clear_registration_failure_keeps_exact_draft(cx: &mut TestAppContext) 
             .as_ref()
             .unwrap()
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap()
     });
     visual.update(|w, cx| {
@@ -628,12 +628,12 @@ fn native_clear_uses_each_invoking_split_group(cx: &mut TestAppContext) {
             mounted_native_app_with_files(cx, ClosingBackend::new(false), None, None);
         let (area, target, panel) = root.update_in(&mut visual, |r, w, cx| {
             let f = r.selected.as_mut().unwrap();
-            let b = minipi_domain::SessionId::new("B");
+            let b = octarium_domain::SessionId::new("B");
             f.sessions.open_retained(summary("B"), None, w, cx).unwrap();
             f.open_session(&b, None, w, cx).unwrap();
             let a = f
                 .sessions
-                .panel(&minipi_domain::SessionId::new("anchor"))
+                .panel(&octarium_domain::SessionId::new("anchor"))
                 .unwrap();
             let b = f.sessions.panel(&b).unwrap();
             let area = f.dock.mount().downcast::<DockArea>().ok().unwrap();
@@ -683,7 +683,7 @@ fn native_clear_uses_each_invoking_split_group(cx: &mut TestAppContext) {
                 .as_ref()
                 .unwrap()
                 .sessions
-                .panel(&minipi_domain::SessionId::new("created"))
+                .panel(&octarium_domain::SessionId::new("created"))
                 .expect("created session");
             assert_eq!(
                 area.read(cx)
@@ -708,7 +708,7 @@ fn native_clear_deferred_owner_refusal_preserves_newer_edit(cx: &mut TestAppCont
             .as_ref()
             .unwrap()
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap()
     });
     visual.update(|w, cx| {
@@ -738,7 +738,7 @@ fn native_clear_deferred_close_guard_refuses_without_consuming_draft(cx: &mut Te
             .as_ref()
             .unwrap()
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap()
     });
     visual.update(|w, cx| {

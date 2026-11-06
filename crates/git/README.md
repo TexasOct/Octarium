@@ -1,4 +1,4 @@
-# minipi-git
+# octarium-git
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -10,7 +10,7 @@ about sessions, agents, storage or GPUI.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-git`; API, `libc` process control and `tempfile` snapshot dependencies |
+| [Cargo.toml](Cargo.toml) | Package `octarium-git`; API, `libc` process control and `tempfile` snapshot dependencies |
 | [src/lib.rs](src/lib.rs) | `GitController` construction, observation incarnation/revision, Busy admission and shared reads |
 | [process](src/process.rs) | Argument-array subprocesses, deadline/cancel/output bounds and Unix process-group cleanup |
 | [parse](src/parse.rs) | Porcelain v2/NUL status, worktree and config parsing; byte-preserving paths |
@@ -30,10 +30,10 @@ about sessions, agents, storage or GPUI.
 
 ## Rules
 
-`minipi-git` must not depend on `minipi-backend`, `minipi-store` or any client/UI
-crate: consumers import `minipi_git` paths directly and there is no facade. The
+`octarium-git` must not depend on `octarium-backend`, `octarium-store` or any client/UI
+crate: consumers import `octarium_git` paths directly and there is no facade. The
 crate allocates its service identity through
-`minipi_api::identity::allocate_service_id`, the same process-wide allocator the
+`octarium_api::identity::allocate_service_id`, the same process-wide allocator the
 local backend uses. It executes installed Git rather than a second repository
 engine, and every mutation stays refuse-instead-of-force. Test-only repositories
 live under `tests/` and are isolated `TempDir` clones; nothing here registers a
@@ -44,8 +44,8 @@ workspace or retires other owners.
 Scoped commands run from the repository root:
 
 ```sh
-cargo ck -p minipi-git
-cargo ckt -p minipi-git
-cargo nextest run -p minipi-git
-cargo clippy -p minipi-git --all-targets --all-features --locked --offline -- -D warnings
+cargo ck -p octarium-git
+cargo ckt -p octarium-git
+cargo nextest run -p octarium-git
+cargo clippy -p octarium-git --all-targets --all-features --locked --offline -- -D warnings
 ```

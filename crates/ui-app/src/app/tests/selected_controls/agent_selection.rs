@@ -12,17 +12,17 @@ fn with_agents(backend: &ClosingBackend) {
         .snapshot;
     let session = Arc::make_mut(&mut snapshot.sessions[0]);
     session.input_capabilities =
-        Some(minipi_api::snapshots::InputCapabilities::default().with_settings(true, false));
+        Some(octarium_api::snapshots::InputCapabilities::default().with_settings(true, false));
     let settings = &mut session.settings;
     settings.agent = Some("first".into());
     settings.project_agent = Some("first".into());
     settings.project = Some(
-        minipi_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new("/selected"))
+        octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new("/selected"))
             .unwrap(),
     );
     settings.agents = ["first", "second"]
         .into_iter()
-        .map(|key| minipi_api::snapshots::AgentOption::new(key, key, true, None))
+        .map(|key| octarium_api::snapshots::AgentOption::new(key, key, true, None))
         .collect();
     backend
         .hub
@@ -48,7 +48,7 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
         let features = root.selected.as_ref().unwrap();
         let source = features
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap();
         let area = features.dock.mount().downcast::<DockArea>().ok().unwrap();
         let group = area
@@ -116,7 +116,7 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
             .any(|capture| capture
                 .sessions
                 .iter()
-                .any(|session| session.id == minipi_domain::SessionId::new("created"))),
+                .any(|session| session.id == octarium_domain::SessionId::new("created"))),
         "successful agent-session admission must persist its mounted Dock before close"
     );
     // Durable admission precedes native thread creation. Persist the descriptor
@@ -125,12 +125,12 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
         .hub
         .publish(|state| {
             let mut created = state.sessions[0].as_ref().clone();
-            created.key.session = minipi_domain::SessionId::new("created");
+            created.key.session = octarium_domain::SessionId::new("created");
             created.summary.id = created.key.session.clone();
             created.summary.session_file = None;
             let created = Arc::new(created);
             state.sessions.push(created.clone());
-            minipi_api::events::BackendEvent::SessionChanged(created)
+            octarium_api::events::BackendEvent::SessionChanged(created)
         })
         .unwrap();
     poll_app(&root, &mut visual);
@@ -143,13 +143,13 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
                 let created = state
                     .sessions
                     .iter_mut()
-                    .find(|session| session.summary.id == minipi_domain::SessionId::new("created"))
+                    .find(|session| session.summary.id == octarium_domain::SessionId::new("created"))
                     .unwrap();
                 let snapshot = Arc::make_mut(created);
                 snapshot.revision = revision;
                 snapshot.summary.session_file =
-                    Some("/selected/.minipi/codex/created.codex.jsonl".into());
-                minipi_api::events::BackendEvent::SessionChanged(created.clone())
+                    Some("/selected/.octarium/codex/created.codex.jsonl".into());
+                octarium_api::events::BackendEvent::SessionChanged(created.clone())
             })
             .unwrap();
         poll_app(&root, &mut visual);
@@ -169,10 +169,10 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
             .sessions
             .iter()
             .any(
-                |session| session.id == minipi_domain::SessionId::new("created")
+                |session| session.id == octarium_domain::SessionId::new("created")
                     && session.summary.session_file.as_deref()
                         == Some(std::path::Path::new(
-                            "/selected/.minipi/codex/created.codex.jsonl"
+                            "/selected/.octarium/codex/created.codex.jsonl"
                         ))
             )
     );
@@ -180,13 +180,13 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
         let sessions = &root.selected.as_ref().unwrap().sessions;
         assert_eq!(
             sessions
-                .panel(&minipi_domain::SessionId::new("anchor"))
+                .panel(&octarium_domain::SessionId::new("anchor"))
                 .unwrap()
                 .entity_id(),
             source.entity_id()
         );
         let created = sessions
-            .panel(&minipi_domain::SessionId::new("created"))
+            .panel(&octarium_domain::SessionId::new("created"))
             .expect("new session");
         assert_eq!(
             area.read(cx)
@@ -201,7 +201,7 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
         );
         assert_eq!(
             sessions.read().observe_resource(
-                &minipi_domain::SessionId::new("anchor"),
+                &octarium_domain::SessionId::new("anchor"),
                 cx,
                 |resource| resource.settings().unwrap().agent.clone()
             ),
@@ -221,7 +221,7 @@ fn refused_agent_preference_never_opens_a_session_or_consumes_the_draft(cx: &mut
             .as_ref()
             .unwrap()
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap()
     });
     visual.update(|window, cx| {
@@ -254,7 +254,7 @@ fn refused_agent_preference_never_opens_a_session_or_consumes_the_draft(cx: &mut
     root.read_with(&visual, |root, _| {
         assert_eq!(
             root.selected.as_ref().unwrap().sessions.read().open_ids(),
-            [minipi_domain::SessionId::new("anchor")]
+            [octarium_domain::SessionId::new("anchor")]
         )
     });
 }

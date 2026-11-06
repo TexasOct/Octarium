@@ -16,7 +16,7 @@
 - 冻结时刻：**2026-10-27T12:39:44.509874Z**。
 - 近期窗口：**2026-10-20T00:00:00Z 至冻结时刻，含边界**，按每条 entry 的 timestamp 过滤，不按文件名日期筛选。因此包含窗口前创建但窗口内仍活动的文件。
 - 全量是本次纳入文件的全部有效对象记录，不代表其他项目、其他 worktree 或所有 Agent 的全量。
-- 顶层来源：`~/.pi/agent/sessions/--Users-texas-Workspace-minipi-ui--/*.jsonl`。
+- 顶层来源：`~/.pi/agent/sessions/--Users-texas-Workspace-octarium-ui--/*.jsonl`。
 - 嵌套来源：同目录下递归 JSONL，仅纳入 `type=session` 文件头且 `cwd` 精确等于本项目路径的文件。
 - Crew 来源：仓库 `.crew/artifacts/team_*/sessions/**/*.jsonl`，单独成层；不把同源 transcripts 加为另一份 session。
 - “顶层”是存储位置分类，不据此保证每个文件都是用户主会话。嵌套层也不凭路径推断每个文件的代理角色。
@@ -167,7 +167,7 @@
 
 ## 9. 可复核产物与验证
 
-本地统计目录：`/tmp/minipi-entry-appended-statistics/`，不含导出的会话正文。
+本地统计目录：`/tmp/octarium-entry-appended-statistics/`，不含导出的会话正文。
 
 - `analyze.py`：固定字节快照、范围分类、逐 entry 统计、结构/大小统计、重复风险。
 - `supplement.py`：对同一 manifest 前缀 hash 复核，计算可见标记、严格请求/回复键、context target 与 compaction 大小。

@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use minipi_acp::{
+use octarium_acp::{
     AcpConnection, ConfigurationError, ConnectionError, Event, SessionOptions,
     protocol::{AcpAgentConfig, schema::v1::*},
 };
-use minipi_domain::session::activity::ActivityState;
+use octarium_domain::session::activity::ActivityState;
 
 fn config(mode: &str) -> AcpAgentConfig {
     AcpAgentConfig::new("python3").args([
@@ -42,7 +42,7 @@ fn prompt(connection: &AcpConnection) -> u64 {
 
 #[test]
 fn input_budget_matches_the_pinned_sdk_and_exact_wire_boundaries() {
-    use minipi_domain::session::PromptImage;
+    use octarium_domain::session::PromptImage;
     let mut connection = open("images");
     let budget = connection.input_policy().budget.unwrap();
     let image = PromptImage {
@@ -156,7 +156,7 @@ fn sdk_connection_streams_partial_output_without_inventing_completion() {
         assert!(
             matches!(updates[1], SessionUpdate::ToolCallUpdate(update) if update.fields.status.is_none() && update.fields.content.is_some())
         );
-        assert!(updates.iter().any(|update| matches!(update, SessionUpdate::ToolCallUpdate(update) if update.fields.status.map(minipi_acp::tool_state) == Some(expected))));
+        assert!(updates.iter().any(|update| matches!(update, SessionUpdate::ToolCallUpdate(update) if update.fields.status.map(octarium_acp::tool_state) == Some(expected))));
         assert!(
             events
                 .iter()
@@ -210,7 +210,7 @@ fn permission_requests_without_a_responding_consumer_are_explicitly_cancelled() 
 #[test]
 fn explicit_permission_options_complete_exactly_once_and_invalid_options_do_not_consume_the_request()
  {
-    use minipi_domain::session::permission::{PermissionConsumer, PermissionDecision};
+    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     for option in ["allow", "always", "deny", "never"] {
         let consumer = PermissionConsumer::default();
         let _guard = consumer.acquire();
@@ -278,7 +278,7 @@ fn explicit_permission_options_complete_exactly_once_and_invalid_options_do_not_
 
 #[test]
 fn last_consumer_loss_cancels_pending_permissions_without_reviving_old_requests() {
-    use minipi_domain::session::permission::{PermissionConsumer, PermissionDecision};
+    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     let consumer = PermissionConsumer::default();
     let first = consumer.acquire();
     let second = consumer.acquire();
@@ -334,7 +334,7 @@ fn last_consumer_loss_cancels_pending_permissions_without_reviving_old_requests(
 
 #[test]
 fn permission_capacity_and_stop_settle_every_admitted_responder_once() {
-    use minipi_domain::session::permission::PermissionConsumer;
+    use octarium_domain::session::permission::PermissionConsumer;
     let consumer = PermissionConsumer::default();
     let _guard = consumer.acquire();
     let mut connection = AcpConnection::connect(
@@ -380,7 +380,7 @@ fn permission_capacity_and_stop_settle_every_admitted_responder_once() {
 
 #[test]
 fn requester_cancellation_settles_the_permission_without_local_stop_or_consumer_loss() {
-    use minipi_domain::session::permission::{PermissionConsumer, PermissionDecision};
+    use octarium_domain::session::permission::{PermissionConsumer, PermissionDecision};
     let consumer = PermissionConsumer::default();
     let _guard = consumer.acquire();
     let mut connection = AcpConnection::connect(
@@ -417,7 +417,7 @@ fn requester_cancellation_settles_the_permission_without_local_stop_or_consumer_
 
 #[test]
 fn disconnect_settles_the_published_permission_before_closed() {
-    use minipi_domain::session::permission::PermissionConsumer;
+    use octarium_domain::session::permission::PermissionConsumer;
     let consumer = PermissionConsumer::default();
     let _guard = consumer.acquire();
     let mut connection = AcpConnection::connect(
@@ -530,7 +530,7 @@ fn oversized_prompt_is_refused_without_reserving_a_receipt() {
 fn sdk_shutdown_kills_and_reaps_its_owned_agent() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("agent.pid");
-    let config = config("cancel").env("MINIPI_ACP_FIXTURE_PID_FILE", path.to_str().unwrap());
+    let config = config("cancel").env("OCTARIUM_ACP_FIXTURE_PID_FILE", path.to_str().unwrap());
     let mut connection =
         AcpConnection::connect(config, SessionOptions::new(directory.path())).unwrap();
     let pid = std::fs::read_to_string(path).unwrap();

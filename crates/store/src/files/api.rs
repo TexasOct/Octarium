@@ -8,7 +8,7 @@
 
 use std::{collections::HashMap, sync::Mutex};
 
-use minipi_api::{
+use octarium_api::{
     error::{BackendError, ErrorCode},
     files::{
         DirectoryEntry, EditableText as ApiEditableText, FileFingerprint as ApiFingerprint,
@@ -16,7 +16,7 @@ use minipi_api::{
     },
     identity::{FileKey, WorkspaceKey},
 };
-use minipi_domain::workspace::WorkspaceFileId;
+use octarium_domain::workspace::WorkspaceFileId;
 
 use super::service::{FileOperationError, PreviewState, WorkspaceError, WorkspaceService};
 
@@ -152,7 +152,7 @@ impl FileServiceAdapter {
             | PreviewState::Denied { .. }
             | PreviewState::Unreadable { .. } => {
                 let mut error = BackendError::new(ErrorCode::ReadFailed, "file is not previewable");
-                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::File(
+                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::File(
                     key.clone(),
                 )));
                 return Err(error);
@@ -240,14 +240,14 @@ fn map_workspace_error(workspace: &WorkspaceKey, error: WorkspaceError) -> Backe
         WorkspaceError::Unreadable(reason) => (ErrorCode::ReadFailed, reason),
     };
     let mut error = BackendError::new(code, detail);
-    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Workspace(
+    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
         workspace.clone(),
     )));
     error
 }
 
 pub fn map_file_error(workspace: &WorkspaceKey, error: FileOperationError) -> BackendError {
-    use minipi_api::error::{FileConflict, LimitExceeded, LimitUnit};
+    use octarium_api::error::{FileConflict, LimitExceeded, LimitUnit};
     let mut mapped = match error {
         FileOperationError::Denied => BackendError::new(ErrorCode::Denied, "workspace file denied"),
         FileOperationError::Missing => {
@@ -299,7 +299,7 @@ pub fn map_file_error(workspace: &WorkspaceKey, error: FileOperationError) -> Ba
             BackendError::new(ErrorCode::WriteFailed, reason)
         }
     };
-    mapped.resource = Some(Box::new(minipi_api::identity::ResourceKey::Workspace(
+    mapped.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
         workspace.clone(),
     )));
     mapped

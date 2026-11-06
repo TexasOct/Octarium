@@ -215,35 +215,35 @@ mod color_tests {
     use crate::{FieldKind, FieldSpec, Level};
     static SPECS: [EventSpec; 5] = [
         EventSpec::new(
-            "minipi::test",
+            "octarium::test",
             Level::Trace,
             "color.trace",
             "Safe trace",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "minipi::test",
+            "octarium::test",
             Level::Debug,
             "color.debug",
             "Safe debug",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "minipi::test",
+            "octarium::test",
             Level::Info,
             "color.info",
             "Safe info",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "minipi::test",
+            "octarium::test",
             Level::Warn,
             "color.warn",
             "Safe warn",
             &[FieldSpec::new("count", FieldKind::Unsigned)],
         ),
         EventSpec::new(
-            "minipi::test",
+            "octarium::test",
             Level::Error,
             "color.error",
             "Safe error",

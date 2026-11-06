@@ -6,9 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::*;
-use minipi_api::{CommandResult, WorkspaceKey};
-use minipi_domain::{
+use octarium_agent_protocol::*;
+use octarium_api::{CommandResult, WorkspaceKey};
+use octarium_domain::{
     SessionId,
     session::{
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
@@ -16,10 +16,10 @@ use minipi_domain::{
     },
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
-use minipi_host::{
+use octarium_host::{
     LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll,
 };
-use minipi_store::{
+use octarium_store::{
     persistence::{DraftStore, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
@@ -115,12 +115,12 @@ impl AgentFactory for HistoryAgent {
         panic!("history opening must not create a runtime host")
     }
 }
-fn retry<T>(mut f: impl FnMut() -> Result<T, minipi_api::BackendError>) -> T {
+fn retry<T>(mut f: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match f() {
             Ok(v) => return v,
-            Err(e) if e.code == minipi_api::ErrorCode::Busy => {
+            Err(e) if e.code == octarium_api::ErrorCode::Busy => {
                 assert!(Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -137,7 +137,7 @@ fn discovered_opaque_candidate_controller_retains_history_with_and_without_initi
         let dir = tempfile::tempdir().unwrap();
         let metadata = UiMetadataStore::new(dir.path().join("metadata.json"));
         let drafts = DraftStore::for_metadata_path(metadata.path());
-        let backend_id = minipi_api::BackendId::parse("discovered-controller").unwrap();
+        let backend_id = octarium_api::BackendId::parse("discovered-controller").unwrap();
         let registry = WorkspaceRegistryAdapter::migrate_and_open(
             &metadata,
             &drafts,
@@ -165,8 +165,8 @@ fn discovered_opaque_candidate_controller_retains_history_with_and_without_initi
             .unwrap();
         let mut agents = AgentRegistry::new();
         agents
-            .register(minipi_pi::agent::registration().with_catalog(Arc::new(
-                minipi_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
+            .register(octarium_pi::agent::registration().with_catalog(Arc::new(
+                octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
                     Ok(ModelCatalog::default())
                 })),
             )))
@@ -217,16 +217,16 @@ fn discovered_opaque_candidate_controller_retains_history_with_and_without_initi
         assert_eq!(records.len(), 1);
         let record = &records[0];
         assert!(record.summary.session_file.is_none());
-        let initial = initialized.then(|| minipi_api::commands::SessionInitialState {
+        let initial = initialized.then(|| octarium_api::commands::SessionInitialState {
             agent: Some("history".into()),
             name: Some("Cached history".into()),
             ..Default::default()
         });
         if explicit_fresh {
             let result = retry(|| {
-                handle.command(minipi_api::Command::OpenSessionAt {
+                handle.command(octarium_api::Command::OpenSessionAt {
                     session: record.key.clone(),
-                    source: minipi_api::commands::SessionOpenSource::Pathless,
+                    source: octarium_api::commands::SessionOpenSource::Pathless,
                     workspace_root: record.summary.workspace_root.clone(),
                 })
             })
@@ -234,7 +234,7 @@ fn discovered_opaque_candidate_controller_retains_history_with_and_without_initi
             .unwrap();
             assert!(matches!(
                 result,
-                minipi_api::RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
+                octarium_api::RequestPoll::Ready(Ok(CommandResult::SessionOpened(_)))
             ));
         } else {
             probe.root.update_in(cx, |_, window, cx| {
@@ -278,7 +278,7 @@ fn discovered_opaque_candidate_controller_retains_history_with_and_without_initi
                 Some("historical-row")
             );
         }
-        let state: minipi_store::persistence::BackendStateV1 =
+        let state: octarium_store::persistence::BackendStateV1 =
             serde_json::from_slice(&std::fs::read(state_path).unwrap()).unwrap();
         assert_eq!(state.session_bindings.len(), usize::from(!explicit_fresh));
         assert_eq!(

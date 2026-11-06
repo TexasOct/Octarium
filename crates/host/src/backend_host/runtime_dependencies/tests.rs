@@ -28,7 +28,7 @@ struct Trace {
 }
 
 struct Recording(Arc<Mutex<Trace>>);
-impl minipi_agent_protocol::QueueCustody for Recording {
+impl octarium_agent_protocol::QueueCustody for Recording {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         let mut trace = self.0.lock().unwrap();
         trace.reservations.push((id.clone(), generation));
@@ -57,7 +57,7 @@ impl minipi_agent_protocol::QueueCustody for Recording {
 }
 
 impl RuntimeAdapter for Recording {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
     }
     fn status(&self, _: &SessionId) -> RuntimeStatus {
@@ -71,23 +71,23 @@ impl RuntimeAdapter for Recording {
     }
     fn start(
         &mut self,
-        _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        _request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let native = crate::test_support::native_identity(&_request);
         let mut trace = self.0.lock().unwrap();
         trace.starts += 1;
         let generation = trace.starts;
         trace.generation = Some(generation);
-        Ok(minipi_agent_protocol::AgentStartResult::new(
+        Ok(octarium_agent_protocol::AgentStartResult::new(
             generation, native,
         ))
     }
     fn send(
         &mut self,
         id: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         let command = crate::pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.0.lock().unwrap();
@@ -102,14 +102,14 @@ impl RuntimeAdapter for Recording {
         trace.issued += 1;
         let issued = format!("recorded-{}", trace.issued);
         trace.effects.push((id.clone(), generation, issued.clone()));
-        trace.frames.push_back(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        trace.frames.push_back(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: id.clone(), generation, kind: RuntimeEventKind::Record(decode_record(serde_json::json!({"type":"response","id":issued,"command":command["type"],"success":true,"data":{"steering":[],"followUp":[]}}))) });
-        Ok(minipi_agent_protocol::Receipt::new(issued))
+        Ok(octarium_agent_protocol::Receipt::new(issued))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         unreachable!("not an extension control")
     }
@@ -148,14 +148,14 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
                 policy.with_reservations(super::super::execution::ExecutionReservations::default());
         }
         let service = crate::backend::try_allocate_service_id(
-            minipi_api::BackendId::parse("composed-custody").unwrap(),
+            octarium_api::BackendId::parse("composed-custody").unwrap(),
         )
         .unwrap();
         let mut runtime = policy.scoped_runtime(service);
         let directory = tempfile::tempdir().unwrap();
         let id = SessionId::new("owned-source");
         let original = runtime
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -240,7 +240,7 @@ fn scoped_boxed_and_reserved_compositions_forward_original_custody_after_claim_l
             .release(&id, original);
         assert_eq!(trace.lock().unwrap().pins[&(id.clone(), original)], 1);
         let replacement = runtime
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -301,22 +301,22 @@ impl RuntimeAdapter for Unsupported {
     }
     fn start(
         &mut self,
-        _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        _request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         unreachable!("no physical source")
     }
     fn send(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        _: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         unreachable!("custody must refuse before a send")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         unreachable!()
     }
@@ -338,7 +338,7 @@ fn boxed_and_reserved_unsupported_adapter_cannot_claim_custody_or_a_drain_barrie
                 policy.with_reservations(super::super::execution::ExecutionReservations::default());
         }
         let service = crate::backend::try_allocate_service_id(
-            minipi_api::BackendId::parse("absent-custody").unwrap(),
+            octarium_api::BackendId::parse("absent-custody").unwrap(),
         )
         .unwrap();
         let mut runtime = policy.scoped_runtime(service);
@@ -384,13 +384,13 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
                 policy.with_reservations(super::super::execution::ExecutionReservations::default());
         }
         let service = crate::backend::try_allocate_service_id(
-            minipi_api::BackendId::parse("native-custody").unwrap(),
+            octarium_api::BackendId::parse("native-custody").unwrap(),
         )
         .unwrap();
         let mut runtime = policy.scoped_runtime(service);
         let id = SessionId::new("native-custody");
         let generation = runtime
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: directory.path().to_path_buf(),
                 storage_root: Some(directory.path().to_path_buf()),
@@ -477,15 +477,15 @@ fn native_supervisor_compositions_forward_custody_reservation_drain_and_release(
 // its own opaque references and returns an adapter-owned receipt unchanged.
 #[derive(Default)]
 struct CanonicalTrace {
-    launches: Vec<minipi_agent_protocol::AgentLaunchRequest>,
-    intents: Vec<(SessionId, minipi_agent_protocol::SessionIntent)>,
-    replies: Vec<(SessionId, minipi_agent_protocol::ExtensionReply)>,
-    children: Vec<(SessionId, minipi_agent_protocol::SubagentAction)>,
+    launches: Vec<octarium_agent_protocol::AgentLaunchRequest>,
+    intents: Vec<(SessionId, octarium_agent_protocol::SessionIntent)>,
+    replies: Vec<(SessionId, octarium_agent_protocol::ExtensionReply)>,
+    children: Vec<(SessionId, octarium_agent_protocol::SubagentAction)>,
     child_discoveries: Vec<SessionId>,
 }
 struct CanonicalHost(Arc<Mutex<CanonicalTrace>>);
 impl RuntimeAdapter for CanonicalHost {
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
         Some(self)
     }
     fn status(&self, session: &SessionId) -> RuntimeStatus {
@@ -504,31 +504,31 @@ impl RuntimeAdapter for CanonicalHost {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let native = crate::test_support::native_identity(&request);
         self.0.lock().unwrap().launches.push(request);
-        Ok(minipi_agent_protocol::AgentStartResult::new(91, native))
+        Ok(octarium_agent_protocol::AgentStartResult::new(91, native))
     }
     fn send(
         &mut self,
         session: &SessionId,
-        intent: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        intent: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         self.0
             .lock()
             .unwrap()
             .intents
             .push((session.clone(), intent));
-        Ok(minipi_agent_protocol::Receipt::new(
+        Ok(octarium_agent_protocol::Receipt::new(
             "memory:receipt/雪/opaque",
         ))
     }
     fn extension_response_typed(
         &mut self,
         session: &SessionId,
-        reply: minipi_agent_protocol::ExtensionReply,
+        reply: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         self.0
             .lock()
@@ -549,7 +549,7 @@ impl RuntimeAdapter for CanonicalHost {
 
 #[test]
 fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() {
-    use minipi_agent_protocol::{
+    use octarium_agent_protocol::{
         AgentLaunchRequest, ExtensionReply, NativeSessionRef, Receipt, SessionIntent,
         intent::ExtensionAnswer,
     };
@@ -565,7 +565,7 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
                 policy.with_reservations(super::super::execution::ExecutionReservations::default());
         }
         let service = crate::backend::try_allocate_service_id(
-            minipi_api::BackendId::parse("canonical-forwarding").unwrap(),
+            octarium_api::BackendId::parse("canonical-forwarding").unwrap(),
         )
         .unwrap();
         let mut host = policy.scoped_runtime(service);
@@ -574,14 +574,14 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
             AgentLaunchRequest::new(SessionId::new("memory-session"), directory.path());
         request.resume = Some(NativeSessionRef::opaque("memory", "not/a/file:雪"));
         request.selection = RecordedSelection {
-            model: Some(minipi_agent_protocol::ModelIdentity::new(
+            model: Some(octarium_agent_protocol::ModelIdentity::new(
                 "provider",
                 "effective",
             )),
-            preceding_model_change: Some(minipi_agent_protocol::ModelIdentity::new(
+            preceding_model_change: Some(octarium_agent_protocol::ModelIdentity::new(
                 "router", "virtual",
             )),
-            thinking: Some(minipi_agent_protocol::ThinkingLevel::Unknown(
+            thinking: Some(octarium_agent_protocol::ThinkingLevel::Unknown(
                 "future".into(),
             )),
             has_messages: true,
@@ -591,7 +591,7 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
             // locators before the independent canonical host receives a launch.
             let error = host.start(request.clone()).unwrap_err();
             assert!(
-                matches!(error, minipi_agent_protocol::AgentStartError::InvalidResume { detail } if detail.contains("unsupported"))
+                matches!(error, octarium_agent_protocol::AgentStartError::InvalidResume { detail } if detail.contains("unsupported"))
             );
             assert!(trace.lock().unwrap().launches.is_empty());
             request.resume = None;
@@ -619,49 +619,49 @@ fn canonical_overrides_survive_boxed_and_reserved_forwarding_without_pi_hooks() 
     }
 }
 
-impl minipi_agent_protocol::SubagentObserver for CanonicalHost {
+impl octarium_agent_protocol::SubagentObserver for CanonicalHost {
     fn validate(
         &mut self,
         _: &SessionId,
-        _: &minipi_agent_protocol::SubagentAction,
+        _: &octarium_agent_protocol::SubagentAction,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
     fn discover(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         self.0
             .lock()
             .unwrap()
             .child_discoveries
             .push(session.clone());
-        Ok(minipi_agent_protocol::Receipt::new("child:discovery"))
+        Ok(octarium_agent_protocol::Receipt::new("child:discovery"))
     }
     fn refresh(
         &mut self,
         session: &SessionId,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
-        self.child_action(session, minipi_agent_protocol::SubagentAction::Refresh)
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+        self.child_action(session, octarium_agent_protocol::SubagentAction::Refresh)
     }
     fn inspect(
         &mut self,
         session: &SessionId,
-        request: minipi_domain::session::subagents::SubagentInspectionRequest,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        request: octarium_domain::session::subagents::SubagentInspectionRequest,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         self.child_action(
             session,
-            minipi_agent_protocol::SubagentAction::Inspect(request),
+            octarium_agent_protocol::SubagentAction::Inspect(request),
         )
     }
     fn steer(
         &mut self,
         session: &SessionId,
-        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         self.child_action(
             session,
-            minipi_agent_protocol::SubagentAction::Steer(request),
+            octarium_agent_protocol::SubagentAction::Steer(request),
         )
     }
 }
@@ -669,21 +669,21 @@ impl CanonicalHost {
     fn child_action(
         &mut self,
         session: &SessionId,
-        action: minipi_agent_protocol::SubagentAction,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        action: octarium_agent_protocol::SubagentAction,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         self.0
             .lock()
             .unwrap()
             .children
             .push((session.clone(), action));
-        Ok(minipi_agent_protocol::Receipt::new("child:exact-receipt"))
+        Ok(octarium_agent_protocol::Receipt::new("child:exact-receipt"))
     }
 }
 
 #[test]
 fn optional_child_port_composition_preserves_absence_claims_and_exact_requests() {
-    use minipi_agent_protocol::{AgentLaunchRequest, Receipt, SubagentAction};
-    use minipi_domain::session::subagents::{
+    use octarium_agent_protocol::{AgentLaunchRequest, Receipt, SubagentAction};
+    use octarium_domain::session::subagents::{
         SubagentInspectionRequest,
         observation::{
             ObservationIdentity, ObservationInspectRequest, ObservationSteerRequest,
@@ -699,7 +699,7 @@ fn optional_child_port_composition_preserves_absence_claims_and_exact_requests()
             absent
         };
         let service = crate::backend::try_allocate_service_id(
-            minipi_api::BackendId::parse("absent-subagents").unwrap(),
+            octarium_api::BackendId::parse("absent-subagents").unwrap(),
         )
         .unwrap();
         assert!(absent.scoped_runtime(service).subagents().is_none());
@@ -715,7 +715,7 @@ fn optional_child_port_composition_preserves_absence_claims_and_exact_requests()
             policy
         };
         let service = crate::backend::try_allocate_service_id(
-            minipi_api::BackendId::parse("child-forwarding").unwrap(),
+            octarium_api::BackendId::parse("child-forwarding").unwrap(),
         )
         .unwrap();
         let mut host = policy.scoped_runtime(service);

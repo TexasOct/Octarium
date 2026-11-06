@@ -15,6 +15,6 @@ export default async function registerChildren(pi, sessionId, path) {
     return undefined;
   return module.registerRequiredChildExtensions({
     sessionId,
-    extensions: [{ id: "minipi-observer", path }],
+    extensions: [{ id: "octarium-observer", path }],
   });
 }

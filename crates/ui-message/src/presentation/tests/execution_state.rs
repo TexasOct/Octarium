@@ -1,5 +1,5 @@
 //! Derived code views must retain explicit source state through cache updates.
-use minipi_domain::{
+use octarium_domain::{
     ActivityState,
     session::{projection::StreamingMessage, provenance::StreamEpoch},
 };

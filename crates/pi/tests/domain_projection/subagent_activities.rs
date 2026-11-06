@@ -1,9 +1,9 @@
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::{ActivityKind, ActivityState},
     conversation::{HistoryApplyMode, TimelineItem},
     projection::*,
 };
-use minipi_pi::{
+use octarium_pi::{
     history::entry::decode_history_batch,
     protocol::{PiEvent, normalize_message},
 };

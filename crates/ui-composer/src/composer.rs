@@ -20,7 +20,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rems,
 };
-use minipi_ui_theme::{MaterialTokens, fonts, shape, sizing, spacing, typography};
+use octarium_ui_theme::{MaterialTokens, fonts, shape, sizing, spacing, typography};
 
 /// Outer gutter each region applies to its pane content on both sides: the
 /// scroller's row wrapper and the composer's spacing wrapper each own this
@@ -320,7 +320,7 @@ pub fn round_action(
 ) -> Button {
     let label = accessibility_label.into();
     let tooltip = tooltip.into();
-    let button = minipi_component::controls::button(id)
+    let button = octarium_component::controls::button(id)
         .small()
         .size(ACTION_SIZE)
         .p_0()
@@ -401,8 +401,8 @@ pub fn setting_value_with_icon(
 }
 
 /// Trigger chrome; selection and availability are controlled by the host.
-/// The shared recipe lives in `minipi_component` with the other control skins.
-pub use minipi_component::controls::setting_trigger;
+/// The shared recipe lives in `octarium_component` with the other control skins.
+pub use octarium_component::controls::setting_trigger;
 
 /// The toolbar row under [`textarea`]. Callers add their own id, controls and
 /// actions; spacing and boundaries stay shared with the session composer.

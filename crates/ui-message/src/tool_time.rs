@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window,
     component::ActiveTheme as _, div,
 };
-use minipi_domain::session::activity::ActivityTiming;
+use octarium_domain::session::activity::ActivityTiming;
 
 use crate::{theme::MaterialTokens, work_time::duration_text};
 
@@ -214,7 +214,7 @@ mod visibility_tests {
 
     #[gpui_kit::test]
     fn actual_prepaint_lease_stops_when_hidden_or_clipped_and_resumes(cx: &mut TestAppContext) {
-        minipi_test_support::app::init_sessions_app(cx);
+        octarium_test_support::app::init_sessions_app(cx);
         let timer = cx.new(|_| ToolTimer::new());
         let start = cx.executor().now();
         timer.update(cx, |timer, cx| {

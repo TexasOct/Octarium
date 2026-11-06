@@ -1,7 +1,7 @@
 //! Codex lifecycle observations are not tool receipts or approval authority.
 use std::collections::VecDeque;
 
-use minipi_domain::session::hook::{HookEntry, HookEntryKind, HookObservation, HookState};
+use octarium_domain::session::hook::{HookEntry, HookEntryKind, HookObservation, HookState};
 
 use super::*;
 
@@ -162,7 +162,7 @@ pub(super) fn prompt(item: &Value) -> Option<NormalizedMessage> {
     residual.insert("fragments".into(), Value::Array(extra));
     let mut message = NormalizedMessage::new(MessageRole::System, blocks, item.clone());
     message.annotation = true;
-    message.state = Some(minipi_domain::ActivityState::Succeeded);
+    message.state = Some(octarium_domain::ActivityState::Succeeded);
     message.coverage = PayloadCoverage::normalized(vec![Value::Object(residual)]);
     Some(message)
 }
@@ -189,8 +189,8 @@ fn trim_terminal(records: &mut Vec<Value>, thread: &str) -> Result<u64, String> 
 }
 
 impl Projection {
-    pub(super) fn hook_retention(&self, live: bool) -> minipi_domain::session::hook::HookRetention {
-        minipi_domain::session::hook::HookRetention {
+    pub(super) fn hook_retention(&self, live: bool) -> octarium_domain::session::hook::HookRetention {
+        octarium_domain::session::hook::HookRetention {
             source_id: self.thread.clone(),
             revision: self.hook_revision,
             retained_ids: self

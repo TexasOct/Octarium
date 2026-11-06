@@ -1,7 +1,7 @@
 //! Latest accepted editor intent, independent of opening and transcript identity.
 use std::{collections::HashMap, num::NonZeroU64};
 
-use minipi_api::{
+use octarium_api::{
     identity::{EditorTextVersion, RuntimeLease},
     snapshots::EditorTextObservation,
 };

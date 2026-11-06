@@ -4,7 +4,7 @@
 
 ## 结论与证据边界
 
-当前最强的共同瓶颈证据在 MiniPi 的终端绘制路径，其次是 PTY worker 的固定轮询等待。不是 adapter 的工作状态观察逻辑在处理滚轮，也没有证据证明两个 agent 本身都存在相同的滚动队列缺陷。
+当前最强的共同瓶颈证据在 Octarium 的终端绘制路径，其次是 PTY worker 的固定轮询等待。不是 adapter 的工作状态观察逻辑在处理滚轮，也没有证据证明两个 agent 本身都存在相同的滚动队列缺陷。
 
 以下绘制测量来自 **debug 构建、真实 TerminalPanel、原生字体与离屏 renderer**，使用密集的合成文本。它不是实际 agent 工作负载、发布版结果或可见窗口的端到端呈现时延。不能用这些数字直接宣称发布版只有某个 FPS。尚需优化构建与真实窗口复测。
 
@@ -39,7 +39,7 @@
 - p50 **16.928 ms**，p95 **19.817 ms**，最大 **20.234 ms**。
 - 包含子进程调度与测试的 200 μs 检查间隔，不声称精确分离每个阶段。
 
-绕过 MiniPi worker，直接在隔离 PTY 中运行已安装的 **Codex 0.166.0**，使用临时 CODEX_HOME、合成的 1,000 行本地 provider 回复：20 次 wheel → 收到完整帧，p50 **0.44 ms**、p95 **0.57 ms**；120 次连续滚轮之后观测到的输出拖尾约 **0.3 ms**。这是原生输出延迟，不含画面呈现；该控制不能替代 OpenCode 的独立原生测量。provider 只连接本地 fixture，但未使用 OS 网络沙箱。
+绕过 Octarium worker，直接在隔离 PTY 中运行已安装的 **Codex 0.166.0**，使用临时 CODEX_HOME、合成的 1,000 行本地 provider 回复：20 次 wheel → 收到完整帧，p50 **0.44 ms**、p95 **0.57 ms**；120 次连续滚轮之后观测到的输出拖尾约 **0.3 ms**。这是原生输出延迟，不含画面呈现；该控制不能替代 OpenCode 的独立原生测量。provider 只连接本地 fixture，但未使用 OS 网络沙箱。
 
 这说明该次 Codex 控制没有复现显著的 agent 自身滚动拖尾，而公共 PTY 轮询确实增加了可感知底噪。不能将 17–20 ms 与某一帧 p95 简单相加，声称已经得到端到端分位数。
 
@@ -62,13 +62,13 @@
 
 ```sh
 # 无 agent、无网络：公共 PTY 控制（显式实时诊断）
-cargo test -p minipi-backend --lib native_mouse_round_trip_latency_control -- --ignored --nocapture
+cargo test -p octarium-backend --lib native_mouse_round_trip_latency_control -- --ignored --nocapture
 
 # 默认正确性回归：缺失同步结束边界也会提交
-cargo test -p minipi-backend --lib synchronized_frame_without_end_marker_eventually_becomes_visible -- --nocapture
+cargo test -p octarium-backend --lib synchronized_frame_without_end_marker_eventually_becomes_visible -- --nocapture
 
 # 完整 panel 的正常绘制路径；需要平台离屏 renderer
-cargo run -p minipi-ui-terminal --example scroll_latency
+cargo run -p octarium-ui-terminal --example scroll_latency
 ```
 
 共享 layer 对照不是永久的配置开关，也没有留在生产代码中。单个 native cell 像素比较仍不足以证明大 viewport 的流畅性；早先 22×72 固定网格的虚拟窗口控制低估了更大真实网格的成本。
@@ -100,6 +100,6 @@ cargo run -p minipi-ui-terminal --example scroll_latency
 
 当前针对性验证：Backend 的 21 个 terminal/等待测试、ui-terminal 的 36 个库测试通过；原生离屏比较仍为 **33,792 像素零差异**。回归覆盖超过单轮预算的确定性队列、parser 查询回复、饱和队列关闭、持续输出的同步超时、EOF 最后帧、永久 poll 故障、wake 合并与 shutdown 锁争用。实时延迟控制保持显式 ignored，避免用机器速度阈值阻塞常规 CI。受影响包 check/test-check/clippy 通过。尚未完成 Codex/OpenCode 可见窗口的实际 present/backlog 复测。
 
-本轮完整工作区 fmt、全目标 check、全 feature clippy 均通过。串行测试已通过 Backend 库的 995 个测试（1 个实时诊断 ignored），随后停在此前出现过的 Desktop `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`：`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`，旧 workspace 的 `session_ids` 仍含迁移 session。该 Desktop 代码未修改，后续包未执行完，不宣称全工作区测试通过。日志：`/tmp/minipi-scroll-fix-workspace-{fmt,check,clippy,tests}.log`。
+本轮完整工作区 fmt、全目标 check、全 feature clippy 均通过。串行测试已通过 Backend 库的 995 个测试（1 个实时诊断 ignored），随后停在此前出现过的 Desktop `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`：`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`，旧 workspace 的 `session_ids` 仍含迁移 session。该 Desktop 代码未修改，后续包未执行完，不宣称全工作区测试通过。日志：`/tmp/octarium-scroll-fix-workspace-{fmt,check,clippy,tests}.log`。
 
-原因分析阶段的历史验证：ui-terminal 36 个库测试与 Backend 的 9 个原有 PTY 测试通过；当时两个诊断控制默认 ignored，超时控制显式运行时仍预期失败。新诊断源码的主动 LSP、受影响 UI crate 全目标 clippy、局部格式与 diff 检查通过。工作区全目标 check、全 feature clippy 通过；fmt 报告并行 ACP/Backend/UI-sessions 文件差异；串行测试停在 ACP 的 `explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation`（`crates/acp/tests/backend_registration.rs:490`，`Busy`）和 `history::first_input_does_not_replay_cached_models_into_session_discovered_settings`（`crates/acp/tests/backend_registration/history.rs:307`，`model-b` 与 `model-a` 不符）。未修改这些并行代码，未宣称全工作区测试通过。日志：`/tmp/minipi-latency-analysis-workspace-{fmt,check,clippy,tests}.log`。
+原因分析阶段的历史验证：ui-terminal 36 个库测试与 Backend 的 9 个原有 PTY 测试通过；当时两个诊断控制默认 ignored，超时控制显式运行时仍预期失败。新诊断源码的主动 LSP、受影响 UI crate 全目标 clippy、局部格式与 diff 检查通过。工作区全目标 check、全 feature clippy 通过；fmt 报告并行 ACP/Backend/UI-sessions 文件差异；串行测试停在 ACP 的 `explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation`（`crates/acp/tests/backend_registration.rs:490`，`Busy`）和 `history::first_input_does_not_replay_cached_models_into_session_discovered_settings`（`crates/acp/tests/backend_registration/history.rs:307`，`model-b` 与 `model-a` 不符）。未修改这些并行代码，未宣称全工作区测试通过。日志：`/tmp/octarium-latency-analysis-workspace-{fmt,check,clippy,tests}.log`。

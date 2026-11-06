@@ -117,7 +117,7 @@ fn the_drawer_track_is_inset_in_a_continuous_right_pane(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn normal_drawer_preserves_visible_natural_label_widths_in_both_themes(cx: &mut TestAppContext) {
     use gpui_kit::{component::Theme, px};
-    use minipi_ui_theme::{AppearancePreference, ThemePreset};
+    use octarium_ui_theme::{AppearancePreference, ThemePreset};
     let (view, cx) = bare_shell(cx);
     let browser = cx.update(|_, cx| cx.new(|_| Child));
     view.update(cx, |view, cx| {
@@ -142,7 +142,7 @@ fn normal_drawer_preserves_visible_natural_label_widths_in_both_themes(cx: &mut 
                     cx.notify();
                 });
                 cx.update(|window, cx| {
-                    minipi_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
+                    octarium_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
                     Theme::update(cx, |theme| theme.font_size = px(rem));
                     window.set_rem_size(px(rem));
                     window.render_frame(cx);
@@ -159,7 +159,7 @@ fn normal_drawer_preserves_visible_natural_label_widths_in_both_themes(cx: &mut 
                     {
                         let shaped = window.text_system().shape_line(
                             label.into(),
-                            minipi_ui_theme::typography::DOCK_TITLE
+                            octarium_ui_theme::typography::DOCK_TITLE
                                 .size
                                 .to_pixels(window.rem_size()),
                             &[text_style.to_run(label.len())],
@@ -170,7 +170,7 @@ fn normal_drawer_preserves_visible_natural_label_widths_in_both_themes(cx: &mut 
                         let label_width = label_bounds.size.width;
                         assert_eq!(
                             label_bounds.size.height,
-                            minipi_ui_theme::typography::DOCK_TITLE
+                            octarium_ui_theme::typography::DOCK_TITLE
                                 .line_height
                                 .to_pixels(window.rem_size())
                         );

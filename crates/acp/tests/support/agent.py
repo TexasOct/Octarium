@@ -17,8 +17,8 @@ selected_fast = False
 permission_replies = set()
 permission_count = 0
 prompt_count = 0
-if os.environ.get("MINIPI_ACP_FIXTURE_PID_FILE"):
-    with open(os.environ["MINIPI_ACP_FIXTURE_PID_FILE"], "w") as file:
+if os.environ.get("OCTARIUM_ACP_FIXTURE_PID_FILE"):
+    with open(os.environ["OCTARIUM_ACP_FIXTURE_PID_FILE"], "w") as file:
         file.write(str(os.getpid()))
 
 
@@ -65,8 +65,8 @@ for line in sys.stdin:
     frame = json.loads(line)
     method = frame.get("method")
     request_id = frame.get("id")
-    if os.environ.get("MINIPI_ACP_FIXTURE_METHOD_LOG"):
-        with open(os.environ["MINIPI_ACP_FIXTURE_METHOD_LOG"], "a") as log:
+    if os.environ.get("OCTARIUM_ACP_FIXTURE_METHOD_LOG"):
+        with open(os.environ["OCTARIUM_ACP_FIXTURE_METHOD_LOG"], "a") as log:
             log.write(json.dumps({"pid": os.getpid(), "method": method, "params": frame.get("params")}) + "\n")
     if method == "initialize":
         if mode == "startup-hang":

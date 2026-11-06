@@ -35,7 +35,7 @@
 
 早期各切片的 PASS、失败和 blocked 状态保留各自范围，不以最后一次编译通过覆盖先前未执行的完整验收。构造 fixture／GPUI TestPlatform 不是实际 producer、系统剪贴板或 compositor 证据。
 
-原始日志位于各记录注明的仓库外 `/tmp/minipi-*`，未搬入归档；不能保证临时文件长期可用。统计归档只含原有聚合 JSON、manifest 与脚本，不含新增原始 session 正文。原私有输入缺失时不得伪造重算 PASS；本轮不读取这些输入或重跑分析器。
+原始日志位于各记录注明的仓库外 `/tmp/octarium-*`，未搬入归档；不能保证临时文件长期可用。统计归档只含原有聚合 JSON、manifest 与脚本，不含新增原始 session 正文。原私有输入缺失时不得伪造重算 PASS；本轮不读取这些输入或重跑分析器。
 
 ## 归档操作与核查
 
@@ -43,6 +43,6 @@
 - 原目录 **24 个文件完整保留**，另增本说明；Python 脚本和聚合 JSON／manifest 字节不变。没有恢复已删除的旧 preview 或缺失的历史附件。
 - 更新 `.archive/README.md`、活动计划索引／current status、Pi／ui-message README 及 preview 的入站引用；修正归档内部因层级变化受影响的文档链接和可重跑统计命令路径。历史命令回执仍保留当时路径。
 - 本轮只做文档／文件归档核查，不修改业务代码，不重跑 Cargo／Node／GUI／provider，不写 session 文件。
-- 核查入口：`/tmp/minipi-information-archive/verify-archive.py` 与同目录临时 baseline；验证原文件保留、非 Markdown 内容不变、相关 Markdown 链接无新增失效，以及 scoped `git diff --check`。既有缺失的 Backend research 和 requirements 总览不恢复、不计为本轮新增失效。
+- 核查入口：`/tmp/octarium-information-archive/verify-archive.py` 与同目录临时 baseline；验证原文件保留、非 Markdown 内容不变、相关 Markdown 链接无新增失效，以及 scoped `git diff --check`。既有缺失的 Backend research 和 requirements 总览不恢复、不计为本轮新增失效。
 - 归档核查通过：24 个原文件无缺失，新增文件仅 `archive-note.md`；脚本和 JSON／manifest 哈希不变，相关 Markdown 链接无新增失效，旧活动入口已移除，AC1–AC9 仍为 `[ ]`；scoped `git diff --check` 通过。只读复核确认索引与归档状态一致。
 - 不 stage、不 commit、不 reset／stash／revert 并行工作。

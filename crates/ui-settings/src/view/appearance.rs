@@ -4,12 +4,12 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
     assets::IconName, component::StyledExt as _, div, prelude::FluentBuilder as _, px,
 };
-use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
-use minipi_i18n::{
+use octarium_domain::settings::appearance::{AppearancePreference, ThemePreset};
+use octarium_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };
-use minipi_ui_theme::{self as theme, MaterialTokens, ThemePresetExt as _};
+use octarium_ui_theme::{self as theme, MaterialTokens, ThemePresetExt as _};
 
 use super::SettingsView;
 use crate::SettingsIntent;
@@ -236,7 +236,7 @@ fn modes(
         };
         let mode = *mode;
         modes = modes.child(
-            minipi_component::controls::selection_tile(
+            octarium_component::controls::selection_tile(
                 format!(
                     "appearance-mode-{}",
                     match mode {
@@ -301,7 +301,7 @@ fn swatches(
         let preset = *preset;
         let selected = theme_preset == preset;
         swatches = swatches.child(
-            minipi_component::controls::selection_tile(
+            octarium_component::controls::selection_tile(
                 format!("theme-preset-{}", preset.label()),
                 selected,
                 &tokens,
@@ -361,7 +361,7 @@ fn sample_page(
                 .v_flex()
                 .gap(px(12.))
                 .p(px(4.))
-                .child("MiniPi")
+                .child("Octarium")
                 .child(
                     div()
                         .id("settings-sample-projects")

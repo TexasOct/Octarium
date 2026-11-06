@@ -2,8 +2,8 @@
 use std::{future::Future as _, rc::Rc, time::Duration};
 
 use gpui_kit::{Context, Entity, IntoElement as _, Window, div};
-use minipi_api::{Command, CommandResult, RequestPoll};
-use minipi_component::picker::{Picker, PickerChoice, PickerOptions};
+use octarium_api::{Command, CommandResult, RequestPoll};
+use octarium_component::picker::{Picker, PickerChoice, PickerOptions};
 
 use super::super::SessionPanel;
 use crate::{i18n::message::MessageId, theme::MaterialTokens};
@@ -87,7 +87,7 @@ impl SessionPanel {
                 &MaterialTokens::current(cx),
                 self.text(MessageId::SessionAgentSelect).into(),
                 self.text(MessageId::SessionAgentNewSession).into(),
-                minipi_ui_composer::composer::setting_value("session-agent-value", value),
+                octarium_ui_composer::composer::setting_value("session-agent-value", value),
                 !enabled,
                 None,
                 window,

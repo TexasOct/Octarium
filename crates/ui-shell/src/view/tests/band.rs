@@ -123,7 +123,7 @@ fn the_band_actions_emit_the_hosts_own_requests(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn chrome_wordmark_and_current_workspace_have_local_hierarchy(cx: &mut TestAppContext) {
     use gpui_kit::{FontWeight, px, rems};
-    use minipi_ui_theme::{self as theme, AppearancePreference, MaterialTokens, ThemePreset};
+    use octarium_ui_theme::{self as theme, AppearancePreference, MaterialTokens, ThemePreset};
     let (view, cx) = bare_shell(cx);
     view.update(cx, |view, cx| {
         view.set_chrome_project(Some("很长的真实项目 Project".into()), cx);

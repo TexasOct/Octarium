@@ -4,9 +4,9 @@ Status at 2026-10-23: this parent remains active with final integration acceptan
 
 ## Ownership
 
-- `minipi-api`: neutral file / Git observation identities and snapshots. No GPUI entities, parser objects or concrete process implementation in public wire types.
-- `minipi-backend`: contained workspace file operations, repository discovery, read-only Git queries and asynchronous result ownership.
-- `minipi-ui`: retained editor, language/theme runtime resources, document preview, sidebar, graph and diff presentation.
+- `octarium-api`: neutral file / Git observation identities and snapshots. No GPUI entities, parser objects or concrete process implementation in public wire types.
+- `octarium-backend`: contained workspace file operations, repository discovery, read-only Git queries and asynchronous result ownership.
+- `octarium-ui`: retained editor, language/theme runtime resources, document preview, sidebar, graph and diff presentation.
 - Application composition: binds backend handles and user-resource preferences to the retained UI owners.
 
 ## Language and theme resources
@@ -76,7 +76,7 @@ These names describe proposed contracts, not exports already present in the proj
 - `GitDiffRequest` / `GitDiffSnapshot`: explicit comparison layer and typed text / binary / conflict / missing-base outcome.
 - `FileViewPreferences`: workspace/file identity, Source / Preview choice and manual language selection, independent of text draft versions.
 
-Public Git observation/data flow belongs to the existing `minipi-api` / backend facade pattern. Neutral dock identities belong to domain/backend snapshot owners; all GPUI adapters and render caches remain UI-owned. Translate these proposed contracts to existing public identity types before adding new duplicate IDs.
+Public Git observation/data flow belongs to the existing `octarium-api` / backend facade pattern. Neutral dock identities belong to domain/backend snapshot owners; all GPUI adapters and render caches remain UI-owned. Translate these proposed contracts to existing public identity types before adding new duplicate IDs.
 
 ## Data flow
 

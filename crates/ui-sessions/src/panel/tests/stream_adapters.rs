@@ -8,13 +8,13 @@ use crate::{
 /// Synthetic Pi fixtures must pass through their source adapter, just as wire
 /// events do in production. Presentation itself never classifies tool names.
 pub(crate) fn normalize_items(
-    mut items: Vec<minipi_domain::TimelineItem>,
-) -> Vec<minipi_domain::TimelineItem> {
+    mut items: Vec<octarium_domain::TimelineItem>,
+) -> Vec<octarium_domain::TimelineItem> {
     for item in &mut items {
-        if let minipi_domain::TimelineItem::Message(message)
-        | minipi_domain::TimelineItem::HistoryMessage(message) = item
+        if let octarium_domain::TimelineItem::Message(message)
+        | octarium_domain::TimelineItem::HistoryMessage(message) = item
         {
-            minipi_pi::tools::annotate(message);
+            octarium_pi::tools::annotate(message);
         }
     }
     items
@@ -22,22 +22,22 @@ pub(crate) fn normalize_items(
 
 pub(crate) fn apply_pi_event(
     resource: &mut SessionResource,
-    mut event: minipi_domain::session::event::SessionEvent,
+    mut event: octarium_domain::session::event::SessionEvent,
 ) {
-    use minipi_domain::session::message::{MessageDelta, MessageRole, NormalizedMessage};
+    use octarium_domain::session::message::{MessageDelta, MessageRole, NormalizedMessage};
     let original = event.clone();
     match &mut event {
-        minipi_domain::session::event::SessionEvent::MessageStart { message } => {
+        octarium_domain::session::event::SessionEvent::MessageStart { message } => {
             let state = message.state;
-            minipi_pi::tools::annotate(message);
+            octarium_pi::tools::annotate(message);
             // The event adapter already supplied the live state. Canonical
             // annotation may enrich facts, but cannot settle a start receipt.
             message.state = state;
         }
-        minipi_domain::session::event::SessionEvent::MessageEnd { message } => {
-            minipi_pi::tools::annotate(message)
+        octarium_domain::session::event::SessionEvent::MessageEnd { message } => {
+            octarium_pi::tools::annotate(message)
         }
-        minipi_domain::session::event::SessionEvent::MessageUpdate { delta } => {
+        octarium_domain::session::event::SessionEvent::MessageUpdate { delta } => {
             // Native Pi supplies the full partial assistant message. Build that
             // partial for these delta-only test fixtures, then let Pi interpret
             // its own invocation vocabulary and buffered arguments.
@@ -49,7 +49,7 @@ pub(crate) fn apply_pi_event(
                     stream.blocks.into_values().collect(),
                     serde_json::Value::Null,
                 );
-                minipi_pi::tools::annotate(&mut partial);
+                octarium_pi::tools::annotate(&mut partial);
                 *delta = MessageDelta::Batch(vec![
                     delta.clone(),
                     MessageDelta::ToolPresentations(partial.tool_presentations.clone()),
@@ -58,7 +58,7 @@ pub(crate) fn apply_pi_event(
         }
         _ => {}
     }
-    for event in minipi_pi::tools::events(event) {
+    for event in octarium_pi::tools::events(event) {
         resource.apply_session_event(event);
     }
 }

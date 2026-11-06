@@ -1,4 +1,4 @@
-use minipi_api::commands::ExtensionAnswer;
+use octarium_api::commands::ExtensionAnswer;
 
 use super::{
     CommandFeedback, ComposerMode, ConversationPhase, ExtensionMethod, ExtensionRequest, Instant,
@@ -7,8 +7,8 @@ use super::{
     resource_entity, response_event, run_next_job, settle_backend as drain_all,
 };
 
-fn image_a_payload() -> minipi_domain::session::PromptImage {
-    minipi_domain::session::PromptImage {
+fn image_a_payload() -> octarium_domain::session::PromptImage {
+    octarium_domain::session::PromptImage {
         mime_type: "image/png".into(),
         data: "YWJj".into(),
         display_name: Some("photo.png".into()),
@@ -62,7 +62,7 @@ fn delivered_prompt(
     cx: &mut gpui_kit::VisualTestContext,
     id: &SessionId,
     text: &str,
-) -> Result<minipi_api::commands::DeliveryReceipt, minipi_api::BackendError> {
+) -> Result<octarium_api::commands::DeliveryReceipt, octarium_api::BackendError> {
     assert_eq!(
         probe.controller.borrow_mut().submit_prompt(id, text, cx),
         Err(CommandFeedback::Deferred)
@@ -77,9 +77,9 @@ fn delivered_prompt(
     for _ in 0..64 {
         drain_all(probe, cx);
         match original.try_poll().unwrap() {
-            minipi_api::RequestPoll::Pending => std::thread::yield_now(),
-            minipi_api::RequestPoll::Ready(Err(error)) => return Err(error),
-            minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) => {
+            octarium_api::RequestPoll::Pending => std::thread::yield_now(),
+            octarium_api::RequestPoll::Ready(Err(error)) => return Err(error),
+            octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) => {
                 assert_eq!(&receipt.request, original.id());
                 assert_eq!(receipt.lease.session.session, *id);
                 assert_eq!(receipt.lease.generation, generation(probe, id));
@@ -130,7 +130,7 @@ fn finish_abort(probe: &super::Probe, cx: &mut gpui_kit::VisualTestContext, id: 
 
 #[gpui_kit::test]
 fn queue_clear_merges_returned_image_multiplicity_with_local_edits(cx: &mut TestAppContext) {
-    use minipi_domain::session::DraftMode;
+    use octarium_domain::session::DraftMode;
     let (p, cx) = probe(cx);
     let id = SessionId::new("image-multiplicity-clear");
     open(&p, cx, &id.0);
@@ -218,7 +218,7 @@ fn queue_clear_merges_returned_image_multiplicity_with_local_edits(cx: &mut Test
 
 #[gpui_kit::test]
 fn image_queue_clear_restores_attachments_beside_new_draft(cx: &mut TestAppContext) {
-    use minipi_domain::session::DraftMode;
+    use octarium_domain::session::DraftMode;
     let (probe, cx) = probe(cx);
     let id = SessionId::new("image-clear");
     open(&probe, cx, &id.0);
@@ -279,7 +279,7 @@ fn image_queue_clear_restores_attachments_beside_new_draft(cx: &mut TestAppConte
     push_event(
         &probe,
         RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: id.clone(),
             generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -313,7 +313,7 @@ fn image_queue_clear_restores_attachments_beside_new_draft(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn image_only_refusal_restores_the_payload_beside_new_edits(cx: &mut TestAppContext) {
-    use minipi_domain::session::DraftMode;
+    use octarium_domain::session::DraftMode;
     let (probe, cx) = probe(cx);
     let id = SessionId::new("image-refusal");
     open(&probe, cx, &id.0);
@@ -366,7 +366,7 @@ fn image_only_refusal_restores_the_payload_beside_new_edits(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn image_only_startup_retains_bytes_and_sends_once(cx: &mut TestAppContext) {
-    use minipi_domain::session::DraftMode;
+    use octarium_domain::session::DraftMode;
     let (probe, cx) = probe(cx);
     let id = SessionId::new("image-startup");
     open(&probe, cx, &id.0);
@@ -414,7 +414,7 @@ fn image_only_startup_retains_bytes_and_sends_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn image_backpressure_retries_without_erasing_replacement_attachments(cx: &mut TestAppContext) {
-    use minipi_domain::session::DraftMode;
+    use octarium_domain::session::DraftMode;
     let (probe, cx) = probe(cx);
     let id = SessionId::new("image-pressure");
     open(&probe, cx, &id.0);
@@ -503,10 +503,10 @@ fn missing_attached_transport_refuses_original_and_requires_explicit_retry(
         .original_prompt_handle(&id);
     probe.owner.runtime.lock().unwrap().send_error = None;
     drain_all(&probe, cx);
-    let minipi_api::RequestPoll::Ready(Err(error)) = original.try_poll().unwrap() else {
+    let octarium_api::RequestPoll::Ready(Err(error)) = original.try_poll().unwrap() else {
         panic!("original absent transport must have a terminal refusal");
     };
-    assert_eq!(error.code, minipi_api::ErrorCode::NotRunning);
+    assert_eq!(error.code, octarium_api::ErrorCode::NotRunning);
     assert_eq!(
         probe.owner.runtime.lock().unwrap().start_calls,
         1,
@@ -578,10 +578,10 @@ fn transport_disappearance_refuses_original_without_replay_before_explicit_retry
         .unwrap()
         .original_prompt_handle(&id);
     drain_all(&probe, cx);
-    let minipi_api::RequestPoll::Ready(Err(error)) = original.try_poll().unwrap() else {
+    let octarium_api::RequestPoll::Ready(Err(error)) = original.try_poll().unwrap() else {
         panic!("original disappeared transport must have a terminal refusal");
     };
-    assert_eq!(error.code, minipi_api::ErrorCode::NotRunning);
+    assert_eq!(error.code, octarium_api::ErrorCode::NotRunning);
     assert_eq!(
         probe.owner.runtime.lock().unwrap().start_calls,
         1,
@@ -694,7 +694,7 @@ fn continue_prompt_failure_restores_cleared_draft_but_preserves_later_edit(
             }
         );
         // B5: the pending prompt intent moved to
-        // minipi_service::prompt; a retired intent leaves no further
+        // octarium_service::prompt; a retired intent leaves no further
         // delivery attempt behind.
         let attempts = probe.owner.runtime.lock().unwrap().start_calls;
         probe.controller.borrow_mut().advance(cx);
@@ -750,7 +750,7 @@ fn continue_prompt_repeated_transport_loss_is_bounded_and_restores_unsent_text(
     resource.update(cx, |r, _| r.drafts_mut().follow_up.clear());
     drain_all(&probe, cx);
     assert!(
-        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::NotRunning)
+        matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::NotRunning)
     );
     // The original working attachment routed this submission to FollowUp.
     assert_eq!(
@@ -788,7 +788,7 @@ fn real_quarantine_deadline_restores_dirty_images_once_through_the_ui(cx: &mut T
     });
     probe.controller.borrow_mut().settings_intent(
         &id,
-        minipi_api::commands::SettingsIntent::Thinking(minipi_api::commands::ThinkingChoice(
+        octarium_api::commands::SettingsIntent::Thinking(octarium_api::commands::ThinkingChoice(
             "off".into(),
         )),
         cx,
@@ -867,7 +867,7 @@ fn real_quarantine_deadline_restores_dirty_images_once_through_the_ui(cx: &mut T
     probe.owner.worker.borrow_mut().run_once();
     assert!(matches!(
         original.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     let mut later_image = original_image.clone();
     later_image.data = "ZGVm".into();
@@ -894,7 +894,7 @@ fn real_quarantine_deadline_restores_dirty_images_once_through_the_ui(cx: &mut T
     );
     assert!(matches!(
         original.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     // Real unchanged30s prompt deadline. No synthetic clock or deadline renewal.
     while started.elapsed() < std::time::Duration::from_secs(31) {
@@ -903,7 +903,7 @@ fn real_quarantine_deadline_restores_dirty_images_once_through_the_ui(cx: &mut T
     probe.owner.worker.borrow_mut().pump();
     probe.controller.borrow_mut().adopt(cx);
     assert!(
-        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+        matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::DeadlineExceeded)
     );
     resource.read_with(cx, |r, _| {
         assert_eq!(r.drafts().prompt, "later dirty\n\nquarantined payload");
@@ -951,11 +951,11 @@ fn continue_prompt_real_sync_failure_recovers_payload_and_preserves_other_slots(
         probe.controller.borrow_mut().settings_intent(
             &id,
             if unknown {
-                minipi_api::commands::SettingsIntent::Thinking(
-                    minipi_api::commands::ThinkingChoice("off".into()),
+                octarium_api::commands::SettingsIntent::Thinking(
+                    octarium_api::commands::ThinkingChoice("off".into()),
                 )
             } else {
-                minipi_api::commands::SettingsIntent::Refresh
+                octarium_api::commands::SettingsIntent::Refresh
             },
             cx,
         );
@@ -1001,9 +1001,9 @@ fn continue_prompt_real_sync_failure_recovers_payload_and_preserves_other_slots(
                 .is_some_and(|failure| {
                     failure.code
                         == if unknown {
-                            minipi_api::ErrorCode::UnknownOutcome
+                            octarium_api::ErrorCode::UnknownOutcome
                         } else {
-                            minipi_api::ErrorCode::SynchronizationFailed
+                            octarium_api::ErrorCode::SynchronizationFailed
                         }
                 })
         }));
@@ -1051,7 +1051,7 @@ fn continue_prompt_real_sync_failure_recovers_payload_and_preserves_other_slots(
         drain_all(&probe, cx);
         assert!(matches!(
             original.try_poll().unwrap(),
-            minipi_api::RequestPoll::Ready(Err(_))
+            octarium_api::RequestPoll::Ready(Err(_))
         ));
         assert_eq!(
             resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
@@ -1194,7 +1194,7 @@ fn a_contended_supervisor_lock_defers_a_prompt_and_retries_it_once(cx: &mut Test
         probe.controller.borrow_mut().adopt(cx);
         assert!(matches!(
             original.try_poll().unwrap(),
-            minipi_api::RequestPoll::Pending
+            octarium_api::RequestPoll::Pending
         ));
         assert_eq!(
             resource.read_with(cx, |resource, _| resource.drafts().prompt.clone()),
@@ -1220,12 +1220,12 @@ fn a_contended_supervisor_lock_defers_a_prompt_and_retries_it_once(cx: &mut Test
         drain_all(&probe, cx);
         if matches!(
             original.try_poll().unwrap(),
-            minipi_api::RequestPoll::Ready(_)
+            octarium_api::RequestPoll::Ready(_)
         ) {
             break;
         }
     }
-    let minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) =
+    let octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) =
         original.try_poll().unwrap()
     else {
         panic!("original held prompt must reach actual delivery");
@@ -1268,7 +1268,7 @@ fn an_accepted_prompt_is_never_replayed_after_the_runtime_exits(cx: &mut TestApp
     push_event(
         &probe,
         RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: id.clone(),
             generation: runtime_generation,
             kind: RuntimeEventKind::Exited { code: Some(0) },
@@ -1474,7 +1474,7 @@ fn a_refused_send_keeps_the_draft_and_registers_no_pending_request(cx: &mut Test
         .original_prompt_handle(&id);
     drain_all(&probe, cx);
     assert!(
-        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Backpressure)
+        matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Backpressure)
     );
     assert_eq!(
         probe.controller.borrow().feedback(&id),
@@ -1486,7 +1486,7 @@ fn a_refused_send_keeps_the_draft_and_registers_no_pending_request(cx: &mut Test
     );
     let controller = probe.controller.borrow();
     // B5: the in-flight request table moved to
-    // minipi_sessions::service::RuntimeService; the runtime spy shows
+    // octarium_sessions::service::RuntimeService; the runtime spy shows
     // which commands the Backend actually delivered.
     let command_types = probe
         .owner
@@ -1537,14 +1537,14 @@ fn a_busy_runtime_mutex_reports_feedback_instead_of_blocking(cx: &mut TestAppCon
     probe.controller.borrow_mut().adopt(cx);
     assert!(matches!(
         original.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     cx.update(|window, cx| window.render_frame(cx));
     resource.update(cx, |r, _| r.drafts_mut().prompt = "later edit".into());
     drop(guard);
     drain_all(&probe, cx);
     assert!(
-        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(ref receipt))) if &receipt.request == original.id())
+        matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(ref receipt))) if &receipt.request == original.id())
     );
     assert_eq!(resource_entity(&probe, &id).entity_id(), identity);
     assert_eq!(
@@ -1576,8 +1576,8 @@ fn rename_sends_set_session_name_and_applies_the_new_name(cx: &mut TestAppContex
         .owner
         .backend
         .handle()
-        .command(minipi_api::Command::RenameSession {
-            session: minipi_api::SessionKey {
+        .command(octarium_api::Command::RenameSession {
+            session: octarium_api::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: id.clone(),
             },
@@ -1589,7 +1589,7 @@ fn rename_sends_set_session_name_and_applies_the_new_name(cx: &mut TestAppContex
     }
     assert!(matches!(
         rename.try_poll().unwrap(),
-        minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+        octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
     ));
     assert_eq!(
         resource.read_with(cx, |r, _| r.summary().name.clone()),

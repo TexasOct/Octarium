@@ -1,6 +1,6 @@
-# MiniPi 设计规范
+# Octarium 设计规范
 
-本文是 MiniPi 固定的产品设计与样式约束入口，适用于新增界面、组件开发、
+本文是 Octarium 固定的产品设计与样式约束入口，适用于新增界面、组件开发、
 样式修改和 UI 评审。当前共享基础层以最新 Quiet 为视觉目标，让同一类视觉调整
 在共同入口完成；这不表示全部页面和局部覆盖已经迁移。
 
@@ -10,14 +10,14 @@
 
 ## 1. 设计方向
 
-MiniPi 是面向本地 Pi 会话的桌面工作区。会话阅读与输入是主要任务，文件、
+Octarium 是面向本地 Pi 会话的桌面工作区。会话阅读与输入是主要任务，文件、
 终端和子代理是围绕当前工作展开的辅助能力。
 
 - **原生桌面优先。** 保持窗口操作、键盘路径、菜单、持久导航和可调整面板。
 - **安静、清晰、精确。** 优先通过排版、分组、对齐和留白建立层级，克制使用
   强调色、边框、阴影和容器。
 - **内容优先。** 主要工作区获得剩余空间；辅助信息保持可扫描，不抢占主任务。
-- **复用先于创造。** 优先组合现有 GPUI Kit 控件与 MiniPi 组件。
+- **复用先于创造。** 优先组合现有 GPUI Kit 控件与 Octarium 组件。
 - **语义先于取值。** 同一职责使用同一 token；相同数值不代表相同职责。
 - **状态必须可见。** 用户应能区分悬停、按下、焦点、选中、禁用、加载和失败。
 
@@ -129,11 +129,11 @@ GPUI 中圆角父级不自动裁切子背景。裁切方案不得隐藏键盘焦
 | [pane_tabs](crates/ui-component/src/pane_tabs.rs) | 已采用的 Dock 标签/标签条配方，以及尚未生产采用的侧栏配方 | 标签身份、选择、滚动、拖放和面板行为 |
 | [dialog](crates/ui-component/src/dialog.rs) | 弹窗表面和确认内容布局 | 模态状态、回调、焦点、关闭与结果处理 |
 
-**高频控件必须通过 `minipi-component` 构造后再供功能界面使用。** 功能层可以
+**高频控件必须通过 `octarium-component` 构造后再供功能界面使用。** 功能层可以
 引用 Kit 控件类型以满足签名和协议，但不直接调用 Button、Input、Textarea、
 Tooltip、HoverCard、Popover、PopupMenu、ContextMenu、Tab、Tabs 的原始构造器，
 也不导入 Kit 的 DropdownMenu／ContextMenuExt attachment trait。
-菜单 attachment trait 使用 `minipi_component::menu` 提供的版本。
+菜单 attachment trait 使用 `octarium_component::menu` 提供的版本。
 这条边界由 `ui_architecture` 测试检查，新增界面与共享组合组件同样适用；
 原始构造只允许出现在上述五个基础入口模块中，包括 Tab/Tabs 的 `pane_tabs`。
 

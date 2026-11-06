@@ -1,14 +1,14 @@
 //! Child evidence uses the same message and execution adapters as the parent.
 //! Consumers receive typed facts; raw envelopes remain Copy/source evidence.
-use minipi_domain::session::{
+use octarium_domain::session::{
     event::SessionEvent,
     message::{ContentBlock, MessageDuration},
     subagents::{observation::*, *},
 };
 fn normalize_evidence(
-    message: &minipi_domain::session::subagents::InspectionMessage,
-) -> minipi_domain::session::message::NormalizedMessage {
-    use minipi_domain::session::subagents::InspectionMessageKind;
+    message: &octarium_domain::session::subagents::InspectionMessage,
+) -> octarium_domain::session::message::NormalizedMessage {
+    use octarium_domain::session::subagents::InspectionMessageKind;
     if let Some(raw) = &message.raw_message {
         return crate::protocol::normalize_message(raw.clone());
     }
@@ -233,7 +233,7 @@ pub(crate) fn locate_history(history: Option<&mut ChildSessionHistory>, source: 
     if path.len() <= 16384 && std::path::Path::new(path).is_absolute() {
         history.locator = Some(ChildHistorySource {
             path: path.into(),
-            session: minipi_domain::SessionId(id.into()),
+            session: octarium_domain::SessionId(id.into()),
         });
     }
 }

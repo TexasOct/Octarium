@@ -1,7 +1,7 @@
 //! Settlement observation and automatic exact-stop admission.
 use std::time::Instant;
 
-use minipi_api::requests::RequestPhase;
+use octarium_api::requests::RequestPhase;
 
 use super::LocalBackendWorker;
 use crate::{

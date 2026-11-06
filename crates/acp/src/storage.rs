@@ -2,7 +2,7 @@
 //! lifetime of a conversation. Closing the owner removes its private database.
 use std::sync::Mutex;
 
-use minipi_domain::session::history::{EntryMeta, SessionEntry};
+use octarium_domain::session::history::{EntryMeta, SessionEntry};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -135,7 +135,7 @@ impl Store {
             .id
             .as_deref()
             .ok_or("ACP history entry has no identity")?;
-        let minipi_domain::session::history::SessionEntryKind::Message(message) = &entry.kind
+        let octarium_domain::session::history::SessionEntryKind::Message(message) = &entry.kind
         else {
             return Err("ACP retained a non-message history entry".into());
         };
@@ -152,7 +152,7 @@ impl Store {
     pub(crate) fn put_message(
         &self,
         id: &str,
-        message: &minipi_domain::session::message::NormalizedMessage,
+        message: &octarium_domain::session::message::NormalizedMessage,
     ) -> Result<(), String> {
         self.put("messages", id, &crate::history::encode(message))
     }
@@ -160,7 +160,7 @@ impl Store {
     pub(crate) fn message(
         &self,
         id: &str,
-    ) -> Result<Option<minipi_domain::session::message::NormalizedMessage>, String> {
+    ) -> Result<Option<octarium_domain::session::message::NormalizedMessage>, String> {
         self.get::<Value>("messages", id)?
             .map(|raw| {
                 let meta = EntryMeta::new(Some(id.to_owned()), None, None, raw);
@@ -170,7 +170,7 @@ impl Store {
                     .into_iter()
                     .next()
                     .ok_or_else(|| "Missing ACP message".to_owned())?;
-                let minipi_domain::session::history::SessionEntryKind::Message(mut message) =
+                let octarium_domain::session::history::SessionEntryKind::Message(mut message) =
                     entry.kind
                 else {
                     return Err("Invalid ACP message".into());

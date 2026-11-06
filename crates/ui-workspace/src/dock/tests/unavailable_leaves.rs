@@ -57,11 +57,11 @@ fn unavailable_saved_keys_per_name_locale_and_identity_preflight(cx: &mut TestAp
     });
     let area = captured.borrow_mut().take().unwrap();
     let mut dock = WorkspaceDockHandle::from_area_with_placeholders(area.clone(), config);
-    let session = minipi_domain::workspace::WorkspacePanelPayload::Session(
-        minipi_domain::SessionId::new("pending"),
+    let session = octarium_domain::workspace::WorkspacePanelPayload::Session(
+        octarium_domain::SessionId::new("pending"),
     );
-    let file = minipi_domain::workspace::WorkspacePanelPayload::File(
-        minipi_domain::workspace::WorkspaceFileId::new("pending.rs").unwrap(),
+    let file = octarium_domain::workspace::WorkspacePanelPayload::File(
+        octarium_domain::workspace::WorkspaceFileId::new("pending.rs").unwrap(),
     );
     let future = |name: &str| PanelState {
         panel_name: name.into(),
@@ -71,8 +71,8 @@ fn unavailable_saved_keys_per_name_locale_and_identity_preflight(cx: &mut TestAp
         ),
     };
     let leaves = vec![
-        minipi_ui_framework::encode_panel_state(&session),
-        minipi_ui_framework::encode_panel_state(&file),
+        octarium_ui_framework::encode_panel_state(&session),
+        octarium_ui_framework::encode_panel_state(&file),
         future("First 中文"),
         future("Second 😀"),
     ];

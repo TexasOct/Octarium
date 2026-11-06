@@ -32,7 +32,7 @@ General command/skill queue work remains a [design with open scope](research/que
 ### Source-owned payload correspondence
 
 - `domain::session::message::PayloadCoverage` records adapter-proved normalization, opaque additional values and full-source ownership. Unknown full envelopes reuse `NormalizedMessage.raw`; no second whole-envelope copy is stored by the proof. Additional values share an immutable `Arc` slice.
-- `minipi-pi/src/protocol/coverage.rs` owns Pi content/envelope correspondence and remaining-field decomposition. Both live message normalization and saved/history normalization use it. The adapter clones unrepresented fields only, not a whole content map just to delete its text/image data.
+- `octarium-pi/src/protocol/coverage.rs` owns Pi content/envelope correspondence and remaining-field decomposition. Both live message normalization and saved/history normalization use it. The adapter clones unrepresented fields only, not a whole content map just to delete its text/image data.
 - The production UI no longer decodes `role/type/content/summary/details` to determine envelope ownership. It consumes neutral proof. Visible ordinary user/assistant records with unsupported content stay inspectable through an adapter-declared full-envelope fallback; hidden records stay hidden.
 - Nine source-codec tests moved from UI to Pi, with live/saved and unknown controls added. Neutral UI fixtures deliberately use a different source envelope. No real non-Pi driver is claimed.
 - Source-only/metadata-only records keep their previous hidden-row policy. This slice does not automatically make every `additional` value a new transcript operation.
@@ -61,7 +61,7 @@ No SDK/provider call, actual desktop window or Pi history rewrite was needed. Th
 
 ## Verification
 
-Complete local logs are outside the repository under `/tmp/minipi-information-native-20261026/`. Counts apply to the checked working tree, not future changes or native OS behavior.
+Complete local logs are outside the repository under `/tmp/octarium-information-native-20261026/`. Counts apply to the checked working tree, not future changes or native OS behavior.
 
 | Gate | Result / log |
 | --- | --- |
@@ -89,7 +89,7 @@ Commands use locked/offline Cargo, one job and one test thread. Test relocation 
 - The Markdown dual-code Copy fixture dragged code-card padding. The failure reproduced at the previous 320/240 limits. Correcting endpoints to actual rem-based code insets preserved exact dual-source, scroll and mutation assertions. Production selection was not replaced by a test shortcut.
 - A background custom message preserves a Settled/Idle parent under current domain/backend routing. Its test now verifies that state **and** retained visible custom content rather than incorrectly expecting Assistant Streaming.
 - New horizontal access first failed the real range test; unwrapped direct text now owns intrinsic width. The test dispatches actual wheel input and proves the text shifted; it does not merely check `overflow_x_scroll` was called.
-- A temporary stale `ui-app/search` missing-module cascade was checked against an existing concurrent module and successful `minipi-ui-app --all-targets` compilation. It was marked stale rather than overwritten; a declaration comment triggered the edit-path refresh. No search behavior was implemented here.
+- A temporary stale `ui-app/search` missing-module cascade was checked against an existing concurrent module and successful `octarium-ui-app --all-targets` compilation. It was marked stale rather than overwritten; a declaration comment triggered the edit-path refresh. No search behavior was implemented here.
 - A final remount test caught window-keyed reading preferences being lost when the group unmounted. Preferences now live with the prepared payload, with a mount bridge for revisions. Actual close/reopen and later source revision tests both pass.
 - A local command initially timed out during the combined test batch; no completion was inferred. The complete Sessions run was restarted serially with an adequate limit and its zero exit retained.
 

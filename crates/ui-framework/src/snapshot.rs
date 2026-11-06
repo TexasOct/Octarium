@@ -4,7 +4,7 @@ use gpui_kit::{
     component::dock::{DockAreaState, DockPlacement, DockState, PanelInfo, PanelState},
     px,
 };
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
     WorkspacePanelPayload, encode_panel_payload,
 };

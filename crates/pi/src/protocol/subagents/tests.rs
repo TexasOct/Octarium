@@ -1,4 +1,4 @@
-use minipi_domain::session::projection::{ConversationSnapshot, ConversationState};
+use octarium_domain::session::projection::{ConversationSnapshot, ConversationState};
 use serde_json::json;
 
 use super::*;
@@ -8,13 +8,13 @@ use crate::protocol::{DecodedRecord, PiEvent, decode_record};
 fn inventory_requires_extension_source_and_request_ids_survive_recreation() {
     assert_eq!(
         observation::has_inspection_command(
-            &json!({"commands":[{"name":"minipi-subagents-inspect","source":"extension","future":true}]})
+            &json!({"commands":[{"name":"octarium-subagents-inspect","source":"extension","future":true}]})
         ),
         Ok(true)
     );
     assert_eq!(
         observation::has_inspection_command(
-            &json!({"commands":[{"name":"minipi-subagents-inspect","source":"skill"}]})
+            &json!({"commands":[{"name":"octarium-subagents-inspect","source":"skill"}]})
         ),
         Ok(false)
     );

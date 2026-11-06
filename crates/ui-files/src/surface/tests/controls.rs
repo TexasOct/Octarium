@@ -18,7 +18,7 @@ use gpui_kit::{
     AppContext as _, Context, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _,
     TestAppContext, Window, test::TestWindowExt as _,
 };
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use crate::client::*;
 
@@ -85,9 +85,9 @@ impl FilePolicyFactory for HeldFactory {
 }
 struct Factory(Arc<AtomicUsize>);
 #[derive(Default)]
-struct HeldSyntax(Mutex<Vec<minipi_ui_syntax::SyntaxReply>>);
-impl minipi_ui_syntax::SyntaxDispatch for HeldSyntax {
-    fn deliver(&self, reply: minipi_ui_syntax::SyntaxReply) {
+struct HeldSyntax(Mutex<Vec<octarium_ui_syntax::SyntaxReply>>);
+impl octarium_ui_syntax::SyntaxDispatch for HeldSyntax {
+    fn deliver(&self, reply: octarium_ui_syntax::SyntaxReply) {
         self.0.lock().unwrap().push(reply);
     }
 }
@@ -280,12 +280,12 @@ async fn surface_hydration_installs_tickets_without_load_and_keeps_delivery_orde
         )
     });
     let incarnation = files.owner.read_with(cx, |owner, _| owner.incarnations[&a]);
-    let registry = minipi_ui_syntax::ResourceRegistry::bundled().unwrap();
+    let registry = octarium_ui_syntax::ResourceRegistry::bundled().unwrap();
     let parser_delivery = Arc::new(HeldSyntax::default());
     let resources_dir = tempfile::tempdir().unwrap();
     let service = cx.update(|window, cx| {
         cx.new(|cx| {
-            minipi_ui_syntax::SyntaxResources::new(
+            octarium_ui_syntax::SyntaxResources::new(
                 registry,
                 resources_dir.path().to_path_buf(),
                 window,
@@ -301,7 +301,7 @@ async fn surface_hydration_installs_tickets_without_load_and_keeps_delivery_orde
             .configure_syntax_with_dispatch(
                 std::path::PathBuf::from("/workspace"),
                 service.clone(),
-                minipi_ui_syntax::SyntaxAppearance::default(),
+                octarium_ui_syntax::SyntaxAppearance::default(),
                 parser_delivery.clone(),
                 window,
                 cx,
@@ -311,7 +311,7 @@ async fn surface_hydration_installs_tickets_without_load_and_keeps_delivery_orde
         files.configure_syntax(
             std::path::PathBuf::from("/workspace"),
             service.clone(),
-            minipi_ui_syntax::SyntaxAppearance {
+            octarium_ui_syntax::SyntaxAppearance {
                 dark: true,
                 dark_theme: Some("missing-theme".into()),
                 light_theme: None,
@@ -449,7 +449,7 @@ async fn surface_hydration_installs_tickets_without_load_and_keeps_delivery_orde
         files.configure_syntax(
             std::path::PathBuf::from("/workspace"),
             service.clone(),
-            minipi_ui_syntax::SyntaxAppearance::default(),
+            octarium_ui_syntax::SyntaxAppearance::default(),
             window,
             cx,
         );
@@ -1384,7 +1384,7 @@ fn stock_root_open_alias_mounts_same_input_and_accepts_real_typing(cx: &mut Test
         Some(0)
     );
     cx.update(|window, cx| {
-        files.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx);
+        files.set_locale(octarium_domain::settings::locale::SupportedLocale::ZhCn, cx);
         window.render_frame(cx);
         assert_eq!(window.find("file-search-query").label(), Some("查找"));
         window.click("file-search-case", cx);
@@ -1627,7 +1627,7 @@ fn markdown_preview_retains_live_draft_selection_scroll_and_undo(cx: &mut TestAp
         assert!(
             matches!(
                 resource.prepared_diagram("graph TD\nA-->B"),
-                Some(minipi_ui_text::markdown::preview::DiagramResult::Ready { .. })
+                Some(octarium_ui_text::markdown::preview::DiagramResult::Ready { .. })
             ),
             "preview must render the current unsaved draft"
         );

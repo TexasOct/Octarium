@@ -8,7 +8,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_domain::session::message::MessageRole;
+use octarium_domain::session::message::MessageRole;
 
 use super::{
     image_tile::{ImageTile, Presentation},
@@ -182,13 +182,13 @@ pub(crate) fn prose_row_with_images(
                     .text_size(gpui_kit::rems(1.))
                     .line_height(gpui_kit::rems(20. / 14.))
                     .text_color(tokens.on_surface)
-                    .child(minipi_ui_text::render_plain(
+                    .child(octarium_ui_text::render_plain(
                         "user-message-text".into(),
                         document.source().clone(),
                     ))
                     .into_any_element()
             } else if block.literal_json {
-                minipi_ui_text::markdown::render_literal_shared(
+                octarium_ui_text::markdown::render_literal_shared(
                     document.key(),
                     document.source().clone(),
                     tokens,
@@ -196,7 +196,7 @@ pub(crate) fn prose_row_with_images(
                 )
                 .into_any_element()
             } else if let Some(context) = &block.markdown_context {
-                minipi_ui_text::markdown::render_fragment_shared(
+                octarium_ui_text::markdown::render_fragment_shared(
                     document.key(),
                     document.source().clone(),
                     context.clone(),

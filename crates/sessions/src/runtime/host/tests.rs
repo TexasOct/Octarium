@@ -24,11 +24,11 @@ fn identical_queue_images_consume_steering_before_follow_up() {
     );
     host.prompt_response("follow", true, true);
     host.prompt_response("steer", true, true);
-    let message = minipi_domain::session::message::NormalizedMessage::new(
-        minipi_domain::session::message::MessageRole::User,
+    let message = octarium_domain::session::message::NormalizedMessage::new(
+        octarium_domain::session::message::MessageRole::User,
         vec![
-            minipi_domain::session::message::ContentBlock::Text("same".into()),
-            minipi_domain::session::message::ContentBlock::Image {
+            octarium_domain::session::message::ContentBlock::Text("same".into()),
+            octarium_domain::session::message::ContentBlock::Image {
                 mime_type: Some(image.mime_type.clone()),
                 data: Some(image.data.to_string()),
             },
@@ -46,7 +46,7 @@ fn identical_queue_images_consume_steering_before_follow_up() {
 
 #[test]
 fn prompt_custody_uses_only_complete_normalized_user_payloads() {
-    use minipi_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
+    use octarium_domain::session::message::{ContentBlock, MessageRole, NormalizedMessage};
     let mut host = SessionRuntimeHost::<()>::default();
     host.retain_prompt(
         "accepted".into(),

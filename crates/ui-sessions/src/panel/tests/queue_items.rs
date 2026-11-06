@@ -180,10 +180,10 @@ fn painted_queue_controls_dispatch_exact_identity_and_keep_visible_unsent_input(
 fn paused_queue_resume_is_explicit_identity_bound_and_keeps_the_editor_draft(
     cx: &mut TestAppContext,
 ) {
-    use minipi_agent_protocol::{
+    use octarium_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentObservation, SessionSelection, SessionSettingsFacts,
     };
-    use minipi_domain::session::queue::{QueuePauseReason, QueueState};
+    use octarium_domain::session::queue::{QueuePauseReason, QueueState};
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.resource.attach_runtime(7).unwrap();
     source.resource.set_runtime_state(RuntimeState::Idle);
@@ -194,7 +194,7 @@ fn paused_queue_resume_is_explicit_identity_bound_and_keeps_the_editor_draft(
     });
     source.resource.settings.runtime_confirmed = true;
     source.input_capabilities = Some(
-        minipi_api::snapshots::InputCapabilities::new(false, true, true).with_queue_resume(true),
+        octarium_api::snapshots::InputCapabilities::new(false, true, true).with_queue_resume(true),
     );
     source.resource.route_runtime_event(AgentEnvelope {
         session_id: source.resource.summary().id.clone(),
@@ -209,7 +209,7 @@ fn paused_queue_resume_is_explicit_identity_bound_and_keeps_the_editor_draft(
         r.settings().unwrap().confirmed_lease.clone().unwrap()
     });
     let target = QueueTarget {
-        item: Some(minipi_api::identity::QueueItemId::new(
+        item: Some(octarium_api::identity::QueueItemId::new(
             lease,
             std::num::NonZeroU64::new(1).unwrap(),
         )),

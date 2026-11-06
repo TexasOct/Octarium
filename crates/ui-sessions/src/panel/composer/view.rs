@@ -180,7 +180,7 @@ struct ComposerRender<'a> {
     has_draft: bool,
     send_enabled: bool,
     images_available: bool,
-    input_error: Option<minipi_domain::session::prompt::PromptInputError>,
+    input_error: Option<octarium_domain::session::prompt::PromptInputError>,
     queue_busy: bool,
     completion: gpui_kit::AnyElement,
     queue: gpui_kit::AnyElement,
@@ -268,11 +268,11 @@ fn render_composer(
             )
         })
         .child(
-            minipi_ui_composer::composer::InputArea::new(tokens)
+            octarium_ui_composer::composer::InputArea::new(tokens)
                 .toolbar_id("session-composer-toolbar")
                 .attachments_opt(attachments)
                 .leading(
-                    minipi_ui_composer::composer::toolbar_action(
+                    octarium_ui_composer::composer::toolbar_action(
                         "session-attach-images",
                         gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Paperclip)
                             .size(theme::typography::INTERFACE_ICON),
@@ -295,11 +295,11 @@ fn render_composer(
                         .child(context)
                         .when(active_generation, |this| {
                             this.child(
-                                minipi_ui_composer::composer::round_action(
+                                octarium_ui_composer::composer::round_action(
                                     "session-stop",
                                     locale.text(MessageId::SessionStopAccessibility),
                                     locale.text(MessageId::SessionStop),
-                                    minipi_ui_composer::composer::ActionTone::DangerOutline,
+                                    octarium_ui_composer::composer::ActionTone::DangerOutline,
                                 )
                                 .disabled(!stop_enabled)
                                 .child(
@@ -324,7 +324,7 @@ fn render_composer(
                         })
                         .when(has_draft || !active_generation, |actions| {
                             actions.child(
-                                minipi_ui_composer::composer::round_action(
+                                octarium_ui_composer::composer::round_action(
                                     "session-composer-send",
                                     locale.text(if let Some(error) = input_error {
                                         crate::input_policy::input_error_message(error)
@@ -342,7 +342,7 @@ fn render_composer(
                                     } else {
                                         MessageId::SessionSendHint
                                     }),
-                                    minipi_ui_composer::composer::ActionTone::Primary,
+                                    octarium_ui_composer::composer::ActionTone::Primary,
                                 )
                                 .disabled(!send_enabled || queue_busy)
                                 .child(
@@ -369,7 +369,7 @@ fn render_composer(
                         .id("session-composer-input")
                         .test_support()
                         .capture_any_mouse_down(|_, window, cx| {
-                            minipi_component::selector::dismiss_before_input(window, cx);
+                            octarium_component::selector::dismiss_before_input(window, cx);
                         })
                         .on_mouse_down(
                             gpui_kit::MouseButton::Left,
@@ -386,7 +386,7 @@ fn render_composer(
                         .w_full()
                         .min_w_0()
                         .child(
-                            minipi_ui_composer::composer::textarea(editor, cx)
+                            octarium_ui_composer::composer::textarea(editor, cx)
                                 .on_paste({
                                     let weak = events;
                                     move |item, _, cx| {

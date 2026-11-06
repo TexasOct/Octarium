@@ -1,9 +1,9 @@
 //! Pi active child transport and bounded command discovery normalization.
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCommandError, AgentRuntimeHost, Receipt, SessionIntent, SubagentAction, SubagentObserver,
     response::{AgentCommand, CommandInventory},
 };
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     session::subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
 };
@@ -13,7 +13,7 @@ use crate::{process::RuntimeSupervisor, protocol::subagents as wire};
 pub fn encode_action(action: &SubagentAction) -> Result<serde_json::Value, AgentCommandError> {
     match action {
         SubagentAction::Refresh => {
-            Ok(serde_json::json!({"type":"prompt","message":"/minipi-subagents-observe"}))
+            Ok(serde_json::json!({"type":"prompt","message":"/octarium-subagents-observe"}))
         }
         SubagentAction::Inspect(SubagentInspectionRequest::Observation(request)) => {
             wire::observation::inspection_command(request)
@@ -112,9 +112,9 @@ pub fn command_inventory(data: &serde_json::Value) -> Result<CommandInventory, S
             .unwrap_or("extension");
         if active_valid && source == "extension" {
             match name {
-                "minipi-subagents-observe" => inventory.subagents.refresh = true,
-                "minipi-subagents-inspect" => inventory.subagents.inspect = true,
-                "minipi-subagents-steer" => inventory.subagents.steer = true,
+                "octarium-subagents-observe" => inventory.subagents.refresh = true,
+                "octarium-subagents-inspect" => inventory.subagents.inspect = true,
+                "octarium-subagents-steer" => inventory.subagents.steer = true,
                 _ => {}
             }
         }
@@ -137,13 +137,13 @@ mod tests {
 
     use super::*;
 
-    fn target() -> minipi_domain::session::subagents::observation::ObservationTarget {
+    fn target() -> octarium_domain::session::subagents::observation::ObservationTarget {
         serde_json::from_value(json!({"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"opaque run / 空格","nodeId":"node:0","epoch":"epoch-2"})).unwrap()
     }
     #[test]
     fn bounded_discovery_requires_explicit_extension_authority() {
         for source in ["prompt", "skill", "extension"] {
-            let data = json!({"commands":[{"name":"minipi-subagents-steer","source":source}]});
+            let data = json!({"commands":[{"name":"octarium-subagents-steer","source":source}]});
             let result = command_inventory(&data).unwrap();
             assert_eq!(result.subagents.steer, source == "extension");
             assert!(!result.subagents.inspect);
@@ -156,7 +156,7 @@ mod tests {
                 .is_empty()
         );
         assert!(command_inventory(&json!({"commands":[{"name":"bad name"}]})).is_err());
-        assert!(!command_inventory(&json!({"commands":[{"name":"minipi-subagents-steer","source":"extension"},{"name":"legacy-no-source"}]})).unwrap().subagents.steer);
+        assert!(!command_inventory(&json!({"commands":[{"name":"octarium-subagents-steer","source":"extension"},{"name":"legacy-no-source"}]})).unwrap().subagents.steer);
         assert!(
             command_inventory(
                 &json!({"commands":vec![json!({"name":"ok","source":"extension"});4097]})
@@ -177,7 +177,7 @@ mod tests {
         let encoded = wire["message"]
             .as_str()
             .unwrap()
-            .strip_prefix("/minipi-subagents-steer ")
+            .strip_prefix("/octarium-subagents-steer ")
             .unwrap();
         let decoded: ObservationSteerRequest = serde_json::from_slice(
             &base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -220,13 +220,13 @@ mod tests {
         );
         let id = SessionId::new("owner");
         let mut launch =
-            minipi_agent_protocol::AgentLaunchRequest::new(id.clone(), directory.path());
+            octarium_agent_protocol::AgentLaunchRequest::new(id.clone(), directory.path());
         launch.storage_root = Some(directory.path().join("sessions"));
         AgentRuntimeHost::start(&mut host, launch).unwrap();
         let port =
             AgentRuntimeHost::subagents(&mut host).expect("declared active capability has a port");
         let discovery = port.discover(&id).unwrap();
-        let observed = minipi_domain::session::subagents::observation::ObservationInspectRequest {
+        let observed = octarium_domain::session::subagents::observation::ObservationInspectRequest {
             request_id: "observed-exact".into(),
             target: target(),
             limit: 7,
@@ -258,8 +258,8 @@ mod tests {
         let mut commands = Vec::new();
         while commands.len() < 4 {
             for event in AgentRuntimeHost::poll(&mut host) {
-                if let minipi_agent_protocol::AgentEvent::Session(
-                    minipi_domain::session::event::SessionEvent::Unknown { raw, .. },
+                if let octarium_agent_protocol::AgentEvent::Session(
+                    octarium_domain::session::event::SessionEvent::Unknown { raw, .. },
                 ) = event.kind
                 {
                     commands.push(raw);

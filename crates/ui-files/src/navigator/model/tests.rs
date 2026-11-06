@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::{FileNodeState, FilesTreeModel, FilesTreePath};
 use crate::{

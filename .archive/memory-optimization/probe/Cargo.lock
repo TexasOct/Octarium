@@ -75,15 +75,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "minipi-api"
+name = "octarium-api"
 version = "0.1.0"
 dependencies = [
- "minipi-domain",
+ "octarium-domain",
  "serde",
 ]
 
 [[package]]
-name = "minipi-domain"
+name = "octarium-domain"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -91,11 +91,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "minipi-memory-probe"
+name = "octarium-memory-probe"
 version = "0.1.0"
 dependencies = [
- "minipi-api",
- "minipi-domain",
+ "octarium-api",
+ "octarium-domain",
  "serde_json",
  "sha2",
 ]

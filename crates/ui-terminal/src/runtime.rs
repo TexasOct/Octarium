@@ -63,7 +63,7 @@ pub trait TerminalFactory: Send + 'static {
     type Runtime: TerminalRuntime;
     fn with_agent(
         self,
-        _kind: minipi_api::terminal_agents::TerminalAgentKind,
+        _kind: octarium_api::terminal_agents::TerminalAgentKind,
     ) -> Result<Self, String>
     where
         Self: Sized,
@@ -73,14 +73,14 @@ pub trait TerminalFactory: Send + 'static {
     /// Exact cold restart; the implementation must not substitute Last or a fresh session.
     fn with_restore(
         self,
-        _restore: minipi_api::terminal_agents::TerminalAgentRestore,
+        _restore: octarium_api::terminal_agents::TerminalAgentRestore,
     ) -> Result<Self, String>
     where
         Self: Sized,
     {
         Err("terminal agent resume is unavailable".into())
     }
-    fn logging_context(&self) -> Option<(minipi_logging::Logger, minipi_logging::LogContext)> {
+    fn logging_context(&self) -> Option<(octarium_logging::Logger, octarium_logging::LogContext)> {
         None
     }
     fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String>;
@@ -94,7 +94,7 @@ pub trait TerminalFactory: Send + 'static {
 }
 pub trait TerminalRuntime: Send + Sync + 'static {
     type Events: EventListener;
-    fn agent_snapshot(&self) -> Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>> {
+    fn agent_snapshot(&self) -> Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>> {
         None
     }
     fn with_term<T>(&self, read: impl FnOnce(&mut Term<Self::Events>) -> T) -> T;

@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, fs};
 
-use minipi_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
+use octarium_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
 use serde_json::{Value, json};
 
 use super::{
@@ -25,7 +25,7 @@ impl TerminalAgentAdapter for OpenCode {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "opencode",
-            env_override: "MINIPI_OPENCODE_BIN",
+            env_override: "OCTARIUM_OPENCODE_BIN",
         }
     }
 
@@ -40,7 +40,7 @@ impl TerminalAgentAdapter for OpenCode {
         fs::create_dir(&plugin).map_err(|e| e.to_string())?;
         fs::write(
             plugin.join("package.json"),
-            r#"{"name":"minipi-terminal-observer","type":"module","exports":{"./server":"./server.js","./tui":"./tui.js"}}"#,
+            r#"{"name":"octarium-terminal-observer","type":"module","exports":{"./server":"./server.js","./tui":"./tui.js"}}"#,
         )
         .map_err(|e| e.to_string())?;
         fs::write(
@@ -56,8 +56,8 @@ impl TerminalAgentAdapter for OpenCode {
         let socket = launch.socket().as_os_str().to_owned();
         let token = launch.token().to_owned();
         launch.environment().extend([
-            ("MINIPI_OPENCODE_OBSERVER_SOCKET".into(), socket),
-            ("MINIPI_OPENCODE_OBSERVER_TOKEN".into(), token.into()),
+            ("OCTARIUM_OPENCODE_OBSERVER_SOCKET".into(), socket),
+            ("OCTARIUM_OPENCODE_OBSERVER_TOKEN".into(), token.into()),
         ]);
         let mut config = std::env::var("OPENCODE_CONFIG_CONTENT")
             .ok()
@@ -106,7 +106,7 @@ impl TerminalAgentAdapter for OpenCode {
         // --session creates missing IDs. The native TUI router only opens an
         // existing session and reports a missing selection without creating it.
         environment.push((
-            "MINIPI_OPENCODE_RESUME_SESSION".into(),
+            "OCTARIUM_OPENCODE_RESUME_SESSION".into(),
             ensure_resume_id(target)?.into(),
         ));
         Ok(())
@@ -154,7 +154,7 @@ impl TerminalAgentAdapter for OpenCode {
 
 #[cfg(test)]
 mod tests {
-    use minipi_api::terminal_agents::TerminalAgentKind;
+    use octarium_api::terminal_agents::TerminalAgentKind;
 
     use super::*;
     use crate::adapter::{adapter, resume};

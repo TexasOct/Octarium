@@ -1,13 +1,13 @@
 //! Direct overview/child registrations over retained Subagents surfaces.
 use gpui_kit::{App, Entity, SharedString};
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     workspace::{
         AGENT_PANEL_NAME, AgentIdentity, DecodedPanelPayload, SUBAGENTS_PANEL_NAME,
         WorkspacePanelPayload, decode_panel_payload, encode_panel_payload,
     },
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     HostScope, PanelKey, PanelKind, PanelPresentation, PanelRegistration, PanelRegistry,
 };
 
@@ -117,7 +117,7 @@ pub fn browser_key(scope: HostScope) -> Result<PanelKey, String> {
 pub fn register_browser_kind(registry: &mut PanelRegistry) -> Result<(), String> {
     registry.register_kind(
         PanelKind::new("subagents_browser")?,
-        minipi_domain::workspace::SUBAGENTS_BROWSER_PANEL_NAME,
+        octarium_domain::workspace::SUBAGENTS_BROWSER_PANEL_NAME,
         |scope, value| match decode_panel_payload(value).map_err(|e| e.to_string())? {
             DecodedPanelPayload::Known(WorkspacePanelPayload::SubagentsBrowser) => {
                 browser_key(scope)

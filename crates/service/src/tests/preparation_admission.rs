@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use minipi_api::{
+use octarium_api::{
     CommandResult, SessionKey,
     requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase},
 };
@@ -670,7 +670,7 @@ fn original_preparation_completion_eviction_preserves_other_subsystem_ids_and_ob
     assert!(matches!(
         expired.try_poll().unwrap(),
         RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Expired
+            octarium_api::requests::RetainedOutcome::Expired
         )))
     ));
 }

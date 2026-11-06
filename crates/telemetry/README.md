@@ -1,15 +1,15 @@
-# minipi-telemetry
+# octarium-telemetry
 
 [Core index](../../docs/code-index/core/README.md)
 
 Backend evidence vocabulary: the event specs a business path may emit, the field
 inventory that keeps the schema complete, and the request/service context builders
 that attach bounded identity. It formats no results and stores nothing; the
-sink and file layout belong to `minipi-logging`.
+sink and file layout belong to `octarium-logging`.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-telemetry`; API, domain and logging dependencies, protocol and store fixtures as dev-dependencies |
+| [Cargo.toml](Cargo.toml) | Package `octarium-telemetry`; API, domain and logging dependencies, protocol and store fixtures as dev-dependencies |
 | [src/lib.rs](src/lib.rs) | Event specs, `INVENTORY`, request/service/start/delivered/attached contexts, command/result/reason/state projections and the inventory test |
 | [src/tests.rs](src/tests.rs) | Canonical identity keeps scope separation across rebinding |
 
@@ -23,8 +23,8 @@ sink and file layout belong to `minipi-logging`.
 
 ## Rules
 
-`minipi-telemetry` must not depend on `minipi-backend`: the backend aliases it
-(`pub(crate) use minipi_telemetry as instrumentation;`) and keeps its
+`octarium-telemetry` must not depend on `octarium-backend`: the backend aliases it
+(`pub(crate) use octarium_telemetry as instrumentation;`) and keeps its
 `crate::instrumentation` spelling, so no call site renames. A new business event
 must be declared here and added to `INVENTORY`; the inventory test fails until
 it is. Only typed identities, enum kind names and counters cross this seam:
@@ -43,8 +43,8 @@ Field names stay stable because capture evidence is compared across releases.
 Scoped commands run from the repository root:
 
 ```sh
-cargo ck -p minipi-telemetry
-cargo ckt -p minipi-telemetry
-cargo nextest run -p minipi-telemetry
-cargo clippy -p minipi-telemetry --all-targets --all-features --locked --offline -- -D warnings
+cargo ck -p octarium-telemetry
+cargo ckt -p octarium-telemetry
+cargo nextest run -p octarium-telemetry
+cargo clippy -p octarium-telemetry --all-targets --all-features --locked --offline -- -D warnings
 ```

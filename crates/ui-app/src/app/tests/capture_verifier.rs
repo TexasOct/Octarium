@@ -63,7 +63,7 @@ pub(super) fn save_attempt(
     config: &Value,
 ) {
     let output =
-        std::path::Path::new("/tmp/minipi-logging-instrumentation-dispatch/rework-r6-D12/attempts")
+        std::path::Path::new("/tmp/octarium-logging-instrumentation-dispatch/rework-r6-D12/attempts")
             .join(run_id);
     std::fs::create_dir_all(&output).unwrap();
     for entry in std::fs::read_dir(directory).unwrap().flatten() {
@@ -101,7 +101,7 @@ pub(super) fn validate_records(records: &[Value], run_id: &str) {
 }
 pub(super) fn feature_outcomes(
     records: &[Value],
-    receipts: &[(minipi_logging::LogContext, minipi_logging::EmitOutcome)],
+    receipts: &[(octarium_logging::LogContext, octarium_logging::EmitOutcome)],
 ) -> bool {
     let mut missing = false;
     for (context, outcome) in receipts {
@@ -114,10 +114,10 @@ pub(super) fn feature_outcomes(
             .collect();
         assert!(own.len() <= 1);
         match outcome {
-            minipi_logging::EmitOutcome::Submitted => {
+            octarium_logging::EmitOutcome::Submitted => {
                 assert_eq!(own.len(), 1, "Submitted feature missing")
             }
-            minipi_logging::EmitOutcome::NotAccepted | minipi_logging::EmitOutcome::Contended => {
+            octarium_logging::EmitOutcome::NotAccepted | octarium_logging::EmitOutcome::Contended => {
                 assert!(own.is_empty());
                 missing = true;
             }
@@ -128,7 +128,7 @@ pub(super) fn feature_outcomes(
 }
 pub(super) fn attempt_counts(
     records: &[Value],
-    attempts: &[(&'static str, minipi_logging::LogContext)],
+    attempts: &[(&'static str, octarium_logging::LogContext)],
 ) {
     for record in records.iter().filter(|r| {
         r["event"]
@@ -251,16 +251,16 @@ fn record_envelope_duplicates_filter_and_size_are_hard_failures() {
 
 #[test]
 fn feature_receipt_cannot_mask_submitted_missing() {
-    let context = minipi_logging::LogContext::new();
+    let context = octarium_logging::LogContext::new();
     assert!(
         std::panic::catch_unwind(|| feature_outcomes(
             &[],
-            &[(context.clone(), minipi_logging::EmitOutcome::Submitted)]
+            &[(context.clone(), octarium_logging::EmitOutcome::Submitted)]
         ))
         .is_err()
     );
     assert!(feature_outcomes(
         &[],
-        &[(context, minipi_logging::EmitOutcome::Contended)]
+        &[(context, octarium_logging::EmitOutcome::Contended)]
     ));
 }

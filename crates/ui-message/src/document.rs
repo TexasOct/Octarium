@@ -2,7 +2,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::SharedString;
-use minipi_ui_text::TextDocument;
+use octarium_ui_text::TextDocument;
 
 #[derive(Clone, Default)]
 pub struct DocumentSlot(
@@ -61,7 +61,7 @@ impl DocumentSlot {
         document: TextDocument,
         tokens: &crate::theme::MaterialTokens,
         mono: SharedString,
-        host: Option<minipi_ui_text::markdown::FileOpenHost>,
+        host: Option<octarium_ui_text::markdown::FileOpenHost>,
         typography: crate::theme::TypeToken,
     ) -> gpui_kit::AnyElement {
         use gpui_kit::IntoElement as _;

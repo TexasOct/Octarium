@@ -1,6 +1,6 @@
 //! Typed observation inspection over the exact captured target.
 
-use minipi_api::CommandResult;
+use octarium_api::CommandResult;
 
 use super::*;
 
@@ -30,7 +30,7 @@ fn typed_observation_inspection_dispatches_exact_opaque_target_through_existing_
         &key,
         lease.generation,
         &receipt,
-        "minipi-subagents-inspect",
+        "octarium-subagents-inspect",
     );
     let RequestPoll::Ready(Ok(CommandResult::ObservationInspectionDispatched {
         lease: actual,
@@ -132,7 +132,7 @@ fn typed_observation_inspection_rechecks_epoch_capability_and_cancellation_on_or
             if variant == 1 {
                 "subagents-inspect-rpc"
             } else {
-                "minipi-subagents-inspect"
+                "octarium-subagents-inspect"
             },
         );
         let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {
@@ -169,7 +169,7 @@ fn observation_inspection_wrong_command_runtime_event_retains_terminal_policy() 
     let receipt = h.issued("get_commands");
     let before = h.command_count("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(

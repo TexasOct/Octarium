@@ -315,7 +315,7 @@ function collect(root) {
       const target = modules.get(prefix.join('::'));
       if (target && (target.definitions.has(parts[0]) || target.bindings.some(b => b.alias === parts[0]))) return resolve(target, parts, 0, seen);
     }
-    if (parts[0].startsWith('minipi_')) return parts;
+    if (parts[0].startsWith('octarium_')) return parts;
     // Glob-imported public GPUI primitives are recognizable by their actual call.
     const gpuiExports=new Set([...visualTypes,...infrastructureTypes,'Animation','Bounds','Point','Size','ElementId','ElementInputHandler','IndexPath','KeyBinding','Rgba','Hsla','SharedString','TextSelectionRegistration','TextSelectionRun','Transition',...rootPrimitives]);
     if ((gpuiExports.has(parts[0]) || /State$|Handle$/.test(parts[0]))
@@ -348,7 +348,7 @@ function collect(root) {
     const name = resolved.join('::');
     const method = resolved.at(-1), type = resolved.at(-2);
     let family, channel, category;
-    if (resolved[0] === 'minipi_component' && recipeFamilies[resolved.slice(1).join('::')]) {
+    if (resolved[0] === 'octarium_component' && recipeFamilies[resolved.slice(1).join('::')]) {
       family = recipeFamilies[resolved.slice(1).join('::')]; channel = 'recipe'; category = 'presentation';
     } else if (external(resolved[0]) && rootPrimitives.has(method)) {
       family = method; channel = 'direct'; category = 'primitive';
@@ -389,7 +389,7 @@ function collect(root) {
     const ownConstructor=call.node.ancestors().find(node=>node.kind()==='impl_item')?.field('type')?.text();
     const ownFunction=call.node.ancestors().find(node=>node.kind()==='function_item')?.field('name')?.text();
     const selfConstruction=channel==='project' && cleanPath(ownConstructor??'').at(-1)===family && constructors.has(ownFunction);
-    const siteRole=location.crate==='minipi-component'?'shared-implementation':selfConstruction?'self-construction':'business-use';
+    const siteRole=location.crate==='octarium-component'?'shared-implementation':selfConstruction?'self-construction':'business-use';
     const entry={ ...location, offset, family, channel, category, siteRole, callee:call.callee.text(), resolved:name };
     used.set(key,entry);
     entries.push(entry);
@@ -399,14 +399,14 @@ function collect(root) {
   for (const entry of entries) {
     const key = `${entry.category}:${entry.family}`;
     if (!groups.has(key)) groups.set(key, { family: entry.family, category: entry.category, directFeature:0, directShared:0, recipeFeature:0, recipeShared:0, projectSites:0, files:new Set(), crates:new Set() });
-    const group = groups.get(key), shared = entry.crate === 'minipi-component';
+    const group = groups.get(key), shared = entry.crate === 'octarium-component';
     if (entry.channel === 'project') group.projectSites++;
     else group[`${entry.channel}${shared ? 'Shared' : 'Feature'}`]++;
     group.files.add(entry.file); group.crates.add(entry.crate);
   }
   const summary = [...groups.values()].map(g => ({ ...g, files:g.files.size, crates:g.crates.size }));
   const recipes=Object.entries(recipeFamilies).map(([route,family])=>{
-    const uses=entries.filter(e=>e.channel==='recipe' && e.resolved===`minipi_component::${route}`);
+    const uses=entries.filter(e=>e.channel==='recipe' && e.resolved===`octarium_component::${route}`);
     const business=uses.filter(e=>e.siteRole==='business-use');
     const sharedSites=uses.length-business.length;
     return {route,family,adoption:business.length?'business':sharedSites?'shared-internal':'definition-only',businessSites:business.length,sharedSites,files:new Set(business.map(e=>e.file)).size,crates:new Set(business.map(e=>e.crate)).size};
@@ -427,21 +427,21 @@ function collect(root) {
 }
 
 if (args.includes('--self-test')) {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'minipi-inventory-fixture-'));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'octarium-inventory-fixture-'));
   try {
     fs.mkdirSync(path.join(temp, 'crates'), { recursive:true });
     fs.mkdirSync(path.join(temp, 'apps/demo/src'), { recursive:true });
     fs.writeFileSync(path.join(temp, 'apps/demo/Cargo.toml'), '[package]\nname = "demo"\n');
     fs.writeFileSync(path.join(temp, 'apps/demo/src/main.rs'), `
 use gpui_kit::component::{Icon as Glyph, input::Editor};
-use minipi_component::controls::button as command;
+use octarium_component::controls::button as command;
 #[cfg(any(test, feature = "test-support"))] mod hidden;
 #[path="extra/child.rs"] mod first;
 #[path="extra/child.rs"] mod second;
 mod binary_only;
 #[cfg(target_os = "macos")] fn platform() { Glyph::new(name); }
-fn main() { command("save").icon(Glyph::new(name)).tooltip(|_,_|minipi_component::overlay::tooltip("hint")); Editor::new(&state); let text = "Icon::new(fake)"; DemoView::new(); }
-fn button_roles() { minipi_component::controls::action("import"); minipi_component::controls::quiet_action("replace"); minipi_component::controls::selection_tile("mode", false, &tokens, cx); }
+fn main() { command("save").icon(Glyph::new(name)).tooltip(|_,_|octarium_component::overlay::tooltip("hint")); Editor::new(&state); let text = "Icon::new(fake)"; DemoView::new(); }
+fn button_roles() { octarium_component::controls::action("import"); octarium_component::controls::quiet_action("replace"); octarium_component::controls::selection_tile("mode", false, &tokens, cx); }
 fn precise<类型>() -> impl IntoElement + use<类型> { Editor::new(&state) }
 fn closures() { run(async move |cx| { gpui_kit::component::List::new(&state); }); }
 fn pattern(value: Sample) { let Sample { #[cfg(test)] count, other } = value; }

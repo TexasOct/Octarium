@@ -3,9 +3,9 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{App, AppContext as _, Entity, Window};
-use minipi_api::git::GitCommitTarget;
-use minipi_domain::settings::locale::SupportedLocale;
-use minipi_ui_framework::{
+use octarium_api::git::GitCommitTarget;
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_ui_framework::{
     HostScope, PanelKey, PanelKind, PanelPresentation, PanelRegistration, PanelRegistry,
 };
 

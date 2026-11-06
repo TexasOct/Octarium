@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::{ActivityTiming, ObservedToolTiming},
     message::MessageDuration,
 };

@@ -30,7 +30,7 @@ fn sidebar_split_cards_stack_in_one_column_with_the_pane_gutter(cx: &mut TestApp
         };
         let browser = cx.new(|cx| {
             SubagentsBrowser::new(
-                minipi_domain::SessionId::new("fixture"),
+                octarium_domain::SessionId::new("fixture"),
                 actions,
                 Vec::new(),
                 window,
@@ -49,7 +49,7 @@ fn sidebar_split_cards_stack_in_one_column_with_the_pane_gutter(cx: &mut TestApp
         assert_eq!(tab.size.width, content.size.width);
         assert_eq!(
             content.top() - tab.bottom(),
-            minipi_ui_theme::spacing::SM,
+            octarium_ui_theme::spacing::SM,
             "the panes' gutter separates the tab card from the content card"
         );
         assert!(content.size.height > tab.size.height);
@@ -57,7 +57,7 @@ fn sidebar_split_cards_stack_in_one_column_with_the_pane_gutter(cx: &mut TestApp
 }
 #[gpui_kit::test]
 fn loading_matches_empty_placeholder_geometry_across_hosts_and_zoom(cx: &mut TestAppContext) {
-    use minipi_domain::{SessionId, settings::locale::SupportedLocale};
+    use octarium_domain::{SessionId, settings::locale::SupportedLocale};
 
     use crate::ConversationSource;
 
@@ -122,7 +122,7 @@ fn loading_matches_empty_placeholder_geometry_across_hosts_and_zoom(cx: &mut Tes
                             let expected = browser.update(cx, |browser, _| {
                                 browser
                                     .i18n
-                                    .tr(minipi_i18n::message::MessageId::SubagentsLoading, &[])
+                                    .tr(octarium_i18n::message::MessageId::SubagentsLoading, &[])
                             });
                             assert_eq!(loading.label(), Some(expected.as_str()));
                             let message = window.find("sa-placeholder-message").bounds();
@@ -205,7 +205,7 @@ fn workspace_browser_keeps_source_and_scroll_when_placement_and_sources_change(
                 assert_eq!(browser.scroll.offset(), offset);
                 assert_eq!(browser.scope(), None);
             }
-            let selected = minipi_domain::SessionId::new("chosen-source");
+            let selected = octarium_domain::SessionId::new("chosen-source");
             browser.select_scope(Some(selected.clone()), cx);
             browser.set_placement(SubagentPlacement::Sidebar, cx);
             assert_eq!(browser.scope(), Some(&selected));
@@ -219,7 +219,7 @@ fn browser_inset_scope_contains_long_title_and_keeps_owner_callbacks(cx: &mut Te
     use std::cell::RefCell;
 
     use gpui_kit::component::select::SelectEvent;
-    use minipi_domain::SessionId;
+    use octarium_domain::SessionId;
 
     use crate::{ConversationSource, SubagentPlacement};
 

@@ -8,9 +8,9 @@ use gpui_kit::{
         ActiveTheme as _, hover_card::HoverCard, popover::Popover, text::Text, tooltip::Tooltip,
     },
 };
-use minipi_ui_theme::shape;
+use octarium_ui_theme::shape;
 
-/// Text tooltip using Kit's themed popup surface and MiniPi's overlay radius.
+/// Text tooltip using Kit's themed popup surface and Octarium's overlay radius.
 #[inline]
 pub fn tooltip(text: impl Into<Text>) -> Tooltip {
     Tooltip::new(text).rounded(shape::OVERLAY).shadow_none()

@@ -8,11 +8,11 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     InspectionMessage,
     observation::{InspectProducer, ObservationInspection},
 };
-use minipi_ui_text::markdown;
+use octarium_ui_text::markdown;
 
 /// Streams `Debug` output directly into a hasher.
 struct DebugDigest<'a, H>(&'a mut H);
@@ -44,8 +44,8 @@ fn evidence_key(value: &impl std::fmt::Debug) -> String {
 
 /// Canonical history plus live producer projections, as one content key.
 pub(crate) fn history_evidence(
-    batch: &minipi_domain::session::history::HistoryBatch,
-    live: &[minipi_domain::session::subagents::observation::ObservationStreamMessage],
+    batch: &octarium_domain::session::history::HistoryBatch,
+    live: &[octarium_domain::session::subagents::observation::ObservationStreamMessage],
 ) -> String {
     evidence_key(&(batch, live))
 }
@@ -64,7 +64,7 @@ pub(crate) fn messages_evidence(messages: &[InspectionMessage]) -> String {
 #[derive(Default)]
 pub(crate) struct ChildEvidenceCache {
     /// Live producer projections for the observed inspection, in adoption order.
-    pub(crate) live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>,
+    pub(crate) live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
     /// Revision key for the canonical history plus those live projections; empty
     /// when neither source supplies a history batch.
     pub(crate) history_key: String,
@@ -247,7 +247,7 @@ pub(crate) fn render_observed_body(
         .into_any_element();
     }
     if inspection.reply.stream.is_some() {
-        let batch = minipi_domain::session::history::HistoryBatch {
+        let batch = octarium_domain::session::history::HistoryBatch {
             entries: vec![],
             leaf_id: None,
             usage: None,
@@ -321,7 +321,7 @@ pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<Inspectio
 
 pub(crate) fn live_projections(
     inspection: &ObservationInspection,
-) -> Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> {
+) -> Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> {
     if inspection.reply.evidence_producer() == InspectProducer::Plugin {
         return vec![];
     }
@@ -409,7 +409,7 @@ pub(crate) fn has_unrecovered_content_loss(inspection: &ObservationInspection) -
 }
 
 fn active_history_ids(
-    batch: Option<&minipi_domain::session::history::HistoryBatch>,
+    batch: Option<&octarium_domain::session::history::HistoryBatch>,
 ) -> std::collections::HashSet<&str> {
     let mut adopted = std::collections::HashSet::new();
     if let Some(batch) = batch {
@@ -540,7 +540,7 @@ impl gpui_kit::RenderOnce for TaskEvidence {
                     .gap_1()
                     .min_w_0()
                     .child(
-                        minipi_component::controls::quiet_action("child-task-disclosure")
+                        octarium_component::controls::quiet_action("child-task-disclosure")
                             .icon(if *expanded.read(cx) {
                                 gpui_kit::component::IconName::ChevronDown
                             } else {
@@ -556,7 +556,7 @@ impl gpui_kit::RenderOnce for TaskEvidence {
                             }),
                     )
                     .child(
-                        minipi_component::clipboard::CopyButton::new(
+                        octarium_component::clipboard::CopyButton::new(
                             "child-task-copy",
                             Some(copy.into()),
                             i18n.tr(MessageId::SubagentsCopy, &[]),
@@ -577,13 +577,13 @@ impl gpui_kit::RenderOnce for TaskEvidence {
 
 #[cfg(test)]
 mod evidence_tests {
-    use minipi_domain::session::subagents::{InspectionMessage, InspectionMessageKind};
+    use octarium_domain::session::subagents::{InspectionMessage, InspectionMessageKind};
     use serde_json::json;
 
     use super::*;
 
-    fn batch(text: &str) -> minipi_domain::session::history::HistoryBatch {
-        minipi_pi::history::entry::decode_history_batch(json!({
+    fn batch(text: &str) -> octarium_domain::session::history::HistoryBatch {
+        octarium_pi::history::entry::decode_history_batch(json!({
             "leafId": "m1",
             "entries": [{
                 "type": "message",
@@ -642,7 +642,7 @@ mod evidence_tests {
                 "message": {"role": "assistant", "content": format!("row {index} ").repeat(256)}
             }));
         }
-        let batch = minipi_pi::history::entry::decode_history_batch(json!({
+        let batch = octarium_pi::history::entry::decode_history_batch(json!({
             "leafId": "m39",
             "entries": entries
         }));
@@ -665,7 +665,7 @@ mod evidence_tests {
                 json!({"role": "assistant", "content": "last row changed"}),
             );
         }
-        let changed = minipi_pi::history::entry::decode_history_batch(json!({
+        let changed = octarium_pi::history::entry::decode_history_batch(json!({
             "leafId": "m39",
             "entries": changed
         }));
@@ -700,7 +700,7 @@ mod live_revision_tests {
     fn pinned_attempt_ignores_successor_records_during_live_handoff() {
         let inspection = ObservationInspection {
             reply: serde_json::from_value(json!({
-                "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+                "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
                 "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
                 "fields":{"task":"absent","transcript":"available","output":"absent"},
                 "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -710,7 +710,7 @@ mod live_revision_tests {
                     {"key":"one","role":"assistant","kind":"text","text":"A","phase":"complete","canonicalId":"A"},
                     {"key":"two","role":"toolResult","kind":"toolResult","text":"progress","phase":"streaming"}]}
             })).unwrap(),
-            history: Some(minipi_pi::history::entry::decode_history_batch(json!({"leafId":"A","entries":[
+            history: Some(octarium_pi::history::entry::decode_history_batch(json!({"leafId":"A","entries":[
                 {"type":"message","id":"A","parentId":null,"message":{"role":"assistant","content":"A"}},
                 {"type":"message","id":"B","parentId":"A","message":{"role":"user","content":"resume"}}
             ]}))), source: String::new(),
@@ -722,7 +722,7 @@ mod live_revision_tests {
     fn content_loss_recovers_only_from_adopted_active_ancestry() {
         let mut inspection = ObservationInspection {
             reply: serde_json::from_value(json!({
-                "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+                "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
                 "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
                 "fields":{"task":"absent","transcript":"available","output":"absent"},
                 "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -735,7 +735,7 @@ mod live_revision_tests {
             {"type":"message","id":"lost","parentId":null,"message":{"role":"assistant","content":"same"}},
             {"type":"message","id":"other","parentId":null,"message":{"role":"assistant","content":"same"}}
         ]);
-        inspection.history = Some(minipi_pi::history::entry::decode_history_batch(
+        inspection.history = Some(octarium_pi::history::entry::decode_history_batch(
             json!({"entries":entries,"leafId":"other"}),
         ));
         assert!(
@@ -761,8 +761,8 @@ mod live_revision_tests {
 
     #[test]
     fn live_only_revision_includes_message_identity_and_commit_receipts() {
-        let mut reply: minipi_domain::session::subagents::observation::ObservationInspectReply = serde_json::from_value(json!({
-            "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
+        let mut reply: octarium_domain::session::subagents::observation::ObservationInspectReply = serde_json::from_value(json!({
+            "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"request","revision":1,
             "target":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
             "fields":{"task":"absent","transcript":"available","output":"absent"},
             "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
@@ -771,7 +771,7 @@ mod live_revision_tests {
             ]}
         })).unwrap();
         let key =
-            |reply: &minipi_domain::session::subagents::observation::ObservationInspectReply| {
+            |reply: &octarium_domain::session::subagents::observation::ObservationInspectReply| {
                 ChildEvidenceCache::derive(Some(&ObservationInspection {
                     history: None,
                     source: String::new(),

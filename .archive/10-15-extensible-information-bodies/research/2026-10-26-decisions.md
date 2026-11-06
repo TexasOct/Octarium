@@ -13,14 +13,14 @@ The user confirmed Q1–Q7, Q9–Q23 and the final design summary, then authoriz
 | Q8 correction | Keep current action-chain behavior. Individual tool states remain associated with their children. A failed command is not a failed conversation. |
 | Q9–Q12 | One operation/result body with ordered blocks. Readable formatting plus explicit original-source Copy. Promote useful validated details with proven coverage; opaque metadata stays inspectable. Distinguish truncated excerpts, complete output references and independent artifacts; explicit opening, no automatic reads/fetches. |
 | Q13–Q16 | Compose eight content units; use bounded long-result reading, natural short height, one shared vertical viewport per result where practical. Technical content preserves lines and offers wrapping. Deduplicate/link task notifications only with verified identity and correspondence. No invented response/control actions. |
-| Q17 | MiniPi neutral facts are canonical; Pi is the first adapter/capability reference, not the canonical JSON format that future agents must imitate. |
+| Q17 | Octarium neutral facts are canonical; Pi is the first adapter/capability reference, not the canonical JSON format that future agents must imitate. |
 | Q18–Q20 | Typed content, correlation, observations and provenance; no UI policy in domain facts. Retain source once, share references, revision-cache derived rendering. Preserve text bytes versus parsed JSON values honestly. Readable content first, formatting/highlight enhancement later with stale-reply rejection. |
 | Q21–Q23 | Generic foundation → high-value source/change/execution adapters → diagnostics/retrieval/batch/notices → generic long tail. Non-Pi constructed controls prove interface independence, not real integration. Deliver documentation, reproducible evidence and the unified preview before native execution approval. |
 
 ## Public seam and in-memory representation
 
 ```text
-Pi wire/history -> minipi-pi adapter ------------------+
+Pi wire/history -> octarium-pi adapter ------------------+
                                                      +-> existing domain facts
 future Agent -> that source's adapter ----------------+     -> API snapshots
                                                            -> ui-message projection

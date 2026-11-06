@@ -7,8 +7,8 @@ use gpui_kit::{
     TestAppContext,
     test::{TestAppContextExt as _, TestWindowExt as _},
 };
-use minipi_api::{BackendError, BackendId, ServiceId, WorkspaceKey, git::*};
-use minipi_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+use octarium_api::{BackendError, BackendId, ServiceId, WorkspaceKey, git::*};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
 
 use super::super::CommitDiffWindow;
 use crate::git::{GitCancel, GitJob, GitReadJob, GitService};
@@ -166,9 +166,9 @@ async fn latest_file_waits_for_cancelled_patch_and_closed_window_cannot_publish(
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_ui_syntax::set_readonly_resources(
-            minipi_ui_syntax::ResourceRegistry::bundled().unwrap(),
+        octarium_ui_theme::register_themes(cx);
+        octarium_ui_syntax::set_readonly_resources(
+            octarium_ui_syntax::ResourceRegistry::bundled().unwrap(),
             None,
             None,
             cx,
@@ -286,7 +286,7 @@ fn comparison(
     let mut aligned = super::super::alignment::align(source.into(), source.into(), "").unwrap();
     aligned.measure(
         cx.text_system().clone(),
-        minipi_ui_theme::fonts::family(minipi_ui_theme::fonts::FontTarget::File, cx),
+        octarium_ui_theme::fonts::family(octarium_ui_theme::fonts::FontTarget::File, cx),
         window.rem_size(),
     );
     view.files = Arc::new(vec![file.clone(), super::file(b"root.rs")]);
@@ -329,13 +329,13 @@ async fn painted_sides_use_whole_source_syntax_and_tree_matches_drawer(cx: &mut 
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
     use gpui_kit::{AppContext as _, component::Theme, px, size};
-    use minipi_ui_theme::{AppearancePreference, ThemePreset};
+    use octarium_ui_theme::{AppearancePreference, ThemePreset};
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_ui_syntax::set_readonly_resources(
-            minipi_ui_syntax::ResourceRegistry::bundled().unwrap(),
+        octarium_ui_theme::register_themes(cx);
+        octarium_ui_syntax::set_readonly_resources(
+            octarium_ui_syntax::ResourceRegistry::bundled().unwrap(),
             None,
             None,
             cx,
@@ -403,7 +403,7 @@ async fn painted_sides_use_whole_source_syntax_and_tree_matches_drawer(cx: &mut 
         for (width, rem) in [(1100., 14.), (1100., 18.), (720., 18.)] {
             cx.simulate_resize(size(px(width), px(700.)));
             cx.update(|window, cx| {
-                minipi_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
+                octarium_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
                 Theme::update(cx, |theme| theme.font_size = px(rem));
                 window.set_rem_size(px(rem));
                 window.render_frame(cx);
@@ -485,5 +485,5 @@ async fn painted_sides_use_whole_source_syntax_and_tree_matches_drawer(cx: &mut 
 }
 
 fn typography_height(rem: f32) -> gpui_kit::Pixels {
-    minipi_ui_theme::typography::INTERFACE_CONTROL_HEIGHT.to_pixels(gpui_kit::px(rem))
+    octarium_ui_theme::typography::INTERFACE_CONTROL_HEIGHT.to_pixels(gpui_kit::px(rem))
 }

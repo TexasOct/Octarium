@@ -13,13 +13,13 @@ fn without_terminal(state: &mut gpui_kit::component::dock::PanelState) {
 fn managed_terminal_names_refresh_in_the_real_dock_without_forcing_a_root_redraw(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::{
+    use octarium_api::{
         identity::ServiceId,
         terminal_agents::{TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot},
     };
     let runtime = terminal_runtime();
     let (root, _, cx) = mounted_app(cx, ClosingBackend::new(false), Some(runtime.clone()));
-    let id = minipi_domain::workspace::WorkspaceTerminalId::parse("live-named-terminal").unwrap();
+    let id = octarium_domain::workspace::WorkspaceTerminalId::parse("live-named-terminal").unwrap();
     let mut state = root.read_with(cx, |root, _| {
         let workspace = root
             .selected
@@ -80,7 +80,7 @@ fn managed_terminal_names_refresh_in_the_real_dock_without_forcing_a_root_redraw
         root.selected
             .as_mut()
             .unwrap()
-            .open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)
+            .open_session(&octarium_domain::SessionId::new("anchor"), None, window, cx)
             .unwrap();
     });
     for _ in 0..3 {
@@ -131,7 +131,7 @@ fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: b
     let backend = ClosingBackend::new(false);
     let (root, spy, cx) = mounted_app(cx, backend, Some(runtime.clone()));
     root.update_in(cx, |root, window, cx| root.enable_native(window, cx));
-    let id = minipi_domain::workspace::WorkspaceTerminalId::parse("real-terminal").unwrap();
+    let id = octarium_domain::workspace::WorkspaceTerminalId::parse("real-terminal").unwrap();
     mount_test_terminal(&root, &id, cx);
     let panel = root.read_with(cx, |root, _| {
         root.terminals
@@ -230,7 +230,7 @@ fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: b
         );
         assert!(!contains_slot(
             &root.selected.as_ref().unwrap().dock,
-            &minipi_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
             cx
         ));
     });
@@ -241,13 +241,13 @@ fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: b
         let features = root.selected.as_mut().unwrap();
         assert!(!features.dock.resolve_close(
             &old_request,
-            minipi_ui_framework::CloseResolution::Accepted,
+            octarium_ui_framework::CloseResolution::Accepted,
             window,
             cx
         ));
         assert!(contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
             cx
         ));
         assert_ne!(
@@ -306,7 +306,7 @@ fn painted_terminal_close_persistence(cx: &mut TestAppContext, native_cleanup: b
         assert!(features.dock.registry().get(registration.key()).is_none());
         assert!(!contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
             cx
         ));
         assert!(root.terminal_closes.is_empty());
@@ -320,7 +320,7 @@ fn shell_exit_closes_its_terminal_tab_through_the_owner_close_request(cx: &mut T
     let runtime = terminal_runtime();
     let backend = ClosingBackend::new(false);
     let (root, spy, cx) = mounted_app(cx, backend, Some(runtime.clone()));
-    let id = minipi_domain::workspace::WorkspaceTerminalId::parse("exited-terminal").unwrap();
+    let id = octarium_domain::workspace::WorkspaceTerminalId::parse("exited-terminal").unwrap();
     mount_test_terminal(&root, &id, cx);
     // A live shell keeps its tab across ordinary poll passes.
     poll_app(&root, cx);
@@ -352,7 +352,7 @@ fn shell_exit_closes_its_terminal_tab_through_the_owner_close_request(cx: &mut T
         assert!(
             contains_slot(
                 &root.selected.as_ref().unwrap().dock,
-                &minipi_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
+                &octarium_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
                 cx
             ),
             "a pending close keeps the tab mounted"
@@ -374,14 +374,14 @@ fn shell_exit_closes_its_terminal_tab_through_the_owner_close_request(cx: &mut T
                 .dock
                 .registry()
                 .get(
-                    &minipi_ui_terminal::terminal_key(features.dock.registry().scope(), &id)
+                    &octarium_ui_terminal::terminal_key(features.dock.registry().scope(), &id)
                         .unwrap()
                 )
                 .is_none()
         );
         assert!(!contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::terminal(id.clone()),
             cx
         ));
         assert_eq!(spy.lock().unwrap().terminal_calls, 1);
@@ -406,7 +406,7 @@ fn saved_terminal_restoration(cx: &mut TestAppContext, managed: bool) {
     use std::sync::atomic::Ordering::SeqCst;
 
     use gpui_kit::Focusable as _;
-    use minipi_api::terminal_agents::{
+    use octarium_api::terminal_agents::{
         TerminalAgentKind, TerminalAgentRestore, TerminalAgentRunId, TerminalAgentSnapshot,
     };
     let runtime = terminal_runtime();
@@ -417,27 +417,27 @@ fn saved_terminal_restoration(cx: &mut TestAppContext, managed: bool) {
         // backoff, which is a different control from metadata deduplication.
         root.update_in(cx, |root, window, cx| root.enable_native(window, cx));
     }
-    let id = minipi_domain::workspace::WorkspaceTerminalId::parse("restored-terminal").unwrap();
+    let id = octarium_domain::workspace::WorkspaceTerminalId::parse("restored-terminal").unwrap();
     let restore = TerminalAgentRestore::new(TerminalAgentKind::Pi)
         .with_locator(Some("exact-original-native-target".into()));
     let (request, expected, focus) = root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         let anchor = features
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap();
         let focus = anchor.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         let mut saved = features.dock.capture(cx);
         let payload = if managed {
-            minipi_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
+            octarium_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
                 id: id.clone(),
                 restore: restore.clone(),
             }
         } else {
-            minipi_domain::workspace::WorkspacePanelPayload::Terminal(id.clone())
+            octarium_domain::workspace::WorkspacePanelPayload::Terminal(id.clone())
         };
-        let leaf = minipi_ui_framework::encode_panel_state(&payload);
+        let leaf = octarium_ui_framework::encode_panel_state(&payload);
         fn append(
             state: &mut gpui_kit::component::dock::PanelState,
             leaf: gpui_kit::component::dock::PanelState,
@@ -486,7 +486,7 @@ fn saved_terminal_restoration(cx: &mut TestAppContext, managed: bool) {
         assert_eq!(format!("{:?}", features.dock.capture(cx)), format!("{expected:?}"),
             "complete_restore fills the original current slot without changing active indexes or leaf bytes");
         let panel = root.terminals.get(root.terminal_active.as_ref().unwrap(), &id).unwrap();
-        let key = minipi_ui_terminal::terminal_key(features.dock.registry().scope(), &id).unwrap();
+        let key = octarium_ui_terminal::terminal_key(features.dock.registry().scope(), &id).unwrap();
         assert_eq!(features.dock.registry().get(&key).unwrap().view().entity_id(), panel.entity_id());
         assert_eq!(root.startup.as_ref().unwrap().resources().unwrap().terminals.len(), 1);
     });
@@ -541,12 +541,12 @@ fn saved_terminal_restoration(cx: &mut TestAppContext, managed: bool) {
         };
         fn saved_target(state: &gpui_kit::component::dock::PanelState) -> Option<String> {
             if let gpui_kit::component::dock::PanelInfo::Panel(value) = &state.info
-                && let Ok(minipi_domain::workspace::DecodedPanelPayload::Known(
-                    minipi_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
+                && let Ok(octarium_domain::workspace::DecodedPanelPayload::Known(
+                    octarium_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
                         restore,
                         ..
                     },
-                )) = minipi_domain::workspace::decode_panel_payload(value)
+                )) = octarium_domain::workspace::decode_panel_payload(value)
             {
                 return restore.locator().map(str::to_owned);
             }
@@ -574,7 +574,7 @@ fn saved_terminal_restoration(cx: &mut TestAppContext, managed: bool) {
             .terminals
             .get(root.terminal_active.as_ref().unwrap(), &id)
             .unwrap();
-        let duplicate = minipi_ui_terminal::terminal_registration(
+        let duplicate = octarium_ui_terminal::terminal_registration(
             request.key().scope(),
             &id,
             panel.clone(),

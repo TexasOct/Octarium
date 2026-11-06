@@ -118,7 +118,7 @@ Rules:
 | One unit-test tree | `src/<owner>/tests/support.rs` (may have children) |
 | Several unit-test modules in one crate | `#[cfg(test)] mod test_support;` in `src/test_support.rs` |
 | Several integration targets in one crate | `tests/support/*.rs`, mounted explicitly as normal modules |
-| Genuine cross-crate fixtures or harnesses | `minipi-test-support`, selected through dev-dependencies |
+| Genuine cross-crate fixtures or harnesses | `octarium-test-support`, selected through dev-dependencies |
 
 ```rust
 // tests/public_registration.rs — tests/support/ is not itself a Cargo target.
@@ -136,7 +136,7 @@ Rules:
 - Library `cfg(test)` items are not visible to integration crates. Do not expose
   them through production APIs or production features to reuse a private helper;
   compile the integration support module into the targets that need it instead.
-- Consume `minipi-test-support` only through dev-dependencies and `cfg(test)`
+- Consume `octarium-test-support` only through dev-dependencies and `cfg(test)`
   imports. Preserve its headless default, its optional UI initialization and the
   existing initialization order of every consumer.
 - Do not add a reverse dependency or a production support feature so one
@@ -163,7 +163,7 @@ A target that disables the default harness keeps an explicit `[[test]]` Cargo
 registration with its `name`, `path` and `harness = false`, and documents the
 platform or run conditions it requires. The existing `native_markdown_width` and
 `native_input_width` targets are registered in `crates/ui-theme/Cargo.toml` under
-`minipi-ui-theme` with `harness = false`; no other member registers them.
+`octarium-ui-theme` with `harness = false`; no other member registers them.
 
 Node and Python checks keep their existing owners and runners, including the Pi
 `.test.mjs` files. This contract introduces no new runner convention.
@@ -220,7 +220,7 @@ to the public seam that already exists.
 Wrong: lift a single target's helper into `tests/fixtures/` or a production
 feature so another target can use it.
 Correct: keep it local, or add an explicit `tests/support/` module and consume
-`minipi-test-support` only for genuine cross-crate reuse.
+`octarium-test-support` only for genuine cross-crate reuse.
 
 Wrong: describe existing inline tests as already migrated because this contract
 exists.

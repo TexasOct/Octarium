@@ -9,7 +9,7 @@ mod test_support;
 
 use catalog::Catalog;
 use message::{MessageId, UiText, UiValue};
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 
 pub struct I18n {
     locale: SupportedLocale,

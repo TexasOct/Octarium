@@ -1,5 +1,5 @@
 //! Decode dedicated widgets before they reach the generic extension shelf.
-use minipi_domain::session::subagents::*;
+use octarium_domain::session::subagents::*;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 pub mod observation;
@@ -253,7 +253,7 @@ mod tests;
 fn select_child_history(
     history: Option<&mut ChildSessionHistory>,
     wire_bounds: bool,
-) -> Result<Option<minipi_domain::session::history::HistoryBatch>, String> {
+) -> Result<Option<octarium_domain::session::history::HistoryBatch>, String> {
     let Some(history) = history else {
         return Ok(None);
     };

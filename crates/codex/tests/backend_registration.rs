@@ -5,13 +5,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_api::{
+use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
 };
-use minipi_codex::CodexConfig;
-use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use minipi_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
-use minipi_store::persistence::{
+use octarium_codex::CodexConfig;
+use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use octarium_host::{LocalBackendHost, RuntimeDependencies, activate_for_desktop};
+use octarium_store::persistence::{
     ActivationV1, DraftStore, UiMetadataStore, UiStateV3, read_generation,
 };
 
@@ -67,7 +67,7 @@ fn assert_backend_first_send(mode: &str) {
     );
     state.snapshots.insert(
         workspace.clone(),
-        minipi_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
+        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();
@@ -87,13 +87,13 @@ fn assert_backend_first_send(mode: &str) {
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let registration = minipi_codex::registration(CodexConfig::new(launcher));
+    let registration = octarium_codex::registration(CodexConfig::new(launcher));
     assert_eq!(registration.profile.identity().key.as_str(), "codex");
-    let mut registry = minipi_agent_protocol::AgentRegistry::new();
+    let mut registry = octarium_agent_protocol::AgentRegistry::new();
     registry.register(registration).unwrap();
     assert_eq!(registry.len(), 1, "no Pi implementation is composed");
     let dependencies =
-        RuntimeDependencies::from_registry(registry, minipi_agent_protocol::AgentKey::new("codex"))
+        RuntimeDependencies::from_registry(registry, octarium_agent_protocol::AgentKey::new("codex"))
             .unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
         &store,
@@ -155,7 +155,7 @@ fn assert_backend_first_send(mode: &str) {
                 if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
                     && snapshot.settings.operation.is_none()
                     && snapshot.conversation.streaming.as_ref().is_some_and(|stream| stream.blocks.values().any(|block|
-                        matches!(block, minipi_domain::session::message::ContentBlock::Text(text) if text == "Codex fixture reply")))
+                        matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text == "Codex fixture reply")))
                     && let Some(lease) = snapshot.settings.confirmed_lease.clone()
                 {
                     break lease;
@@ -173,7 +173,7 @@ fn assert_backend_first_send(mode: &str) {
             });
             assert!(
                 matches!(clear.wait_timeout(Duration::from_secs(3)).unwrap(),
-                RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Unsupported),
+                RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Unsupported),
                 "explicit queue clearing must remain unsupported"
             );
             let stop = retry(|| {
@@ -201,7 +201,7 @@ fn assert_backend_first_send(mode: &str) {
                 assert!(
                     matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt)))
                     if receipt.clear.is_ok() && matches!(&receipt.abort, Some(Err(error))
-                        if error.code == minipi_api::ErrorCode::Rejected && error.detail.contains("fixture interruption refused"))),
+                        if error.code == octarium_api::ErrorCode::Rejected && error.detail.contains("fixture interruption refused"))),
                     "native interruption refusal must remain an abort error: {outcome:?}"
                 );
                 assert_eq!(
@@ -215,7 +215,7 @@ fn assert_backend_first_send(mode: &str) {
             }
             assert!(
                 matches!(&outcome, RequestPoll::Ready(Ok(CommandResult::QueueControlled(receipt)))
-                if receipt.kind == minipi_api::QueueControlKind::StopWork
+                if receipt.kind == octarium_api::QueueControlKind::StopWork
                     && receipt.lease == lease && receipt.clear.is_ok() && receipt.abort == Some(Ok(()))),
                 "Codex Stop must acknowledge interruption without queue support: {outcome:?}"
             );
@@ -228,9 +228,9 @@ fn assert_backend_first_send(mode: &str) {
                 });
                 let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
                 if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
-                    && snapshot.conversation.phase == minipi_domain::ConversationPhase::Settled
+                    && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
                     && snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                        minipi_domain::TimelineItem::Message(message) | minipi_domain::TimelineItem::HistoryMessage(message)
+                        octarium_domain::TimelineItem::Message(message) | octarium_domain::TimelineItem::HistoryMessage(message)
                             if message.was_aborted() && message.plain_text() == "Codex fixture reply"))
                 {
                     assert_eq!(snapshot.generation, Some(lease.generation), "Stop must not dispose the process");
@@ -288,17 +288,17 @@ fn assert_backend_first_send(mode: &str) {
                 && snapshot.conversation.usage.as_ref().is_some_and(|usage| usage.last.total == 28)
                 && snapshot.conversation.plan.is_some()
                 && snapshot.conversation.streaming.as_ref().is_some_and(|stream| stream.blocks.values().any(|block|
-                    matches!(block, minipi_domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply")))
+                    matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply")))
             {
                 if mode == "rich-startup-warning" {
                     assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                        minipi_domain::TimelineItem::Diagnostic { message, .. } if message.contains("fixture startup warning"))), "startup stderr must remain visible");
+                        octarium_domain::TimelineItem::Diagnostic { message, .. } if message.contains("fixture startup warning"))), "startup stderr must remain visible");
                 }
                 assert!(snapshot.conversation.activities.values().any(|activity|
-                    activity.kind==minipi_domain::ActivityKind::Tool && activity.state==minipi_domain::ActivityState::Succeeded));
-                assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row, minipi_domain::TimelineItem::HistoryMessage(message)
-                    if message.blocks.iter().any(|block| matches!(block, minipi_domain::session::message::ContentBlock::Thinking(text) if text=="Inspect the fixture")))));
-                assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, minipi_domain::TimelineItem::Unknown(_))), "known Codex notifications leaked into transcript");
+                    activity.kind==octarium_domain::ActivityKind::Tool && activity.state==octarium_domain::ActivityState::Succeeded));
+                assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row, octarium_domain::TimelineItem::HistoryMessage(message)
+                    if message.blocks.iter().any(|block| matches!(block, octarium_domain::session::message::ContentBlock::Thinking(text) if text=="Inspect the fixture")))));
+                assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, octarium_domain::TimelineItem::Unknown(_))), "known Codex notifications leaked into transcript");
                 let usage = snapshot.conversation.usage.as_ref().unwrap();
                 assert_eq!(snapshot.conversation.context_tokens, Some(28));
                 assert_eq!(usage.total.total, 28);
@@ -307,9 +307,9 @@ fn assert_backend_first_send(mode: &str) {
                 assert_eq!(usage.last.reasoning_output, 3);
                 let plan = snapshot.conversation.plan.as_ref().unwrap();
                 assert_eq!(plan.steps.len(), 2);
-                assert_eq!(plan.steps[1].status, minipi_domain::session::plan::PlanStepStatus::Running);
+                assert_eq!(plan.steps[1].status, octarium_domain::session::plan::PlanStepStatus::Running);
                 assert!(snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                    minipi_domain::TimelineItem::Compaction(item) if item.summary.is_none() && item.state == minipi_domain::ActivityState::Succeeded)));
+                    octarium_domain::TimelineItem::Compaction(item) if item.summary.is_none() && item.state == octarium_domain::ActivityState::Succeeded)));
                 break;
             }
             assert!(
@@ -329,7 +329,7 @@ fn assert_backend_first_send(mode: &str) {
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(ref snapshot))) = snapshot
                 && snapshot.conversation.timeline.iter().any(|row| matches!(row,
-                    minipi_domain::TimelineItem::HistoryMessage(message) if message.blocks.iter().any(|block| matches!(block, minipi_domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply"))))
+                    octarium_domain::TimelineItem::HistoryMessage(message) if message.blocks.iter().any(|block| matches!(block, octarium_domain::session::message::ContentBlock::Text(text) if text=="Codex fixture reply"))))
             { break; }
             assert!(
                 Instant::now() < until,
@@ -350,7 +350,7 @@ fn assert_backend_first_send(mode: &str) {
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = &snapshot
                 && snapshot.settings.operation.is_none()
-                && snapshot.conversation.phase == minipi_domain::ConversationPhase::Settled
+                && snapshot.conversation.phase == octarium_domain::ConversationPhase::Settled
                 && let Some(lease) = snapshot.settings.confirmed_lease.clone()
             {
                 assert!(
@@ -379,7 +379,7 @@ fn assert_backend_first_send(mode: &str) {
         assert_eq!(native.agent.as_str(), "codex");
         assert_eq!(
             native.native.session_id,
-            minipi_domain::SessionId::new("native-thread")
+            octarium_domain::SessionId::new("native-thread")
         );
         assert_ne!(native.session_id, native.native.session_id);
         assert!(native.native.locator.as_file().is_none());
@@ -428,13 +428,13 @@ fn assert_backend_first_send(mode: &str) {
             let snapshot = query.wait_timeout(Duration::from_secs(2)).unwrap();
             if let RequestPoll::Ready(Ok(QueryResult::Session(snapshot)))=&snapshot
                 && snapshot.conversation.usage.as_ref().is_some_and(|usage| usage.total.total == 56)
-                && snapshot.conversation.timeline.iter().filter(|row|matches!(row,minipi_domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Codex fixture reply")).count()==2 {
+                && snapshot.conversation.timeline.iter().filter(|row|matches!(row,octarium_domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Codex fixture reply")).count()==2 {
                     assert!(snapshot.generation.is_some_and(|generation| generation > lease.generation));
                     assert!(snapshot.summary.session_file.is_none());
                     assert_eq!(binding(), native);
                     assert_eq!(snapshot.conversation.context_tokens, Some(28));
-                    assert_eq!(snapshot.conversation.timeline.iter().filter(|row| matches!(row, minipi_domain::TimelineItem::Compaction(_))).count(), 2);
-                    assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, minipi_domain::TimelineItem::Unknown(_))));
+                    assert_eq!(snapshot.conversation.timeline.iter().filter(|row| matches!(row, octarium_domain::TimelineItem::Compaction(_))).count(), 2);
+                    assert!(!snapshot.conversation.timeline.iter().any(|row| matches!(row, octarium_domain::TimelineItem::Unknown(_))));
                     break;
                 }
             assert!(
@@ -469,12 +469,12 @@ fn assert_backend_first_send(mode: &str) {
     }
 }
 
-fn retry<T>(mut operation: impl FnMut() -> Result<T, minipi_api::BackendError>) -> T {
+fn retry<T>(mut operation: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match operation() {
             Ok(value) => return value,
-            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
                 assert!(Instant::now() < until);
                 std::thread::sleep(Duration::from_millis(2));
             }

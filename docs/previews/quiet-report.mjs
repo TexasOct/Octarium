@@ -88,7 +88,7 @@ export const QuietReport = (() => {
       return value;
     });
     return { title, scope, items, sections, markdown: markdown.join("\n"), json: JSON.stringify({
-      schema: "minipi.progress-report", version: 1, previewOnly: true, asOf: snapshot.asOf, timezone: "Asia/Shanghai",
+      schema: "octarium.progress-report", version: 1, previewOnly: true, asOf: snapshot.asOf, timezone: "Asia/Shanghai",
       title, scope, format: options.detail, summary: { total: items.length, ...summary, stepsDone: stepDone, stepsTotal: stepTotal, overdue: overdue.length },
       note: options.note.trim(), items: exported,
       limitations: ["当前状态快照，不是期间变更记录", "不是可回导的事项导入格式", "来源账号、外部 ID、原始链接、会话正文、工时不在导出字段内"],
@@ -151,7 +151,7 @@ export const QuietReport = (() => {
         const text = format === "md" ? report.markdown : report.json;
         const blob = new Blob([text], { type: format === "md" ? "text/markdown;charset=utf-8" : "application/json;charset=utf-8" });
         url = URL.createObjectURL(blob);
-        const anchor = el("a"); anchor.href = url; anchor.download = `minipi-progress-${snapshot.asOf}.${format}`;
+        const anchor = el("a"); anchor.href = url; anchor.download = `octarium-progress-${snapshot.asOf}.${format}`;
         document.body.append(anchor); anchor.click(); anchor.remove();
         feedback.textContent = `已请求下载 ${anchor.download}，请查看浏览器下载记录。`;
       } catch {

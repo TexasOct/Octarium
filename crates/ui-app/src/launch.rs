@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{App, Entity, Window};
-pub use minipi_ui_framework::{WindowCloseRequest, WindowCloseSink, WindowHost};
-use minipi_ui_terminal::runtime::TerminalRuntime;
+pub use octarium_ui_framework::{WindowCloseRequest, WindowCloseSink, WindowHost};
+use octarium_ui_terminal::runtime::TerminalRuntime;
 
 use crate::AppView;
 
@@ -26,7 +26,7 @@ pub fn open_app<R: Send + 'static, T: TerminalRuntime>(
     build: impl FnOnce(&WindowHost, &mut Window, &mut App) -> Entity<AppView<R, T>>,
 ) -> gpui_kit::Result<(WindowHost, Entity<AppView<R, T>>)> {
     WindowHost::open(
-        minipi_ui_framework::WindowSpec::new(minipi_ui_shell::app_window_options()),
+        octarium_ui_framework::WindowSpec::new(octarium_ui_shell::app_window_options()),
         close,
         cx,
         build,

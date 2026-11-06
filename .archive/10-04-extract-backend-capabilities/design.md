@@ -189,7 +189,7 @@ B2-L3/B3/B4/B5, host rebinding, extension replies and typed UI remain open.
 
 ## Authorized test-only ownership assertion repair
 
-Only persistence/tests/split.rs under minipi-backend/src is leased for this repair:
+Only persistence/tests/split.rs under octarium-backend/src is leased for this repair:
 replace the leakage block in plan_generation_splits_appearance_layout_and_registry_by_owner,
 add a test-private structural JSON validator and positive/negative controls. Keep
 the original identity and exact owner/value/equality assertions, all other original
@@ -209,8 +209,8 @@ stage. See [the assertion contract](./research/ownership-assertion-contract.md).
 ## Authorized snapshot completeness prerequisite
 
 The snapshot increment is authorized within this in_progress task before B2-L3.
-Its exclusive source lease covers minipi-api/src/snapshots.rs, narrowly required
-lib.rs exports and additive service_semantics tests; minipi-backend/src/backend.rs,
+Its exclusive source lease covers octarium-api/src/snapshots.rs, narrowly required
+lib.rs exports and additive service_semantics tests; octarium-backend/src/backend.rs,
 backend/session.rs and backend/opening.rs only for projection/query/publication,
 and additive backend/tests.rs controls. Other owners and original test bodies
 remain protected. No selection, receipt, timeout or extension authority moves.
@@ -292,7 +292,7 @@ assertions. Its attached/stale-service/queued-release/exact-lease assertions sta
 All other original80 backend/69 sessions/14 API bodies remain unchanged.
 
 Supervisor approval `7aed9784-b9bc-4d4c-9e90-53699dfb5d72` grants the narrow
-additional `minipi-api/src/requests.rs` lease
+additional `octarium-api/src/requests.rs` lease
 after production repeated-outcome controls exposed command/query RequestId
 collisions. Previously both queues started independent sequences under one ServiceId;
 execute_query could overwrite the original command outcome. The delivered service-bound
@@ -413,7 +413,7 @@ is the assigned next increment under the existing in_progress authority. The
 integration owner chose to retain each original Command::Prompt RequestHandle
 until actual downstream acceptance or typed terminal failure, using existing
 Completion/RetainedOutcome/Query::RequestOutcome. No Deferred public result or
-minipi-api source changes are assigned. DeliveryReceipt requires an actual
+octarium-api source changes are assigned. DeliveryReceipt requires an actual
 attached RuntimeLease and original API RequestId; never overwrite Completed.
 The assigned contract and exclusive source lease are in
 [first-prompt admission](./research/first-prompt-admission-contract.md).
@@ -465,7 +465,7 @@ GPUI still schedules their start/poll/stop work and close/switch acknowledgement
 Move that authority into one local service owner, then migrate UI consumers and
 their crates. Preserve the already accepted Serde behavior and module layout.
 
-`minipi-api` is delivered with domain/Serde and standard-library dependencies only.
+`octarium-api` is delivered with domain/Serde and standard-library dependencies only.
 It must not depend on backend, Pi, GPUI or a network adapter. `LocalBackend`
 implements its contract; desktop owns the service lifetime. UI controllers own
 retained view entities and client presentation, not process drivers or mutable
@@ -473,7 +473,7 @@ authoritative backend state.
 
 ```text
 crates/
-├── minipi-api/
+├── octarium-api/
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs
@@ -484,7 +484,7 @@ crates/
 │       ├── snapshots.rs
 │       ├── capabilities.rs
 │       └── error.rs
-├── minipi-backend/
+├── octarium-backend/
 │   └── src/
 │       ├── backend.rs
 │       ├── sessions.rs
@@ -495,10 +495,10 @@ crates/
 │       ├── workspaces/
 │       ├── persistence.rs
 │       └── persistence/
-├── minipi-sessions-ui/
-├── minipi-files-ui/
-├── minipi-workspace-ui/
-└── minipi-ui/                      # only actual shared components/theme
+├── octarium-sessions-ui/
+├── octarium-files-ui/
+├── octarium-workspace-ui/
+└── octarium-ui/                      # only actual shared components/theme
 ```
 
 The [parent target tree](../../docs/plans/10-04-workspace-remote-refactor/design.md#later-target-tree)
@@ -616,7 +616,7 @@ Client draft/presentation persistence adapters belong to the feature/client
 boundary, not the server API. Desktop supplies their storage implementations.
 
 Workspace UI composes these handles and owns dock/navigation/switch views.
-Session/file features never import workspace or desktop. Shared `minipi-ui`
+Session/file features never import workspace or desktop. Shared `octarium-ui`
 owns reused components and themes; it must not depend back on a feature. Desktop
 composes all features and chooses `LocalBackend`.
 
@@ -992,7 +992,7 @@ original 124 lines exactly. This record makes no acceptance claim.
 
 The required full Rust UI library gate may execute the unchanged isolated
 fake_pi_for_commands fixture under the parent authority at
-/Users/texas/Workspace/.minipi-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-python-fixture-adjudication.md.
+/Users/texas/Workspace/.octarium-ui-recovery/continue-backend-e5sgnuun/runtime-dependencies-composition-python-fixture-adjudication.md.
 That exception covers its existing tempfile callers only. Python acceptance
 drivers, direct Python execution and other Python fixtures remain outside scope.
 

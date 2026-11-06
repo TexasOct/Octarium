@@ -1,5 +1,5 @@
 //! Resolution is fenced by resource generation and exact dialog identity.
-use minipi_domain::session::{
+use octarium_domain::session::{
     event::SessionEvent,
     message::{ExtensionMethod, ExtensionRequest},
 };
@@ -11,11 +11,11 @@ fn resolution_only_resumes_the_owned_waiting_resource() {
     let mut r = resource("owner");
     r.attach_runtime(7).unwrap();
     let route = |r: &mut SessionResource, owner: &str, generation, e| {
-        r.route_runtime_event(minipi_agent_protocol::AgentEnvelope {
+        r.route_runtime_event(octarium_agent_protocol::AgentEnvelope {
             session_id: SessionId::new(owner),
             generation,
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
-            kind: minipi_agent_protocol::AgentEvent::Session(e),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            kind: octarium_agent_protocol::AgentEvent::Session(e),
         })
     };
     route(

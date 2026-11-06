@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId,
 };
 

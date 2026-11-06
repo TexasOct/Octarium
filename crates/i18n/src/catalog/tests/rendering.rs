@@ -1,6 +1,6 @@
 //! Runtime rendering: verbatim external text and deduplicated fallback diagnostics.
 
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 
 use crate::{
     catalog::{Catalog, load},

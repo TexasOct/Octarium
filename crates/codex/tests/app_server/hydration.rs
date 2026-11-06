@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
-    use minipi_domain::session::message::{ContentBlock, MessageRole};
+    use octarium_domain::session::message::{ContentBlock, MessageRole};
     let (root, mut host, session, wake) = host("file-output");
     let started = host
         .start(AgentLaunchRequest::new(session.clone(), root.path()))
@@ -65,11 +65,11 @@ fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
         assert!(results[0].raw["item"].get("output").is_none());
         assert!(
             results[0].raw["item"]
-                .get("minipiObservedFileOutput")
+                .get("octariumObservedFileOutput")
                 .is_none()
         );
         assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
-        let saved = minipi_codex::registration(CodexConfig::new(root.path().join("codex fixture")))
+        let saved = octarium_codex::registration(CodexConfig::new(root.path().join("codex fixture")))
             .catalog
             .unwrap()
             .open_saved(root.path(), &started.native.session_id, &native)
@@ -91,7 +91,7 @@ fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
             restored.blocks,
             vec![ContentBlock::Text("+terminal".into())]
         );
-        assert!(!root.path().join(".minipi").exists());
+        assert!(!root.path().join(".octarium").exists());
         if generation < 3 {
             assert_eq!(
                 host.start(

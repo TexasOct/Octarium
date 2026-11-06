@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     workspace::{WorkspaceFileId, WorkspaceId},
 };

@@ -7,13 +7,13 @@ use gpui_kit::{
     component::{Icon, StyledExt as _, scroll::ScrollableElement as _},
     div, rems,
 };
-use minipi_component::{
+use octarium_component::{
     clipboard::CopyButton,
     controls::{context_trigger, quiet_action},
     overlay::{framed_popover, tooltip},
 };
-use minipi_i18n::message::MessageId;
-use minipi_ui_theme::{MaterialTokens, typography};
+use octarium_i18n::message::MessageId;
+use octarium_ui_theme::{MaterialTokens, typography};
 
 use super::GitPane;
 

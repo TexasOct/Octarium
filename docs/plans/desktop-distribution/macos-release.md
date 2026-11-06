@@ -11,8 +11,8 @@ See the [packaging owner contract](../../../packaging/macos-release.md) and
 
 [Internal artifacts](../../../.github/workflows/desktop-artifacts.yml) retain
 read-only permissions, PR/manual triggers and ad-hoc macOS packaging without
-signing secrets. `MiniPi-internal-darwin-arm64` is an internal CI artifact;
-`MiniPi-<version>-macos-arm64-unsigned.dmg` has only an ad-hoc signature.
+signing secrets. `Octarium-internal-darwin-arm64` is an internal CI artifact;
+`Octarium-<version>-macos-arm64-unsigned.dmg` has only an ad-hoc signature.
 Local optional signing remains available but is not formal release acceptance.
 
 [Formal DMG CI](../../../.github/workflows/macos-formal-release.yml) accepts only
@@ -58,19 +58,19 @@ or organization secrets inherited by PR workflows:
 
 | Secret | Required content |
 | --- | --- |
-| `MINIPI_CERTIFICATE_P12_BASE64` | Base64 PKCS#12 containing the Developer ID Application certificate and private key; exactly one valid signing identity |
-| `MINIPI_CERTIFICATE_PASSWORD` | Nonempty P12 export password |
-| `MINIPI_NOTARY_KEY_P8_BASE64` | Base64 App Store Connect team API private key P8 |
-| `MINIPI_NOTARY_KEY_ID` | API key ID |
-| `MINIPI_NOTARY_ISSUER_ID` | Team API issuer UUID (individual API keys are not this workflow's contract) |
+| `OCTARIUM_CERTIFICATE_P12_BASE64` | Base64 PKCS#12 containing the Developer ID Application certificate and private key; exactly one valid signing identity |
+| `OCTARIUM_CERTIFICATE_PASSWORD` | Nonempty P12 export password |
+| `OCTARIUM_NOTARY_KEY_P8_BASE64` | Base64 App Store Connect team API private key P8 |
+| `OCTARIUM_NOTARY_KEY_ID` | API key ID |
+| `OCTARIUM_NOTARY_ISSUER_ID` | Team API issuer UUID (individual API keys are not this workflow's contract) |
 
 Set these **environment variables on `macos-release`**:
 
 | Variable | Required content |
 | --- | --- |
-| `MINIPI_SIGN_IDENTITY` | Exact `Developer ID Application: Confirmed Publisher (TEAMID)` certificate name |
-| `MINIPI_EXPECTED_TEAM_ID` | Confirmed 10-character Apple Team ID matching that certificate |
-| `MINIPI_BUNDLE_ID` | Confirmed reverse-DNS application identifier; no formal default |
+| `OCTARIUM_SIGN_IDENTITY` | Exact `Developer ID Application: Confirmed Publisher (TEAMID)` certificate name |
+| `OCTARIUM_EXPECTED_TEAM_ID` | Confirmed 10-character Apple Team ID matching that certificate |
+| `OCTARIUM_BUNDLE_ID` | Confirmed reverse-DNS application identifier; no formal default |
 
 Export the Developer ID Application certificate **with its private key** using
 Keychain Access on the certificate owner's Mac. Confirm the publisher, distribution
@@ -83,14 +83,14 @@ by an administrator after configuring environment protections):
 
 ```sh
 # Run in this repository with authenticated gh and local files outside the repo.
-base64 -i /secure/path/DeveloperID.p12 | gh secret set MINIPI_CERTIFICATE_P12_BASE64 --env macos-release
-base64 -i /secure/path/AuthKey_KEYID.p8 | gh secret set MINIPI_NOTARY_KEY_P8_BASE64 --env macos-release
-gh secret set MINIPI_CERTIFICATE_PASSWORD --env macos-release
-gh secret set MINIPI_NOTARY_KEY_ID --env macos-release
-gh secret set MINIPI_NOTARY_ISSUER_ID --env macos-release
-gh variable set MINIPI_SIGN_IDENTITY --env macos-release --body 'Developer ID Application: Confirmed Publisher (TEAMID)'
-gh variable set MINIPI_EXPECTED_TEAM_ID --env macos-release --body 'TEAMID'
-gh variable set MINIPI_BUNDLE_ID --env macos-release --body 'your.confirmed.identifier'
+base64 -i /secure/path/DeveloperID.p12 | gh secret set OCTARIUM_CERTIFICATE_P12_BASE64 --env macos-release
+base64 -i /secure/path/AuthKey_KEYID.p8 | gh secret set OCTARIUM_NOTARY_KEY_P8_BASE64 --env macos-release
+gh secret set OCTARIUM_CERTIFICATE_PASSWORD --env macos-release
+gh secret set OCTARIUM_NOTARY_KEY_ID --env macos-release
+gh secret set OCTARIUM_NOTARY_ISSUER_ID --env macos-release
+gh variable set OCTARIUM_SIGN_IDENTITY --env macos-release --body 'Developer ID Application: Confirmed Publisher (TEAMID)'
+gh variable set OCTARIUM_EXPECTED_TEAM_ID --env macos-release --body 'TEAMID'
+gh variable set OCTARIUM_BUNDLE_ID --env macos-release --body 'your.confirmed.identifier'
 ```
 
 The placeholder Team ID above must be replaced by the actual ten-character value.
@@ -100,14 +100,14 @@ or variables. The workflow uses its job-scoped GitHub token for draft creation.
 
 ## Credential ownership and strict failures
 
-The helper creates only `$RUNNER_TEMP/minipi-signing-<run-id>-<attempt>` (0700),
+The helper creates only `$RUNNER_TEMP/octarium-signing-<run-id>-<attempt>` (0700),
 with private files restricted by umask 077; an existing path or symlink fails.
 It creates/unlocks a random-password temporary keychain, imports P12 granting
 codesign/security access (not unrestricted `-A`), sets signing partitions scoped
 to that keychain, and requires exactly the configured Developer ID identity.
 The original user search list is saved before changing it to the temporary
 keychain only, preventing ambient signing identities/profiles from being selected.
-A fixed `minipi-ci-notary` profile is stored and authenticated in that keychain
+A fixed `octarium-ci-notary` profile is stored and authenticated in that keychain
 using P8 credentials. P12/P8 files are removed immediately after setup.
 
 The `always()` cleanup attempts search-list restoration and keychain deletion,
@@ -145,19 +145,19 @@ performed during implementation:
 ```sh
 git status --short
 git fetch origin
-git tag -a v0.1.0 <reviewed-full-commit-sha> -m 'MiniPi 0.1.0 macOS candidate'
+git tag -a v0.1.0 <reviewed-full-commit-sha> -m 'Octarium 0.1.0 macOS candidate'
 git push origin refs/tags/v0.1.0
 gh run list --workflow macos-formal-release.yml
 gh run view <run-id> --log-failed
-gh run download <run-id> --name MiniPi-formal-macos-arm64-<full-commit-sha> --dir /tmp/minipi-review
-cd /tmp/minipi-review
+gh run download <run-id> --name Octarium-formal-macos-arm64-<full-commit-sha> --dir /tmp/octarium-review
+cd /tmp/octarium-review
 shasum -a 256 -c SHA256SUMS
 ```
 
 Approve the signing environment only after source review. Then inspect the
 successful workflow artifact and provenance before approving the draft job.
-Formal artifact name is `MiniPi-formal-macos-arm64-<commit>`; the final asset is
-`MiniPi-<version>-macos-arm64-signed.dmg`, plus hashes, app layout sums, provenance
+Formal artifact name is `Octarium-formal-macos-arm64-<commit>`; the final asset is
+`Octarium-<version>-macos-arm64-signed.dmg`, plus hashes, app layout sums, provenance
 and notary JSON. The `signed` suffix alone is not notarization evidence. Preserve
 review evidence outside the 14-day workflow artifact retention period. Failure
 logs have seven-day retention. A rerun uses a fresh hosted runner/stage; it cannot
@@ -168,7 +168,7 @@ silently replace an existing draft/release. Resolve partial drafts deliberately.
 - [ ] Independent implementation review passes; protected environments/rulesets and exact source/tag/version are verified by administrators.
 - [ ] Credentialed CI run actually passes; final provenance records clean expected commit, Team/bundle, target and final installer hash; notary submission ID/log reports Accepted.
 - [ ] On the downloaded final DMG run `hdiutil verify`, `codesign --verify --strict --verbose=2`, `xcrun stapler validate`, and `spctl -a -t open --context context:primary-signature -v` with the DMG path; check expected Developer ID/Team via `codesign -dv --verbose=4`.
-- [ ] Mount read-only, verify `MiniPi.app` with `codesign --verify --deep --strict`, inspect bundle/version/publisher and `spctl -a -t execute -v`; inspect the Applications link and no-runtime layout; detach.
+- [ ] Mount read-only, verify `Octarium.app` with `codesign --verify --deep --strict`, inspect bundle/version/publisher and `spctl -a -t execute -v`; inspect the Applications link and no-runtime layout; detach.
 - [ ] Browser-download the final candidate to preserve quarantine on a clean Mac; test Finder mount, drag-copy to Applications, unmount and first launch. Repeat offline with a fresh VM snapshot without prior ticket cache to test the outer DMG stapled-ticket behavior; record OS, architecture, quarantine state and results.
 - [ ] Test supported/oldest macOS separately (declared floor remains provisional), artwork/publisher UI, GUI PATH and missing prerequisite diagnostics; user-managed Node/Pi >1.2.0, catalog/history, real provider RPC, plugins, abort/close/child cleanup and upgrade state retention.
 - [ ] Confirm redistribution rights/notices and release notes. A human explicitly publishes the reviewed draft only after these gates; this workflow contains no public-publish step.

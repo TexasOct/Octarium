@@ -1,12 +1,12 @@
 //! Explicit bootstrap injection, captured by Prepared before paint.
-use minipi_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, Logger};
 pub struct TextDiagnostics(pub(crate) Option<Logger>);
 impl gpui_kit::Global for TextDiagnostics {}
 pub fn install_logger(logger: Option<Logger>, cx: &mut gpui_kit::App) {
     cx.set_global(TextDiagnostics(logger));
 }
 pub static PAINT_DEGRADED: EventSpec = EventSpec::new(
-    "minipi::ui::performance",
+    "octarium::ui::performance",
     Level::Warn,
     "ui.text.paint_degraded",
     "Retained text painting degraded",
@@ -31,7 +31,7 @@ pub(crate) fn paint_degraded(logger: Option<&Logger>, glyphs: u64, emoji: u64) {
 mod tests {
     #[test]
     fn inventory_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }
 
@@ -41,8 +41,8 @@ mod capture_tests {
     fn absent_and_aggregate_paint_diagnostics() {
         super::paint_degraded(None, 1, 1);
         let root = tempfile::tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
                 .with_stderr(false),

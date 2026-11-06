@@ -107,10 +107,10 @@ impl<'a> SessionsRead<'a> {
     }
     pub fn typed_client_scope(
         &self,
-    ) -> Option<(&minipi_api::WorkspaceKey, &minipi_api::ServiceId)> {
+    ) -> Option<(&octarium_api::WorkspaceKey, &octarium_api::ServiceId)> {
         self.controller.typed_client_scope()
     }
-    pub fn typed_backend_handle(&self) -> Option<minipi_api::BackendHandle> {
+    pub fn typed_backend_handle(&self) -> Option<octarium_api::BackendHandle> {
         self.controller.typed_backend_handle()
     }
     pub fn initial_sessions_ready(&self) -> bool {
@@ -120,7 +120,7 @@ impl<'a> SessionsRead<'a> {
         &self,
         id: &SessionId,
         cx: &C,
-    ) -> Option<(u64, Option<minipi_api::identity::RuntimeLease>)> {
+    ) -> Option<(u64, Option<octarium_api::identity::RuntimeLease>)> {
         self.controller.opening_binding(id, cx)
     }
     pub fn opening_binding_observed<C: AppContext>(&self, id: &SessionId, cx: &C) -> bool {

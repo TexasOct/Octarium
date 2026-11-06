@@ -1,4 +1,4 @@
-use minipi_api::CommandResult;
+use octarium_api::CommandResult;
 
 use super::*;
 
@@ -33,7 +33,7 @@ fn exact_release_deadline_failure_survives_silent_worker_late_ack_and_cancel() {
         matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
     assert!(
-        matches!(prompt_outcome(&mut h, release.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+        matches!(prompt_outcome(&mut h, release.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
     let stops = h
         .worker
@@ -85,7 +85,7 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
         let replacement = runtime
             .lock()
             .unwrap()
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
                 storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -108,7 +108,7 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
             matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::StaleGeneration)
         );
         assert!(
-            matches!(prompt_outcome(&mut h, release.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::StaleGeneration)
+            matches!(prompt_outcome(&mut h, release.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::StaleGeneration)
         );
         assert_eq!(h.worker.attached_generation(&key), Some(replacement));
         assert_eq!(
@@ -127,17 +127,17 @@ fn exact_release_wrong_late_outcome_never_releases_a_real_replacement() {
             .unwrap();
         h.worker.inner.run_once();
         assert!(
-            matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::QueryResult::Session(snapshot))) if snapshot.generation == Some(replacement))
+            matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::QueryResult::Session(snapshot))) if snapshot.generation == Some(replacement))
         );
         let mut latest = None;
-        while let minipi_api::events::SubscriptionPoll::Event(event) =
+        while let octarium_api::events::SubscriptionPoll::Event(event) =
             bootstrap.subscription.try_poll().unwrap()
         {
             match event.value {
-                minipi_api::events::BackendEvent::SessionReleased(_) => {
+                octarium_api::events::BackendEvent::SessionReleased(_) => {
                     panic!("replacement falsely released")
                 }
-                minipi_api::events::BackendEvent::SessionChanged(snapshot) => {
+                octarium_api::events::BackendEvent::SessionChanged(snapshot) => {
                     latest = snapshot.generation
                 }
                 _ => {}
@@ -227,20 +227,20 @@ fn exact_release_worker_errors_are_retained_and_publish_no_success() {
             matches!(release.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == expected)
         );
         assert!(
-            matches!(prompt_outcome(&mut h, release.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected && error.resource == Some(Box::new(minipi_api::identity::ResourceKey::Session(key.clone()))))
+            matches!(prompt_outcome(&mut h, release.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected && error.resource == Some(Box::new(octarium_api::identity::ResourceKey::Session(key.clone()))))
         );
         let mut diagnosed = false;
-        while let minipi_api::events::SubscriptionPoll::Event(event) =
+        while let octarium_api::events::SubscriptionPoll::Event(event) =
             bootstrap.subscription.try_poll().unwrap()
         {
             match event.value {
-                minipi_api::events::BackendEvent::SessionReleased(_) => {
+                octarium_api::events::BackendEvent::SessionReleased(_) => {
                     panic!("failed stop published Released")
                 }
-                minipi_api::events::BackendEvent::Diagnostic { resource, error } => {
+                octarium_api::events::BackendEvent::Diagnostic { resource, error } => {
                     assert_eq!(
                         resource,
-                        minipi_api::identity::ResourceKey::Session(key.clone())
+                        octarium_api::identity::ResourceKey::Session(key.clone())
                     );
                     assert_eq!(error.code, expected);
                     diagnosed = true;
@@ -287,7 +287,7 @@ fn exact_release_natural_exit_after_commit_is_evidence_before_commit_is_stale() 
             None
         };
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(0) },
@@ -398,7 +398,7 @@ fn exact_workspace_partial_teardown_retains_progress_authority_and_observers() {
         matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::PartialTeardown)
     );
     assert!(
-        matches!(prompt_outcome(&mut h, &request), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::PartialTeardown)
+        matches!(prompt_outcome(&mut h, &request), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::PartialTeardown)
     );
     for _ in 0..2 {
         let progress = exact_progress(&mut h, &preparation.token);
@@ -408,7 +408,7 @@ fn exact_workspace_partial_teardown_retains_progress_authority_and_observers() {
         assert_eq!(progress.failures[0].code, ErrorCode::DeadlineExceeded);
         assert_eq!(
             progress.failures[0].resource,
-            Some(Box::new(minipi_api::identity::ResourceKey::Session(
+            Some(Box::new(octarium_api::identity::ResourceKey::Session(
                 b.clone()
             )))
         );
@@ -475,7 +475,7 @@ fn exact_failed_workspace_authority_survives_real_preparation_pressure() {
         h.worker.inner.run_once();
         assert!(matches!(
             prepare.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { .. }))
+            RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { .. }))
         ));
     }
     let overflow = h
@@ -509,7 +509,7 @@ fn exact_close_tokens_reject_dormant_reopen_revision_and_start_changes_without_c
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared {
+        let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared {
             token, ..
         })) = prepare.try_poll().unwrap()
         else {
@@ -524,7 +524,7 @@ fn exact_close_tokens_reject_dormant_reopen_revision_and_start_changes_without_c
                     })
                     .unwrap();
                 h.worker.inner.run_once();
-                let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared {
+                let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared {
                     token: second,
                     ..
                 })) = second.try_poll().unwrap()
@@ -618,7 +618,7 @@ fn exact_workspace_complete_preflight_precedes_every_effect_and_retains_cancel()
                 })
                 .unwrap();
             h.worker.inner.run_once();
-            let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared {
+            let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared {
                 token,
                 ..
             })) = close.try_poll().unwrap()
@@ -718,17 +718,17 @@ fn exact_release_controls_hold_original_completion_until_terminal_ack() {
     ));
     assert!(matches!(
         prompt_outcome(&mut h, release.id()),
-        minipi_api::requests::RetainedOutcome::Pending(_)
+        octarium_api::requests::RetainedOutcome::Pending(_)
     ));
     let request = release.id().clone();
     drop(release);
     h.run_jobs();
     h.worker.inner.pump();
     assert!(
-        matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::CommandResult::Released { lease: actual })) if actual == lease)
+        matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease: actual })) if actual == lease)
     );
     assert!(
-        matches!(prompt_outcome(&mut h, &request), minipi_api::requests::RetainedOutcome::Command(Ok(value)) if matches!(&*value, minipi_api::CommandResult::Released { lease: actual } if actual == &lease))
+        matches!(prompt_outcome(&mut h, &request), octarium_api::requests::RetainedOutcome::Command(Ok(value)) if matches!(&*value, octarium_api::CommandResult::Released { lease: actual } if actual == &lease))
     );
     assert_eq!(
         h.worker
@@ -756,7 +756,7 @@ fn exact_attached_close_observers_share_stop_and_preserve_original_request_ids()
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("close preparation");
@@ -776,7 +776,7 @@ fn exact_attached_close_observers_share_stop_and_preserve_original_request_ids()
         assert!(matches!(observer.try_poll().unwrap(), RequestPoll::Pending));
         assert!(matches!(
             prompt_outcome(&mut h, observer.id()),
-            minipi_api::requests::RetainedOutcome::Pending(_)
+            octarium_api::requests::RetainedOutcome::Pending(_)
         ));
         assert_eq!(
             h.backend.cancel(observer.id()).unwrap(),
@@ -789,11 +789,11 @@ fn exact_attached_close_observers_share_stop_and_preserve_original_request_ids()
     h.run_jobs();
     h.worker.inner.pump();
     assert!(
-        matches!(second.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::CommandResult::Released { lease: actual })) if actual == lease)
+        matches!(second.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::Released { lease: actual })) if actual == lease)
     );
     for request in [&original, second.id()] {
         assert!(
-            matches!(prompt_outcome(&mut h, request), minipi_api::requests::RetainedOutcome::Command(Ok(result)) if matches!(&*result, minipi_api::CommandResult::Released { lease: actual } if actual == &lease))
+            matches!(prompt_outcome(&mut h, request), octarium_api::requests::RetainedOutcome::Command(Ok(result)) if matches!(&*result, octarium_api::CommandResult::Released { lease: actual } if actual == &lease))
         );
     }
     assert!(!h.worker.state.sessions.contains_key(&key.session));
@@ -853,7 +853,7 @@ fn exact_workspace_success_progress_and_events_wait_for_each_terminal_ack() {
     h.worker.inner.pump();
     assert!(matches!(
         commit.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
     ));
     for _ in 0..2 {
         let progress = exact_progress(&mut h, &preparation.token);
@@ -868,12 +868,12 @@ fn exact_workspace_success_progress_and_events_wait_for_each_terminal_ack() {
     assert!(!h.worker.state.sessions.contains_key(&b.session));
     let mut released = Vec::new();
     let mut workspace_events = 0;
-    while let minipi_api::events::SubscriptionPoll::Event(event) =
+    while let octarium_api::events::SubscriptionPoll::Event(event) =
         bootstrap.subscription.try_poll().unwrap()
     {
         match event.value {
-            minipi_api::events::BackendEvent::SessionReleased(lease) => released.push(lease),
-            minipi_api::events::BackendEvent::WorkspaceReleased(workspace) => {
+            octarium_api::events::BackendEvent::SessionReleased(lease) => released.push(lease),
+            octarium_api::events::BackendEvent::WorkspaceReleased(workspace) => {
                 assert_eq!(workspace, h.workspace);
                 workspace_events += 1;
             }
@@ -887,7 +887,7 @@ fn exact_workspace_success_progress_and_events_wait_for_each_terminal_ack() {
     }
     assert!(matches!(
         prompt_outcome(&mut h, commit.id()),
-        minipi_api::requests::RetainedOutcome::Command(Ok(_))
+        octarium_api::requests::RetainedOutcome::Command(Ok(_))
     ));
 }
 
@@ -903,7 +903,7 @@ fn exact_release_controls_workspace_requires_approval_and_closes_dormant() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Prepared(preparation))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
         prepare.try_poll().unwrap()
     else {
         panic!("preparation");
@@ -941,7 +941,7 @@ fn exact_release_controls_workspace_requires_approval_and_closes_dormant() {
     h.worker.inner.run_once();
     assert!(matches!(
         commit.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
     ));
     assert!(!h.worker.state.sessions.contains_key(&key.session));
     for _ in 0..2 {
@@ -953,7 +953,7 @@ fn exact_release_controls_workspace_requires_approval_and_closes_dormant() {
             .unwrap();
         h.worker.inner.run_once();
         assert!(
-            matches!(progress.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::QueryResult::ReleaseProgress(progress))) if progress.pending.is_empty() && progress.released.is_empty() && progress.failures.is_empty())
+            matches!(progress.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseProgress(progress))) if progress.pending.is_empty() && progress.released.is_empty() && progress.failures.is_empty())
         );
     }
 }

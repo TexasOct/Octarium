@@ -2,7 +2,7 @@ use gpui_kit::{
     App, Window, WindowAppearance,
     component::{Theme, ThemeMode, ThemeRegistry},
 };
-pub use minipi_domain::settings::appearance::AppearancePreference;
+pub use octarium_domain::settings::appearance::AppearancePreference;
 
 use super::{
     palette::theme_set_value,
@@ -10,10 +10,10 @@ use super::{
 };
 
 pub fn register_themes(cx: &mut App) {
-    let content = serde_json::to_string(&theme_set_value()).expect("MiniPi themes serialize");
+    let content = serde_json::to_string(&theme_set_value()).expect("Octarium themes serialize");
     ThemeRegistry::global_mut(cx)
         .load_themes_from_str(&content)
-        .expect("embedded MiniPi Material themes must be valid");
+        .expect("embedded Octarium Material themes must be valid");
 }
 
 pub fn apply_theme(
@@ -27,12 +27,12 @@ pub fn apply_theme(
         .themes()
         .get(preset.light_theme_name().as_str())
         .cloned()
-        .expect("registered MiniPi light theme");
+        .expect("registered Octarium light theme");
     let dark = ThemeRegistry::global(cx)
         .themes()
         .get(preset.dark_theme_name().as_str())
         .cloned()
-        .expect("registered MiniPi dark theme");
+        .expect("registered Octarium dark theme");
     let theme = Theme::global_mut(cx);
     theme.light_theme = light;
     theme.dark_theme = dark;

@@ -61,7 +61,7 @@ fn host_retirement_waits_for_invalidated_removed_opening_producers_and_original_
     assert!(matches!(
         query.try_poll().unwrap(),
         RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            octarium_api::requests::RetainedOutcome::Command(Ok(_))
         )))
     ));
 }
@@ -209,7 +209,7 @@ fn host_retirement_unowned_zero_results_cannot_discharge_real_pending_producers(
     assert_eq!(h.jobs.lock().unwrap().len(), pending_jobs);
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        minipi_api::SubscriptionPoll::Empty
+        octarium_api::SubscriptionPoll::Empty
     ));
     h.run_jobs();
     h.worker.pump();
@@ -270,7 +270,7 @@ fn host_retirement_producer_exhaustion_refuses_actual_launch_without_wrap_or_job
     h.worker.inner.pump();
     assert!(matches!(
         open.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionOpened(_)))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionOpened(_)))
     ));
     let rename = h
         .backend

@@ -1,6 +1,6 @@
-# minipi-codex
+# octarium-codex
 
-Native Codex App Server implementation behind `minipi-agent-protocol`. This crate
+Native Codex App Server implementation behind `octarium-agent-protocol`. This crate
 owns JSONL framing, request correlation, thread/turn/item identities, normalization,
 native storage references and subprocess lifetime. It has no Pi or GPUI dependency.
 
@@ -190,15 +190,15 @@ proof is claimed. Native identity is never joined by labels, text or timestamps.
 ## Checks
 
 ```sh
-cargo ck -p minipi-codex
-cargo ckt -p minipi-codex
-cargo nextest run -p minipi-codex --no-fail-fast --locked --offline
+cargo ck -p octarium-codex
+cargo ckt -p octarium-codex
+cargo nextest run -p octarium-codex --no-fail-fast --locked --offline
 # Environment-dependent control, explicitly run when Codex is installed:
-cargo nextest run -p minipi-codex --test app_server --run-ignored only \
+cargo nextest run -p octarium-codex --test app_server --run-ignored only \
   -E 'test(installed_codex)'
 # Explicit current-provider controls: these send real model requests.
-MINIPI_CODEX_PATH=/absolute/path/to/codex \
-cargo nextest run -p minipi-codex --test backend_registration --run-ignored only \
+OCTARIUM_CODEX_PATH=/absolute/path/to/codex \
+cargo nextest run -p octarium-codex --test backend_registration --run-ignored only \
   -E 'test(installed_codex)'
 ```
 

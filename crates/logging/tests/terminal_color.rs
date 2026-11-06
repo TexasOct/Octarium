@@ -1,13 +1,13 @@
 //! Real redirected stderr must remain plain even with the public Always option.
 use std::{process::Command, time::Duration};
 
-use minipi_logging::{ColorChoice, LoggingOptions};
+use octarium_logging::{ColorChoice, LoggingOptions};
 
 #[test]
 fn public_always_redirected_stderr_remains_plain() {
-    const CHILD: &str = "MINIPI_COLOR_REDIRECT_TEST";
+    const CHILD: &str = "OCTARIUM_COLOR_REDIRECT_TEST";
     if std::env::var_os(CHILD).is_some() {
-        let guard = minipi_logging::start(
+        let guard = octarium_logging::start(
             LoggingOptions::new()
                 .with_files(false)
                 .with_color(ColorChoice::Always),

@@ -14,7 +14,7 @@ impl FilesNavigator {
         label: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), minipi_domain::workspace::IdentityError> {
+    ) -> Result<(), octarium_domain::workspace::IdentityError> {
         if self.closed {
             return Ok(());
         }

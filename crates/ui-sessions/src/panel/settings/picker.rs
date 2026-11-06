@@ -1,6 +1,6 @@
 //! Retained model and thinking picker construction for the composer toolbar.
 use gpui_kit::{Context, Entity, Window};
-use minipi_api::commands::{ModelChoice, ThinkingChoice};
+use octarium_api::commands::{ModelChoice, ThinkingChoice};
 
 use super::{super::SessionPanel, PickerValue};
 use crate::{i18n::message::MessageId, panel::locale::SessionLocale};
@@ -8,12 +8,12 @@ use crate::{i18n::message::MessageId, panel::locale::SessionLocale};
 pub(in crate::panel) fn create_thinking_picker(
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<minipi_component::picker::Picker<PickerValue<ThinkingChoice>>> {
+) -> Entity<octarium_component::picker::Picker<PickerValue<ThinkingChoice>>> {
     {
         let weak = cx.weak_entity();
         let open_weak = weak.clone();
-        minipi_component::picker::Picker::new(
-            minipi_component::picker::PickerOptions {
+        octarium_component::picker::Picker::new(
+            octarium_component::picker::PickerOptions {
                 popup_id: "session-thinking-popover".into(),
                 content_id: "session-thinking-menu".into(),
                 focus_id: "session-thinking-trigger-focus".into(),
@@ -28,7 +28,7 @@ pub(in crate::panel) fn create_thinking_picker(
             std::rc::Rc::new(move |value: PickerValue<ThinkingChoice>, window, cx| {
                 let _ = weak.update(cx, |panel, cx| {
                     panel.confirm_setting(
-                        value.intent(minipi_api::commands::SettingsChange::Thinking),
+                        value.intent(octarium_api::commands::SettingsChange::Thinking),
                         window,
                         cx,
                     )
@@ -60,12 +60,12 @@ pub(in crate::panel) fn create_model_picker(
     locale: &SessionLocale,
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<minipi_component::picker::Picker<PickerValue<ModelChoice>>> {
+) -> Entity<octarium_component::picker::Picker<PickerValue<ModelChoice>>> {
     {
         let weak = cx.weak_entity();
         let open_weak = weak.clone();
-        minipi_component::picker::Picker::new(
-            minipi_component::picker::PickerOptions {
+        octarium_component::picker::Picker::new(
+            octarium_component::picker::PickerOptions {
                 popup_id: "session-model-popover".into(),
                 content_id: "session-model-popup".into(),
                 focus_id: "session-model-trigger-focus".into(),
@@ -80,7 +80,7 @@ pub(in crate::panel) fn create_model_picker(
             std::rc::Rc::new(move |value: PickerValue<ModelChoice>, window, cx| {
                 let _ = weak.update(cx, |panel, cx| {
                     panel.confirm_setting(
-                        value.intent(minipi_api::commands::SettingsChange::Model),
+                        value.intent(octarium_api::commands::SettingsChange::Model),
                         window,
                         cx,
                     )

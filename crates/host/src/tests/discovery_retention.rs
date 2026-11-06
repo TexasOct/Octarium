@@ -1,10 +1,10 @@
 //! Catalog discovery is not durable session retention.
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentRegistration, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
 };
-use minipi_agents::test_support::Fake;
-use minipi_api::BackendError;
-use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+use octarium_agents::test_support::Fake;
+use octarium_api::BackendError;
+use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
 use super::*;
 
@@ -102,7 +102,7 @@ fn large_discovery_is_read_only_stable_and_retains_only_the_selected_native() {
         ),
         "{result:?}"
     );
-    let persisted: minipi_store::persistence::BackendStateV1 =
+    let persisted: octarium_store::persistence::BackendStateV1 =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         persisted.workspaces[&f.workspace.workspace].session_ids,
@@ -202,7 +202,7 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
     let discoveries = trace.discoveries.lock().unwrap().len();
     let result = retry(|| {
         handle.command(Command::OpenSession {
-            session: minipi_api::SessionKey {
+            session: octarium_api::SessionKey {
                 workspace: f.workspace.clone(),
                 session: bound.clone(),
             },
@@ -218,7 +218,7 @@ fn full_workspace_rejects_new_retention_atomically_but_restores_existing_native(
         "{result:?}"
     );
     assert_eq!(trace.discoveries.lock().unwrap().len(), discoveries);
-    let persisted: minipi_store::persistence::BackendStateV1 =
+    let persisted: octarium_store::persistence::BackendStateV1 =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         persisted.workspaces[&f.workspace.workspace]

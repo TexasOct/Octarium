@@ -12,7 +12,7 @@ fn receipt(
             .conversation_mut()
             .apply(PiEvent::Subagents(SubagentEvent::Observation(
                 ObservationEvent::Control(Some(Box::new(ObservationControlReceipt {
-                    kind: "minipi.subagents.control-reply".into(),
+                    kind: "octarium.subagents.control-reply".into(),
                     version: 1,
                     request_id: request.request_id.clone(),
                     target: request.target.clone(),
@@ -132,8 +132,8 @@ fn failed_receipt_read_preserves_unknown_original_and_never_reenables_resend(
     });
     query
         .completion
-        .complete(Err(minipi_api::BackendError::new(
-            minipi_api::ErrorCode::InvalidInput,
+        .complete(Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::InvalidInput,
             "query target unavailable",
         )))
         .unwrap();
@@ -226,7 +226,7 @@ fn inactive_agent_pauses_reads_preserves_draft_and_withdraws_only_inspection(
 fn host_adapter_child_close_reopen_keeps_exact_surface_draft_and_accepted_steer(
     cx: &mut TestAppContext,
 ) {
-    use minipi_ui_framework::{CloseResolution, DockHost, PanelRegistry};
+    use octarium_ui_framework::{CloseResolution, DockHost, PanelRegistry};
 
     use crate::{
         BrowserActions, SubagentDockPanel,
@@ -301,8 +301,8 @@ fn host_adapter_child_close_reopen_keeps_exact_surface_draft_and_accepted_steer(
         .unwrap();
         assert_eq!(
             registry.encode_key(registration.key()).unwrap(),
-            minipi_ui_framework::encode_panel_state(
-                &minipi_domain::workspace::WorkspacePanelPayload::Agent {
+            octarium_ui_framework::encode_panel_state(
+                &octarium_domain::workspace::WorkspacePanelPayload::Agent {
                     session_id: source.key.session.clone(),
                     identity
                 }

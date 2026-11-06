@@ -1,6 +1,6 @@
 //! Actual mounted consumer reads during notification and painting.
 use gpui_kit::{AppContext, Context, IntoElement, ParentElement, Render, Subscription, Window};
-use minipi_ui_sessions::{SessionObservation, WeakSessionsHandle};
+use octarium_ui_sessions::{SessionObservation, WeakSessionsHandle};
 
 use super::*;
 
@@ -8,7 +8,7 @@ const DRAFT: &str = "  exact 中文 🦀\n\t";
 
 struct Consumer {
     owner: WeakSessionsHandle,
-    id: minipi_domain::SessionId,
+    id: octarium_domain::SessionId,
     observation: SessionObservation,
     panel: Entity<SessionPanel>,
     notifications: usize,
@@ -48,8 +48,8 @@ fn actual_outer_window_update_releases_drain_before_notifications_and_paint(
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let mut fixture = Fixture::new();
     let handle =
@@ -64,7 +64,7 @@ fn actual_outer_window_update_releases_drain_before_notifications_and_paint(
         owner
             .set_draft(
                 &summary.id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 DRAFT.into(),
                 cx,
             )

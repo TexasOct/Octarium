@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use minipi_domain::{
+use octarium_domain::{
     settings::appearance::{AppearancePreference, ThemePreset},
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };

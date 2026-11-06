@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use fluent_syntax::ast::{Entry, Expression, InlineExpression, Pattern, PatternElement};
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 
 use crate::{
     catalog::{CHINESE_RESOURCE, ENGLISH_RESOURCE},

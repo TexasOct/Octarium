@@ -13,7 +13,7 @@ fn activate_test_store(
         draft_store: drafts,
         paths: paths.clone(),
         generation: "gen-coordinator-test".into(),
-        backend_id: minipi_api::BackendId::parse("local-coordinator-test").unwrap(),
+        backend_id: octarium_api::BackendId::parse("local-coordinator-test").unwrap(),
     })
     .unwrap();
     crate::persistence::load_activation(&paths)
@@ -47,11 +47,11 @@ fn logging_preferences_are_actual_receipts_with_writer_identity_patch_fields_and
         crate::persistence::paths_for_metadata_store(&metadata),
         &generation,
     );
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -104,11 +104,11 @@ fn logging_preferences_are_actual_receipts_with_writer_identity_patch_fields_and
 fn original_writer_receipts_keep_identity_through_finalization_at_same_revision() {
     use super::*;
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -209,7 +209,7 @@ fn captured_removal_snapshot_attempt(fail: bool) -> Option<()> {
         std::fs::create_dir(&project).unwrap();
         let metadata = UiMetadataStore::new(root.path().join("metadata.json"));
         let drafts = crate::persistence::DraftStore::for_metadata_path(metadata.path());
-        let backend = minipi_api::identity::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+        let backend = octarium_api::identity::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
         let registry = WorkspaceRegistryAdapter::migrate_and_open(
             &metadata,
             &drafts,
@@ -222,9 +222,9 @@ fn captured_removal_snapshot_attempt(fail: bool) -> Option<()> {
             .unwrap();
         // Registration leaves the project without a workspace; the guided
         // page's second command seeds the row this removal targets.
-        let workspace = minipi_domain::workspace::WorkspaceId::new();
+        let workspace = octarium_domain::workspace::WorkspaceId::new();
         registry
-            .register_workspace(minipi_domain::workspace::WorkspaceDefinition {
+            .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
                 id: workspace.clone(),
                 project_id: registry.snapshot().projects[0].id.clone(),
                 name: "Default".into(),
@@ -236,11 +236,11 @@ fn captured_removal_snapshot_attempt(fail: bool) -> Option<()> {
             crate::persistence::paths_for_metadata_store(&metadata),
             "removal",
         ));
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )

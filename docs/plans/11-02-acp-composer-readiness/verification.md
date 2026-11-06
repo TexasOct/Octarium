@@ -15,14 +15,14 @@ All Cargo commands used the existing lockfile and dependencies. No SDK upgrade,
 
 | Check | Result | Evidence |
 | --- | --- | --- |
-| `cargo fmt --all -- --check` | PASS, exit 0 | `/tmp/minipi-acp-handoff-fmt.log` |
-| `cargo check --workspace --all-targets --locked --offline` | PASS, exit 0 | `/tmp/minipi-acp-handoff-check.log` |
-| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | PASS, exit 0 | `/tmp/minipi-acp-handoff-clippy.log` |
+| `cargo fmt --all -- --check` | PASS, exit 0 | `/tmp/octarium-acp-handoff-fmt.log` |
+| `cargo check --workspace --all-targets --locked --offline` | PASS, exit 0 | `/tmp/octarium-acp-handoff-check.log` |
+| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | PASS, exit 0 | `/tmp/octarium-acp-handoff-clippy.log` |
 | `git diff --check` | PASS, exit 0 | Final working-tree check |
-| Affected seven-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-acp-final-doctests.log` |
-| `cargo test --workspace --all-targets --locked --offline --no-fail-fast -- --test-threads=1` | FAIL, exit 101 | `/tmp/minipi-acp-final-workspace-all-tests.log` |
-| Earlier Agent-switch rerun accepting the supplemental row | Historical PASS only; visual change subsequently rejected | `/tmp/minipi-acp-agent-switch-nextest.log` |
-| Restored Agent/context presentation regressions | PASS, 17 tests; 692 skipped | `/tmp/minipi-acp-style-regression-green.log` |
+| Affected seven-package doctests | PASS, exit 0; no runnable examples | `/tmp/octarium-acp-final-doctests.log` |
+| `cargo test --workspace --all-targets --locked --offline --no-fail-fast -- --test-threads=1` | FAIL, exit 101 | `/tmp/octarium-acp-final-workspace-all-tests.log` |
+| Earlier Agent-switch rerun accepting the supplemental row | Historical PASS only; visual change subsequently rejected | `/tmp/octarium-acp-agent-switch-nextest.log` |
+| Restored Agent/context presentation regressions | PASS, 17 tests; 692 skipped | `/tmp/octarium-acp-style-regression-green.log` |
 
 The check/clippy output retains Cargo's future-incompatibility advisory for
 `block 0.1.6` and `nix 0.28.0`; it is not a failed `-D warnings` check.
@@ -44,18 +44,18 @@ classification are recorded below; no credentials or provider output are stored.
 
 | Package / target group | Result in the complete run |
 | --- | --- |
-| `minipi-acp`, library and integration targets | 65 passed, 0 failed, 2 installed-provider controls ignored |
-| `minipi-backend`, library | 969 passed, 0 failed |
-| `minipi-backend`, Git integration | 26 passed, 0 failed |
-| `minipi-agent-protocol`, library and architecture | 19 passed, 0 failed |
-| `minipi-api`, library and integration | 34 passed, 0 failed |
-| `minipi-domain` | 68 passed, 0 failed |
-| `minipi-i18n` | 21 passed, 0 failed |
-| `minipi-pi`, library and integration | 263 passed, 0 failed |
-| `minipi-codex`, library and integration | 115 passed, 0 failed, 9 installed-provider controls ignored |
-| `minipi-ui-composer` | 1 passed, 0 failed |
-| `minipi-ui-sessions`, library | 585 passed, 3 transcript presentation failures |
-| `minipi-ui-sessions`, retained-session integration | 3 passed, 0 failed |
+| `octarium-acp`, library and integration targets | 65 passed, 0 failed, 2 installed-provider controls ignored |
+| `octarium-backend`, library | 969 passed, 0 failed |
+| `octarium-backend`, Git integration | 26 passed, 0 failed |
+| `octarium-agent-protocol`, library and architecture | 19 passed, 0 failed |
+| `octarium-api`, library and integration | 34 passed, 0 failed |
+| `octarium-domain` | 68 passed, 0 failed |
+| `octarium-i18n` | 21 passed, 0 failed |
+| `octarium-pi`, library and integration | 263 passed, 0 failed |
+| `octarium-codex`, library and integration | 115 passed, 0 failed, 9 installed-provider controls ignored |
+| `octarium-ui-composer` | 1 passed, 0 failed |
+| `octarium-ui-sessions`, library | 585 passed, 3 transcript presentation failures |
+| `octarium-ui-sessions`, retained-session integration | 3 passed, 0 failed |
 
 The earlier 12-test presentation run accepted an unrequested Agent supplemental
 row and click-open context inspector. The user's visual review rejected those
@@ -80,8 +80,8 @@ No unrelated production module was changed to obtain a green test run.
 
 | Failure | Exact assertion / observed difference | Disposition |
 | --- | --- | --- |
-| Desktop `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` | `apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`: session membership unexpectedly present | Open. Navigation/persistence paths overlap pre-existing work; no direct ACP input path found. No clean-baseline test was run. |
-| Desktop `retained_activated_writer_cannot_gain_different_repaired_store_layout_authority` | `apps/minipi-desktop/tests/recovery.rs:176`: `client-state encoding failed: addressed generation is no longer active` | Open. Retained writer versus replaced activation authority; no direct ACP transport path found. Baseline unverified. |
+| Desktop `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` | `apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`: session membership unexpectedly present | Open. Navigation/persistence paths overlap pre-existing work; no direct ACP input path found. No clean-baseline test was run. |
+| Desktop `retained_activated_writer_cannot_gain_different_repaired_store_layout_authority` | `apps/octarium-desktop/tests/recovery.rs:176`: `client-state encoding failed: addressed generation is no longer active` | Open. Retained writer versus replaced activation authority; no direct ACP transport path found. Baseline unverified. |
 | App `agent_picker_waits_for_original_success_then_opens_same_group_without_rebinding_source` | Agent-right ≤ model-left failed because Agent had been moved to a supplemental row | **Presentation restored and regression PASS**. The earlier assertion-only workaround was rejected; Agent is back on the original row and all switching semantics remain tested. |
 | App `production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner` | `crates/ui-app/src/app/tests/selected_controls.rs:3090`: expected `open_agent(...foreign...).is_err()` | Open. Current observed-native versus logical-owner admission boundary differs from this expectation. Ownership must be tested at the authoritative boundary; neither a weakened assertion nor an identity-policy change was made. |
 | Session `informational_rows_have_inline_content_without_standalone_title_lines` | `crates/ui-sessions/src/panel/tests/transcript.rs:2702`: unexpected disclosure affordance | Open; see transcript qualification below. |
@@ -106,11 +106,11 @@ After the user's visual review, Agent was restored to the original row before
 Model, and context returned to the original ring/Info hover presentation. The
 17-test restored-style regression run passed. Workspace format, check,
 all-feature Clippy with `-D warnings` and `git diff --check` also passed again
-(`/tmp/minipi-acp-style-workspace-{fmt,check,clippy}.log`).
+(`/tmp/octarium-acp-style-workspace-{fmt,check,clippy}.log`).
 
 A subsequent root-README workspace test command stopped early in ACP integration:
 `cargo test --workspace --all-targets --locked --offline -- --test-threads=1`
-returned exit 101 (`/tmp/minipi-acp-style-workspace-tests.log`). ACP library tests
+returned exit 101 (`/tmp/octarium-acp-style-workspace-tests.log`). ACP library tests
 passed 22/22; backend-registration integration passed five tests, failed two and
 ignored one. The failures were `permissions_use_the_exact_live_lease_and_original_reply_completion_without_changing_settings`
 with `Busy: inspection runtime lock unavailable`, and
@@ -155,20 +155,20 @@ Agent picker or context glyph/hover presentation:
 
 | Fresh check | Result | Evidence |
 | --- | --- | --- |
-| Workspace format check | PASS, exit 0 | `/tmp/minipi-acp-corrections-final-fmt.log` |
-| Workspace all-target check, locked/offline | PASS, exit 0 | `/tmp/minipi-acp-corrections-final-check.log` |
-| Workspace all-target/all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-acp-corrections-final-clippy.log` |
-| Backend nextest, all package tests | PASS, 1,001/1,001 | `/tmp/minipi-acp-corrections-final-backend.log` |
-| ACP nextest, all package tests | PASS, 71/71; 2 installed-provider controls ignored | `/tmp/minipi-acp-correction-final-acp.log` |
-| UI sessions/composer/app nextest | FAIL, 712 passed / 4 failed / 0 skipped | `/tmp/minipi-acp-corrections-final-ui.log` |
-| Five affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-acp-corrections-final-doctests.log` |
-| Root-README serial workspace test command | FAIL, exit 101; early stop described below | `/tmp/minipi-acp-corrections-final-tests.log` |
+| Workspace format check | PASS, exit 0 | `/tmp/octarium-acp-corrections-final-fmt.log` |
+| Workspace all-target check, locked/offline | PASS, exit 0 | `/tmp/octarium-acp-corrections-final-check.log` |
+| Workspace all-target/all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/octarium-acp-corrections-final-clippy.log` |
+| Backend nextest, all package tests | PASS, 1,001/1,001 | `/tmp/octarium-acp-corrections-final-backend.log` |
+| ACP nextest, all package tests | PASS, 71/71; 2 installed-provider controls ignored | `/tmp/octarium-acp-correction-final-acp.log` |
+| UI sessions/composer/app nextest | FAIL, 712 passed / 4 failed / 0 skipped | `/tmp/octarium-acp-corrections-final-ui.log` |
+| Five affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/octarium-acp-corrections-final-doctests.log` |
+| Root-README serial workspace test command | FAIL, exit 101; early stop described below | `/tmp/octarium-acp-corrections-final-tests.log` |
 | Whitespace / active LSP probe | `git diff --check` PASS; 9 changed source paths confirmed clean | Final working-tree check and active probe |
 
 The fresh root-README command passed all ACP targets (71 tests, 2 ignored) and
 Backend targets (975 library + 26 integration tests), then stopped in Desktop at
 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`,
-`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`. It did not reach all
+`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`. It did not reach all
 later workspace targets and is not a fresh complete no-fail-fast receipt.
 
 The separately completed UI run has only the already recorded App
@@ -196,13 +196,13 @@ algorithm, Agent selector styling or context-info styling changed in this step.
 
 | Fresh check | Result | Evidence |
 | --- | --- | --- |
-| Domain / ACP / i18n / UI-message nextest | PASS, 271/271; 2 installed-provider controls ignored | `/tmp/minipi-guardian-review-owners-regression.log` |
-| Session transcript groups / composer layout / context observation nextest | PASS, 30/30; 561 unrelated tests filtered out | `/tmp/minipi-guardian-review-ui-regression.log` |
-| Five affected-package all-target/all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-guardian-review-final-scoped-clippy.log` |
-| Five affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-guardian-review-final-doctests.log` |
+| Domain / ACP / i18n / UI-message nextest | PASS, 271/271; 2 installed-provider controls ignored | `/tmp/octarium-guardian-review-owners-regression.log` |
+| Session transcript groups / composer layout / context observation nextest | PASS, 30/30; 561 unrelated tests filtered out | `/tmp/octarium-guardian-review-ui-regression.log` |
+| Five affected-package all-target/all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/octarium-guardian-review-final-scoped-clippy.log` |
+| Five affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/octarium-guardian-review-final-doctests.log` |
 | GuardianReview changed-source format / working-tree whitespace | PASS, exit 0 | Targeted `rustfmt --check` and `git diff --check` |
-| Workspace format check | FAIL; current terminal-agent / UI-terminal paths outside this change need formatting | `/tmp/minipi-guardian-review-final-fmt.log` |
-| Workspace check / Clippy / serial tests | BLOCKED by compilation errors outside this change; no complete fresh workspace test receipt | `/tmp/minipi-guardian-review-final-check.log`, `/tmp/minipi-guardian-review-final-clippy.log`, `/tmp/minipi-guardian-review-final-tests.log` |
+| Workspace format check | FAIL; current terminal-agent / UI-terminal paths outside this change need formatting | `/tmp/octarium-guardian-review-final-fmt.log` |
+| Workspace check / Clippy / serial tests | BLOCKED by compilation errors outside this change; no complete fresh workspace test receipt | `/tmp/octarium-guardian-review-final-check.log`, `/tmp/octarium-guardian-review-final-clippy.log`, `/tmp/octarium-guardian-review-final-tests.log` |
 
 The current workspace compilation errors are in
 `crates/ui-terminal/src/panel.rs:324` (`WorkspaceTerminalId` has no `Display`)
@@ -231,14 +231,14 @@ No Agent selector, context-info or other UI styling changed in this checkpoint.
 
 | Fresh check | Result | Evidence |
 | --- | --- | --- |
-| Full ACP nextest | PASS, 86/86; 2 installed-provider controls ignored | `/tmp/minipi-history-ready-minipi-acp.log` |
-| Full Domain nextest | PASS, 71/71 | `/tmp/minipi-history-ready-minipi-domain.log` |
-| Full Backend nextest | PASS, 1,006/1,006 | `/tmp/minipi-history-ready-minipi-backend.log` |
-| Focused boundary controls | PASS, 16 tests; included in the owner totals above | `/tmp/minipi-history-final-boundary-domain.log`, `/tmp/minipi-history-final-boundary-backend.log`, `/tmp/minipi-history-final-boundary-acp.log` |
-| Workspace format / check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-history-final-fmt.log`, `/tmp/minipi-history-final-check.log`, `/tmp/minipi-history-final-clippy.log` |
-| Four affected-package doctests / working-tree whitespace | PASS, exit 0; no runnable doctests | `/tmp/minipi-history-final-doctests.log`, `/tmp/minipi-history-final-whitespace.log` |
+| Full ACP nextest | PASS, 86/86; 2 installed-provider controls ignored | `/tmp/octarium-history-ready-octarium-acp.log` |
+| Full Domain nextest | PASS, 71/71 | `/tmp/octarium-history-ready-octarium-domain.log` |
+| Full Backend nextest | PASS, 1,006/1,006 | `/tmp/octarium-history-ready-octarium-backend.log` |
+| Focused boundary controls | PASS, 16 tests; included in the owner totals above | `/tmp/octarium-history-final-boundary-domain.log`, `/tmp/octarium-history-final-boundary-backend.log`, `/tmp/octarium-history-final-boundary-acp.log` |
+| Workspace format / check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/octarium-history-final-fmt.log`, `/tmp/octarium-history-final-check.log`, `/tmp/octarium-history-final-clippy.log` |
+| Four affected-package doctests / working-tree whitespace | PASS, exit 0; no runnable doctests | `/tmp/octarium-history-final-doctests.log`, `/tmp/octarium-history-final-whitespace.log` |
 | Active LSP probe | No diagnostics across 16 paths; 10 confirmed clean, 6 unconfirmed | Final active changed-source probe; not a claim that all paths were confirmed clean |
-| Root-README serial workspace test command | FAIL, exit 101; early stop in the file watcher control below | `/tmp/minipi-history-final-tests.log` |
+| Root-README serial workspace test command | FAIL, exit 101; early stop in the file watcher control below | `/tmp/octarium-history-final-tests.log` |
 
 The fresh serial workspace command passed all ACP targets (86 tests, 2 ignored),
 Agent Protocol and API targets, then stopped in the Backend library with 979
@@ -278,29 +278,29 @@ unsent replacements cannot acquire or renew it. No accepted prompt is retried.
 
 | Fresh check | Result | Evidence |
 | --- | --- | --- |
-| Full ACP nextest | PASS, 90/90; 2 installed-provider controls ignored | `/tmp/minipi-autoconnect-owner-minipi-acp.log` |
-| Backend library nextest | PASS, 985/985; 2 skipped | `/tmp/minipi-autoconnect-owner-minipi-backend.log` |
-| Five registered first-input controls | PASS; fresh/historical/cached-selection/image paths | `/tmp/minipi-autoconnect-first-acp.log` |
-| Backend source-fence / producer-frontier controls | PASS, 4 and 1 tests respectively; subsets, not additional owner totals | `/tmp/minipi-autoconnect-boundaries-backend.log`, `/tmp/minipi-autoconnect-producer.log` |
-| UI input/refusal/policy controls | PASS, 3 tests; exact Enter/click payload and draft ownership | `/tmp/minipi-autoconnect-boundaries-ui.log` |
-| Controller cursor recovery under actual mutex contention | PASS; pending without effect, then one full read and unchanged cursor/draft | `/tmp/minipi-autoconnect-cursor-recovery.log` |
-| Latest UI sessions library nextest | FAIL, 585 passed / 3 transcript failures / 0 skipped | `/tmp/minipi-autoconnect-final-ui-owner.log` |
-| Workspace all-target check / all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-autoconnect-handoff-check.log`, `/tmp/minipi-autoconnect-handoff-clippy.log` |
-| Affected-source formatting / working-tree whitespace | PASS | `/tmp/minipi-autoconnect-owned-fmt.log`, final `git diff --check` |
-| Workspace formatting | FAIL; parallel Backend terminal/wait tests and UI-terminal glyph paths need formatting | `/tmp/minipi-autoconnect-final-fmt.log` |
-| Four affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/minipi-autoconnect-final-doctests.log` |
+| Full ACP nextest | PASS, 90/90; 2 installed-provider controls ignored | `/tmp/octarium-autoconnect-owner-octarium-acp.log` |
+| Backend library nextest | PASS, 985/985; 2 skipped | `/tmp/octarium-autoconnect-owner-octarium-backend.log` |
+| Five registered first-input controls | PASS; fresh/historical/cached-selection/image paths | `/tmp/octarium-autoconnect-first-acp.log` |
+| Backend source-fence / producer-frontier controls | PASS, 4 and 1 tests respectively; subsets, not additional owner totals | `/tmp/octarium-autoconnect-boundaries-backend.log`, `/tmp/octarium-autoconnect-producer.log` |
+| UI input/refusal/policy controls | PASS, 3 tests; exact Enter/click payload and draft ownership | `/tmp/octarium-autoconnect-boundaries-ui.log` |
+| Controller cursor recovery under actual mutex contention | PASS; pending without effect, then one full read and unchanged cursor/draft | `/tmp/octarium-autoconnect-cursor-recovery.log` |
+| Latest UI sessions library nextest | FAIL, 585 passed / 3 transcript failures / 0 skipped | `/tmp/octarium-autoconnect-final-ui-owner.log` |
+| Workspace all-target check / all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/octarium-autoconnect-handoff-check.log`, `/tmp/octarium-autoconnect-handoff-clippy.log` |
+| Affected-source formatting / working-tree whitespace | PASS | `/tmp/octarium-autoconnect-owned-fmt.log`, final `git diff --check` |
+| Workspace formatting | FAIL; parallel Backend terminal/wait tests and UI-terminal glyph paths need formatting | `/tmp/octarium-autoconnect-final-fmt.log` |
+| Four affected-package doctests | PASS, exit 0; no runnable examples | `/tmp/octarium-autoconnect-final-doctests.log` |
 | Active LSP probe | All 12 requested changed paths confirmed clean, no diagnostics | Final changed-source probe |
-| Root-README serial workspace tests | FAIL, exit 101; early stop in Desktop navigation below | `/tmp/minipi-autoconnect-final-tests.log` |
+| Root-README serial workspace tests | FAIL, exit 101; early stop in Desktop navigation below | `/tmp/octarium-autoconnect-final-tests.log` |
 
 The completed serial workspace run passed ACP (90 tests, 2 ignored), Agent
 Protocol/API and Backend (989 library tests, 1 ignored; 31 integration tests),
 then stopped in Desktop with 26 passed and two navigation failures:
 
 - `navigation_real_native_empty_menu_registers_renames_and_selects_original_activated_store`,
-  `apps/minipi-desktop/src/app/startup/navigation/tests/native_menu_controls.rs:373`:
+  `apps/octarium-desktop/src/app/startup/navigation/tests/native_menu_controls.rs:373`:
   `native menu persistence did not settle`.
 - `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`,
-  `apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`: the workspace
+  `apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`: the workspace
   unexpectedly still contains the renamed session ID.
 
 The separate latest UI library run retains the three transcript presentation
@@ -330,11 +330,11 @@ original selection receipt, draft and input focus after clicking.
 
 | Fresh check | Result | Evidence |
 | --- | --- | --- |
-| Shared component library nextest | PASS, 24/24 | `/tmp/minipi-thinking-hover-component-regression.log` |
-| Session settings and composer layout nextest | PASS, 32/32; 557 unrelated tests filtered | `/tmp/minipi-thinking-hover-settings-regression.log` |
-| Workspace format / check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-thinking-hover-final-fmt.log`, `/tmp/minipi-thinking-hover-final-check.log`, `/tmp/minipi-thinking-hover-final-clippy.log` |
+| Shared component library nextest | PASS, 24/24 | `/tmp/octarium-thinking-hover-component-regression.log` |
+| Session settings and composer layout nextest | PASS, 32/32; 557 unrelated tests filtered | `/tmp/octarium-thinking-hover-settings-regression.log` |
+| Workspace format / check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/octarium-thinking-hover-final-fmt.log`, `/tmp/octarium-thinking-hover-final-check.log`, `/tmp/octarium-thinking-hover-final-clippy.log` |
 | Working-tree whitespace / active changed-source LSP | PASS; all three Rust paths confirmed clean | `git diff --check` and final active probe |
-| Root-README serial workspace tests | FAIL, exit 101; stopped in ACP integration below | `/tmp/minipi-thinking-hover-final-tests.log` |
+| Root-README serial workspace tests | FAIL, exit 101; stopped in ACP integration below | `/tmp/octarium-thinking-hover-final-tests.log` |
 
 The serial command passed 33 ACP library tests, then stopped with 12 passed,
 one failed and one ignored in `backend_registration`. The failed control is
@@ -373,16 +373,16 @@ replay, new-session fallback or timeout-based thought completion was added.
 
 | Fresh check | Result | Evidence |
 | --- | --- | --- |
-| Focused screenshot/capacity controls | PASS, 15/15; 196 unrelated controls filtered | `/tmp/minipi-capacity-focused-final.log` |
-| ACP library | PASS, 39/39 | `/tmp/minipi-capacity-step-unit.log` and `/tmp/minipi-capacity-final-tests.log` |
-| Full ACP/message-owner nextest before final reverse-gap control | PASS, 208/208; 2 provider controls skipped | `/tmp/minipi-capacity-final-owners.log` |
-| Full ACP/message-owner rerun after the setter-contention fix | PASS, 209/209; 2 provider controls skipped | `/tmp/minipi-setter-retry-owners.log` |
-| Deterministic held-runtime-lock setter control | PASS, 1/1 | `/tmp/minipi-setter-retry-test.log` |
-| Workspace check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/minipi-setter-retry-check.log`, `/tmp/minipi-setter-retry-clippy.log` |
-| Affected-package doctests | PASS, exit 0; no runnable doctests | `/tmp/minipi-capacity-final-doctests.log` |
+| Focused screenshot/capacity controls | PASS, 15/15; 196 unrelated controls filtered | `/tmp/octarium-capacity-focused-final.log` |
+| ACP library | PASS, 39/39 | `/tmp/octarium-capacity-step-unit.log` and `/tmp/octarium-capacity-final-tests.log` |
+| Full ACP/message-owner nextest before final reverse-gap control | PASS, 208/208; 2 provider controls skipped | `/tmp/octarium-capacity-final-owners.log` |
+| Full ACP/message-owner rerun after the setter-contention fix | PASS, 209/209; 2 provider controls skipped | `/tmp/octarium-setter-retry-owners.log` |
+| Deterministic held-runtime-lock setter control | PASS, 1/1 | `/tmp/octarium-setter-retry-test.log` |
+| Workspace check / all-target all-feature Clippy, `-D warnings` | PASS, exit 0 | `/tmp/octarium-setter-retry-check.log`, `/tmp/octarium-setter-retry-clippy.log` |
+| Affected-package doctests | PASS, exit 0; no runnable doctests | `/tmp/octarium-capacity-final-doctests.log` |
 | Active changed-source LSP | No diagnostics; 13/13 confirmed clean, then final five changed paths clean | Active final probes |
-| Whitespace / workspace formatting | PASS; `git diff --check` and `cargo fmt --all -- --check` | `/tmp/minipi-setter-retry-whitespace.log`; final format check |
-| Root-README serial workspace tests | FAIL, exit 101; advanced through ACP settings, stopped at the native child-history notification below | `/tmp/minipi-setter-retry-final-tests.log` |
+| Whitespace / workspace formatting | PASS; `git diff --check` and `cargo fmt --all -- --check` | `/tmp/octarium-setter-retry-whitespace.log`; final format check |
+| Root-README serial workspace tests | FAIL, exit 101; advanced through ACP settings, stopped at the native child-history notification below | `/tmp/octarium-setter-retry-final-tests.log` |
 
 Large-session coverage includes 4,402 loaded entries crossing the old notification,
 byte and retained-entry limits, full and exact-cursor reads without loss, 600

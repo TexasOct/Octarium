@@ -1,4 +1,4 @@
-use minipi_domain::{
+use octarium_domain::{
     ConversationDrafts,
     session::{DraftMode, PromptImage},
 };

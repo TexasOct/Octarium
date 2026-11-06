@@ -175,8 +175,8 @@ timing alone.
 An isolated fixture needs rebuilt desktop package artifacts. A shared
 Cargo target can reuse the normal application despite source-copy hooks. Clone
 dependency artifacts into a private target and invalidate the exact
-`minipi-desktop` package artifacts there (the package whose bin target is
-`minipi-ui`), including their own `debug/build/` directories when present. Check
+`octarium-desktop` package artifacts there (the package whose bin target is
+`octarium-ui`), including their own `debug/build/` directories when present. Check
 the fixture switch in the resulting binary before native capture. Keep the normal product target intact. Build
 success alone does not establish which source ran. Package and target ownership
 follow [Directory Structure](../architecture/directory-structure.md).

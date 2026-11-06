@@ -135,8 +135,8 @@ the whole execution path exists.
 
 ### P0 — Shared facts and admission policy
 
-**Owners:** `minipi-agent-protocol`, `minipi-api`, Backend settings/input owners,
-`minipi-ui-sessions` controller and retained draft binding.
+**Owners:** `octarium-agent-protocol`, `octarium-api`, Backend settings/input owners,
+`octarium-ui-sessions` controller and retained draft binding.
 
 - Specify the minimum neutral session-controls/configuration facts, provenance
   and availability. Reuse the existing settings operation and outcome owner.
@@ -156,7 +156,7 @@ retains the draft and explains why. Old lease/revision cannot admit an action.
 
 ### P1 — ACP configuration transport and canonical owner
 
-**Owners:** `minipi-acp` driver, connection and a new session-controls module.
+**Owners:** `octarium-acp` driver, connection and a new session-controls module.
 
 - Retain initialize capabilities and the complete new-session response; queue
   same-session startup notifications without losing early updates.
@@ -177,8 +177,8 @@ No SDK/schema upgrade and no untyped legacy model setter are required.
 
 ### P2 — Connect, selectors and session settings UI
 
-**Owners:** Backend opening/settings guards, typed API, `minipi-ui-sessions`,
-`minipi-ui-composer` presentation slots and `minipi-i18n`.
+**Owners:** Backend opening/settings guards, typed API, `octarium-ui-sessions`,
+`octarium-ui-composer` presentation slots and `octarium-i18n`.
 
 - Add explicit Connect for session-only discovery; it creates no prompt or model
   request. Keep offline catalog and render paths side-effect-free.
@@ -199,7 +199,7 @@ barriers. All new copy exists in Chinese and English.
 
 ### P3 — Payload, draft and command correctness
 
-**Owners:** import/resource/controller/completion paths in `minipi-ui-sessions`,
+**Owners:** import/resource/controller/completion paths in `octarium-ui-sessions`,
 ACP prompt validation and typed command discovery.
 
 - Use one picker/paste/drop admission policy with image support and cumulative
@@ -280,7 +280,7 @@ and does not run after rejection. The draft survives every decision path.
   historical evidence into PASS for this feature.
 
 **Gate:** every applicable input promise has evidence; peers that genuinely lack
-an operation show a verified truthful unsupported state. Missing MiniPi wiring
+an operation show a verified truthful unsupported state. Missing Octarium wiring
 for an operation supported by the chosen baseline peer blocks acceptance.
 
 ## Acceptance matrix

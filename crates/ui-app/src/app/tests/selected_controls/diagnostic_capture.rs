@@ -9,11 +9,11 @@ fn diagnostic_capture_boundary_keeps_one_owned_generation_and_aborts_invalid_pas
         for action in ["reconfigure", "end", "expire"] {
             let (root, _, _, mut visual) = mounted_native_app(cx, ClosingBackend::new(false), None);
             let directory = tempfile::tempdir().unwrap();
-            let guard = minipi_logging::start(
-                minipi_logging::LoggingOptions::new()
+            let guard = octarium_logging::start(
+                octarium_logging::LoggingOptions::new()
                     .with_directory(directory.path())
                     .unwrap()
-                    .with_filter("minipi=debug")
+                    .with_filter("octarium=debug")
                     .unwrap()
                     .with_stderr(false),
             )
@@ -21,10 +21,10 @@ fn diagnostic_capture_boundary_keeps_one_owned_generation_and_aborts_invalid_pas
             let logger = guard.logger();
             logger
                 .start_diagnostic(
-                    minipi_logging::DiagnosticOptions::new(&[
-                        minipi_logging::DiagnosticScope::Workspace,
-                        minipi_logging::DiagnosticScope::FilesAndTerminal,
-                        minipi_logging::DiagnosticScope::Sessions,
+                    octarium_logging::DiagnosticOptions::new(&[
+                        octarium_logging::DiagnosticScope::Workspace,
+                        octarium_logging::DiagnosticScope::FilesAndTerminal,
+                        octarium_logging::DiagnosticScope::Sessions,
                     ])
                     .unwrap()
                     .with_duration(std::time::Duration::from_millis(if action == "expire" {
@@ -47,8 +47,8 @@ fn diagnostic_capture_boundary_keeps_one_owned_generation_and_aborts_invalid_pas
                         match action {
                             "reconfigure" => logger
                                 .start_diagnostic(
-                                    minipi_logging::DiagnosticOptions::new(&[
-                                        minipi_logging::DiagnosticScope::FilesAndTerminal,
+                                    octarium_logging::DiagnosticOptions::new(&[
+                                        octarium_logging::DiagnosticScope::FilesAndTerminal,
                                     ])
                                     .unwrap(),
                                 )

@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, fs};
 
-use minipi_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
+use octarium_api::terminal_agents::{TerminalAgentObservation as O, TerminalAgentTurn};
 
 use super::{
     LaunchContext, ProgramSpec, TerminalAgentAdapter, TerminalAgentResume, ensure_resume_id,
@@ -15,7 +15,7 @@ impl TerminalAgentAdapter for Pi {
     fn program(&self) -> ProgramSpec {
         ProgramSpec {
             program: "pi",
-            env_override: "MINIPI_PI_BIN",
+            env_override: "OCTARIUM_PI_BIN",
         }
     }
 
@@ -31,8 +31,8 @@ impl TerminalAgentAdapter for Pi {
         let socket = launch.socket().as_os_str().to_owned();
         let token = launch.token().to_owned();
         launch.environment().extend([
-            ("MINIPI_PI_OBSERVER_SOCKET".into(), socket),
-            ("MINIPI_PI_OBSERVER_TOKEN".into(), token.into()),
+            ("OCTARIUM_PI_OBSERVER_SOCKET".into(), socket),
+            ("OCTARIUM_PI_OBSERVER_TOKEN".into(), token.into()),
         ]);
         launch.arguments().push("--extension".into());
         launch.arguments().push(extension.into_os_string());
@@ -115,7 +115,7 @@ impl TerminalAgentAdapter for Pi {
 
 #[cfg(test)]
 mod tests {
-    use minipi_api::terminal_agents::TerminalAgentKind;
+    use octarium_api::terminal_agents::TerminalAgentKind;
 
     use super::*;
     use crate::adapter::{adapter, resume};

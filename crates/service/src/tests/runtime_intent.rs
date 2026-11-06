@@ -1,4 +1,4 @@
-use minipi_api::{CommandResult, SessionKey};
+use octarium_api::{CommandResult, SessionKey};
 
 use super::*;
 
@@ -17,7 +17,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: minipi_api::commands::SessionOpenSource::Pathless,
+            source: octarium_api::commands::SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -72,7 +72,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
     // The existing preparation guard precedes all warm attachment effects.
     assert_eq!(old_error.code, ErrorCode::Busy);
     assert_eq!(old_error.detail, "session is prepared for release");
-    let minipi_api::requests::RetainedOutcome::Command(Err(retained)) =
+    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
         prompt_outcome(&mut h, &old_id)
     else {
         panic!("retained prepared outcome")
@@ -92,9 +92,9 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
     assert_eq!(stale_error.detail, "session source or revision changed");
     assert_eq!(
         stale_error.resource.as_deref(),
-        Some(&minipi_api::identity::ResourceKey::Session(key.clone()))
+        Some(&octarium_api::identity::ResourceKey::Session(key.clone()))
     );
-    let minipi_api::requests::RetainedOutcome::Command(Err(retained)) =
+    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
         prompt_outcome(&mut h, stale.id())
     else {
         panic!("retained stale refusal")
@@ -197,7 +197,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: minipi_api::commands::SessionOpenSource::Pathless,
+            source: octarium_api::commands::SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -231,7 +231,7 @@ fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner()
     assert!(
         matches!(old.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error == old_error)
     );
-    let minipi_api::requests::RetainedOutcome::Command(Err(retained)) =
+    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
         prompt_outcome(&mut h, &old_id)
     else {
         panic!("immutable old outcome")
@@ -312,7 +312,7 @@ fn warm_tree(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     entries
 }
 
-fn admit(h: &mut Harness, key: &SessionKey) -> minipi_api::RequestHandle<CommandResult> {
+fn admit(h: &mut Harness, key: &SessionKey) -> octarium_api::RequestHandle<CommandResult> {
     let request = h
         .backend
         .command(Command::EnsureSessionRuntime {
@@ -346,7 +346,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: minipi_api::commands::SessionOpenSource::SavedFile(path.clone()),
+            source: octarium_api::commands::SessionOpenSource::SavedFile(path.clone()),
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -364,8 +364,8 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     for request in [&first, &second] {
         assert!(matches!(
             prompt_outcome(&mut h, request.id()),
-            minipi_api::requests::RetainedOutcome::Pending(
-                minipi_api::requests::RequestPhase::Executing
+            octarium_api::requests::RetainedOutcome::Pending(
+                octarium_api::requests::RequestPhase::Executing
             )
         ));
     }
@@ -397,11 +397,11 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     assert_eq!(
         h.worker.state.sessions[&key.session].settings.recorded,
         Some(RecordedSelection {
-            model: Some(minipi_agent_protocol::ModelIdentity {
+            model: Some(octarium_agent_protocol::ModelIdentity {
                 provider: "p".into(),
                 id: "a".into()
             }),
-            thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
+            thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
             preceding_model_change: None,
             has_messages: true,
         })
@@ -436,7 +436,7 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
             h.worker.state.runtime.start_attempt(&key.session),
             h.worker.inner.prompt_opening_guard(&key.session)
         );
-        let minipi_api::requests::RetainedOutcome::Command(Ok(value)) =
+        let octarium_api::requests::RetainedOutcome::Command(Ok(value)) =
             prompt_outcome(&mut h, request.id())
         else {
             panic!("retained original success")
@@ -448,11 +448,11 @@ fn runtime_intent_public_duplicates_attach_without_prompt_or_name() {
     assert_eq!(h.trace.lock().unwrap().start_calls, 1);
     let starts = h.trace.lock().unwrap().starts.clone();
     let expected = RecordedSelection {
-        model: Some(minipi_agent_protocol::ModelIdentity {
+        model: Some(octarium_agent_protocol::ModelIdentity {
             provider: "p".into(),
             id: "a".into(),
         }),
-        thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
+        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
         preceding_model_change: None,
         has_messages: false,
     };
@@ -496,7 +496,7 @@ fn runtime_intent_public_failure_retains_unicode_native_detail() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: minipi_api::commands::SessionOpenSource::Pathless,
+            source: octarium_api::commands::SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -558,7 +558,7 @@ fn runtime_intent_public_failure_retains_unicode_native_detail() {
         };
         assert_eq!(error.code, ErrorCode::WorkerFailed);
         assert_eq!(error.detail, message);
-        let minipi_api::requests::RetainedOutcome::Command(Err(retained)) =
+        let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
             prompt_outcome(&mut h, request.id())
         else {
             panic!("retained original failure")
@@ -622,21 +622,21 @@ fn runtime_intent_public_failure_retains_unicode_native_detail() {
     let mut crashed = 0;
     loop {
         let event = match events.subscription.try_poll().unwrap() {
-            minipi_api::events::SubscriptionPoll::Event(event) => event,
-            minipi_api::events::SubscriptionPoll::Empty => break,
+            octarium_api::events::SubscriptionPoll::Event(event) => event,
+            octarium_api::events::SubscriptionPoll::Empty => break,
             other => panic!("unexpected event stream termination: {other:?}"),
         };
         match event.value {
-            minipi_api::events::BackendEvent::Diagnostic { resource, error } => {
+            octarium_api::events::BackendEvent::Diagnostic { resource, error } => {
                 assert_eq!(
                     resource,
-                    minipi_api::identity::ResourceKey::Session(key.clone())
+                    octarium_api::identity::ResourceKey::Session(key.clone())
                 );
                 assert_eq!(error.code, ErrorCode::WorkerFailed);
                 assert_eq!(error.detail, message);
                 diagnostics += 1;
             }
-            minipi_api::events::BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, crate::domain::RuntimeState::Crashed { reason } if reason == message) =>
+            octarium_api::events::BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, crate::domain::RuntimeState::Crashed { reason } if reason == message) =>
             {
                 assert_eq!(snapshot.key, key);
                 crashed += 1;
@@ -678,7 +678,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
         .backend
         .command(Command::OpenSessionAt {
             session: key.clone(),
-            source: minipi_api::commands::SessionOpenSource::Pathless,
+            source: octarium_api::commands::SessionOpenSource::Pathless,
             workspace_root: h.project_root.clone(),
         })
         .unwrap();
@@ -705,8 +705,8 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     assert!(matches!(request.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, &original_id),
-        minipi_api::requests::RetainedOutcome::Pending(
-            minipi_api::requests::RequestPhase::Executing
+        octarium_api::requests::RetainedOutcome::Pending(
+            octarium_api::requests::RequestPhase::Executing
         )
     ));
     assert!(
@@ -741,7 +741,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     };
     assert_eq!(error.code, ErrorCode::WorkerFailed);
     assert_eq!(error.detail, "Agent session startup timed out");
-    let minipi_api::requests::RetainedOutcome::Command(Err(retained)) =
+    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
         prompt_outcome(&mut h, &original_id)
     else {
         panic!("retained timeout")
@@ -783,7 +783,7 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     assert!(
         matches!(request.try_poll().unwrap(), RequestPoll::Ready(Err(actual)) if actual == error)
     );
-    let minipi_api::requests::RetainedOutcome::Command(Err(retained)) =
+    let octarium_api::requests::RetainedOutcome::Command(Err(retained)) =
         prompt_outcome(&mut h, &original_id)
     else {
         panic!("immutable timeout")
@@ -842,20 +842,20 @@ fn runtime_intent_public_timeout_preserves_failure_before_late_success() {
     let mut observed = (0, 0);
     loop {
         match events.subscription.try_poll().unwrap() {
-            minipi_api::events::SubscriptionPoll::Empty => break,
-            minipi_api::events::SubscriptionPoll::Event(event) => match event.value {
-                minipi_api::events::BackendEvent::Diagnostic {
+            octarium_api::events::SubscriptionPoll::Empty => break,
+            octarium_api::events::SubscriptionPoll::Event(event) => match event.value {
+                octarium_api::events::BackendEvent::Diagnostic {
                     resource,
                     error: diagnostic,
                 } => {
                     assert_eq!(
                         resource,
-                        minipi_api::identity::ResourceKey::Session(key.clone())
+                        octarium_api::identity::ResourceKey::Session(key.clone())
                     );
                     assert_eq!(diagnostic, error);
                     observed.1 += 1;
                 }
-                minipi_api::events::BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, crate::domain::RuntimeState::Crashed { reason } if reason == &error.detail) =>
+                octarium_api::events::BackendEvent::SessionChanged(snapshot) if matches!(&snapshot.summary.runtime_state, crate::domain::RuntimeState::Crashed { reason } if reason == &error.detail) =>
                 {
                     observed.0 += 1;
                 }

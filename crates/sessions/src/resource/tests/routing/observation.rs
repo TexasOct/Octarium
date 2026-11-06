@@ -1,4 +1,4 @@
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentEvent,
     observation::{ObservationEvent, ObservationFreshness},
 };
@@ -8,7 +8,7 @@ use super::{
 };
 
 fn snapshot(owner: &str, epoch: &str) -> PiEvent {
-    let snapshot = serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":owner,"epoch":epoch,"revision":1,
+    let snapshot = serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":owner,"epoch":epoch,"revision":1,
         "coverage":{"complete":false,"modes":[],"limitations":[]},"roots":[{"identity":{"ownerSessionUuid":owner,"providerId":"pi-subagents","runId":"run","nodeId":"root"},"kind":"run","label":"worker","state":"running","children":[]}],
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap();
     PiEvent::Subagents(SubagentEvent::Observation(ObservationEvent::Snapshot(
@@ -18,7 +18,7 @@ fn snapshot(owner: &str, epoch: &str) -> PiEvent {
 #[test]
 fn observation_owner_and_generation_gate_survive_exit_and_runtime_replacement() {
     let mut owned = resource("owner");
-    owned.adopt_native_session_id(minipi_domain::SessionId::new("native-owner"));
+    owned.adopt_native_session_id(octarium_domain::SessionId::new("native-owner"));
     owned.attach_runtime(1).unwrap();
     owned.drafts_mut().prompt = "keep".into();
     assert_eq!(

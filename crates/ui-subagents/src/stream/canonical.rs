@@ -5,12 +5,12 @@ use gpui_kit::{
     App, AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement, Render, Styled, TestSupportExt as _, Window, div,
 };
-use minipi_domain::{
+use octarium_domain::{
     HistoryApplyMode,
     session::{history::HistoryBatch, projection::ConversationState},
     settings::locale::SupportedLocale,
 };
-use minipi_ui_message::{
+use octarium_ui_message::{
     self as messages,
     stream_render::{TranscriptEvent, TranscriptInput},
     transcript_input::{TranscriptRead, TranscriptRevision},
@@ -20,7 +20,7 @@ use minipi_ui_message::{
 /// for Source/Copy, never interpreted or promoted into execution authority here.
 fn apply_evidence(
     conversation: &mut ConversationState,
-    evidence: &minipi_domain::session::subagents::InspectionMessage,
+    evidence: &octarium_domain::session::subagents::InspectionMessage,
 ) {
     let Some(normalized) = &evidence.normalized else {
         return;
@@ -28,16 +28,16 @@ fn apply_evidence(
     if apply_execution(conversation, normalized) {
         conversation
             .timeline
-            .push(minipi_domain::TimelineItem::Message(
+            .push(octarium_domain::TimelineItem::Message(
                 normalized.message.clone(),
             ));
     }
 }
 fn apply_execution(
     conversation: &mut ConversationState,
-    evidence: &minipi_domain::session::subagents::ChildMessageEvidence,
+    evidence: &octarium_domain::session::subagents::ChildMessageEvidence,
 ) -> bool {
-    use minipi_domain::session::{event::SessionEvent, message::ContentBlock};
+    use octarium_domain::session::{event::SessionEvent, message::ContentBlock};
     for event in &evidence.execution {
         if let SessionEvent::ToolUpdate {
             tool_call_id: id,
@@ -67,8 +67,8 @@ fn apply_execution(
                 .timeline
                 .iter()
                 .filter_map(|item| match item {
-                    minipi_domain::TimelineItem::Message(message)
-                    | minipi_domain::TimelineItem::HistoryMessage(message) => Some(message),
+                    octarium_domain::TimelineItem::Message(message)
+                    | octarium_domain::TimelineItem::HistoryMessage(message) => Some(message),
                     _ => None,
                 })
                 .flat_map(|message| {
@@ -115,7 +115,7 @@ pub(crate) struct ChildTranscript {
     identity: String,
     evidence: String,
     history_key: String,
-    canonical_activities: std::collections::BTreeMap<String, minipi_domain::ActivityItem>,
+    canonical_activities: std::collections::BTreeMap<String, octarium_domain::ActivityItem>,
     canonical_ids: HashSet<String>,
     canonical_timeline_ids: HashSet<String>,
     live: Vec<messages::transcript_input::LiveMessage>,
@@ -123,7 +123,7 @@ pub(crate) struct ChildTranscript {
     history_replays: usize,
     expanded: HashSet<String>,
     focus: FocusHandle,
-    selection_scope: Option<minipi_component::selection::PaneSelection>,
+    selection_scope: Option<octarium_component::selection::PaneSelection>,
     locale: messages::locale::SessionLocale,
     viewer: Option<messages::image_viewer::ViewerImage>,
 }
@@ -170,7 +170,7 @@ impl ChildTranscript {
         identity: String,
         evidence: String,
         batch: &HistoryBatch,
-        live: &[minipi_domain::session::subagents::observation::ObservationStreamMessage],
+        live: &[octarium_domain::session::subagents::observation::ObservationStreamMessage],
         locale: SupportedLocale,
         cx: &mut Context<Self>,
     ) {
@@ -194,7 +194,7 @@ impl ChildTranscript {
         evidence: String,
         history_key: &str,
         batch: &HistoryBatch,
-        live: &[minipi_domain::session::subagents::observation::ObservationStreamMessage],
+        live: &[octarium_domain::session::subagents::observation::ObservationStreamMessage],
         _task_entry_id: Option<&str>,
         locale: SupportedLocale,
         cx: &mut Context<Self>,
@@ -230,11 +230,11 @@ impl ChildTranscript {
                 .timeline
                 .iter()
                 .filter_map(|item| match item {
-                    minipi_domain::TimelineItem::Message(message)
-                    | minipi_domain::TimelineItem::HistoryMessage(message) => {
+                    octarium_domain::TimelineItem::Message(message)
+                    | octarium_domain::TimelineItem::HistoryMessage(message) => {
                         message.source_entry_id.clone()
                     }
-                    minipi_domain::TimelineItem::Compaction(item) => item
+                    octarium_domain::TimelineItem::Compaction(item) => item
                         .summary
                         .as_ref()
                         .and_then(|message| message.source_entry_id.clone()),
@@ -282,7 +282,7 @@ impl ChildTranscript {
                 serde_json::to_string(&(&self.identity, projection.message_key.as_ref().unwrap_or(&projection.key), projection.block_offset)).expect("string identity"), message,
             ).with_canonical_id(projection.canonical_id.clone())
              .with_block_offset(projection.block_offset)
-             .with_streaming(projection.phase == minipi_domain::session::subagents::observation::ObservationStreamPhase::Streaming));
+             .with_streaming(projection.phase == octarium_domain::session::subagents::observation::ObservationStreamPhase::Streaming));
         }
         self.sync_rows(false, cx);
         cx.notify();
@@ -290,7 +290,7 @@ impl ChildTranscript {
     pub(crate) fn sync_messages(
         &mut self,
         identity: String,
-        evidence: &[minipi_domain::session::subagents::InspectionMessage],
+        evidence: &[octarium_domain::session::subagents::InspectionMessage],
         evidence_key: &str,
         locale: SupportedLocale,
         cx: &mut Context<Self>,
@@ -317,7 +317,7 @@ impl ChildTranscript {
     }
 
     #[cfg(test)]
-    pub(crate) fn retained_history(&self) -> &[minipi_domain::session::history::EntryMeta] {
+    pub(crate) fn retained_history(&self) -> &[octarium_domain::session::history::EntryMeta] {
         &self.conversation.history_entries
     }
     #[cfg(test)]
@@ -445,7 +445,7 @@ impl Render for ChildTranscript {
             weak.upgrade()
                 .is_some_and(|view| view.read(cx).expanded.contains(&key.disclosure()))
         });
-        let tokens = minipi_ui_theme::MaterialTokens::current(cx);
+        let tokens = octarium_ui_theme::MaterialTokens::current(cx);
         let body = messages::render_conversation(
             messages::ConversationRender::new(
                 TranscriptInput::new(
@@ -503,7 +503,7 @@ impl Render for ChildTranscript {
             ));
         }
         self.selection_scope
-            .get_or_insert_with(|| minipi_component::selection::PaneSelection::new(window, cx))
+            .get_or_insert_with(|| octarium_component::selection::PaneSelection::new(window, cx))
             .wrap(root)
             .into_any_element()
     }
@@ -517,7 +517,7 @@ pub(crate) struct ChildEvidence {
     pub evidence: String,
     pub history_key: String,
     pub task_entry_id: Option<String>,
-    pub live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>,
+    pub live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
     pub locale: SupportedLocale,
 }
 impl gpui_kit::RenderOnce for ChildEvidence {
@@ -542,7 +542,7 @@ impl gpui_kit::RenderOnce for ChildEvidence {
 #[derive(gpui_kit::IntoElement)]
 pub(crate) struct ChildMessages {
     pub id: String,
-    pub messages: Vec<minipi_domain::session::subagents::InspectionMessage>,
+    pub messages: Vec<octarium_domain::session::subagents::InspectionMessage>,
     pub locale: SupportedLocale,
 }
 impl gpui_kit::RenderOnce for ChildMessages {

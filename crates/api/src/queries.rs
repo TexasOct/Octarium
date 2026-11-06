@@ -1,4 +1,4 @@
-use minipi_domain::workspace::WorkspaceFileId;
+use octarium_domain::workspace::WorkspaceFileId;
 
 use crate::{commands::ReleasePreparation, files::*, identity::*, snapshots::*};
 
@@ -10,7 +10,7 @@ pub enum Query {
     Registry,
     Agents,
     ProjectAgentSettings {
-        project: minipi_domain::workspace::ProjectId,
+        project: octarium_domain::workspace::ProjectId,
         agent: Option<String>,
     },
     SessionCommandCatalog {
@@ -77,7 +77,7 @@ pub enum QueryResult {
     SessionCommandCatalog(Vec<SessionCommand>),
     Sessions(Vec<SessionRecord>),
     Session(Box<SessionSnapshot>),
-    History(minipi_domain::session::history::HistoryBatch),
+    History(octarium_domain::session::history::HistoryBatch),
     /// Polls and retained receipts share the worker-projected immutable history.
     SessionHistoryPreview(std::sync::Arc<crate::history_preview::SessionHistoryPreview>),
     Settings(Box<SettingsSnapshot>),

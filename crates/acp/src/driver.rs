@@ -30,7 +30,7 @@ pub(crate) enum Command {
     DecidePermission {
         id: u64,
         request: String,
-        decision: minipi_domain::session::permission::PermissionDecision,
+        decision: octarium_domain::session::permission::PermissionDecision,
     },
 }
 
@@ -354,7 +354,7 @@ pub(crate) async fn run(
                 if let Err(error) = permission_events.emit(Event::PermissionRequested(request), 0) {
                     let _ = permission_requests.settle(
                         &token,
-                        minipi_domain::session::permission::PermissionDecision::Cancel,
+                        octarium_domain::session::permission::PermissionDecision::Cancel,
                         &permission_events,
                     );
                     return Err(error);
@@ -379,7 +379,7 @@ pub(crate) async fn run(
                             .await;
                             let _ = registry.settle(
                                 &token,
-                                minipi_domain::session::permission::PermissionDecision::Cancel,
+                                octarium_domain::session::permission::PermissionDecision::Cancel,
                                 &events,
                             );
                         },

@@ -18,7 +18,7 @@
 
 use std::{collections::HashMap, fs, io::Read, path::Path};
 
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     settings::{
         appearance::{AppearancePreference, ThemePreset},
@@ -69,17 +69,17 @@ impl ClientPreferences {
 /// dock change within the same debounce interval.
 #[derive(Clone, Debug)]
 pub struct ClientNavigation {
-    pub backend_id: minipi_api::BackendId,
+    pub backend_id: octarium_api::BackendId,
     pub project_order: Vec<ProjectId>,
     pub workspace_order: Vec<WorkspaceId>,
-    pub active_workspace: Option<minipi_api::WorkspaceKey>,
+    pub active_workspace: Option<octarium_api::WorkspaceKey>,
 }
 
 /// Explicit client-reference retirement, applied while backend definitions exist.
 /// This patch never removes definitions or unrelated client preferences.
 #[derive(Clone, Debug)]
 pub struct ClientWorkspaceRemoval {
-    pub backend_id: minipi_api::BackendId,
+    pub backend_id: octarium_api::BackendId,
     pub workspaces: Vec<WorkspaceId>,
     pub projects: Vec<ProjectId>,
 }
@@ -93,7 +93,7 @@ pub(super) type ClientRemovalWriteBarrier =
 #[derive(Clone, Debug)]
 pub struct CapturedClientWorkspaceRemoval {
     pub removal: ClientWorkspaceRemoval,
-    pub authority: minipi_api::commands::CapturedRegistryAuthority,
+    pub authority: octarium_api::commands::CapturedRegistryAuthority,
     pub deadline: std::time::Instant,
     #[cfg(test)]
     pub(super) before_write: Option<ClientRemovalWriteBarrier>,
@@ -102,7 +102,7 @@ pub struct CapturedClientWorkspaceRemoval {
 impl CapturedClientWorkspaceRemoval {
     pub fn new(
         removal: ClientWorkspaceRemoval,
-        authority: minipi_api::commands::CapturedRegistryAuthority,
+        authority: octarium_api::commands::CapturedRegistryAuthority,
         deadline: std::time::Instant,
     ) -> Self {
         Self {
@@ -131,12 +131,12 @@ pub(super) struct ClientStateUpdate {
         (
             WorkspaceSnapshot,
             Vec<SessionId>,
-            Option<minipi_api::commands::CapturedRegistryAuthority>,
+            Option<octarium_api::commands::CapturedRegistryAuthority>,
         ),
     >,
     pub syntax_light: Option<Option<String>>,
     pub syntax_dark: Option<Option<String>>,
-    pub fonts: Option<minipi_domain::settings::fonts::FontPreferences>,
+    pub fonts: Option<octarium_domain::settings::fonts::FontPreferences>,
     pub file_languages: HashMap<(WorkspaceId, WorkspaceFileId), FileLanguagePatch>,
     pub workspace_removals: Vec<ClientWorkspaceRemoval>,
 }
@@ -356,13 +356,13 @@ impl ClientPreferenceStore {
 
     pub fn load_fonts(
         &self,
-    ) -> Result<minipi_domain::settings::fonts::FontPreferences, ClientPreferenceError> {
+    ) -> Result<octarium_domain::settings::fonts::FontPreferences, ClientPreferenceError> {
         Ok(self.read_validated_client()?.fonts)
     }
 
     pub fn apply_fonts(
         &self,
-        fonts: minipi_domain::settings::fonts::FontPreferences,
+        fonts: octarium_domain::settings::fonts::FontPreferences,
     ) -> Result<(), ClientPreferenceError> {
         self.apply_update(&ClientStateUpdate {
             fonts: Some(fonts),

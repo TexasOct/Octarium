@@ -39,18 +39,18 @@ pub trait AgentProfile: Send + Sync {
     /// Native argument/encoding constraints remain implementation-owned.
     fn new_subagent_inspection(
         &self,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         limit: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, String> {
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, String> {
         let _ = (target, limit);
         Err("subagent inspection is unsupported".into())
     }
 
     fn new_subagent_steering(
         &self,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, String>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, String>
     {
         let _ = (target, text);
         Err("subagent steering is unsupported".into())
@@ -62,7 +62,7 @@ pub trait AgentProfile: Send + Sync {
     }
 }
 
-pub use minipi_domain::session::tool::ToolCategory;
+pub use octarium_domain::session::tool::ToolCategory;
 
 /// One matching rule.
 #[derive(Clone, Debug, PartialEq, Eq)]

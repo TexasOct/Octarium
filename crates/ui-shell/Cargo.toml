@@ -1,12 +1,12 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-shell"
+name              = "octarium-ui-shell"
 version.workspace = true
 
 [dependencies]
 gpui-kit.workspace         = true
-minipi-component.workspace = true
-minipi-ui-theme.workspace  = true
+octarium-component.workspace = true
+octarium-ui-theme.workspace  = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

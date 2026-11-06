@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 mod wire;
-use minipi_domain::session::activity::{
+use octarium_domain::session::activity::{
     DetachedActivityKind, DetachedActivitySnapshot, DetachedActivityState, ToolActivityProjection,
 };
 pub use wire::{

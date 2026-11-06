@@ -262,7 +262,7 @@ impl SessionPanel {
                 let detail = detail.clone();
                 let usage_details = usage_details.clone();
                 let fill = gpui_kit::relative(percent / 100.);
-                minipi_component::overlay::tooltip_element(move |window, cx| {
+                octarium_component::overlay::tooltip_element(move |window, cx| {
                     let tokens = MaterialTokens::current(cx);
                     usage_card(window)
                         .text_color(tokens.on_surface_variant)
@@ -340,7 +340,7 @@ impl SessionPanel {
     }
     fn render_usage_details(
         &self,
-        usage: &minipi_domain::session::usage::UsageSnapshot,
+        usage: &octarium_domain::session::usage::UsageSnapshot,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let tokens = MaterialTokens::current(cx);
@@ -360,7 +360,7 @@ impl SessionPanel {
             .aria_label(label.clone())
             .tooltip(move |window, cx| {
                 let details = details.clone();
-                minipi_component::overlay::tooltip_element(move |window, cx| {
+                octarium_component::overlay::tooltip_element(move |window, cx| {
                     usage_card(window)
                         .child(details.render(false, cx))
                         .id("session-usage-card")
@@ -378,7 +378,7 @@ impl SessionPanel {
             .into_any_element()
     }
 
-    fn usage_details(&self, usage: &minipi_domain::session::usage::UsageSnapshot) -> UsageDetails {
+    fn usage_details(&self, usage: &octarium_domain::session::usage::UsageSnapshot) -> UsageDetails {
         let rows = [
             (
                 "tokens",
@@ -455,7 +455,7 @@ impl SessionPanel {
 
     fn usage_matches_selection(
         &self,
-        usage: &minipi_domain::session::usage::UsageSnapshot,
+        usage: &octarium_domain::session::usage::UsageSnapshot,
         cx: &App,
     ) -> bool {
         let resource = self.resource.read(cx);

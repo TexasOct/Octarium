@@ -1,5 +1,5 @@
 //! Opt-in diagnostic: real TerminalPanel scene construction and native offscreen rendering.
-//! `cargo run -p minipi-ui-terminal --example scroll_latency`
+//! `cargo run -p octarium-ui-terminal --example scroll_latency`
 //! Offscreen readback is NOT native-window presentation latency.
 use std::{
     path::{Path, PathBuf},
@@ -18,8 +18,8 @@ use alacritty_terminal::{
     vte::ansi::{Processor, Rgb},
 };
 use gpui_kit::{AppContext as _, HeadlessAppContext, px, size, test::TestWindowExt as _};
-use minipi_domain::workspace::WorkspaceTerminalId;
-use minipi_ui_terminal::{
+use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_ui_terminal::{
     TerminalPanel,
     runtime::{TerminalFactory, TerminalRuntime, TerminalSize},
 };
@@ -105,7 +105,7 @@ fn main() {
     );
     cx.update(|app| {
         gpui_kit::init(app);
-        minipi_ui_theme::register_themes(app);
+        octarium_ui_theme::register_themes(app);
     });
     for (width, height) in [(900., 600.), (1600., 1000.), (2400., 1400.)] {
         let runtime = Arc::new(Runtime {

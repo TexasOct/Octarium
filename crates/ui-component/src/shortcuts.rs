@@ -1,4 +1,4 @@
-//! MiniPi-owned shortcut policy. Features handle actions; this module owns keys,
+//! Octarium-owned shortcut policy. Features handle actions; this module owns keys,
 //! platform variants, contexts, hints and once-per-App registration.
 //!
 //! Kit's editor/menu/navigation bindings and terminal protocol encoding remain

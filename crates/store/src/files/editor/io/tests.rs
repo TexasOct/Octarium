@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::{FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest};
 #[cfg(unix)]
@@ -46,7 +46,7 @@ fn setup() -> (
 
 #[test]
 fn explicit_external_file_opens_saves_and_restores_without_widening_the_tree() {
-    use minipi_domain::workspace::WorkspaceRestoreResolver as _;
+    use octarium_domain::workspace::WorkspaceRestoreResolver as _;
 
     let (_directory, executor, workspace, _) = setup();
     let outside = tempfile::tempdir().unwrap();
@@ -112,9 +112,9 @@ fn explicit_external_file_opens_saves_and_restores_without_widening_the_tree() {
     );
     assert_eq!(
         executor.service().restored_path_status(&restored).unwrap(),
-        minipi_domain::workspace::RestoredPathStatus::File
+        octarium_domain::workspace::RestoredPathStatus::File
     );
-    use minipi_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
+    use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTabKey};
 
     use crate::workspaces::dock::{
         PanelSnapshot, PanelSnapshotInfo, RestoredTabDescriptor, WorkspaceRestoreError,
@@ -463,11 +463,11 @@ fn oversized_and_binary_inputs_stay_typed() {
 fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privacy() {
     let (_directory, executor, workspace, file) = setup();
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -476,11 +476,11 @@ fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privac
     let directory = logger.directory().unwrap().to_path_buf();
     let executor =
         FileIoExecutor::new(executor.service().clone().with_logger(Some(logger.clone())));
-    let operation_context = minipi_logging::LogContext::new().with_reference(
-        minipi_logging::IdentityKind::Operation,
+    let operation_context = octarium_logging::LogContext::new().with_reference(
+        octarium_logging::IdentityKind::Operation,
         logger
             .reference(
-                minipi_logging::IdentityKind::Operation,
+                octarium_logging::IdentityKind::Operation,
                 None,
                 "PRIVATE_OPERATION_SENTINEL",
             )
@@ -563,11 +563,11 @@ fn physical_save_logging_preserves_write_and_stale_adoption_authority_and_privac
 fn two_real_saves_old_and_unknown_results_never_borrow_newer_operation() {
     let (_root, executor, workspace, file) = setup();
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -585,10 +585,10 @@ fn two_real_saves_old_and_unknown_results_never_borrow_newer_operation() {
     let load = resource.begin_load().unwrap();
     resource.finish_load(load.generation, Ok(loaded));
     let context = |name| {
-        minipi_logging::LogContext::new().with_reference(
-            minipi_logging::IdentityKind::Operation,
+        octarium_logging::LogContext::new().with_reference(
+            octarium_logging::IdentityKind::Operation,
             logger
-                .reference(minipi_logging::IdentityKind::Operation, None, name)
+                .reference(octarium_logging::IdentityKind::Operation, None, name)
                 .unwrap(),
         )
     };

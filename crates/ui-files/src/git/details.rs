@@ -5,9 +5,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, component::StyledExt as _,
     div, prelude::FluentBuilder as _, uniform_list,
 };
-use minipi_component::clipboard::CopyButton;
-use minipi_i18n::message::MessageId;
-use minipi_ui_theme::{
+use octarium_component::clipboard::CopyButton;
+use octarium_i18n::message::MessageId;
+use octarium_ui_theme::{
     MaterialTokens,
     fonts::{self, FontTarget},
     typography,
@@ -102,7 +102,7 @@ impl GitPane {
                                                 .tooltip({
                                                     let subject = commit.subject.clone();
                                                     move |window, cx| {
-                                                        minipi_component::overlay::tooltip(
+                                                        octarium_component::overlay::tooltip(
                                                             subject.clone(),
                                                         )
                                                         .build(window, cx)
@@ -150,7 +150,7 @@ impl GitPane {
                                                 .tooltip({
                                                     let author = commit.author.clone();
                                                     move |window, cx| {
-                                                        minipi_component::overlay::tooltip(
+                                                        octarium_component::overlay::tooltip(
                                                             author.clone(),
                                                         )
                                                         .build(window, cx)
@@ -165,11 +165,11 @@ impl GitPane {
                                                 .child(commit.author.clone()),
                                         )
                                         .child(
-                                            minipi_component::controls::icon_action(format!("git-view-{}",commit.oid),gpui_kit::assets::IconName::FileText,view_name.clone())
+                                            octarium_component::controls::icon_action(format!("git-view-{}",commit.oid),gpui_kit::assets::IconName::FileText,view_name.clone())
                                                 .flex_shrink_0()
                                                 .on_click(move|_,window,cx| {let _=owner.update(cx,|pane,cx|{
                                                     if let Err(error)=pane.open_commit_diff(target.clone(),window,cx) {
-                                                        pane.error=Some(minipi_api::BackendError::new(minipi_api::ErrorCode::ReadFailed,error));cx.notify();
+                                                        pane.error=Some(octarium_api::BackendError::new(octarium_api::ErrorCode::ReadFailed,error));cx.notify();
                                                     }
                                                 });}),
                                         )
@@ -278,7 +278,7 @@ impl GitPane {
                                         .tooltip({
                                             let reference = branch.reference.clone();
                                             move |window, cx| {
-                                                minipi_component::overlay::tooltip(
+                                                octarium_component::overlay::tooltip(
                                                     reference.clone(),
                                                 )
                                                 .build(window, cx)
@@ -341,7 +341,7 @@ impl GitPane {
                                             .tooltip({
                                                 let current = current.clone();
                                                 move |window, cx| {
-                                                    minipi_component::overlay::tooltip(
+                                                    octarium_component::overlay::tooltip(
                                                         current.clone(),
                                                     )
                                                     .build(window, cx)
@@ -357,7 +357,7 @@ impl GitPane {
                                         .aria_label(branch.upstream.clone().unwrap_or_default())
                                         .when_some(branch.upstream.clone(), |label, upstream| {
                                             label.tooltip(move |window, cx| {
-                                                minipi_component::overlay::tooltip(upstream.clone())
+                                                octarium_component::overlay::tooltip(upstream.clone())
                                                     .build(window, cx)
                                             })
                                         })

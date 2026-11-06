@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::{App, Entity};
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::RetainedEditor;
 use crate::client::{DraftCapture, DraftPersisted, EditorStatus};

@@ -1,12 +1,12 @@
 [package]
 edition.workspace = true
-name              = "minipi-terminal-agents"
+name              = "octarium-terminal-agents"
 version.workspace = true
 
 [dependencies]
 getrandom.workspace  = true
 libc.workspace       = true
-minipi-api.workspace = true
+octarium-api.workspace = true
 rusqlite.workspace   = true
 serde.workspace      = true
 serde_json.workspace = true

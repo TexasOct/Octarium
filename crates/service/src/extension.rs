@@ -1,13 +1,13 @@
 //! Dialog incarnation authority; request details and deadlines stay in domain.
 use std::{collections::HashMap, num::NonZeroU64, time::Instant};
 
-use minipi_agent_protocol::{ExtensionReply, intent::ExtensionAnswer as AgentAnswer};
-use minipi_api::{
+use octarium_agent_protocol::{ExtensionReply, intent::ExtensionAnswer as AgentAnswer};
+use octarium_api::{
     BackendError, CommandResult, ErrorCode,
     commands::ExtensionAnswer,
     identity::{ExtensionRequestVersion, RuntimeLease},
 };
-use minipi_domain::session::message::ExtensionMethod;
+use octarium_domain::session::message::ExtensionMethod;
 
 use super::LocalBackendWorker;
 use crate::{

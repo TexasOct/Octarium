@@ -19,7 +19,7 @@ impl Render for EmptyView {
 
 #[gpui_kit::test]
 fn same_width_typography_change_retires_old_pairing_and_section_probes(cx: &mut TestAppContext) {
-    minipi_test_support::app::init_sessions_app(cx);
+    octarium_test_support::app::init_sessions_app(cx);
     let mut transcript = TranscriptState::new(
         cx.new(|cx| TranscriptScrollerState::new(0, cx)),
         Rc::new(RefCell::new(Presentation::default())),

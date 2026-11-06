@@ -10,13 +10,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use minipi_api::{
+use octarium_api::{
     commands::CommandResult,
     error::{BackendError, ErrorCode},
     identity::{ResourceKey, WorkspaceKey},
     snapshots::RegistrySnapshot,
 };
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
@@ -54,7 +54,7 @@ pub enum RegistryAccess<T> {
 /// been retired; this call never rebases authority or expands project members.
 #[derive(Clone, Debug)]
 pub struct CapturedRegistryRemoval {
-    pub authority: minipi_api::commands::CapturedRegistryAuthority,
+    pub authority: octarium_api::commands::CapturedRegistryAuthority,
     pub workspaces: Vec<WorkspaceId>,
     pub project: Option<ProjectId>,
     pub deadline: std::time::Instant,
@@ -62,7 +62,7 @@ pub struct CapturedRegistryRemoval {
 
 #[derive(Clone, Debug)]
 pub struct RegistryRemovalReceipt {
-    pub backend_id: minipi_api::BackendId,
+    pub backend_id: octarium_api::BackendId,
     pub generation: String,
     pub original_revision: u64,
     pub revision: u64,
@@ -81,7 +81,7 @@ pub struct RegistryRemovalFailure {
 #[derive(Clone, Debug)]
 pub struct WorkspaceRegistryKey {
     pub generation: String,
-    pub backend_id: minipi_api::BackendId,
+    pub backend_id: octarium_api::BackendId,
 }
 
 impl WorkspaceRegistryAdapter {
@@ -89,12 +89,12 @@ impl WorkspaceRegistryAdapter {
     /// removal revalidates this complete authority on the background worker.
     pub fn capture_current_authority(
         &self,
-    ) -> Result<minipi_api::commands::CapturedRegistryAuthority, BackendError> {
+    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, BackendError> {
         let guard = self
             .state
             .try_lock()
             .map_err(|_| BackendError::new(ErrorCode::Busy, "registry capture unavailable"))?;
-        Ok(minipi_api::commands::CapturedRegistryAuthority {
+        Ok(octarium_api::commands::CapturedRegistryAuthority {
             backend_id: guard.state.backend_id.clone(),
             generation: guard.generation.clone(),
             revision: guard.state.revision,
@@ -322,9 +322,9 @@ impl WorkspaceRegistryAdapter {
     /// Backend/background-only durable observation. Never call from GPUI.
     pub fn capture_release_authority(
         &self,
-    ) -> Result<minipi_api::commands::CapturedRegistryAuthority, BackendError> {
+    ) -> Result<octarium_api::commands::CapturedRegistryAuthority, BackendError> {
         self.with_release_registry(None, |current| {
-            Ok(minipi_api::commands::CapturedRegistryAuthority {
+            Ok(octarium_api::commands::CapturedRegistryAuthority {
                 backend_id: current.backend_id.clone(),
                 generation: current.generation.clone(),
                 revision: current.revision,
@@ -339,7 +339,7 @@ impl WorkspaceRegistryAdapter {
     /// Caller must not wait for retirement, physical joins or client writes.
     pub fn with_release_authority<T>(
         &self,
-        expected: &minipi_api::commands::CapturedRegistryAuthority,
+        expected: &octarium_api::commands::CapturedRegistryAuthority,
         admit: impl FnOnce() -> Result<T, BackendError>,
     ) -> Result<T, BackendError> {
         self.with_release_registry(Some(expected), |_| admit())
@@ -347,7 +347,7 @@ impl WorkspaceRegistryAdapter {
 
     fn with_release_registry<T>(
         &self,
-        expected: Option<&minipi_api::commands::CapturedRegistryAuthority>,
+        expected: Option<&octarium_api::commands::CapturedRegistryAuthority>,
         read: impl FnOnce(&BackendStateV1) -> Result<T, BackendError>,
     ) -> Result<T, BackendError> {
         let guard = self.state.try_lock().map_err(|error| match error {
@@ -406,7 +406,7 @@ impl WorkspaceRegistryAdapter {
         metadata_store: &UiMetadataStore,
         draft_store: &DraftStore,
         generation: impl Into<String>,
-        backend_id: minipi_api::BackendId,
+        backend_id: octarium_api::BackendId,
     ) -> Result<Self, BackendError> {
         let generation = generation.into();
         let paths = paths_for_metadata_store(metadata_store);
@@ -440,7 +440,7 @@ impl WorkspaceRegistryAdapter {
     pub fn open_published(
         paths: SplitStorePaths,
         generation: impl Into<String>,
-        backend_id: minipi_api::BackendId,
+        backend_id: octarium_api::BackendId,
     ) -> Result<Self, BackendError> {
         let generation = generation.into();
         let activation = crate::persistence::load_activation(&paths)
@@ -500,7 +500,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         paths: &SplitStorePaths,
         generation: &str,
-        backend: &minipi_api::BackendId,
+        backend: &octarium_api::BackendId,
     ) -> bool {
         self.paths.root() == paths.root()
             && self.backend_key.generation == generation
@@ -848,7 +848,7 @@ impl WorkspaceRegistryAdapter {
     }
     pub fn find_native_binding(
         &self,
-        agent: &minipi_agent_protocol::AgentKey,
+        agent: &octarium_agent_protocol::AgentKey,
         native: &SessionId,
     ) -> Option<crate::persistence::SessionBinding> {
         self.state
@@ -913,8 +913,8 @@ impl WorkspaceRegistryAdapter {
         workspace: &WorkspaceId,
         candidates: Vec<(
             SessionId,
-            minipi_agent_protocol::AgentKey,
-            minipi_agent_protocol::NativeSessionIdentity,
+            octarium_agent_protocol::AgentKey,
+            octarium_agent_protocol::NativeSessionIdentity,
         )>,
     ) -> Result<Vec<SessionId>, BackendError> {
         let mut locals = Vec::with_capacity(candidates.len());

@@ -9,9 +9,9 @@ use super::coordinator::{ClientPreferenceFinalizeOutcome, PersistenceFinalizeOut
 /// Owns the original writer independently of its shutdown acknowledgement.
 /// Callers retain this state through terminal delivery and late cleanup.
 pub(super) struct WriterRetirement {
-    logger: Option<minipi_logging::Logger>,
+    logger: Option<octarium_logging::Logger>,
     log_owner: u64,
-    original_context: Option<minipi_logging::LogContext>,
+    original_context: Option<octarium_logging::LogContext>,
     logged: bool,
     started: Instant,
     worker: Option<JoinHandle<()>>,
@@ -68,7 +68,7 @@ impl WriterRetirement {
         self
     }
     #[cfg(test)]
-    pub(super) fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+    pub(super) fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
         self.logger = logger;
         self.log_terminal();
         self
@@ -80,14 +80,14 @@ impl WriterRetirement {
         self.logged = true;
         if let Some(logger) = &self.logger {
             let outcome = self.outcome.as_ref().expect("terminal");
-            let mut context = minipi_logging::LogContext::new();
+            let mut context = octarium_logging::LogContext::new();
             if let Some(reference) = logger.reference(
-                minipi_logging::IdentityKind::Operation,
+                octarium_logging::IdentityKind::Operation,
                 None,
                 &format!("writer:{}", self.log_owner),
             ) {
                 context =
-                    context.with_reference(minipi_logging::IdentityKind::Operation, reference);
+                    context.with_reference(octarium_logging::IdentityKind::Operation, reference);
             }
             logger.emit(
                 if matches!(outcome, PersistenceFinalizeOutcome::Persisted { .. }) {

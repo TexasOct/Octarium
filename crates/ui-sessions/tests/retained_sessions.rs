@@ -6,8 +6,8 @@ use std::{
 };
 
 use gpui_kit::{Entity, TestAppContext, component::Root, test::TestWindowExt as _};
-use minipi_domain::session::subagents::SubagentInspectionTarget;
-use minipi_ui_sessions::{CommandFeedback, SessionMount, SessionPanel, SessionsHandle};
+use octarium_domain::session::subagents::SubagentInspectionTarget;
+use octarium_ui_sessions::{CommandFeedback, SessionMount, SessionPanel, SessionsHandle};
 
 #[path = "retained_sessions/boundary.rs"]
 mod drain_boundary;
@@ -24,8 +24,8 @@ fn public_feature_retains_original_entities_read_borrows_and_weak_lifetime(
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let mut owner = Fixture::new();
     let handle =
@@ -72,7 +72,7 @@ fn public_feature_retains_original_entities_read_borrows_and_weak_lifetime(
     handle
         .set_draft(
             &id,
-            minipi_domain::session::DraftMode::Prompt,
+            octarium_domain::session::DraftMode::Prompt,
             draft.into(),
             cx,
         )
@@ -81,7 +81,7 @@ fn public_feature_retains_original_entities_read_borrows_and_weak_lifetime(
     assert_eq!(
         handle.set_draft(
             &id,
-            minipi_domain::session::DraftMode::Prompt,
+            octarium_domain::session::DraftMode::Prompt,
             "blocked".into(),
             cx
         ),

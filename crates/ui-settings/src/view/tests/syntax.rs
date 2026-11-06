@@ -14,7 +14,7 @@ async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
     use std::time::Duration;
 
     use gpui_kit::{VisualContext as _, size, test::TestAppContextExt as _};
-    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+    use octarium_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
 
     use crate::SettingsPreferences;
     cx.update(|cx| {
@@ -36,7 +36,7 @@ async fn syntax_page_paints_theme_labels_inventory_status_and_missing_theme(
         view.update(cx, |view, cx| {
             view.adopt_preferences(
                 SettingsPreferences {
-                    syntax: minipi_domain::settings::syntax::SyntaxThemePreferences {
+                    syntax: octarium_domain::settings::syntax::SyntaxThemePreferences {
                         light: Some(missing.clone()),
                         dark: None,
                     },
@@ -186,7 +186,7 @@ async fn rework_long_external_and_missing_labels_keep_real_chevron_reserve(
     use std::time::Duration;
 
     use gpui_kit::{VisualContext as _, px, size, test::TestAppContextExt as _};
-    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+    use octarium_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -308,8 +308,8 @@ async fn syntax_preview_is_static_unnumbered_and_passes_wheel_to_settings(cx: &m
         point, size,
         test::TestAppContextExt as _,
     };
-    use minipi_domain::settings::locale::SupportedLocale;
-    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+    use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -432,7 +432,7 @@ async fn painted_syntax_page_names_the_effective_palette_and_places_each_section
     use std::time::Duration;
 
     use gpui_kit::{VisualContext as _, px, size, test::TestAppContextExt as _};
-    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+    use octarium_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);

@@ -1,11 +1,11 @@
 //! The future retained client state consumes actual public Backend observations.
 use std::{sync::Arc, time::Instant};
 
-use minipi_api::{
+use octarium_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult, identity::EventCursor,
     snapshots::SessionSnapshot,
 };
-use minipi_pi::protocol::PiEvent;
+use octarium_pi::protocol::PiEvent;
 use serde_json::json;
 
 use super::{BOUND, Fixture, Presentation};
@@ -42,7 +42,7 @@ fn attach(fixture: &mut Fixture) {
         .command(Command::Prompt {
             session: fixture.key.clone(),
             text: "fixture prompt".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     assert!(matches!(
@@ -388,7 +388,7 @@ fn client_presentation_editor_versions_and_rejected_fences_preserve_local_edits(
         let mut trace = fixture.trace.lock().unwrap();
         trace.running = false;
         trace.events.push(super::RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: fixture.key.session.clone(),
             generation: 1,
             kind: super::RuntimeEventKind::Exited { code: None },

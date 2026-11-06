@@ -1,13 +1,13 @@
 //! Actual writer publication and first retirement outcome only.
-use minipi_logging::{FieldKind, FieldSpec};
+use octarium_logging::{FieldKind, FieldSpec};
 
-minipi_logging::events! {
+octarium_logging::events! {
     pub static INVENTORY = {
-        pub(super) WRITER_SNAPSHOT: Debug, "minipi::persistence", "diagnostic.writer.snapshot", "Current admitted preference writer state", { "admitted_revision" => Unsigned, "persisted_revision" => Unsigned, "pending" => Boolean, "retirement_phase" => Label(&["active", "retiring", "terminal"]) };
-        pub(super) PREFERENCES_FLUSHED: Debug, "minipi::persistence", "persistence.preferences.flushed", "Client preference write completed", [FIELDS];
-        pub(super) PREFERENCES_FAILED: Error, "minipi::persistence", "persistence.preferences.failed", "Client preference write failed", [FIELDS];
-        pub(super) WRITER_FINALIZED: Info, "minipi::persistence", "persistence.writer.finalized", "Original writer physically retired", [FIELDS];
-        pub(super) WRITER_FAILED: Error, "minipi::persistence", "persistence.writer.failed", "Original writer finalization failed", [FIELDS];
+        pub(super) WRITER_SNAPSHOT: Debug, "octarium::persistence", "diagnostic.writer.snapshot", "Current admitted preference writer state", { "admitted_revision" => Unsigned, "persisted_revision" => Unsigned, "pending" => Boolean, "retirement_phase" => Label(&["active", "retiring", "terminal"]) };
+        pub(super) PREFERENCES_FLUSHED: Debug, "octarium::persistence", "persistence.preferences.flushed", "Client preference write completed", [FIELDS];
+        pub(super) PREFERENCES_FAILED: Error, "octarium::persistence", "persistence.preferences.failed", "Client preference write failed", [FIELDS];
+        pub(super) WRITER_FINALIZED: Info, "octarium::persistence", "persistence.writer.finalized", "Original writer physically retired", [FIELDS];
+        pub(super) WRITER_FAILED: Error, "octarium::persistence", "persistence.writer.failed", "Original writer finalization failed", [FIELDS];
     }
 }
 const FIELDS: &[FieldSpec] = &[
@@ -43,6 +43,6 @@ const FIELDS: &[FieldSpec] = &[
 mod tests {
     #[test]
     fn inventory_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }

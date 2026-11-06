@@ -34,10 +34,10 @@ jobs:
     permissions:
       contents: read
     env:
-      MINIPI_SIGN_IDENTITY: ${{ vars.MINIPI_SIGN_IDENTITY }}
-      MINIPI_EXPECTED_TEAM_ID: ${{ vars.MINIPI_EXPECTED_TEAM_ID }}
-      MINIPI_BUNDLE_ID: ${{ vars.MINIPI_BUNDLE_ID }}
-      MINIPI_NOTARY_PROFILE: minipi-ci-notary
+      OCTARIUM_SIGN_IDENTITY: ${{ vars.OCTARIUM_SIGN_IDENTITY }}
+      OCTARIUM_EXPECTED_TEAM_ID: ${{ vars.OCTARIUM_EXPECTED_TEAM_ID }}
+      OCTARIUM_BUNDLE_ID: ${{ vars.OCTARIUM_BUNDLE_ID }}
+      OCTARIUM_NOTARY_PROFILE: octarium-ci-notary
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -63,14 +63,14 @@ jobs:
           python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v
           python3 -m unittest discover -s packaging -p 'test_*.py' -v
           node --test crates/pi/tests/node/*.test.mjs
-          cargo test -p minipi-pi --all-targets --locked -- --test-threads=1
+          cargo test -p octarium-pi --all-targets --locked -- --test-threads=1
       - name: Provision isolated signing and notarization credentials
         env:
-          MINIPI_CERTIFICATE_P12_BASE64: ${{ secrets.MINIPI_CERTIFICATE_P12_BASE64 }}
-          MINIPI_CERTIFICATE_PASSWORD: ${{ secrets.MINIPI_CERTIFICATE_PASSWORD }}
-          MINIPI_NOTARY_KEY_P8_BASE64: ${{ secrets.MINIPI_NOTARY_KEY_P8_BASE64 }}
-          MINIPI_NOTARY_KEY_ID: ${{ secrets.MINIPI_NOTARY_KEY_ID }}
-          MINIPI_NOTARY_ISSUER_ID: ${{ secrets.MINIPI_NOTARY_ISSUER_ID }}
+          OCTARIUM_CERTIFICATE_P12_BASE64: ${{ secrets.OCTARIUM_CERTIFICATE_P12_BASE64 }}
+          OCTARIUM_CERTIFICATE_PASSWORD: ${{ secrets.OCTARIUM_CERTIFICATE_PASSWORD }}
+          OCTARIUM_NOTARY_KEY_P8_BASE64: ${{ secrets.OCTARIUM_NOTARY_KEY_P8_BASE64 }}
+          OCTARIUM_NOTARY_KEY_ID: ${{ secrets.OCTARIUM_NOTARY_KEY_ID }}
+          OCTARIUM_NOTARY_ISSUER_ID: ${{ secrets.OCTARIUM_NOTARY_ISSUER_ID }}
         run: python3 .github/workflows/macos_release.py credentials
       - name: Formal signed and notarized DMG (no fallback)
         run: python3 packaging/distribute.py --formal-release
@@ -80,25 +80,25 @@ jobs:
       - name: Upload successful release candidate and review evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: MiniPi-formal-macos-arm64-${{ needs.validate.outputs.commit }}
+          name: Octarium-formal-macos-arm64-${{ needs.validate.outputs.commit }}
           if-no-files-found: error
           retention-days: 14
           path: |
-            target/distribution/minipi-only/darwin-arm64/*-signed.dmg
-            target/distribution/minipi-only/darwin-arm64/SHA256SUMS
-            target/distribution/minipi-only/darwin-arm64/MiniPi.app-SHA256SUMS
-            target/distribution/minipi-only/darwin-arm64/build-provenance.json
-            target/distribution/minipi-only/darwin-arm64/notary-*.json
+            target/distribution/octarium-only/darwin-arm64/*-signed.dmg
+            target/distribution/octarium-only/darwin-arm64/SHA256SUMS
+            target/distribution/octarium-only/darwin-arm64/Octarium.app-SHA256SUMS
+            target/distribution/octarium-only/darwin-arm64/build-provenance.json
+            target/distribution/octarium-only/darwin-arm64/notary-*.json
       - name: Upload notarization diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: MiniPi-formal-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Octarium-formal-failure-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           retention-days: 7
           path: |
-            target/distribution/minipi-only/darwin-arm64/notary-*.json
-            target/distribution/minipi-only/darwin-arm64/notary-log-error.txt
+            target/distribution/octarium-only/darwin-arm64/notary-*.json
+            target/distribution/octarium-only/darwin-arm64/notary-log-error.txt
   draft:
     needs: [validate, sign]
     runs-on: ubuntu-24.04
@@ -119,7 +119,7 @@ jobs:
         run: python3 .github/workflows/macos_release.py source
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: MiniPi-formal-macos-arm64-${{ needs.validate.outputs.commit }}
+          name: Octarium-formal-macos-arm64-${{ needs.validate.outputs.commit }}
           path: release-candidate
       - name: Check candidate hashes and provenance
         env:
@@ -131,4 +131,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" release-candidate/* --verify-tag --draft --latest=false --title "MiniPi $RELEASE_TAG — macOS arm64 candidate" --notes-file release-notes.md
+          gh release create "$RELEASE_TAG" release-candidate/* --verify-tag --draft --latest=false --title "Octarium $RELEASE_TAG — macOS arm64 candidate" --notes-file release-notes.md

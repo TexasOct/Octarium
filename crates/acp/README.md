@@ -1,14 +1,14 @@
 # ACP connection and stream projection
 
-`minipi-acp` uses the official Rust `agent-client-protocol = 3.6.0` SDK with its
+`octarium-acp` uses the official Rust `agent-client-protocol = 3.6.0` SDK with its
 `process` feature. The SDK owns JSON-RPC, request correlation and stdio; this
 crate uses its spawn helper and explicitly owns process shutdown and reaping.
 It connects typed ACP v1 sessions and maps accepted updates to
-the same `minipi_domain::session::event::SessionEvent` consumed by Pi and native
+the same `octarium_domain::session::event::SessionEvent` consumed by Pi and native
 Codex. It has no GPUI dependency.
 
 For Codex, use the existing `@agentclientprotocol/codex-acp` server (`codex-acp` on
-PATH, or `MINIPI_CODEX_ACP_PATH`). A historical real control used server 2.5.0 and
+PATH, or `OCTARIUM_CODEX_ACP_PATH`). A historical real control used server 2.5.0 and
 Codex 0.165.0; it is not acceptance evidence for the current composer controls. `CODEX_PATH` is the server's override for its Codex executable. The crate
 does not install either executable or replace the native Codex adapter.
 
@@ -235,9 +235,9 @@ at most 2 seconds for the owned worker.
 ## Validation
 
 ```sh
-cargo ck -p minipi-acp
-cargo ckt -p minipi-acp -p minipi-domain
-cargo nextest run -p minipi-acp -p minipi-domain --locked --offline
+cargo ck -p octarium-acp
+cargo ckt -p octarium-acp -p octarium-domain
+cargo nextest run -p octarium-acp -p octarium-domain --locked --offline
 ```
 
 `tests/connection.rs` uses a private Python ACP peer through the real SDK for
@@ -269,13 +269,13 @@ command output in that reducer. It is ignored by default and makes a real model
 request using the current Codex configuration:
 
 ```sh
-MINIPI_CODEX_ACP_PATH=/absolute/path/to/codex-acp \
+OCTARIUM_CODEX_ACP_PATH=/absolute/path/to/codex-acp \
 CODEX_PATH=/absolute/path/to/codex \
-cargo nextest run -p minipi-acp --test installed --run-ignored only --locked --offline
+cargo nextest run -p octarium-acp --test installed --run-ignored only --locked --offline
 # Full registration -> production Backend -> completed tool/output control:
-MINIPI_CODEX_ACP_PATH=/absolute/path/to/codex-acp \
+OCTARIUM_CODEX_ACP_PATH=/absolute/path/to/codex-acp \
 CODEX_PATH=/absolute/path/to/codex \
-cargo nextest run -p minipi-acp --test backend_registration --run-ignored only --locked --offline
+cargo nextest run -p octarium-acp --test backend_registration --run-ignored only --locked --offline
 ```
 
 `--offline` limits Cargo resolution, not the model request. Sources:

@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use jiff::{Timestamp, tz::TimeZone};
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 
 use super::{
     catalog::Catalog,

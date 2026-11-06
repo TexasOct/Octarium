@@ -65,7 +65,7 @@ pub enum RuntimeEventKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeEvent {
-    pub observation: minipi_agent_protocol::AgentObservation,
+    pub observation: octarium_agent_protocol::AgentObservation,
     pub session_id: SessionId,
     pub generation: u64,
     pub kind: RuntimeEventKind,
@@ -82,8 +82,8 @@ pub(super) struct EventSender {
     wake: Arc<Mutex<Option<EventReadyWake>>>,
     queue_response_pins: Arc<Mutex<HashMap<(SessionId, u64), usize>>>,
     producer_owner_alive: Arc<AtomicBool>,
-    producer: minipi_agent_protocol::observation::ObservationProducer,
-    logger: Option<minipi_logging::Logger>,
+    producer: octarium_agent_protocol::observation::ObservationProducer,
+    logger: Option<octarium_logging::Logger>,
     #[cfg(test)]
     emission_receipts: Option<Arc<EmissionReceipts>>,
 }
@@ -93,8 +93,8 @@ pub(super) struct EventSender {
 struct EmissionReceipts {
     send: SyncSender<(
         &'static str,
-        minipi_logging::LogContext,
-        minipi_logging::EmitOutcome,
+        octarium_logging::LogContext,
+        octarium_logging::EmitOutcome,
     )>,
     overflow: AtomicBool,
 }
@@ -103,8 +103,8 @@ impl EventSender {
     fn observe_emission(
         &self,
         event: &'static str,
-        context: minipi_logging::LogContext,
-        outcome: minipi_logging::EmitOutcome,
+        context: octarium_logging::LogContext,
+        outcome: octarium_logging::EmitOutcome,
     ) {
         if let Some(receipts) = &self.emission_receipts
             && receipts.send.try_send((event, context, outcome)).is_err()
@@ -120,7 +120,7 @@ impl fmt::Debug for EventSender {
 }
 
 impl EventSender {
-    pub(super) fn logger(&self) -> Option<&minipi_logging::Logger> {
+    pub(super) fn logger(&self) -> Option<&octarium_logging::Logger> {
         self.logger.as_ref()
     }
     fn protects_generation(&self, id: &SessionId, generation: u64) -> bool {
@@ -411,7 +411,7 @@ pub struct RuntimeSupervisor {
     pending: HashMap<(SessionId, String), String>,
     pub(crate) agent_pending: HashMap<(SessionId, u64, String), String>,
     pub(crate) native_sessions:
-        HashMap<(SessionId, u64), minipi_agent_protocol::NativeSessionIdentity>,
+        HashMap<(SessionId, u64), octarium_agent_protocol::NativeSessionIdentity>,
     deferred_events: std::collections::VecDeque<RuntimeEvent>,
     next_request_id: u64,
     event_tx: EventSender,
@@ -425,7 +425,7 @@ pub struct RuntimeSupervisor {
     /// poll after actual reader/writer join and draining their shared receiver.
     queue_response_custody: HashMap<(SessionId, u64), bool>,
     /// One-shot binding consumed by the next start, including failure paths.
-    next_session_identity: Option<(SessionId, minipi_logging::LogContext)>,
+    next_session_identity: Option<(SessionId, octarium_logging::LogContext)>,
 }
 
 impl RuntimeSupervisor {
@@ -469,7 +469,7 @@ impl RuntimeSupervisor {
         supervisor
     }
 
-    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+    pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.event_tx.logger = logger;
     }
 
@@ -477,7 +477,7 @@ impl RuntimeSupervisor {
     pub fn bind_session_identity(
         &mut self,
         session: &SessionId,
-        context: minipi_logging::LogContext,
+        context: octarium_logging::LogContext,
     ) {
         self.next_session_identity = Some((session.clone(), context.session_identity()));
     }
@@ -496,7 +496,7 @@ impl RuntimeSupervisor {
     }
 
     pub fn default_pi_path() -> PathBuf {
-        std::env::var_os("MINIPI_PI_PATH")
+        std::env::var_os("OCTARIUM_PI_PATH")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("pi"))
     }
@@ -559,7 +559,7 @@ impl RuntimeSupervisor {
         id: &SessionId,
         generation: u64,
         resume: Option<&Path>,
-    ) -> Result<minipi_agent_protocol::NativeSessionIdentity> {
+    ) -> Result<octarium_agent_protocol::NativeSessionIdentity> {
         if let Some(native) = self.native_sessions.get(&(id.clone(), generation)) {
             return Ok(native.clone());
         }
@@ -612,9 +612,9 @@ impl RuntimeSupervisor {
                         anyhow::bail!("Pi resumed a different native session");
                     }
                 }
-                let native = minipi_agent_protocol::NativeSessionIdentity::new(
+                let native = octarium_agent_protocol::NativeSessionIdentity::new(
                     SessionId(native_id.into()),
-                    minipi_agent_protocol::NativeSessionRef::file(path),
+                    octarium_agent_protocol::NativeSessionRef::file(path),
                 );
                 self.native_sessions.retain(|(session, _), _| session != id);
                 self.native_sessions
@@ -719,12 +719,12 @@ impl RuntimeSupervisor {
                 super::lifecycle::RuntimeStartPhaseError::wrap(error, "resolve", "unknown")
             })?;
             cached_versions = Some((
-                minipi_logging::is_valid_version(&resolved.node_version)
+                octarium_logging::is_valid_version(&resolved.node_version)
                     .then_some(resolved.node_version.clone()),
-                minipi_logging::is_valid_version(&resolved.pi_version)
+                octarium_logging::is_valid_version(&resolved.pi_version)
                     .then_some(resolved.pi_version.clone()),
             ));
-            // Pi loads MiniPi through its public extension entrypoint. No
+            // Pi loads Octarium through its public extension entrypoint. No
             // module-loader hooks or producer source transformation is installed.
             let mut command = Command::new(&resolved.node);
             command.arg(&resolved.entrypoint);
@@ -920,20 +920,20 @@ impl RuntimeSupervisor {
                             .context(logger, &writer_session.0, generation);
                     let parent = logger
                         .reference(
-                            minipi_logging::IdentityKind::RuntimeOwner,
+                            octarium_logging::IdentityKind::RuntimeOwner,
                             None,
                             &writer_events.producer.owner_key(),
                         )
                         .expect("bounded owner");
                     if let Some(id) = command.get("id").and_then(Value::as_str).and_then(|id| {
                         logger.reference(
-                            minipi_logging::IdentityKind::RpcRequest,
+                            octarium_logging::IdentityKind::RpcRequest,
                             Some(&parent),
                             id,
                         )
                     }) {
                         context =
-                            context.with_reference(minipi_logging::IdentityKind::RpcRequest, id);
+                            context.with_reference(octarium_logging::IdentityKind::RpcRequest, id);
                     }
                     context
                 });
@@ -962,7 +962,7 @@ impl RuntimeSupervisor {
                 if let Err(error) = result {
                     let observation = writer_events
                         .producer
-                        .observe(minipi_agent_protocol::ObservationOrigin::Synthetic);
+                        .observe(octarium_agent_protocol::ObservationOrigin::Synthetic);
                     observation.trace(
                         writer_events.logger.as_ref(),
                         &writer_session.0,
@@ -1070,7 +1070,7 @@ impl RuntimeSupervisor {
                                 RuntimeEvent {
                                     observation: stdout_events
                                         .producer
-                                        .observe(minipi_agent_protocol::ObservationOrigin::Stdout),
+                                        .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
                                     session_id: stdout_session.clone(),
                                     generation,
                                     kind,
@@ -1098,7 +1098,7 @@ impl RuntimeSupervisor {
                             RuntimeEvent {
                                 observation: stdout_events
                                     .producer
-                                    .observe(minipi_agent_protocol::ObservationOrigin::Stdout),
+                                    .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
                                 session_id: stdout_session.clone(),
                                 generation,
                                 kind: RuntimeEventKind::Stderr(format!(
@@ -1124,7 +1124,7 @@ impl RuntimeSupervisor {
                         RuntimeEvent {
                             observation: stdout_events
                                 .producer
-                                .observe(minipi_agent_protocol::ObservationOrigin::Stdout),
+                                .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
                             session_id: stdout_session,
                             generation,
                             kind: RuntimeEventKind::Record(record),
@@ -1187,7 +1187,7 @@ impl RuntimeSupervisor {
                                     &stderr_reaped,
                                     RuntimeEvent {
                                         observation: stderr_events.producer.observe(
-                                            minipi_agent_protocol::ObservationOrigin::Synthetic,
+                                            octarium_agent_protocol::ObservationOrigin::Synthetic,
                                         ),
                                         session_id: stderr_session.clone(),
                                         generation,
@@ -1213,7 +1213,7 @@ impl RuntimeSupervisor {
                                     &stderr_reaped,
                                     RuntimeEvent {
                                         observation: stderr_events.producer.observe(
-                                            minipi_agent_protocol::ObservationOrigin::Synthetic,
+                                            octarium_agent_protocol::ObservationOrigin::Synthetic,
                                         ),
                                         session_id: stderr_session.clone(),
                                         generation,
@@ -1243,7 +1243,7 @@ impl RuntimeSupervisor {
                     RuntimeEvent {
                         observation: stderr_events
                             .producer
-                            .observe(minipi_agent_protocol::ObservationOrigin::Synthetic),
+                            .observe(octarium_agent_protocol::ObservationOrigin::Synthetic),
                         session_id: stderr_session,
                         generation,
                         kind: RuntimeEventKind::Stderr(
@@ -1371,17 +1371,17 @@ impl RuntimeSupervisor {
             let mut context = events.producer.context(logger, &session_id.0, generation);
             let parent = logger
                 .reference(
-                    minipi_logging::IdentityKind::RuntimeOwner,
+                    octarium_logging::IdentityKind::RuntimeOwner,
                     None,
                     &events.producer.owner_key(),
                 )
                 .expect("bounded owner");
             if let Some(id) = logger.reference(
-                minipi_logging::IdentityKind::RpcRequest,
+                octarium_logging::IdentityKind::RpcRequest,
                 Some(&parent),
                 &actual_id,
             ) {
-                context = context.with_reference(minipi_logging::IdentityKind::RpcRequest, id);
+                context = context.with_reference(octarium_logging::IdentityKind::RpcRequest, id);
             }
             logger.emit(
                 if admission.is_ok() {
@@ -1508,7 +1508,7 @@ impl RuntimeSupervisor {
                     && let Some(logger) = &handle.events.logger { logger.emit(&crate::instrumentation::OUTPUT_TRUNCATED, &handle.events.producer.context(logger, &session_id.0, handle.generation), |f| { f.unsigned("dropped_count", dropped as u64); f.label("phase", "reap"); }); }
                 if dropped > 0 && handle.deliver_exit {
                     completed.push(RuntimeEvent {
-                        observation: handle.events.producer.observe(minipi_agent_protocol::ObservationOrigin::Supervisor),
+                        observation: handle.events.producer.observe(octarium_agent_protocol::ObservationOrigin::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Stderr(format!(
@@ -1520,7 +1520,7 @@ session_id: session_id.clone(),
                     && let Some(report) = report
                 {
                     completed.push(RuntimeEvent {
-                        observation: handle.events.producer.observe(minipi_agent_protocol::ObservationOrigin::Supervisor),
+                        observation: handle.events.producer.observe(octarium_agent_protocol::ObservationOrigin::Supervisor),
 session_id: session_id.clone(),
                         generation: handle.generation,
                         kind: RuntimeEventKind::Exited {
@@ -1735,7 +1735,7 @@ session_id: session_id.clone(),
     }
 }
 
-impl minipi_agent_protocol::QueueCustody for RuntimeSupervisor {
+impl octarium_agent_protocol::QueueCustody for RuntimeSupervisor {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         let key = (id.clone(), generation);
         if self.queue_response_custody.contains_key(&key) {

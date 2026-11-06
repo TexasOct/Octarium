@@ -38,8 +38,8 @@ fn repeated_live_restore_retains_identical_future_entities(cx: &mut TestAppConte
     assert_ne!(before[0].0, before[1].0);
     cx.update(|window, cx| {
         use gpui_kit::AppContext as _;
-        let key = minipi_domain::workspace::WorkspaceTabKey::session(
-            minipi_domain::SessionId::new("wrong-target"),
+        let key = octarium_domain::workspace::WorkspaceTabKey::session(
+            octarium_domain::SessionId::new("wrong-target"),
         );
         let saved = area.read(cx).dump(cx);
         let wrong = cx.new(|cx| crate::registration::placeholder::PlaceholderPanel {
@@ -56,9 +56,9 @@ fn repeated_live_restore_retains_identical_future_entities(cx: &mut TestAppConte
             serde_json::to_value(saved).unwrap(),
             serde_json::to_value(area.read(cx).dump(cx)).unwrap()
         );
-        let known = minipi_ui_framework::encode_panel_state(
-            &minipi_domain::workspace::WorkspacePanelPayload::Session(
-                minipi_domain::SessionId::new("different-session"),
+        let known = octarium_ui_framework::encode_panel_state(
+            &octarium_domain::workspace::WorkspacePanelPayload::Session(
+                octarium_domain::SessionId::new("different-session"),
             ),
         );
         let mut malformed = known.clone();

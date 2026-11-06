@@ -9,7 +9,7 @@ claim completion of [the overall memory plan](plan.md).
 
 ## Scope and ownership
 
-Worktree: `/Users/texas/Workspace/minipi-ui-memory-optimization`.
+Worktree: `/Users/texas/Workspace/octarium-ui-memory-optimization`.
 Branch: `perf/memory-optimization`.
 Base: `9b7a7e4502f324aada999b0d51e69a00f43a1947` plus the previously recorded inherited
 input/composer edits. Those inherited source bytes remain unchanged.
@@ -175,7 +175,7 @@ must preserve atomic bootstrap, cursors, editor intent and resync.
 ## 5. Source and evidence fingerprints
 
 Primary logs and complete command outputs:
-`/tmp/minipi-transcript-hotpaths-20261027/`.
+`/tmp/octarium-transcript-hotpaths-20261027/`.
 `verification-manifest.json` records source/log SHA-256 and worktree identity.
 These local artifacts may expire; rerun from the retained source rather than
 claiming a future run is the original receipt.

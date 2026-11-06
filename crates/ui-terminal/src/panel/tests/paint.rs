@@ -6,7 +6,7 @@ use super::*;
 fn dense_viewport_reuses_shaping_and_keeps_it_outside_the_terminal_lock(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();

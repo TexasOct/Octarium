@@ -6,11 +6,11 @@ fn production_subagents_views_reuse_original_registration_and_restore_exact_owne
 ) {
     let backend = ClosingBackend::new(false);
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let (overview, child, saved) = root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         features.open_subagents(&id, window, cx).unwrap();
-        let identity = minipi_domain::session::subagents::observation::ObservationIdentity {
+        let identity = octarium_domain::session::subagents::observation::ObservationIdentity {
             owner_session_uuid: id.0.clone(),
             provider_id: "provider:a".into(),
             run_id: "run:b".into(),
@@ -18,10 +18,10 @@ fn production_subagents_views_reuse_original_registration_and_restore_exact_owne
         };
         features.open_agent(&id, &identity, window, cx).unwrap();
         let overview_key =
-            minipi_ui_subagents::host::subagents_key(features.dock.registry().scope(), &id)
+            octarium_ui_subagents::host::subagents_key(features.dock.registry().scope(), &id)
                 .unwrap();
         let agent_key =
-            minipi_ui_subagents::host::agent_key(features.dock.registry().scope(), &id, &identity)
+            octarium_ui_subagents::host::agent_key(features.dock.registry().scope(), &id, &identity)
                 .unwrap();
         let overview = features.registrations[&overview_key].clone();
         let child = features.registrations[&agent_key].clone();
@@ -45,7 +45,7 @@ fn production_subagents_views_reuse_original_registration_and_restore_exact_owne
             .unwrap();
         features
             .sessions
-            .focus(&minipi_domain::SessionId::new("other"), cx);
+            .focus(&octarium_domain::SessionId::new("other"), cx);
         let report = features
             .dock
             .restore(&saved, |_| Ok(()), window, cx)
@@ -78,10 +78,10 @@ fn production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_ow
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
     root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
-        let id = minipi_domain::SessionId::new("anchor");
+        let id = octarium_domain::SessionId::new("anchor");
         let scope = features.dock.registry().scope();
         let identity = |provider: &str, run: &str, node: &str| {
-            minipi_domain::session::subagents::observation::ObservationIdentity {
+            octarium_domain::session::subagents::observation::ObservationIdentity {
                 owner_session_uuid: id.0.clone(),
                 provider_id: provider.into(),
                 run_id: run.into(),
@@ -89,8 +89,8 @@ fn production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_ow
             }
         };
         let key =
-            |identity: &minipi_domain::session::subagents::observation::ObservationIdentity| {
-                minipi_ui_subagents::host::agent_key(scope, &id, identity).unwrap()
+            |identity: &octarium_domain::session::subagents::observation::ObservationIdentity| {
+                octarium_ui_subagents::host::agent_key(scope, &id, identity).unwrap()
             };
         let namespaced = [
             identity("a:b", "c", "node"),
@@ -106,7 +106,7 @@ fn production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_ow
             namespaced[1], namespaced[2],
             "capture node stays in the key"
         );
-        let foreign = minipi_domain::session::subagents::observation::ObservationIdentity {
+        let foreign = octarium_domain::session::subagents::observation::ObservationIdentity {
             owner_session_uuid: "other".into(),
             provider_id: "a".into(),
             run_id: "b:c".into(),
@@ -122,11 +122,11 @@ fn production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_ow
 fn production_agent_pane_follows_the_child_across_capture_reconnects(cx: &mut TestAppContext) {
     let backend = ClosingBackend::new(false);
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         let identity = |provider: &str, run: &str, node: &str| {
-            minipi_domain::session::subagents::observation::ObservationIdentity {
+            octarium_domain::session::subagents::observation::ObservationIdentity {
                 owner_session_uuid: id.0.clone(),
                 provider_id: provider.into(),
                 run_id: run.into(),
@@ -135,8 +135,8 @@ fn production_agent_pane_follows_the_child_across_capture_reconnects(cx: &mut Te
         };
         let scope = features.dock.registry().scope();
         let key =
-            |identity: &minipi_domain::session::subagents::observation::ObservationIdentity| {
-                minipi_ui_subagents::host::agent_key(scope, &id, identity).unwrap()
+            |identity: &octarium_domain::session::subagents::observation::ObservationIdentity| {
+                octarium_ui_subagents::host::agent_key(scope, &id, identity).unwrap()
             };
         let capture = identity("pi", "session", "capture");
         assert!(features.open_agent(&id, &capture, window, cx).unwrap());
@@ -168,7 +168,7 @@ fn rework_subagents_same_id_new_resource_retires_old_observation_and_restores_ne
     let backend = ClosingBackend::new(true);
     rework_publish_tree(&backend, "anchor", "Old child");
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let identity = rework_identity(&id);
     let (old, saved) = root.update_in(cx, |root, window, cx| {
         let f = root.selected.as_mut().unwrap();
@@ -223,7 +223,7 @@ fn rework_subagents_same_id_new_resource_retires_old_observation_and_restores_ne
     );
     root.read_with(cx, |root, cx| {
         let f = root.selected.as_ref().unwrap();
-        let key = minipi_ui_subagents::host::agent_key(f.dock.registry().scope(), &id, &identity)
+        let key = octarium_ui_subagents::host::agent_key(f.dock.registry().scope(), &id, &identity)
             .unwrap();
         assert!(f.dock.is_mounted(&f.registrations[&key], cx));
         assert_eq!(
@@ -246,14 +246,14 @@ fn rework_all_conversations_hydrates_unvisited_b_and_preserves_parent_focus(
     root.read_with(cx, |root, cx| {
         let f = root.selected.as_ref().unwrap();
         assert_eq!(
-            f.subagents.overviews[&minipi_domain::SessionId::new("B")]
+            f.subagents.overviews[&octarium_domain::SessionId::new("B")]
                 .read(cx)
-                .agent_label(&rework_identity(&minipi_domain::SessionId::new("B"))),
+                .agent_label(&rework_identity(&octarium_domain::SessionId::new("B"))),
             Some("B child".into())
         );
         assert_eq!(
             f.sessions.read().focused(),
-            Some(&minipi_domain::SessionId::new("anchor"))
+            Some(&octarium_domain::SessionId::new("anchor"))
         );
     });
     cx.update(|window, cx| {
@@ -281,11 +281,11 @@ fn rework_delayed_all_hydration_busy_retry_does_not_restore_old_selection(cx: &m
                 .unwrap()
                 .subagents
                 .overviews
-                .contains_key(&minipi_domain::SessionId::new("B"))
+                .contains_key(&octarium_domain::SessionId::new("B"))
         )
     });
     browser.update(cx, |browser, cx| {
-        browser.select_scope(Some(minipi_domain::SessionId::new("B")), cx)
+        browser.select_scope(Some(octarium_domain::SessionId::new("B")), cx)
     });
     drop(held);
     cx.run_until_parked();
@@ -293,18 +293,18 @@ fn rework_delayed_all_hydration_busy_retry_does_not_restore_old_selection(cx: &m
     poll_app(&root, cx);
     assert_eq!(
         browser.read_with(cx, |b, _| b.scope().cloned()),
-        Some(minipi_domain::SessionId::new("B"))
+        Some(octarium_domain::SessionId::new("B"))
     );
     root.read_with(cx, |root, _| {
         let f = root.selected.as_ref().unwrap();
         assert!(
             f.subagents
                 .overviews
-                .contains_key(&minipi_domain::SessionId::new("B"))
+                .contains_key(&octarium_domain::SessionId::new("B"))
         );
         assert_eq!(
             f.sessions.read().focused(),
-            Some(&minipi_domain::SessionId::new("anchor"))
+            Some(&octarium_domain::SessionId::new("anchor"))
         );
     });
 }
@@ -314,7 +314,7 @@ fn rework_agent_real_open_event_keeps_label_and_updates_same_surface(cx: &mut Te
     let backend = ClosingBackend::new(false);
     rework_publish_tree(&backend, "anchor", "Readable worker");
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let identity = rework_identity(&id);
     root.update_in(cx, |root, window, cx| {
         root.selected
@@ -336,7 +336,7 @@ fn rework_agent_real_open_event_keeps_label_and_updates_same_surface(cx: &mut Te
     poll_app(&root, cx);
     let (key, surface, registration) = root.read_with(cx, |root, cx| {
         let f = root.selected.as_ref().unwrap();
-        let key = minipi_ui_subagents::host::agent_key(f.dock.registry().scope(), &id, &identity)
+        let key = octarium_ui_subagents::host::agent_key(f.dock.registry().scope(), &id, &identity)
             .unwrap();
         assert_eq!(
             f.subagents.panels[&key].read(cx).agent_label(),
@@ -361,7 +361,7 @@ fn rework_agent_real_open_event_keeps_label_and_updates_same_surface(cx: &mut Te
             .expect("original child presentation close");
         assert!(f.dock.resolve_close(
             &close,
-            minipi_ui_framework::CloseResolution::Accepted,
+            octarium_ui_framework::CloseResolution::Accepted,
             window,
             cx
         ));
@@ -417,7 +417,7 @@ fn finished_agent_view_is_kept_while_open_and_released_after_it_closes(cx: &mut 
     let backend = ClosingBackend::new(false);
     rework_publish_tree(&backend, "anchor", "Readable worker");
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let identity = rework_identity(&id);
     root.update_in(cx, |root, window, cx| {
         root.selected
@@ -435,7 +435,7 @@ fn finished_agent_view_is_kept_while_open_and_released_after_it_closes(cx: &mut 
     poll_app(&root, cx);
     let (key, surface) = root.read_with(cx, |root, _| {
         let f = root.selected.as_ref().unwrap();
-        let key = minipi_ui_subagents::host::agent_key(f.dock.registry().scope(), &id, &identity)
+        let key = octarium_ui_subagents::host::agent_key(f.dock.registry().scope(), &id, &identity)
             .unwrap();
         (key.clone(), f.subagents.children[&key].entity_id())
     });
@@ -467,7 +467,7 @@ fn finished_agent_view_is_kept_while_open_and_released_after_it_closes(cx: &mut 
             .expect("closed child presentation");
         assert!(f.dock.resolve_close(
             &close,
-            minipi_ui_framework::CloseResolution::Accepted,
+            octarium_ui_framework::CloseResolution::Accepted,
             window,
             cx
         ));

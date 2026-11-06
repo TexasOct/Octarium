@@ -11,17 +11,17 @@ use std::{
 use crate::{delivery::Delivery, options::Retention, runtime::Shared};
 
 const MANIFEST_RESERVE: u64 = 16 * 1024;
-const OWNER_MARKER: &[u8] = b"minipi-logging-v1\n";
+const OWNER_MARKER: &[u8] = b"octarium-logging-v1\n";
 
 pub(crate) fn default_root() -> Option<PathBuf> {
     if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
-            .map(|path| path.join("minipi-ui/logs"))
+            .map(|path| path.join("octarium-ui/logs"))
     } else if cfg!(target_os = "macos") {
         std::env::var_os("HOME")
             .map(PathBuf::from)
-            .map(|path| path.join("Library/Logs/minipi-ui"))
+            .map(|path| path.join("Library/Logs/octarium-ui"))
     } else {
         std::env::var_os("XDG_STATE_HOME")
             .filter(|value| Path::new(value).is_absolute())
@@ -31,7 +31,7 @@ pub(crate) fn default_root() -> Option<PathBuf> {
                     .map(PathBuf::from)
                     .map(|path| path.join(".local/state"))
             })
-            .map(|path| path.join("minipi-ui/logs"))
+            .map(|path| path.join("octarium-ui/logs"))
     }
     .filter(|path| path.is_absolute())
 }
@@ -224,7 +224,7 @@ impl Storage {
         }
         if let Some(text) = &mut self.text {
             let header = format!(
-                "# MiniPi log schema=1 run={} segment={} timestamps=UTC\n",
+                "# Octarium log schema=1 run={} segment={} timestamps=UTC\n",
                 self.directory
                     .file_name()
                     .unwrap_or_default()

@@ -11,7 +11,7 @@ pub struct StartupConfig {
 impl StartupConfig {
     pub fn from_environment() -> Self {
         Self {
-            session_root_override: std::env::var_os("MINIPI_SESSION_DIR").map(PathBuf::from),
+            session_root_override: std::env::var_os("OCTARIUM_SESSION_DIR").map(PathBuf::from),
             metadata_path: crate::persistence::UiMetadataStore::default_path(),
         }
     }

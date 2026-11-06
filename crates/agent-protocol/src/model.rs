@@ -293,10 +293,10 @@ pub struct SessionSettingsFacts {
     /// Complete advertised values for this exact settings observation.
     pub thinking_levels: Vec<ThinkingLevel>,
     /// Advertised presentation only; opaque values remain the selection identity.
-    pub model_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
-    pub thinking_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
-    pub input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
-    pub options: Vec<minipi_domain::session::settings::SessionOption>,
+    pub model_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+    pub thinking_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+    pub input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
+    pub options: Vec<octarium_domain::session::settings::SessionOption>,
     pub can_resolve_uncertainty: bool,
 }
 
@@ -323,8 +323,8 @@ impl SessionSettingsFacts {
 
     pub fn with_choices(
         mut self,
-        models: Vec<minipi_domain::session::settings::SessionOptionChoice>,
-        thinking: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+        models: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+        thinking: Vec<octarium_domain::session::settings::SessionOptionChoice>,
     ) -> Self {
         self.model_choices = models;
         self.thinking_choices = thinking;
@@ -333,13 +333,13 @@ impl SessionSettingsFacts {
 
     pub fn with_options(
         mut self,
-        options: Vec<minipi_domain::session::settings::SessionOption>,
+        options: Vec<octarium_domain::session::settings::SessionOption>,
     ) -> Self {
         self.options = options;
         self
     }
 
-    pub fn with_input(mut self, input: minipi_domain::session::prompt::PromptInputPolicy) -> Self {
+    pub fn with_input(mut self, input: octarium_domain::session::prompt::PromptInputPolicy) -> Self {
         self.input = Some(input);
         self
     }

@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
+use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition};
 
 use crate::{
     files::{FileFingerprint, LineEnding, SaveTarget},
@@ -43,7 +43,7 @@ impl SessionSettingsFence {
 pub enum SettingsChange {
     Model(ModelChoice),
     Thinking(ThinkingChoice),
-    Option(minipi_domain::session::settings::SessionOptionChange),
+    Option(octarium_domain::session::settings::SessionOptionChange),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SettingsIntent {
@@ -52,7 +52,7 @@ pub enum SettingsIntent {
     Model(ModelChoice),
     Thinking(ThinkingChoice),
     /// Only legal inside `Fenced`; there is no dormant/local form.
-    Option(minipi_domain::session::settings::SessionOptionChange),
+    Option(octarium_domain::session::settings::SessionOptionChange),
     /// Session-only choices must retain their original lease and inventory.
     Fenced {
         fence: SessionSettingsFence,
@@ -65,7 +65,7 @@ pub enum SettingsIntent {
 pub enum SessionOpenSource {
     /// Exact candidate returned by this workspace's successful discovery.
     /// Missing or changed staged provenance is rejected, never opened fresh.
-    Discovered(minipi_domain::SessionSummary),
+    Discovered(octarium_domain::SessionSummary),
     Pathless,
     SavedFile(PathBuf),
 }
@@ -137,7 +137,7 @@ pub enum Command {
     PromptWithImages {
         session: SessionKey,
         text: String,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         mode: PromptMode,
     },
     /// Persistent rename with one retained original outcome. Backend validates
@@ -171,7 +171,7 @@ pub enum Command {
     DecidePermission {
         lease: RuntimeLease,
         request: String,
-        decision: minipi_domain::session::permission::PermissionDecision,
+        decision: octarium_domain::session::permission::PermissionDecision,
     },
     ClearQueue {
         lease: RuntimeLease,
@@ -187,7 +187,7 @@ pub enum Command {
     },
     InspectSubagentObservation {
         lease: RuntimeLease,
-        request: minipi_domain::session::subagents::observation::ObservationInspectRequest,
+        request: octarium_domain::session::subagents::observation::ObservationInspectRequest,
     },
     /// Explicit read-only rediscovery on an already running exact lease.
     /// Completes after dispatch AND adoption of a current-owner observation
@@ -197,7 +197,7 @@ pub enum Command {
     },
     SteerSubagentObservation {
         lease: RuntimeLease,
-        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
     },
     CancelSubagentInspection {
         lease: RuntimeLease,
@@ -328,14 +328,14 @@ pub struct CapturedRegistryAuthority {
     pub backend_id: crate::BackendId,
     pub generation: String,
     pub revision: u64,
-    pub session_epochs: std::collections::HashMap<minipi_domain::SessionId, u64>,
+    pub session_epochs: std::collections::HashMap<octarium_domain::SessionId, u64>,
     pub projects: std::collections::HashMap<
-        minipi_domain::workspace::ProjectId,
-        minipi_domain::workspace::ProjectMetadata,
+        octarium_domain::workspace::ProjectId,
+        octarium_domain::workspace::ProjectMetadata,
     >,
     pub workspaces: std::collections::HashMap<
-        minipi_domain::workspace::WorkspaceId,
-        minipi_domain::workspace::WorkspaceDefinition,
+        octarium_domain::workspace::WorkspaceId,
+        octarium_domain::workspace::WorkspaceDefinition,
     >,
 }
 
@@ -372,7 +372,7 @@ pub enum QueueItemDisposition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueuePayload {
     pub text: String,
-    pub images: Vec<minipi_domain::session::PromptImage>,
+    pub images: Vec<octarium_domain::session::PromptImage>,
     pub mode: PromptMode,
 }
 /// Terminal item-operation evidence, retained nondestructively by RequestOutcome.
@@ -399,8 +399,8 @@ pub struct QueueItemReceipt {
 pub struct QueuedText {
     pub steering: Vec<String>,
     pub follow_up: Vec<String>,
-    pub steering_images: Vec<minipi_domain::session::PromptImage>,
-    pub follow_up_images: Vec<minipi_domain::session::PromptImage>,
+    pub steering_images: Vec<octarium_domain::session::PromptImage>,
+    pub follow_up_images: Vec<octarium_domain::session::PromptImage>,
 }
 /// Terminal operation evidence. Inspect each phase: this result can contain errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -445,11 +445,11 @@ pub enum CommandResult {
     QueueItemChanged(QueueItemReceipt),
     ObservationInspectionDispatched {
         lease: RuntimeLease,
-        request: minipi_domain::session::subagents::observation::ObservationInspectRequest,
+        request: octarium_domain::session::subagents::observation::ObservationInspectRequest,
     },
     ChildSteeringDispatched {
         lease: RuntimeLease,
-        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
     },
     Released {
         lease: RuntimeLease,

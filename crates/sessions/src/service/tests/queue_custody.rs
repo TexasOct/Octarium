@@ -115,7 +115,7 @@ fn retained_foreign_clear_proof_survives_a_drain_cleanup_attempt() {
     ) else {
         panic!("response fixture");
     };
-    let response: minipi_agent_protocol::AgentResponse = response.into();
+    let response: octarium_agent_protocol::AgentResponse = response.into();
     let (operation, actual_lease, receipt) = h
         .service
         .take_detached_queue_response(&id, generation, &response)
@@ -173,7 +173,7 @@ fn unavailable_or_refused_custody_never_admits_a_destructive_queue_send() {
             .service
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err();
-        assert_eq!(error.code, minipi_api::ErrorCode::Backpressure);
+        assert_eq!(error.code, octarium_api::ErrorCode::Backpressure);
         assert_eq!(
             h.service
                 .test_runtime()
@@ -304,7 +304,7 @@ fn host_fifo_hold_precedes_clear_and_covers_replay_abort_and_exact_owner_release
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Backpressure
+        octarium_api::ErrorCode::Backpressure
     );
     assert_eq!(runtime.lock().unwrap().ordinary_commands.len(), before);
     assert_eq!(held.load(Ordering::SeqCst), 0);
@@ -328,10 +328,10 @@ fn host_fifo_hold_precedes_clear_and_covers_replay_abort_and_exact_owner_release
         request_id: "original-queued".into(),
         text: "same payload".into(),
         images: vec![],
-        slot: minipi_domain::session::DraftMode::FollowUp,
+        slot: octarium_domain::session::DraftMode::FollowUp,
         queued: true,
     };
-    let item_id = minipi_api::identity::QueueItemId::new(
+    let item_id = octarium_api::identity::QueueItemId::new(
         lease.clone(),
         std::num::NonZeroU64::new(1).unwrap(),
     );
@@ -378,13 +378,13 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
         request_id: "queued".into(),
         text: "never leak".into(),
         images: vec![],
-        slot: minipi_domain::session::DraftMode::FollowUp,
+        slot: octarium_domain::session::DraftMode::FollowUp,
         queued: true,
     };
     let runtime = h.service.test_runtime();
     runtime.lock().unwrap().host_managed_queue = true;
     let before = runtime.lock().unwrap().ordinary_commands.len();
-    let item_id = minipi_api::identity::QueueItemId::new(
+    let item_id = octarium_api::identity::QueueItemId::new(
         lease.clone(),
         std::num::NonZeroU64::new(1).unwrap(),
     );
@@ -393,7 +393,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
             .replay_queue_payload(&lease, &payload, &item_id, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::InvalidInput
+        octarium_api::ErrorCode::InvalidInput
     );
     let _original = admitted_queue_owner(&mut h, &lease, deadline);
     assert_eq!(
@@ -401,7 +401,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
             .replay_queue_payload(&lease, &payload, &item_id, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Rejected
+        octarium_api::ErrorCode::Rejected
     );
     h.service.send_queue_phase(&lease, false, deadline).unwrap();
     let after_clear = runtime.lock().unwrap().ordinary_commands.len();
@@ -412,7 +412,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
             .replay_queue_payload(&lease, &payload, &item_id, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Backpressure
+        octarium_api::ErrorCode::Backpressure
     );
     runtime.lock().unwrap().custody_unavailable = false;
     let other_deadline = deadline + Duration::from_secs(1);
@@ -426,7 +426,7 @@ fn replay_requires_original_owner_pin_and_its_own_hold_even_if_another_owner_is_
             .replay_queue_payload(&lease, &payload, &item_id, other_deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Rejected
+        octarium_api::ErrorCode::Rejected
     );
     assert_eq!(
         runtime.lock().unwrap().ordinary_commands.len(),

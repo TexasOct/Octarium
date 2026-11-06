@@ -157,21 +157,21 @@ fn close_failure_labels_keep_known_owner_codes_and_opaque_adapters_unknown() {
     use crate::client::{CloseFailureReason as Reason, ClosePhase};
     for (code, reason) in [
         (
-            minipi_api::ErrorCode::DeadlineExceeded,
+            octarium_api::ErrorCode::DeadlineExceeded,
             Reason::DeadlineExceeded,
         ),
-        (minipi_api::ErrorCode::WorkerFailed, Reason::WorkerFailed),
-        (minipi_api::ErrorCode::Busy, Reason::Busy),
-        (minipi_api::ErrorCode::Closed, Reason::Closed),
+        (octarium_api::ErrorCode::WorkerFailed, Reason::WorkerFailed),
+        (octarium_api::ErrorCode::Busy, Reason::Busy),
+        (octarium_api::ErrorCode::Closed, Reason::Closed),
         (
-            minipi_api::ErrorCode::PartialTeardown,
+            octarium_api::ErrorCode::PartialTeardown,
             Reason::PartialTeardown,
         ),
-        (minipi_api::ErrorCode::StaleRevision, Reason::Superseded),
-        (minipi_api::ErrorCode::ReadFailed, Reason::ReadFailed),
-        (minipi_api::ErrorCode::WriteFailed, Reason::WriteFailed),
-        (minipi_api::ErrorCode::Rejected, Reason::Rejected),
-        (minipi_api::ErrorCode::UnknownOutcome, Reason::Unknown),
+        (octarium_api::ErrorCode::StaleRevision, Reason::Superseded),
+        (octarium_api::ErrorCode::ReadFailed, Reason::ReadFailed),
+        (octarium_api::ErrorCode::WriteFailed, Reason::WriteFailed),
+        (octarium_api::ErrorCode::Rejected, Reason::Rejected),
+        (octarium_api::ErrorCode::UnknownOutcome, Reason::Unknown),
     ] {
         assert_eq!(Reason::from_backend_code(code), reason);
     }

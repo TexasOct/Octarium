@@ -1,11 +1,11 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
-// The component package directory does not follow the `minipi-` prefix strip,
+// The component package directory does not follow the `octarium-` prefix strip,
 // so every manifest this file reads maps through here explicitly.
 fn member_dir(member: &str) -> &str {
     match member {
-        "minipi-component" => "ui-component",
-        other => other.strip_prefix("minipi-").unwrap_or(other),
+        "octarium-component" => "ui-component",
+        other => other.strip_prefix("octarium-").unwrap_or(other),
     }
 }
 
@@ -16,9 +16,9 @@ fn member_dir(member: &str) -> &str {
 fn framework_declares_only_shared_production_layers() {
     let allowed = BTreeSet::from([
         "gpui-kit",
-        "minipi-component",
-        "minipi-domain",
-        "minipi-ui-theme",
+        "octarium-component",
+        "octarium-domain",
+        "octarium-ui-theme",
         "serde_json",
     ]);
     let mut declared = BTreeSet::new();
@@ -94,26 +94,26 @@ fn production_dependencies(manifest: &str) -> BTreeSet<String> {
 
 #[test]
 fn shared_production_paths_cannot_point_back_to_framework_or_features() {
-    // Follow the current local production closure, including minipi-ui-syntax
+    // Follow the current local production closure, including octarium-ui-syntax
     // behind shared UI. Dev-only backend fixtures intentionally stay outside.
     let owners: &[(&str, &[&str])] = &[
         (
-            "minipi-ui-framework",
+            "octarium-ui-framework",
             &[
                 "gpui-kit",
-                "minipi-component",
-                "minipi-domain",
-                "minipi-ui-theme",
+                "octarium-component",
+                "octarium-domain",
+                "octarium-ui-theme",
                 "serde_json",
             ],
         ),
         (
-            "minipi-ui-theme",
-            &["gpui-kit", "minipi-domain", "serde", "serde_json"],
+            "octarium-ui-theme",
+            &["gpui-kit", "octarium-domain", "serde", "serde_json"],
         ),
-        ("minipi-component", &["gpui-kit", "minipi-ui-theme"]),
-        ("minipi-domain", &["serde", "serde_json"]),
-        ("minipi-ui-syntax", &["gpui-kit", "syntect"]),
+        ("octarium-component", &["gpui-kit", "octarium-ui-theme"]),
+        ("octarium-domain", &["serde", "serde_json"]),
+        ("octarium-ui-syntax", &["gpui-kit", "syntect"]),
     ];
     for (owner, allowed) in owners {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -137,32 +137,32 @@ fn declaration_guard_includes_target_and_build_edges_but_excludes_dev_fixtures()
     let declarations = production_dependencies(
         r#"
 [dependencies]
-minipi-ui.workspace = true
+octarium-ui.workspace = true
 [build-dependencies]
-minipi-domain.workspace = true
+octarium-domain.workspace = true
 [target.'cfg(unix)'.dependencies]
-minipi-ui-sessions.workspace = true
+octarium-ui-sessions.workspace = true
 [target.'cfg(windows)'.build-dependencies]
-minipi-ui-app.workspace = true
+octarium-ui-app.workspace = true
 [dev-dependencies]
-minipi-host.workspace = true
+octarium-host.workspace = true
 [target.'cfg(unix)'.dev-dependencies]
-minipi-ui-terminal.workspace = true
+octarium-ui-terminal.workspace = true
 "#,
     );
     assert_eq!(
         declarations,
         BTreeSet::from([
-            "minipi-ui".into(),
-            "minipi-domain".into(),
-            "minipi-ui-sessions".into(),
-            "minipi-ui-app".into(),
+            "octarium-ui".into(),
+            "octarium-domain".into(),
+            "octarium-ui-sessions".into(),
+            "octarium-ui-app".into(),
         ])
     );
     for hidden in [
-        "[dependencies]\nshared = { package = \"minipi-ui-sessions\", version = \"*\" }",
-        "[dependencies.shared]\npackage = \"minipi-ui-sessions\"",
-        "[dependencies]\nshared = {\npackage = \"minipi-ui-sessions\"\n}",
+        "[dependencies]\nshared = { package = \"octarium-ui-sessions\", version = \"*\" }",
+        "[dependencies.shared]\npackage = \"octarium-ui-sessions\"",
+        "[dependencies]\nshared = {\npackage = \"octarium-ui-sessions\"\n}",
     ] {
         assert!(std::panic::catch_unwind(|| production_dependencies(hidden)).is_err());
     }

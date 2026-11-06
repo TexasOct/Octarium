@@ -1,7 +1,7 @@
 # Files / Git GUI adaptation — first slice
 
 Status: first slice migrated into the current `main` working tree from
-`feat/git-files-ui` (`/Users/texas/Workspace/minipi-ui-git-files-ui`, based on
+`feat/git-files-ui` (`/Users/texas/Workspace/octarium-ui-git-files-ui`, based on
 `4dea515`). The source worktree is retained; remaining workflows are listed below.
 
 ## Layout
@@ -153,12 +153,12 @@ possible Kit selected backgrounds, across all eight light/dark preset pairs.
 ## Validation entrypoints
 
 ```sh
-cargo ck -p minipi-ui-files -p minipi-ui-shell -p minipi-ui-app -p minipi-desktop
-cargo ckt -p minipi-ui-files
-cargo nextest run -p minipi-ui-files --lib -E 'test(git::)'
-cargo nextest run -p minipi-ui-shell --lib
-cargo nextest run -p minipi-i18n --lib
-cargo nextest run -p minipi-desktop --lib -E 'test(git::tests)'
+cargo ck -p octarium-ui-files -p octarium-ui-shell -p octarium-ui-app -p octarium-desktop
+cargo ckt -p octarium-ui-files
+cargo nextest run -p octarium-ui-files --lib -E 'test(git::)'
+cargo nextest run -p octarium-ui-shell --lib
+cargo nextest run -p octarium-i18n --lib
+cargo nextest run -p octarium-desktop --lib -E 'test(git::tests)'
 ```
 
 The new controls exercise real pointer-open context, explicit file open,
@@ -183,7 +183,7 @@ identity. Existing full-suite failures are not waived by these scoped controls.
   still reports differences in unrelated ACP/session work; those files were not
   reformatted as part of this UI change. Active LSP probes of eight changed Rust
   paths report no diagnostics.
-- Full serial workspace tests stop at `minipi-acp`'s `backend_registration`
+- Full serial workspace tests stop at `octarium-acp`'s `backend_registration`
   integration target (11 passed, 2 failed, 1 ignored):
   `explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation`
   reports a `Busy` thinking outcome at `crates/acp/tests/backend_registration.rs:538`;
@@ -196,11 +196,11 @@ identity. Existing full-suite failures are not waived by these scoped controls.
 
 The uncommitted Git UI work from `feat/git-files-ui` was merged into main's
 current working tree without replacing its agent/session work. Desktop Git jobs
-now live in `apps/minipi-desktop/src/files/git.rs`, attach through
+now live in `apps/octarium-desktop/src/files/git.rs`, attach through
 `windows/native.rs`, and App callbacks use `app/host_files.rs` and
 `app/host_close.rs`. Production modules use matching file names. The context
 trigger keeps its original colors and Kit behavior through the shared
-`minipi_component::controls::context_trigger` recipe; the paired diff listener
+`octarium_component::controls::context_trigger` recipe; the paired diff listener
 uses the current `on_scroll` API.
 
 - Final focused nextest: Files/Shell/i18n/theme/component 172/172, Backend Git
@@ -213,7 +213,7 @@ uses the current `on_scroll` API.
 - Full serial workspace tests pass Backend 981/981 and Git integration 31/31,
   then stop at Desktop lib: 27 passed / 1 failed,
   `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`
-  (`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`). The failing
+  (`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`). The failing
   assertion expects a newly captured session not to appear in the registry.
 - Separate full App nextest: 121 passed / 1 failed,
   `production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`

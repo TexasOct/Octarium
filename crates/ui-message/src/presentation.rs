@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::{ActivityTiming, ObservedToolTiming},
     provenance::BlockIdentity,
     tool::{ToolCategory, ToolPresentation},
@@ -82,7 +82,7 @@ pub enum InformationKind {
     Thinking,
     Compaction,
     Hook {
-        state: minipi_domain::session::hook::HookState,
+        state: octarium_domain::session::hook::HookState,
         live: bool,
     },
     HookRetention {
@@ -1107,7 +1107,7 @@ impl Presentation {
                     true,
                 );
                 if let DisplayBody::Information(info) = &mut body {
-                    info.error = hook.state == minipi_domain::session::hook::HookState::Failed;
+                    info.error = hook.state == octarium_domain::session::hook::HookState::Failed;
                     info.execution_duration = hook.duration;
                     info.sections.push(DetailSection {
                         kind: SectionKind::Source,

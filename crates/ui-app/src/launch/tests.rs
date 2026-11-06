@@ -4,9 +4,9 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     VisualTestContext, Window, base::Root, div, test::TestWindowExt as _,
 };
-use minipi_ui_framework::CloseResolution;
-use minipi_ui_settings::SettingsView;
-use minipi_ui_shell::{ShellLabels, ShellSlots, ShellView};
+use octarium_ui_framework::CloseResolution;
+use octarium_ui_settings::SettingsView;
+use octarium_ui_shell::{ShellLabels, ShellSlots, ShellView};
 
 use super::open_app;
 use crate::AppView;
@@ -22,7 +22,7 @@ impl Render for Pane {
 fn launch_retains_real_app_shell_settings_and_owner_close_request(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let close_requests = Rc::new(RefCell::new(Vec::new()));
@@ -71,7 +71,7 @@ fn launch_retains_real_app_shell_settings_and_owner_close_request(cx: &mut TestA
                     AppView::<()>::new(
                         shell,
                         settings,
-                        || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                        || octarium_domain::settings::locale::SupportedLocale::EnUs,
                         window,
                         cx,
                     )

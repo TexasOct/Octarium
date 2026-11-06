@@ -4,15 +4,15 @@
 /// existing finite `FieldKind` vocabulary; `[FIELDS]` reuses a reviewed field slice.
 ///
 /// ```
-/// minipi_logging::events! {
+/// octarium_logging::events! {
 ///     pub static INVENTORY = {
-///         pub SAVED: Info, "minipi::files", "files.save.example", "File saved", {
+///         pub SAVED: Info, "octarium::files", "files.save.example", "File saved", {
 ///             "duration_ms" => Unsigned,
 ///             "outcome" => Label(&["completed", "cancelled"])
 ///         };
 ///     }
 /// }
-/// minipi_logging::validate_inventory(INVENTORY).unwrap();
+/// octarium_logging::validate_inventory(INVENTORY).unwrap();
 /// ```
 #[macro_export]
 macro_rules! events {
@@ -40,9 +40,9 @@ macro_rules! events {
 /// raw-error, or arbitrary Serialize syntax is accepted.
 ///
 /// ```
-/// # use minipi_logging::{EventSpec, Level};
-/// # static EVENT: EventSpec = EventSpec::new("minipi::app", Level::Info, "app.example", "Example", &[]);
-/// assert_eq!(minipi_logging::event!(&EVENT), minipi_logging::EmitOutcome::MissingScope);
+/// # use octarium_logging::{EventSpec, Level};
+/// # static EVENT: EventSpec = EventSpec::new("octarium::app", Level::Info, "app.example", "Example", &[]);
+/// assert_eq!(octarium_logging::event!(&EVENT), octarium_logging::EmitOutcome::MissingScope);
 /// ```
 #[macro_export]
 macro_rules! event {

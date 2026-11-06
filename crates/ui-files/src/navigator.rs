@@ -23,8 +23,8 @@ use gpui_kit::{
     px,
 };
 use icons::{FileTreeIcon, image as icon_image};
-use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
-use minipi_ui_theme::MaterialTokens;
+use octarium_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
+use octarium_ui_theme::MaterialTokens;
 pub use model::*;
 pub use projection::{
     TreeProjectionItem, TreeProjectionKey, TreeProjectionKind, TreeProjectionModel,
@@ -36,8 +36,8 @@ use crate::{WorkspaceError, WorkspaceNode, WorkspaceService};
 /// The card's outer gutter, matching the panes' `8px` inset in the preview.
 const CARD_GUTTER: gpui_kit::Pixels = px(0.);
 /// Tree rows share the panel's compact content inset.
-const ROW_INSET: gpui_kit::Pixels = minipi_ui_theme::spacing::SM;
-const ROW_RADIUS: gpui_kit::Pixels = minipi_ui_theme::shape::ROW;
+const ROW_INSET: gpui_kit::Pixels = octarium_ui_theme::spacing::SM;
+const ROW_RADIUS: gpui_kit::Pixels = octarium_ui_theme::shape::ROW;
 
 /// Pane placement belongs to the controller's injected panel command.
 pub type FileOpenCommand = Rc<dyn Fn(&WorkspaceFileId, &mut Window, &mut App)>;
@@ -685,7 +685,7 @@ pub(crate) fn tree_icon_element(
     window: &Window,
     cx: &App,
 ) -> Option<gpui_kit::AnyElement> {
-    let glyph_size = minipi_ui_theme::typography::INTERFACE_ICON;
+    let glyph_size = octarium_ui_theme::typography::INTERFACE_ICON;
     let image = icon_image(
         if folder {
             FileTreeIcon::folder(name, expanded)
@@ -774,8 +774,8 @@ fn render_row(
     };
     // File identities follow body typography; the compact row/icon tier remains.
     let relative = |value: gpui_kit::Pixels| gpui_kit::rems(value / px(16.));
-    let typography = minipi_ui_theme::typography::FILE_TREE_LABEL;
-    let glyph_size = minipi_ui_theme::typography::INTERFACE_ICON;
+    let typography = octarium_ui_theme::typography::FILE_TREE_LABEL;
+    let glyph_size = octarium_ui_theme::typography::INTERFACE_ICON;
     let image = icon_image(icon, glyph_size.to_pixels(window.rem_size()), window, cx);
     let decoration = decorations.get(&id).filter(|_| {
         matches!(
@@ -792,7 +792,7 @@ fn render_row(
         matches!(rows.get(&id), Some((TreeProjectionKind::Directory, _))) && !entry.is_folder();
     let expanded = entry.is_expanded();
     ListItem::new(("files-row", index))
-        .h(minipi_ui_theme::typography::INTERFACE_CONTROL_HEIGHT)
+        .h(octarium_ui_theme::typography::INTERFACE_CONTROL_HEIGHT)
         .mx(relative(ROW_INSET))
         .px_2()
         .rounded(relative(ROW_RADIUS))
@@ -813,7 +813,7 @@ fn render_row(
             tokens.on_surface
         })
         .tooltip(move |window, cx| {
-            minipi_component::overlay::tooltip(tooltip.clone()).build(window, cx)
+            octarium_component::overlay::tooltip(tooltip.clone()).build(window, cx)
         })
         .child(
             div()

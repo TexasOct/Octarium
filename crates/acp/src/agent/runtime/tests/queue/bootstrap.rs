@@ -1,5 +1,5 @@
 //! Imported source authority is finite and never expands to new history.
-use minipi_domain::session::{
+use octarium_domain::session::{
     history::{EntryMeta, SessionEntry, SessionEntryKind},
     message::{ContentBlock, NormalizedMessage},
 };

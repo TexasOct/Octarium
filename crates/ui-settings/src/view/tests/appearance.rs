@@ -71,7 +71,7 @@ async fn appearance_labels_jump_in_one_retained_list(cx: &mut TestAppContext) {
 async fn appearance_page_paints_localized_sections_modes_presets_and_sample(
     cx: &mut TestAppContext,
 ) {
-    use minipi_domain::settings::{appearance::ThemePreset, locale::SupportedLocale};
+    use octarium_domain::settings::{appearance::ThemePreset, locale::SupportedLocale};
     let (view, changes, cx) = fixture(cx);
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -168,7 +168,7 @@ async fn appearance_page_paints_localized_sections_modes_presets_and_sample(
 
 #[gpui_kit::test]
 async fn appearance_sections_localize_and_reset_only_the_selected_leaf(cx: &mut TestAppContext) {
-    use minipi_domain::settings::{appearance::AppearancePreference, locale::SupportedLocale};
+    use octarium_domain::settings::{appearance::AppearancePreference, locale::SupportedLocale};
     let (view, _, cx) = fixture(cx);
     view.update(cx, |view, cx| {
         let mut preferences = crate::SettingsPreferences {

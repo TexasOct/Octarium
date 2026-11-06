@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-text"
+name              = "octarium-ui-text"
 version.workspace = true
 [dependencies]
 gpui-kit.workspace = true
@@ -13,10 +13,10 @@ image = { version = "=0.25.10", default-features = false, features = [
     "tiff",
 ] }
 markdown.workspace = true
-minipi-component.workspace = true
-minipi-logging.workspace = true
-minipi-ui-syntax.workspace = true
-minipi-ui-theme.workspace = true
+octarium-component.workspace = true
+octarium-logging.workspace = true
+octarium-ui-syntax.workspace = true
+octarium-ui-theme.workspace = true
 [dev-dependencies]
 gpui-kit             = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true

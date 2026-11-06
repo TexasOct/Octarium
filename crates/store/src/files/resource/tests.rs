@@ -2,7 +2,7 @@ mod batch_approval;
 
 use std::sync::Arc;
 
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::{
     CloseDecision, ConflictDecision, FileResource, FileResourceActionError, FileResourceCommand,

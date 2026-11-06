@@ -148,7 +148,7 @@ fn disabled_icon_action_rejects_pointer_and_keyboard_activation(cx: &mut TestApp
 #[gpui_kit::test]
 fn quiet_shared_surfaces_use_semantic_shapes_and_no_controllable_shadow(cx: &mut TestAppContext) {
     use gpui_kit::Styled as _;
-    use minipi_ui_theme::{MaterialTokens, shape};
+    use octarium_ui_theme::{MaterialTokens, shape};
     init_themed_app(cx);
     cx.update(|cx| {
         let mut control = super::content_button("quiet-control");
@@ -184,12 +184,12 @@ fn framed_popover_has_themed_hairline_without_shadow_and_raw_stays_unframed(
     cx: &mut TestAppContext,
 ) {
     use gpui_kit::{Styled as _, component::ActiveTheme as _, px};
-    use minipi_ui_theme::{AppearancePreference, ThemePreset};
+    use octarium_ui_theme::{AppearancePreference, ThemePreset};
     init_themed_app(cx);
     let cx = cx.add_empty_window();
     for appearance in [AppearancePreference::Light, AppearancePreference::Dark] {
         cx.update(|window, cx| {
-            minipi_ui_theme::apply_theme(ThemePreset::default(), appearance, window, cx);
+            octarium_ui_theme::apply_theme(ThemePreset::default(), appearance, window, cx);
             let mut popup = crate::overlay::framed_popover("framed", cx);
             let style = popup.style();
             for width in [

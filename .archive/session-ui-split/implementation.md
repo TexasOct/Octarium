@@ -5,7 +5,7 @@
 client/composer 独立 crate 仍待真实复用需求；本记录保留后续工作和历史证据。
 
 目标是保留 `sessions-ui` 作为会话集成层，提取消息流展示到
-`minipi-message-ui`。composer 先在当前 crate 内整理状态归属；client
+`octarium-message-ui`。composer 先在当前 crate 内整理状态归属；client
 与 composer 的独立 crate 等真实复用需求出现后再评估。
 
 ## 当前进度
@@ -14,12 +14,12 @@ client/composer 独立 crate 仍待真实复用需求；本记录保留后续工
 | --- | --- | --- |
 | 1. 整理状态归属 | 已实现 | `TranscriptState`、`ComposerState` 持有原有 retained 状态，实体和订阅生命周期保持原样 |
 | 2. 借用输入与事件接口 | 边界已实现 | 渲染、同步、帧恢复验证及测量归入 stream；owner/input 独立，宿主适配器已分离 |
-| 3. 提取 stream crate | 已实现；保留既有回归失败 | 展示实现及输入归属 `minipi-message-ui`，backend fixture 场景留在宿主；依赖方向为 sessions-ui → message-ui |
+| 3. 提取 stream crate | 已实现；保留既有回归失败 | 展示实现及输入归属 `octarium-message-ui`，backend fixture 场景留在宿主；依赖方向为 sessions-ui → message-ui |
 | 4. 评估 client/composer 提取 | 待实际复用 | 本轮不创建这两个 crate |
 
 ## 归档后改名与目录铺平
 
-按用户要求，crate 改名为 `minipi-message-ui`，目录改为 `crates/message-ui`。
+按用户要求，crate 改名为 `octarium-message-ui`，目录改为 `crates/message-ui`。
 原 `src/stream/` 的模块和子目录整体移到 `src/`，由 crate 根直接声明；
 groups、information 等自身的子模块层级继续保留。workspace、宿主依赖、
 feature 转发、Rust 导入和本地 lockfile 接线同步更新。
@@ -37,7 +37,7 @@ retained 集成测试 **3 passed**。
 ## 首次 stream crate 提取结果（历史记录）
 
 以 `5df4f0d` 为基线，原 `panel/stream.rs` 与完整 `panel/stream/` 实现
-迁入 `crates/session-stream-ui/src/`，包名为 `minipi-session-stream-ui`。
+迁入 `crates/session-stream-ui/src/`，包名为 `octarium-session-stream-ui`。
 宿主通过私有模块别名连接该依赖；输入及 revision 类型仍只有一个定义。
 新 crate 的普通依赖不包含 sessions-ui、backend、Pi 或 test-support。
 Cargo.lock 仅调整本地包接线，903 个外部依赖记录逐项保持不变。
@@ -163,7 +163,7 @@ probe 提供，没有公开 Atom、CachedItem 或 fold_execution。
 
 独立源码复核确认 stream 生产代码和内部测试均无 SessionPanel、SessionResource、
 backend 或 Pi 依赖，43 个宿主场景与一个私有缓存测试均保持注册。测试总数
-仍为 543。这是同 crate 的边界收口，尚未提取 `minipi-session-stream-ui`。
+仍为 543。这是同 crate 的边界收口，尚未提取 `octarium-session-stream-ui`。
 
 ## 提取前记录的剩余工作
 
@@ -210,11 +210,11 @@ retained session 测试继续保留，不为满足拆分修改行为断言。
 
 渲染边界修改后的实际结果（同步边界的后续验证另记）：
 
-- `cargo fmt -p minipi-sessions-ui -- --check`：通过。
-- `cargo check -p minipi-sessions-ui --all-targets --locked --offline -j1`：通过。
-- `cargo clippy -p minipi-sessions-ui --all-targets --all-features --locked --offline -j1 -- -D warnings`：通过。
-- `cargo test -p minipi-sessions-ui --all-targets --locked --offline -j1 -- --test-threads=1`：library target 为 512 passed、2 failed、28 ignored；失败后 Cargo 停止，不能视作其他 targets 已执行。
-- 随后单独运行 `cargo test -p minipi-sessions-ui --test retained_sessions --locked --offline -j1 -- --test-threads=1`：3 passed。
+- `cargo fmt -p octarium-sessions-ui -- --check`：通过。
+- `cargo check -p octarium-sessions-ui --all-targets --locked --offline -j1`：通过。
+- `cargo clippy -p octarium-sessions-ui --all-targets --all-features --locked --offline -j1 -- -D warnings`：通过。
+- `cargo test -p octarium-sessions-ui --all-targets --locked --offline -j1 -- --test-threads=1`：library target 为 512 passed、2 failed、28 ignored；失败后 Cargo 停止，不能视作其他 targets 已执行。
+- 随后单独运行 `cargo test -p octarium-sessions-ui --test retained_sessions --locked --offline -j1 -- --test-threads=1`：3 passed。
 
 该轮失败项为 `empty_history_thinking_has_no_controls_rows_or_extra_gaps` 和
 `thinking_stream_updates_completion_and_remount_preserve_disclosure`，与历史基线

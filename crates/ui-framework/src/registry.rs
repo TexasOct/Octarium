@@ -163,7 +163,7 @@ impl PanelRegistry {
         // Shared wire syntax (including future `id` limits) applies even when
         // an injected codec omits validation. Its legacy projection is never
         // used to decide whether a registered kind is available.
-        minipi_domain::workspace::decode_panel_payload(value).map_err(|error| error.to_string())?;
+        octarium_domain::workspace::decode_panel_payload(value).map_err(|error| error.to_string())?;
         (self.validate_leaf)(state)?;
         let Some(codec) = self.codecs.get(&kind) else {
             return Ok(None);

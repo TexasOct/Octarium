@@ -2,7 +2,7 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{AppContext, ParentElement, Styled, TestAppContext, div, test::TestWindowExt as _};
-use minipi_api::{identity::ResourceKey, *};
+use octarium_api::{identity::ResourceKey, *};
 
 use crate::{app::*, client::*};
 mod agent_selection;
@@ -67,19 +67,19 @@ impl Backend for Controlled {
     }
 }
 struct Files;
-impl minipi_ui_files::client::FilePolicyFactory for Files {
+impl octarium_ui_files::client::FilePolicyFactory for Files {
     fn resolve(
         &self,
-        _: &minipi_domain::workspace::WorkspaceId,
-        _: &minipi_domain::workspace::WorkspaceFileId,
-    ) -> Result<Box<dyn minipi_ui_files::client::ResolveFileJob>, String> {
+        _: &octarium_domain::workspace::WorkspaceId,
+        _: &octarium_domain::workspace::WorkspaceFileId,
+    ) -> Result<Box<dyn octarium_ui_files::client::ResolveFileJob>, String> {
         Err("unused file".into())
     }
     fn bind(
         &self,
-        _: &minipi_domain::workspace::WorkspaceId,
-        _: &minipi_domain::workspace::WorkspaceFileId,
-    ) -> Result<Box<dyn minipi_ui_files::client::FilePolicy>, String> {
+        _: &octarium_domain::workspace::WorkspaceId,
+        _: &octarium_domain::workspace::WorkspaceFileId,
+    ) -> Result<Box<dyn octarium_ui_files::client::FilePolicy>, String> {
         Err("unused file".into())
     }
 }
@@ -90,17 +90,17 @@ struct Spy {
     fail_preferences: bool,
     retirement_deadline: Option<std::time::Instant>,
     syntax_directory: Option<std::path::PathBuf>,
-    files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
+    files: Option<Arc<dyn octarium_ui_files::client::FilePolicyFactory>>,
     empty_sessions: bool,
-    initial_summary: Option<minipi_domain::SessionSummary>,
-    diagnostic_writer: Option<Arc<Mutex<minipi_store::persistence::ClientPreferenceCoordinator>>>,
+    initial_summary: Option<octarium_domain::SessionSummary>,
+    diagnostic_writer: Option<Arc<Mutex<octarium_store::persistence::ClientPreferenceCoordinator>>>,
     navigation_removals: usize,
     navigation_removal_failure: Option<bool>,
     backend: Option<BackendHandle>,
     terminal: Option<Arc<TerminalFixture>>,
     retired: usize,
     terminal_calls: usize,
-    inputs: Vec<(WorkspaceKey, Vec<minipi_domain::SessionId>)>,
+    inputs: Vec<(WorkspaceKey, Vec<octarium_domain::SessionId>)>,
     held_admission: Option<Arc<Mutex<PendingSessionRead>>>,
     fail: bool,
     fail_native_admission: bool,
@@ -117,21 +117,21 @@ struct TerminalFixture {
     starts: std::sync::atomic::AtomicUsize,
     exited: std::sync::atomic::AtomicBool,
     reaped: std::sync::atomic::AtomicBool,
-    restore_requests: Mutex<Vec<minipi_api::terminal_agents::TerminalAgentRestore>>,
-    agent: Mutex<Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>>>,
+    restore_requests: Mutex<Vec<octarium_api::terminal_agents::TerminalAgentRestore>>,
+    agent: Mutex<Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
     agent_revision: std::sync::atomic::AtomicU64,
 }
 struct FixtureFactory(Arc<TerminalFixture>);
-impl minipi_ui_terminal::runtime::TerminalFactory for FixtureFactory {
+impl octarium_ui_terminal::runtime::TerminalFactory for FixtureFactory {
     type Runtime = TerminalFixture;
     fn with_restore(
         self,
-        restore: minipi_api::terminal_agents::TerminalAgentRestore,
+        restore: octarium_api::terminal_agents::TerminalAgentRestore,
     ) -> Result<Self, String> {
         self.0.restore_requests.lock().unwrap().push(restore);
         Ok(self)
     }
-    fn with_agent(self, _: minipi_api::terminal_agents::TerminalAgentKind) -> Result<Self, String> {
+    fn with_agent(self, _: octarium_api::terminal_agents::TerminalAgentKind) -> Result<Self, String> {
         Ok(self)
     }
     fn spawn(self, _: &std::path::Path) -> Result<Arc<Self::Runtime>, String> {
@@ -141,7 +141,7 @@ impl minipi_ui_terminal::runtime::TerminalFactory for FixtureFactory {
         Ok(self.0)
     }
 }
-impl minipi_ui_terminal::runtime::TerminalRuntime for TerminalFixture {
+impl octarium_ui_terminal::runtime::TerminalRuntime for TerminalFixture {
     type Events = super::startup_controls::Events;
     fn with_term<V>(&self, f: impl FnOnce(&mut alacritty_terminal::Term<Self::Events>) -> V) -> V {
         f(&mut self.term.lock().unwrap())
@@ -160,7 +160,7 @@ impl minipi_ui_terminal::runtime::TerminalRuntime for TerminalFixture {
     fn title(&self) -> String {
         "Controlled terminal".into()
     }
-    fn agent_snapshot(&self) -> Option<Arc<minipi_api::terminal_agents::TerminalAgentSnapshot>> {
+    fn agent_snapshot(&self) -> Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>> {
         self.agent.lock().unwrap().clone()
     }
     fn set_default_colors(
@@ -188,7 +188,7 @@ impl minipi_ui_terminal::runtime::TerminalRuntime for TerminalFixture {
         self.writes.lock().unwrap().push(bytes);
         Ok(())
     }
-    fn resize(&self, _: minipi_ui_terminal::runtime::TerminalSize) -> Result<(), String> {
+    fn resize(&self, _: octarium_ui_terminal::runtime::TerminalSize) -> Result<(), String> {
         Ok(())
     }
     fn request_shutdown(&self) {
@@ -214,7 +214,7 @@ impl SelectedBinding<Resources> for Binding {
     fn terminal_factory(
         &self,
         resources: &Resources,
-        _: &minipi_domain::workspace::WorkspaceTerminalId,
+        _: &octarium_domain::workspace::WorkspaceTerminalId,
     ) -> Result<Self::TerminalFactory, String> {
         assert!(std::ptr::eq(self, &resources.binding));
         resources.spy.lock().unwrap().terminal_calls += 1;
@@ -237,7 +237,7 @@ impl SelectedBinding<Resources> for Binding {
         cx: &mut gpui_kit::App,
     ) -> Result<SelectedFeatures, String> {
         assert!(std::ptr::eq(self, &resources.binding));
-        let sessions = minipi_ui_sessions::SessionsHandle::from_backend(
+        let sessions = octarium_ui_sessions::SessionsHandle::from_backend(
             resources
                 .spy
                 .lock()
@@ -254,8 +254,8 @@ impl SelectedBinding<Resources> for Binding {
             None,
         )
         .map_err(|e| e.to_string())?;
-        let files = minipi_ui_files::FilesSurface::new(
-            minipi_ui_files::WorkspaceService::new(self.key.workspace.clone(), |_| Ok(vec![])),
+        let files = octarium_ui_files::FilesSurface::new(
+            octarium_ui_files::WorkspaceService::new(self.key.workspace.clone(), |_| Ok(vec![])),
             resources
                 .spy
                 .lock()
@@ -281,7 +281,7 @@ impl SelectedBinding<Resources> for Binding {
             sessions,
             files,
             navigator.clone().into(),
-            minipi_ui_framework::PanelRegistry::default(),
+            octarium_ui_framework::PanelRegistry::default(),
             callbacks.clone(),
             window,
             cx,
@@ -302,7 +302,7 @@ impl SelectedBinding<Resources> for Binding {
                     cx,
                 )
                 .map_err(|error| format!("{error:?}"))?;
-            features.open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)?;
+            features.open_session(&octarium_domain::SessionId::new("anchor"), None, window, cx)?;
         }
         if let Some(restored) = restored {
             let report = features
@@ -363,9 +363,9 @@ impl Render for ButtonPane {
         )
     }
 }
-fn summary(id: &str) -> minipi_domain::SessionSummary {
-    minipi_domain::SessionSummary {
-        id: minipi_domain::SessionId::new(id),
+fn summary(id: &str) -> octarium_domain::SessionSummary {
+    octarium_domain::SessionSummary {
+        id: octarium_domain::SessionId::new(id),
         session_file: None,
         workspace_root: "/selected".into(),
         name: None,
@@ -395,7 +395,7 @@ impl StartupView for Resources {
     }
     fn restored_workspace(
         &self,
-        workspace: &minipi_domain::workspace::WorkspaceId,
+        workspace: &octarium_domain::workspace::WorkspaceId,
     ) -> Option<&RestoredWorkspace> {
         self.restored
             .as_ref()
@@ -404,11 +404,11 @@ impl StartupView for Resources {
 }
 #[derive(Default)]
 struct PendingSessionRead {
-    result: Option<Result<minipi_domain::SessionSummary, String>>,
+    result: Option<Result<octarium_domain::SessionSummary, String>>,
     waker: Option<std::task::Waker>,
 }
 impl PendingSessionRead {
-    fn complete(&mut self, result: Result<minipi_domain::SessionSummary, String>) {
+    fn complete(&mut self, result: Result<octarium_domain::SessionSummary, String>) {
         self.result = Some(result);
         if let Some(waker) = self.waker.take() {
             waker.wake();
@@ -419,8 +419,8 @@ impl SessionRegistration for Resources {
     fn begin_register_new_session(
         &mut self,
         key: &WorkspaceKey,
-        ids: &[minipi_domain::SessionId],
-        _: Option<minipi_api::commands::SessionInitialState>,
+        ids: &[octarium_domain::SessionId],
+        _: Option<octarium_api::commands::SessionInitialState>,
     ) -> Result<SessionRegistrationRead, String> {
         let held = self.spy.lock().unwrap().held_admission.clone();
         if let Some(held) = held {
@@ -446,8 +446,8 @@ impl SessionRegistration for Resources {
     fn register_new_session(
         &mut self,
         key: &WorkspaceKey,
-        ids: &[minipi_domain::SessionId],
-    ) -> Result<minipi_domain::SessionSummary, String> {
+        ids: &[octarium_domain::SessionId],
+    ) -> Result<octarium_domain::SessionSummary, String> {
         let mut spy = self.spy.lock().unwrap();
         spy.inputs.push((key.clone(), ids.to_vec()));
         if spy.fail {
@@ -475,8 +475,8 @@ impl RootStartupResources for Resources {
     type Binding = Binding;
     fn log_diagnostic_snapshot(
         &self,
-        logger: &minipi_logging::Logger,
-        observation: &minipi_logging::DiagnosticObservation,
+        logger: &octarium_logging::Logger,
+        observation: &octarium_logging::DiagnosticObservation,
     ) {
         if !logger.diagnostic_is_current(observation) {
             return;
@@ -494,7 +494,7 @@ impl RootStartupResources for Resources {
     fn retire(self, _: gpui_kit::BackgroundExecutor) {
         self.spy.lock().unwrap().retired += 1;
     }
-    fn selected_binding(&self) -> Option<(&minipi_domain::workspace::WorkspaceId, &Binding)> {
+    fn selected_binding(&self) -> Option<(&octarium_domain::workspace::WorkspaceId, &Binding)> {
         Some((&self.binding.key.workspace, &self.binding))
     }
 }
@@ -525,17 +525,17 @@ fn current_target(
         .unwrap()
 }
 fn contains_slot(
-    host: &minipi_ui_framework::DockHost,
-    key: &minipi_domain::workspace::WorkspaceTabKey,
+    host: &octarium_ui_framework::DockHost,
+    key: &octarium_domain::workspace::WorkspaceTabKey,
     cx: &gpui_kit::App,
 ) -> bool {
     fn contains(
         state: &gpui_kit::component::dock::PanelState,
-        key: &minipi_domain::workspace::WorkspaceTabKey,
+        key: &octarium_domain::workspace::WorkspaceTabKey,
     ) -> bool {
         if let gpui_kit::component::dock::PanelInfo::Panel(value) = &state.info
-            && let Ok(minipi_domain::workspace::DecodedPanelPayload::Known(payload)) =
-                minipi_domain::workspace::decode_panel_payload(value)
+            && let Ok(octarium_domain::workspace::DecodedPanelPayload::Known(payload)) =
+                octarium_domain::workspace::decode_panel_payload(value)
         {
             return &payload.key() == key;
         }
@@ -550,21 +550,21 @@ fn contains_slot(
 struct ClosingBackend {
     service: ServiceId,
     workspace: WorkspaceKey,
-    hub: minipi_api::events::EventHub<BackendSnapshot, minipi_api::events::BackendEvent>,
-    queue: minipi_api::requests::RequestQueue<Command, CommandResult>,
-    receiver: Mutex<minipi_api::requests::RequestReceiver<Command, CommandResult>>,
+    hub: octarium_api::events::EventHub<BackendSnapshot, octarium_api::events::BackendEvent>,
+    queue: octarium_api::requests::RequestQueue<Command, CommandResult>,
+    receiver: Mutex<octarium_api::requests::RequestReceiver<Command, CommandResult>>,
     opens: std::sync::atomic::AtomicUsize,
     initial_agents: Mutex<Vec<Option<String>>>,
     pending: Mutex<
-        std::collections::VecDeque<minipi_api::requests::AdmittedRequest<Command, CommandResult>>,
+        std::collections::VecDeque<octarium_api::requests::AdmittedRequest<Command, CommandResult>>,
     >,
 }
 impl ClosingBackend {
     fn new(active: bool) -> Arc<Self> {
-        use minipi_api::{identity::EventCursor, snapshots::*};
+        use octarium_api::{identity::EventCursor, snapshots::*};
         let workspace = WorkspaceKey {
             backend: BackendId::parse("close-integration").unwrap(),
-            workspace: minipi_domain::workspace::WorkspaceId::parse("selected").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("selected").unwrap(),
         };
         let service = ServiceId {
             backend: workspace.backend.clone(),
@@ -573,7 +573,7 @@ impl ClosingBackend {
         let session = SessionSnapshot {
             key: SessionKey {
                 workspace: workspace.clone(),
-                session: minipi_domain::SessionId::new("anchor"),
+                session: octarium_domain::SessionId::new("anchor"),
             },
             generation: None,
             input_capabilities: None,
@@ -593,22 +593,22 @@ impl ClosingBackend {
             queue: vec![],
             queue_state: None,
             revision: 0,
-            transcript: minipi_domain::session::provenance::TranscriptSnapshot {
+            transcript: octarium_domain::session::provenance::TranscriptSnapshot {
                 sources: 0,
                 stream: 0,
                 active: None,
                 retained: None,
                 completed: vec![],
             },
-            conversation: (&minipi_domain::ConversationState::default()).into(),
+            conversation: (&octarium_domain::ConversationState::default()).into(),
             settings: SettingsSnapshot {
                 catalog_loaded: true,
                 ..Default::default()
             },
             runtime: if active {
-                minipi_domain::RuntimeState::Running
+                octarium_domain::RuntimeState::Running
             } else {
-                minipi_domain::RuntimeState::Idle
+                octarium_domain::RuntimeState::Idle
             },
         };
         let state = BackendSnapshot {
@@ -620,9 +620,9 @@ impl ClosingBackend {
             },
             registry: RegistrySnapshot {
                 projects: vec![],
-                workspaces: vec![minipi_domain::workspace::WorkspaceDefinition {
+                workspaces: vec![octarium_domain::workspace::WorkspaceDefinition {
                     id: workspace.workspace.clone(),
-                    project_id: minipi_domain::workspace::ProjectId::from_persisted_path(
+                    project_id: octarium_domain::workspace::ProjectId::from_persisted_path(
                         std::path::Path::new("/selected"),
                     )
                     .unwrap(),
@@ -632,12 +632,12 @@ impl ClosingBackend {
             },
             sessions: vec![Arc::new(session)],
         };
-        let (queue, receiver) = minipi_api::requests::RequestQueue::bounded(
+        let (queue, receiver) = octarium_api::requests::RequestQueue::bounded(
             service.clone(),
             std::num::NonZeroUsize::new(32).unwrap(),
         );
         Arc::new(Self {
-            hub: minipi_api::events::EventHub::new(service.clone(), state),
+            hub: octarium_api::events::EventHub::new(service.clone(), state),
             service,
             workspace,
             queue,
@@ -647,19 +647,19 @@ impl ClosingBackend {
             pending: Default::default(),
         })
     }
-    fn next(&self) -> minipi_api::requests::AdmittedRequest<Command, CommandResult> {
+    fn next(&self) -> octarium_api::requests::AdmittedRequest<Command, CommandResult> {
         self.pending
             .lock()
             .unwrap()
             .pop_front()
             .expect("original owner admitted a command")
     }
-    fn prepare(&self) -> minipi_api::identity::PreparationToken {
+    fn prepare(&self) -> octarium_api::identity::PreparationToken {
         let request = self.next();
         let Command::PrepareSessionCloseAtBy { session, .. } = request.payload else {
             panic!("expected original preparation")
         };
-        let token = minipi_api::identity::PreparationToken {
+        let token = octarium_api::identity::PreparationToken {
             service: self.service.clone(),
             sequence: request.completion.id().sequence,
             revision: 1,
@@ -674,7 +674,7 @@ impl ClosingBackend {
             .iter()
             .find(|observed| observed.key == session)
             .and_then(|observed| observed.generation)
-            .map(|generation| minipi_api::identity::RuntimeLease {
+            .map(|generation| octarium_api::identity::RuntimeLease {
                 service: self.service.clone(),
                 session: session.clone(),
                 generation,
@@ -693,10 +693,10 @@ impl ClosingBackend {
 impl Backend for ClosingBackend {
     fn new_subagent_inspection(
         &self,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
-        use minipi_domain::session::subagents::*;
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+        use octarium_domain::session::subagents::*;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let SubagentInspectionTarget::Observation(target) = target;
         Ok(SubagentInspectionRequest::Observation(
@@ -712,13 +712,13 @@ impl Backend for ClosingBackend {
     }
     fn new_subagent_steering(
         &self,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         message: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
         static NEXT_CONTROL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Ok(
-            minipi_domain::session::subagents::observation::ObservationSteerRequest {
+            octarium_domain::session::subagents::observation::ObservationSteerRequest {
                 request_id: format!(
                     "fixture-control-{}",
                     NEXT_CONTROL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -766,11 +766,11 @@ impl Backend for ClosingBackend {
                     .cloned()
                 {
                     self.hub
-                        .publish(|_| minipi_api::events::BackendEvent::SessionChanged(observed))?;
+                        .publish(|_| octarium_api::events::BackendEvent::SessionChanged(observed))?;
                 }
             }
             Command::Settings {
-                intent: minipi_api::commands::SettingsIntent::Refresh,
+                intent: octarium_api::commands::SettingsIntent::Refresh,
                 ..
             } => {
                 request
@@ -791,7 +791,7 @@ impl Backend for ClosingBackend {
                     .find(|session| session.key == lease.session)
                     .unwrap();
                 let reply = serde_json::json!({
-                    "kind":"minipi.subagents.inspect-reply", "version":1,
+                    "kind":"octarium.subagents.inspect-reply", "version":1,
                     "requestId":inspect.request_id,"target":inspect.target,"revision":1,
                     "fields":{"task":"available","transcript":"available","output":"absent"},
                     "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
@@ -802,7 +802,7 @@ impl Backend for ClosingBackend {
                     .subagent_observation
                     .inspections
                     .push_back(
-                        minipi_domain::session::subagents::observation::ObservationInspection {
+                        octarium_domain::session::subagents::observation::ObservationInspection {
                             history: None,
                             source: reply.to_string(),
                             reply: serde_json::from_value(reply).unwrap(),
@@ -924,12 +924,12 @@ fn mounted_app_with_empty(
         let settings = cx.new(|_| SettingsView::new(|_, _, _| {}));
         let shell = cx.new(|cx| {
             ShellView::new(
-                minipi_ui_shell::ShellSlots {
+                octarium_ui_shell::ShellSlots {
                     navigator: pane.clone().into(),
                     center: pane.into(),
                     workspace: None,
                 },
-                minipi_ui_shell::ShellLabels {
+                octarium_ui_shell::ShellLabels {
                     sessions: "Sessions".into(),
                     files: "Files".into(),
                     settings: "Settings".into(),
@@ -944,7 +944,7 @@ fn mounted_app_with_empty(
             AppView::<Resources, TerminalFixture>::new(
                 shell,
                 settings,
-                || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                || octarium_domain::settings::locale::SupportedLocale::EnUs,
                 window,
                 cx,
             )
@@ -990,7 +990,7 @@ fn terminal_runtime() -> Arc<TerminalFixture> {
         writes: Default::default(),
         term: Mutex::new(alacritty_terminal::Term::new(
             alacritty_terminal::term::Config::default(),
-            &minipi_ui_terminal::runtime::TerminalSize::default(),
+            &octarium_ui_terminal::runtime::TerminalSize::default(),
             super::startup_controls::Events,
         )),
         requests: Default::default(),
@@ -1004,7 +1004,7 @@ fn terminal_runtime() -> Arc<TerminalFixture> {
 }
 fn mount_test_terminal(
     root: &Entity<AppView<Resources, TerminalFixture>>,
-    id: &minipi_domain::workspace::WorkspaceTerminalId,
+    id: &octarium_domain::workspace::WorkspaceTerminalId,
     cx: &mut gpui_kit::VisualTestContext,
 ) {
     root.update_in(cx, |root, window, cx| {
@@ -1026,10 +1026,10 @@ fn mount_test_terminal(
 }
 
 struct PendingSessionCommit {
-    command: minipi_api::requests::AdmittedRequest<Command, CommandResult>,
-    intent: minipi_ui_sessions::CloseIntentKey,
-    host_request: minipi_ui_framework::CloseRequest,
-    registration: minipi_ui_framework::PanelRegistration,
+    command: octarium_api::requests::AdmittedRequest<Command, CommandResult>,
+    intent: octarium_ui_sessions::CloseIntentKey,
+    host_request: octarium_ui_framework::CloseRequest,
+    registration: octarium_ui_framework::PanelRegistration,
 }
 
 /// Enter the production painted Close/Confirm path and hold the original
@@ -1039,7 +1039,7 @@ fn pending_session_commit(
     backend: &ClosingBackend,
     cx: &mut gpui_kit::VisualTestContext,
 ) -> PendingSessionCommit {
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let panel = root.read_with(cx, |root, _| {
         root.selected.as_ref().unwrap().sessions.panel(&id).unwrap()
     });
@@ -1096,13 +1096,13 @@ impl ClientPreferencesWriter for Resources {
     }
     fn schedule_fonts(
         &mut self,
-        _: minipi_domain::settings::fonts::FontPreferences,
+        _: octarium_domain::settings::fonts::FontPreferences,
     ) -> Result<u64, String> {
         Ok(1)
     }
     fn schedule_syntax_theme(
         &mut self,
-        _: minipi_domain::settings::syntax::SyntaxThemePatch,
+        _: octarium_domain::settings::syntax::SyntaxThemePatch,
     ) -> Result<u64, String> {
         Ok(1)
     }
@@ -1210,7 +1210,7 @@ impl NativeWindowResources for Resources {
 }
 type MountedNativeApp = (
     Entity<AppView<Resources, TerminalFixture>>,
-    minipi_ui_framework::WindowHost,
+    octarium_ui_framework::WindowHost,
     Arc<Mutex<Spy>>,
     gpui_kit::VisualTestContext,
 );
@@ -1225,7 +1225,7 @@ fn mounted_native_app_with_files(
     cx: &mut TestAppContext,
     backend: Arc<ClosingBackend>,
     terminal: Option<Arc<TerminalFixture>>,
-    files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
+    files: Option<Arc<dyn octarium_ui_files::client::FilePolicyFactory>>,
 ) -> MountedNativeApp {
     mounted_native_app_with_syntax(cx, backend, terminal, files, None)
 }
@@ -1233,7 +1233,7 @@ fn mounted_native_app_with_syntax(
     cx: &mut TestAppContext,
     backend: Arc<ClosingBackend>,
     terminal: Option<Arc<TerminalFixture>>,
-    files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
+    files: Option<Arc<dyn octarium_ui_files::client::FilePolicyFactory>>,
     syntax_directory: Option<std::path::PathBuf>,
 ) -> MountedNativeApp {
     mounted_native_app_logged(cx, backend, terminal, files, syntax_directory, None)
@@ -1242,9 +1242,9 @@ fn mounted_native_app_logged(
     cx: &mut TestAppContext,
     backend: Arc<ClosingBackend>,
     terminal: Option<Arc<TerminalFixture>>,
-    files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
+    files: Option<Arc<dyn octarium_ui_files::client::FilePolicyFactory>>,
     syntax_directory: Option<std::path::PathBuf>,
-    logger: Option<minipi_logging::Logger>,
+    logger: Option<octarium_logging::Logger>,
 ) -> MountedNativeApp {
     mounted_native_app_composed(
         cx,
@@ -1262,16 +1262,16 @@ fn mounted_native_app_composed(
     cx: &mut TestAppContext,
     backend: Arc<ClosingBackend>,
     terminal: Option<Arc<TerminalFixture>>,
-    files: Option<Arc<dyn minipi_ui_files::client::FilePolicyFactory>>,
+    files: Option<Arc<dyn octarium_ui_files::client::FilePolicyFactory>>,
     syntax_directory: Option<std::path::PathBuf>,
-    logger: Option<minipi_logging::Logger>,
+    logger: Option<octarium_logging::Logger>,
     actual_backend: Option<BackendHandle>,
-    diagnostic_writer: Option<Arc<Mutex<minipi_store::persistence::ClientPreferenceCoordinator>>>,
+    diagnostic_writer: Option<Arc<Mutex<octarium_store::persistence::ClientPreferenceCoordinator>>>,
 ) -> MountedNativeApp {
     use std::{cell::RefCell, rc::Rc};
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let initial_summary = actual_backend
@@ -1322,7 +1322,7 @@ fn mounted_native_app_composed(
     };
     let captured = Rc::new(RefCell::new(
         None::<(
-            minipi_ui_framework::WindowHost,
+            octarium_ui_framework::WindowHost,
             gpui_kit::WeakEntity<AppView<Resources, TerminalFixture>>,
         )>,
     ));
@@ -1343,12 +1343,12 @@ fn mounted_native_app_composed(
                 let settings = cx.new(|_| SettingsView::new(|_, _, _| {}));
                 let shell = cx.new(|cx| {
                     ShellView::new(
-                        minipi_ui_shell::ShellSlots {
+                        octarium_ui_shell::ShellSlots {
                             navigator: pane.clone().into(),
                             center: pane.into(),
                             workspace: None,
                         },
-                        minipi_ui_shell::ShellLabels {
+                        octarium_ui_shell::ShellLabels {
                             sessions: "Sessions".into(),
                             files: "Files".into(),
                             settings: "Settings".into(),
@@ -1363,7 +1363,7 @@ fn mounted_native_app_composed(
                     AppView::<Resources, TerminalFixture>::new(
                         shell,
                         settings,
-                        || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                        || octarium_domain::settings::locale::SupportedLocale::EnUs,
                         window,
                         cx,
                     )
@@ -1397,9 +1397,9 @@ fn poll_native_root(
 }
 
 fn rework_identity(
-    id: &minipi_domain::SessionId,
-) -> minipi_domain::session::subagents::observation::ObservationIdentity {
-    minipi_domain::session::subagents::observation::ObservationIdentity {
+    id: &octarium_domain::SessionId,
+) -> octarium_domain::session::subagents::observation::ObservationIdentity {
+    octarium_domain::session::subagents::observation::ObservationIdentity {
         owner_session_uuid: id.0.clone(),
         provider_id: "p".into(),
         run_id: "r".into(),
@@ -1407,8 +1407,8 @@ fn rework_identity(
     }
 }
 fn rework_publish_tree(backend: &ClosingBackend, id: &str, label: &str) {
-    use minipi_domain::session::subagents::{SubagentState, observation::*};
-    let id = minipi_domain::SessionId::new(id);
+    use octarium_domain::session::subagents::{SubagentState, observation::*};
+    let id = octarium_domain::SessionId::new(id);
     let mut snapshot = backend
         .hub
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
@@ -1479,7 +1479,7 @@ fn rework_publish_tree(backend: &ClosingBackend, id: &str, label: &str) {
 
 type ReworkBrowser<'a> = (
     Entity<AppView<Resources, TerminalFixture>>,
-    Entity<minipi_ui_subagents::SubagentsBrowser>,
+    Entity<octarium_ui_subagents::SubagentsBrowser>,
     Arc<ClosingBackend>,
     &'a mut gpui_kit::VisualTestContext,
 );
@@ -1493,7 +1493,7 @@ fn rework_browser_with_b(cx: &mut TestAppContext) -> ReworkBrowser<'_> {
         root.pending_eligible.push((
             scope,
             vec![SessionCapture {
-                id: minipi_domain::SessionId::new("B"),
+                id: octarium_domain::SessionId::new("B"),
                 summary: summary("B"),
                 prompt: "B original draft".into(),
                 displayed: None,
@@ -1505,7 +1505,7 @@ fn rework_browser_with_b(cx: &mut TestAppContext) -> ReworkBrowser<'_> {
         assert!(
             !f.subagents
                 .overviews
-                .contains_key(&minipi_domain::SessionId::new("B"))
+                .contains_key(&octarium_domain::SessionId::new("B"))
         );
         f.subagents.browser.as_ref().unwrap().clone()
     });

@@ -28,7 +28,7 @@ A control is ready only when all five exist:
 5. behavioral tests and the relevant provider/native acceptance evidence.
 
 An honest unsupported state is a valid compatibility outcome for a peer that
-lacks a feature. It does not close a missing MiniPi implementation for a feature
+lacks a feature. It does not close a missing Octarium implementation for a feature
 that the selected Codex ACP server actually offers.
 
 ## 2. Source-backed baseline
@@ -64,7 +64,7 @@ Static inspection of locally installed Codex ACP package `2.2.2` found model,
 reasoning, approval/sandbox mode, collaboration and fast-mode configuration.
 This supports designing the path, not claiming a successful runtime handshake.
 Option IDs such as `reasoning_effort` are evidence about that adapter, not
-constants to embed in MiniPi's generic UI.
+constants to embed in Octarium's generic UI.
 
 ## 3. Interface and layout
 
@@ -125,7 +125,7 @@ query or project selection automatically starts the process.
 | Outcome unknown | “Setting not confirmed” | Block affected send; read/refresh only, never replay setter automatically |
 
 Unknown current values remain visible as raw agent-provided values. If a value
-is a valid advertised selectable value, it remains usable even when MiniPi has
+is a valid advertised selectable value, it remains usable even when Octarium has
 no built-in translation. Do not disable a genuine custom reasoning value simply
 because `ThinkingLevel::is_known()` is false.
 
@@ -159,7 +159,7 @@ ACP wire / process
   → ui-composer borrowed presentation
 ```
 
-Keep raw ACP enums, request IDs, `_meta` and JSON inside `minipi-acp`.
+Keep raw ACP enums, request IDs, `_meta` and JSON inside `octarium-acp`.
 Backend and UI must not depend on that concrete adapter. No parallel ACP picker
 state machine or special backend selected by string matching `codex-acp`.
 
@@ -236,7 +236,7 @@ Select is baseline configuration support. Advertise the client's boolean-config
 capability only when boolean display, setters, confirmation and tests exist.
 Do not advertise file-system, terminal, auth or custom capabilities merely to
 get more options. The agent may execute its own tools; that is distinct from a
-MiniPi client implementing ACP `terminal/*` or `fs/*` callbacks.
+Octarium client implementing ACP `terminal/*` or `fs/*` callbacks.
 
 ### 5.2 Mutation and confirmation
 
@@ -301,7 +301,7 @@ capability validation and cannot be dispatched until negotiation succeeds.
 - Image support must be advertised by the agent. Text remains available if not.
 - Existing image count/source limits still apply, but the tighter adapter budget
   wins. Retain the current 1 MiB serialized `Vec<ContentBlock>` limit; it is a
-  MiniPi limit, not an ACP-specified limit.
+  Octarium limit, not an ACP-specified limit.
 - Compute base64 size as `4 * ceil(binary_bytes / 3)`, then include all text,
   MIME/JSON/string overhead and existing images. Final exact serialization at
   the adapter is authoritative. A nominal per-file limit alone is insufficient.
@@ -328,14 +328,14 @@ The paperclip remains “Attach images”. This proposal does not promise arbitr
 file upload because the current domain payload owns images only. Do not add a
 file-looking chip or advertise embedded context before a separate typed resource
 and permission design exists. ACP baseline `resource_link` support alone does not
-make MiniPi's file-import path implemented.
+make Octarium's file-import path implemented.
 
 ## 7. Running input, queue and Stop
 
 ### 7.1 Why an adapter-owned queue
 
 ACP v1 provides one active prompt and cancel, not a generic native steering queue.
-A MiniPi FIFO behind the neutral `QueueFollowUp` / `QueueControl` and
+A Octarium FIFO behind the neutral `QueueFollowUp` / `QueueControl` and
 `QueueCustody` Interface can fulfill the existing running-input promise without
 changing ACP wire behavior. No Pi-native queue IDs or ACP extension are required.
 
@@ -453,7 +453,7 @@ path. Replace immediate driver rejection only after a typed decision path exists
 
 Use a proposed maximum of 16 concurrent pending permission requests and a
 five-minute decision deadline, cancelled on expiry with visible feedback. These
-are MiniPi policy, not protocol requirements; test them with a controllable clock.
+are Octarium policy, not protocol requirements; test them with a controllable clock.
 Bound payload bytes within the connection event budget and queue concurrent
 requests visibly; don't pretend every request can share one generic dialog ID.
 

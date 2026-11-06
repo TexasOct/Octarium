@@ -155,7 +155,7 @@ impl TranscriptState {
         let metrics = (
             window.rem_size(),
             window.scale_factor(),
-            minipi_ui_theme::fonts::reading_family(cx),
+            octarium_ui_theme::fonts::reading_family(cx),
         );
         if self.layout_metrics.as_ref() != Some(&metrics) {
             if self.layout_metrics.is_some() {

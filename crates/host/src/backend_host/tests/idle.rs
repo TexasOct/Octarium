@@ -3,7 +3,7 @@ use std::{
     time::Instant,
 };
 
-use minipi_api::{
+use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, SessionKey, snapshots::SessionSnapshot,
 };
 
@@ -13,12 +13,12 @@ use crate::{
     test_support::{Runtime, Trace, event, reader, stores},
 };
 
-fn admitted<T>(mut attempt: impl FnMut() -> Result<T, minipi_api::BackendError>) -> T {
+fn admitted<T>(mut attempt: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         match attempt() {
             Ok(request) => return request,
-            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
                 assert!(Instant::now() < deadline, "admission remained busy");
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -77,7 +77,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             handle.command(Command::Prompt {
                 session: session.clone(),
                 text: "original hidden prompt".into(),
-                mode: minipi_api::commands::PromptMode::Prompt,
+                mode: octarium_api::commands::PromptMode::Prompt,
             })
         });
         let prompt_id = prompt.id().clone();
@@ -93,7 +93,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
         );
         trace.lock().unwrap().events.extend([
             crate::pi::process::RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.session.clone(),
                 generation: 41,
                 kind: crate::pi::process::RuntimeEventKind::Record(record),
@@ -108,7 +108,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             .timeline
             .iter()
             .filter_map(|item| {
-                if let minipi_domain::session::conversation::TimelineItem::Message(message) = item {
+                if let octarium_domain::session::conversation::TimelineItem::Message(message) = item {
                     Some(message.raw["content"].clone())
                 } else {
                     None
@@ -122,8 +122,8 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
         assert!(settled.conversation.timeline.iter().any(|item| {
             matches!(item,
                 crate::domain::TimelineItem::Message(message)
-                if message.role == minipi_domain::session::message::MessageRole::User
-                    && message.blocks == vec![minipi_domain::session::message::ContentBlock::Text("complete hidden source bytes".into())]
+                if message.role == octarium_domain::session::message::MessageRole::User
+                    && message.blocks == vec![octarium_domain::session::message::ContentBlock::Text("complete hidden source bytes".into())]
             )
         }));
         std::thread::sleep(Duration::from_millis(5200));
@@ -134,7 +134,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             handle.command(Command::Prompt {
                 session: session.clone(),
                 text: "later explicit prompt".into(),
-                mode: minipi_api::commands::PromptMode::Prompt,
+                mode: octarium_api::commands::PromptMode::Prompt,
             })
         });
         assert!(matches!(
@@ -142,7 +142,7 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
         ));
         assert_eq!(trace.lock().unwrap().starts.len(), 1);
-        let lease = minipi_api::identity::RuntimeLease {
+        let lease = octarium_api::identity::RuntimeLease {
             service,
             session: session.clone(),
             generation: 41,
@@ -289,7 +289,7 @@ fn retained_host_refuses_legacy_rebind_and_recovery_before_adapter_effects() {
     }
 }
 
-fn snapshot(handle: &minipi_api::BackendHandle, session: &SessionKey) -> SessionSnapshot {
+fn snapshot(handle: &octarium_api::BackendHandle, session: &SessionKey) -> SessionSnapshot {
     let RequestPoll::Ready(Ok(QueryResult::Session(snapshot))) = admitted(|| {
         handle.query(Query::Session {
             session: session.clone(),
@@ -303,7 +303,7 @@ fn snapshot(handle: &minipi_api::BackendHandle, session: &SessionKey) -> Session
 }
 
 fn wait_for(
-    handle: &minipi_api::BackendHandle,
+    handle: &octarium_api::BackendHandle,
     session: &SessionKey,
     predicate: impl Fn(&SessionSnapshot) -> bool,
 ) -> SessionSnapshot {
@@ -367,7 +367,7 @@ fn public_host_settled_five_seconds_schedules_then_exactly_drains_without_losing
                 .command(Command::Prompt {
                     session: session.clone(),
                     text: "retained prompt".into(),
-                    mode: minipi_api::commands::PromptMode::Prompt
+                    mode: octarium_api::commands::PromptMode::Prompt
                 })
                 .unwrap()
                 .wait_timeout(Duration::from_secs(2))
@@ -388,7 +388,7 @@ fn public_host_settled_five_seconds_schedules_then_exactly_drains_without_losing
             .unwrap()
             .events
             .push_back(crate::pi::process::RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.session.clone(),
                 generation: 41,
                 kind: crate::pi::process::RuntimeEventKind::Record(history_event),
@@ -517,7 +517,7 @@ fn public_host_actual_preparation_freezes_grace_then_cancel_and_none_rebind_pres
             .command(Command::Prompt {
                 session: session.clone(),
                 text: "captured prompt".into(),
-                mode: minipi_api::commands::PromptMode::Prompt,
+                mode: octarium_api::commands::PromptMode::Prompt,
             })
             .unwrap();
         let prompt_id = prompt.id().clone();
@@ -616,7 +616,7 @@ fn public_host_actual_preparation_freezes_grace_then_cancel_and_none_rebind_pres
                 .err()
                 .unwrap()
                 .code,
-            minipi_api::ErrorCode::Closed
+            octarium_api::ErrorCode::Closed
         );
         assert_eq!(
             trace

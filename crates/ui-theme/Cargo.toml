@@ -1,11 +1,11 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-theme"
+name              = "octarium-ui-theme"
 version.workspace = true
 
 [dependencies]
 gpui-kit.workspace      = true
-minipi-domain.workspace = true
+octarium-domain.workspace = true
 serde.workspace         = true
 serde_json.workspace    = true
 

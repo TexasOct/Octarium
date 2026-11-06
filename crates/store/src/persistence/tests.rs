@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     settings::appearance::{AppearancePreference, ThemePreset},
     workspace::{

@@ -3,7 +3,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
     TestSupportExt as _, component::StyledExt as _, div, prelude::FluentBuilder as _, px,
 };
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 use super::*;
 

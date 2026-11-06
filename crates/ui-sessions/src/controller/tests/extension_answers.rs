@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use minipi_api::{
+use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, commands::ExtensionAnswer,
     identity::ExtensionRequestVersion,
 };

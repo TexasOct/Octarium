@@ -5,9 +5,9 @@ use std::{
 };
 
 use gpui_kit::{Context, Div, ParentElement as _, Window, component::button::ButtonVariants as _};
-use minipi_i18n::message::UiValue;
-use minipi_ui_terminal::runtime::TerminalRuntime;
-use minipi_ui_workspace::navigation::{NavigationIntent, ProjectRow, WorkspaceRow};
+use octarium_i18n::message::UiValue;
+use octarium_ui_terminal::runtime::TerminalRuntime;
+use octarium_ui_workspace::navigation::{NavigationIntent, ProjectRow, WorkspaceRow};
 
 use super::{AppView, StartupOwner, native};
 use crate::client::{NativeWindowResources, NavigationRemoval, NavigationRemovalFailure};
@@ -20,7 +20,7 @@ enum Phase<R: Send + 'static, T: TerminalRuntime> {
 }
 pub(super) struct Removal<R: Send + 'static, T: TerminalRuntime> {
     request: NavigationRemoval,
-    log_context: minipi_logging::LogContext,
+    log_context: octarium_logging::LogContext,
     started: Instant,
     selected: bool,
     message: String,
@@ -30,7 +30,7 @@ pub(super) struct Removal<R: Send + 'static, T: TerminalRuntime> {
 }
 impl<R: Send + 'static, T: TerminalRuntime> Removal<R, T> {
     #[cfg(test)]
-    pub(super) fn logging_origin(&self) -> (&minipi_logging::LogContext, Instant) {
+    pub(super) fn logging_origin(&self) -> (&octarium_logging::LogContext, Instant) {
         (&self.log_context, self.started)
     }
     #[cfg(test)]
@@ -47,19 +47,19 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
         if !matches!(removal.phase, Phase::Decision(None)) {
             return content;
         }
-        let mut i18n = minipi_i18n::I18n::new(crate::hosting::preference_locale(
+        let mut i18n = octarium_i18n::I18n::new(crate::hosting::preference_locale(
             self.settings.read(cx).preferences(),
             self.system_locale.as_ref(),
         ));
-        content.child(minipi_component::dialog::confirmation(
+        content.child(octarium_component::dialog::confirmation(
             removal.message.clone(),
-            minipi_component::controls::button("navigation-remove-cancel")
-                .label(i18n.tr(minipi_i18n::message::MessageId::NoticeCancel, &[]))
+            octarium_component::controls::button("navigation-remove-cancel")
+                .label(i18n.tr(octarium_i18n::message::MessageId::NoticeCancel, &[]))
                 .on_click(cx.listener(|root, _, _, cx| {
                     root.decide_removal(false);
                     cx.notify();
                 })),
-            minipi_component::controls::button("navigation-remove-confirm")
+            octarium_component::controls::button("navigation-remove-confirm")
                 .danger()
                 .label(removal.label.clone())
                 .on_click(cx.listener(|root, _, _, cx| {
@@ -83,7 +83,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
 impl<R: NativeWindowResources, T: TerminalRuntime> AppView<R, T>
 where
     <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:
-        minipi_ui_terminal::runtime::TerminalFactory<Runtime = T>,
+        octarium_ui_terminal::runtime::TerminalFactory<Runtime = T>,
 {
     pub(super) fn request_removal(&mut self, intent: NavigationIntent, cx: &mut Context<Self>) {
         if self.closing || self.switching || self.removal.is_some() || self.native_close.is_some() {
@@ -126,7 +126,7 @@ where
         }
         if let Err(error) = resources.capture_navigation_removal(&mut request) {
             self.shell.update(cx, |shell, cx| {
-                shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
             });
             return;
         }
@@ -145,11 +145,11 @@ where
         let selected = resources
             .selected_binding()
             .is_some_and(|(id, _)| request.workspaces.iter().any(|w| &w.id == id));
-        let mut i18n = minipi_i18n::I18n::new(crate::hosting::preference_locale(
+        let mut i18n = octarium_i18n::I18n::new(crate::hosting::preference_locale(
             self.settings.read(cx).preferences(),
             self.system_locale.as_ref(),
         ));
-        use minipi_i18n::message::MessageId;
+        use octarium_i18n::message::MessageId;
         let (message, label) = if let Some(project) = &request.project {
             (
                 i18n.tr(
@@ -272,7 +272,7 @@ where
                                 .filter(|key| key.kind().as_str() == "terminal")
                             {
                                 if let Ok(id) =
-                                    minipi_domain::workspace::WorkspaceTerminalId::parse(key.id())
+                                    octarium_domain::workspace::WorkspaceTerminalId::parse(key.id())
                                     && let Some(panel) = self.terminals.get(&workspace.id, &id)
                                 {
                                     guards.push(panel.read(cx).settlement());
@@ -282,7 +282,7 @@ where
                     }
                     let request = removal.request.clone();
                     let removal_scope = self.evidence.logger.as_ref().map(|logger| {
-                        minipi_logging::LogScope::new(logger.clone(), removal.log_context.clone())
+                        octarium_logging::LogScope::new(logger.clone(), removal.log_context.clone())
                             .with_start(removal.started)
                     });
                     let (send, receive) = mpsc::channel();
@@ -382,7 +382,7 @@ where
                                     shell.set_subagents_drawer(None, cx);
                                     shell.set_subagents_launcher(None, cx);
                                     shell.hydrate_slots(
-                                        minipi_ui_shell::ShellSlots {
+                                        octarium_ui_shell::ShellSlots {
                                             navigator: navigator.clone().into(),
                                             center,
                                             workspace: None,
@@ -437,7 +437,7 @@ where
                     removal.phase = Phase::Failed;
                     self.removal = Some(removal);
                     self.shell.update(cx, |shell, cx| {
-                        shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                        shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                     });
                     // Match native close: keep the original admission closed
                     // after commit and retain captures through uncertain settlement.
@@ -462,7 +462,7 @@ where
                     resources.cancel_close_admission();
                 }
                 self.shell.update(cx, |shell, cx| {
-                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                 });
                 self.set_closing(false, cx);
             }

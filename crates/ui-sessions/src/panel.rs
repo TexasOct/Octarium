@@ -32,8 +32,8 @@ use gpui_kit::{
     },
     div, px,
 };
-use minipi_api::commands::ExtensionAnswer;
-use minipi_domain::session::message::ExtensionMethod;
+use octarium_api::commands::ExtensionAnswer;
+use octarium_domain::session::message::ExtensionMethod;
 
 use crate::{
     domain::{ConversationPhase, RuntimeState, SessionId, settings::locale::SupportedLocale},
@@ -55,7 +55,7 @@ pub type NewAgentSessionSink = Rc<dyn Fn(String, NewSessionCompletion, &mut Wind
 
 pub(crate) type SubmitSink = Rc<dyn Fn(&SessionId, String, &mut App) -> bool>;
 pub(crate) type ImageSubmitSink =
-    Rc<dyn Fn(&SessionId, String, Vec<minipi_domain::session::PromptImage>, &mut App) -> bool>;
+    Rc<dyn Fn(&SessionId, String, Vec<octarium_domain::session::PromptImage>, &mut App) -> bool>;
 
 /// Delivers one extension-dialog reply to the shell's command path.
 ///
@@ -79,7 +79,7 @@ pub(crate) type QueueSink = Rc<
     ) -> bool,
 >;
 pub(crate) type SettingsSink =
-    Rc<dyn Fn(&SessionId, minipi_api::commands::SettingsIntent, &mut App)>;
+    Rc<dyn Fn(&SessionId, octarium_api::commands::SettingsIntent, &mut App)>;
 pub(crate) type RenameSink = Rc<dyn Fn(&SessionId, String, &mut App) -> bool>;
 
 /// An inactive panel keeps its reading position but, after this grace period,
@@ -134,20 +134,20 @@ pub struct SessionPanel {
     fallback_title: std::cell::RefCell<Option<FallbackTitle>>,
     new_session_sink: Option<NewSessionSink>,
     new_agent_session_sink: Option<NewAgentSessionSink>,
-    agent_picker: Entity<minipi_component::picker::Picker<String>>,
+    agent_picker: Entity<octarium_component::picker::Picker<String>>,
     agent_change_pending: bool,
-    pub(crate) completion_backend: Option<(minipi_api::BackendHandle, minipi_api::SessionKey)>,
+    pub(crate) completion_backend: Option<(octarium_api::BackendHandle, octarium_api::SessionKey)>,
     model_picker: Entity<
-        minipi_component::picker::Picker<settings::PickerValue<minipi_api::commands::ModelChoice>>,
+        octarium_component::picker::Picker<settings::PickerValue<octarium_api::commands::ModelChoice>>,
     >,
     thinking_picker: Entity<
-        minipi_component::picker::Picker<
-            settings::PickerValue<minipi_api::commands::ThinkingChoice>,
+        octarium_component::picker::Picker<
+            settings::PickerValue<octarium_api::commands::ThinkingChoice>,
         >,
     >,
     options_picker: Entity<
-        minipi_component::picker::Picker<
-            settings::PickerValue<minipi_domain::session::settings::SessionOptionChange>,
+        octarium_component::picker::Picker<
+            settings::PickerValue<octarium_domain::session::settings::SessionOptionChange>,
         >,
     >,
     settings_connect_pending: bool,
@@ -155,12 +155,12 @@ pub struct SessionPanel {
     pending_settings: Option<settings::PendingSettings>,
     settings_cancel_focus: FocusHandle,
     permission_timeout_seen: Option<(u64, String)>,
-    permission_pending: Vec<(minipi_api::identity::RuntimeLease, String)>,
-    permission_uncertain: Vec<(minipi_api::identity::RuntimeLease, String)>,
+    permission_pending: Vec<(octarium_api::identity::RuntimeLease, String)>,
+    permission_uncertain: Vec<(octarium_api::identity::RuntimeLease, String)>,
     settings_sink: Option<SettingsSink>,
     pub(crate) rename_sink: Option<RenameSink>,
     file_open_sink: Option<FileOpenSink>,
-    file_images: Option<minipi_ui_text::image::ImageLoader>,
+    file_images: Option<octarium_ui_text::image::ImageLoader>,
     /// Full-size image opened from an expanded payload thumbnail. The panel
     /// owns it, so a locale switch reformats the overlay and closing the session
     /// drops it with the panel.
@@ -175,7 +175,7 @@ pub struct SessionPanel {
     /// Request identity and independent unsent answers for the retained widgets.
     extension_binding: extension_binding::ExtensionBinding,
     focus_handle: FocusHandle,
-    selection_scope: minipi_component::selection::PaneSelection,
+    selection_scope: octarium_component::selection::PaneSelection,
     active: bool,
     work_timer: Entity<work_time::WorkTimer>,
     submit_sink: Option<SubmitSink>,
@@ -214,13 +214,13 @@ mod extension_binding;
 mod extensions;
 mod image_viewer;
 mod native_commands;
-use minipi_ui_text::markdown;
+use octarium_ui_text::markdown;
 mod permissions;
 mod plan;
 mod queue;
 pub use markdown::{FileOpenSink, FileTarget};
 mod settings;
-use minipi_ui_message as stream;
+use octarium_ui_message as stream;
 mod transcript;
 mod view_state;
 pub use view_state::StreamPresentationSnapshot;
@@ -450,7 +450,7 @@ impl SessionPanel {
             extension_editor,
             extension_binding,
             focus_handle: cx.focus_handle(),
-            selection_scope: minipi_component::selection::PaneSelection::new(window, cx),
+            selection_scope: octarium_component::selection::PaneSelection::new(window, cx),
             active: false,
             work_timer,
             submit_sink: None,
@@ -521,7 +521,7 @@ impl SessionPanel {
         self.settings_sink = Some(sink);
     }
 
-    pub fn set_file_image_loader(&mut self, loader: Option<minipi_ui_text::image::ImageLoader>) {
+    pub fn set_file_image_loader(&mut self, loader: Option<octarium_ui_text::image::ImageLoader>) {
         self.file_images = loader;
         self.transcript.render_inputs_dirty = true;
     }

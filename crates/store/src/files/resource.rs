@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::service::{
     EditableText, FileFingerprint, FileImage, FileOperationError, LineEnding, is_image_path,
@@ -190,9 +190,9 @@ enum PendingClose {
 
 #[derive(Clone, Debug)]
 pub struct FileResource {
-    logger: Option<minipi_logging::Logger>,
-    log_context: minipi_logging::LogContext,
-    save_log_context: minipi_logging::LogContext,
+    logger: Option<octarium_logging::Logger>,
+    log_context: octarium_logging::LogContext,
+    save_log_context: octarium_logging::LogContext,
     workspace_id: WorkspaceId,
     file_id: WorkspaceFileId,
     baseline: Option<SavedBaseline>,
@@ -228,10 +228,10 @@ impl FileResource {
         }
     }
 
-    pub fn set_log_context(&mut self, context: minipi_logging::LogContext) {
+    pub fn set_log_context(&mut self, context: octarium_logging::LogContext) {
         self.log_context = context;
     }
-    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
         self.logger = logger;
         self
     }

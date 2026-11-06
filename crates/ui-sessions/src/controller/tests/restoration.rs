@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use minipi_api::{Backend, BackendError, Command, CommandResult, ErrorCode};
-use minipi_logging::{LogContext, LogScope, OperationOrigin};
+use octarium_api::{Backend, BackendError, Command, CommandResult, ErrorCode};
+use octarium_logging::{LogContext, LogScope, OperationOrigin};
 
 use super::*;
 use crate::controller::typed_client::tests::CommandBackend;
@@ -11,8 +11,8 @@ fn restore_batch_uses_original_receipts_keeps_retry_origin_and_excludes_manual_o
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -169,8 +169,8 @@ fn restore_batch_uses_original_receipts_keeps_retry_origin_and_excludes_manual_o
 #[test]
 fn final_owner_drop_reports_unobserved_original_as_abandoned_not_success() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),

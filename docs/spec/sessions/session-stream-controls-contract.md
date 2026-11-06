@@ -161,7 +161,7 @@ static warning dot, retrying/compacting use a warning pulse, and failed work
 uses a static error dot. Settled dormant/idle sessions have no indicator.
 
 Give the 7/16 rem dot a localized accessible label and tooltip (7 px at the
-16 px base rem). Shared `minipi_component::activity::dot` uses the pinned
+16 px base rem). Shared `octarium_component::activity::dot` uses the pinned
 `AnimationExt::with_animation` with `repeat_synced()` for opacity, so reduced
 motion keeps the dot visible without scheduling animation frames. Session owns
 the status interpretation; the shared recipe owns dot presentation and is also
@@ -361,7 +361,7 @@ Pinned Base 0.7.0 keeps general parsed blocks and its built-in block renderer pr
 
 ### Live language changes
 
-`minipi-ui-app::AppView::new` requires a host-supplied callable system-locale
+`octarium-ui-app::AppView::new` requires a host-supplied callable system-locale
 resolver. Desktop supplies fresh OS discovery through its local composition;
 App has no direct concrete Backend dependency. `preference_locale` applies the
 explicit persisted preference first, calling the injected resolver only for
@@ -393,7 +393,7 @@ This is a presentation rule. Preserve `NormalizedMessage.raw`, `.details`, conte
 
 ### Capturing stream/abort lifecycle diagnostics
 
-The unconditional application-stderr `minipi.runtime` JSON emitter has been
+The unconditional application-stderr `octarium.runtime` JSON emitter has been
 retired at the user's request. Its private queue, formatting helpers and Pi/
 Backend emit sites are removed, including unchanged-state `message_end` /
 `resource_applied` records. Earlier stderr-redirection and `jq` capture recipes

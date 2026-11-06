@@ -5,7 +5,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
     canvas, component::StyledExt as _, div, prelude::FluentBuilder as _,
 };
-use minipi_ui_message as stream;
+use octarium_ui_message as stream;
 
 #[cfg(test)]
 use super::transcript;

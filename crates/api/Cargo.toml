@@ -1,8 +1,8 @@
 [package]
 edition.workspace = true
-name              = "minipi-api"
+name              = "octarium-api"
 version.workspace = true
 
 [dependencies]
-minipi-domain.workspace = true
+octarium-domain.workspace = true
 serde.workspace         = true

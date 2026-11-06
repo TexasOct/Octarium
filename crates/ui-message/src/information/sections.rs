@@ -261,7 +261,7 @@ pub(super) fn render(
             .aria_label(copy_label.clone())
             .flex_shrink_0()
             .child(
-                minipi_component::clipboard::CopyButton::new(
+                octarium_component::clipboard::CopyButton::new(
                     copy_control_id,
                     Some(content.text.clone()),
                     copy_label,
@@ -433,7 +433,7 @@ impl gpui_kit::RenderOnce for DisclosureBody {
                     .pl(self.inset)
                     .pr(self.right_inset)
                     .child(
-                        minipi_component::controls::content_button(self.id)
+                        octarium_component::controls::content_button(self.id)
                             .accessibility_label(self.label.clone())
                             .aria_expanded(expanded)
                             .w_auto()

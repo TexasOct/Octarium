@@ -14,7 +14,7 @@ fn image_rpc_refusal_and_unconsumed_exit_restore_without_replay() {
                 session: key.clone(),
                 text: "held".into(),
                 images: vec![image.clone()],
-                mode: minipi_api::commands::PromptMode::Steer,
+                mode: octarium_api::commands::PromptMode::Steer,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -33,7 +33,7 @@ fn image_rpc_refusal_and_unconsumed_exit_restore_without_replay() {
         );
         if !refused {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: lease.generation,
                 kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
@@ -59,14 +59,14 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
             session: key.clone(),
             text: String::new(),
             images: vec![image.clone()],
-            mode: minipi_api::commands::PromptMode::Steer,
+            mode: octarium_api::commands::PromptMode::Steer,
         })
         .unwrap();
     h.worker.inner.run_once();
     h.drain_runtime();
     assert!(matches!(
         prompt.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
     ));
     let request = h.issued("prompt");
     let wire = h
@@ -101,7 +101,7 @@ fn image_only_queued_payload_survives_empty_queue_update_and_correlated_clear() 
     h.worker.inner.run_once();
     let request = h.issued("clear_queue");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -135,7 +135,7 @@ fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
             session: key.clone(),
             text: String::new(),
             images: vec![image.clone()],
-            mode: minipi_api::commands::PromptMode::FollowUp,
+            mode: octarium_api::commands::PromptMode::FollowUp,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -145,7 +145,7 @@ fn consumed_image_only_queue_is_not_restored_from_pi_stale_empty_text() {
         RequestPoll::Ready(Ok(_))
     ));
     let request = h.issued("prompt");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"message_start","message":{"role":"user","content":[{"type":"text","text":""}, {"type":"image","data":&*image.data,"mimeType":image.mime_type}]}}))) });
     h.drain_runtime();
     h.reply(
@@ -190,7 +190,7 @@ fn image_changes_supersede_same_text_while_opening_delivery_is_held() {
         session: key.clone(),
         text: "same".into(),
         images: vec![image],
-        mode: minipi_api::commands::PromptMode::Prompt,
+        mode: octarium_api::commands::PromptMode::Prompt,
     };
     let first = h.backend.command(submit(image_a_payload("YWJj"))).unwrap();
     h.worker.inner.run_once();

@@ -36,7 +36,7 @@ Executed planning checks:
 - Local document paths and both linked heading anchors resolve. All fourteen manifests include the parallel ownership research, preserve their prior entries and reference existing spec/research files.
 - Comparison with the live planning snapshot found changes only to parent requirements/design, seven execution plans, fourteen context manifests and new parallel research before this verification-log update. Task metadata is unchanged. Cargo.toml/Cargo.lock still match the refreshed source-map hashes.
 
-The snapshot is outside the worktree at `/var/folders/z1/x_q902n155vc8_nypm6nw_sc0000gn/T/minipi-parallel-plan-ch8gscyu`. It captures the pre-edit planning files for scoped comparison; future implementation still requires its own fresh source/data baseline. Package counts are A: 13, B: 8, P: 6, T: 6, Q: 5, S: 6, plus F: 1.
+The snapshot is outside the worktree at `/var/folders/z1/x_q902n155vc8_nypm6nw_sc0000gn/T/octarium-parallel-plan-ch8gscyu`. It captures the pre-edit planning files for scoped comparison; future implementation still requires its own fresh source/data baseline. Package counts are A: 13, B: 8, P: 6, T: 6, Q: 5, S: 6, plus F: 1.
 
 These checks validate planning structure and dependency eligibility. They do not prove future builds, disjoint runtime fixtures or product acceptance. An independent read-only review checks semantic ownership and phase/acceptance consistency separately.
 

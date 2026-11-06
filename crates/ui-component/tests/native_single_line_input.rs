@@ -19,8 +19,8 @@ mod native {
         div, font, point, px, size,
         test::TestWindowExt as _,
     };
-    use minipi_component::input::input;
-    use minipi_ui_theme::{
+    use octarium_component::input::input;
+    use octarium_ui_theme::{
         AppearancePreference, ThemePreset, apply_theme,
         fonts::{self, FontPreferences},
     };
@@ -126,7 +126,7 @@ mod native {
         );
         app.update(|cx| {
             gpui_kit::init(cx);
-            minipi_ui_theme::register_themes(cx);
+            octarium_ui_theme::register_themes(cx);
         });
         let slot = Rc::new(RefCell::new(None));
         let (_, cx) = app.add_window_view(|window, cx| {

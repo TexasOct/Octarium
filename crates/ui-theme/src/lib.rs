@@ -1,4 +1,4 @@
-//! MiniPi's stable theme identities and Quiet desktop design tokens.
+//! Octarium's stable theme identities and Quiet desktop design tokens.
 //!
 //! GPUI Kit owns component styling and active light/dark configuration. This
 //! module owns palette identity, Material role mapping, the fixed spacing,

@@ -8,7 +8,7 @@ fn exhausted_start_token_refuses_before_runtime_and_preserves_unsent_payload() {
     h.open(&id.0);
     let root = h._root.path().join("unscheduled-session-root");
     h.service.session_root = root.clone();
-    let image = minipi_domain::session::PromptImage {
+    let image = octarium_domain::session::PromptImage {
         mime_type: "image/png".into(),
         data: "YWJj".into(),
         display_name: Some("original.png".into()),

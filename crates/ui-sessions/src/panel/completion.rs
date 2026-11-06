@@ -1,19 +1,19 @@
 //! Completion reads the contained backend; accepting a command edits the draft only.
 use gpui_kit::{TestSupportExt as _, prelude::FluentBuilder as _};
-use minipi_api::{Query, QueryResult, RequestPoll};
+use octarium_api::{Query, QueryResult, RequestPoll};
 
 use super::*;
 
 #[derive(Default)]
 pub(super) struct Completion {
     owner: Option<(
-        minipi_api::ServiceId,
-        minipi_api::SessionKey,
+        octarium_api::ServiceId,
+        octarium_api::SessionKey,
         gpui_kit::EntityId,
     )>,
     generation: Option<u64>,
     catalog: Option<Vec<String>>,
-    metadata: Vec<minipi_api::queries::SessionCommand>,
+    metadata: Vec<octarium_api::queries::SessionCommand>,
     catalog_generation: Option<u64>,
     observed_inventory_version: Option<u64>,
     catalog_loading: bool,
@@ -233,7 +233,7 @@ impl SessionPanel {
         }
         // Admission owns startup. Dropping this UI observer never cancels that work.
         let ensure = if self.resource.read(cx).runtime_generation().is_none() {
-            match backend.command(minipi_api::Command::EnsureSessionRuntime {
+            match backend.command(octarium_api::Command::EnsureSessionRuntime {
                 session: session.clone(),
             }) {
                 Ok(handle) => Some(handle),
@@ -271,7 +271,7 @@ impl SessionPanel {
                                     .await
                             }
                             Ok(RequestPoll::Ready(Ok(
-                                minipi_api::CommandResult::RuntimeAttached { lease },
+                                octarium_api::CommandResult::RuntimeAttached { lease },
                             ))) => {
                                 let valid = weak
                                     .update(cx, |panel, cx| {
@@ -411,7 +411,7 @@ impl SessionPanel {
             let parent = filter.rsplit_once('/').map(|(parent, _)| parent.to_owned());
             let path = match parent
                 .as_ref()
-                .map(minipi_domain::workspace::WorkspaceFileId::new)
+                .map(octarium_domain::workspace::WorkspaceFileId::new)
                 .transpose()
             {
                 Ok(path) => path,
@@ -734,7 +734,7 @@ impl SessionPanel {
             if let Some(error) = &completion.error {
                 menu = menu.child(
                     card().p(theme::spacing::MD).child(error.clone()).child(
-                        minipi_component::controls::button("retry-composer-completion")
+                        octarium_component::controls::button("retry-composer-completion")
                             .label(self.locale.text(MessageId::SessionSettingsRetry))
                             .on_click(cx.listener(|panel, _, _, cx| {
                                 panel.composer_state.completion.query = None;
@@ -898,7 +898,7 @@ impl SessionPanel {
         if let Some(error) = &self.composer_state.completion.error {
             return menu.child(
                 status().child(status_message(error.clone())).child(
-                    minipi_component::controls::button("retry-composer-completion")
+                    octarium_component::controls::button("retry-composer-completion")
                         .tooltip(error.clone())
                         .label(self.locale.text(MessageId::SessionSettingsRetry))
                         .on_click(cx.listener(|panel, _, _, cx| {

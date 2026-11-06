@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, test::TestWindowExt as _};
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentEvent,
     observation::{ObservationEvent, ObservationInspectRequest, ObservationInspection},
 };
@@ -18,7 +18,7 @@ mod task_view;
 use support::{SessionSource, draw, setup, toggle_tree};
 
 fn reply(request: &ObservationInspectRequest, task: &str) -> ObservationInspection {
-    let value = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,
+    let value = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,
         "target":request.target,"revision":1,"fields":{"task":"available","transcript":"absent","output":"available"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
         "task":task,"finalOutput":" exact output\n", "future":17});
@@ -321,7 +321,7 @@ fn activity_hints_localize_beside_current_tool_without_changing_run_state_or_que
 ) {
     let (surface, mut source, requests, cx) = setup(cx);
     surface.update(cx, |surface, cx| {
-        surface.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx);
+        surface.set_locale(octarium_domain::settings::locale::SupportedLocale::ZhCn, cx);
     });
     for (state, label) in [
         ("needs_attention", "需要关注"),
@@ -355,7 +355,7 @@ fn activity_hints_localize_beside_current_tool_without_changing_run_state_or_que
         assert_eq!(
             surface.read_with(cx, |surface, _| surface.snapshot.as_ref().unwrap().runs[0]
                 .state),
-            minipi_domain::session::subagents::SubagentState::Running
+            octarium_domain::session::subagents::SubagentState::Running
         );
         assert!(requests.borrow().is_empty());
     }
@@ -440,7 +440,7 @@ fn select_observation_phase(
     source: &mut SessionSource,
     cx: &mut VisualTestContext,
 ) {
-    use minipi_domain::session::subagents::{
+    use octarium_domain::session::subagents::{
         SubagentInspectionRequest, SubagentInspectionTarget, observation::ObservationEvent,
     };
     surface.update(cx, |surface, _| {
@@ -451,7 +451,7 @@ fn select_observation_phase(
                 lines,
             )
             .map(SubagentInspectionRequest::Observation)
-            .map_err(|_| minipi_ui_sessions::CommandFeedback::InvalidCommand)
+            .map_err(|_| octarium_ui_sessions::CommandFeedback::InvalidCommand)
         });
     });
     source.update(cx, |authority| {
@@ -487,7 +487,7 @@ fn select_observation_phase(
         );
         assert!(matches!(
             surface.request,
-            Some(minipi_domain::session::subagents::SubagentInspectionRequest::Observation(_))
+            Some(octarium_domain::session::subagents::SubagentInspectionRequest::Observation(_))
         ));
     });
 }
@@ -558,7 +558,7 @@ fn quiet_task_list_and_detail_fit_narrow_cjk_at_both_rem_sizes(cx: &mut TestAppC
     let opened = Rc::new(RefCell::new(0));
     let capture = opened.clone();
     surface.update(cx, |surface, cx| {
-        surface.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx);
+        surface.set_locale(octarium_domain::settings::locale::SupportedLocale::ZhCn, cx);
         surface.set_open_agent_sink(Rc::new(move |_, _, _, _, _| *capture.borrow_mut() += 1));
     });
     source.update(cx, |resource| {
@@ -576,8 +576,8 @@ fn quiet_task_list_and_detail_fit_narrow_cjk_at_both_rem_sizes(cx: &mut TestAppC
         cx,
     );
     for locale in [
-        minipi_domain::settings::locale::SupportedLocale::ZhCn,
-        minipi_domain::settings::locale::SupportedLocale::EnUs,
+        octarium_domain::settings::locale::SupportedLocale::ZhCn,
+        octarium_domain::settings::locale::SupportedLocale::EnUs,
     ] {
         surface.update(cx, |surface, cx| surface.set_locale(locale, cx));
         for mode in [

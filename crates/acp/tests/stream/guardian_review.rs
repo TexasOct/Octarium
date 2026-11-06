@@ -1,5 +1,5 @@
 //! Codex ACP review observations remain ordinary exact-identity tools.
-use minipi_domain::session::{conversation::TimelineItem, tool::ToolCategory};
+use octarium_domain::session::{conversation::TimelineItem, tool::ToolCategory};
 
 use super::*;
 

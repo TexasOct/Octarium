@@ -32,4 +32,4 @@ Diff's default comparison is worktree versus index; `--cached` compares index ag
 - Bound process duration/output, cancel work on owner retirement and reject late revision/owner mismatches.
 - Status for unsaved UI drafts remains separate from saved disk/index observations.
 
-These docs establish format semantics. They do not verify installed Git capabilities or any MiniPi implementation yet.
+These docs establish format semantics. They do not verify installed Git capabilities or any Octarium implementation yet.

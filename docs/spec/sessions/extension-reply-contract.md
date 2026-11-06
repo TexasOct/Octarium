@@ -16,7 +16,7 @@ host rebinding or full B2-L3/B3/B4/B5 acceptance. See
 ## 2. Signatures
 
 ```rust
-// minipi_api::identity; transparent Serde representation
+// octarium_api::identity; transparent Serde representation
 pub struct ExtensionRequestVersion(std::num::NonZeroU64);
 impl ExtensionRequestVersion {
     pub fn new(sequence: std::num::NonZeroU64) -> Self;

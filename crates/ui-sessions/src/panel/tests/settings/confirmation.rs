@@ -1,5 +1,5 @@
-use minipi_api::commands::{SessionSettingsFence, SettingsChange, SettingsIntent};
-use minipi_domain::session::settings::{SessionOption, SessionOptionChange};
+use octarium_api::commands::{SessionSettingsFence, SettingsChange, SettingsIntent};
+use octarium_domain::session::settings::{SessionOption, SessionOptionChange};
 
 use super::*;
 
@@ -12,12 +12,12 @@ fn generic_settings_confirmation_cancels_and_cannot_rebase_after_observation_cha
     source
         .resource
         .set_runtime_state(crate::domain::RuntimeState::Idle);
-    let mut selection = minipi_agent_protocol::SessionSelection {
+    let mut selection = octarium_agent_protocol::SessionSelection {
         session_id: "session-probe".into(),
         ..Default::default()
     };
     selection.settings = Some(
-        minipi_agent_protocol::SessionSettingsFacts::discovered(9, vec![], false, false)
+        octarium_agent_protocol::SessionSettingsFacts::discovered(9, vec![], false, false)
             .with_options(vec![SessionOption::boolean("fast", "Fast mode", false)]),
     );
     source.resource.settings.confirmed = Some(selection);

@@ -13,12 +13,12 @@ use gpui_kit::{
     component::StyledExt as _,
     test::{TestAppContextExt as _, TestWindowExt as _},
 };
-use minipi_api::{
+use octarium_api::{
     git::*,
     identity::{BackendId, WorkspaceKey},
 };
-use minipi_domain::workspace::WorkspaceId;
-use minipi_git::{GitCancellation, GitController, GitOptions};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_git::{GitCancellation, GitController, GitOptions};
 
 use super::{entry, snapshot};
 use crate::{
@@ -44,7 +44,7 @@ impl GitService for Service {
     fn prepare_commit_files(
         &self,
         target: GitCommitTarget,
-    ) -> Result<Box<dyn crate::git::GitReadJob<GitCommitChanges>>, minipi_api::BackendError> {
+    ) -> Result<Box<dyn crate::git::GitReadJob<GitCommitChanges>>, octarium_api::BackendError> {
         Ok(Box::new(ReadJob {
             controller: self.controller.clone(),
             target,
@@ -56,7 +56,7 @@ impl GitService for Service {
         &self,
         target: GitCommitTarget,
         file: GitCommitFile,
-    ) -> Result<Box<dyn crate::git::GitReadJob<GitCommitDiff>>, minipi_api::BackendError> {
+    ) -> Result<Box<dyn crate::git::GitReadJob<GitCommitDiff>>, octarium_api::BackendError> {
         Ok(Box::new(ReadJob {
             controller: self.controller.clone(),
             target,
@@ -115,7 +115,7 @@ impl crate::git::GitReadJob<GitCommitChanges> for ReadJob {
         let cancel = self.cancel.clone();
         Arc::new(move || cancel.cancel())
     }
-    fn run(self: Box<Self>) -> Result<GitObservation<GitCommitChanges>, minipi_api::BackendError> {
+    fn run(self: Box<Self>) -> Result<GitObservation<GitCommitChanges>, octarium_api::BackendError> {
         self.controller
             .lock()
             .unwrap()
@@ -129,7 +129,7 @@ impl crate::git::GitReadJob<GitCommitDiff> for ReadJob {
         let cancel = self.cancel.clone();
         Arc::new(move || cancel.cancel())
     }
-    fn run(self: Box<Self>) -> Result<GitObservation<GitCommitDiff>, minipi_api::BackendError> {
+    fn run(self: Box<Self>) -> Result<GitObservation<GitCommitDiff>, octarium_api::BackendError> {
         self.controller
             .lock()
             .unwrap()
@@ -173,7 +173,7 @@ async fn painted_changes_stage_unstage_and_open_without_touching_dirty_drafts(
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -315,7 +315,7 @@ async fn painted_changes_stage_unstage_and_open_without_touching_dirty_drafts(
     assert!(calls.lock().unwrap().is_empty());
     assert_eq!(
         pane.read_with(cx, |p, _| p.notice),
-        Some(minipi_i18n::message::MessageId::GitDraftBlocked)
+        Some(octarium_i18n::message::MessageId::GitDraftBlocked)
     );
     dirty.set(false);
     cx.update(|window, cx| {
@@ -550,7 +550,7 @@ fn first_observation_requires_exact_workspace_and_stale_results_cannot_replace_o
         assert!(pane.observation.is_none());
         assert_eq!(
             pane.error.as_ref().unwrap().code,
-            minipi_api::ErrorCode::WrongBackend
+            octarium_api::ErrorCode::WrongBackend
         );
         pane.apply(
             GitCompletion {

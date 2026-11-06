@@ -7,7 +7,7 @@ use gpui_kit::{
     TestAppContext, VisualTestContext, Window, component::tree::TreeEvent, div,
     test::TestWindowExt as _,
 };
-use minipi_domain::workspace::WorkspaceFileId;
+use octarium_domain::workspace::WorkspaceFileId;
 
 use super::{
     DirectoryOutcome, FileOpenCommand, FilesNavigator, TreeProjectionKind,
@@ -90,7 +90,7 @@ fn manual_navigator<'a>(
 ) -> NavigatorFixture<'a> {
     cx.update(gpui_kit::init);
     let directory = tempfile::tempdir().unwrap();
-    let service = WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), |_| {
+    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |_| {
         Ok(Vec::new())
     });
     let opened = Rc::new(RefCell::new(Vec::new()));
@@ -168,7 +168,7 @@ fn tree_event(
 
 #[test]
 fn expansion_dispatches_only_expanded_branches_and_projects_sentinel_without_gpui() {
-    use minipi_domain::workspace::WorkspaceId;
+    use octarium_domain::workspace::WorkspaceId;
 
     let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
     let root = model.begin_root_load().unwrap();
@@ -186,7 +186,7 @@ fn expansion_dispatches_only_expanded_branches_and_projects_sentinel_without_gpu
 
 #[test]
 fn collapse_and_teardown_reject_late_outcomes_without_gpui() {
-    use minipi_domain::workspace::WorkspaceId;
+    use octarium_domain::workspace::WorkspaceId;
 
     let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
     let root = model.begin_root_load().unwrap();
@@ -214,7 +214,7 @@ fn collapse_and_teardown_reject_late_outcomes_without_gpui() {
 
 #[test]
 fn reopening_cached_parent_dispatches_new_descendant_generation_without_gpui() {
-    use minipi_domain::workspace::WorkspaceId;
+    use octarium_domain::workspace::WorkspaceId;
 
     let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
     let root = model.begin_root_load().unwrap();
@@ -256,7 +256,7 @@ fn reopening_cached_parent_dispatches_new_descendant_generation_without_gpui() {
 
 #[test]
 fn reopening_parent_dispatches_all_expanded_children_without_gpui() {
-    use minipi_domain::workspace::WorkspaceId;
+    use octarium_domain::workspace::WorkspaceId;
 
     let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
     let root = model.begin_root_load().unwrap();
@@ -431,7 +431,7 @@ fn git_directory_decorations_survive_lazy_disclosure_and_clear_on_refresh(cx: &m
 
 #[test]
 fn empty_workspace_projects_no_placeholder_rows_without_gpui() {
-    use minipi_domain::workspace::WorkspaceId;
+    use octarium_domain::workspace::WorkspaceId;
 
     let mut model = super::model::FilesTreeModel::new(WorkspaceId::new(), "root", Vec::new());
     let request = model.begin_root_load().unwrap();
@@ -694,8 +694,8 @@ fn compact_tree_render_geometry_scales_and_truncates_without_losing_names(cx: &m
                 let epsilon = px(1.) / window.scale_factor();
                 assert!((label.left() - icon.right() - px(rem * 0.375)).abs() <= epsilon);
                 assert!((icon.center().y - row.center().y).abs() <= epsilon);
-                let body = minipi_ui_theme::typography::BODY_MEDIUM;
-                let body_scale = px(rem) / minipi_ui_theme::typography::DEFAULT_INTERFACE_REM;
+                let body = octarium_ui_theme::typography::BODY_MEDIUM;
+                let body_scale = px(rem) / octarium_ui_theme::typography::DEFAULT_INTERFACE_REM;
                 assert!((label.size.height - body.line_height * body_scale).abs() <= epsilon);
                 assert!(label.top() >= row.top() && label.bottom() <= row.bottom());
                 assert!(label.size.width > px(0.), "label lost its shrinkable lane");
@@ -918,7 +918,7 @@ fn watcher_is_dropped_on_suspend_teardown_and_entity_release(cx: &mut TestAppCon
     let live = Arc::new(AtomicUsize::new(0));
     let counter = live.clone();
     let service =
-        WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
+        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
             .with_watch(move || {
                 counter.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(Watch(counter.clone())))
@@ -945,7 +945,7 @@ fn watcher_is_dropped_on_suspend_teardown_and_entity_release(cx: &mut TestAppCon
     // A second retained entity is released without explicit teardown.
     let counter = live.clone();
     let service =
-        WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
+        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
             .with_watch(move || {
                 counter.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(Watch(counter.clone())))
@@ -1014,7 +1014,7 @@ fn idle_watch_mailbox_ticks_do_not_schedule_directory_io(cx: &mut TestAppContext
     cx.update(gpui_kit::init);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let service = WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), move |_| {
+    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
         count.fetch_add(1, Ordering::SeqCst);
         Ok(vec![])
     })
@@ -1047,7 +1047,7 @@ fn real_dispatch_result_held_across_rebind_is_stale(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let workspace = octarium_domain::workspace::WorkspaceId::new();
     let service = WorkspaceService::new(workspace.clone(), move |_| {
         count.fetch_add(1, Ordering::SeqCst);
         Ok(vec![file("old-root.txt")])
@@ -1113,7 +1113,7 @@ fn bursts_during_real_dispatch_coalesce_without_restarting_io(cx: &mut TestAppCo
     cx.update(gpui_kit::init);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let service = WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), move |_| {
+    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
         count.fetch_add(1, Ordering::SeqCst);
         Ok(vec![file("retained.txt")])
     });
@@ -1194,7 +1194,7 @@ fn watch_failure_is_visible_localized_and_clears_on_recovery(cx: &mut TestAppCon
     });
     navigator.update(cx, |navigator, cx| {
         navigator.set_copy(
-            crate::copy::localized_copy(minipi_domain::settings::locale::SupportedLocale::ZhCn),
+            crate::copy::localized_copy(octarium_domain::settings::locale::SupportedLocale::ZhCn),
             cx,
         )
     });

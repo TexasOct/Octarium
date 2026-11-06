@@ -10,7 +10,7 @@ fn inactive_candidate_does_no_listing_until_first_activation(cx: &mut TestAppCon
     cx.update(gpui_kit::init);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let service = WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), move |_| {
+    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
         count.fetch_add(1, Ordering::SeqCst);
         Ok(vec![file("first.txt")])
     });
@@ -147,7 +147,7 @@ fn mailbox_wakes_only_on_events_and_scope_follows_disclosure(cx: &mut TestAppCon
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let service =
-        WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), move |path| {
+        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |path| {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(if path.as_os_str().is_empty() {
                 vec![directory("src"), directory("closed")]
@@ -204,7 +204,7 @@ fn mailbox_wakes_only_on_events_and_scope_follows_disclosure(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn listing_dispatch_has_two_request_limit_and_discards_stale_queue(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let service = WorkspaceService::new(minipi_domain::workspace::WorkspaceId::new(), |path| {
+    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |path| {
         Ok(if path.as_os_str().is_empty() {
             (0..8).map(|ix| directory(&format!("dir-{ix}"))).collect()
         } else {

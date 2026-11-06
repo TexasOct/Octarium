@@ -23,7 +23,7 @@ impl gpui_kit::Render for ReferenceAction {
         _: &mut gpui_kit::Window,
         _: &mut gpui_kit::Context<Self>,
     ) -> impl gpui_kit::IntoElement {
-        minipi_component::controls::action("reference-resource-action")
+        octarium_component::controls::action("reference-resource-action")
             .icon(gpui_kit::assets::IconName::Import)
             .label("Reference")
     }
@@ -41,9 +41,9 @@ async fn resource_commands_keep_shared_action_geometry_across_theme_and_zoom(
         px, size,
         test::TestAppContextExt as _,
     };
-    use minipi_domain::settings::locale::SupportedLocale;
-    use minipi_i18n::message::MessageId;
-    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+    use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_i18n::message::MessageId;
+    use octarium_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -126,7 +126,7 @@ async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut T
     use std::time::Duration;
 
     use gpui_kit::{VisualContext as _, test::TestAppContextExt as _};
-    use minipi_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
+    use octarium_ui_syntax::{SyntaxResources, registry::ResourceRegistry};
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -251,12 +251,12 @@ async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut T
         (
             installed.join("Choice.sublime-syntax"),
             "invalid grammar",
-            minipi_ui_syntax::registry::ResourceKind::Syntax,
+            octarium_ui_syntax::registry::ResourceKind::Syntax,
         ),
         (
             theme.clone(),
             "<plist><dict>broken",
-            minipi_ui_syntax::registry::ResourceKind::Theme,
+            octarium_ui_syntax::registry::ResourceKind::Theme,
         ),
     ] {
         let good = std::fs::read(&path).unwrap();
@@ -319,10 +319,10 @@ async fn pending_import_respects_close_then_real_worker_accepts_retry(cx: &mut T
         resources.read_with(cx, |resources, _| {
             let status = resources.status();
             match kind {
-                minipi_ui_syntax::registry::ResourceKind::Syntax => {
+                octarium_ui_syntax::registry::ResourceKind::Syntax => {
                     assert!(status.syntax_revision > accepted.0)
                 }
-                minipi_ui_syntax::registry::ResourceKind::Theme => {
+                octarium_ui_syntax::registry::ResourceKind::Theme => {
                     assert!(status.theme_revision > accepted.1)
                 }
                 _ => unreachable!(),

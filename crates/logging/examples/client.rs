@@ -1,13 +1,13 @@
-//! `cargo run -p minipi-logging --example client --locked --offline`
+//! `cargo run -p octarium-logging --example client --locked --offline`
 use std::time::Duration;
 
-use minipi_logging::{
+use octarium_logging::{
     BuildInfo, DiagnosticOptions, DiagnosticScope, EventSource, EventSpec, FieldKind, FieldSpec,
     IdentityKind, Level, LogContext, LoggingOptions, start,
 };
 
 static COMPLETED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.request.completed",
     "Request completed",
@@ -20,7 +20,7 @@ static COMPLETED: EventSpec = EventSpec::new(
     ],
 );
 static APPLIED: EventSpec = EventSpec::new(
-    "minipi::runtime::wire",
+    "octarium::runtime::wire",
     Level::Trace,
     "runtime.event.applied",
     "Runtime event applied",

@@ -28,7 +28,7 @@ history; process completion alone was never treated as implementation acceptance
 
 ## Installed scope
 
-- Independent headless `minipi-logging`: safe owner-local event schemas, typed
+- Independent headless `octarium-logging`: safe owner-local event schemas, typed
   field admission, severity/target filters, scoped temporary diagnostics, delivery
   health, bounded queues, paired readable text/JSONL storage and retention.
 - Desktop explicitly initializes logging before service/UI work, injects handles,
@@ -40,7 +40,7 @@ history; process completion alone was never treated as implementation acceptance
   rejection stages without changing their business admission rules.
 - Startup/workspace, physical file save/adoption/drafts, persistence/finalization,
   terminal lifecycle, i18n and paint diagnostics use reviewed safe metadata. The
-  old unconditional `minipi.runtime` emitter remains removed; child transcript
+  old unconditional `octarium.runtime` emitter remains removed; child transcript
   stderr/malformed-record information stays on its original product route.
 - `events!`, `event!` and level macros reduce declarations/calls. Explicit
   `LogScope` binds context once; async scopes restore it per poll and require
@@ -62,7 +62,7 @@ architecture or imply unrestricted tracing fields are accepted.
 ## Review closure and candidate binding
 
 The retained evidence directory is
-`/tmp/minipi-logging-instrumentation-dispatch/` (local, not a permanent published
+`/tmp/octarium-logging-instrumentation-dispatch/` (local, not a permanent published
 artifact store). Key reports are `review-r7-correctness.md`,
 `review-r7-coverage.md`, `review-r7-coverage-final.md`,
 `rework-r7-implementation.md` and `r7-doc-correction-implementation.md`.

@@ -1,6 +1,6 @@
 //! Pinned 0.165 hook lifecycle contracts; these never execute a user hook.
 mod retention;
-use minipi_domain::{ActivityState, ConversationPhase, session::hook::HookState};
+use octarium_domain::{ActivityState, ConversationPhase, session::hook::HookState};
 
 use super::*;
 
@@ -16,7 +16,7 @@ fn hook(id: &str, turn: Value, status: &str) -> Value {
 fn internal_hooks_never_escape_the_adapter_in_live_or_history_output() {
     for event_name in ["preToolUse", "userPromptSubmit", "stop"] {
         let mut p = projection();
-        let mut conversation = minipi_domain::ConversationState::default();
+        let mut conversation = octarium_domain::ConversationState::default();
         conversation.phase = ConversationPhase::Streaming;
         let before = p.history(None).unwrap();
         for (index, status) in ["running", "completed", "failed", "blocked", "stopped"]
@@ -128,7 +128,7 @@ fn hook_timeout_is_one_observation_not_a_tool_failure_or_turn_settlement() {
         matches!(final_events.as_slice(), [SessionEvent::HookRetentionUpdated(_), SessionEvent::HookObserved(observed)]
         if observed.state == HookState::Failed && observed.duration == Some(std::time::Duration::from_millis(10001)))
     );
-    let mut conversation = minipi_domain::ConversationState::default();
+    let mut conversation = octarium_domain::ConversationState::default();
     conversation.phase = ConversationPhase::Streaming;
     for event in events.into_iter().chain(final_events) {
         conversation.apply(event);
@@ -164,7 +164,7 @@ fn published_hook_events_update_the_same_row_without_owning_the_turn() {
         "interrupt",
     ] {
         let mut p = projection();
-        let mut state = minipi_domain::ConversationState::default();
+        let mut state = octarium_domain::ConversationState::default();
         state.phase = ConversationPhase::Streaming;
         let mut started = hook("same-run", json!("turn"), "running");
         started["run"]["eventName"] = json!(event_name);

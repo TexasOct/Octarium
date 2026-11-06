@@ -19,7 +19,7 @@ fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::
     }));
     let events: Vec<_> = (0..total)
         .map(|index| RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: id.clone(),
             generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(Box::new(
@@ -33,7 +33,7 @@ fn batch(h: &mut Harness, total: usize) -> (Vec<String>, Arc<std::sync::atomic::
     let expected = events
         .iter()
         .cloned()
-        .map(minipi_agent_protocol::AgentEnvelope::from)
+        .map(octarium_agent_protocol::AgentEnvelope::from)
         .map(|event| format!("{event:?}"))
         .collect();
     h.service.test_runtime().lock().unwrap().queue_poll(events);

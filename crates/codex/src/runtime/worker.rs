@@ -13,8 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::{intent::ExtensionAnswer, *};
-use minipi_domain::session::event::SessionEvent;
+use octarium_agent_protocol::{intent::ExtensionAnswer, *};
+use octarium_domain::session::event::SessionEvent;
 use serde_json::{Value, json};
 
 use super::{COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
@@ -127,7 +127,7 @@ pub(super) fn spawn(
     }
     let mut child = command.spawn().map_err(|e| AgentStartError::Unavailable {
         reason: format!("Could not start Codex: {e}"),
-        hint: Some("Install Codex or set MINIPI_CODEX_PATH".into()),
+        hint: Some("Install Codex or set OCTARIUM_CODEX_PATH".into()),
     })?;
     let pid = child.id();
     let stdin = child.stdin.take().expect("piped stdin");
@@ -444,7 +444,7 @@ impl Worker {
         Ok(())
     }
     fn drive(&mut self) -> Result<(), String> {
-        self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"minipi","title":"MiniPi","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":!self.catalog_only}}}))?;
+        self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"octarium","title":"Octarium","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":!self.catalog_only}}}))?;
         loop {
             if let Some(error) = self.wait_failure.lock().unwrap().take() {
                 return Err(format!("Codex process exit could not be observed: {error}"));
@@ -766,9 +766,9 @@ impl Worker {
                     });
                     *self.physical.approval.lock().unwrap() = Some(token.clone());
                     self.session_events(vec![SessionEvent::ExtensionRequest(
-                        minipi_domain::session::message::ExtensionRequest {
+                        octarium_domain::session::message::ExtensionRequest {
                             id: token,
-                            method: minipi_domain::session::message::ExtensionMethod::Confirm,
+                            method: octarium_domain::session::message::ExtensionMethod::Confirm,
                             title: Some(summary),
                             message: None,
                             options: vec![],
@@ -792,7 +792,7 @@ impl Worker {
                     _ => None,
                 };
                 self.queue(match result { Some(result) => json!({"id":frame["id"],"result":result}),
-                    None => json!({"id":frame["id"],"error":{"code":-32601,"message":"MiniPi does not support this server request"}}) })?;
+                    None => json!({"id":frame["id"],"error":{"code":-32601,"message":"Octarium does not support this server request"}}) })?;
                 if !self
                     .emitter
                     .event(AgentEvent::Diagnostic(AgentDiagnostic::Advisory {

@@ -18,7 +18,7 @@ use gpui_kit::{
 use super::{Definitions, DocumentDefinitions};
 use crate::theme;
 
-pub(in super::super) const NAME: &str = "minipi-reference-block";
+pub(in super::super) const NAME: &str = "octarium-reference-block";
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Marks {

@@ -46,16 +46,16 @@ impl SubagentsSurface {
             .text_color(state_color);
         let status_icon = self.status_icon(&row, status_icon, "sa-spin");
         let kind = self.text(match row.kind {
-            minipi_domain::session::subagents::SubagentNodeKind::Subagent => {
+            octarium_domain::session::subagents::SubagentNodeKind::Subagent => {
                 MessageId::SubagentsKindSubagent
             }
-            minipi_domain::session::subagents::SubagentNodeKind::Workflow => {
+            octarium_domain::session::subagents::SubagentNodeKind::Workflow => {
                 MessageId::SubagentsKindWorkflow
             }
-            minipi_domain::session::subagents::SubagentNodeKind::Step => {
+            octarium_domain::session::subagents::SubagentNodeKind::Step => {
                 MessageId::SubagentsKindStep
             }
-            minipi_domain::session::subagents::SubagentNodeKind::HostStep => {
+            octarium_domain::session::subagents::SubagentNodeKind::HostStep => {
                 MessageId::SubagentsKindHost
             }
         });
@@ -172,15 +172,15 @@ impl SubagentsSurface {
         let elapsed = row.elapsed.map(|duration| {
             if duration < std::time::Duration::from_secs(1) {
                 // Sub-second runs keep their milliseconds instead of reading `0:00`.
-                minipi_ui_message::work_time::duration_text(duration)
+                octarium_ui_message::work_time::duration_text(duration)
             } else if duration.as_secs() < 3600 {
                 format!("{}:{:02}", duration.as_secs() / 60, duration.as_secs() % 60)
             } else {
-                minipi_ui_message::work_time::duration_text(duration)
+                octarium_ui_message::work_time::duration_text(duration)
             }
         });
         header = header.child(
-            minipi_component::controls::button(SharedString::from(format!("sa-node-{}", row.key)))
+            octarium_component::controls::button(SharedString::from(format!("sa-node-{}", row.key)))
                 // The outer row owns all fills; ghost buttons paint another
                 // hover/pressed surface in the pinned Kit implementation.
                 .custom(row_button)

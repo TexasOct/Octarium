@@ -449,9 +449,9 @@ fn expanded_section_anchor_survives_width_reflow(cx: &mut TestAppContext) {
     let (harness, mut presentation_source, r, p, cx) = setup_pane(cx, 0, 600.);
     presentation_source.resource.conversation_mut().timeline =
         vec![crate::domain::TimelineItem::Message(
-            minipi_domain::session::message::NormalizedMessage::new(
-                minipi_domain::session::message::MessageRole::Assistant,
-                vec![minipi_domain::session::message::ContentBlock::ToolCall {
+            octarium_domain::session::message::NormalizedMessage::new(
+                octarium_domain::session::message::MessageRole::Assistant,
+                vec![octarium_domain::session::message::ContentBlock::ToolCall {
                     id: "wide".into(),
                     name: "read".into(),
                     arguments: serde_json::json!({ "path": "notes.txt" }),

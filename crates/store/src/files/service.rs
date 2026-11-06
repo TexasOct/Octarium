@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow};
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     IdentityError, RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId,
     WorkspaceRestoreResolver,
 };
@@ -36,7 +36,7 @@ pub enum WorkspaceError {
     Unreadable(String),
 }
 
-pub use minipi_domain::files::{FileFingerprint, LineEnding};
+pub use octarium_domain::files::{FileFingerprint, LineEnding};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EditableText {
@@ -162,7 +162,7 @@ pub enum PreviewState {
 
 #[derive(Clone, Debug)]
 pub struct WorkspaceService {
-    pub(super) logger: Option<minipi_logging::Logger>,
+    pub(super) logger: Option<octarium_logging::Logger>,
     root: PathBuf,
     workspace_id: WorkspaceId,
     #[cfg(unix)]
@@ -184,7 +184,7 @@ impl WorkspaceService {
         if !root.is_dir() {
             return Err(anyhow!("workspace root is not a directory"));
         }
-        minipi_domain::workspace::ProjectId::from_persisted_path(&root)?;
+        octarium_domain::workspace::ProjectId::from_persisted_path(&root)?;
         #[cfg(unix)]
         let root_handle = {
             let before = fs::metadata(&root)?;
@@ -207,11 +207,11 @@ impl WorkspaceService {
         })
     }
 
-    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
         self.logger = logger;
         self
     }
-    pub fn logger(&self) -> Option<&minipi_logging::Logger> {
+    pub fn logger(&self) -> Option<&octarium_logging::Logger> {
         self.logger.as_ref()
     }
 
@@ -1601,7 +1601,7 @@ fn portable_temporary(path: &Path) -> Result<(fs::File, PortableGuard), FileOper
     static NEXT: AtomicU64 = AtomicU64::new(1);
     for _ in 0..32 {
         let name = format!(
-            ".minipi-{}-{}.tmp",
+            ".octarium-{}-{}.tmp",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
@@ -1856,7 +1856,7 @@ mod unix_file {
         let mut setup = Some(setup);
         for _ in 0..32 {
             let name = CString::new(format!(
-                ".minipi-{}-{}.tmp",
+                ".octarium-{}-{}.tmp",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ))

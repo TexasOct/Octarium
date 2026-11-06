@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use minipi_domain::session::{
+use octarium_domain::session::{
     conversation::{HistoryApplyMode, TimelineItem},
     projection::*,
 };
-use minipi_pi::{
+use octarium_pi::{
     history::entry::decode_history_batch,
     protocol::{PiEvent, normalize_message},
 };

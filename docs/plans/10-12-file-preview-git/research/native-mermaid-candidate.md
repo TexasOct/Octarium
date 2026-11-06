@@ -38,4 +38,4 @@ The user approved this first acceptance set. Additional families are exposed aft
 
 The exact version's re-export resolves PNG output to `render::write_output_png`: <https://docs.rs/mermaid-rs-renderer/0.3.1/mermaid_rs_renderer/render/fn.write_output_png.html>. The guessed root-level function URL returned 404 before following this real link. Strict parsing entry: <https://docs.rs/mermaid-rs-renderer/0.3.1/mermaid_rs_renderer/fn.render_strict.html>.
 
-No claimed upstream benchmark is used as a MiniPi performance receipt.
+No claimed upstream benchmark is used as a Octarium performance receipt.

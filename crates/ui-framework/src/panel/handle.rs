@@ -274,8 +274,8 @@ impl PanelView for Presented {
             .relative()
             .h_flex()
             .flex_auto()
-            .min_w(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
-            .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .min_w(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .h(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
             .items_center()
             .on_hover(move |value, window, cx| {
                 let changed = hovered.update(cx, |hovered, _| {
@@ -290,9 +290,9 @@ impl PanelView for Presented {
             .child(div().min_w_0().truncate().child(title))
             .when_some(self.close_control(cx), |title, close| {
                 let view = self.panel.view().entity_id();
-                let button = minipi_component::pane_tabs::dock_close_button(
+                let button = octarium_component::pane_tabs::dock_close_button(
                     ("framework-tab-close", view),
-                    minipi_component::pane_tabs::dock_hover_group(view),
+                    octarium_component::pane_tabs::dock_hover_group(view),
                     close.label.clone(),
                     title_hovered,
                 )
@@ -301,7 +301,7 @@ impl PanelView for Presented {
                     cx.stop_propagation();
                     (close.invoke)(window, cx);
                 });
-                title.child(minipi_component::pane_tabs::dock_close_overlay(
+                title.child(octarium_component::pane_tabs::dock_close_overlay(
                     view,
                     title_hovered,
                     button,

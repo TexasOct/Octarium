@@ -1,5 +1,5 @@
 //! Composer intents are admitted and executed by Backend.
-use minipi_api::commands::ExtensionAnswer;
+use octarium_api::commands::ExtensionAnswer;
 
 use super::{AppContext, CommandFeedback, SessionController, SessionId};
 
@@ -16,7 +16,7 @@ impl SessionController {
         &mut self,
         id: &SessionId,
         text: &str,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         cx: &mut C,
     ) -> Result<String, CommandFeedback> {
         self.submit_backend_prompt(id, text, images, cx)

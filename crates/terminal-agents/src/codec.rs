@@ -1,4 +1,4 @@
-use minipi_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation as O};
+use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation as O};
 
 use crate::{
     adapter::{TerminalAgentAdapter, adapter},
@@ -294,7 +294,7 @@ fn request_scoped(observation: O, request: &str) -> O {
 
 #[cfg(test)]
 mod tests {
-    use minipi_api::terminal_agents::TerminalAgentTurn;
+    use octarium_api::terminal_agents::TerminalAgentTurn;
 
     use super::*;
 

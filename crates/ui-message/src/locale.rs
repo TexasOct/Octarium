@@ -1,7 +1,7 @@
 //! Per-panel localization and presentation-only mapping of semantic states.
 use std::{cell::RefCell, rc::Rc};
 
-use minipi_domain::session::message::{ExtensionMethod, MessageRole};
+use octarium_domain::session::message::{ExtensionMethod, MessageRole};
 
 use crate::{
     domain::{ActivityState, ConversationPhase, RuntimeState, settings::locale::SupportedLocale},
@@ -75,8 +75,8 @@ pub fn activity_state(state: ActivityState) -> MessageId {
     }
 }
 
-pub fn hook_state(state: minipi_domain::session::hook::HookState, live: bool) -> MessageId {
-    use minipi_domain::session::hook::HookState;
+pub fn hook_state(state: octarium_domain::session::hook::HookState, live: bool) -> MessageId {
+    use octarium_domain::session::hook::HookState;
     match state {
         HookState::Running if !live => MessageId::SessionHookObservedRunning,
         HookState::Running => MessageId::SessionHookRunning,

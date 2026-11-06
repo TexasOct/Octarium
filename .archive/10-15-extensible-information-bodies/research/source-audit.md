@@ -14,7 +14,7 @@ Earlier inventory/preview research used Pi 1.1.0. The current harness documentat
 
 | Evidence | Finding |
 | --- | --- |
-| `Cargo.toml:3` | Eight members now include `minipi-api` and `minipi-workspace-ui`; older six-owner spec prose is stale for directory targeting |
+| `Cargo.toml:3` | Eight members now include `octarium-api` and `octarium-workspace-ui`; older six-owner spec prose is stale for directory targeting |
 | `crates/pi/Cargo.toml:9` | Pi depends on domain; domain has no reverse Pi dependency |
 | `crates/api/src/snapshots.rs:90` | Session snapshots carry domain conversation and transcript provenance; use this seam instead of another information DTO store |
 | `crates/pi/src/protocol/event.rs:130` | Structured tool/custom activity preparation already occurs in Pi |

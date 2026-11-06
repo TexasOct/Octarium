@@ -1,8 +1,8 @@
-use minipi_api::{
+use octarium_api::{
     commands::PromptMode,
     identity::{BackendId, ServiceId, SessionKey, WorkspaceKey},
 };
-use minipi_domain::session::PromptImage;
+use octarium_domain::session::PromptImage;
 
 use super::*;
 use crate::domain::{SessionId, workspace::WorkspaceId};

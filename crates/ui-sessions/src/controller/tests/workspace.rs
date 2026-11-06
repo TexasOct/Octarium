@@ -6,7 +6,7 @@
 //! execution: every stop is observed on the runtime spy and every capture on a
 //! retained completion.
 
-use minipi_api::{
+use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, Query, QueryResult, RequestHandle,
     RequestPoll, SessionKey, commands::ReleasePreparation, identity::PreparationToken,
     snapshots::ReleaseProgress,
@@ -126,7 +126,7 @@ fn workspace_preparation_refuses_actually_running_start_until_close_retires_it(
     super::run_jobs(&probe);
     let start_request = std::thread::scope(|scope| {
         let (run, receive) =
-            std::sync::mpsc::sync_channel::<minipi_sessions::service::WorkerJob>(1);
+            std::sync::mpsc::sync_channel::<octarium_sessions::service::WorkerJob>(1);
         let (entered, acquired) = std::sync::mpsc::sync_channel(1);
         let (release, resume) = std::sync::mpsc::sync_channel(1);
         struct Release(std::sync::mpsc::SyncSender<()>);
@@ -246,7 +246,7 @@ fn workspace_preparation_refuses_actually_running_start_until_close_retires_it(
     assert!(!runtime.reserved.contains_key(&id));
 }
 
-fn backend(probe: &super::Probe) -> minipi_api::BackendHandle {
+fn backend(probe: &super::Probe) -> octarium_api::BackendHandle {
     probe.owner.backend.handle()
 }
 
@@ -287,7 +287,7 @@ fn prepare_release(probe: &super::Probe) -> ReleasePreparation {
 fn approve_with(
     probe: &super::Probe,
     token: &PreparationToken,
-    leases: &[minipi_api::identity::RuntimeLease],
+    leases: &[octarium_api::identity::RuntimeLease],
 ) -> Result<CommandResult, BackendError> {
     let request = backend(probe)
         .command(Command::ApproveWorkspaceRelease {
@@ -649,7 +649,7 @@ fn workspace_switch_timeout_does_not_undo_a_preceding_dormant_release(cx: &mut T
     assert_eq!(progress.failures[0].code, ErrorCode::DeadlineExceeded);
     assert_eq!(
         progress.failures[0].resource.as_deref(),
-        Some(&minipi_api::identity::ResourceKey::Session(session_key(
+        Some(&octarium_api::identity::ResourceKey::Session(session_key(
             &probe, &live
         ))),
         "the failure names the captured session"

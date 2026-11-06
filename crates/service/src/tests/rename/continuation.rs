@@ -1,10 +1,10 @@
 //! The original rename owns its read/start continuation and terminal outcome.
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, AgentVersion, Capability,
 };
-use minipi_api::{CommandResult, SessionKey, requests::RequestHandle};
+use octarium_api::{CommandResult, SessionKey, requests::RequestHandle};
 
 use super::*;
 
@@ -45,7 +45,7 @@ fn assert_failure(h: &mut Harness, request: &RequestHandle<CommandResult>, code:
     };
     assert_eq!(error.code, code);
     assert!(matches!(prompt_outcome(h, request.id()),
-        minipi_api::requests::RetainedOutcome::Command(Err(retained)) if retained == error));
+        octarium_api::requests::RetainedOutcome::Command(Err(retained)) if retained == error));
     assert_eq!(h.command_count("set_session_name"), 0);
 }
 

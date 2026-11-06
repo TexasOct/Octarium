@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
-use minipi_api::{
+use octarium_api::{
     error::{BackendError, ErrorCode},
     git::*,
 };

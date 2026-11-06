@@ -8,8 +8,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use minipi_api::{BackendId, WorkspaceKey};
-use minipi_domain::{
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::{
     settings::{
         appearance::{AppearancePreference, ThemePreset},
         syntax::{FileLanguageOverrides, SyntaxThemePreferences},
@@ -84,7 +84,7 @@ pub struct ClientStateV4 {
     #[serde(default)]
     pub syntax_themes: SyntaxThemePreferences,
     #[serde(default)]
-    pub fonts: minipi_domain::settings::fonts::FontPreferences,
+    pub fonts: octarium_domain::settings::fonts::FontPreferences,
     /// `None` remains unselected; it is never derived from the process dir.
     pub active_workspace: Option<WorkspaceKey>,
     pub backends: Vec<ClientBackendState>,
@@ -207,7 +207,7 @@ impl ClientStateV4 {
                 .map_err(|error| ClientStateError::InvalidSnapshot(error.to_string()))?;
             for tab in tabs {
                 if let crate::workspaces::dock::RestoredTabDescriptor::Available(
-                    minipi_domain::workspace::WorkspaceTabKey::Session { session_id },
+                    octarium_domain::workspace::WorkspaceTabKey::Session { session_id },
                 ) = tab
                     && !definition.session_ids.contains(&session_id)
                 {

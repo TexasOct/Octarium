@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
-use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 
 use crate::{
     FilesNavigator, WorkspaceService,
@@ -37,9 +37,9 @@ pub struct FilesLanguageCopy {
 }
 impl FilesLanguageCopy {
     /// Resolve the editor language selector for one language.
-    pub fn localized(locale: minipi_domain::settings::locale::SupportedLocale) -> Self {
-        use minipi_i18n::message::MessageId;
-        let mut i18n = minipi_i18n::I18n::new(locale);
+    pub fn localized(locale: octarium_domain::settings::locale::SupportedLocale) -> Self {
+        use octarium_i18n::message::MessageId;
+        let mut i18n = octarium_i18n::I18n::new(locale);
         Self {
             label: i18n.tr(MessageId::SyntaxLanguage, &[]),
             automatic: i18n.tr(MessageId::SyntaxAutomatic, &[]),
@@ -102,12 +102,12 @@ struct Owner {
     next_incarnation: u64,
     syntax: Option<(
         std::path::PathBuf,
-        Entity<minipi_ui_syntax::SyntaxResources>,
-        minipi_ui_syntax::SyntaxAppearance,
+        Entity<octarium_ui_syntax::SyntaxResources>,
+        octarium_ui_syntax::SyntaxAppearance,
     )>,
     languages: BTreeMap<WorkspaceFileId, String>,
     syntax_subscription: Option<Subscription>,
-    syntax_dispatch: Option<Arc<dyn minipi_ui_syntax::SyntaxDispatch>>,
+    syntax_dispatch: Option<Arc<dyn octarium_ui_syntax::SyntaxDispatch>>,
     seed_order: Vec<WorkspaceFileId>,
     seed_selection: Option<WorkspaceFileId>,
     language_copy: FilesLanguageCopy,
@@ -207,7 +207,7 @@ impl FilesSurface {
     /// optional: file browsing never depends on repository availability.
     pub fn attach_git(
         &self,
-        workspace: minipi_api::WorkspaceKey,
+        workspace: octarium_api::WorkspaceKey,
         service: Arc<dyn crate::git::GitService>,
         window: &mut Window,
         cx: &mut App,
@@ -394,7 +394,7 @@ impl FilesSurface {
     /// retained editors and open files stay mounted; only copy changes.
     pub fn set_locale(
         &self,
-        locale: minipi_domain::settings::locale::SupportedLocale,
+        locale: octarium_domain::settings::locale::SupportedLocale,
         cx: &mut App,
     ) {
         let copy = crate::copy::localized_copy(locale);
@@ -468,8 +468,8 @@ impl FilesSurface {
     pub fn configure_syntax(
         &self,
         root: std::path::PathBuf,
-        registry: Entity<minipi_ui_syntax::SyntaxResources>,
-        appearance: minipi_ui_syntax::SyntaxAppearance,
+        registry: Entity<octarium_ui_syntax::SyntaxResources>,
+        appearance: octarium_ui_syntax::SyntaxAppearance,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -477,7 +477,7 @@ impl FilesSurface {
             owner.syntax_subscription = Some(cx.subscribe_in(
                 &registry,
                 window,
-                |owner, _, _: &minipi_ui_syntax::ResourceChanged, window, cx| {
+                |owner, _, _: &octarium_ui_syntax::ResourceChanged, window, cx| {
                     for file in owner.order.clone() {
                         owner.configure_file(&file, window, cx);
                     }
@@ -494,9 +494,9 @@ impl FilesSurface {
     pub fn configure_syntax_with_dispatch(
         &self,
         root: std::path::PathBuf,
-        service: Entity<minipi_ui_syntax::SyntaxResources>,
-        appearance: minipi_ui_syntax::SyntaxAppearance,
-        dispatch: Arc<dyn minipi_ui_syntax::SyntaxDispatch>,
+        service: Entity<octarium_ui_syntax::SyntaxResources>,
+        appearance: octarium_ui_syntax::SyntaxAppearance,
+        dispatch: Arc<dyn octarium_ui_syntax::SyntaxDispatch>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), String> {
@@ -906,7 +906,7 @@ impl Owner {
         file: WorkspaceFileId,
         id: gpui_kit::EntityId,
         cx: &Context<Self>,
-    ) -> minipi_component::selector::Choose<Option<String>> {
+    ) -> octarium_component::selector::Choose<Option<String>> {
         let owner = cx.weak_entity();
         Rc::new(move |language, window, cx| {
             let _ = owner.update(cx, |owner, cx| {
@@ -948,7 +948,7 @@ impl Owner {
         if let (Some(resource), Some((root, registry, appearance))) =
             (self.resources.get(file), &self.syntax)
         {
-            use minipi_component::selector::Choice;
+            use octarium_component::selector::Choice;
             let copy = self.language_copy.clone();
             let choices = [
                 (None, copy.automatic.clone()),

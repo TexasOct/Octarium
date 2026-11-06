@@ -124,7 +124,7 @@ fn panel_prose_text_roots_use_the_reading_column_text_width(cx: &mut TestAppCont
     source.resource.conversation_mut().timeline = vec![message(&body)];
     source.publish(&resource, cx);
     let panel = host.read_with(cx, |host, _| host.panel.clone().unwrap());
-    let mut document: Option<minipi_ui_text::TextDocument> = None;
+    let mut document: Option<octarium_ui_text::TextDocument> = None;
     for pane_width in [1200., 912., 640., 470., 360.] {
         set_pane(&host, pane_width, cx);
         draw(cx);

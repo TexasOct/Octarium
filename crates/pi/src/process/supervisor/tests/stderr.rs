@@ -9,7 +9,7 @@ use std::{
 
 use super::*;
 
-const CHILD: &str = "MINIPI_TEST_RUNTIME_STDERR_CHILD";
+const CHILD: &str = "OCTARIUM_TEST_RUNTIME_STDERR_CHILD";
 const CHILD_TEST: &str = "process::supervisor::tests::stderr::runtime_lifecycle_capture_child";
 
 /// The same process fixture is used for captured and permanently full app stderr.
@@ -113,7 +113,7 @@ fn lifecycle_does_not_emit_retired_runtime_json() {
     let mut bytes = String::new();
     capture.read_to_string(&mut bytes).unwrap();
     assert!(
-        !bytes.contains("minipi.runtime"),
+        !bytes.contains("octarium.runtime"),
         "retired logger still emitted: {bytes}"
     );
     assert!(

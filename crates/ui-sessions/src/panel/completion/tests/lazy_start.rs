@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use minipi_api::{
+use octarium_api::{
     Backend, BackendError, BackendId, Command, CommandResult, Query, QueryResult, RequestHandle,
     ServiceId, SessionKey, WorkspaceKey,
     requests::{RequestQueue, RequestReceiver},
@@ -25,7 +25,7 @@ impl DiscoveryBackend {
         let key = SessionKey {
             workspace: WorkspaceKey {
                 backend: service.backend.clone(),
-                workspace: minipi_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+                workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
             },
             session: SessionId::new("completion"),
         };
@@ -53,7 +53,7 @@ impl Backend for DiscoveryBackend {
     fn identity(&self) -> ServiceId {
         self.service.clone()
     }
-    fn capabilities(&self) -> minipi_api::Capabilities {
+    fn capabilities(&self) -> octarium_api::Capabilities {
         unreachable!()
     }
     fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
@@ -64,12 +64,12 @@ impl Backend for DiscoveryBackend {
     }
     fn snapshot_subscribe(
         &self,
-        _: Vec<minipi_api::identity::ResourceKey>,
-        _: Option<minipi_api::Wake>,
-    ) -> Result<minipi_api::SnapshotSubscription, BackendError> {
+        _: Vec<octarium_api::identity::ResourceKey>,
+        _: Option<octarium_api::Wake>,
+    ) -> Result<octarium_api::SnapshotSubscription, BackendError> {
         unreachable!()
     }
-    fn cancel(&self, _: &minipi_api::RequestId) -> Result<minipi_api::Cancellation, BackendError> {
+    fn cancel(&self, _: &octarium_api::RequestId) -> Result<octarium_api::Cancellation, BackendError> {
         panic!("UI dismissal must not cancel owned startup")
     }
 }
@@ -98,7 +98,7 @@ fn file_failure_retry_issues_a_real_directory_query_and_escape_rejects_late_fail
     first
         .completion
         .complete(Err(BackendError::new(
-            minipi_api::ErrorCode::WorkerFailed,
+            octarium_api::ErrorCode::WorkerFailed,
             "Permission denied",
         )))
         .unwrap();
@@ -125,7 +125,7 @@ fn file_failure_retry_issues_a_real_directory_query_and_escape_rejects_late_fail
     retry
         .completion
         .complete(Err(BackendError::new(
-            minipi_api::ErrorCode::WorkerFailed,
+            octarium_api::ErrorCode::WorkerFailed,
             "Late failure",
         )))
         .unwrap();
@@ -176,7 +176,7 @@ fn dormant_slash_typing_coalesces_startup_and_filters_actual_catalog(
     ensure
         .completion
         .complete(Ok(CommandResult::RuntimeAttached {
-            lease: minipi_api::identity::RuntimeLease {
+            lease: octarium_api::identity::RuntimeLease {
                 service: backend.service.clone(),
                 session: backend.key(),
                 generation: 7,
@@ -246,7 +246,7 @@ fn slash_failure_retry_and_dismissal_keep_owned_startup_without_late_popup(
     first
         .completion
         .complete(Err(BackendError::new(
-            minipi_api::ErrorCode::WorkerFailed,
+            octarium_api::ErrorCode::WorkerFailed,
             "start failed",
         )))
         .unwrap();
@@ -274,7 +274,7 @@ fn slash_failure_retry_and_dismissal_keep_owned_startup_without_late_popup(
     retry
         .completion
         .complete(Ok(CommandResult::RuntimeAttached {
-            lease: minipi_api::identity::RuntimeLease {
+            lease: octarium_api::identity::RuntimeLease {
                 service: backend.service.clone(),
                 session: backend.key(),
                 generation: 7,
@@ -321,7 +321,7 @@ fn slash_target_replacement_rejects_late_startup_before_discovery(
     first
         .completion
         .complete(Ok(CommandResult::RuntimeAttached {
-            lease: minipi_api::identity::RuntimeLease {
+            lease: octarium_api::identity::RuntimeLease {
                 service: backend.service.clone(),
                 session: backend.key(),
                 generation: 7,
@@ -392,7 +392,7 @@ fn newer_runtime_before_ensure_receipt_cannot_leave_slash_loading(
     ensure
         .completion
         .complete(Ok(CommandResult::RuntimeAttached {
-            lease: minipi_api::identity::RuntimeLease {
+            lease: octarium_api::identity::RuntimeLease {
                 service: backend.service.clone(),
                 session: backend.key(),
                 generation: 7,
@@ -475,7 +475,7 @@ fn rejected_old_ensure_cannot_clear_a_newer_catalog_load(cx: &mut gpui_kit::Test
     ensure
         .completion
         .complete(Ok(CommandResult::RuntimeAttached {
-            lease: minipi_api::identity::RuntimeLease {
+            lease: octarium_api::identity::RuntimeLease {
                 service: backend.service.clone(),
                 session: backend.key(),
                 generation: 7,
@@ -562,7 +562,7 @@ fn native_submission_uses_typed_compact_and_preserves_failed_draft(
     command
         .completion
         .complete(Err(BackendError::new(
-            minipi_api::ErrorCode::Busy,
+            octarium_api::ErrorCode::Busy,
             "Stop work before compacting",
         )))
         .unwrap();
@@ -598,7 +598,7 @@ fn advertised_compact_is_regular_input_without_native_capability_and_keeps_image
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
-    source.input_capabilities = Some(minipi_api::snapshots::InputCapabilities::new(
+    source.input_capabilities = Some(octarium_api::snapshots::InputCapabilities::new(
         false, false, false,
     ));
     source.resource.attach_runtime(7).unwrap();
@@ -618,7 +618,7 @@ fn advertised_compact_is_regular_input_without_native_capability_and_keeps_image
     let backend = DiscoveryBackend::for_scope(service, key);
     let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let received = sent.clone();
-    let image = minipi_domain::session::PromptImage {
+    let image = octarium_domain::session::PromptImage {
         mime_type: "image/png".into(),
         data: "YQ==".into(),
         display_name: Some("original.png".into()),
@@ -680,7 +680,7 @@ fn advertised_compact_is_regular_input_without_native_capability_and_keeps_image
 fn live_command_replacements_retire_late_queries_without_another_editor_change(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use minipi_agent_protocol::{
+    use octarium_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentObservation,
         response::{AgentCommand, CommandInventory},
     };
@@ -750,7 +750,7 @@ fn live_command_replacements_retire_late_queries_without_another_editor_change(
     late.completion.begin_execution().unwrap();
     late.completion
         .complete(Ok(QueryResult::SessionCommandCatalog(vec![
-            minipi_api::queries::SessionCommand {
+            octarium_api::queries::SessionCommand {
                 name: "stale-command".into(),
                 description: None,
                 input_hint: None,
@@ -813,13 +813,13 @@ fn explicit_targets_keep_colliding_commands_separate_and_refusals_keep_original_
     cx: &mut gpui_kit::TestAppContext,
 ) {
     use gpui_kit::test::TestWindowExt as _;
-    use minipi_agent_protocol::{
+    use octarium_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentObservation,
         response::{AgentCommand, CommandInventory},
     };
     let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
     source.input_capabilities = Some(
-        minipi_api::snapshots::InputCapabilities::new(false, false, false)
+        octarium_api::snapshots::InputCapabilities::new(false, false, false)
             .with_command_targets(true),
     );
     source.resource.attach_runtime(7).unwrap();
@@ -1075,7 +1075,7 @@ fn native_menu_precedence_and_abort_during_compact_preserve_routing(
         assert!(p.composer_state.composer.read(cx).value().is_empty());
         p.composer_state.native_pending = false;
         p.set_composer_value("/clear".into(), window, cx);
-        let image = minipi_domain::session::PromptImage {
+        let image = octarium_domain::session::PromptImage {
             mime_type: "image/png".into(),
             data: "bytes".into(),
             display_name: None,

@@ -1,13 +1,13 @@
 use std::{fs, time::Duration};
 
-use minipi_logging::{
+use octarium_logging::{
     DiagnosticOptions, DiagnosticScope, EmitOutcome, EventSource, EventSpec, FieldKind, FieldSpec,
     IdentityKind, Level, LogContext, LoggingOptions, Profile, start,
 };
 use tracing_subscriber::prelude::*;
 
 static COMPLETE: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.request.completed",
     "Request completed",
@@ -21,14 +21,14 @@ static COMPLETE: EventSpec = EventSpec::new(
     ],
 );
 static DETAIL: EventSpec = EventSpec::new(
-    "minipi::runtime::wire",
+    "octarium::runtime::wire",
     Level::Trace,
     "runtime.event.applied",
     "Runtime event applied",
     &[],
 );
 static DEBUG: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.command.sent",
     "Command sent",
@@ -38,10 +38,10 @@ static DEBUG: EventSpec = EventSpec::new(
 // This is a best-effort nonblocking logger. Test callers retry only an explicit
 // not-admitted result so delivery assertions concern an actually queued record.
 fn submit(
-    logger: &minipi_logging::Logger,
+    logger: &octarium_logging::Logger,
     spec: &'static EventSpec,
     context: &LogContext,
-    mut fields: impl FnMut(&mut minipi_logging::EventFields),
+    mut fields: impl FnMut(&mut octarium_logging::EventFields),
 ) -> u64 {
     for attempt in 1..=100 {
         match logger.emit(spec, context, &mut fields) {
@@ -87,7 +87,7 @@ fn dual_rendering_is_correlated_private_and_ambient_tracing_cannot_spoof_it() {
     tracing::subscriber::with_default(subscriber, || {
         let span = tracing::info_span!("SECRET_SPAN", session_ref = "SECRET_SESSION");
         let _entered = span.enter();
-        tracing::error!(target: "minipi::runtime", event = "runtime.request.completed", message = "SECRET_RAW_ERROR");
+        tracing::error!(target: "octarium::runtime", event = "runtime.request.completed", message = "SECRET_RAW_ERROR");
         tracing::warn!(target: "gpui", "SECRET_DEPENDENCY");
         attempts = submit(&logger, &COMPLETE, &context, |fields| {
             fields

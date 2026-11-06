@@ -3,7 +3,7 @@ use crate::navigation::NavigationLabels;
 
 #[test]
 fn localized_navigation_labels_follow_the_resolved_language() {
-    use minipi_domain::settings::locale::SupportedLocale;
+    use octarium_domain::settings::locale::SupportedLocale;
     let zh = NavigationLabels::localized(SupportedLocale::ZhCn);
     assert_eq!(zh.projects, "工作空间");
     assert_eq!(zh.search, "搜索会话");
@@ -23,8 +23,8 @@ fn quiet_navigation_shares_edges_and_preserves_hierarchy_at_zoom(
         px, size,
         test::TestWindowExt as _,
     };
-    use minipi_domain::workspace::{ProjectId, WorkspaceId};
-    use minipi_ui_theme::{self as theme, AppearancePreference, MaterialTokens, ThemePreset};
+    use octarium_domain::workspace::{ProjectId, WorkspaceId};
+    use octarium_ui_theme::{self as theme, AppearancePreference, MaterialTokens, ThemePreset};
 
     use crate::navigation::{Navigator, ProjectRow, WorkspaceRow};
     cx.update(|cx| {

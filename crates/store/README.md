@@ -1,4 +1,4 @@
-# minipi-store
+# octarium-store
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -9,7 +9,7 @@ sessions, agents or the desktop.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-store`; API, domain, protocol, logging and filesystem dependencies |
+| [Cargo.toml](Cargo.toml) | Package `octarium-store`; API, domain, protocol, logging and filesystem dependencies |
 | [src/lib.rs](src/lib.rs) | Public module declarations |
 | [persistence](src/persistence.rs) | Split metadata store, drafts, activation/migration, client preference coordination |
 | [workspaces](src/workspaces.rs) | Workspace registry, mounts, dock snapshot adapter, restore and switch |
@@ -25,9 +25,9 @@ sessions, agents or the desktop.
 
 ## Rules
 
-`minipi-store` must not depend on `minipi-backend`: consumers alias the modules
-internally (`pub(crate) use minipi_store::persistence;`) and use the
-`minipi-store` paths directly; there is no public facade. Workspace state is
+`octarium-store` must not depend on `octarium-backend`: consumers alias the modules
+internally (`pub(crate) use octarium_store::persistence;`) and use the
+`octarium-store` paths directly; there is no public facade. Workspace state is
 owned by the local backend, so a module here may call another module in this
 crate, never back into backend orchestration.
 
@@ -36,7 +36,7 @@ crate, never back into backend orchestration.
 Scoped commands run from the repository root:
 
 ```sh
-cargo ck -p minipi-store
-cargo ckt -p minipi-store
-cargo nextest run -p minipi-store --lib
+cargo ck -p octarium-store
+cargo ckt -p octarium-store
+cargo nextest run -p octarium-store --lib
 ```

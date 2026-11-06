@@ -63,7 +63,7 @@ impl AppServices {
     /// resource can be driven against the process directory.
     pub fn open_backend(
         &self,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
     ) -> Result<LocalBackendHost, super::backend_host::HostError> {
         LocalBackendHost::open_with_runtime_dependencies(
             &self.metadata_store,

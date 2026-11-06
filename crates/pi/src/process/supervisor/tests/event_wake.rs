@@ -144,7 +144,7 @@ fn stale_generation_events_are_dropped() {
     supervisor
         .event_tx
         .send(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: session,
             generation: 1,
             kind: RuntimeEventKind::Exited { code: Some(1) },

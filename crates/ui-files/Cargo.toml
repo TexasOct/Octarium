@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-files"
+name              = "octarium-ui-files"
 version.workspace = true
 
 [dependencies]
@@ -8,18 +8,18 @@ gpui-kit.workspace            = true
 jiff.workspace                = true
 markdown.workspace            = true
 mermaid-rs-renderer.workspace = true
-minipi-api.workspace          = true
-minipi-component.workspace    = true
-minipi-domain.workspace       = true
-minipi-i18n.workspace         = true
-minipi-ui-framework.workspace = true
-minipi-ui-syntax.workspace    = true
-minipi-ui-text.workspace      = true
-minipi-ui-theme.workspace     = true
+octarium-api.workspace          = true
+octarium-component.workspace    = true
+octarium-domain.workspace       = true
+octarium-i18n.workspace         = true
+octarium-ui-framework.workspace = true
+octarium-ui-syntax.workspace    = true
+octarium-ui-text.workspace      = true
+octarium-ui-theme.workspace     = true
 serde.workspace               = true
 serde_json.workspace          = true
 tempfile.workspace            = true
 [dev-dependencies]
 gpui-kit                 = { workspace = true, features = ["test-support"] }
-minipi-git.workspace     = true
-minipi-store.workspace   = true
+octarium-git.workspace     = true
+octarium-store.workspace   = true

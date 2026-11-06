@@ -34,11 +34,11 @@ fn mounted_labels_and_cancel_keep_exact_panel_and_close_scope(cx: &mut TestAppCo
     });
     let area = captured.borrow_mut().take().unwrap();
     let (payload, panel, focus, view, mut dock) = cx.update(|window, cx| {
-        let payload = minipi_domain::workspace::WorkspacePanelPayload::Session(
-            minipi_domain::SessionId::new("labels"),
+        let payload = octarium_domain::workspace::WorkspacePanelPayload::Session(
+            octarium_domain::SessionId::new("labels"),
         );
         let panel = cx.new(|cx| ResourcePanel {
-            state: minipi_ui_framework::encode_panel_state(&payload),
+            state: octarium_ui_framework::encode_panel_state(&payload),
             focus: cx.focus_handle(),
         });
         let focus = panel.read(cx).focus.clone();
@@ -133,7 +133,7 @@ fn mounted_labels_and_cancel_keep_exact_panel_and_close_scope(cx: &mut TestAppCo
         assert_eq!(events.lock().unwrap().len(), 2);
         assert!(dock.remove_accepted(&payload.key(), panel.clone(), window, cx));
         let replacement = cx.new(|cx| ResourcePanel {
-            state: minipi_ui_framework::encode_panel_state(&payload),
+            state: octarium_ui_framework::encode_panel_state(&payload),
             focus: cx.focus_handle(),
         });
         let replacement_view = gpui_kit::component::dock::panel_handle(replacement.clone());
@@ -171,12 +171,12 @@ fn opaque_registered_acceptance_moves_and_refuses_retired_wrappers(cx: &mut Test
     });
     let area = captured.borrow_mut().take().unwrap();
     let mut dock = WorkspaceDockHandle::from_area(area.clone());
-    let payload = minipi_domain::workspace::WorkspacePanelPayload::Session(
-        minipi_domain::SessionId::new("opaque"),
+    let payload = octarium_domain::workspace::WorkspacePanelPayload::Session(
+        octarium_domain::SessionId::new("opaque"),
     );
     let panel = cx.update(|_, cx| {
         cx.new(|cx| ResourcePanel {
-            state: minipi_ui_framework::encode_panel_state(&payload),
+            state: octarium_ui_framework::encode_panel_state(&payload),
             focus: cx.focus_handle(),
         })
     });
@@ -190,11 +190,11 @@ fn opaque_registered_acceptance_moves_and_refuses_retired_wrappers(cx: &mut Test
     cx.update(|window, cx| {
         dock.insert(payload.key(), view.clone(), None, window, cx)
             .unwrap();
-        let peer_payload = minipi_domain::workspace::WorkspacePanelPayload::Session(
-            minipi_domain::SessionId::new("opaque-peer"),
+        let peer_payload = octarium_domain::workspace::WorkspacePanelPayload::Session(
+            octarium_domain::SessionId::new("opaque-peer"),
         );
         let peer = cx.new(|cx| ResourcePanel {
-            state: minipi_ui_framework::encode_panel_state(&peer_payload),
+            state: octarium_ui_framework::encode_panel_state(&peer_payload),
             focus: cx.focus_handle(),
         });
         let peer = gpui_kit::component::dock::panel_handle(peer);
@@ -287,7 +287,7 @@ fn opaque_registered_acceptance_moves_and_refuses_retired_wrappers(cx: &mut Test
         ));
         assert!(dock.remove_accepted(&payload.key(), panel, window, cx));
         let replacement = cx.new(|cx| ResourcePanel {
-            state: minipi_ui_framework::encode_panel_state(&payload),
+            state: octarium_ui_framework::encode_panel_state(&payload),
             focus: cx.focus_handle(),
         });
         let replacement = gpui_kit::component::dock::panel_handle(replacement);

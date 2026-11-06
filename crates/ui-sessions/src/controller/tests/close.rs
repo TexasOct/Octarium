@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use minipi_api::Backend as _;
+use octarium_api::Backend as _;
 
 use super::{
     ClosePhase, CloseRequest, Instant, Probe, SessionId, StopDirective, TestAppContext,
@@ -66,7 +66,7 @@ fn timed_out_close_retains_exact_owner_without_retry(cx: &mut TestAppContext) {
     assert!(terminal.owns_generation);
     assert_eq!(
         terminal.result.unwrap().unwrap_err().code,
-        minipi_api::ErrorCode::DeadlineExceeded
+        octarium_api::ErrorCode::DeadlineExceeded
     );
     assert!(probe.controller.borrow().is_open(&id));
     assert!(matches!(
@@ -95,7 +95,7 @@ fn timed_out_close_retains_exact_owner_without_retry(cx: &mut TestAppContext) {
     );
     assert_eq!(
         release(&probe, &id, live).unwrap_err().code,
-        minipi_api::ErrorCode::DeadlineExceeded
+        octarium_api::ErrorCode::DeadlineExceeded
     );
     drain_all(&probe, cx);
     let late = probe
@@ -108,7 +108,7 @@ fn timed_out_close_retains_exact_owner_without_retry(cx: &mut TestAppContext) {
     assert!(late.owns_generation);
     assert_eq!(
         late.result.unwrap().unwrap_err().code,
-        minipi_api::ErrorCode::DeadlineExceeded
+        octarium_api::ErrorCode::DeadlineExceeded
     );
     assert_eq!(
         probe.owner.runtime.lock().unwrap().reserved.get(&id),
@@ -139,7 +139,7 @@ fn timed_out_close_retains_exact_owner_without_retry(cx: &mut TestAppContext) {
     assert_eq!(after_exit.deadline, original.deadline);
     assert_eq!(
         after_exit.result.unwrap().unwrap_err().code,
-        minipi_api::ErrorCode::DeadlineExceeded
+        octarium_api::ErrorCode::DeadlineExceeded
     );
     assert!(!after_exit.owns_generation);
     assert!(probe.controller.borrow().is_open(&id));
@@ -180,10 +180,10 @@ fn stale_release_cannot_complete_held_matching_close(cx: &mut TestAppContext) {
     let stale = probe
         .owner
         .backend
-        .command(minipi_api::Command::ReleaseSession {
-            lease: minipi_api::identity::RuntimeLease {
+        .command(octarium_api::Command::ReleaseSession {
+            lease: octarium_api::identity::RuntimeLease {
                 service: probe.owner.backend.identity(),
-                session: minipi_api::SessionKey {
+                session: octarium_api::SessionKey {
                     workspace: probe.owner.workspace.clone(),
                     session: id.clone(),
                 },
@@ -192,10 +192,10 @@ fn stale_release_cannot_complete_held_matching_close(cx: &mut TestAppContext) {
         })
         .unwrap();
     probe.owner.worker.borrow_mut().run_once();
-    let minipi_api::RequestPoll::Ready(Err(error)) = stale.try_poll().unwrap() else {
+    let octarium_api::RequestPoll::Ready(Err(error)) = stale.try_poll().unwrap() else {
         panic!("stale release must refuse before the original matching stop");
     };
-    assert_eq!(error.code, minipi_api::ErrorCode::StaleGeneration);
+    assert_eq!(error.code, octarium_api::ErrorCode::StaleGeneration);
     probe.controller.borrow_mut().adopt(cx);
     assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
     assert!(probe.controller.borrow().is_open(&id));
@@ -293,7 +293,7 @@ fn release(
     probe: &Probe,
     id: &SessionId,
     generation: u64,
-) -> Result<minipi_api::CommandResult, minipi_api::BackendError> {
+) -> Result<octarium_api::CommandResult, octarium_api::BackendError> {
     let (workspace, service) = {
         let controller = probe.controller.borrow();
         let (workspace, service) = controller.typed_client_scope().expect("typed scope");
@@ -302,10 +302,10 @@ fn release(
     let request = probe
         .owner
         .backend
-        .command(minipi_api::Command::ReleaseSession {
-            lease: minipi_api::identity::RuntimeLease {
+        .command(octarium_api::Command::ReleaseSession {
+            lease: octarium_api::identity::RuntimeLease {
                 service,
-                session: minipi_api::identity::SessionKey {
+                session: octarium_api::identity::SessionKey {
                     workspace,
                     session: id.clone(),
                 },
@@ -317,11 +317,11 @@ fn release(
     loop {
         probe.controller.borrow_mut().step();
         match request.try_poll().expect("retained release request") {
-            minipi_api::RequestPoll::Pending => {
+            octarium_api::RequestPoll::Pending => {
                 assert!(Instant::now() < deadline, "the release receipt completed");
                 std::thread::yield_now();
             }
-            minipi_api::RequestPoll::Ready(result) => return result,
+            octarium_api::RequestPoll::Ready(result) => return result,
         }
     }
 }
@@ -560,7 +560,7 @@ fn a_stale_stop_result_never_releases_a_replacement_generation(cx: &mut TestAppC
     // The superseded generation's acknowledgement reaches the Backend
     // authority, which refuses it before any release effect.
     let refused = release(&probe, &id, first).expect_err("a superseded stop is refused");
-    assert_eq!(refused.code, minipi_api::ErrorCode::StaleGeneration);
+    assert_eq!(refused.code, octarium_api::ErrorCode::StaleGeneration);
     drain_all(&probe, cx);
 
     assert_eq!(

@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Entity, SharedString, Window,
     component::dock::{DockArea, DockAreaState, DockPlacement, InsertTarget, NodeId, PaneRef},
 };
-use minipi_domain::workspace::DOCK_STATE_VERSION;
+use octarium_domain::workspace::DOCK_STATE_VERSION;
 use skin::HostedTabRow;
 use strip::DockTabStrip;
 

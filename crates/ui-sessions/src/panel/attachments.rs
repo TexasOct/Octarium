@@ -5,8 +5,8 @@ use gpui_kit::{
     ClipboardItem, Context, ExternalPaths, IntoElement as _, ParentElement as _, Styled as _,
     StyledImage as _, component::StyledExt as _, div, px,
 };
-use minipi_domain::session::{DraftMode, PromptImage};
-use minipi_ui_composer::attachments::AttachmentAction;
+use octarium_domain::session::{DraftMode, PromptImage};
+use octarium_ui_composer::attachments::AttachmentAction;
 
 use super::{DraftSlot, SessionPanel, content::PreparedImage, notices::SessionNotice};
 use crate::{
@@ -355,7 +355,7 @@ impl SessionPanel {
             .get()
             .map_or(px(120.), |size| size.height * 0.25)
             .min(px(120.));
-        let mut rail = minipi_ui_composer::attachments::AttachmentRail::new("session-draft-images")
+        let mut rail = octarium_ui_composer::attachments::AttachmentRail::new("session-draft-images")
             .max_height(rail_height);
         let weak = cx.weak_entity();
         for (index, payload) in images.iter().enumerate() {
@@ -396,7 +396,7 @@ impl SessionPanel {
                     cx.notify();
                 });
             });
-            let mut item = minipi_ui_composer::attachments::AttachmentItem::new(
+            let mut item = octarium_ui_composer::attachments::AttachmentItem::new(
                 format!("session-draft-image-{index}"),
                 format!("session-draft-image-remove-{index}"),
                 name.clone(),
@@ -416,7 +416,7 @@ impl SessionPanel {
                 });
                 item = item
                     .preview(
-                        gpui_kit::img(minipi_ui_message::image_memory::thumbnail(
+                        gpui_kit::img(octarium_ui_message::image_memory::thumbnail(
                             preview.image().clone(),
                         ))
                         .size_full()
@@ -453,7 +453,7 @@ impl SessionPanel {
                 });
             });
             rail = rail.item(
-                minipi_ui_composer::attachments::AttachmentItem::new(
+                octarium_ui_composer::attachments::AttachmentItem::new(
                     format!("session-image-import-{id}"),
                     format!("session-image-import-remove-{id}"),
                     name,

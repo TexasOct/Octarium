@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::RecordedSelection;
-use minipi_api::{
+use octarium_agent_protocol::RecordedSelection;
+use octarium_api::{
     Backend, Command, CommandResult, ErrorCode, Query, QueryResult, RequestPoll, SessionKey,
 };
 
@@ -118,7 +118,7 @@ impl Harness {
             .command(Command::Prompt {
                 session: key.clone(),
                 text: "original prompt".into(),
-                mode: minipi_api::commands::PromptMode::Prompt,
+                mode: octarium_api::commands::PromptMode::Prompt,
             })
             .unwrap();
         self.drive(self.now);
@@ -140,7 +140,7 @@ impl Harness {
     fn settle(&mut self, key: &SessionKey, now: Instant) {
         self.applied(key, PiEvent::AgentSettled, now);
     }
-    fn snapshot(&mut self, key: &SessionKey) -> minipi_api::snapshots::SessionSnapshot {
+    fn snapshot(&mut self, key: &SessionKey) -> octarium_api::snapshots::SessionSnapshot {
         let query = self
             .backend
             .query(Query::Session {
@@ -164,8 +164,8 @@ impl Harness {
 
 fn native_liveness(id: &SessionId, active: bool, registered: bool) -> PiEvent {
     let raw = serde_json::json!({"type":"extension_ui_request","method":"setStatus",
-        "statusKey":"minipi-session-liveness",
-        "statusText":serde_json::json!({"kind":"minipi.session-liveness","version":1,
+        "statusKey":"octarium-session-liveness",
+        "statusText":serde_json::json!({"kind":"octarium.session-liveness","version":1,
             "sessionId":id.0,"active":active,"subagentsRegistered":registered}).to_string()});
     let DecodedRecord::Event(event) = crate::pi::protocol::decode_record(raw) else {
         panic!("expected typed liveness observation")
@@ -335,7 +335,7 @@ fn quiet_attachment_observers_and_foreign_or_stale_settlement_never_arm() {
 
 #[test]
 fn async_snapshot_work_keeps_the_original_parent_runtime_alive() {
-    use minipi_domain::session::subagents::SubagentEvent;
+    use octarium_domain::session::subagents::SubagentEvent;
 
     for state in ["queued", "running"] {
         for nested in [false, true] {
@@ -435,7 +435,7 @@ fn exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_proj
         .command(Command::Prompt {
             session: key.clone(),
             text: "late prompt".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     let request = late.id().clone();
@@ -460,8 +460,8 @@ fn exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_proj
             1
         );
     }
-    while let minipi_api::SubscriptionPoll::Event(delivery) = subscription.try_poll().unwrap() {
-        if let minipi_api::events::BackendEvent::SessionChanged(value) = delivery.value {
+    while let octarium_api::SubscriptionPoll::Event(delivery) = subscription.try_poll().unwrap() {
+        if let octarium_api::events::BackendEvent::SessionChanged(value) = delivery.value {
             assert_eq!(value.generation, Some(41), "no premature detach");
         }
     }
@@ -503,8 +503,8 @@ fn exact_boundary_scheduling_preserves_lease_until_original_stop_and_public_proj
         format!("{:?}", original.conversation)
     );
     let mut saw_detach = false;
-    while let minipi_api::SubscriptionPoll::Event(delivery) = subscription.try_poll().unwrap() {
-        if let minipi_api::events::BackendEvent::SessionChanged(value) = delivery.value {
+    while let octarium_api::SubscriptionPoll::Event(delivery) = subscription.try_poll().unwrap() {
+        if let octarium_api::events::BackendEvent::SessionChanged(value) = delivery.value {
             saw_detach |= value.generation.is_none();
         }
     }
@@ -675,7 +675,7 @@ fn real_settings_and_queue_operations_clear_old_settlement_and_keep_original_han
             } else {
                 Command::Settings {
                     session: key.clone(),
-                    intent: minipi_api::commands::SettingsIntent::Refresh,
+                    intent: octarium_api::commands::SettingsIntent::Refresh,
                 }
             })
             .unwrap();
@@ -704,7 +704,7 @@ fn real_settings_and_queue_operations_clear_old_settlement_and_keep_original_han
         };
         let raw = serde_json::json!({"type":"response","id":issued.1,"command":issued.2["type"],"success":true,"data":data});
         h.trace.lock().unwrap().events.push_back(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: 41,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -880,7 +880,7 @@ fn actual_pending_dialog_even_expired_and_live_activity_block_and_do_not_quietly
             serde_json::json!({"type":"tool_execution_start","toolCallId":"held-tool","toolName":"bash","args":{}})
         };
         h.trace.lock().unwrap().events.push_back(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: 41,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -930,7 +930,7 @@ fn newly_admitted_real_settings_work_is_processed_before_due_idle_reservation() 
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.settled_clock = Some(base + Duration::from_secs(6));
@@ -1061,7 +1061,7 @@ fn eligible_unsent_prompt_waits_for_exact_automatic_retirement_then_delivers_onc
         .command(Command::Prompt {
             session: key.clone(),
             text: "continue after retirement".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.pump();
@@ -1131,7 +1131,7 @@ fn replacing_unsent_prompt_does_not_renew_deadline_before_late_exact_stop() {
         .command(Command::Prompt {
             session: key.clone(),
             text: "first unsent".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.pump();
@@ -1144,7 +1144,7 @@ fn replacing_unsent_prompt_does_not_renew_deadline_before_late_exact_stop() {
         .command(Command::Prompt {
             session: key.clone(),
             text: "latest unsent".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.pump();
@@ -1196,8 +1196,8 @@ fn prompts_wait_for_reserved_retirement_and_foreign_stop_cannot_restart() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Thinking(
-                minipi_api::commands::ThinkingChoice("off".into()),
+            intent: octarium_api::commands::SettingsIntent::Thinking(
+                octarium_api::commands::ThinkingChoice("off".into()),
             ),
         })
         .unwrap();
@@ -1220,7 +1220,7 @@ fn prompts_wait_for_reserved_retirement_and_foreign_stop_cannot_restart() {
             .command(Command::Prompt {
                 session: key.clone(),
                 text: text.into(),
-                mode: minipi_api::commands::PromptMode::Prompt,
+                mode: octarium_api::commands::PromptMode::Prompt,
             })
             .unwrap();
         h.worker.pump();
@@ -1288,8 +1288,8 @@ fn real_settings_failure_precedes_due_idle_and_refuses_prompt_without_restart() 
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Thinking(
-                    minipi_api::commands::ThinkingChoice("off".into()),
+                intent: octarium_api::commands::SettingsIntent::Thinking(
+                    octarium_api::commands::ThinkingChoice("off".into()),
                 ),
             })
             .unwrap();
@@ -1318,7 +1318,7 @@ fn real_settings_failure_precedes_due_idle_and_refuses_prompt_without_restart() 
         let request = issued(&h, "set_thinking_level");
         if !unknown {
             h.trace.lock().unwrap().events.push_back(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: 41,
                 kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -1336,7 +1336,7 @@ fn real_settings_failure_precedes_due_idle_and_refuses_prompt_without_restart() 
             ))
         };
         h.trace.lock().unwrap().events.push_back(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: 41,
             kind,
@@ -1356,7 +1356,7 @@ fn real_settings_failure_precedes_due_idle_and_refuses_prompt_without_restart() 
             .command(Command::Prompt {
                 session: key.clone(),
                 text: "unsent".into(),
-                mode: minipi_api::commands::PromptMode::Prompt,
+                mode: octarium_api::commands::PromptMode::Prompt,
             })
             .unwrap();
         h.worker.run_once();
@@ -1463,7 +1463,7 @@ fn actual_exact_stop_capacity_refuses_idle_before_marking_and_retains_origin() {
                     .command(Command::Prompt {
                         session: key.clone(),
                         text: "capacity prompt".into(),
-                        mode: minipi_api::commands::PromptMode::Prompt,
+                        mode: octarium_api::commands::PromptMode::Prompt,
                     })
                     .unwrap(),
             );
@@ -1594,7 +1594,7 @@ fn late_applied_activity_cannot_reopen_admission_after_idle_reservation() {
         .command(Command::Prompt {
             session: key.clone(),
             text: "cannot reopen".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     let request = late.id().clone();
@@ -1694,7 +1694,7 @@ fn actual_unsent_prompt_and_held_catalog_preserve_original_work_without_quiet_re
         .command(Command::Prompt {
             session: key.clone(),
             text: "held actual prompt".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.settled_clock = Some(base + Duration::from_secs(6));
@@ -1749,7 +1749,7 @@ fn actual_unsent_prompt_and_held_catalog_preserve_original_work_without_quiet_re
         .command(Command::Prompt {
             session: key.clone(),
             text: "held catalog prompt".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     let base = h.now;
@@ -1783,7 +1783,7 @@ fn repair_history(h: &mut Harness, key: &SessionKey) {
         "message":{"role":"user","content":"retained history"}
     }));
     h.trace.lock().unwrap().events.push_back(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: 41,
         kind: RuntimeEventKind::Record(record),
@@ -1972,7 +1972,7 @@ fn repair_actual_history_receipt_survives_real_settings_timeout_and_due_idle() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     let request_id = request.id().clone();

@@ -5,6 +5,6 @@ pub mod navigation;
 pub mod registration;
 pub mod snapshot;
 
-use minipi_domain as domain;
-use minipi_i18n as i18n;
-use minipi_ui_theme as theme;
+use octarium_domain as domain;
+use octarium_i18n as i18n;
+use octarium_ui_theme as theme;

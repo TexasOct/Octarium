@@ -7,11 +7,11 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, Styled as _, StyledText, Subscription,
     TestSupportExt as _, Window, component::StyledExt as _, div, rems, uniform_list,
 };
-use minipi_api::git::GitCommitFile;
-use minipi_component::{clipboard::CopyButton, controls::icon_action};
-use minipi_i18n::message::MessageId;
-use minipi_ui_syntax::{ForegroundHighlights, ReadonlySyntax};
-use minipi_ui_theme::{MaterialTokens, typography};
+use octarium_api::git::GitCommitFile;
+use octarium_component::{clipboard::CopyButton, controls::icon_action};
+use octarium_i18n::message::MessageId;
+use octarium_ui_syntax::{ForegroundHighlights, ReadonlySyntax};
+use octarium_ui_theme::{MaterialTokens, typography};
 
 use super::{
     CommitDiffWindow,
@@ -38,7 +38,7 @@ impl SideSyntax {
             cx.observe(&after, |_, _, cx| cx.notify()),
         ];
         // Lexical language hints only, not native paths or Files authority.
-        let path = |path: &minipi_api::git::GitPath| {
+        let path = |path: &octarium_api::git::GitPath| {
             PathBuf::from(String::from_utf8_lossy(path.as_bytes()).as_ref())
         };
         Self {

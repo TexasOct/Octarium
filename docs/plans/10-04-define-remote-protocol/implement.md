@@ -24,10 +24,10 @@ P1 workers propose bounded test vectors within accepted limits and cannot choose
 ## Planned checks
 
 ```bash
-cargo test -p minipi-protocol --all-targets --locked
-cargo check -p minipi-protocol --all-targets --locked
+cargo test -p octarium-protocol --all-targets --locked
+cargo check -p octarium-protocol --all-targets --locked
 cargo fmt --all -- --check
-cargo clippy -p minipi-protocol --all-targets --all-features --locked -- -D warnings
+cargo clippy -p octarium-protocol --all-targets --all-features --locked -- -D warnings
 ```
 
 Add bounded decoder/property/fuzz cases where they exercise actual parser invariants; do not replace golden compatibility fixtures. This child does not run a remote server. Roll back the schema/mapping batch if compatibility fails and repeat review after material contract changes.
@@ -38,7 +38,7 @@ Add bounded decoder/property/fuzz cases where they exercise actual parser invari
 | --- | --- |
 | P0-C | Decisions recorded in [decisions.md](decisions.md). Envelope implemented in [crates/protocol](../../../crates/protocol/README.md): version/ALPN, 12-byte header, bounded codec, limit negotiation, the `Hello`/`Ready`/`Refuse` handshake and the operation envelope (`RequestId`, `OperationName`, `Outcome`, `OperationResult`, `CancelRequest`), with 27 unit tests |
 | P1-C | Frame and codec invariants covered by the envelope tests; fragmented/coalesced streams stay a transport concern in [crates/transport](../../../crates/transport/README.md), whose bounded memory duplex exercises `connect`/`accept` |
-| P2-C (client half) | Connection layer in [apps/minipi-client](../../../apps/minipi-client/README.md): `Connection::open` over the `connect_with` handshake, typed send/receive bounded by the negotiated limits, 4 duplex tests (round trip, local oversize refusal with the lane open, server refusal, typed payload) |
+| P2-C (client half) | Connection layer in [apps/octarium-client](../../../apps/octarium-client/README.md): `Connection::open` over the `connect_with` handshake, typed send/receive bounded by the negotiated limits, 4 duplex tests (round trip, local oversize refusal with the lane open, server refusal, typed payload) |
 | P1-S, P1-F, P2-I, P3-G | Not started: session and file DTOs, golden fixtures, the API-to-wire mapping and the TCP/QUIC channel maps |
 
 AC-P1 through AC-P5 stay open. The envelope alone is not an accepted protocol:

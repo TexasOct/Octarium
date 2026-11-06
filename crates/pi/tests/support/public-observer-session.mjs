@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 
-const config = JSON.parse(fs.readFileSync(process.env.MINIPI_OBSERVER_FIXTURE_CONFIG, "utf8"));
+const config = JSON.parse(fs.readFileSync(process.env.OCTARIUM_OBSERVER_FIXTURE_CONFIG, "utf8"));
 const { sdk, installed, root, bridge, provider, scenario, deadline } = config;
 const sdkModule = await import(pathToFileURL(join(sdk, "dist/index.js")).href);
 const { AuthStorage } = await import(pathToFileURL(join(sdk, "dist/core/auth-storage.js")).href);
@@ -37,19 +37,19 @@ const uiContext = { setWidget: (key, lines) => widgets.push({ key, lines }), not
   setWorkingMessage: () => {}, setWorkingVisible: () => {}, setWorkingIndicator: () => {}, setHiddenThinkingLabel: () => {},
   setFooter: () => {}, setHeader: () => {}, setTitle: () => {}, getEditorText: () => "" };
 const latest = (key, prefix) => widgets.filter(w => w.key === key && w.lines).map(w => JSON.parse(w.lines[0].slice(prefix.length))).at(-1);
-const snapshot = () => latest("minipi-subagents", "MINIPI_SUBAGENTS_JSON:");
+const snapshot = () => latest("octarium-subagents", "OCTARIUM_SUBAGENTS_JSON:");
 const captures = () => {
   const collect = nodes => nodes.flatMap(node => [node, ...collect(node.children ?? [])]);
   return collect(snapshot()?.roots ?? []).filter(node => node.identity?.providerId === "pi-session-observer");
 };
 const liveness = () => globalThis[Symbol.for("@agegr/pi-web/session-liveness/v1")]
-  [Symbol.for("minipi.session-liveness.host/v1")].sample(session.sessionManager.getSessionId());
+  [Symbol.for("octarium.session-liveness.host/v1")].sample(session.sessionManager.getSessionId());
 let requestSequence = 0;
 async function inspect(node) {
   const target = { ...node.identity, epoch: snapshot().epoch };
   const requestId = `actual-sdk-${++requestSequence}`;
-  await session.prompt("/minipi-subagents-inspect " + Buffer.from(JSON.stringify({ requestId, target })).toString("base64url"));
-  const detail = latest("minipi-subagents-inspect", "MINIPI_SUBAGENTS_INSPECT_JSON:");
+  await session.prompt("/octarium-subagents-inspect " + Buffer.from(JSON.stringify({ requestId, target })).toString("base64url"));
+  const detail = latest("octarium-subagents-inspect", "OCTARIUM_SUBAGENTS_INSPECT_JSON:");
   assert.equal(detail?.requestId, requestId, "inspection belongs to this original request");
   assert.deepEqual(detail.target, target);
   assert.equal(detail.history.sessionId, node.identity.runId);
@@ -89,7 +89,7 @@ try {
   const require = createRequire(join(installed, "bundle/index.js"));
   const { registerRequiredChildExtensions } = await import(pathToFileURL(require.resolve("pi-subagents/required-child-extensions")).href);
   assert.throws(() => registerRequiredChildExtensions({ sessionId: session.sessionManager.getSessionId(), extensions: [{ id: "duplicate", path: provider }] }), /already|registered|one /i);
-  assert.equal(globalThis[Symbol.for("minipi.subagents.preload.v1")], undefined);
+  assert.equal(globalThis[Symbol.for("octarium.subagents.preload.v1")], undefined);
   const model = runtime.getModel("observer-fixture", "parent"); assert.ok(model);
   await session.setModel(model, { persist: false });
   prompt = session.prompt("Delegate once", { expandPromptTemplates: false });
@@ -140,12 +140,12 @@ try {
   }
   await until(() => !liveness().active, "registered native liveness quiescent");
   await until(() => captures().every(node => node.freshness === "disconnected"), "retained captures disconnected after child shutdown");
-  assert.ok(statuses.some(status => status.key === "minipi-session-liveness"));
+  assert.ok(statuses.some(status => status.key === "octarium-session-liveness"));
   assert.deepEqual(errors, []);
   fs.writeFileSync(config.report, JSON.stringify({ scenario, sdkVersion: JSON.parse(fs.readFileSync(join(sdk, "package.json"))).version,
     producerVersion: JSON.parse(fs.readFileSync(join(installed, "package.json"))).version,
     captures: captures().length, nativeParentSettlements: lifecycle.length, runnerClosed: scenario !== "foreground", passed: true }), { mode: 0o600 });
-  console.log(`MINIPI_PUBLIC_OBSERVER:${scenario}:ok`);
+  console.log(`OCTARIUM_PUBLIC_OBSERVER:${scenario}:ok`);
 } finally {
   // Release only fixture computations, never synthetic execution/observer facts.
   for (const name of ["child", "grandchild"]) fs.writeFileSync(join(root, `${name}.release`), "cleanup", { mode: 0o600 });

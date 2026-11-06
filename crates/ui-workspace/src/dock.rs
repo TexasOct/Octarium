@@ -6,7 +6,7 @@ use gpui_kit::{
     component::dock::{BasePanelView, DockArea, DockAreaState},
 };
 pub use material::{MaterialCallbacks, MaterialIntent};
-use minipi_domain::workspace::WorkspaceTabKey;
+use octarium_domain::workspace::WorkspaceTabKey;
 
 use crate::registration::PanelRegistry;
 pub mod material;
@@ -101,14 +101,14 @@ impl WorkspaceDockHandle {
     pub fn terminal_slots(
         &self,
         cx: &App,
-    ) -> std::collections::HashMap<minipi_domain::workspace::WorkspaceTerminalId, bool> {
+    ) -> std::collections::HashMap<octarium_domain::workspace::WorkspaceTerminalId, bool> {
         terminal_slots_from_state(&self.capture(cx))
     }
     /// Checks the current mounted center before opening a retained resource.
     /// Registry entries and previously captured snapshots are not live slots.
     pub fn contains_slot(&self, key: &WorkspaceTabKey, cx: &App) -> bool {
         use gpui_kit::component::dock::{DockPlacement, PanelInfo};
-        use minipi_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
+        use octarium_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
         let area = self.area.read(cx);
         area.layout(DockPlacement::Center).is_some_and(|tree| {
             tree.panels().any(|id| {
@@ -297,11 +297,11 @@ impl WorkspaceDockHandle {
 
 fn terminal_slots_from_state(
     state: &DockAreaState,
-) -> std::collections::HashMap<minipi_domain::workspace::WorkspaceTerminalId, bool> {
+) -> std::collections::HashMap<octarium_domain::workspace::WorkspaceTerminalId, bool> {
     use std::collections::HashMap;
 
     use gpui_kit::component::dock::{PanelInfo, PanelState};
-    use minipi_domain::workspace::{
+    use octarium_domain::workspace::{
         DecodedPanelPayload, TERMINAL_PANEL_NAME, WorkspacePanelPayload, WorkspaceTerminalId,
         decode_panel_payload,
     };

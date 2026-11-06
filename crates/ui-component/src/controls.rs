@@ -6,9 +6,9 @@ use gpui_kit::{
     },
     rems,
 };
-use minipi_ui_theme::{MaterialTokens, shape, spacing};
+use octarium_ui_theme::{MaterialTokens, shape, spacing};
 
-/// Standard MiniPi command. Keep Kit variants, sizes and focus behavior while
+/// Standard Octarium command. Keep Kit variants, sizes and focus behavior while
 /// giving every feature the same product-owned control silhouette.
 #[inline]
 pub fn button(id: impl Into<ElementId>) -> Button {
@@ -148,9 +148,9 @@ pub fn chrome_icon_action(
     let label = label.into();
     let icon: Icon = icon.into();
     quiet_action(id)
-        .size(minipi_ui_theme::typography::CHROME_CONTROL_HEIGHT)
+        .size(octarium_ui_theme::typography::CHROME_CONTROL_HEIGHT)
         .p_0()
-        .child(icon.size(minipi_ui_theme::typography::CHROME_ICON))
+        .child(icon.size(octarium_ui_theme::typography::CHROME_ICON))
         .tooltip(label.clone())
         .accessibility_label(label)
 }

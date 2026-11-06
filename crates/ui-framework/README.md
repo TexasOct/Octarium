@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-framework` wraps the live Kit Dock and normal Root/window host. It
+`octarium-ui-framework` wraps the live Kit Dock and normal Root/window host. It
 owns generic panel registration, identity, lossless layout conversion, restore
 correlation, presentation and exact close admission. Feature acquisition,
 dirty-state decisions, persistence and shutdown stay with callers.
@@ -41,7 +41,7 @@ close through its [native close flow](../ui-app/src/app/native.rs).
 [ui-shell](../ui-shell/README.md) presents shell slots, chrome and notices. File
 and terminal adapters are indexed in [ui-files](../ui-files/README.md) and
 [ui-terminal](../ui-terminal/README.md). Platform launch remains with
-[the desktop binary](../../apps/minipi-desktop/README.md).
+[the desktop binary](../../apps/octarium-desktop/README.md).
 
 For shared appearance, follow [ui-theme](../ui-theme/README.md) and the
 the [style contract](../../docs/spec/ui/ui-style-system.md). Page implementation follows
@@ -65,15 +65,15 @@ uses the [design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL
 - [architecture.rs](tests/architecture.rs) guards
   declared dependency direction; [ui_architecture.rs](tests/ui_architecture.rs)
   scans UI source conventions, including the single-owner application shortcut
-  registry (`minipi_component::shortcuts`). These are narrower than Cargo
+  registry (`octarium_component::shortcuts`). These are narrower than Cargo
   resolution/native evidence.
 
 Use the [root README](../../README.md) for authoritative policy:
 
 ```sh
-cargo check -p minipi-ui-framework --all-targets --locked --offline
-cargo test -p minipi-ui-framework --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-framework --doc --locked --offline
+cargo check -p octarium-ui-framework --all-targets --locked --offline
+cargo test -p octarium-ui-framework --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-framework --doc --locked --offline
 ```
 
 The guide's compiled example and virtual controls are bounded evidence; they do

@@ -21,7 +21,7 @@ pub(super) struct StartAttempt {
     pub workspace: std::path::PathBuf,
     pub root: std::path::PathBuf,
     pub source: Option<std::path::PathBuf>,
-    pub selection: minipi_agent_protocol::RecordedSelection,
+    pub selection: octarium_agent_protocol::RecordedSelection,
     pub result: Result<u64, String>,
 }
 
@@ -32,7 +32,7 @@ pub(super) struct FakeRuntime {
     pub(super) reserved: HashMap<SessionId, u64>,
     next_generation: u64,
     pub(super) start_calls: usize,
-    pub(super) startup_selections: Vec<(SessionId, minipi_agent_protocol::RecordedSelection)>,
+    pub(super) startup_selections: Vec<(SessionId, octarium_agent_protocol::RecordedSelection)>,
     pub(super) start_error: Option<String>,
     pub(super) start_attempts: Vec<StartAttempt>,
     next_request: u64,
@@ -100,7 +100,7 @@ impl FakeRuntime {
         workspace: &Path,
         session_root: &Path,
         session_file: Option<&Path>,
-        selection: &minipi_agent_protocol::RecordedSelection,
+        selection: &octarium_agent_protocol::RecordedSelection,
     ) -> anyhow::Result<u64> {
         self.startup_selections
             .push((session_id.clone(), selection.clone()));

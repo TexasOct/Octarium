@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use minipi_domain::SessionId;
+use octarium_domain::SessionId;
 
 use crate::{NativeSessionRef, RecordedSelection};
 

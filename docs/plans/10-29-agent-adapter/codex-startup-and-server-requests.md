@@ -6,7 +6,7 @@
 第二轮由两个实现子代理分别修复发送归属和操作展示，在当前工作区的隔离副本中
 交付差异，主会话负责合入、修复前后测试和独立审查。
 核对对象为本机 `codex-cli 0.165.0`，并用该二进制执行
-`codex app-server generate-json-schema --out /tmp/minipi-codex-p2-schema`。
+`codex app-server generate-json-schema --out /tmp/octarium-codex-p2-schema`。
 协议判断采用对应 `rust-v0.165.0` 源码；在线文档只作导航，不能替代版本匹配。
 
 本记录补充 [既有验证记录](codex-verification.md) 和
@@ -87,7 +87,7 @@ Codex 的 commandActions 映射为读取、列目录、搜索或执行，保留�
 ## 截图中的 hook 超时
 
 `hook timed out after 10s` 与版本匹配源码的 hook runner 原生错误一致，不是
-MiniPi 的 RPC 超时。`PreToolUse` 的 timeout/error 路径保留 `should_block=false`；
+Octarium 的 RPC 超时。`PreToolUse` 的 timeout/error 路径保留 `should_block=false`；
 工具可能继续执行。普通 command hook 未配置 timeout 时默认值为 600 秒，
 不是 10 秒；部分生命周期事件另有更短限制。
 
@@ -106,7 +106,7 @@ MiniPi 的 RPC 超时。`PreToolUse` 的 timeout/error 路径保留 `should_bloc
 
 - 首发组合竞态：修复前确定性失败（精确 StaleRevision），修复后通过。
 - resolution 生命周期：修复前失败；适配后 numeric/string ID 控制通过。
-- `cargo nextest run -p minipi-backend --lib -E 'test(extension_resolution) | test(prompt_ownership)' --locked --offline`：15/15。
+- `cargo nextest run -p octarium-backend --lib -E 'test(extension_resolution) | test(prompt_ownership)' --locked --offline`：15/15。
 - Domain/Backend/Codex 的 lib、app_server、backend_registration 合并回归：
   初次合并回归 1063 passed；补充待写回复控制后的回归 1064 passed。
   加入重启 token 控制后最终以 `-j 1 --no-fail-fast` 合并验证：
@@ -139,13 +139,13 @@ MiniPi 的 RPC 超时。`PreToolUse` 的 timeout/error 路径保留 `should_bloc
   这些控制使用隔离配置及本地脚本 provider，不依赖用户凭据或外部模型。
 - 完整工作区测试在初次合入版本运行，2876 passed、4 failed、4 ignored。
   四项失败均在第一轮记录中出现过；未单独证明它们在用户改动前的基线状态：
-  `apps/minipi-desktop/src/startup/navigation/tests.rs:114` 的 registry 断言；
-  `apps/minipi-desktop/tests/capture/codex.rs:238` 的冷恢复成功断言；
-  `apps/minipi-desktop/tests/recovery.rs:176` 的 `addressed generation is no longer active`；
+  `apps/octarium-desktop/src/startup/navigation/tests.rs:114` 的 registry 断言；
+  `apps/octarium-desktop/tests/capture/codex.rs:238` 的冷恢复成功断言；
+  `apps/octarium-desktop/tests/recovery.rs:176` 的 `addressed generation is no longer active`；
   `crates/ui-text/src/markdown/tests/table_copy.rs:94` 的跨行复制内容断言。
   独立审查后的修正另外完成上述最终 141 项、集成和静态检查，未将全工作区标记为通过。
-- `cargo build --bin minipi-ui --locked --offline` 成功，最新本地调试程序位于
-  `target/debug/minipi-ui`。未替换发行包，未做真实桌面窗口点击验收；原生 hook
+- `cargo build --bin octarium-ui --locked --offline` 成功，最新本地调试程序位于
+  `target/debug/octarium-ui`。未替换发行包，未做真实桌面窗口点击验收；原生 hook
   10 秒超时的现场配置和具体阻塞源仍缺少证据，未修改或隐藏该失败。
 
 ## 第三轮：hook 更新与后台命令回执
@@ -188,17 +188,17 @@ Failed、同 ID 一行、实际命令继续执行，以及回合结束后的真�
 -- --test-threads=1` 结束，汇总 2883 passed、6 failed、5 ignored，不能标记为通过。
 六项失败为：
 
-- `apps/minipi-desktop/src/startup/navigation/tests.rs:114`：registry session 断言。
-- `apps/minipi-desktop/tests/capture/codex.rs:238`：冷恢复成功断言。
-- `apps/minipi-desktop/tests/recovery.rs:176`：`client-state encoding failed: addressed generation is no longer active`。
+- `apps/octarium-desktop/src/startup/navigation/tests.rs:114`：registry session 断言。
+- `apps/octarium-desktop/tests/capture/codex.rs:238`：冷恢复成功断言。
+- `apps/octarium-desktop/tests/recovery.rs:176`：`client-state encoding failed: addressed generation is no longer active`。
 - `crates/pi/tests/architecture.rs:14`：要求 `src/runtime.rs` 不存在。
 - `crates/ui-app/src/app/tests/selected_controls.rs:3084`：foreign owner 应拒绝的断言。
 - `crates/ui-text/src/markdown/tests/table_copy.rs:94`：跨行复制得到 `ther`，预期 `ther\nalp`。
 
 其中桌面三项和跨行复制在前轮记录中也失败；Pi 架构和 foreign owner 两项本轮
 全量运行失败，未做干净基线归因。上述失败未通过修改无关源码或测试预期消除。
-`cargo build --bin minipi-ui --locked --offline` 成功，最新调试程序为
-`target/debug/minipi-ui`；没有替换发行包或完成真实桌面窗口点击验收。
+`cargo build --bin octarium-ui --locked --offline` 成功，最新调试程序为
+`target/debug/octarium-ui`；没有替换发行包或完成真实桌面窗口点击验收。
 
 ## 一手来源
 

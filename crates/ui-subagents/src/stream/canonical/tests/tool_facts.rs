@@ -1,4 +1,4 @@
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -7,8 +7,8 @@ use minipi_domain::session::{
 
 use super::*;
 
-fn call(name: &str) -> minipi_domain::TimelineItem {
-    minipi_domain::TimelineItem::HistoryMessage(NormalizedMessage::new(
+fn call(name: &str) -> octarium_domain::TimelineItem {
+    octarium_domain::TimelineItem::HistoryMessage(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {
             id: "call".into(),
@@ -31,7 +31,7 @@ fn evidence(name: &str) -> ChildMessageEvidence {
                 final_output: true,
             },
             SessionEvent::ToolEnd {
-                state: minipi_domain::session::activity::ActivityState::Succeeded,
+                state: octarium_domain::session::activity::ActivityState::Succeeded,
                 tool_call_id: "call".into(),
                 tool_name: name.into(),
                 result: json!({}),

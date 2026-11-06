@@ -100,7 +100,7 @@ impl RetainedTextState {
         &mut self,
         identity: Option<&GlobalElementId>,
         source: &SharedString,
-        highlights: &minipi_ui_syntax::ForegroundHighlights,
+        highlights: &octarium_ui_syntax::ForegroundHighlights,
         copy_source: &SharedString,
         window: &mut Window,
         cx: &mut App,
@@ -249,12 +249,12 @@ pub(super) fn test_shared_state(
 pub struct RetainedText {
     key: String,
     source: SharedString,
-    highlights: minipi_ui_syntax::ForegroundHighlights,
+    highlights: octarium_ui_syntax::ForegroundHighlights,
 }
 impl RetainedText {
     pub(crate) fn with_highlights(
         mut self,
-        highlights: minipi_ui_syntax::ForegroundHighlights,
+        highlights: octarium_ui_syntax::ForegroundHighlights,
     ) -> Self {
         self.highlights = highlights;
         self
@@ -290,7 +290,7 @@ struct RetainedTextElement {
     source: SharedString,
     copy_source: SharedString,
     state: Entity<RetainedTextState>,
-    highlights: minipi_ui_syntax::ForegroundHighlights,
+    highlights: octarium_ui_syntax::ForegroundHighlights,
 }
 
 impl IntoElement for RetainedTextElement {

@@ -8,7 +8,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_ui_theme::{MaterialTokens, shape, typography};
+use octarium_ui_theme::{MaterialTokens, shape, typography};
 
 #[derive(Default)]
 struct Confirmation {

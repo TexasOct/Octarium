@@ -55,12 +55,12 @@ validation artifacts, not portable production receipts.
 ## Original branch full-workspace limitations
 
 The requested ordinary workspace test command was attempted and failed at
-`minipi-desktop`'s
+`octarium-desktop`'s
 `startup::navigation::tests::native_menu_controls::navigation_real_native_empty_menu_registers_renames_and_selects_original_activated_store`.
 Failures included native-menu settlement and file-watcher/test-scheduler thread
 checks. A later `--no-fail-fast` log recorded 2,609 standard-harness passes,
 2 failures and 3 ignored tests: that desktop test and
-`minipi-ui-framework --test ui_architecture`'s
+`octarium-ui-framework --test ui_architecture`'s
 `ui_uses_modules_without_implementation_includes`, which rejects the unchanged
 `ui-syntax/src/bundled.rs` include. Those files are not modified here.
 
@@ -75,7 +75,7 @@ claimed, and no unrelated failures were repaired or hidden.
 ## Adoption and remaining acceptance
 
 No global plugin installation, settings change, existing process restart,
-commit or merge was performed. Rebuild MiniPi from this branch and start a
+commit or merge was performed. Rebuild Octarium from this branch and start a
 **fresh Pi runtime** to adopt the new in-memory observation adapter. Existing
 running captures cannot retroactively gain final-leaf or loss-identity evidence.
 The existing files survive; this change does not rewrite old sessions or silently

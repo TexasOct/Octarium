@@ -16,7 +16,7 @@ implementation behind it, without weakening what Pi can do.
 
 In scope:
 
-- one contract crate (`minipi-agent-protocol`) for identities, capabilities, intents,
+- one contract crate (`octarium-agent-protocol`) for identities, capabilities, intents,
   events, refusals and the three runtime ports;
 - Pi as the first implementation, capability-honest;
 - backend and UI consuming the contract, never an implementation crate;
@@ -32,7 +32,7 @@ Out of scope for this effort:
 
 ## Success criteria
 
-1. `backend` and `ui-*` normal/build graphs contain no dependency on `minipi-pi`;
+1. `backend` and `ui-*` normal/build graphs contain no dependency on `octarium-pi`;
    an architecture test enforces it. Explicit dev adapter fixtures are allowed.
 2. Pi's observable behaviour is unchanged: the existing contract suites
    (queue control, first prompt, extension replies, saved opening, subagent

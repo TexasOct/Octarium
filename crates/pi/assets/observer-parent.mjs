@@ -80,7 +80,7 @@ function childEntry(grant) {
     new URL("./observer-child.mjs", import.meta.url),
     "utf8",
   );
-  const root = join(homedir(), ".cache", "minipi");
+  const root = join(homedir(), ".cache", "octarium");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const cache = join(root, "observer-extensions");
   privateDirectory(cache);
@@ -264,7 +264,7 @@ export default function parentObserver(pi, registerChildren) {
         process.platform !== "win32" && Buffer.byteLength(tmpdir()) > 50
           ? "/tmp"
           : tmpdir();
-      directory = fs.mkdtempSync(join(temporary, "minipi-observer-"));
+      directory = fs.mkdtempSync(join(temporary, "octarium-observer-"));
       fs.chmodSync(directory, 0o700);
       endpoint = join(directory, "events.sock");
       const grant = { endpoint, owner: owner(), token };

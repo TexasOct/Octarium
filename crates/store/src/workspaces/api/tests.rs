@@ -2,8 +2,8 @@
 
 use std::fs;
 
-use minipi_api::BackendId;
-use minipi_domain::{
+use octarium_api::BackendId;
+use octarium_domain::{
     SessionId,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
@@ -18,7 +18,7 @@ fn backend_id() -> BackendId {
 
 #[test]
 fn native_launch_authority_survives_unrelated_writes_but_not_membership_aba() {
-    use minipi_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
 
     use crate::persistence::SessionBinding;
     for recreate in [false, true] {
@@ -92,7 +92,7 @@ fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     assert_eq!(persisted.revision, u64::MAX);
     assert_eq!(persisted.workspaces[&definition.id], definition);
     let error = adapter.update_workspace(original).unwrap_err();
-    assert_eq!(error.code, minipi_api::ErrorCode::Rejected);
+    assert_eq!(error.code, octarium_api::ErrorCode::Rejected);
     assert!(error.detail.contains("RevisionExhausted"));
     assert_eq!(fs::read(&path).unwrap(), before);
     assert!(adapter.snapshot().workspaces.contains(&definition));
@@ -117,7 +117,7 @@ fn register_project_with_workspace(
     display_name: &str,
     description: Option<String>,
 ) -> WorkspaceDefinition {
-    let minipi_api::commands::CommandResult::ProjectRegistered(project) = adapter
+    let octarium_api::commands::CommandResult::ProjectRegistered(project) = adapter
         .register_project(root, display_name.into(), description)
         .unwrap()
     else {
@@ -187,9 +187,9 @@ fn captured_registry_batch_second_member_aba_and_new_member_delete_nothing() {
         assert_eq!(
             failure.error.code,
             if mutation == "incomplete" {
-                minipi_api::ErrorCode::InvalidInput
+                octarium_api::ErrorCode::InvalidInput
             } else {
-                minipi_api::ErrorCode::StaleRevision
+                octarium_api::ErrorCode::StaleRevision
             }
         );
         assert_eq!(
@@ -274,7 +274,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
             .unwrap_err()
             .error
             .code,
-        minipi_api::ErrorCode::StaleRevision
+        octarium_api::ErrorCode::StaleRevision
     );
     assert_eq!(
         fs::read(paths.backend_state_path("batch-success")).unwrap(),
@@ -298,7 +298,7 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
             backend_id: backend_id(),
             project_order: vec![first.project_id.clone()],
             workspace_order: vec![default_b.id.clone(), replacement.id.clone()],
-            active_workspace: Some(minipi_api::WorkspaceKey {
+            active_workspace: Some(octarium_api::WorkspaceKey {
                 backend: backend_id(),
                 workspace: replacement.id.clone(),
             }),
@@ -313,12 +313,12 @@ fn captured_registry_batch_client_success_one_revision_receipt_and_recreation() 
             .with_removal_receipt(&receipt, || called.set(true))
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::StaleRevision
+        octarium_api::ErrorCode::StaleRevision
     );
     assert!(!called.get());
     assert_eq!(
         adapter.remove_captured(batch).unwrap_err().error.code,
-        minipi_api::ErrorCode::StaleRevision
+        octarium_api::ErrorCode::StaleRevision
     );
     assert!(adapter.snapshot().workspaces.contains(&replacement));
     assert!(adapter.snapshot().workspaces.contains(&default_b));
@@ -344,12 +344,12 @@ fn captured_registry_real_contention_refuses_before_write_without_queue() {
     let before = fs::read(paths.backend_state_path("batch-busy")).unwrap();
     let guard = adapter.state.lock().unwrap();
     let failure = adapter.remove_captured(batch.clone()).unwrap_err();
-    assert_eq!(failure.error.code, minipi_api::ErrorCode::Busy);
+    assert_eq!(failure.error.code, octarium_api::ErrorCode::Busy);
     assert!(!failure.effect_uncertain);
     drop(guard);
     let guard = crate::persistence::SPLIT_STORE_WRITE_LOCK.lock().unwrap();
     let failure = adapter.remove_captured(batch).unwrap_err();
-    assert_eq!(failure.error.code, minipi_api::ErrorCode::Busy);
+    assert_eq!(failure.error.code, octarium_api::ErrorCode::Busy);
     assert!(!failure.effect_uncertain);
     drop(guard);
     assert_eq!(
@@ -376,7 +376,7 @@ fn captured_registry_real_write_failure_preserves_attempt_uncertainty() {
     fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
     let failure = adapter.remove_captured(batch).unwrap_err();
     fs::set_permissions(parent, permissions).unwrap();
-    assert_eq!(failure.error.code, minipi_api::ErrorCode::WriteFailed);
+    assert_eq!(failure.error.code, octarium_api::ErrorCode::WriteFailed);
     assert!(failure.effect_uncertain);
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(adapter.snapshot().workspaces.len(), 1);
@@ -398,7 +398,7 @@ fn captured_registry_empty_project_and_original_deadline_are_exact() {
     expired.deadline = std::time::Instant::now();
     let before = fs::read(paths.backend_state_path("batch-empty")).unwrap();
     let error = adapter.remove_captured(expired).unwrap_err();
-    assert_eq!(error.error.code, minipi_api::ErrorCode::DeadlineExceeded);
+    assert_eq!(error.error.code, octarium_api::ErrorCode::DeadlineExceeded);
     assert!(!error.effect_uncertain);
     assert_eq!(
         fs::read(paths.backend_state_path("batch-empty")).unwrap(),
@@ -428,7 +428,7 @@ fn captured_registry_refuses_client_reference_reintroduced_after_ack() {
             backend_id: backend_id(),
             project_order: vec![],
             workspace_order: batch.workspaces.clone(),
-            active_workspace: Some(minipi_api::WorkspaceKey {
+            active_workspace: Some(octarium_api::WorkspaceKey {
                 backend: backend_id(),
                 workspace: batch.workspaces[0].clone(),
             }),
@@ -438,7 +438,7 @@ fn captured_registry_refuses_client_reference_reintroduced_after_ack() {
     let client = fs::read(paths.client_state_path("batch-client")).unwrap();
     let backend = fs::read(paths.backend_state_path("batch-client")).unwrap();
     let failure = adapter.remove_captured(batch).unwrap_err();
-    assert_eq!(failure.error.code, minipi_api::ErrorCode::StaleRevision);
+    assert_eq!(failure.error.code, octarium_api::ErrorCode::StaleRevision);
     assert!(!failure.effect_uncertain);
     assert_eq!(
         fs::read(paths.client_state_path("batch-client")).unwrap(),
@@ -461,7 +461,7 @@ fn registry_mutation_persists_before_the_identity_is_returned() {
     let result = adapter
         .register_project(project_root.clone(), "Project".into(), None)
         .unwrap();
-    let minipi_api::commands::CommandResult::ProjectRegistered(project) = result else {
+    let octarium_api::commands::CommandResult::ProjectRegistered(project) = result else {
         panic!("expected a registered project");
     };
     assert_eq!(project.display_name, "Project");
@@ -586,7 +586,7 @@ fn workspace_registration_and_session_assignment_are_scoped() {
     let project_root = dir.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let (adapter, _paths) = open(dir.path(), "gen-one");
-    let minipi_api::commands::CommandResult::ProjectRegistered(project) = adapter
+    let octarium_api::commands::CommandResult::ProjectRegistered(project) = adapter
         .register_project(project_root, "Project".into(), None)
         .unwrap()
     else {
@@ -602,7 +602,7 @@ fn workspace_registration_and_session_assignment_are_scoped() {
             session_ids: vec![],
         })
         .unwrap();
-    let minipi_api::commands::CommandResult::WorkspaceRegistered(key) = result else {
+    let octarium_api::commands::CommandResult::WorkspaceRegistered(key) = result else {
         panic!("expected a registered workspace");
     };
     assert_eq!(key.backend, backend_id());
@@ -630,7 +630,7 @@ fn cloned_registry_scopes_share_committed_records_and_rejected_mutations() {
     let (authority, paths) = open(dir.path(), "gen-shared");
     let first = authority.clone();
     let second = authority.clone();
-    let minipi_api::commands::CommandResult::ProjectRegistered(project) = first
+    let octarium_api::commands::CommandResult::ProjectRegistered(project) = first
         .register_project(root, "Shared project".into(), None)
         .unwrap()
     else {
@@ -646,7 +646,7 @@ fn cloned_registry_scopes_share_committed_records_and_rejected_mutations() {
     };
     let result = second.register_workspace(definition.clone()).unwrap();
     assert!(matches!(result,
-        minipi_api::commands::CommandResult::WorkspaceRegistered(ref key)
+        octarium_api::commands::CommandResult::WorkspaceRegistered(ref key)
             if key.workspace == id && key.backend == backend_id()));
     assert_eq!(first.registered(&id).unwrap().0, definition);
     let session = SessionId::new("shared-original-session");
@@ -690,7 +690,7 @@ fn concurrent_registry_scopes_keep_both_original_mutation_results() {
         })
     });
     let projects = workers.map(|worker| {
-        let minipi_api::commands::CommandResult::ProjectRegistered(project) =
+        let octarium_api::commands::CommandResult::ProjectRegistered(project) =
             worker.join().unwrap().unwrap()
         else {
             panic!("expected original project registration result");

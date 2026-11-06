@@ -1,4 +1,4 @@
-use minipi_domain::session::message::{MessageRole, MessageVisibility};
+use octarium_domain::session::message::{MessageRole, MessageVisibility};
 use serde_json::json;
 
 use super::*;
@@ -123,7 +123,7 @@ fn realistic_history_batch_decodes_known_and_future_entries() {
 
 #[test]
 fn only_saved_wrapper_branches_authorize_semantic_reconciliation() {
-    use minipi_domain::session::message::HistoryReconciliation;
+    use octarium_domain::session::message::HistoryReconciliation;
     for kind in ["custom_message", "branch_summary", "compaction"] {
         let raw = json!({"type":kind,"id":"wrapper","content":"body","summary":"body"});
         let entry = decode_session_entry(raw.clone());

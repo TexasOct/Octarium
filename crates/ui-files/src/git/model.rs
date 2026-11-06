@@ -3,8 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use minipi_api::git::{GitChange, GitObservation, GitPath, GitSnapshot};
-use minipi_domain::workspace::WorkspaceFileId;
+use octarium_api::git::{GitChange, GitObservation, GitPath, GitSnapshot};
+use octarium_domain::workspace::WorkspaceFileId;
 
 use super::changes::ChangeRow;
 use crate::navigator::GitDecoration;
@@ -29,7 +29,7 @@ pub(crate) enum GitTone {
     Deleted,
 }
 impl GitTone {
-    pub(crate) fn color(self, tokens: &minipi_ui_theme::MaterialTokens) -> gpui_kit::Hsla {
+    pub(crate) fn color(self, tokens: &octarium_ui_theme::MaterialTokens) -> gpui_kit::Hsla {
         match self {
             Self::Added => tokens.success,
             Self::Modified => tokens.warning,
@@ -50,8 +50,8 @@ pub(crate) fn tone(change: GitChange, conflict: bool) -> Option<GitTone> {
         GitChange::Unchanged => None,
     }
 }
-pub(super) fn description(change: GitChange) -> minipi_i18n::message::MessageId {
-    use minipi_i18n::message::MessageId as M;
+pub(super) fn description(change: GitChange) -> octarium_i18n::message::MessageId {
+    use octarium_i18n::message::MessageId as M;
     match change {
         GitChange::Added => M::GitAdded,
         GitChange::Deleted => M::GitDeleted,

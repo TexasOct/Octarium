@@ -1,4 +1,4 @@
-use minipi_agent_protocol::{AgentLaunchRequest, ThinkingLevel};
+use octarium_agent_protocol::{AgentLaunchRequest, ThinkingLevel};
 use serde_json::json;
 
 use super::*;
@@ -14,7 +14,7 @@ fn event(kind: RuntimeEventKind) -> RuntimeEvent {
     RuntimeEvent {
         session_id: SessionId::new("owner"),
         generation: 9,
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         kind,
     }
 }
@@ -64,7 +64,7 @@ fn accepted_operation_decodes_commandless_and_mislabelled_answers_without_losing
 #[test]
 fn foreign_liveness_is_rejected_before_identity_erasing_domain_conversion() {
     let incoming = event(RuntimeEventKind::Record(decode_record(
-        json!({"type":"extension_ui_request","method":"setStatus","statusKey":"minipi-session-liveness","statusText":json!({"kind":"minipi.session-liveness","version":1,"sessionId":"foreign","active":false,"subagentsRegistered":true}).to_string()}),
+        json!({"type":"extension_ui_request","method":"setStatus","statusKey":"octarium-session-liveness","statusText":json!({"kind":"octarium.session-liveness","version":1,"sessionId":"foreign","active":false,"subagentsRegistered":true}).to_string()}),
     )));
     assert!(
         matches!(&incoming.kind, RuntimeEventKind::Record(DecodedRecord::Event(pi)) if matches!(pi.as_ref(), PiEvent::SessionLiveness { .. }))
@@ -159,7 +159,7 @@ fn canonical_pi_start_refuses_foreign_native_reference_before_process_start() {
     let mut host = RuntimeSupervisor::new(directory.path().join("must-not-spawn"));
     let id = SessionId::new("opaque-owner");
     let request = AgentLaunchRequest::new(id.clone(), directory.path()).resuming(
-        minipi_agent_protocol::NativeSessionRef::opaque("memory", "thread:雪"),
+        octarium_agent_protocol::NativeSessionRef::opaque("memory", "thread:雪"),
     );
     let error = AgentRuntimeHost::start(&mut host, request).unwrap_err();
     assert!(
@@ -176,7 +176,7 @@ fn canonical_pi_start_refuses_foreign_native_reference_before_process_start() {
 fn command_inventory_is_typed_and_observation_preserves_native_owner_for_routing() {
     let result = normalize_response(
         response(
-            json!({"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}}),
+            json!({"type":"response","command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}}),
         ),
         Some("get_commands"),
     );
@@ -188,16 +188,16 @@ fn command_inventory_is_typed_and_observation_preserves_native_owner_for_routing
         matches!(result.payload, ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.inspect && !inventory.subagents.steer)
     );
     let incoming = event(RuntimeEventKind::Record(decode_record(
-        json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"minipi-subagents-control","widgetLines":[format!("MINIPI_SUBAGENTS_CONTROL_JSON:{}", json!({"kind":"minipi.subagents.control-reply","version":1,"requestId":"original","target":{"ownerSessionUuid":"foreign","providerId":"pi-subagents","runId":"r","nodeId":"n","epoch":"e"},"state":"unknown"}))]}),
+        json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-control","widgetLines":[format!("OCTARIUM_SUBAGENTS_CONTROL_JSON:{}", json!({"kind":"octarium.subagents.control-reply","version":1,"requestId":"original","target":{"ownerSessionUuid":"foreign","providerId":"pi-subagents","runId":"r","nodeId":"n","epoch":"e"},"state":"unknown"}))]}),
     )));
     assert!(matches!(
         incoming.kind,
         RuntimeEventKind::Record(DecodedRecord::Event(_))
     ));
     assert!(matches!(AgentEnvelope::from(incoming).kind,
-        AgentEvent::Session(minipi_domain::session::event::SessionEvent::Subagents(
-            minipi_domain::session::subagents::SubagentEvent::Observation(
-                minipi_domain::session::subagents::observation::ObservationEvent::Control(Some(receipt))
+        AgentEvent::Session(octarium_domain::session::event::SessionEvent::Subagents(
+            octarium_domain::session::subagents::SubagentEvent::Observation(
+                octarium_domain::session::subagents::observation::ObservationEvent::Control(Some(receipt))
             )
         )) if receipt.target.identity.owner_session_uuid == "foreign"
     ));

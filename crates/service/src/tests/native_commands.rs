@@ -1,8 +1,8 @@
-use minipi_api::{CommandResult, identity::RuntimeLease};
+use octarium_api::{CommandResult, identity::RuntimeLease};
 
 use super::*;
 
-fn idle(h: &mut Harness, name: &str) -> (minipi_api::SessionKey, RuntimeLease) {
+fn idle(h: &mut Harness, name: &str) -> (octarium_api::SessionKey, RuntimeLease) {
     let key = open_and_attach(h, name);
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let receipt = h.issued("prompt");
@@ -23,14 +23,14 @@ fn idle(h: &mut Harness, name: &str) -> (minipi_api::SessionKey, RuntimeLease) {
 }
 fn compact_reply(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     generation: u64,
     receipt: &str,
     command: &str,
     success: bool,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":command,"success":success,"error":"fixture rejection"}))),
     });
@@ -189,7 +189,7 @@ fn native_command_catalog_retains_real_resource_metadata() {
         .unwrap();
     h.worker.run_once();
     let receipt = h.issued("get_commands");
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"skill:design","source":"skill","description":"Design API"},{"name":"compact","source":"prompt","description":"Shadow"}]}}))) });
     h.drain_runtime();
     assert!(
@@ -216,7 +216,7 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
             serde_json::json!({"type":"compaction_end","result":{"summary":"done"},"aborted":outcome=="abort","errorMessage":if outcome=="failure" {Some("provider failed")} else {None},"willRetry":false}),
         ] {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: lease.generation,
                 kind: crate::pi::process::RuntimeEventKind::Record(
@@ -275,12 +275,12 @@ fn native_manual_compaction_events_settle_without_agent_settled() {
 
 fn manual_event(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     generation: u64,
     raw: serde_json::Value,
 ) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -375,7 +375,7 @@ fn native_manual_settlement_fences_automatic_stale_new_work_and_timeout() {
     }
 }
 
-fn assert_compact_applied(h: &mut Harness, handle: &minipi_api::RequestHandle<CommandResult>) {
+fn assert_compact_applied(h: &mut Harness, handle: &octarium_api::RequestHandle<CommandResult>) {
     assert!(matches!(
         handle.try_poll().unwrap(),
         RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
@@ -388,7 +388,7 @@ fn assert_compact_applied(h: &mut Harness, handle: &minipi_api::RequestHandle<Co
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(query.try_poll().unwrap(),RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Ok(result))))) if matches!(*result,CommandResult::Applied{..}))
+        matches!(query.try_poll().unwrap(),RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Ok(result))))) if matches!(*result,CommandResult::Applied{..}))
     );
 }
 #[test]
@@ -635,7 +635,7 @@ fn native_compact_timeout_stays_terminal_after_late_success() {
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(minipi_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::DeadlineExceeded)
+        matches!(query.try_poll().unwrap(), RequestPoll::Ready(Ok(QueryResult::RequestOutcome(octarium_api::requests::RetainedOutcome::Command(Err(error))))) if error.code == ErrorCode::DeadlineExceeded)
     );
     manual_event(
         &mut h,
@@ -655,11 +655,11 @@ fn logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_o
         let (key, lease) = idle(&mut h, "PRIVATE_COMPACTION");
         h.settle_attached_settings(&key);
         let logs = tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )

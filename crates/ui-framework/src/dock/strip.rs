@@ -87,7 +87,7 @@ impl DockTabStrip {
 
 impl Render for DockTabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = minipi_component::pane_tabs::pane_control_tier("dock-tab-strip")
+        let row = octarium_component::pane_tabs::pane_control_tier("dock-tab-strip")
             .test_support()
             .h_flex()
             .items_center()

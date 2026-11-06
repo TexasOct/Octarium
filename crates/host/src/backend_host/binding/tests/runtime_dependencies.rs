@@ -7,8 +7,8 @@ use std::{
     time::Instant,
 };
 
-use minipi_agent_protocol::RecordedSelection;
-use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
+use octarium_agent_protocol::RecordedSelection;
+use octarium_api::{Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey};
 
 use super::super::*;
 use crate::{
@@ -50,8 +50,8 @@ impl RuntimeAdapter for Runtime {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let native = crate::test_support::native_identity(&request);
         let id = request.session;
@@ -63,7 +63,7 @@ impl RuntimeAdapter for Runtime {
         let file = request
             .resume
             .as_ref()
-            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
+            .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
         assert!(file.is_none());
         self.trace.lock().unwrap().starts.push((
             self.index,
@@ -72,19 +72,19 @@ impl RuntimeAdapter for Runtime {
             root.to_path_buf(),
         ));
         self.running.insert(id);
-        Ok(minipi_agent_protocol::AgentStartResult::new(41, native))
+        Ok(octarium_agent_protocol::AgentStartResult::new(41, native))
     }
     fn send(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
-        Ok(minipi_agent_protocol::Receipt::new("supplied-receipt"))
+        _: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
+        Ok(octarium_agent_protocol::Receipt::new("supplied-receipt"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -222,7 +222,7 @@ fn observe(
     }
 }
 
-fn attach(host: &LocalBackendHost) -> minipi_api::SessionKey {
+fn attach(host: &LocalBackendHost) -> octarium_api::SessionKey {
     let handle = host.handle().unwrap();
     let RequestPoll::Ready(Ok(CommandResult::SessionCreated(key))) = handle
         .command(Command::CreateSession {
@@ -258,7 +258,7 @@ fn attach(host: &LocalBackendHost) -> minipi_api::SessionKey {
             .command(Command::Prompt {
                 session: key.clone(),
                 text: "isolated prompt".into(),
-                mode: minipi_api::commands::PromptMode::Prompt
+                mode: octarium_api::commands::PromptMode::Prompt
             })
             .unwrap()
             .wait_timeout(Duration::from_secs(2))
@@ -268,11 +268,11 @@ fn attach(host: &LocalBackendHost) -> minipi_api::SessionKey {
     key
 }
 
-fn release_scoped_runtime(host: &LocalBackendHost, session: minipi_api::SessionKey) {
+fn release_scoped_runtime(host: &LocalBackendHost, session: octarium_api::SessionKey) {
     let handle = host.handle().unwrap();
     let request = handle
         .command(Command::ReleaseSession {
-            lease: minipi_api::identity::RuntimeLease {
+            lease: octarium_api::identity::RuntimeLease {
                 service: handle.identity(),
                 session,
                 generation: 41,
@@ -393,7 +393,7 @@ fn none_and_invalid_targets_invoke_neither_boundary_and_defaults_are_lazy() {
     assert!(host.handle().is_none());
     assert!(host.service_id().is_none());
     let foreign = WorkspaceKey {
-        backend: minipi_api::BackendId::parse("foreign").unwrap(),
+        backend: octarium_api::BackendId::parse("foreign").unwrap(),
         workspace: f.keys[0].workspace.clone(),
     };
     assert!(host.prepare_rebind(&host.binding(), Some(foreign)).is_err());
@@ -554,7 +554,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
     struct DelegateTrace {
         calls: Vec<String>,
         error: Option<RuntimeCommandError>,
-        observation: Option<minipi_agent_protocol::AgentObservation>,
+        observation: Option<octarium_agent_protocol::AgentObservation>,
     }
     struct Delegate(Arc<Mutex<DelegateTrace>>);
     impl RuntimeAdapter for Delegate {
@@ -578,8 +578,8 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         }
         fn start(
             &mut self,
-            request: minipi_agent_protocol::AgentLaunchRequest,
-        ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+            request: octarium_agent_protocol::AgentLaunchRequest,
+        ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
         {
             let native = crate::test_support::native_identity(&request);
             let id = request.session;
@@ -591,31 +591,31 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
             let file = request
                 .resume
                 .as_ref()
-                .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
+                .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
             let selection = &request.selection;
             self.0.lock().unwrap().calls.push(format!(
                 "start:{id}:{workspace:?}:{root:?}:{file:?}:{selection:?}"
             ));
-            Ok(minipi_agent_protocol::AgentStartResult::new(73, native))
+            Ok(octarium_agent_protocol::AgentStartResult::new(73, native))
         }
         fn send(
             &mut self,
             id: &SessionId,
-            command: minipi_agent_protocol::SessionIntent,
-        ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+            command: octarium_agent_protocol::SessionIntent,
+        ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
             let command = crate::pi::agent::commands::encode_intent(command)?;
 
             let mut trace = self.0.lock().unwrap();
             trace.calls.push(format!("command:{id}:{command}"));
             trace.error.clone().map_or_else(
-                || Ok(minipi_agent_protocol::Receipt::new("original-receipt")),
+                || Ok(octarium_agent_protocol::Receipt::new("original-receipt")),
                 Err,
             )
         }
         fn extension_response_typed(
             &mut self,
             id: &SessionId,
-            response: minipi_agent_protocol::ExtensionReply,
+            response: octarium_agent_protocol::ExtensionReply,
         ) -> Result<(), RuntimeCommandError> {
             let response: crate::pi::protocol::ExtensionUiResponse = response.into();
 
@@ -638,7 +638,7 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
             let events: Vec<crate::pi::process::RuntimeEvent> = {
                 self.0.lock().unwrap().calls.push("poll".into());
-                let observation = minipi_agent_protocol::AgentObservation::synthetic();
+                let observation = octarium_agent_protocol::AgentObservation::synthetic();
                 self.0.lock().unwrap().observation = Some(observation.clone());
                 vec![RuntimeEvent {
                     observation,
@@ -670,17 +670,17 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         RuntimeStatus::Stopping { generation: 73 }
     );
     let selection = RecordedSelection {
-        thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
+        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
         has_messages: true,
         ..Default::default()
     };
     assert_eq!(
         adapter
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: Path::new("workspace").to_path_buf(),
                 storage_root: Some(Path::new("raw/../root").to_path_buf()),
-                resume: Some(minipi_agent_protocol::NativeSessionRef::file(Path::new(
+                resume: Some(octarium_agent_protocol::NativeSessionRef::file(Path::new(
                     "file"
                 ))),
                 selection: selection.clone(),

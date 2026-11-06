@@ -1,5 +1,5 @@
 //! Contained file results. Live identity resolution remains a backend operation.
-pub use minipi_domain::files::{FileFingerprint, LineEnding};
+pub use octarium_domain::files::{FileFingerprint, LineEnding};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::FileKey;

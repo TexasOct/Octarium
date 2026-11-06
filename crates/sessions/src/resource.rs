@@ -32,9 +32,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::AgentResponse as RpcResponse;
-use minipi_domain::session::event::SessionEvent;
-pub use minipi_domain::session::presentation::{
+use octarium_agent_protocol::AgentResponse as RpcResponse;
+use octarium_domain::session::event::SessionEvent;
+pub use octarium_domain::session::presentation::{
     ClosePhase, CloseRequest, ComposerMode, StopDirective,
 };
 
@@ -322,9 +322,9 @@ pub enum RoutedEvent {
     /// raw response back, so there is a single response decoder in the process.
     RpcResponse(Box<RpcResponse>),
     /// Session-discovered facts without a command receipt.
-    SelectionChanged(Box<minipi_agent_protocol::SessionSelection>),
+    SelectionChanged(Box<octarium_agent_protocol::SessionSelection>),
     /// Exact queued occurrence dispatched after this resource admitted its owner.
-    PromptDispatched(minipi_agent_protocol::Receipt),
+    PromptDispatched(octarium_agent_protocol::Receipt),
     /// The Pi process exited; the caller must release the runtime handle.
     RuntimeExited { code: Option<i32> },
     /// Nothing changed.
@@ -344,21 +344,21 @@ impl RetainedOwner {
 /// All retained state for one open Pi session.
 #[derive(Debug)]
 pub struct SessionResource {
-    logger: Option<minipi_logging::Logger>,
-    observation_producer: minipi_agent_protocol::observation::ObservationProducer,
+    logger: Option<octarium_logging::Logger>,
+    observation_producer: octarium_agent_protocol::observation::ObservationProducer,
     retained_owner: RetainedOwner,
     pub settings: settings::SessionSettings,
     summary: SessionSummary,
     native_session_id: Option<SessionId>,
     runtime: RuntimeSlot,
-    permissions: Vec<minipi_domain::session::permission::PermissionRequest>,
+    permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
     /// Last expiry survives same-generation exit and snapshot coalescing.
     permission_timeout: Option<(u64, String)>,
-    queue_state: Option<minipi_domain::session::queue::QueueState>,
+    queue_state: Option<octarium_domain::session::queue::QueueState>,
     conversation: ConversationState,
     /// One complete current-generation inventory, shared by discovery and live
     /// observations. None is unknown; Some(empty) is an observed replacement.
-    command_inventory: Option<minipi_agent_protocol::response::CommandInventory>,
+    command_inventory: Option<octarium_agent_protocol::response::CommandInventory>,
     command_inventory_version: u64,
     /// Slash commands this client submitted whose user message is still owed,
     /// keyed by the prompt version they belong to.
@@ -368,7 +368,7 @@ pub struct SessionResource {
     // Current observations plus retained ID tombstones; None fences reuse.
     tool_clocks: std::collections::BTreeMap<
         String,
-        Option<minipi_domain::session::activity::ObservedToolTiming>,
+        Option<octarium_domain::session::activity::ObservedToolTiming>,
     >,
     transcript_revision: provenance::TranscriptRevision,
     /// Admission authority, separate from transcript row/cache invalidation.

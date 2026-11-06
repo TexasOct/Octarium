@@ -3,15 +3,15 @@ use gpui_kit::{
     component::{Icon, IconName, StyledExt as _, menu::PopupMenuItem},
     div, px,
 };
-use minipi_component::{controls::icon_action, menu::DropdownMenu as _};
-use minipi_i18n::{I18n, message::MessageId};
+use octarium_component::{controls::icon_action, menu::DropdownMenu as _};
+use octarium_i18n::{I18n, message::MessageId};
 
 use crate::*;
 pub(crate) fn copy(id: MessageId) -> String {
-    let locale = minipi_domain::settings::locale::SupportedLocale::from_candidate(
+    let locale = octarium_domain::settings::locale::SupportedLocale::from_candidate(
         &gpui_kit::component::locale(),
     )
-    .unwrap_or(minipi_domain::settings::locale::SupportedLocale::EnUs);
+    .unwrap_or(octarium_domain::settings::locale::SupportedLocale::EnUs);
     I18n::new(locale).tr(id, &[])
 }
 pub(crate) fn placement_controls(
@@ -50,7 +50,7 @@ pub(crate) fn workspace_placement_menu(
         .flex_shrink_0()
         .gap_1()
         .child(
-            minipi_component::controls::chrome_icon_action(
+            octarium_component::controls::chrome_icon_action(
                 "sa-placement-menu",
                 IconName::Ellipsis,
                 copy(MessageId::WorkspacePanelOptions),
@@ -83,7 +83,7 @@ pub(crate) fn workspace_placement_menu(
             }),
         )
         .child(
-            minipi_component::controls::chrome_icon_action(
+            octarium_component::controls::chrome_icon_action(
                 "sa-pane-close",
                 IconName::Close,
                 copy(MessageId::WorkspaceCloseTab),
@@ -117,7 +117,7 @@ pub(crate) fn workspace_placement_controls(
     ] {
         let owner = owner.clone();
         row = row.child(
-            minipi_component::controls::segmented_choice(
+            octarium_component::controls::segmented_choice(
                 message.key(),
                 current == placement,
                 &tokens,

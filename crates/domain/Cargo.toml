@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-domain"
+name              = "octarium-domain"
 version.workspace = true
 
 [dependencies]

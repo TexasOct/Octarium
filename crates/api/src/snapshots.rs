@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use minipi_domain::{
+use octarium_domain::{
     ConversationSnapshot, SessionSummary,
     workspace::{ProjectMetadata, WorkspaceDefinition},
 };
@@ -112,10 +112,10 @@ pub struct SessionSettingsAvailability {
     pub revision: u64,
     pub model_available: bool,
     pub thinking_available: bool,
-    pub input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
-    pub options: Vec<minipi_domain::session::settings::SessionOption>,
-    pub model_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
-    pub thinking_choices: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+    pub input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
+    pub options: Vec<octarium_domain::session::settings::SessionOption>,
+    pub model_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+    pub thinking_choices: Vec<octarium_domain::session::settings::SessionOptionChoice>,
 }
 
 impl SessionSettingsAvailability {
@@ -133,8 +133,8 @@ impl SessionSettingsAvailability {
 
     pub fn with_choices(
         mut self,
-        models: Vec<minipi_domain::session::settings::SessionOptionChoice>,
-        thinking: Vec<minipi_domain::session::settings::SessionOptionChoice>,
+        models: Vec<octarium_domain::session::settings::SessionOptionChoice>,
+        thinking: Vec<octarium_domain::session::settings::SessionOptionChoice>,
     ) -> Self {
         self.model_choices = models;
         self.thinking_choices = thinking;
@@ -143,7 +143,7 @@ impl SessionSettingsAvailability {
 
     pub fn with_options(
         mut self,
-        options: Vec<minipi_domain::session::settings::SessionOption>,
+        options: Vec<octarium_domain::session::settings::SessionOption>,
     ) -> Self {
         self.options = options;
         self
@@ -151,7 +151,7 @@ impl SessionSettingsAvailability {
 
     pub fn with_input(
         mut self,
-        input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
+        input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
     ) -> Self {
         self.input = input;
         self
@@ -163,7 +163,7 @@ pub struct SettingsSnapshot {
     /// Session ownership is independent of the mutable project default.
     pub agent: Option<String>,
     pub project_agent: Option<String>,
-    pub project: Option<minipi_domain::workspace::ProjectId>,
+    pub project: Option<octarium_domain::workspace::ProjectId>,
     pub agents: Vec<AgentOption>,
     pub local: Option<Selection>,
     pub recorded: Option<Selection>,
@@ -278,7 +278,7 @@ pub struct SessionSnapshot {
     /// None means no profile evidence, not permission to use optional operations.
     pub input_capabilities: Option<InputCapabilities>,
     /// Pending requests belong only to this snapshot's exact runtime generation.
-    pub permissions: Vec<minipi_domain::session::permission::PermissionRequest>,
+    pub permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
     /// Last expired permission request in this generation, retained through exit
     /// so coalesced observers can display timeout feedback exactly once.
     pub permission_timeout: Option<(u64, String)>,
@@ -292,14 +292,14 @@ pub struct SessionSnapshot {
     /// Latest accepted editor intent; Some(empty) is an observed clear.
     pub editor_text: Option<EditorTextObservation>,
     pub revision: u64,
-    pub transcript: minipi_domain::session::provenance::TranscriptSnapshot,
+    pub transcript: octarium_domain::session::provenance::TranscriptSnapshot,
     /// Backend projection excludes unsubmitted client drafts.
     pub conversation: ConversationSnapshot,
     pub settings: SettingsSnapshot,
-    pub runtime: minipi_domain::RuntimeState,
+    pub runtime: octarium_domain::RuntimeState,
     pub queue: Vec<QueueItemSnapshot>,
     /// None is unobserved/remote-owned, not proof that a paused queue is running.
-    pub queue_state: Option<minipi_domain::session::queue::QueueState>,
+    pub queue_state: Option<octarium_domain::session::queue::QueueState>,
 }
 #[derive(Clone, Debug)]
 pub struct QueueItemSnapshot {

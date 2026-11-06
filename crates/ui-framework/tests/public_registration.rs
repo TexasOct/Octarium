@@ -7,15 +7,15 @@ use gpui_kit::{
     AppContext as _, TestAppContext,
     component::dock::{DockArea, DockPlacement, InsertTarget, PanelInfo, PanelState},
 };
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     DecodedPanelPayload, WorkspacePanelPayload, WorkspaceTabKey, decode_panel_payload,
     encode_panel_payload,
 };
-use minipi_store::{
+use octarium_store::{
     files::WorkspaceService,
     workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     HostScope, PanelKey, PanelKind, PanelRegistry, UnavailablePanel, dock_from_gpui,
 };
 use serde_json::{Value, json};
@@ -40,31 +40,31 @@ fn unchecked_codec_cannot_bypass_wire_limits_or_limit_legacy_file_identity() {
     let count = calls.clone();
     registry
         .register_kind(
-            PanelKind::new("minipi.unchecked.v1").unwrap(),
+            PanelKind::new("octarium.unchecked.v1").unwrap(),
             "Unchecked",
             move |scope, value| {
                 count.fetch_add(1, Ordering::Relaxed);
                 PanelKey::new(
                     scope,
-                    PanelKind::new("minipi.unchecked.v1")?,
+                    PanelKind::new("octarium.unchecked.v1")?,
                     value["id"].as_str().unwrap_or("unchecked"),
                 )
             },
-            |key| Ok(json!({"kind":"minipi.unchecked.v1","id":key.id()})),
+            |key| Ok(json!({"kind":"octarium.unchecked.v1","id":key.id()})),
         )
         .unwrap();
     registry
         .register_kind(
             PanelKind::new("file").unwrap(),
-            "MiniPiFilePanel",
+            "OctariumFilePanel",
             legacy_key,
             legacy_value,
         )
         .unwrap();
     for value in [
-        json!({"kind":"minipi.unchecked.v1","id":"x".repeat(513)}),
-        json!({"kind":"minipi.unchecked.v1","id":42}),
-        json!({"kind":"minipi.unchecked.v1","id":"valid","state":{}}),
+        json!({"kind":"octarium.unchecked.v1","id":"x".repeat(513)}),
+        json!({"kind":"octarium.unchecked.v1","id":42}),
+        json!({"kind":"octarium.unchecked.v1","id":"valid","state":{}}),
         json!({"kind":"unregistered.v1","id":"x".repeat(513)}),
     ] {
         assert!(
@@ -86,7 +86,7 @@ fn unchecked_codec_cannot_bypass_wire_limits_or_limit_legacy_file_identity() {
         "d".repeat(200)
     );
     let leaf = PanelState {
-        panel_name: "MiniPiFilePanel".into(),
+        panel_name: "OctariumFilePanel".into(),
         children: vec![],
         info: PanelInfo::Panel(json!({"kind":"file","path":path})),
     };
@@ -108,8 +108,8 @@ fn legacy_value(key: &PanelKey) -> Result<Value, String> {
 fn registry() -> PanelRegistry {
     let mut registry = PanelRegistry::default();
     for (kind, name) in [
-        ("session", "MiniPiSessionPanel"),
-        ("file", "MiniPiFilePanel"),
+        ("session", "OctariumSessionPanel"),
+        ("file", "OctariumFilePanel"),
     ] {
         registry
             .register_kind(
@@ -122,12 +122,12 @@ fn registry() -> PanelRegistry {
     }
     registry
         .register_kind(
-            PanelKind::new("minipi.sample.v1").unwrap(),
+            PanelKind::new("octarium.sample.v1").unwrap(),
             "SamplePage",
             |scope, value| {
                 decode_panel_payload(value).map_err(|e| e.to_string())?;
                 let id = value["id"].as_str().ok_or("sample id required")?;
-                PanelKey::new(scope, PanelKind::new("minipi.sample.v1")?, id)
+                PanelKey::new(scope, PanelKind::new("octarium.sample.v1")?, id)
             },
             |key| Ok(json!({"kind": key.kind().as_str(), "id": key.id()})),
         )
@@ -165,13 +165,13 @@ fn legacy_and_registered_future_share_one_map_after_full_validation(cx: &mut Tes
     std::fs::write(&full_path, "retained draft\n").unwrap();
     let states = vec![
         leaf(
-            "MiniPiSessionPanel",
+            "OctariumSessionPanel",
             json!({"kind":"session","sessionId":"saved"}),
         ),
-        leaf("MiniPiFilePanel", json!({"kind":"file","path":long_path})),
+        leaf("OctariumFilePanel", json!({"kind":"file","path":long_path})),
         leaf(
             "SamplePage",
-            json!({"kind":"minipi.sample.v1","id":"sample-1"}),
+            json!({"kind":"octarium.sample.v1","id":"sample-1"}),
         ),
     ];
     cx.update(gpui_kit::init);
@@ -247,7 +247,7 @@ fn duplicate_and_bad_codec_preflight_construct_no_placeholder(cx: &mut TestAppCo
     });
     cx.update(|_, cx| {
         let before = area.read(cx).dump(cx);
-        let sample = leaf("SamplePage", json!({"kind":"minipi.sample.v1","id":"same"}));
+        let sample = leaf("SamplePage", json!({"kind":"octarium.sample.v1","id":"same"}));
         let unknown = leaf(
             "Unregistered",
             json!({"kind":"unregistered.v1","id":"first"}),
@@ -262,7 +262,7 @@ fn duplicate_and_bad_codec_preflight_construct_no_placeholder(cx: &mut TestAppCo
         assert!(registry.restore(&tabs(vec![mismatched]), cx).is_err());
         let oversized = leaf(
             "SamplePage",
-            json!({"kind":"minipi.sample.v1","id":"x".repeat(513)}),
+            json!({"kind":"octarium.sample.v1","id":"x".repeat(513)}),
         );
         assert!(registry.restore(&tabs(vec![oversized]), cx).is_err());
         assert_eq!(builds.load(Ordering::Relaxed), 0);
@@ -271,7 +271,7 @@ fn duplicate_and_bad_codec_preflight_construct_no_placeholder(cx: &mut TestAppCo
     assert!(
         registry
             .register_kind(
-                PanelKind::new("minipi.sample.v1").unwrap(),
+                PanelKind::new("octarium.sample.v1").unwrap(),
                 "OtherName",
                 legacy_key,
                 legacy_value
@@ -296,7 +296,7 @@ fn registered_future_late_adoption_retains_live_unknown_instances(cx: &mut TestA
     let (area, cx) =
         cx.add_window_view(|window, cx| DockArea::new("future-live-adoption", Some(1), window, cx));
     let mut registry = registry();
-    let pending = leaf("SamplePage", json!({"kind":"minipi.sample.v1","id":"late"}));
+    let pending = leaf("SamplePage", json!({"kind":"octarium.sample.v1","id":"late"}));
     let unknown = leaf(
         "Unregistered",
         json!({"kind":"unregistered.v1","id":"equal"}),

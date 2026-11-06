@@ -5,7 +5,7 @@
 //! implementation can refuse with [`crate::AgentCommandError::Unsupported`]
 //! instead of silently ignoring unknown fields.
 
-use minipi_domain::session::PromptImage;
+use octarium_domain::session::PromptImage;
 
 use crate::{
     Capability, SessionOperation,
@@ -38,7 +38,7 @@ pub enum HistoryAnchor {
 
 /// Answer to an extension dialog, in product shape.
 ///
-/// Mirrors `minipi_domain::session::message::ExtensionRequest`: one of a chosen
+/// Mirrors `octarium_domain::session::message::ExtensionRequest`: one of a chosen
 /// value, a confirmation, or a cancellation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtensionReply {
@@ -84,10 +84,10 @@ pub enum SessionIntent {
     SetThinking {
         level: ThinkingLevel,
     },
-    SetOption(minipi_domain::session::settings::SessionOptionChange),
+    SetOption(octarium_domain::session::settings::SessionOptionChange),
     DecidePermission {
         request: String,
-        decision: minipi_domain::session::permission::PermissionDecision,
+        decision: octarium_domain::session::permission::PermissionDecision,
     },
     RenameSession {
         name: Option<String>,
@@ -122,7 +122,7 @@ impl SessionIntent {
         &self,
         capabilities: crate::AgentCapabilities,
     ) -> Result<(), crate::AgentCommandError> {
-        use minipi_domain::session::prompt::{CommandTarget, targeted_command};
+        use octarium_domain::session::prompt::{CommandTarget, targeted_command};
         let Self::Prompt { text, .. } = self else {
             return Ok(());
         };

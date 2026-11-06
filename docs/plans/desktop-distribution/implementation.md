@@ -2,7 +2,7 @@
 
 ## Result and contract
 
-Integration fixes review F1–F3 under the latest MiniPi-only contract. Production bundle lookup, manifests and exact pins are removed. Both installed apps and developer binaries discover one user-managed Node/Pi installation, lazily shared by live/offline consumers. Explicit invalid selections still fail without fallback. Absolute Node plus metadata CLI entrypoint and separate RPC argv remain intact; existing session/credential/plugin/process ownership remains intact.
+Integration fixes review F1–F3 under the latest Octarium-only contract. Production bundle lookup, manifests and exact pins are removed. Both installed apps and developer binaries discover one user-managed Node/Pi installation, lazily shared by live/offline consumers. Explicit invalid selections still fail without fallback. Absolute Node plus metadata CLI entrypoint and separate RPC argv remain intact; existing session/credential/plugin/process ownership remains intact.
 
 The selected Pi version must have valid SemVer precedence strictly greater than 1.2.0. Selected Pi's Node engines and declared earendil dependency ranges remain authoritative; no arbitrary exact pi-ai equality is imposed. Probe imports required helper SDK function/class exports, builtInExtensions and pi-ai model exports without constructing services/sessions or loading user extensions. A bounded separate Node invocation executes the selected bin metadata target with `--help` in temporary HOME/cwd with isolated config/cache and compile cache disabled. It requires advertised `--mode ... rpc` and `--session-dir`. This explicit compatibility criterion rejects a non-CLI target but does not prove a provider conversation. Temporary help-probe state is removed in finally.
 
@@ -20,16 +20,16 @@ All unrelated local work is preserved. No reset/staging/commit/publishing/subage
 
 ## Validation
 
-Commands ran from `/Users/texas/Workspace/minipi-ui` on native macOS arm64. Saved logs below are under ignored `target/distribution/`, prefixed `integration-`.
+Commands ran from `/Users/texas/Workspace/octarium-ui` on native macOS arm64. Saved logs below are under ignored `target/distribution/`, prefixed `integration-`.
 
 | Command | Final result | Log suffix |
 | --- | --- | --- |
 | `cargo fmt --all -- --check` | PASS | fmt.log |
-| `cargo check -p minipi-pi --all-targets --locked --offline` | PASS | check.log |
-| `cargo clippy -p minipi-pi --all-targets --all-features --locked --offline -- -D warnings` | PASS | clippy.log |
-| `cargo test -p minipi-pi --all-targets --locked --offline -- --test-threads=1` | 129 unit PASS, 3 existing ignored; 28 integration PASS | pi-tests.log |
+| `cargo check -p octarium-pi --all-targets --locked --offline` | PASS | check.log |
+| `cargo clippy -p octarium-pi --all-targets --all-features --locked --offline -- -D warnings` | PASS | clippy.log |
+| `cargo test -p octarium-pi --all-targets --locked --offline -- --test-threads=1` | 129 unit PASS, 3 existing ignored; 28 integration PASS | pi-tests.log |
 | `node --test crates/pi/src/offline-settings.test.mjs` | 43 PASS, 14 installed tests skipped | node.log |
-| Same Node command, `MINIPI_PI_SDK_PATH` selecting host managed coding-agent 1.4.0 | 57 PASS, zero skipped | node-installed.log |
+| Same Node command, `OCTARIUM_PI_SDK_PATH` selecting host managed coding-agent 1.4.0 | 57 PASS, zero skipped | node-installed.log |
 | `python3 -m unittest discover -s packaging -p 'test_*.py' -v` | 5 PASS; Linux tools mocked | packaging-tests.log |
 | `python3 -m py_compile packaging/distribute.py packaging/test_distribute.py` | PASS | no output |
 | `uv tool run ruff check --select E,F,I packaging` | PASS | ruff.log |
@@ -48,10 +48,10 @@ During iteration, adding a managed fallback created `.pi` in the fixture itself,
 
 ## Current artifacts
 
-- `/Users/texas/Workspace/minipi-ui/target/distribution/minipi-only/darwin-arm64/MiniPi.app`
-- `/Users/texas/Workspace/minipi-ui/target/distribution/minipi-only/darwin-arm64/MiniPi-0.1.0-macos-arm64-unsigned.dmg`
+- `/Users/texas/Workspace/octarium-ui/target/distribution/octarium-only/darwin-arm64/Octarium.app`
+- `/Users/texas/Workspace/octarium-ui/target/distribution/octarium-only/darwin-arm64/Octarium-0.1.0-macos-arm64-unsigned.dmg`
 
-Same stage contains build-provenance.json, SHA256SUMS, MiniPi.app-SHA256SUMS and Cargo notices/inventory. App has no runtime/node_modules payload. Prior stage was preserved under timestamped `darwin-arm64-before-integration-*`; obsolete bundled spike remains excluded. Production runtime source was rebuilt; later edits affect tests/docs/workflow only.
+Same stage contains build-provenance.json, SHA256SUMS, Octarium.app-SHA256SUMS and Cargo notices/inventory. App has no runtime/node_modules payload. Prior stage was preserved under timestamped `darwin-arm64-before-integration-*`; obsolete bundled spike remains excluded. Production runtime source was rebuilt; later edits affect tests/docs/workflow only.
 
 ## Final independent review
 
@@ -63,7 +63,7 @@ regressions and the installed SDK suite (57 passing tests). This accepts the
 reviewed code changes, not native platform or public release readiness.
 
 The parent also verified that the current app and DMG exist, the installer SHA256
-matches `SHA256SUMS`, the MiniPi-only app layout passes, and `git diff --check`
+matches `SHA256SUMS`, the Octarium-only app layout passes, and `git diff --check`
 passes. No commit or release was made.
 
 ## Remaining gates
@@ -103,7 +103,7 @@ Current local checks on native macOS arm64:
 | `python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v` | 7 PASS; CI gates mocked, no real Apple credentials |
 | `python3 -m unittest discover -s packaging -p 'test_*.py' -v` | 14 PASS |
 | `uv tool run ruff check --select E,F,I,SIM117 .github/workflows/*macos*.py` | PASS |
-| `PYTHONPYCACHEPREFIX=/tmp/minipi-ci-pycache python3 -m py_compile .github/workflows/macos_release.py .github/workflows/test_macos_release.py packaging/distribute.py packaging/test_distribute.py` | PASS; bytecode outside source tree |
+| `PYTHONPYCACHEPREFIX=/tmp/octarium-ci-pycache python3 -m py_compile .github/workflows/macos_release.py .github/workflows/test_macos_release.py packaging/distribute.py packaging/test_distribute.py` | PASS; bytecode outside source tree |
 | `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= .github/workflows/macos-formal-release.yml .github/workflows/desktop-artifacts.yml` | PASS; ShellCheck unavailable/disabled, no remote CI run |
 | `python3 packaging/distribute.py --help` | PASS; formal CLI advertised |
 | `git diff --check`; `git diff --cached --name-only` | PASS; index empty for this follow-up |
@@ -151,21 +151,21 @@ These are local checks, not credentialed release acceptance:
 | `python3 -B -m unittest discover -s .github/workflows -p 'test_macos_release.py' -v` | 7 PASS; `ci-tests.log` |
 | `uv tool run ruff check --select E,F,I packaging` | PASS; `ruff-packaging.log` |
 | `uv tool run ruff check --select E,F,I,SIM117 .github/workflows/*macos*.py` | PASS; `ruff-ci.log` |
-| `PYTHONPYCACHEPREFIX=/tmp/minipi-integration-pycache python3 -m py_compile packaging/distribute.py packaging/test_distribute.py .github/workflows/macos_release.py .github/workflows/test_macos_release.py` | PASS |
+| `PYTHONPYCACHEPREFIX=/tmp/octarium-integration-pycache python3 -m py_compile packaging/distribute.py packaging/test_distribute.py .github/workflows/macos_release.py .github/workflows/test_macos_release.py` | PASS |
 | `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= .github/workflows/macos-formal-release.yml .github/workflows/desktop-artifacts.yml` | PASS; ShellCheck disabled/unavailable; `actionlint.log` |
 | Actual `python3 packaging/distribute.py --formal-release`, with all four packaging variables removed from subprocess environment | Nonzero as required, listing all missing variables before build/staging; existing stage mtime unchanged; `formal-missing-credentials.log` |
 | `python3 packaging/distribute.py`, with signing identity unset | PASS, current-source locked release build and ad-hoc app/DMG; `internal-build.log` |
-| `cargo build --release --locked --bin minipi-ui --message-format=json` | PASS, confirms Cargo-reported executable; `current-cargo-build.log` |
+| `cargo build --release --locked --bin octarium-ui --message-format=json` | PASS, confirms Cargo-reported executable; `current-cargo-build.log` |
 | `python3 target/distribution/formal-integration/validate_artifacts.py` | PASS; 20 file-backed Mach-O section hashes match Cargo executable, staged/mounted layout and strict signatures, staged/mounted app checksum manifests, Applications symlink, installer checksum and `hdiutil verify`; detached in finally; `artifact-validation.json` and related logs |
 | `git diff --check`; `git diff --cached --name-only` | PASS; no staged files |
 
 The rebuilt internal artifact remains
-`target/distribution/minipi-only/darwin-arm64/MiniPi-0.1.0-macos-arm64-unsigned.dmg`.
+`target/distribution/octarium-only/darwin-arm64/Octarium-0.1.0-macos-arm64-unsigned.dmg`.
 Final SHA256 is
 `b61472cfc5a452d69d1a6847d9e062e7918ce34ebe93f59efceed3f4657c2648`.
 Its app, notices/inventory, app sums, installer sums and dirty-source provenance
 are alongside it. The previous stage was preserved at
-`target/distribution/minipi-only/darwin-arm64-before-final-integration-20261025-021658`.
+`target/distribution/octarium-only/darwin-arm64-before-final-integration-20261025-021658`.
 Whole executable hashes differ after ad-hoc signing, including after naive
 signature removal; comparison instead verifies every file-backed Mach-O section
 against the current Cargo-reported executable (20 matching sections). Raw
@@ -178,7 +178,7 @@ Required external configuration remains exactly the [release runbook](macos-rele
 the five P12/P8/API secrets and three publisher/Team/bundle variables in protected
 `macos-release`, additional protected `macos-release-draft`, reviewer/no-self-review/
 no-bypass/tag restrictions, and protected default-branch/tag rulesets. CI provisions
-the fourth packaging variable, `MINIPI_NOTARY_PROFILE=minipi-ci-notary`.
+the fourth packaging variable, `OCTARIUM_NOTARY_PROFILE=octarium-ci-notary`.
 No credentials, environment settings, commits, staging, tags, pushes, drafts or
 publication were performed here. Real Developer ID success, notarization Accepted
 and log, staple/Gatekeeper, remote CI, quarantine/offline Finder drag-install and
@@ -187,5 +187,5 @@ and redistribution rights remain release-owner gates. Internal ad-hoc evidence
 and the native CLI regression establish none of those gates.
 
 The parent verified the rebuilt DMG exists, its SHA256 matches `SHA256SUMS`,
-the MiniPi-only app layout passes, and `git diff --check` passes. No external
+the Octarium-only app layout passes, and `git diff --check` passes. No external
 configuration or publishing action was taken during this final verification.

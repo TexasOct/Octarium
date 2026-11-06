@@ -1,7 +1,7 @@
 # QUIC transport and recovery conformance
 
 ```text
-crates/minipi-transport/
+crates/octarium-transport/
 ├── src/
 │   ├── quic.rs
 │   └── quic/
@@ -10,8 +10,8 @@ crates/minipi-transport/
 └── tests/
     ├── conformance.rs
     └── recovery.rs
-crates/minipi-client/src/reconnect.rs
-apps/minipi-server/src/acceptor.rs
+crates/octarium-client/src/reconnect.rs
+apps/octarium-server/src/acceptor.rs
 ```
 
 Use the same application frame/message/schema as TCP. A control stream owns setup, bounded requests use bidirectional streams, subscriptions use server event streams, and file transfers use independent streams. Keep application channel/operation identity separate from native stream IDs.

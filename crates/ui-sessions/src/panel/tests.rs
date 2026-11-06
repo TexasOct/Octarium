@@ -13,10 +13,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     test::TestWindowExt as _,
 };
-use minipi_domain::session::message::{
+use octarium_domain::session::message::{
     ContentBlock, ExtensionMethod, ExtensionRequest, MessageRole, NormalizedMessage,
 };
-use minipi_ui_framework::encode_panel_state;
+use octarium_ui_framework::encode_panel_state;
 use serde_json::{Value, json};
 
 use super::{DraftSlot, ExtensionSink, SessionPanel, StopSink, SubmitSink};
@@ -513,11 +513,11 @@ mod typed_read;
 
 fn decode_agent_model(
     value: serde_json::Value,
-) -> Result<minipi_agent_protocol::AvailableModel, String> {
+) -> Result<octarium_agent_protocol::AvailableModel, String> {
     crate::pi::protocol::decode_model(value).map(Into::into)
 }
 fn decode_agent_selection(
     value: serde_json::Value,
-) -> Result<minipi_agent_protocol::SessionSelection, String> {
+) -> Result<octarium_agent_protocol::SessionSelection, String> {
     crate::pi::protocol::decode_selection(value).map(Into::into)
 }

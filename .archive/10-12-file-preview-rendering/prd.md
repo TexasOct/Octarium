@@ -39,9 +39,9 @@
 
 ## Implementation progress — 2026-10-22
 
-- 已接入 Markdown 文件（`.md`、`.markdown`、`.mdown`、`.mkd`，扩展名大小写不敏感）的源码 / 预览切换，默认源码。预览复用 `minipi-text-ui`，读取保留编辑器中的未保存草稿；切换不替换文本或重建编辑器。
+- 已接入 Markdown 文件（`.md`、`.markdown`、`.mdown`、`.mkd`，扩展名大小写不敏感）的源码 / 预览切换，默认源码。预览复用 `octarium-text-ui`，读取保留编辑器中的未保存草稿；切换不替换文本或重建编辑器。
 - 预览使用独立焦点，隐藏源码期间不接收文本输入或源码查找 / 替换；返回源码恢复编辑器焦点。缓存仅在需要预览时物化，并在用户修改及 policy 文本替换时失效。
-- 已新增并通过 GPUI 窗口回归 `markdown_preview_retains_live_draft_selection_scroll_and_undo`，覆盖未保存草稿、Markdown 标题、反复切换、编辑器身份、选区、滚动、撤销和预览期间 reload。Files UI 44 项、Text UI 126 项、国际化 17 项库测试全部通过（187 项）。测试命令：`cargo test -p minipi-files-ui -p minipi-text-ui -p minipi-i18n --lib --no-fail-fast --locked --offline -j1 -- --test-threads=1`。
+- 已新增并通过 GPUI 窗口回归 `markdown_preview_retains_live_draft_selection_scroll_and_undo`，覆盖未保存草稿、Markdown 标题、反复切换、编辑器身份、选区、滚动、撤销和预览期间 reload。Files UI 44 项、Text UI 126 项、国际化 17 项库测试全部通过（187 项）。测试命令：`cargo test -p octarium-files-ui -p octarium-text-ui -p octarium-i18n --lib --no-fail-fast --locked --offline -j1 -- --test-threads=1`。
 - 验证使用基于 `b2e23ce` 的临时 worktree，仅复制本轮修改文件，并隔离构建目录，避免主工作区其他并发任务的源码 / 构建产物影响结果。已复制的八个源码 / manifest / lock 文件与主工作区逐字节一致；不将隔离结果视为含其他并发修改的主工作区整体通过。
 - 同一隔离源码通过 `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --locked --offline -j1`，以及三个受影响包的 `cargo clippy ... --all-targets --all-features --locked --offline -j1 -- -D warnings`。这是 GPUI 虚拟窗口证据，尚未覆盖原生桌面交互验收。
 - 这只是 P1 的基础实现，P1–P5 暂不勾选。Mermaid 实际渲染、本地图片、相对文件链接 host、错误 / 旧结果标记、逐文件模式持久化，以及异步渲染过期结果拒绝仍待后续实现与验收。会话 Markdown 的原有图片 / Mermaid 字面回退策略保持不变。
@@ -52,4 +52,4 @@
 - 后台执行 strict SVG → PNG → 内存 Image，运行时不依赖网络或浏览器。预览读取当前保留编辑器的未保存草稿；请求包含实体/规范文件身份、incarnation、独立 generation、revision、完整源码、主题与显示 scale。编辑、install、restore、外观变化、退役会拒绝旧结果。刷新时清除旧图并显示加载；当前错误显示诊断与源码。
 - 五类图在明暗主题下实际生成非空 PNG，含中文标签及 2x raster；测试覆盖独立文件、顶层/嵌套 fence、重复源码合并、unsupported、strict 语法错误、晚成功/晚失败和退役。保留编辑器的 GPUI 窗口回归加入未保存 Mermaid 草稿及 Ready 结果断言。
 - 固定上游 parser 的 strict 不是官方 Mermaid 全语法校验，例如未闭合节点标签可能被接受；本轮保留原生库的兼容性差异，错误测试使用其明确拒绝的未闭合 subgraph。
-- 本轮限定 Mermaid 实现，不勾选 P1–P5 整体验收；逐文件模式持久化和原生桌面像素/字体/缩放验收仍需后续工作。详细命令、结果与后续样式/字体修复摘要已持久化在[本轮交付与验证记录](implementation.md)；原临时报告为 `/tmp/minipi-mermaid-implementation-report.md`。
+- 本轮限定 Mermaid 实现，不勾选 P1–P5 整体验收；逐文件模式持久化和原生桌面像素/字体/缩放验收仍需后续工作。详细命令、结果与后续样式/字体修复摘要已持久化在[本轮交付与验证记录](implementation.md)；原临时报告为 `/tmp/octarium-mermaid-implementation-report.md`。

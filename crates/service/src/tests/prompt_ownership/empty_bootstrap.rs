@@ -24,7 +24,7 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
     // A retained startup diagnostic is not authoritative history. This order
     // used to invalidate the slot when the following empty read was projected.
     let diagnostic = || RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Stderr("startup around empty history".into()),
@@ -38,13 +38,13 @@ fn assert_empty_confirmation(diagnostic_before_history: Option<bool>) {
         .runtime
         .send_command(
             &key.session,
-            minipi_agent_protocol::SessionIntent::ReadHistory {
-                anchor: minipi_agent_protocol::HistoryAnchor::Head,
+            octarium_agent_protocol::SessionIntent::ReadHistory {
+                anchor: octarium_agent_protocol::HistoryAnchor::Head,
             },
         )
         .unwrap();
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({

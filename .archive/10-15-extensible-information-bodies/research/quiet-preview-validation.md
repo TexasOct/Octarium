@@ -4,7 +4,7 @@ Scope: the user rejected the old preview entry and explicitly requested a **new 
 
 ## Rebuilt, not overlaid
 
-`docs/previews/index.html` now loads only `quiet.css`, `quiet-results.css`, `quiet-workspace.js`, `information-bodies.js`, `information-fixtures.js` and the subsequently added `quiet-groups.js`. The title is **MiniPi · Quiet 工作区**. The Quiet shell is newly authored; there is no M3 stylesheet override or four-study switch behind the same entry.
+`docs/previews/index.html` now loads only `quiet.css`, `quiet-results.css`, `quiet-workspace.js`, `information-bodies.js`, `information-fixtures.js` and the subsequently added `quiet-groups.js`. The title is **Octarium · Quiet 工作区**. The Quiet shell is newly authored; there is no M3 stylesheet override or four-study switch behind the same entry.
 
 Deleted without a new archive or redirect: `workspace-m3-prototype.html`, `workspace-m3.css`, `workspace-m3.js`, `preview-appearance.js`, `stream-m3-assets/`, and the entire `visual-languages-20261025/` comparison directory. A new local `assets/tag-layout.svg` replaces the old screenshot dependency. The standalone neutral result-body implementation/fixtures were retained and wired into the new shell.
 
@@ -42,8 +42,8 @@ Bounded read-only static checks found seven issues before final validation. Fixe
 
 Installed Playwright 1.64.1 / Chromium headless shell 1248 loaded the local HTML; no preview server or Agent was started. Script/results:
 
-- `/tmp/minipi-information-bodies-20261026/check-quiet.cjs`
-- `/tmp/minipi-information-bodies-20261026/quiet-checks.json`
+- `/tmp/octarium-information-bodies-20261026/check-quiet.cjs`
+- `/tmp/octarium-information-bodies-20261026/quiet-checks.json`
 
 Coverage:
 
@@ -65,15 +65,15 @@ The clipboard is an injected browser test sink, not OS clipboard. File attachmen
 
 ### Boundary regression suite — 16 checks PASS
 
-- `/tmp/minipi-information-bodies-20261026/check-quiet-regressions.cjs`
-- `/tmp/minipi-information-bodies-20261026/quiet-regressions.json`
+- `/tmp/octarium-information-bodies-20261026/check-quiet-regressions.cjs`
+- `/tmp/octarium-information-bodies-20261026/quiet-regressions.json`
 
 Covers tab replacement-node focus, Home/click focus, project/workspace/agent redraw focus, closing/reopening a child with draft intact, truthful disabled narrow split, dynamic narrow labels after workspace/new session, wide recovery, preservation of a focused model-selector pane on narrowing and no browser errors.
 
 ### Style matrix — six combinations PASS
 
-- `/tmp/minipi-information-bodies-20261026/check-quiet-style.cjs`
-- `/tmp/minipi-information-bodies-20261026/quiet-style.json`
+- `/tmp/octarium-information-bodies-20261026/check-quiet-style.cjs`
+- `/tmp/octarium-information-bodies-20261026/quiet-style.json`
 
 Light/dark UI × follow/light/dark illustrative syntax:
 
@@ -94,7 +94,7 @@ The preview header was aligned to those existing dimensions (it had used 32px/14
 
 Only expanded limits are enlarged: `.chain-body` uses `min(44rem,70dvh)` (616px maximum at the standard base); nested result viewports use `min(36rem,60dvh)` (504px maximum). Standalone result height remains `21rem` (294px). Short content remains natural height, width stays within the reading column, and viewport clamping avoids fixed oversized windows. These are preview review values; native 320px group/240px detail contracts remain unchanged pending implementation approval.
 
-`/tmp/minipi-information-bodies-20261026/check-group-reading.cjs` and `group-reading-checks.json`: **73 directed checks passed**, light/dark × 1920×1080, 1280×800, 768×900 and 390×844. Assertions cover existing header geometry/text, keyboard disclosure, larger viewport caps, width containment, nested/outer independent scroll retention, child disclosure retention and unchanged standalone height. Long source and extra children were injected only into the test DOM, not the shipped fixture. The original 87 main and 16 regression checks were rerun successfully. Active changed-path diagnostics reported no errors, with one clean and one inconclusive path; JS syntax and diff whitespace checks passed. Screenshots `group-reading-{light,dark}.png` show the test-only long-content control, not real tool results.
+`/tmp/octarium-information-bodies-20261026/check-group-reading.cjs` and `group-reading-checks.json`: **73 directed checks passed**, light/dark × 1920×1080, 1280×800, 768×900 and 390×844. Assertions cover existing header geometry/text, keyboard disclosure, larger viewport caps, width containment, nested/outer independent scroll retention, child disclosure retention and unchanged standalone height. Long source and extra children were injected only into the test DOM, not the shipped fixture. The original 87 main and 16 regression checks were rerun successfully. Active changed-path diagnostics reported no errors, with one clean and one inconclusive path; JS syntax and diff whitespace checks passed. Screenshots `group-reading-{light,dark}.png` show the test-only long-content control, not real tool results.
 
 ## Follow-up: actual group-wrapped conversation scenes
 
@@ -108,7 +108,7 @@ Group body rows now match the leading-status layout: outcome stays visible on ho
 
 Shipped scenes: singleton Thinking → prose → two Reads → prose → nine-item mixed group (Edit, Thinking, two Reads, execution log, delegated report, receipt, context record, task entry) → concluding prose. Right pane: two context records → prose → six information rows including diagnostics/log/batch/partial/unknown/request → preserved failure prose → singleton message-error group. Counts derive from children, never result parts.
 
-`/tmp/minipi-information-bodies-20261026/check-automatic-groups.cjs` and `automatic-group-checks.json`: **28 checks passed**, including singleton/later groups, prose/hidden/range boundaries, unknown fallback, multi-content counts, stable summary ranking, active/code cases, hidden failure non-disclosure, actual DOM parent membership, no nested group inside payloads, state glyph on hover, no fake timers, larger nested reading caps and independent scroll retention. `automatic-group-{light,dark}.png` show the shipped compact mixed-group body with child details closed.
+`/tmp/octarium-information-bodies-20261026/check-automatic-groups.cjs` and `automatic-group-checks.json`: **28 checks passed**, including singleton/later groups, prose/hidden/range boundaries, unknown fallback, multi-content counts, stable summary ranking, active/code cases, hidden failure non-disclosure, actual DOM parent membership, no nested group inside payloads, state glyph on hover, no fake timers, larger nested reading caps and independent scroll retention. `automatic-group-{light,dark}.png` show the shipped compact mixed-group body with child details closed.
 
 The 87 main, 16 regression, 73 group-reading checks and six style combinations were adapted to the new automatically generated group identity and rerun successfully. Changed-path LSP reported no errors (two confirmed clean, three silent-on-clean inconclusive at that probe). No native source or 320px/240px contract changed. The enlarged browser reading limits remain as approved above.
 

@@ -1,4 +1,4 @@
-# minipi-pi
+# octarium-pi
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -9,14 +9,14 @@ domain and user-facing policy in Backend/UI.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `minipi-pi`; domain and headless protocol/process dependencies |
+| [Cargo.toml](Cargo.toml) | `octarium-pi`; domain and headless protocol/process dependencies |
 | [src/lib.rs](src/lib.rs) | agent/activity/history/offline/process/protocol/runtime_resolution branches |
 | [Pi RPC GUI contract](../../docs/spec/architecture/pi-rpc-gui-contract.md) | Primary transport, session-history and ownership contract |
 
 ## Ownership for adding another agent
 
 - Shared command intent, operation identity, capability and receipt contracts live
-  in [minipi-agent-protocol](../agent-protocol/README.md). Backend owns product admission/scheduling;
+  in [octarium-agent-protocol](../agent-protocol/README.md). Backend owns product admission/scheduling;
   Domain retains neutral drafts, images and projections. None encodes Pi JSON.
 - This crate owns Pi protocol names, intent adaptation, native receipt correlation,
   subprocess semantics, saved formats and SDK/plugin compatibility.
@@ -47,7 +47,7 @@ domain and user-facing policy in Backend/UI.
 | [active subagents](src/agent/subagents.rs), [child evidence](src/agent/child.rs) | Optional `SubagentObserver`: exact legacy/observed requests, fresh typed capabilities, refresh and steering/probes; bounded message/tool/slot normalization before product adoption | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [process facade](src/process.rs), [supervisor](src/process/supervisor.rs) | Per-session process ownership, bounded queues, generation events and command/stop coordination | [Process lifecycle](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [event_queue](src/process/event_queue.rs) | Bounded condition-variable backpressure; production consumers receive enqueue wake and drain without waiting; reaping releases producers | [JSONL ownership](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
-| [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `minipi.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
+| [lifecycle](src/process/lifecycle.rs), [transport](src/process/transport.rs) | Runtime status/outcomes and subprocess I/O; unconditional `octarium.runtime` application logging is retired | [Process boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [diagnostic status](../../docs/spec/sessions/session-stream-controls-contract.md#capturing-streamabort-lifecycle-diagnostics) |
 | [liveness_bridge](src/process/liveness_bridge.rs), [embedded inventory](src/assets.rs), [Pi assets](assets/README.md) | Process-owned bridge lease and independent public Pi observer extensions; no producer source rewrite or loader preload | [Observation bridge](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [history facade](src/history.rs), [wire](src/history/wire.rs), [entry](src/history/entry.rs) | Saved/get_entries wire records and conversion to neutral history entries | [History boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history/index](src/history/index.rs), [saved](src/history/saved.rs), [saved/observation](src/history/saved/observation.rs) | Session discovery, read-only hydration, append/ancestry distinction and bounded saved observer index | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [dormant observations](../../docs/spec/sessions/subagent-observation-contract.md) |
@@ -106,8 +106,8 @@ interfaces; there is no source-patching fallback.
 
 ## Normalized fact ownership
 
-Consumers import shared message/history/activity facts from `minipi-domain`, and
-model catalogs, selections and observation metadata from `minipi-agent-protocol`.
+Consumers import shared message/history/activity facts from `octarium-domain`, and
+model catalogs, selections and observation metadata from `octarium-agent-protocol`.
 Pi does not re-export these types as another public route. The process API lives
 at `process`; command encoding lives at `agent::commands`. `agent::runtime` owns
 host adaptation, not command forwarding. Native Pi model/selection wire types
@@ -134,16 +134,16 @@ and the projection integration suite cover these conversions.
 The [root README](../../README.md) is command authority. From the workspace:
 
 ```sh
-cargo check -p minipi-pi --all-targets --locked --offline
-cargo clippy -p minipi-pi --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-pi --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-pi --test domain_projection --locked --offline -- --test-threads=1
+cargo check -p octarium-pi --all-targets --locked --offline
+cargo clippy -p octarium-pi --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p octarium-pi --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-pi --test domain_projection --locked --offline -- --test-threads=1
 ```
 
 The [ownership contract](../../docs/spec/architecture/directory-structure.md) also routes
-`cargo test -p minipi-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1`
+`cargo test -p octarium-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1`
 and `node --test crates/pi/tests/node/*.test.mjs`.
-Node must be on `PATH` or selected by `MINIPI_NODE_PATH` for the Rust discovery
+Node must be on `PATH` or selected by `OCTARIUM_NODE_PATH` for the Rust discovery
 driver. Offline Cargo checks require cached dependencies; they do not make SDK
 discovery independent of its Node/SDK prerequisites. Use the root README for
 formatting and combined gates.
@@ -168,7 +168,7 @@ installed-SDK, provider, native or whole-task acceptance claim.
 
 `src/instrumentation.rs` owns the enumerable static inventory and independent
 process event definitions. Neutral `ObservationProducer` metadata belongs to
-`minipi-agent-protocol`. The same producer owner/source/sequence travels
+`octarium-agent-protocol`. The same producer owner/source/sequence travels
 from stdout (including valid EOF tail), synthetic diagnostics and supervisor
 completion into Backend. Allocation is independent of filters. Process spawn/exit,
 command admission vs physical stdin write, protocol advisories and dropped-output

@@ -1,5 +1,5 @@
 use gpui_kit::Focusable as _;
-use minipi_component::shortcuts::{Platform, Shortcut};
+use octarium_component::shortcuts::{Platform, Shortcut};
 
 use super::*;
 
@@ -7,8 +7,8 @@ use super::*;
 fn dock_menus_use_fixed_creation_names_and_exclude_tab_commands(cx: &mut TestAppContext) {
     let (root, _, _, mut visual) = mounted_native_app(cx, ClosingBackend::new(false), None);
     for locale in [
-        minipi_domain::settings::locale::SupportedLocale::ZhCn,
-        minipi_domain::settings::locale::SupportedLocale::EnUs,
+        octarium_domain::settings::locale::SupportedLocale::ZhCn,
+        octarium_domain::settings::locale::SupportedLocale::EnUs,
     ] {
         root.update_in(&mut visual, |root, window, cx| {
             root.apply_locale(locale, window, cx)
@@ -90,9 +90,9 @@ fn dock_menus_use_fixed_creation_names_and_exclude_tab_commands(cx: &mut TestApp
         });
         let panel = root.read_with(&visual, |root, _| {
             let features = root.selected.as_ref().unwrap();
-            let key = minipi_ui_sessions::session_key(
+            let key = octarium_ui_sessions::session_key(
                 features.dock.registry().scope(),
-                &minipi_domain::SessionId::new("anchor"),
+                &octarium_domain::SessionId::new("anchor"),
             )
             .unwrap();
             features
@@ -112,7 +112,7 @@ fn dock_menus_use_fixed_creation_names_and_exclude_tab_commands(cx: &mut TestApp
             assert_eq!(
                 window.within("popup-menu").find(0usize).label(),
                 Some(match locale {
-                    minipi_domain::settings::locale::SupportedLocale::ZhCn => "重命名会话",
+                    octarium_domain::settings::locale::SupportedLocale::ZhCn => "重命名会话",
                     _ => "Rename session",
                 })
             );
@@ -136,7 +136,7 @@ fn dock_shortcuts_use_selected_owner_and_stop_when_switching_or_closing(cx: &mut
             .as_ref()
             .unwrap()
             .sessions
-            .panel(&minipi_domain::SessionId::new("anchor"))
+            .panel(&octarium_domain::SessionId::new("anchor"))
             .unwrap();
         panel.focus_handle(cx).focus(window, cx);
     });
@@ -149,9 +149,9 @@ fn dock_shortcuts_use_selected_owner_and_stop_when_switching_or_closing(cx: &mut
     assert_eq!(spy.lock().unwrap().inputs.len(), 1);
     root.read_with(&visual, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let key = minipi_ui_sessions::session_key(
+        let key = octarium_ui_sessions::session_key(
             features.dock.registry().scope(),
-            &minipi_domain::SessionId::new("created"),
+            &octarium_domain::SessionId::new("created"),
         )
         .unwrap();
         assert!(
@@ -180,7 +180,7 @@ fn dock_shortcuts_use_selected_owner_and_stop_when_switching_or_closing(cx: &mut
     assert_eq!(runtime.writes.lock().unwrap().len(), written);
     root.read_with(&visual, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let key = minipi_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
+        let key = octarium_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
         assert!(
             features
                 .dock

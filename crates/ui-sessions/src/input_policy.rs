@@ -1,7 +1,7 @@
 //! One delivery decision for the editor binding, Send and controller admission.
 //! Missing profile evidence never grants an optional queue operation.
-use minipi_api::{commands::PromptMode, snapshots::InputCapabilities};
-use minipi_domain::{RuntimeState, session::DraftMode};
+use octarium_api::{commands::PromptMode, snapshots::InputCapabilities};
+use octarium_domain::{RuntimeState, session::DraftMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Delivery {
@@ -50,9 +50,9 @@ pub(crate) fn resolve(
 }
 
 pub(crate) fn input_error_message(
-    error: minipi_domain::session::prompt::PromptInputError,
+    error: octarium_domain::session::prompt::PromptInputError,
 ) -> crate::i18n::message::MessageId {
-    use minipi_domain::session::prompt::PromptInputError;
+    use octarium_domain::session::prompt::PromptInputError;
 
     use crate::i18n::message::MessageId;
     match error {

@@ -31,7 +31,7 @@ struct Physical {
 }
 
 pub(super) struct Prepared {
-    logger: Option<minipi_logging::Logger>,
+    logger: Option<octarium_logging::Logger>,
     pub(super) wrap_width: Option<Pixels>,
     pub(super) size: Size<Pixels>,
     pub(super) monotone: bool,
@@ -47,7 +47,7 @@ pub(super) struct Prepared {
 fn glyph_color(
     byte: usize,
     default: Hsla,
-    highlights: &minipi_ui_syntax::ForegroundHighlights,
+    highlights: &octarium_ui_syntax::ForegroundHighlights,
 ) -> Hsla {
     let ix = highlights.partition_point(|(range, _)| range.end <= byte);
     highlights
@@ -227,7 +227,7 @@ impl Prepared {
         rows: Range<usize>,
         origin: Point<Pixels>,
         color: Hsla,
-        highlights: &minipi_ui_syntax::ForegroundHighlights,
+        highlights: &octarium_ui_syntax::ForegroundHighlights,
         window: &mut Window,
     ) {
         #[cfg(test)]

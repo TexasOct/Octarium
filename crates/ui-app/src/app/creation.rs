@@ -18,16 +18,16 @@ use gpui_kit::{
     div, img,
     prelude::FluentBuilder as _,
 };
-use minipi_api::{
+use octarium_api::{
     commands::{InitialModel, ModelChoice, SessionInitialState, ThinkingChoice},
     snapshots::SettingsSnapshot,
 };
-use minipi_component::picker::{Picker, PickerChoice, PickerOptions};
-use minipi_domain::{session::PromptImage, settings::locale::SupportedLocale};
-use minipi_i18n::message::MessageId;
-use minipi_ui_composer::composer::SubmitOnEnter as _;
-use minipi_ui_sessions::draft_image::{self, ImageSource, MAX_IMAGES, PreparedImage};
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_component::picker::{Picker, PickerChoice, PickerOptions};
+use octarium_domain::{session::PromptImage, settings::locale::SupportedLocale};
+use octarium_i18n::message::MessageId;
+use octarium_ui_composer::composer::SubmitOnEnter as _;
+use octarium_ui_sessions::draft_image::{self, ImageSource, MAX_IMAGES, PreparedImage};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 /// Longest name the first prompt may produce. Metadata validation allows more,
 /// but a navigator row cannot show it and the page has no rename step.
@@ -59,7 +59,7 @@ pub(super) fn available_workspace_name<'a>(
 }
 
 pub(super) struct PendingCreation {
-    pub(super) previous_workspace: Option<minipi_domain::workspace::WorkspaceId>,
+    pub(super) previous_workspace: Option<octarium_domain::workspace::WorkspaceId>,
     pub(super) page: Entity<NewWorkspacePage>,
     /// Set once the page submitted; the retained page keeps its draft so a
     /// refused registration can return to editing.
@@ -67,7 +67,7 @@ pub(super) struct PendingCreation {
     pub(super) admission: Option<Rc<()>>,
     /// Workspace already registered by an earlier attempt. A retry after a
     /// failed session start must not create a second workspace.
-    pub(super) workspace: Option<minipi_domain::workspace::WorkspaceId>,
+    pub(super) workspace: Option<octarium_domain::workspace::WorkspaceId>,
 }
 
 /// Everything the first session needs beyond its workspace. The catalog is
@@ -75,7 +75,7 @@ pub(super) struct PendingCreation {
 /// any workspace or session exists.
 #[derive(Clone)]
 pub(super) struct CreationCatalog {
-    models: Vec<minipi_api::snapshots::ModelOption>,
+    models: Vec<octarium_api::snapshots::ModelOption>,
     levels: Vec<ThinkingChoice>,
     levels_model: Option<ModelChoice>,
     default_model: Option<ModelChoice>,
@@ -140,7 +140,7 @@ impl CreationCatalog {
 
 /// The page's complete submission: the naming prompt plus the session choices.
 pub(super) struct CreationPayload {
-    pub(super) project: minipi_domain::workspace::ProjectId,
+    pub(super) project: octarium_domain::workspace::ProjectId,
     pub(super) prompt: String,
     pub(super) initial: Option<SessionInitialState>,
     pub(super) images: Vec<PromptImage>,
@@ -175,7 +175,7 @@ pub(super) type SubmitCommand =
 pub(super) type PageCommand = std::rc::Rc<dyn Fn(&mut Window, &mut gpui_kit::App)>;
 
 pub(super) struct CreationProject {
-    pub(super) id: minipi_domain::workspace::ProjectId,
+    pub(super) id: octarium_domain::workspace::ProjectId,
     pub(super) name: SharedString,
     pub(super) catalog: Option<CreationCatalog>,
 }
@@ -183,13 +183,13 @@ pub(super) struct CreationProject {
 pub(super) struct CreationProjects {
     pub(super) select_agent: Option<crate::client::ProjectAgentSelection>,
     pub(super) reader: Option<crate::client::ProjectAgentSettingsReader>,
-    pub(super) selected: minipi_domain::workspace::ProjectId,
+    pub(super) selected: octarium_domain::workspace::ProjectId,
     pub(super) choices: Vec<CreationProject>,
 }
 
 pub(super) struct NewWorkspacePage {
     projects: CreationProjects,
-    project_picker: Option<Entity<Picker<minipi_domain::workspace::ProjectId>>>,
+    project_picker: Option<Entity<Picker<octarium_domain::workspace::ProjectId>>>,
     project_locked: bool,
     draft: Entity<TextareaState>,
     _draft_observation: Subscription,
@@ -202,7 +202,7 @@ pub(super) struct NewWorkspacePage {
     catalog_loading: bool,
     catalog_error: Option<String>,
     agent: Option<String>,
-    agents: Vec<minipi_api::snapshots::AgentOption>,
+    agents: Vec<octarium_api::snapshots::AgentOption>,
     agent_picker: Option<Entity<Picker<String>>>,
     model: Option<ModelChoice>,
     model_name: Option<SharedString>,
@@ -226,7 +226,7 @@ impl NewWorkspacePage {
         window: &mut Window,
         cx: &mut gpui_kit::App,
     ) -> Entity<Self> {
-        let mut i18n = minipi_i18n::I18n::new(locale);
+        let mut i18n = octarium_i18n::I18n::new(locale);
         let placeholder = i18n.tr(MessageId::WorkspaceCreatePrompt, &[]);
         let draft = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -301,7 +301,7 @@ impl NewWorkspacePage {
         cx.notify();
     }
 
-    fn choose_project(&mut self, id: minipi_domain::workspace::ProjectId, cx: &mut Context<Self>) {
+    fn choose_project(&mut self, id: octarium_domain::workspace::ProjectId, cx: &mut Context<Self>) {
         if self.busy || self.project_locked || self.projects.selected == id {
             return;
         }
@@ -432,7 +432,7 @@ impl NewWorkspacePage {
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut gpui_kit::App) {
-        minipi_ui_composer::composer::focus(&self.draft, window, cx);
+        octarium_ui_composer::composer::focus(&self.draft, window, cx);
     }
 
     pub(super) fn set_locale(
@@ -445,7 +445,7 @@ impl NewWorkspacePage {
             return;
         }
         self.locale = locale;
-        let mut i18n = minipi_i18n::I18n::new(locale);
+        let mut i18n = octarium_i18n::I18n::new(locale);
         let placeholder = i18n.tr(MessageId::WorkspaceCreatePrompt, &[]);
         self.draft.update(cx, |draft, cx| {
             draft.set_placeholder(placeholder, window, cx)
@@ -526,7 +526,7 @@ impl NewWorkspacePage {
                 .catalog
                 .as_ref()
                 .is_some_and(|catalog| catalog.levels_for(self.model.as_ref()).contains(&thinking))
-            || minipi_ui_composer::composer::thinking_label(&thinking.0).is_none()
+            || octarium_ui_composer::composer::thinking_label(&thinking.0).is_none()
             || self.thinking.as_ref() == Some(&thinking)
         {
             return;
@@ -549,7 +549,7 @@ impl NewWorkspacePage {
             self.set_attachment_error(MessageId::SessionImageLimit, cx);
             return;
         }
-        let mut i18n = minipi_i18n::I18n::new(self.locale);
+        let mut i18n = octarium_i18n::I18n::new(self.locale);
         self.attach_busy = true;
         cx.notify();
         let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
@@ -656,7 +656,7 @@ impl NewWorkspacePage {
 impl Render for NewWorkspacePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = MaterialTokens::current(cx);
-        let mut i18n = minipi_i18n::I18n::new(self.locale);
+        let mut i18n = octarium_i18n::I18n::new(self.locale);
         let title = i18n.tr(MessageId::WorkspaceCreateTitle, &[]);
         let project_label = i18n.tr(MessageId::WorkspaceCreateProject, &[]);
         let prompt_label = i18n.tr(MessageId::WorkspaceCreatePrompt, &[]);
@@ -729,7 +729,7 @@ impl Render for NewWorkspacePage {
                 &tokens,
                 format!("{project_label}: {project_name}").into(),
                 project_name.clone(),
-                minipi_ui_composer::composer::setting_value_with_icon(
+                octarium_ui_composer::composer::setting_value_with_icon(
                     "workspace-create-project-value",
                     project_name,
                     "workspace-create-project-icon",
@@ -854,7 +854,7 @@ impl Render for NewWorkspacePage {
                     &tokens,
                     model_label.clone().into(),
                     detail,
-                    minipi_ui_composer::composer::setting_value(
+                    octarium_ui_composer::composer::setting_value(
                         "workspace-create-model-value",
                         value,
                     ),
@@ -869,7 +869,7 @@ impl Render for NewWorkspacePage {
                 let levels = catalog.levels_for(self.model.as_ref());
                 let disabled = self.busy
                     || !levels.iter().any(|level| {
-                        minipi_ui_composer::composer::thinking_label(&level.0).is_some()
+                        octarium_ui_composer::composer::thinking_label(&level.0).is_some()
                     })
                     || (!self.model_reasoning && levels == [ThinkingChoice("off".into())]);
                 let selected = self.thinking.clone();
@@ -877,7 +877,7 @@ impl Render for NewWorkspacePage {
                     .as_ref()
                     .map(|level| {
                         SharedString::from(
-                            minipi_ui_composer::composer::thinking_label(&level.0)
+                            octarium_ui_composer::composer::thinking_label(&level.0)
                                 .unwrap_or(&level.0)
                                 .to_owned(),
                         )
@@ -889,7 +889,7 @@ impl Render for NewWorkspacePage {
                         let mut choice = PickerChoice::new(
                             format!("workspace-create-thinking-option-{}", level.0),
                             level.clone(),
-                            minipi_ui_composer::composer::thinking_label(&level.0)
+                            octarium_ui_composer::composer::thinking_label(&level.0)
                                 .map(str::to_owned)
                                 .unwrap_or_else(|| {
                                     format!(
@@ -901,7 +901,7 @@ impl Render for NewWorkspacePage {
                         );
                         choice.checked = selected.as_ref() == Some(level);
                         choice.disabled =
-                            minipi_ui_composer::composer::thinking_label(&level.0).is_none();
+                            octarium_ui_composer::composer::thinking_label(&level.0).is_none();
                         choice
                     })
                     .collect();
@@ -959,7 +959,7 @@ impl Render for NewWorkspacePage {
                         &tokens,
                         thinking_label.clone().into(),
                         if disabled { empty } else { value.clone() },
-                        minipi_ui_composer::composer::setting_value_with_icon(
+                        octarium_ui_composer::composer::setting_value_with_icon(
                             "workspace-create-thinking-value",
                             value,
                             "workspace-create-thinking-icon",
@@ -988,7 +988,7 @@ impl Render for NewWorkspacePage {
                 i18n.tr(MessageId::SessionModelsEmpty, &[])
             };
             model_control = Some(
-                minipi_ui_composer::composer::setting_trigger(
+                octarium_ui_composer::composer::setting_trigger(
                     "workspace-create-model",
                     &tokens,
                     cx,
@@ -996,7 +996,7 @@ impl Render for NewWorkspacePage {
                     model_label.clone(),
                     status,
                     true,
-                    minipi_ui_composer::composer::setting_value(
+                    octarium_ui_composer::composer::setting_value(
                         "workspace-create-model-value",
                         if self.catalog_loading {
                             i18n.tr(MessageId::SessionSettingsLoading, &[])
@@ -1011,7 +1011,7 @@ impl Render for NewWorkspacePage {
 
         if thinking_control.is_none() {
             thinking_control = Some(
-                minipi_ui_composer::composer::setting_trigger(
+                octarium_ui_composer::composer::setting_trigger(
                     "workspace-create-thinking",
                     &tokens,
                     cx,
@@ -1019,7 +1019,7 @@ impl Render for NewWorkspacePage {
                     thinking_label.clone(),
                     i18n.tr(MessageId::SessionThinkingUnavailable, &[]),
                     true,
-                    minipi_ui_composer::composer::setting_value_with_icon(
+                    octarium_ui_composer::composer::setting_value_with_icon(
                         "workspace-create-thinking-value",
                         thinking_label.clone(),
                         "workspace-create-thinking-icon",
@@ -1032,7 +1032,7 @@ impl Render for NewWorkspacePage {
             );
         }
 
-        let attach = minipi_ui_composer::composer::toolbar_action(
+        let attach = octarium_ui_composer::composer::toolbar_action(
             "workspace-create-attach",
             Icon::new(gpui_kit::assets::IconName::Paperclip)
                 .size(theme::typography::INTERFACE_ICON),
@@ -1042,7 +1042,7 @@ impl Render for NewWorkspacePage {
         .on_click(cx.listener(|page, _, window, cx| page.attach(window, cx)));
 
         let attachments = (!self.images.is_empty()).then(|| {
-            let mut rail = minipi_ui_composer::attachments::AttachmentRail::new(
+            let mut rail = octarium_ui_composer::attachments::AttachmentRail::new(
                 "workspace-create-attachments",
             );
             for (index, (payload, preview)) in self.images.iter().enumerate() {
@@ -1051,12 +1051,12 @@ impl Render for NewWorkspacePage {
                     .clone()
                     .unwrap_or_else(|| remove_label.clone());
                 let remove_weak = cx.weak_entity();
-                let on_remove: minipi_ui_composer::attachments::AttachmentAction =
+                let on_remove: octarium_ui_composer::attachments::AttachmentAction =
                     Rc::new(move |_, cx| {
                         let _ = remove_weak.update(cx, |page, cx| page.remove_image(index, cx));
                     });
                 rail = rail.item(
-                    minipi_ui_composer::attachments::AttachmentItem::new(
+                    octarium_ui_composer::attachments::AttachmentItem::new(
                         format!("workspace-create-attachment-{index}"),
                         format!("workspace-create-attachment-remove-{index}"),
                         name,
@@ -1073,7 +1073,7 @@ impl Render for NewWorkspacePage {
             rail.build(&tokens)
         });
 
-        let mut area = minipi_ui_composer::composer::InputArea::new(&tokens);
+        let mut area = octarium_ui_composer::composer::InputArea::new(&tokens);
         if let Some(attachments) = attachments {
             area = area.attachments(attachments);
         }
@@ -1095,11 +1095,11 @@ impl Render for NewWorkspacePage {
             thinking_control,
             "workspace-create-thinking-divider",
         );
-        let send = minipi_ui_composer::composer::round_action(
+        let send = octarium_ui_composer::composer::round_action(
             "workspace-create-start",
             start.clone(),
             start,
-            minipi_ui_composer::composer::ActionTone::Primary,
+            octarium_ui_composer::composer::ActionTone::Primary,
         )
         .disabled(self.busy || self.attach_busy || self.catalog_loading || !has_prompt)
         .child(
@@ -1107,10 +1107,10 @@ impl Render for NewWorkspacePage {
                 .id("workspace-create-send-icon")
                 .test_support()
                 .flex_none()
-                .size(minipi_ui_composer::composer::ACTION_ICON_SIZE)
+                .size(octarium_ui_composer::composer::ACTION_ICON_SIZE)
                 .child(
                     Icon::new(gpui_kit::assets::IconName::ArrowUp)
-                        .size(minipi_ui_composer::composer::ACTION_ICON_SIZE),
+                        .size(octarium_ui_composer::composer::ACTION_ICON_SIZE),
                 ),
         )
         .on_click(cx.listener(|page, _, window, cx| page.submit(window, cx)));
@@ -1127,7 +1127,7 @@ impl Render for NewWorkspacePage {
                     .w_full()
                     .min_w_0()
                     .child(
-                        minipi_ui_composer::composer::textarea(&self.draft, cx)
+                        octarium_ui_composer::composer::textarea(&self.draft, cx)
                             .aria_label(prompt_label),
                     )
                     .capture_action(cx.listener(
@@ -1161,7 +1161,7 @@ impl Render for NewWorkspacePage {
                     .items_center()
                     .justify_center()
                     .child(
-                        minipi_ui_composer::composer::column()
+                        octarium_ui_composer::composer::column()
                             .id("workspace-create-form")
                             .test_support()
                             // The row centers this column; auto margins would
@@ -1189,7 +1189,7 @@ impl Render for NewWorkspacePage {
                                     && self.catalog.is_none(),
                                 |form| {
                                     form.child(
-                                        minipi_component::controls::button(
+                                        octarium_component::controls::button(
                                             "workspace-create-catalog-retry",
                                         )
                                         .label(i18n.tr(MessageId::SessionSettingsRetry, &[]))
@@ -1213,7 +1213,7 @@ mod tests {
     use super::*;
 
     fn projects(catalog: Option<CreationCatalog>) -> CreationProjects {
-        let id = minipi_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
+        let id = octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
             "/project",
         ))
         .unwrap();
@@ -1235,9 +1235,9 @@ mod tests {
             id: model.into(),
         };
         SettingsSnapshot {
-            local: Some(minipi_api::snapshots::Selection {
+            local: Some(octarium_api::snapshots::Selection {
                 model: Some(identity.clone()),
-                selected_model: Some(minipi_api::snapshots::SelectedModel {
+                selected_model: Some(octarium_api::snapshots::SelectedModel {
                     identity: identity.clone(),
                     name: "Model".into(),
                     reasoning: true,
@@ -1250,7 +1250,7 @@ mod tests {
             confirmed: None,
             confirmed_lease: None,
             context: 0,
-            models: vec![minipi_api::snapshots::ModelOption {
+            models: vec![octarium_api::snapshots::ModelOption {
                 identity: identity.clone(),
                 name: "Model".into(),
                 reasoning: true,
@@ -1310,10 +1310,10 @@ mod tests {
 
         cx.update(|cx| {
             gpui_kit::init(cx);
-            minipi_ui_theme::register_themes(cx);
+            octarium_ui_theme::register_themes(cx);
         });
         let mut settings = settings("m", "high", "m");
-        settings.models.push(minipi_api::snapshots::ModelOption {
+        settings.models.push(octarium_api::snapshots::ModelOption {
             identity: ModelChoice {
                 provider: "p".into(),
                 id: "n".into(),
@@ -1395,7 +1395,7 @@ mod tests {
         use gpui_kit::{component::Root, test::TestWindowExt as _};
         cx.update(|cx| {
             gpui_kit::init(cx);
-            minipi_ui_theme::register_themes(cx);
+            octarium_ui_theme::register_themes(cx);
         });
         for catalog in [
             None,

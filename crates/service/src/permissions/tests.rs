@@ -1,22 +1,22 @@
 //! Original completion, lifecycle and no-replay tests over the real Backend.
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentObservation, AgentProfile, AgentResponse, ResponsePayload,
     SessionOperation,
 };
-use minipi_api::{CommandResult, identity::RuntimeLease};
-use minipi_domain::session::permission::{PermissionDecision, PermissionRequest};
+use octarium_api::{CommandResult, identity::RuntimeLease};
+use octarium_domain::session::permission::{PermissionDecision, PermissionRequest};
 
 use super::*;
 
 struct PermissionsProfile;
 impl AgentProfile for PermissionsProfile {
-    fn identity(&self) -> minipi_agent_protocol::AgentIdentity {
-        minipi_pi::agent::PiAgent.identity()
+    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
+        octarium_pi::agent::PiAgent.identity()
     }
-    fn capabilities(&self) -> minipi_agent_protocol::AgentCapabilities {
-        minipi_pi::agent::PiAgent
+    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
+        octarium_pi::agent::PiAgent
             .capabilities()
-            .with(minipi_agent_protocol::Capability::Approvals)
+            .with(octarium_agent_protocol::Capability::Approvals)
     }
 }
 fn emit(h: &mut Harness, lease: &RuntimeLease, kind: AgentEvent) {
@@ -47,7 +47,7 @@ fn ready() -> (Harness, RuntimeLease) {
 fn pending() -> (
     Harness,
     RuntimeLease,
-    minipi_api::RequestHandle<CommandResult>,
+    octarium_api::RequestHandle<CommandResult>,
     String,
 ) {
     let (mut h, lease) = ready();
@@ -185,8 +185,8 @@ fn permission_mutex_contention_retains_original_completion_and_dispatches_once()
     assert!(matches!(
         query.try_poll().unwrap(),
         RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Pending(
-                minipi_api::requests::RequestPhase::Executing
+            octarium_api::requests::RetainedOutcome::Pending(
+                octarium_api::requests::RequestPhase::Executing
             )
         )))
     ));
@@ -212,8 +212,8 @@ fn permission_mutex_contention_retains_original_completion_and_dispatches_once()
     assert_eq!(h.command_count("decide_permission"), 1);
     assert!(matches!(
         h.worker.pending_permission_outcome(handle.id()),
-        Some(minipi_api::requests::RetainedOutcome::Pending(
-            minipi_api::requests::RequestPhase::DownstreamAccepted
+        Some(octarium_api::requests::RetainedOutcome::Pending(
+            octarium_api::requests::RequestPhase::DownstreamAccepted
         ))
     ));
     let receipt = h.issued("decide_permission");
@@ -364,7 +364,7 @@ fn settled_permission_tombstone_does_not_lose_the_final_idle_origin() {
                 request: "p".into(),
                 timed_out: false,
             },
-            AgentEvent::Session(minipi_domain::session::event::SessionEvent::AgentSettled),
+            AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled),
         ]
         .map(|kind| AgentEnvelope {
             session_id: lease.session.session.clone(),

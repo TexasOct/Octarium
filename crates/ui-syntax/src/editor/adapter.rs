@@ -144,7 +144,7 @@ struct ParseJob {
 fn parser_worker() -> Result<mpsc::Sender<ParserCommand>, String> {
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
-        .name("minipi-syntect".into())
+        .name("octarium-syntect".into())
         .spawn(move || {
             // Oniguruma capture regions are neither Send nor Sync. Construct,
             // reuse and drop all parser states on this one owned thread.

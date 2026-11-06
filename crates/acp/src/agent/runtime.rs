@@ -1,7 +1,7 @@
 use std::{collections::VecDeque, time::Duration};
 
-use minipi_agent_protocol::{observation::ObservationProducer, *};
-use minipi_domain::{
+use octarium_agent_protocol::{observation::ObservationProducer, *};
+use octarium_domain::{
     SessionId,
     session::{
         event::SessionEvent,
@@ -9,7 +9,7 @@ use minipi_domain::{
         queue::{QueuePauseReason, QueueState},
     },
 };
-use minipi_logging::LogContext;
+use octarium_logging::LogContext;
 
 use crate::{
     AcpStream, ConfigurationError, ConnectionError, Event, SessionOptions, StreamEvent,
@@ -33,7 +33,7 @@ pub(super) struct SessionHost {
     next_generation: u64,
     wake: Option<AgentWake>,
     identity: Option<(SessionId, LogContext)>,
-    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+    permission_consumer: octarium_domain::session::permission::PermissionConsumer,
 }
 struct Run {
     local: SessionId,
@@ -45,7 +45,7 @@ struct Run {
     history: crate::storage::Store,
     history_failed: bool,
     history_leaf: Option<String>,
-    history_usage: Option<minipi_domain::session::usage::UsageSnapshot>,
+    history_usage: Option<octarium_domain::session::usage::UsageSnapshot>,
     /// Immutable Load-seeded IDs. The first accepted snapshot/input closes this
     /// one-way window; later imported continuations are ordinary replacements.
     bootstrap_history: Option<std::collections::HashSet<String>>,
@@ -56,7 +56,7 @@ struct Run {
     controls: super::controls::Controls,
     configuration: Option<(u64, Receipt, SessionOperation)>,
     mode_confirmation: Option<(u64, u64)>,
-    permissions: Vec<minipi_domain::session::permission::PermissionRequest>,
+    permissions: Vec<octarium_domain::session::permission::PermissionRequest>,
     decisions: std::collections::HashMap<u64, Receipt>,
     abort_response: Option<(usize, AgentEnvelope)>,
     inputs: super::queue::Inputs,
@@ -338,9 +338,9 @@ impl Run {
     fn prompt_content(
         &self,
         text: &str,
-        images: &[minipi_domain::session::PromptImage],
+        images: &[octarium_domain::session::PromptImage],
     ) -> Result<(Vec<acp::ContentBlock>, Vec<acp::ContentBlock>), AgentCommandError> {
-        use minipi_domain::session::prompt::targeted_command;
+        use octarium_domain::session::prompt::targeted_command;
         if text.trim().is_empty() && images.is_empty() {
             return Err(AgentCommandError::InvalidCommand);
         }
@@ -354,7 +354,7 @@ impl Run {
         let wire_text = if let Some(target) =
             targeted_command(text).map_err(|_| AgentCommandError::InvalidCommand)?
         {
-            if target.target() != minipi_domain::session::prompt::CommandTarget::Agent {
+            if target.target() != octarium_domain::session::prompt::CommandTarget::Agent {
                 return Err(AgentCommandError::InvalidCommand);
             }
             let inventory = self.controls.commands();
@@ -388,7 +388,7 @@ impl Run {
     fn enqueue(
         &mut self,
         text: String,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         revision: u64,
         original: Option<&Receipt>,
     ) -> Result<Receipt, AgentCommandError> {
@@ -608,7 +608,7 @@ impl SessionHost {
 impl AgentRuntimeHost for SessionHost {
     fn set_permission_consumer(
         &mut self,
-        consumer: minipi_domain::session::permission::PermissionConsumer,
+        consumer: octarium_domain::session::permission::PermissionConsumer,
     ) {
         self.permission_consumer = consumer;
     }
@@ -835,7 +835,7 @@ impl AgentRuntimeHost for SessionHost {
                 capacity: CAPACITY,
             });
         }
-        intent.validate_command_target(minipi_agent_protocol::AgentCapabilities::full())?;
+        intent.validate_command_target(octarium_agent_protocol::AgentCapabilities::full())?;
         let operation = intent.operation();
         run.receipt += 1;
         let receipt = Receipt::new(format!("acp-{}-{}", run.generation, run.receipt));

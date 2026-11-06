@@ -1,7 +1,7 @@
 //! Narrow test composition of the public original Backend policy and IO jobs.
 use std::sync::mpsc;
 
-use minipi_store::files::{
+use octarium_store::files::{
     CloseDecision, ConflictDecision, FileIoExecutor, FileIoOutcome, FileIoRequest, FileOpenRequest,
     FileResource, FileResourceCommand, FileResourceState, RecreateDecision,
 };
@@ -44,7 +44,7 @@ async fn rendered_save_shortcut_and_action_write_only_focused_canonical_buffer(
     std::fs::write(dir.path().join("b.txt"), b_source).unwrap();
     let workspace = WorkspaceId::new();
     let service =
-        minipi_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
+        octarium_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
             .unwrap();
     let jobs = Arc::new(AtomicUsize::new(0));
     let hold: Hold = Arc::default();
@@ -486,7 +486,7 @@ async fn canonical_edits_track_saved_baseline_and_first_load_typing_needs_no_sec
     std::fs::write(dir.path().join("source.txt"), "first Ω\r\n").unwrap();
     let workspace = WorkspaceId::new();
     let service =
-        minipi_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
+        octarium_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
             .unwrap();
     let loads = Arc::new(AtomicUsize::new(0));
     let factory = Arc::new(Factory {
@@ -626,7 +626,7 @@ async fn external_change_reloads_a_clean_buffer_and_conflicts_a_dirty_one(cx: &m
     std::fs::write(dir.path().join("source.txt"), "first Ω\r\n").unwrap();
     let workspace = WorkspaceId::new();
     let service =
-        minipi_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
+        octarium_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
             .unwrap();
     let loads = Arc::new(AtomicUsize::new(0));
     let factory = Arc::new(Factory {
@@ -737,7 +737,7 @@ async fn cancelling_conflict_and_recreate_prompts_clears_the_pending_close(
     std::fs::write(dir.path().join("source.txt"), "first Ω\r\n").unwrap();
     let workspace = WorkspaceId::new();
     let service =
-        minipi_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
+        octarium_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
             .unwrap();
     let factory = Arc::new(Factory {
         executor: FileIoExecutor::new(service),
@@ -841,7 +841,7 @@ async fn cancelling_conflict_and_recreate_prompts_clears_the_pending_close(
     });
 }
 
-struct AdapterHost(minipi_ui_framework::DockHost);
+struct AdapterHost(octarium_ui_framework::DockHost);
 impl Render for AdapterHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.0.mount()
@@ -853,7 +853,7 @@ async fn host_adapter_retains_canonical_editor_dirty_cancel_save_discard_and_sta
     cx: &mut TestAppContext,
 ) {
     use gpui_kit::test::TestAppContextExt as _;
-    use minipi_ui_framework::{CloseResolution, DockActions, DockHost, PanelRegistry};
+    use octarium_ui_framework::{CloseResolution, DockActions, DockHost, PanelRegistry};
 
     use crate::{FilePanel, host::*};
     let dir = tempfile::tempdir().unwrap();
@@ -861,7 +861,7 @@ async fn host_adapter_retains_canonical_editor_dirty_cancel_save_discard_and_sta
     std::fs::write(&path, "original Ω\n").unwrap();
     let workspace = WorkspaceId::new();
     let service =
-        minipi_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
+        octarium_store::files::WorkspaceService::for_workspace(dir.path(), workspace.clone())
             .unwrap();
     let hold: Hold = Arc::default();
     let loads = Arc::new(AtomicUsize::new(0));

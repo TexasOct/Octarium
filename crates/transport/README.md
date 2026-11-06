@@ -1,21 +1,21 @@
-# minipi-transport
+# octarium-transport
 
 [Core index](../../docs/code-index/core/README.md)
 
 Frame transport and opening handshake for a remote Backend connection. A transport
 moves one complete, already-encoded frame per call; the session driver borrows the
 transport to run the `Hello`/`Ready` exchange exactly once. This crate holds no
-service operations, no request bookkeeping and no UI types, so `minipi-client` can
+service operations, no request bookkeeping and no UI types, so `octarium-client` can
 drive any transport with the same code.
 
 The in-memory duplex exists for loopback tests and for running the public
-`minipi-api` semantics against the same client code path. TCP/TLS and, later, QUIC
+`octarium-api` semantics against the same client code path. TCP/TLS and, later, QUIC
 implement the same trait; those connections are separate authenticated lanes, not
 a second message protocol.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `minipi-transport`; depends on `minipi-protocol` only |
+| [Cargo.toml](Cargo.toml) | `octarium-transport`; depends on `octarium-protocol` only |
 | [src/lib.rs](src/lib.rs) | Module declarations, re-exports and the boundary rules |
 
 ## Module routes
@@ -55,9 +55,9 @@ a second message protocol.
 Run from the workspace root:
 
 ```sh
-cargo check -p minipi-transport --all-targets --locked --offline
-cargo clippy -p minipi-transport --all-targets --all-features --locked --offline -- -D warnings
-cargo nextest run -p minipi-transport --lib
+cargo check -p octarium-transport --all-targets --locked --offline
+cargo clippy -p octarium-transport --all-targets --all-features --locked --offline -- -D warnings
+cargo nextest run -p octarium-transport --lib
 ```
 
 Formatting and combined workspace checks remain in the root README.

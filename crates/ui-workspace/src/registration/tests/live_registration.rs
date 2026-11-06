@@ -9,7 +9,7 @@ use crate::registration::PanelRegistry;
 #[gpui_kit::test]
 fn late_registration_preserves_pointer_reorder(cx: &mut TestAppContext) {
     use gpui_kit::{AppContext as _, test::TestWindowExt as _};
-    use minipi_domain::{
+    use octarium_domain::{
         SessionId,
         workspace::{WorkspacePanelPayload, WorkspaceTabKey},
     };
@@ -19,7 +19,7 @@ fn late_registration_preserves_pointer_reorder(cx: &mut TestAppContext) {
             .with_renderer(gpui_kit::component::dock::DockSkin::new(cx))
     });
     let key = WorkspaceTabKey::session(SessionId::new("late"));
-    let known = minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Session(
+    let known = octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Session(
         SessionId::new("late"),
     ));
     let future = PanelState {
@@ -28,7 +28,7 @@ fn late_registration_preserves_pointer_reorder(cx: &mut TestAppContext) {
         info: PanelInfo::Panel(serde_json::json!({"kind":"future","id":"same"})),
     };
     let peer_key = WorkspaceTabKey::session(SessionId::new("peer"));
-    let peer_state = minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Session(
+    let peer_state = octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Session(
         SessionId::new("peer"),
     ));
     let state = PanelState {

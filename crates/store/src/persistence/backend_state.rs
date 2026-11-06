@@ -6,8 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use minipi_api::BackendId;
-use minipi_domain::workspace::{
+use octarium_api::BackendId;
+use octarium_domain::workspace::{
     ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
 };
 use serde::{Deserialize, Serialize};
@@ -24,18 +24,18 @@ pub const BACKEND_STATE_VERSION: u32 = 1;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct SessionBinding {
-    pub session_id: minipi_domain::SessionId,
+    pub session_id: octarium_domain::SessionId,
     pub workspace_id: WorkspaceId,
-    pub agent: minipi_agent_protocol::AgentKey,
-    pub native: minipi_agent_protocol::NativeSessionIdentity,
+    pub agent: octarium_agent_protocol::AgentKey,
+    pub native: octarium_agent_protocol::NativeSessionIdentity,
 }
 
 impl SessionBinding {
     pub fn new(
-        session_id: minipi_domain::SessionId,
+        session_id: octarium_domain::SessionId,
         workspace_id: WorkspaceId,
-        agent: minipi_agent_protocol::AgentKey,
-        native: minipi_agent_protocol::NativeSessionIdentity,
+        agent: octarium_agent_protocol::AgentKey,
+        native: octarium_agent_protocol::NativeSessionIdentity,
     ) -> Self {
         Self {
             session_id,
@@ -57,7 +57,7 @@ pub struct BackendStateV1 {
     /// Membership incarnation. Changes only when a local resource is admitted,
     /// moved or re-admitted, never for unrelated registry writes.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_epochs: HashMap<minipi_domain::SessionId, u64>,
+    pub session_epochs: HashMap<octarium_domain::SessionId, u64>,
     pub projects: HashMap<ProjectId, ProjectMetadata>,
     pub workspaces: HashMap<WorkspaceId, WorkspaceDefinition>,
     /// Mutable project default. It never changes an existing session binding.
@@ -66,9 +66,9 @@ pub struct BackendStateV1 {
     /// Durable adapter ownership. Missing legacy entries resolve through the
     /// explicitly injected legacy implementation, never today's project default.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_agents: HashMap<minipi_domain::SessionId, String>,
+    pub session_agents: HashMap<octarium_domain::SessionId, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub session_bindings: HashMap<minipi_domain::SessionId, SessionBinding>,
+    pub session_bindings: HashMap<octarium_domain::SessionId, SessionBinding>,
 }
 
 impl BackendStateV1 {
@@ -334,7 +334,7 @@ impl BackendStateV1 {
     pub fn assign_session(
         &mut self,
         id: &WorkspaceId,
-        session: minipi_domain::SessionId,
+        session: octarium_domain::SessionId,
     ) -> Result<(), BackendStateError> {
         self.mutate(|candidate| {
             if !valid_session_identity(&session) {
@@ -364,7 +364,7 @@ impl BackendStateV1 {
     }
 
     /// The owning workspace of a session, independent of any open tab.
-    pub fn session_owner(&self, id: &minipi_domain::SessionId) -> Option<&WorkspaceId> {
+    pub fn session_owner(&self, id: &octarium_domain::SessionId) -> Option<&WorkspaceId> {
         self.workspaces
             .iter()
             .find_map(|(key, w)| w.session_ids.contains(id).then_some(key))

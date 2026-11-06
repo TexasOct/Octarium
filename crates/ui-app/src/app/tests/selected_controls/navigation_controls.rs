@@ -1,8 +1,8 @@
 //! Native navigation dispatcher controls. Registry durability has separate Desktop controls.
 use std::{cell::RefCell, rc::Rc};
 
-use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-use minipi_ui_workspace::navigation::NavigationRenameTarget;
+use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+use octarium_ui_workspace::navigation::NavigationRenameTarget;
 
 use super::*;
 mod creation_chrome;
@@ -51,7 +51,7 @@ impl SelectedBinding<NavigationResources> for Binding {
     fn terminal_factory(
         &self,
         r: &NavigationResources,
-        id: &minipi_domain::workspace::WorkspaceTerminalId,
+        id: &octarium_domain::workspace::WorkspaceTerminalId,
     ) -> Result<FixtureFactory, String> {
         <Binding as SelectedBinding<Resources>>::terminal_factory(self, &r.inner, id)
     }
@@ -91,16 +91,16 @@ impl SessionRegistration for NavigationResources {
     fn begin_register_new_session(
         &mut self,
         key: &WorkspaceKey,
-        ids: &[minipi_domain::SessionId],
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        ids: &[octarium_domain::SessionId],
+        initial: Option<octarium_api::commands::SessionInitialState>,
     ) -> Result<SessionRegistrationRead, String> {
         self.inner.begin_register_new_session(key, ids, initial)
     }
     fn register_new_session(
         &mut self,
         key: &WorkspaceKey,
-        ids: &[minipi_domain::SessionId],
-    ) -> Result<minipi_domain::SessionSummary, String> {
+        ids: &[octarium_domain::SessionId],
+    ) -> Result<octarium_domain::SessionSummary, String> {
         self.inner.register_new_session(key, ids)
     }
 }
@@ -118,13 +118,13 @@ impl ClientPreferencesWriter for NavigationResources {
     }
     fn schedule_fonts(
         &mut self,
-        _: minipi_domain::settings::fonts::FontPreferences,
+        _: octarium_domain::settings::fonts::FontPreferences,
     ) -> Result<u64, String> {
         Ok(1)
     }
     fn schedule_syntax_theme(
         &mut self,
-        _: minipi_domain::settings::syntax::SyntaxThemePatch,
+        _: octarium_domain::settings::syntax::SyntaxThemePatch,
     ) -> Result<u64, String> {
         Ok(1)
     }
@@ -287,7 +287,7 @@ fn navigation_app_with_backend(
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let (resources, calls) = navigation_resources(selected, backend);
@@ -297,14 +297,14 @@ fn navigation_app_with_backend(
         let pane = cx.new(|_| ButtonPane(None));
         let settings = cx.new(|_| SettingsView::new(|_, _, _| {}));
         let shell = cx.new(|cx| {
-            minipi_ui_shell::ShellView::new(
-                minipi_ui_shell::ShellSlots {
+            octarium_ui_shell::ShellView::new(
+                octarium_ui_shell::ShellSlots {
                     navigator: pane.clone().into(),
                     center: pane.into(),
                     workspace: None,
                 },
                 crate::hosting::shell_labels(
-                    minipi_domain::settings::locale::SupportedLocale::EnUs,
+                    octarium_domain::settings::locale::SupportedLocale::EnUs,
                 ),
                 cx,
             )
@@ -313,7 +313,7 @@ fn navigation_app_with_backend(
             AppView::new(
                 shell,
                 settings,
-                || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                || octarium_domain::settings::locale::SupportedLocale::EnUs,
                 window,
                 cx,
             )
@@ -423,7 +423,7 @@ fn production_dock_band_aligns_with_navigation_and_drawer_at_zoom(cx: &mut TestA
     settle(&root, visual);
     root.update_in(visual, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
-        let session = minipi_domain::SessionId::new("anchor");
+        let session = octarium_domain::SessionId::new("anchor");
         features.open_session(&session, None, window, cx).unwrap();
         assert!(features.sessions.read().panel(&session).is_some());
         root.shell.update(cx, |shell, cx| {
@@ -454,7 +454,7 @@ fn production_dock_band_aligns_with_navigation_and_drawer_at_zoom(cx: &mut TestA
             // Geometry alone does not establish the Quiet layer hierarchy.
             // The real top band, Dock strip and drawer heading paint chrome,
             // not the darker outer canvas or sidebar surface.
-            let tokens = minipi_ui_theme::MaterialTokens::current(cx);
+            let tokens = octarium_ui_theme::MaterialTokens::current(cx);
             let scale = window.scale_factor();
             for bounds in [chrome, dock, window.find("drawer-heading").bounds()] {
                 assert!(
@@ -527,12 +527,12 @@ fn navigation_empty_root_selects_and_retains_full_workspace_on_return(cx: &mut T
     settle(&root, visual);
     let (dock, resource) = root.update_in(visual, |root, _, cx| {
         let features = root.selected.as_ref().unwrap();
-        let id = minipi_domain::SessionId::new("anchor");
+        let id = octarium_domain::SessionId::new("anchor");
         features
             .sessions
             .set_draft(
                 &id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 "A draft remains".into(),
                 cx,
             )
@@ -561,7 +561,7 @@ fn navigation_empty_root_selects_and_retains_full_workspace_on_return(cx: &mut T
         assert_eq!(
             f.sessions
                 .read()
-                .resource(&minipi_domain::SessionId::new("anchor"))
+                .resource(&octarium_domain::SessionId::new("anchor"))
                 .unwrap()
                 .entity_id(),
             resource.entity_id()
@@ -754,7 +754,7 @@ fn navigation_rapid_selection_and_stale_chooser_keep_original_terminal_owner(
     });
     visual.update(|window, cx| window.click("first", cx));
     settle(&root, visual);
-    let terminal = minipi_domain::workspace::WorkspaceTerminalId::new();
+    let terminal = octarium_domain::workspace::WorkspaceTerminalId::new();
     let first = WorkspaceId::parse("first").unwrap();
     let (panel, runtime, scope) = root.update_in(visual, |root, window, cx| {
         let area = root
@@ -870,7 +870,7 @@ fn navigation_active_a_survives_inactive_deletion_and_b_return_without_release(
     let backend = ClosingBackend::new(true);
     let (root, _, visual) = navigation_app_with_backend(cx, true, Some(backend.clone()));
     settle(&root, visual);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let (resource, dock) = root.update_in(visual, |root, _, cx| {
         let features = root.selected.as_ref().unwrap();
         let resource = features.sessions.read().resource(&id).unwrap();
@@ -879,7 +879,7 @@ fn navigation_active_a_survives_inactive_deletion_and_b_return_without_release(
             .sessions
             .set_draft(
                 &id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 "running A draft".into(),
                 cx,
             )
@@ -1126,7 +1126,7 @@ fn navigation_delayed_registration_cannot_publish_into_same_request_replacement_
     // publish, and deliberately reuse the numeric startup request ID.
     root.update_in(visual, |root, window, cx| {
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(
+            octarium_ui_workspace::navigation::NavigationIntent::NewWorkspace(
                 ProjectId::from_persisted_path(std::path::Path::new("/selected")).unwrap(),
             ),
             window,
@@ -1367,7 +1367,7 @@ fn workspace_page_project_picker_changes_registration_destination(cx: &mut TestA
             .push(destination.clone());
         root.hydrate_navigator(cx);
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(original),
+            octarium_ui_workspace::navigation::NavigationIntent::NewWorkspace(original),
             window,
             cx,
         );
@@ -1702,7 +1702,7 @@ fn workspace_page_cancel_after_registered_failure_restores_origin(cx: &mut TestA
             .unwrap()
             .fail = true;
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(project),
+            octarium_ui_workspace::navigation::NavigationIntent::NewWorkspace(project),
             window,
             cx,
         );
@@ -1763,8 +1763,8 @@ fn navigation_failed_target_mount_restores_original_binding_before_admitting_wor
     cx: &mut TestAppContext,
 ) {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -1859,13 +1859,13 @@ fn navigation_failed_target_mount_restores_original_binding_before_admitting_wor
         failure["fields"]["to_workspace_ref"]
     );
     let backend = logger.reference(
-        minipi_logging::IdentityKind::Service,
+        octarium_logging::IdentityKind::Service,
         None,
         "navigation-control",
     );
     let target = logger
         .reference(
-            minipi_logging::IdentityKind::Workspace,
+            octarium_logging::IdentityKind::Workspace,
             backend.as_ref(),
             "second",
         )
@@ -1889,7 +1889,7 @@ fn navigation_drawer_roundtrip(cx: &mut TestAppContext, leave_files_selected: bo
     let browser = root.read_with(visual, |root, cx| {
         assert_eq!(
             root.shell.read(cx).drawer_pane(),
-            minipi_ui_shell::DrawerPane::Subagents
+            octarium_ui_shell::DrawerPane::Subagents
         );
         root.selected
             .as_ref()
@@ -1900,7 +1900,7 @@ fn navigation_drawer_roundtrip(cx: &mut TestAppContext, leave_files_selected: bo
             .unwrap()
             .clone()
     });
-    let chosen = minipi_domain::SessionId::new("anchor");
+    let chosen = octarium_domain::SessionId::new("anchor");
     browser.update(visual, |browser, cx| {
         browser.select_scope(Some(chosen.clone()), cx)
     });
@@ -1914,7 +1914,7 @@ fn navigation_drawer_roundtrip(cx: &mut TestAppContext, leave_files_selected: bo
     root.read_with(visual, |root, cx| {
         assert_eq!(
             root.shell.read(cx).drawer_pane(),
-            minipi_ui_shell::DrawerPane::Files,
+            octarium_ui_shell::DrawerPane::Files,
             "new B must not inherit A's drawer choice"
         );
         assert!(
@@ -1929,9 +1929,9 @@ fn navigation_drawer_roundtrip(cx: &mut TestAppContext, leave_files_selected: bo
     });
     settle(&root, visual);
     let expected = if leave_files_selected {
-        minipi_ui_shell::DrawerPane::Files
+        octarium_ui_shell::DrawerPane::Files
     } else {
-        minipi_ui_shell::DrawerPane::Subagents
+        octarium_ui_shell::DrawerPane::Subagents
     };
     root.read_with(visual, |root, cx| {
         assert_eq!(
@@ -2004,8 +2004,8 @@ fn logging_later_owner_supplement_and_acquire_failure_preserve_diagnostic_and_ta
 /// transport contention as a semantic failure.
 fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -2017,7 +2017,7 @@ fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
     root.update(visual, |root, _| {
         root.set_logger(Some(logger.clone()));
         root.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[minipi_logging::DiagnosticScope::Workspace])
+            octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Workspace])
                 .unwrap(),
         )
         .unwrap();
@@ -2029,7 +2029,7 @@ fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
     let original = logger.diagnostic_observation();
     root.update_in(visual, |root, window, cx| {
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
+            octarium_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
                 WorkspaceId::parse("second").unwrap(),
             ),
             window,
@@ -2058,7 +2058,7 @@ fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
     });
     root.update_in(visual, |root, window, cx| {
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
+            octarium_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
                 WorkspaceId::parse("first").unwrap(),
             ),
             window,
@@ -2118,7 +2118,7 @@ fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
         failure["fields"]["to_workspace_ref"]
     );
     let backend = logger.reference(
-        minipi_logging::IdentityKind::Service,
+        octarium_logging::IdentityKind::Service,
         None,
         "navigation-control",
     );
@@ -2126,7 +2126,7 @@ fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
         failure["fields"]["to_workspace_ref"],
         logger
             .reference(
-                minipi_logging::IdentityKind::Workspace,
+                octarium_logging::IdentityKind::Workspace,
                 backend.as_ref(),
                 "first"
             )

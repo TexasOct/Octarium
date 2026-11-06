@@ -1,8 +1,8 @@
-use minipi_api::{ErrorCode, git::*};
-use minipi_git::GitCancellation;
+use octarium_api::{ErrorCode, git::*};
+use octarium_git::GitCancellation;
 
 use super::support::{Repository, git, path};
-fn target(controller: &minipi_git::GitController) -> GitCommitTarget {
+fn target(controller: &octarium_git::GitController) -> GitCommitTarget {
     let observation = controller.observe(&GitCancellation::default()).unwrap();
     GitCommitTarget {
         service: observation.service,

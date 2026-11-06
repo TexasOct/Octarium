@@ -1,4 +1,4 @@
-use minipi_domain::session::{history::SessionEntryKind, message::ContentBlock};
+use octarium_domain::session::{history::SessionEntryKind, message::ContentBlock};
 
 use super::*;
 
@@ -56,12 +56,12 @@ fn registered_load_crosses_old_notification_byte_and_history_entry_limits_withou
         for (offset, role, prefix) in [
             (
                 0,
-                minipi_domain::session::message::MessageRole::User,
+                octarium_domain::session::message::MessageRole::User,
                 "history user",
             ),
             (
                 1,
-                minipi_domain::session::message::MessageRole::Assistant,
+                octarium_domain::session::message::MessageRole::Assistant,
                 "history answer",
             ),
         ] {

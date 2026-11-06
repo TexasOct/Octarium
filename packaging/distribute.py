@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native MiniPi-only artifacts; Node, Pi and plugins remain user-managed."""
+"""Native Octarium-only artifacts; Node, Pi and plugins remain user-managed."""
 
 import argparse
 import hashlib
@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "target/distribution/minipi-only"
+OUT = ROOT / "target/distribution/octarium-only"
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
     "version"
 ]
@@ -114,29 +114,29 @@ def collect_notices(stage, native):
 def release_config():
     """Fail before building or staging; CI owns credential provisioning/cleanup."""
     names = (
-        "MINIPI_SIGN_IDENTITY",
-        "MINIPI_EXPECTED_TEAM_ID",
-        "MINIPI_BUNDLE_ID",
-        "MINIPI_NOTARY_PROFILE",
+        "OCTARIUM_SIGN_IDENTITY",
+        "OCTARIUM_EXPECTED_TEAM_ID",
+        "OCTARIUM_BUNDLE_ID",
+        "OCTARIUM_NOTARY_PROFILE",
     )
     config = {name: os.environ.get(name, "").strip() for name in names}
     missing = [name for name, value in config.items() if not value]
     if missing:
         raise RuntimeError("Formal release requires " + ", ".join(missing))
-    team = config["MINIPI_EXPECTED_TEAM_ID"]
-    identity = config["MINIPI_SIGN_IDENTITY"]
+    team = config["OCTARIUM_EXPECTED_TEAM_ID"]
+    identity = config["OCTARIUM_SIGN_IDENTITY"]
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
-        raise RuntimeError("MINIPI_EXPECTED_TEAM_ID must be a 10-character Team ID")
+        raise RuntimeError("OCTARIUM_EXPECTED_TEAM_ID must be a 10-character Team ID")
     if not identity.startswith("Developer ID Application: ") or not identity.endswith(
         f" ({team})"
     ):
         raise RuntimeError(
             "Signing identity must be Developer ID Application for expected team"
         )
-    bundle = config["MINIPI_BUNDLE_ID"]
+    bundle = config["OCTARIUM_BUNDLE_ID"]
     if not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle):
         raise RuntimeError(
-            "MINIPI_BUNDLE_ID must be a confirmed reverse-DNS identifier"
+            "OCTARIUM_BUNDLE_ID must be a confirmed reverse-DNS identifier"
         )
     identities = run("security", "find-identity", "-v", "-p", "codesigning")
     if f'"{identity}"' not in identities:
@@ -148,7 +148,7 @@ def release_config():
         "notarytool",
         "history",
         "--keychain-profile",
-        config["MINIPI_NOTARY_PROFILE"],
+        config["OCTARIUM_NOTARY_PROFILE"],
         "--output-format",
         "json",
     )
@@ -159,7 +159,7 @@ def verify_publisher(path, config, bundle=None):
     # Developer ID Application certificate OID, Apple anchor and nonempty expected OU.
     requirement = (
         "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] "
-        f'and certificate leaf[subject.OU] = "{config["MINIPI_EXPECTED_TEAM_ID"]}"'
+        f'and certificate leaf[subject.OU] = "{config["OCTARIUM_EXPECTED_TEAM_ID"]}"'
     )
     if bundle:
         requirement += f' and identifier "{bundle}"'
@@ -228,20 +228,20 @@ def notarize(dmg, stage, profile):
 
 
 def macos(stage, binary, release=None):
-    app = stage / "MiniPi.app"
+    app = stage / "Octarium.app"
     c = app / "Contents"
     (c / "MacOS").mkdir(parents=True)
     (c / "Resources").mkdir()
     shutil.copytree(stage / "licenses", c / "Resources/licenses")
-    shutil.copy2(binary, c / "MacOS/minipi-ui")
+    shutil.copy2(binary, c / "MacOS/octarium-ui")
     with (c / "Info.plist").open("wb") as f:
         plistlib.dump(
             {
-                "CFBundleExecutable": "minipi-ui",
-                "CFBundleIdentifier": release["MINIPI_BUNDLE_ID"]
+                "CFBundleExecutable": "octarium-ui",
+                "CFBundleIdentifier": release["OCTARIUM_BUNDLE_ID"]
                 if release
-                else "dev.minipi.ui",
-                "CFBundleName": "MiniPi",
+                else "dev.octarium.ui",
+                "CFBundleName": "Octarium",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": VERSION,
                 "CFBundleVersion": VERSION,
@@ -251,9 +251,9 @@ def macos(stage, binary, release=None):
             f,
         )
     identity = (
-        release["MINIPI_SIGN_IDENTITY"]
+        release["OCTARIUM_SIGN_IDENTITY"]
         if release
-        else os.environ.get("MINIPI_SIGN_IDENTITY")
+        else os.environ.get("OCTARIUM_SIGN_IDENTITY")
     )
     if identity:
         for p in sorted(c.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
@@ -282,30 +282,30 @@ def macos(stage, binary, release=None):
         run("codesign", "--force", "--deep", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
     if release:
-        verify_publisher(app, release, release["MINIPI_BUNDLE_ID"])
+        verify_publisher(app, release, release["OCTARIUM_BUNDLE_ID"])
     sums(app)
     image = stage / "dmg-root"
     image.mkdir()
     shutil.copytree(app, image / app.name, symlinks=True)
     (image / "Applications").symlink_to("/Applications")
     label = "signed" if identity else "unsigned"
-    dmg = stage / f"MiniPi-{VERSION}-macos-arm64-{label}.dmg"
+    dmg = stage / f"Octarium-{VERSION}-macos-arm64-{label}.dmg"
     run(
         "hdiutil",
         "create",
         "-volname",
-        "MiniPi",
+        "Octarium",
         "-srcfolder",
         image,
         "-format",
         "UDZO",
         dmg,
     )
-    profile = os.environ.get("MINIPI_NOTARY_PROFILE")
+    profile = os.environ.get("OCTARIUM_NOTARY_PROFILE")
     if release:
         run("codesign", "--force", "--timestamp", "--sign", identity, dmg)
         verify_publisher(dmg, release)
-        notarize(dmg, stage, release["MINIPI_NOTARY_PROFILE"])
+        notarize(dmg, stage, release["OCTARIUM_NOTARY_PROFILE"])
         verify_publisher(dmg, release)
         run(
             "spctl",
@@ -323,13 +323,13 @@ def macos(stage, binary, release=None):
         try:
             contained_app = mount / app.name
             verify_layout(contained_app)
-            verify_publisher(contained_app, release, release["MINIPI_BUNDLE_ID"])
+            verify_publisher(contained_app, release, release["OCTARIUM_BUNDLE_ID"])
             run("spctl", "--assess", "--type", "execute", "--verbose=2", contained_app)
         finally:
             run("hdiutil", "detach", mount)
     elif profile:
         if not identity:
-            raise RuntimeError("Notarization requires MINIPI_SIGN_IDENTITY")
+            raise RuntimeError("Notarization requires OCTARIUM_SIGN_IDENTITY")
         run(
             "xcrun",
             "notarytool",
@@ -344,33 +344,33 @@ def macos(stage, binary, release=None):
 
 
 def linux(stage, binary):
-    app = stage / "MiniPi.AppDir"
-    lib = app / "usr/lib/minipi-ui"
+    app = stage / "Octarium.AppDir"
+    lib = app / "usr/lib/octarium-ui"
     lib.mkdir(parents=True)
-    shutil.copy2(binary, lib / "minipi-ui")
-    shutil.copytree(stage / "licenses", app / "usr/share/doc/minipi-ui/licenses")
+    shutil.copy2(binary, lib / "octarium-ui")
+    shutil.copytree(stage / "licenses", app / "usr/share/doc/octarium-ui/licenses")
     (app / "usr/bin").mkdir()
-    (app / "usr/bin/minipi-ui").symlink_to("../lib/minipi-ui/minipi-ui")
+    (app / "usr/bin/octarium-ui").symlink_to("../lib/octarium-ui/octarium-ui")
     desktop = (
-        "[Desktop Entry]\nType=Application\nName=MiniPi\nExec=minipi-ui\n"
-        "Icon=minipi\nCategories=Development;\nTerminal=false\n"
+        "[Desktop Entry]\nType=Application\nName=Octarium\nExec=octarium-ui\n"
+        "Icon=octarium\nCategories=Development;\nTerminal=false\n"
     )
-    (app / "minipi.desktop").write_text(desktop)
-    shutil.copy2(ROOT / "packaging/minipi.svg", app / "minipi.svg")
+    (app / "octarium.desktop").write_text(desktop)
+    shutil.copy2(ROOT / "packaging/octarium.svg", app / "octarium.svg")
     for folder, name, text in [
-        ("applications", "minipi.desktop", desktop),
-        ("icons/hicolor/scalable/apps", "minipi.svg", (app / "minipi.svg").read_text()),
+        ("applications", "octarium.desktop", desktop),
+        ("icons/hicolor/scalable/apps", "octarium.svg", (app / "octarium.svg").read_text()),
     ]:
         dest = app / "usr/share" / folder
         dest.mkdir(parents=True)
         (dest / name).write_text(text)
     (app / "AppRun").write_text(
         '#!/bin/sh\nHERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
-        'exec "$HERE/usr/lib/minipi-ui/minipi-ui" "$@"\n'
+        'exec "$HERE/usr/lib/octarium-ui/octarium-ui" "$@"\n'
     )
     (app / "AppRun").chmod(0o755)
     sums(app)
-    linked = run("ldd", lib / "minipi-ui")
+    linked = run("ldd", lib / "octarium-ui")
     (stage / "ldd.txt").write_text(linked)
     if "not found" in linked:
         raise RuntimeError("Missing shared libraries; inspect ldd.txt")
@@ -380,26 +380,26 @@ def linux(stage, binary):
     context = stage / "dependency-context"
     (context / "debian").mkdir(parents=True)
     (context / "debian/control").write_text(
-        "Source: minipi-ui\n\nPackage: minipi-ui\nArchitecture: any\n"
+        "Source: octarium-ui\n\nPackage: octarium-ui\nArchitecture: any\n"
     )
     deps = run(
         "dpkg-shlibdeps",
         "-O",
-        "-e" + str(lib / "minipi-ui"),
+        "-e" + str(lib / "octarium-ui"),
         cwd=context,
     )
     if "shlibs:Depends=" not in deps:
         raise RuntimeError("No Debian shared library dependencies discovered")
     (debroot / "DEBIAN/control").write_text(
-        f"Package: minipi-ui\nVersion: {VERSION}\nArchitecture: amd64\n"
-        "Maintainer: MiniPi contributors\nDescription: MiniPi native desktop UI\n"
+        f"Package: octarium-ui\nVersion: {VERSION}\nArchitecture: amd64\n"
+        "Maintainer: Octarium contributors\nDescription: Octarium native desktop UI\n"
         "Depends: "
         + "libvulkan1, libegl1, libwayland-client0, "
         + "libxkbcommon-x11-0, libfontconfig1, "
         + deps.split("shlibs:Depends=")[1].strip()
         + "\n"
     )
-    deb = stage / f"MiniPi-{VERSION}-linux-x86_64.deb"
+    deb = stage / f"Octarium-{VERSION}-linux-x86_64.deb"
     run("dpkg-deb", "--root-owner-group", "--build", debroot, deb)
     tool = download(
         "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage",
@@ -412,7 +412,7 @@ def linux(stage, binary):
         "runtime-x86_64",
     )
     tool.chmod(0o755)
-    image = stage / f"MiniPi-{VERSION}-linux-x86_64.AppImage"
+    image = stage / f"Octarium-{VERSION}-linux-x86_64.AppImage"
     run(
         tool,
         "--appimage-extract-and-run",
@@ -434,13 +434,13 @@ def verify_layout(root):
         if p.is_symlink() and not p.resolve().is_relative_to(root):
             raise RuntimeError(f"Escaping symlink: {p}")
     binary = root / (
-        "Contents/MacOS/minipi-ui"
+        "Contents/MacOS/octarium-ui"
         if root.suffix == ".app"
-        else "usr/lib/minipi-ui/minipi-ui"
+        else "usr/lib/octarium-ui/octarium-ui"
     )
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise RuntimeError(f"Missing executable: {binary}")
-    print(f"MiniPi-only layout passed: {root}", flush=True)
+    print(f"Octarium-only layout passed: {root}", flush=True)
 
 
 def main():
@@ -476,7 +476,7 @@ def main():
             "dist",
             "--locked",
             "--bin",
-            "minipi-ui",
+            "octarium-ui",
             "--message-format=json",
             cwd=ROOT,
         )
@@ -485,29 +485,29 @@ def main():
             message = json.loads(line)
             if (
                 message.get("reason") == "compiler-artifact"
-                and message.get("target", {}).get("name") == "minipi-ui"
+                and message.get("target", {}).get("name") == "octarium-ui"
                 and "bin" in message.get("target", {}).get("kind", [])
                 and message.get("executable")
             ):
                 binaries.append(Path(message["executable"]))
         if len(binaries) != 1 or not binaries[0].is_file():
             raise RuntimeError(
-                "Cargo did not report exactly one current MiniPi executable"
+                "Cargo did not report exactly one current Octarium executable"
             )
         binary = binaries[0]
     else:
         run(
-            "cargo", "build", "--profile", "dist", "--locked", "--bin", "minipi-ui",
+            "cargo", "build", "--profile", "dist", "--locked", "--bin", "octarium-ui",
             cwd=ROOT,
         )
-        binary = ROOT / "target/dist/minipi-ui"
+        binary = ROOT / "target/dist/octarium-ui"
     provenance = {
         "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
         "rust": run("rustc", "--version"),
         "target": native,
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
-        "payload": "MiniPi only; user-managed Node/Pi/plugins",
+        "payload": "Octarium only; user-managed Node/Pi/plugins",
     }
     collect_notices(stage, native)
     artifacts = (
@@ -516,7 +516,7 @@ def main():
         else linux(stage, binary)
     )
     verify_layout(
-        stage / ("MiniPi.app" if native == "darwin-arm64" else "MiniPi.AppDir")
+        stage / ("Octarium.app" if native == "darwin-arm64" else "Octarium.AppDir")
     )
     (stage / "SHA256SUMS").write_text(
         "".join(f"{sha(p)}  {p.name}\n" for p in artifacts)
@@ -525,8 +525,8 @@ def main():
         provenance.update(
             {
                 "mode": "formal-release",
-                "team_id": release["MINIPI_EXPECTED_TEAM_ID"],
-                "bundle_id": release["MINIPI_BUNDLE_ID"],
+                "team_id": release["OCTARIUM_EXPECTED_TEAM_ID"],
+                "bundle_id": release["OCTARIUM_BUNDLE_ID"],
                 "artifacts": {p.name: sha(p) for p in artifacts},
             }
         )

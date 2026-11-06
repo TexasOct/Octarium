@@ -38,7 +38,7 @@ fn queue_control_terminal_retention_evicts_backend_completion_ownership_without_
     );
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        minipi_api::requests::RetainedOutcome::Expired
+        octarium_api::requests::RetainedOutcome::Expired
     ));
     assert_eq!(
         queue_receipt(&first),
@@ -66,7 +66,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
     h.worker.inner.run_once();
     let issued = h.issued("clear_queue");
     let event = RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -93,7 +93,7 @@ fn queue_control_matching_clear_text_survives_replacement_between_routing_and_ab
     let replacement = runtime
         .lock()
         .unwrap()
-        .start(minipi_agent_protocol::AgentLaunchRequest {
+        .start(octarium_agent_protocol::AgentLaunchRequest {
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
             storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -220,20 +220,20 @@ fn queue_control_interleaved_command_query_admissions_have_distinct_original_ids
     h.worker.inner.run_once();
     assert!(matches!(
         query.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Pending(_)
+        RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(
+            octarium_api::requests::RetainedOutcome::Pending(_)
         )))
     ));
     let clear = h.issued("clear_queue");
     h.reply(&key, lease.generation, &clear, true, Some(queue_text()));
     let expected = queue_receipt(&command);
     for _ in 0..4 {
-        let minipi_api::requests::RetainedOutcome::Command(Ok(value)) =
+        let octarium_api::requests::RetainedOutcome::Command(Ok(value)) =
             prompt_outcome(&mut h, command.id())
         else {
             panic!("original command survives query IDs");
         };
-        let minipi_api::CommandResult::QueueControlled(receipt) = *value else {
+        let octarium_api::CommandResult::QueueControlled(receipt) = *value else {
             panic!("queue result");
         };
         assert_eq!(receipt, expected);
@@ -270,7 +270,7 @@ fn queue_control_tolerant_clear_payloads_are_terminal_typed_lists() {
             assert_eq!(text.steering, vec!["", "  \t\n", "後で 🦀", "end"]);
             assert_eq!(text.follow_up, vec!["é\n", ""]);
         } else {
-            assert_eq!(text, minipi_api::QueuedText::default());
+            assert_eq!(text, octarium_api::QueuedText::default());
         }
         assert_eq!(h.command_count("abort"), 0);
     }
@@ -298,7 +298,7 @@ fn queue_control_exit_poison_and_close_end_owned_phases_without_replay() {
             match failure {
                 "exit" => {
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
-                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation: lease.generation,
                         kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
@@ -383,12 +383,12 @@ fn queue_control_matching_clear_success_or_rejection_precedes_one_acknowledged_a
         assert_eq!(receipt.lease, lease);
         assert_eq!(receipt.operation, *stop.id());
         assert_eq!(receipt.request, *stop.id());
-        assert_eq!(receipt.kind, minipi_api::QueueControlKind::StopWork);
+        assert_eq!(receipt.kind, octarium_api::QueueControlKind::StopWork);
         assert_eq!(receipt.abort, Some(Ok(())));
         if success {
             assert_eq!(
                 receipt.clear.unwrap(),
-                minipi_api::QueuedText {
+                octarium_api::QueuedText {
                     steering: vec!["".into(), "  \t\n".into(), "後で 🦀".into(), "end".into()],
                     follow_up: vec!["é\n".into(), "".into()],
                     ..Default::default()
@@ -453,7 +453,7 @@ fn queue_control_phase_delivery_and_acknowledgement_errors_preserve_clear_text()
         assert_eq!(h.command_count("abort"), usize::from(!delivery_failure));
         assert_eq!(h.worker.attached_generation(&key), Some(lease.generation));
         assert!(
-            matches!(prompt_outcome(&mut h, stop.id()), minipi_api::requests::RetainedOutcome::Command(Ok(value)) if matches!(*value, minipi_api::CommandResult::QueueControlled(_)))
+            matches!(prompt_outcome(&mut h, stop.id()), octarium_api::requests::RetainedOutcome::Command(Ok(value)) if matches!(*value, octarium_api::CommandResult::QueueControlled(_)))
         );
     }
 }
@@ -499,7 +499,7 @@ fn queue_control_clear_rejection_is_retained_without_abort() {
     let receipt = queue_receipt(&clear);
     assert_eq!(receipt.clear.unwrap_err().code, ErrorCode::Rejected);
     assert_eq!(receipt.abort, None);
-    assert_eq!(receipt.kind, minipi_api::QueueControlKind::ClearQueue);
+    assert_eq!(receipt.kind, octarium_api::QueueControlKind::ClearQueue);
     assert_eq!(h.command_count("abort"), 0);
 }
 
@@ -527,7 +527,7 @@ fn queue_control_foreign_unknown_wrong_kind_and_stale_generation_cannot_authoriz
     );
     h.reply(&other, foreign_generation, &clear, true, Some(queue_text()));
     h.reply(&key, foreign_generation, &clear, true, Some(queue_text()));
-    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+    h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":clear,"command":"abort","success":true,"data":queue_text()}))) });
     h.drain_runtime();
     assert!(matches!(stop.try_poll().unwrap(), RequestPoll::Pending));
@@ -557,7 +557,7 @@ fn queue_control_actual_replacement_is_untouched_and_late_clear_cannot_abort() {
         let replacement = runtime
             .lock()
             .unwrap()
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: key.session.clone(),
                 workspace: h.project_root.to_path_buf(),
                 storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),
@@ -687,7 +687,7 @@ fn queue_control_observer_drop_cancel_coalescing_and_repeated_queries_keep_origi
     );
     assert!(matches!(
         prompt_outcome(&mut h, &operation),
-        minipi_api::requests::RetainedOutcome::Pending(_)
+        octarium_api::requests::RetainedOutcome::Pending(_)
     ));
     let clear = h.issued("clear_queue");
     h.reply(&key, lease.generation, &clear, true, Some(queue_text()));
@@ -698,12 +698,12 @@ fn queue_control_observer_drop_cancel_coalescing_and_repeated_queries_keep_origi
     assert_eq!(receipt.request, *observer.id());
     assert_ne!(receipt.operation, receipt.request);
     for _ in 0..3 {
-        let minipi_api::requests::RetainedOutcome::Command(Ok(value)) =
+        let octarium_api::requests::RetainedOutcome::Command(Ok(value)) =
             prompt_outcome(&mut h, &operation)
         else {
             panic!("original retained outcome");
         };
-        let minipi_api::CommandResult::QueueControlled(original) = *value else {
+        let octarium_api::CommandResult::QueueControlled(original) = *value else {
             panic!("typed original outcome");
         };
         assert_eq!(original.request, operation);
@@ -731,11 +731,11 @@ fn queue_control_blocks_competing_session_mutations_preparations_release_and_idl
         Command::Prompt {
             session: key.clone(),
             text: "new work".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         },
         Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         },
         Command::RenameSession {
             session: key.clone(),
@@ -788,13 +788,13 @@ fn queue_control_blocks_competing_session_mutations_preparations_release_and_idl
         .command(Command::Prompt {
             session: key.clone(),
             text: "explicit later work".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.inner.run_once();
     assert!(matches!(
         new_prompt.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
     ));
     assert_eq!(h.command_count("abort"), 1);
 }
@@ -875,7 +875,7 @@ fn queue_control_observer_capacity_preserves_pending_work_and_bounds_terminal_re
     );
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        minipi_api::requests::RetainedOutcome::Pending(_)
+        octarium_api::requests::RetainedOutcome::Pending(_)
     ));
     let clear = h.issued("clear_queue");
     h.reply(&key, lease.generation, &clear, true, Some(queue_text()));
@@ -891,7 +891,7 @@ fn queue_control_observer_capacity_preserves_pending_work_and_bounds_terminal_re
     }
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        minipi_api::requests::RetainedOutcome::Expired
+        octarium_api::requests::RetainedOutcome::Expired
     ));
     assert!(queue_receipt(&first).clear.is_ok());
     assert_eq!(h.command_count("clear_queue"), 1);
@@ -924,6 +924,6 @@ fn queue_control_red_clear_keeps_original_completion_pending() {
     assert!(matches!(clear.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, clear.id()),
-        minipi_api::requests::RetainedOutcome::Pending(_)
+        octarium_api::requests::RetainedOutcome::Pending(_)
     ));
 }

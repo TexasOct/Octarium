@@ -1,6 +1,6 @@
 # Subagent 事件驱动监控：实现与验证
 
-实现已合回 `/Users/texas/Workspace/minipi-ui` 主工作区，未暂存、提交或执行分支合并。隔离候选的 26 个增量文件通过逐文件校验和文档三方合并进入主工作区；原有组件迁移、标题栏按钮改动及文档目录迁移保留。完整功能涉及的 37 个非文档文件与最终候选哈希一致。
+实现已合回 `/Users/texas/Workspace/octarium-ui` 主工作区，未暂存、提交或执行分支合并。隔离候选的 26 个增量文件通过逐文件校验和文档三方合并进入主工作区；原有组件迁移、标题栏按钮改动及文档目录迁移保留。完整功能涉及的 37 个非文档文件与最终候选哈希一致。
 
 ## 实现结果
 
@@ -33,18 +33,18 @@
 
 合回前的 macOS 原生文件监听 fixture 和受控 detached runner/source/bundle 测试有独立记录；它们不是真实模型或桌面系统输入验收。早先后台 786 项通过的结果属于 P1 输入，不宣称为最终代码上重新执行的 786 项。
 
-临时执行证据位于 `/tmp/minipi-event-monitoring/`：`parent-merge/applied.json`、`accepted-integration-manifest.json`、`refresh-lifecycle-review.md`，以及 `logs/parent-merged-*.log`。临时目录不作为永久发布产物；源码测试和以下命令可用于复现。
+临时执行证据位于 `/tmp/octarium-event-monitoring/`：`parent-merge/applied.json`、`accepted-integration-manifest.json`、`refresh-lifecycle-review.md`，以及 `logs/parent-merged-*.log`。临时目录不作为永久发布产物；源码测试和以下命令可用于复现。
 
 ```sh
-cargo test -p minipi-ui-subagents --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-backend --lib --locked --offline backend::tests::inspection -- --test-threads=1
-cargo test -p minipi-ui-sessions --lib controller::typed_client::tests --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-subagents --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-backend --lib --locked --offline backend::tests::inspection -- --test-threads=1
+cargo test -p octarium-ui-sessions --lib controller::typed_client::tests --locked --offline -- --test-threads=1
 node --test scripts/patch-pi-subagents-monitoring.test.mjs crates/pi/src/process/subagents_bridge.test.mjs scripts/patch-pi-subagents-full-tree.test.mjs
 ```
 
 ## 运行时采用与尚未验证的边界
 
-源码合回不代表当前存活 Pi 已加载新模块。该实现需要重建 MiniPi，并对明确选定的兼容 pi-subagents 0.81.0 安装应用仓库中的版本/hash 保护补丁，顺序为：
+源码合回不代表当前存活 Pi 已加载新模块。该实现需要重建 Octarium，并对明确选定的兼容 pi-subagents 0.81.0 安装应用仓库中的版本/hash 保护补丁，顺序为：
 
 ```sh
 node scripts/patch-pi-subagents-full-tree.mjs <pi-subagents-package-directory>

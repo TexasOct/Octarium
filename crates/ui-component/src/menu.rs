@@ -1,5 +1,5 @@
 //! Shared command-menu policy. Stock Kit owns rows, shortcuts, focus, nested
-//! dismissal and popup surfaces; those surfaces read MiniPi's active theme.
+//! dismissal and popup surfaces; those surfaces read Octarium's active theme.
 use gpui_kit::{
     Anchor, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window,

@@ -12,7 +12,7 @@ fn terminal_slots_read_live_center_and_original_restore_flags(cx: &mut TestAppCo
         component::dock::{DockPlacement, DockState},
         test::TestWindowExt as _,
     };
-    use minipi_domain::workspace::{WorkspacePanelPayload, WorkspaceTerminalId};
+    use octarium_domain::workspace::{WorkspacePanelPayload, WorkspaceTerminalId};
     cx.update(gpui_kit::init);
     let (area, cx) = cx.add_window_view(|window, cx| {
         DockArea::new("terminal-slots", Some(1), window, cx)
@@ -26,7 +26,7 @@ fn terminal_slots_read_live_center_and_original_restore_flags(cx: &mut TestAppCo
     let leaves: Vec<_> = ids
         .iter()
         .map(|id| {
-            minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Terminal(id.clone()))
+            octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Terminal(id.clone()))
         })
         .collect();
     let future = PanelState {

@@ -6,13 +6,13 @@ mod accounting;
 use std::{hint::black_box, num::NonZeroUsize, sync::Arc, time::Instant};
 
 use accounting::{Counters, Metrics};
-use minipi_api::{
+use octarium_api::{
     BackendId, ServiceId, SessionKey, Subscription, SubscriptionPoll, WorkspaceKey,
     events::{BackendEvent, EventHub},
     identity::EventCursor,
     snapshots::{BackendSnapshot, SessionSnapshot},
 };
-use minipi_domain::{
+use octarium_domain::{
     ConversationSnapshot, ConversationState, HistoryApplyMode, RuntimeState, SessionId,
     SessionSummary, TimelineItem,
     session::{

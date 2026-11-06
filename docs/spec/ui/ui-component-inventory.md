@@ -19,7 +19,7 @@
   因此跨平台分支不是某一平台的运行时控件数量。
 - 按文件和 AST 源码位置去重。同一文件经多个入口或 `#[path]` 模块访问，
   不重复计入；同一行的不同构造表达式仍是不同静态使用点。
-- `minipi-component` 内部实现和视图自身构造另列，业务使用量不加上这些记录。
+- `octarium-component` 内部实现和视图自身构造另列，业务使用量不加上这些记录。
   同名模块指向不同条件文件或同一源码位置出现分类冲突时，工具失败并要求复核。
 - 状态对象、样式配置和绘制原语分层统计，不把 `EditorState`、`ListState`、
   `ButtonCustomVariant`、`div()` 等混成一个“组件总数”。
@@ -163,10 +163,10 @@ AST 位置单位通过含中文的探针确认，兼容转换按相同单位保�
 当前验证使用 napi 0.51.0 与 lang-rust 0.0.7。
 
 ```bash
-minipi_ast_args=(--module-root "$MINIPI_AST_MODULE_ROOT" --rust-library "$MINIPI_RUST_AST_LIBRARY")
-node scripts/ui-component-inventory.mjs "${minipi_ast_args[@]}" --self-test
-node scripts/ui-component-inventory.mjs "${minipi_ast_args[@]}" --json docs/spec/ui/ui-component-inventory.json --quiet
-node scripts/ui-component-inventory.mjs "${minipi_ast_args[@]}" --check docs/spec/ui/ui-component-inventory.json --quiet
+octarium_ast_args=(--module-root "$OCTARIUM_AST_MODULE_ROOT" --rust-library "$OCTARIUM_RUST_AST_LIBRARY")
+node scripts/ui-component-inventory.mjs "${octarium_ast_args[@]}" --self-test
+node scripts/ui-component-inventory.mjs "${octarium_ast_args[@]}" --json docs/spec/ui/ui-component-inventory.json --quiet
+node scripts/ui-component-inventory.mjs "${octarium_ast_args[@]}" --check docs/spec/ui/ui-component-inventory.json --quiet
 ```
 
 标准安装能直接解析两个包时可以省略外部路径参数。快照包含生产源码和采集器的

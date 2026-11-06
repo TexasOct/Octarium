@@ -22,14 +22,14 @@ use crate::{
 };
 
 static STARTED: EventSpec = EventSpec::new(
-    "minipi::logging",
+    "octarium::logging",
     Level::Info,
     "logging.started",
     "Client logging started",
     &[],
 );
 static DIAGNOSTIC: EventSpec = EventSpec::new(
-    "minipi::logging",
+    "octarium::logging",
     Level::Info,
     "logging.diagnostic.changed",
     "Diagnostic collection changed",
@@ -54,21 +54,21 @@ static DIAGNOSTIC: EventSpec = EventSpec::new(
     ],
 );
 static INVALID_OPTIONS: EventSpec = EventSpec::new(
-    "minipi::logging",
+    "octarium::logging",
     Level::Warn,
     "logging.config.invalid",
     "Invalid logging options replaced by defaults",
     &[FieldSpec::new("count", FieldKind::Unsigned)],
 );
 static DROPPED: EventSpec = EventSpec::new(
-    "minipi::logging",
+    "octarium::logging",
     Level::Warn,
     "logging.records.dropped",
     "Log records were not retained",
     &[FieldSpec::new("count", FieldKind::Unsigned)],
 );
 static SUPPRESSED: EventSpec = EventSpec::new(
-    "minipi::logging",
+    "octarium::logging",
     Level::Warn,
     "logging.advisory.suppressed",
     "Repeated advisory observations coalesced",
@@ -80,7 +80,7 @@ static SUPPRESSED: EventSpec = EventSpec::new(
     ],
 );
 static DEPENDENCY: EventSpec = EventSpec::new(
-    "minipi::logging",
+    "octarium::logging",
     Level::Warn,
     "logging.dependency.notice",
     "Dependency reported a diagnostic",
@@ -306,7 +306,7 @@ impl Shared {
             base_filter: self.filter.summary(),
             custom_filter: !matches!(
                 self.filter_text.as_str(),
-                "warn,minipi=info" | "warn,minipi=debug"
+                "warn,octarium=info" | "warn,octarium=debug"
             ),
             diagnostic,
             finalized,
@@ -876,7 +876,7 @@ fn start_with_stderr(
         let worker_shared = shared.clone();
         let delivery = files.clone();
         if std::thread::Builder::new()
-            .name("minipi-log-files".into())
+            .name("octarium-log-files".into())
             .spawn(move || crate::storage::file_worker(delivery, storage, worker_shared))
             .is_err()
         {
@@ -893,7 +893,7 @@ fn start_with_stderr(
     if options.stderr {
         let delivery = stderr.clone();
         if std::thread::Builder::new()
-            .name("minipi-log-stderr".into())
+            .name("octarium-log-stderr".into())
             .spawn(move || crate::delivery::stderr_worker(delivery, writer))
             .is_err()
         {
@@ -905,7 +905,7 @@ fn start_with_stderr(
     }
     let weak = Arc::downgrade(&shared);
     std::thread::Builder::new()
-        .name("minipi-log-control".into())
+        .name("octarium-log-control".into())
         .spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(100));

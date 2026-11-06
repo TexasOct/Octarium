@@ -5,12 +5,12 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 use gpui_kit::{
     AppContext as _, Entity, TestAppContext, VisualTestContext, Window, test::TestWindowExt as _,
 };
-use minipi_api::{BackendId, SessionKey, WorkspaceKey, snapshots::OpeningSnapshot};
-use minipi_domain::session::subagents::{
+use octarium_api::{BackendId, SessionKey, WorkspaceKey, snapshots::OpeningSnapshot};
+use octarium_domain::session::subagents::{
     SubagentEvent, SubagentSnapshot,
     observation::{ObservationEvent, ObservationInspectRequest, ObservationSnapshot},
 };
-use minipi_ui_sessions::{SessionObservation, SessionsHandle, WeakSessionsHandle};
+use octarium_ui_sessions::{SessionObservation, SessionsHandle, WeakSessionsHandle};
 use serde_json::json;
 
 use super::SubagentsSurface;
@@ -44,7 +44,7 @@ pub(super) fn toggle_tree(cx: &mut VisualTestContext) {
 pub(super) struct SessionSource {
     backend: Arc<ControlledBackend>,
     sessions: SessionsHandle,
-    authority: minipi_sessions::SessionResource,
+    authority: octarium_sessions::SessionResource,
     key: SessionKey,
 }
 
@@ -58,7 +58,7 @@ impl SessionSource {
         let backend_id = BackendId::parse("surface-owner").unwrap();
         let workspace = WorkspaceKey {
             backend: backend_id,
-            workspace: minipi_domain::workspace::WorkspaceId::parse("surface-workspace").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("surface-workspace").unwrap(),
         };
         let backend = ControlledBackend::for_workspace(16, workspace.clone());
         let sessions = SessionsHandle::from_backend(backend.handle(), workspace.clone(), None)
@@ -80,7 +80,7 @@ impl SessionSource {
         };
         sessions.open_retained_initialized(summary.clone(), None, window, cx);
         backend.complete_open();
-        let authority = minipi_sessions::SessionResource::new(summary);
+        let authority = octarium_sessions::SessionResource::new(summary);
         Self {
             backend,
             sessions,
@@ -101,14 +101,14 @@ impl SessionSource {
     pub(super) fn update<C: gpui_kit::AppContext>(
         &mut self,
         cx: &mut C,
-        apply: impl FnOnce(&mut minipi_sessions::SessionResource),
+        apply: impl FnOnce(&mut octarium_sessions::SessionResource),
     ) {
         apply(&mut self.authority);
         self.publish(cx);
     }
 
     fn publish(&self, cx: &mut impl gpui_kit::AppContext) {
-        let snapshot = minipi_service::session_snapshot(
+        let snapshot = octarium_service::session_snapshot(
             &self.authority,
             &self.key,
             self.backend.service(),
@@ -166,9 +166,9 @@ pub(super) fn setup(
             SubagentsSurface::new(id, resource.clone(), WeakSessionsHandle::default(), cx)
         });
         surface.update(cx, |surface, _| surface.sink = Rc::new(move |_, target, lines, _| {
-            let minipi_domain::session::subagents::SubagentInspectionTarget::Observation(target) = target;
+            let octarium_domain::session::subagents::SubagentInspectionTarget::Observation(target) = target;
             let request = ObservationInspectRequest { request_id: format!("request-{}", sent.borrow().len() + 1), target: target.clone(), limit: lines };
-            sent.borrow_mut().push(request.clone()); Ok(minipi_domain::session::subagents::SubagentInspectionRequest::Observation(request))
+            sent.borrow_mut().push(request.clone()); Ok(octarium_domain::session::subagents::SubagentInspectionRequest::Observation(request))
         }));
         *saved.borrow_mut() = Some((surface.clone(), source));
         gpui_kit::component::Root::new(surface, window, cx)
@@ -207,7 +207,7 @@ pub(super) fn link_companion(snapshot: &mut SubagentSnapshot) -> ObservationSnap
         )
         .unwrap(),
     );
-    serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"surface-owner","epoch":"epoch","revision":1,"inventoryMode":"native-tree-companion",
+    serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"surface-owner","epoch":"epoch","revision":1,"inventoryMode":"native-tree-companion",
         "coverage":{"complete":false,"modes":["single"],"limitations":[]},"roots":roots,"activeExecutions":2,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap()
 }
 
@@ -216,6 +216,6 @@ pub(super) fn snapshot(epoch: &str, revision: u64) -> ObservationSnapshot {
     let roots = ["run-a", "run-b"].map(|run| json!({"identity":identity(run,"root"),"kind":"run","mode":"single","state":"running","label":"single","freshness":"live", "children":[
         {"identity":identity(run,"child:0"),"parent":identity(run,"root"),"kind":"agent","state":"running","label":"worker","freshness":"live","children":[]}
     ]}));
-    serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"surface-owner","epoch":epoch,"revision":revision,
+    serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"surface-owner","epoch":epoch,"revision":revision,
         "coverage":{"complete":false,"modes":["single"],"limitations":[]},"roots":roots,"activeExecutions":2,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap()
 }

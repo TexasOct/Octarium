@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-theme` owns stable preset identities, Quiet palette projection,
+`octarium-ui-theme` owns stable preset identities, Quiet palette projection,
 compact shared tokens, application theme registration/application, retained
 font resolution and the product icon family. Domain owns persisted
 appearance/font identities; feature controls choose values and application
@@ -49,7 +49,7 @@ drawings.
 Add a drawing under [resources/icons/](resources/icons/) whenever a UI crate
 starts rendering a Kit icon that is absent; the UI architecture guard fails when
 the family is incomplete. Install the source once at the executable boundary
-(`minipi_ui_theme::icons::Assets`) instead of passing Kit artwork to a view.
+(`octarium_ui_theme::icons::Assets`) instead of passing Kit artwork to a view.
 
 ## Follow a change
 
@@ -109,10 +109,10 @@ Use the lib target for ordinary scoped tests; run native targets separately on
 macOS when changing font/containment behavior:
 
 ```sh
-cargo check -p minipi-ui-theme --all-targets --locked --offline
-cargo test -p minipi-ui-theme --lib --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-theme --test native_markdown_width --locked --offline
-cargo test -p minipi-ui-theme --test native_input_width --locked --offline
+cargo check -p octarium-ui-theme --all-targets --locked --offline
+cargo test -p octarium-ui-theme --lib --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-theme --test native_markdown_width --locked --offline
+cargo test -p octarium-ui-theme --test native_input_width --locked --offline
 ```
 
 The tokens and projection are current implemented owners. Earlier contract/font

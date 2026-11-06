@@ -9,7 +9,7 @@ use std::{
 
 use base64::Engine as _;
 use gpui_kit::{ClipboardItem, Image, ImageFormat, TestAppContext, test::TestWindowExt as _};
-use minipi_domain::session::{DraftMode, PromptImage};
+use octarium_domain::session::{DraftMode, PromptImage};
 
 use crate::{
     i18n::message::MessageId,
@@ -73,7 +73,7 @@ fn compact_attachment_rail_preserves_writing_space_and_larger_toolbar(cx: &mut T
 fn negotiated_image_policy_guards_imports_and_late_text_edits_without_losing_the_draft(
     cx: &mut TestAppContext,
 ) {
-    use minipi_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
+    use octarium_domain::session::prompt::{PromptContentBudget, PromptInputPolicy};
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.session_settings_required = true;
     // Once attached, missing negotiation is not permission to stage images.
@@ -102,9 +102,9 @@ fn negotiated_image_policy_guards_imports_and_late_text_edits_without_losing_the
     source
         .resource
         .set_runtime_state(crate::domain::RuntimeState::Idle);
-    let selection = minipi_agent_protocol::SessionSelection {
+    let selection = octarium_agent_protocol::SessionSelection {
         settings: Some(
-            minipi_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
+            octarium_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
                 .with_input(PromptInputPolicy::new(true, Some(budget))),
         ),
         ..Default::default()

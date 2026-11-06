@@ -1,14 +1,14 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{TestAppContext, VisualTestContext, Window, test::TestWindowExt as _};
-use minipi_api::{
+use octarium_api::{
     BackendId, Command, CommandResult, SessionKey, WorkspaceKey, snapshots::OpeningSnapshot,
 };
-use minipi_domain::session::{
+use octarium_domain::session::{
     DraftMode,
     subagents::{SubagentEvent, observation::ObservationEvent},
 };
-use minipi_ui_sessions::{SessionObservation, SessionsHandle};
+use octarium_ui_sessions::{SessionObservation, SessionsHandle};
 use serde_json::json;
 
 use super::*;
@@ -38,7 +38,7 @@ const GENERATION: u64 = 41;
 struct SessionSource {
     backend: Arc<ControlledBackend>,
     sessions: SessionsHandle,
-    authority: minipi_sessions::SessionResource,
+    authority: octarium_sessions::SessionResource,
     key: SessionKey,
 }
 
@@ -47,7 +47,7 @@ impl SessionSource {
         let backend_id = BackendId::parse("agent-owner").unwrap();
         let workspace = WorkspaceKey {
             backend: backend_id,
-            workspace: minipi_domain::workspace::WorkspaceId::parse("agent-workspace").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("agent-workspace").unwrap(),
         };
         let backend = ControlledBackend::for_workspace(16, workspace.clone());
         let sessions = SessionsHandle::from_backend(backend.handle(), workspace.clone(), None)
@@ -63,7 +63,7 @@ impl SessionSource {
         let source = Self {
             backend,
             sessions,
-            authority: minipi_sessions::SessionResource::new(summary),
+            authority: octarium_sessions::SessionResource::new(summary),
             key,
         };
         source.publish(cx);
@@ -77,8 +77,8 @@ impl SessionSource {
             .expect("the session is retained")
     }
 
-    fn lease(&self) -> minipi_api::identity::RuntimeLease {
-        minipi_api::identity::RuntimeLease {
+    fn lease(&self) -> octarium_api::identity::RuntimeLease {
+        octarium_api::identity::RuntimeLease {
             service: self.backend.service().clone(),
             session: self.key.clone(),
             generation: GENERATION,
@@ -90,7 +90,7 @@ impl SessionSource {
     fn update<C: gpui_kit::AppContext>(
         &mut self,
         cx: &mut C,
-        apply: impl FnOnce(&mut minipi_sessions::SessionResource),
+        apply: impl FnOnce(&mut octarium_sessions::SessionResource),
     ) {
         apply(&mut self.authority);
         self.publish(cx);
@@ -101,7 +101,7 @@ impl SessionSource {
     }
 
     fn publish_generation(&self, generation: u64, cx: &mut impl gpui_kit::AppContext) {
-        let mut snapshot = minipi_service::session_snapshot(
+        let mut snapshot = octarium_service::session_snapshot(
             &self.authority,
             &self.key,
             self.backend.service(),
@@ -159,7 +159,7 @@ fn setup_panel(
         let id = SessionId::new(owner);
         let mut source = SessionSource::open(id.clone(), window, cx);
         let identity: ObservationIdentity = serde_json::from_value(json!({"ownerSessionUuid":id.0,"providerId":"pi-subagents","runId":"opaque run","nodeId":"child:0"})).unwrap();
-        let snapshot = serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":"epoch","revision":1,
+        let snapshot = serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":"epoch","revision":1,
             "coverage":{"complete":false,"modes":[],"limitations":[]},"roots":[{"identity":identity,"kind":"agent","label":"worker","state":"running","freshness":"live","controls":{"steer":true},"children":[]}],
             "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap();
         source.update(cx, |resource| {
@@ -223,7 +223,7 @@ fn type_draft(surface: &Entity<SubagentsSurface>, text: &str, cx: &mut VisualTes
 
 fn normalized_reply(
     raw: serde_json::Value,
-) -> minipi_domain::session::subagents::observation::ObservationInspectReply {
+) -> octarium_domain::session::subagents::observation::ObservationInspectReply {
     let mut reply = serde_json::from_value(raw).unwrap();
     crate::pi::agent::child::normalize_observation_reply(&mut reply);
     reply

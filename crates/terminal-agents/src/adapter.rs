@@ -6,7 +6,7 @@
 
 use std::{ffi::OsString, path::Path};
 
-use minipi_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation as O};
+use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation as O};
 use serde_json::{Value, json};
 
 mod claude_code;
@@ -89,7 +89,7 @@ impl<'a> LaunchContext<'a> {
     /// The helper is invoked by the native CLI through its shell hook command.
     pub(crate) fn hook_command(&self) -> String {
         format!(
-            "{} --minipi-terminal-hook {} {}",
+            "{} --octarium-terminal-hook {} {}",
             quote(self.helper.as_os_str()),
             quote(self.socket.as_os_str()),
             quote(self.token.as_ref())

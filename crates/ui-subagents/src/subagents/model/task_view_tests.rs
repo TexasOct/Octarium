@@ -9,7 +9,7 @@ fn observations() -> ObservationSnapshot {
         })
     };
     serde_json::from_value(json!({
-        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
         "coverage":{"complete":true,"modes":["single"],"limitations":[]},
         "activeExecutions":2,"omitted":{"roots":0,"nodes":0,"history":0},
         "roots":[
@@ -140,7 +140,7 @@ fn task_elapsed_requires_terminal_state_and_valid_start_end_pair() {
 #[test]
 fn child_observables_follow_active_history_and_do_not_invent_runtime_defaults() {
     let mut inspection = SubagentInspection {
-        history: Some(minipi_pi::history::entry::decode_history_batch(json!({"leafId":"latest-model","entries":[
+        history: Some(octarium_pi::history::entry::decode_history_batch(json!({"leafId":"latest-model","entries":[
             {"type":"model_change","id":"model","parentId":null,"provider":"child-provider","modelId":"child-model"},
             {"type":"thinking_level_change","id":"thinking","parentId":"model","thinkingLevel":"high"},
             {"type":"message","id":"answer","parentId":"thinking","message":{"role":"assistant","provider":"child-provider","model":"child-model","content":"answer","usage":{"input":1200,"cacheRead":300,"cacheWrite":100,"output":50,"totalTokens":1650}}},
@@ -159,7 +159,7 @@ fn child_observables_follow_active_history_and_do_not_invent_runtime_defaults() 
             context_tokens: Some(1600),
         }
     );
-    inspection.history = Some(minipi_pi::history::entry::decode_history_batch(
+    inspection.history = Some(octarium_pi::history::entry::decode_history_batch(
         json!({"leafId":"virtual","entries":[
             {"type":"message","id":"real","parentId":null,"message":{"role":"assistant","provider":"real-provider","model":"real-model","content":"answer","usage":{"totalTokens":42}}},
             {"type":"message","id":"virtual","parentId":"real","message":{"role":"assistant","api":"pi-virtual","model":"synthetic-model","content":"receipt"}}
@@ -192,7 +192,7 @@ fn child_observables_follow_active_history_and_do_not_invent_runtime_defaults() 
 #[test]
 fn description_and_model_come_from_the_exact_validated_child_branch() {
     let mut inspection = SubagentInspection {
-        history: Some(minipi_pi::history::entry::decode_history_batch(json!({"leafId":"answer","entries":[
+        history: Some(octarium_pi::history::entry::decode_history_batch(json!({"leafId":"answer","entries":[
             {"type":"message","id":"task","parentId":null,"message":{"role":"user","content":"  exact child task\n"}},
             {"type":"message","id":"foreign","parentId":"task","message":{"role":"assistant","model":"other-model","content":"unselected branch"}},
             {"type":"message","id":"answer","parentId":"task","message":{"role":"assistant","provider":"child-provider","model":"actual-child","content":"answer"}}

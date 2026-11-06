@@ -1,5 +1,5 @@
 use agent_client_protocol::schema::v1 as acp;
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageRole, NormalizedMessage},

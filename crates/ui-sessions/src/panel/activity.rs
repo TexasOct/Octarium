@@ -38,7 +38,7 @@ impl SessionPanel {
                 },
             },
         };
-        Some(minipi_component::activity::dot(
+        Some(octarium_component::activity::dot(
             ("session-tab-status", self.resource.entity_id()),
             self.text(message),
             color,

@@ -215,8 +215,8 @@ fn empty_tool_result_displays_its_error_message_and_failed_state() {
 
 #[test]
 fn typed_snapshot_keeps_interleaved_native_previews_and_tool_in_receive_order() {
-    use minipi_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
-    use minipi_domain::{session::event::SessionEvent, workspace::WorkspaceId};
+    use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+    use octarium_domain::{session::event::SessionEvent, workspace::WorkspaceId};
 
     use crate::transcript_input::TranscriptRead;
 
@@ -230,7 +230,7 @@ fn typed_snapshot_keeps_interleaved_native_previews_and_tool_in_receive_order() 
     };
     let service = ServiceId { backend, epoch: 1 };
     let snapshot = |resource: &SessionResource| {
-        minipi_service::session_snapshot(resource, &key, &service, None, None, None, false)
+        octarium_service::session_snapshot(resource, &key, &service, None, None, None, false)
     };
     let identified = |id: &str, block| {
         let mut message = NormalizedMessage::new(MessageRole::Assistant, vec![block], json!({}));
@@ -431,7 +431,7 @@ fn standalone_terminal_status_uses_exit_code_and_cancellation_without_changing_s
         if aborted {
             message.stop_reason = Some("aborted".into());
         }
-        minipi_pi::tools::annotate(&mut message);
+        octarium_pi::tools::annotate(&mut message);
         let r = resource(vec![TimelineItem::HistoryMessage(message.clone())]);
         let mut p = Presentation::default();
         p.update(&r, |_, _| true);

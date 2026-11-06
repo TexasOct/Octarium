@@ -1,4 +1,4 @@
-# minipi-domain
+# octarium-domain
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -10,7 +10,7 @@ with their adapters.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `minipi-domain`; serde and serde_json dependencies |
+| [Cargo.toml](Cargo.toml) | `octarium-domain`; serde and serde_json dependencies |
 | [src/lib.rs](src/lib.rs) | Public branches and selected conversation/catalog/identity exports |
 | [session facade](src/session.rs) | Session module declarations and prompt value exports |
 | [workspace facade](src/workspace.rs) | Selected exports from private workspace modules |
@@ -160,13 +160,13 @@ The [root README](../../README.md) defines check commands; these forms select
 this package explicitly:
 
 ```sh
-cargo check -p minipi-domain --all-targets --locked --offline
-cargo clippy -p minipi-domain --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-domain --all-targets --locked --offline -- --test-threads=1
+cargo check -p octarium-domain --all-targets --locked --offline
+cargo clippy -p octarium-domain --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p octarium-domain --all-targets --locked --offline -- --test-threads=1
 ```
 
 For protocol changes also run the Pi-owned integration route:
-`cargo test -p minipi-pi --test domain_projection --locked --offline -- --test-threads=1`.
+`cargo test -p octarium-pi --test domain_projection --locked --offline -- --test-threads=1`.
 Formatting and combined workspace gates stay in the root README.
 
 ## Related owners and status
@@ -186,7 +186,7 @@ is historical for the current typed seam; follow its successor contracts for
 current restoration and lifetime semantics. Implemented workspace retention is
 recorded in [current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
 [application residents](../ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../apps/minipi-desktop/src/app/startup/navigation.rs)
+[desktop retained selection](../../apps/octarium-desktop/src/app/startup/navigation.rs)
 as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
 records the older proposal and stop-before-mount/rebind evidence; its pending-policy
 wording predates the implemented selection route.

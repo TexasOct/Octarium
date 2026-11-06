@@ -2,15 +2,15 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::{App, Context, Entity, EntityId, Window};
-use minipi_domain::{SessionId, workspace::WorkspaceFileId};
-use minipi_ui_files::{FilePanel, FilesChange, FilesEvent, FilesSurface};
-use minipi_ui_framework::{CloseRequest, CloseResolution, PanelRegistration};
+use octarium_domain::{SessionId, workspace::WorkspaceFileId};
+use octarium_ui_files::{FilePanel, FilesChange, FilesEvent, FilesSurface};
+use octarium_ui_framework::{CloseRequest, CloseResolution, PanelRegistration};
 
 use super::AppView;
 use crate::hosting::SelectedFeatures;
 
 type SessionCreationSink =
-    Rc<dyn Fn(Option<String>, minipi_ui_sessions::NewSessionCompletion, &mut Window, &mut App)>;
+    Rc<dyn Fn(Option<String>, octarium_ui_sessions::NewSessionCompletion, &mut Window, &mut App)>;
 
 pub(crate) struct FileHosting {
     identity: Arc<()>,
@@ -20,7 +20,7 @@ pub(crate) struct FileHosting {
     events: Rc<RefCell<Vec<FilesEvent>>>,
     closes: Vec<(CloseRequest, PanelRegistration, Entity<FilePanel>)>,
     error: Option<String>,
-    restoring: std::collections::HashSet<minipi_ui_framework::PanelKey>,
+    restoring: std::collections::HashSet<octarium_ui_framework::PanelKey>,
 }
 
 impl FileHosting {
@@ -51,7 +51,7 @@ impl SelectedFeatures {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<PanelRegistration, String> {
-        let key = minipi_ui_files::host::file_key(self.dock.registry().scope(), file)?;
+        let key = octarium_ui_files::host::file_key(self.dock.registry().scope(), file)?;
         if self
             .file_host
             .closes
@@ -67,7 +67,7 @@ impl SelectedFeatures {
             return Ok(registration.clone());
         }
         let panel = FilePanel::new(self.files.clone(), file.clone(), window, cx)?;
-        let registration = minipi_ui_files::host::file_registration(
+        let registration = octarium_ui_files::host::file_registration(
             key.scope(),
             panel.clone(),
             self.close_label(),
@@ -101,7 +101,7 @@ impl SelectedFeatures {
     }
 }
 
-impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
     pub(super) fn poll_file_hosting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(features) = self.selected.as_mut() else {
             return;
@@ -154,13 +154,13 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                             let features = root.selected.as_ref().ok_or("Workspace is unavailable")?;
                             if !owner.upgrade().is_some_and(|owner| Arc::ptr_eq(&owner, &features.file_host.identity)) { return Err("Workspace owner changed; session was not created".into()); }
                             if features.sessions.panel(&source).is_none_or(|panel| panel.entity_id() != entity) { return Err("Source session was replaced".into()); }
-                            if features.sessions.read().observe_resource(&source, cx, |r| matches!(r.close_phase(), minipi_ui_sessions::ClosePhase::Open)) != Some(true) { return Err("Source session is closing".into()); }
-                            let key = minipi_ui_sessions::session_key(features.dock.registry().scope(), &source)?;
+                            if features.sessions.read().observe_resource(&source, cx, |r| matches!(r.close_phase(), octarium_ui_sessions::ClosePhase::Open)) != Some(true) { return Err("Source session is closing".into()); }
+                            let key = octarium_ui_sessions::session_key(features.dock.registry().scope(), &source)?;
                             let registration = features.registrations.get(&key).ok_or("Source session is no longer registered")?;
                             if !features.dock.is_mounted(registration,cx) { return Err("Source session is no longer mounted".into()); }
                             let area = features.dock.mount().downcast::<gpui_kit::component::dock::DockArea>().map_err(|_| "Session dock is unavailable")?;
                             let target = area.read(cx).layout(gpui_kit::component::dock::DockPlacement::Center).and_then(|tree| tree.find_panel_node(entity.into())).ok_or("Source session group is retired")?;
-                            root.native_create_at.ok_or("Session creation is unavailable")?(root,target,agent.map(|agent| minipi_api::commands::SessionInitialState { agent: Some(agent), ..Default::default() }),(source.clone(), entity),Box::new(move |result, window, cx| { if let Some(done) = completion.borrow_mut().take() { done(result, window, cx); } }),window,cx)
+                            root.native_create_at.ok_or("Session creation is unavailable")?(root,target,agent.map(|agent| octarium_api::commands::SessionInitialState { agent: Some(agent), ..Default::default() }),(source.clone(), entity),Box::new(move |result, window, cx| { if let Some(done) = completion.borrow_mut().take() { done(result, window, cx); } }),window,cx)
                         }).unwrap_or_else(|_| Err("Session window is unavailable".into()));
                         if let Err(error) = result && let Some(done) = done.borrow_mut().take() { done(Err(error),window,cx); }
                     });
@@ -200,14 +200,14 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         {
                             return false;
                         }
-                        let Ok(key) = minipi_ui_sessions::session_key(
+                        let Ok(key) = octarium_ui_sessions::session_key(
                             features.dock.registry().scope(),
                             &captured,
                         ) else {
                             return false;
                         };
                         if read.observe_resource(&captured, cx, |resource| {
-                            matches!(resource.close_phase(), minipi_ui_sessions::ClosePhase::Open)
+                            matches!(resource.close_phase(), octarium_ui_sessions::ClosePhase::Open)
                         }) != Some(true)
                         {
                             return false;
@@ -258,7 +258,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             );
             panel.read(cx).editor().clone().update(cx, |editor, cx| {
                 editor.set_file_open_host(
-                    minipi_ui_files::editor::FileOpenHost {
+                    octarium_ui_files::editor::FileOpenHost {
                         anchor: None,
                         images,
                         label: "Open file".into(),
@@ -284,7 +284,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                                 if panel.entity_id() != entity || !panel.read(cx).is_current(cx) {
                                     return false;
                                 }
-                                let Ok(key) = minipi_ui_files::host::file_key(
+                                let Ok(key) = octarium_ui_files::host::file_key(
                                     features.dock.registry().scope(),
                                     &source,
                                 ) else {
@@ -332,7 +332,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             if !features.dock.is_close_current(&request, cx) {
                 panel.update(cx, |panel, cx| {
                     panel.resolve_close(
-                        minipi_ui_files::client::FileIntent::CloseCancel,
+                        octarium_ui_files::client::FileIntent::CloseCancel,
                         window,
                         cx,
                     )
@@ -342,7 +342,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             let state = panel.read(cx).close_state(cx);
             let resolution = state
                 .as_ref()
-                .map(minipi_ui_files::host::file_close_resolution)
+                .map(octarium_ui_files::host::file_close_resolution)
                 .unwrap_or(CloseResolution::Pending);
             if resolution == CloseResolution::Pending {
                 features
@@ -420,7 +420,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             if let FilesChange::GitCommitOpen(request) = &event.change {
                 let result = (|| {
                     features.files.validate_commit_request(request, cx)?;
-                    let key = minipi_ui_files::git::host::commit_key(
+                    let key = octarium_ui_files::git::host::commit_key(
                         features.dock.registry().scope(),
                         request.oid(),
                     )?;
@@ -432,8 +432,8 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                                 self.settings.read(cx).preferences(),
                                 self.system_locale.as_ref(),
                             );
-                            return Err(minipi_i18n::I18n::new(locale)
-                                .tr(minipi_i18n::message::MessageId::GitCommitTabLimit, &[]));
+                            return Err(octarium_i18n::I18n::new(locale)
+                                .tr(octarium_i18n::message::MessageId::GitCommitTabLimit, &[]));
                         }
                         let page =
                             features
@@ -449,7 +449,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 })();
                 if let Err(error) = result {
                     self.shell.update(cx, |shell, cx| {
-                        shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                        shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                     });
                 }
                 continue;
@@ -469,20 +469,20 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         self.settings.read(cx).preferences(),
                         self.system_locale.as_ref(),
                     );
-                    let message = minipi_i18n::I18n::new(locale).tr(
-                        minipi_i18n::message::MessageId::FileOutsideWorkspace,
+                    let message = octarium_i18n::I18n::new(locale).tr(
+                        octarium_i18n::message::MessageId::FileOutsideWorkspace,
                         &[(
                             "path",
-                            minipi_i18n::message::UiValue::Text(file.to_string()),
+                            octarium_i18n::message::UiValue::Text(file.to_string()),
                         )],
                     );
                     self.shell.update(cx, |shell, cx| {
-                        shell.show_notice(minipi_ui_shell::NoticeKind::Info, message, cx)
+                        shell.show_notice(octarium_ui_shell::NoticeKind::Info, message, cx)
                     });
                 }
                 Ok(()) => {}
                 Err(error) => self.shell.update(cx, |shell, cx| {
-                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                 }),
             }
         }
@@ -490,7 +490,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         if error != features.file_host.error {
             if let Some(error) = &error {
                 self.shell.update(cx, |shell, cx| {
-                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error.clone(), cx)
+                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error.clone(), cx)
                 });
             }
             features.file_host.error = error;

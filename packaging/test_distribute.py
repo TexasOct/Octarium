@@ -13,7 +13,7 @@ import distribute
 
 class LayoutTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="MiniPi layout ")
+        self.temp = tempfile.TemporaryDirectory(prefix="Octarium layout ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
@@ -24,18 +24,18 @@ class LayoutTests(unittest.TestCase):
         binary.chmod(0o755)
 
     def test_macos_layout_with_spaces(self):
-        app = self.root / "MiniPi.app"
-        self.binary("MiniPi.app/Contents/MacOS/minipi-ui")
+        app = self.root / "Octarium.app"
+        self.binary("Octarium.app/Contents/MacOS/octarium-ui")
         distribute.verify_layout(app)
 
     def test_linux_real_binary_and_relative_launcher(self):
-        self.binary("usr/lib/minipi-ui/minipi-ui")
+        self.binary("usr/lib/octarium-ui/octarium-ui")
         (self.root / "usr/bin").mkdir()
-        (self.root / "usr/bin/minipi-ui").symlink_to("../lib/minipi-ui/minipi-ui")
+        (self.root / "usr/bin/octarium-ui").symlink_to("../lib/octarium-ui/octarium-ui")
         distribute.verify_layout(self.root)
 
     def test_forbids_runtime_credentials_and_history(self):
-        self.binary("usr/lib/minipi-ui/minipi-ui")
+        self.binary("usr/lib/octarium-ui/octarium-ui")
         for name in ["runtime", "node_modules", "auth.json", "sessions"]:
             with self.subTest(name=name):
                 p = self.root / name
@@ -45,7 +45,7 @@ class LayoutTests(unittest.TestCase):
                 p.rmdir()
 
     def test_forbids_escaping_symlink(self):
-        self.binary("usr/lib/minipi-ui/minipi-ui")
+        self.binary("usr/lib/octarium-ui/octarium-ui")
         (self.root / "escape").symlink_to("/usr/bin")
         with self.assertRaises(RuntimeError):
             distribute.verify_layout(self.root)
@@ -72,27 +72,27 @@ class LayoutTests(unittest.TestCase):
             patch.object(distribute, "download", return_value=tool),
         ):
             distribute.linux(stage, binary)
-        distribute.verify_layout(stage / "MiniPi.AppDir")
+        distribute.verify_layout(stage / "Octarium.AppDir")
         distribute.verify_layout(stage / "deb-root")
         self.assertIn(
             "libc6 (>= 2.39)", (stage / "deb-root/DEBIAN/control").read_text()
         )
-        self.assertIn('"$@"', (stage / "MiniPi.AppDir/AppRun").read_text())
-        subprocess.run(["sh", "-n", str(stage / "MiniPi.AppDir/AppRun")], check=True)
+        self.assertIn('"$@"', (stage / "Octarium.AppDir/AppRun").read_text())
+        subprocess.run(["sh", "-n", str(stage / "Octarium.AppDir/AppRun")], check=True)
 
 
 class FormalReleaseTests(unittest.TestCase):
     config = {
-        "MINIPI_SIGN_IDENTITY": "Developer ID Application: Example (ABCDEFGHIJ)",
-        "MINIPI_EXPECTED_TEAM_ID": "ABCDEFGHIJ",
-        "MINIPI_BUNDLE_ID": "org.example.minipi",
-        "MINIPI_NOTARY_PROFILE": "release-profile",
+        "OCTARIUM_SIGN_IDENTITY": "Developer ID Application: Example (ABCDEFGHIJ)",
+        "OCTARIUM_EXPECTED_TEAM_ID": "ABCDEFGHIJ",
+        "OCTARIUM_BUNDLE_ID": "org.example.octarium",
+        "OCTARIUM_NOTARY_PROFILE": "release-profile",
     }
 
     def test_publisher_requirement_is_literal_and_checks_identity(self):
-        for bundle in (None, self.config["MINIPI_BUNDLE_ID"]):
+        for bundle in (None, self.config["OCTARIUM_BUNDLE_ID"]):
             with self.subTest(bundle=bundle), patch.object(distribute, "run") as run:
-                distribute.verify_publisher(Path("MiniPi.app"), self.config, bundle)
+                distribute.verify_publisher(Path("Octarium.app"), self.config, bundle)
                 expected = (
                     "=anchor apple generic and certificate "
                     "leaf[field.1.2.840.113635.100.6.1.13] "
@@ -107,7 +107,7 @@ class FormalReleaseTests(unittest.TestCase):
                     "--strict",
                     "-R",
                     expected,
-                    Path("MiniPi.app"),
+                    Path("Octarium.app"),
                 )
 
     @unittest.skipUnless(platform.system() == "Darwin", "requires native codesign")
@@ -131,7 +131,7 @@ class FormalReleaseTests(unittest.TestCase):
             self.assertRaises(subprocess.CalledProcessError) as rejected,
         ):
             distribute.verify_publisher(
-                Path("/usr/bin/true"), self.config, self.config["MINIPI_BUNDLE_ID"]
+                Path("/usr/bin/true"), self.config, self.config["OCTARIUM_BUNDLE_ID"]
             )
         self.assertIn("code failed to satisfy", rejected.exception.output)
         self.assertNotIn("invalid requirement specification", rejected.exception.output)
@@ -151,10 +151,10 @@ class FormalReleaseTests(unittest.TestCase):
 
     def test_publisher_configuration_and_identity_preflight(self):
         for key, value in [
-            ("MINIPI_EXPECTED_TEAM_ID", "bad"),
-            ("MINIPI_SIGN_IDENTITY", "Apple Development: Example (ABCDEFGHIJ)"),
-            ("MINIPI_SIGN_IDENTITY", "Developer ID Application: Example (OTHERTEAM1)"),
-            ("MINIPI_BUNDLE_ID", 'invalid"bundle'),
+            ("OCTARIUM_EXPECTED_TEAM_ID", "bad"),
+            ("OCTARIUM_SIGN_IDENTITY", "Apple Development: Example (ABCDEFGHIJ)"),
+            ("OCTARIUM_SIGN_IDENTITY", "Developer ID Application: Example (OTHERTEAM1)"),
+            ("OCTARIUM_BUNDLE_ID", 'invalid"bundle'),
         ]:
             with (
                 self.subTest(key=key, value=value),
@@ -173,7 +173,7 @@ class FormalReleaseTests(unittest.TestCase):
             with patch.object(
                 distribute,
                 "run",
-                return_value='"' + self.config["MINIPI_SIGN_IDENTITY"] + '"',
+                return_value='"' + self.config["OCTARIUM_SIGN_IDENTITY"] + '"',
             ) as run:
                 self.assertEqual(distribute.release_config(), self.config)
                 self.assertIn("history", run.call_args.args)
@@ -196,17 +196,17 @@ class FormalReleaseTests(unittest.TestCase):
                 return json.dumps(
                     {
                         "reason": "compiler-artifact",
-                        "target": {"name": "minipi-ui", "kind": ["bin"]},
+                        "target": {"name": "octarium-ui", "kind": ["bin"]},
                         "executable": str(Path(__file__).resolve()),
                     }
                 )
             if args[0] == "file":
-                return "Mach-O executable" if args[-1].name == "minipi-ui" else "text"
+                return "Mach-O executable" if args[-1].name == "octarium-ui" else "text"
             if args[:2] == ("hdiutil", "create"):
                 args[-1].write_bytes(b"image")
             if args[:2] == ("hdiutil", "attach"):
                 distribute.shutil.copytree(
-                    args[-1].parent / "MiniPi.app", args[-2] / "MiniPi.app"
+                    args[-1].parent / "Octarium.app", args[-2] / "Octarium.app"
                 )
             if args[:3] == ("xcrun", "notarytool", "submit"):
                 return '{"id":"submission-id","status":"' + status + '"}'
@@ -268,8 +268,8 @@ class FormalReleaseTests(unittest.TestCase):
                 a for a in calls[:image] if a[0] == "codesign" and "--sign" in a
             ]
             self.assertEqual(len(app_signs), 2)
-            self.assertEqual(app_signs[0][-1].name, "minipi-ui")
-            self.assertEqual(app_signs[1][-1].name, "MiniPi.app")
+            self.assertEqual(app_signs[0][-1].name, "octarium-ui")
+            self.assertEqual(app_signs[1][-1].name, "Octarium.app")
             for args in app_signs:
                 self.assertIn("--timestamp", args)
                 self.assertIn("runtime", args)
@@ -396,7 +396,7 @@ class FormalReleaseTests(unittest.TestCase):
                 patch.object(distribute, "macos") as package,
                 patch("sys.argv", ["distribute.py"]),
             ):
-                with self.assertRaisesRegex(RuntimeError, "current MiniPi executable"):
+                with self.assertRaisesRegex(RuntimeError, "current Octarium executable"):
                     distribute.main()
             package.assert_not_called()
 

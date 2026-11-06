@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::{
+use octarium_api::{
     events::EventHub,
     requests::{RequestPhase, RequestQueue},
     *,
@@ -15,7 +15,7 @@ use minipi_api::{
 
 #[test]
 fn extension_versions_are_required_nonzero_values_and_observation_retains_the_token() {
-    use minipi_api::{
+    use octarium_api::{
         commands::ExtensionAnswer,
         identity::{ExtensionRequestVersion, RuntimeLease},
     };
@@ -36,9 +36,9 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
     let key = SessionKey {
         workspace: WorkspaceKey {
             backend: service(91).backend.clone(),
-            workspace: minipi_domain::workspace::WorkspaceId::parse("extension").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("extension").unwrap(),
         },
-        session: minipi_domain::SessionId::new("dialog"),
+        session: octarium_domain::SessionId::new("dialog"),
     };
     let lease = RuntimeLease {
         service: service(91),
@@ -54,7 +54,7 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
     assert!(
         matches!(command, Command::RespondToExtension { version: current, lease: current_lease, .. } if current == version && current_lease == lease)
     );
-    let summary = minipi_domain::SessionSummary {
+    let summary = octarium_domain::SessionSummary {
         id: key.session.clone(),
         session_file: None,
         workspace_root: "/isolated".into(),
@@ -62,10 +62,10 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
         name_display: None,
         first_message: None,
         last_activity: 0,
-        runtime_state: minipi_domain::RuntimeState::WaitingForInput,
+        runtime_state: octarium_domain::RuntimeState::WaitingForInput,
         unread_activity: false,
     };
-    let snapshot = minipi_api::snapshots::SessionSnapshot {
+    let snapshot = octarium_api::snapshots::SessionSnapshot {
         queue: Vec::new(),
         queue_state: None,
         key,
@@ -81,11 +81,11 @@ fn extension_versions_are_required_nonzero_values_and_observation_retains_the_to
         editor_text: None,
         revision: 0,
         transcript: Default::default(),
-        conversation: minipi_domain::ConversationSnapshot::from(
-            &minipi_domain::ConversationState::default(),
+        conversation: octarium_domain::ConversationSnapshot::from(
+            &octarium_domain::ConversationState::default(),
         ),
         settings: Default::default(),
-        runtime: minipi_domain::RuntimeState::WaitingForInput,
+        runtime: octarium_domain::RuntimeState::WaitingForInput,
     };
     let hub = EventHub::new(service(91), snapshot);
     let first = hub.snapshot_subscribe(capacity(1), None).unwrap();
@@ -113,7 +113,7 @@ fn capacity(n: usize) -> NonZeroUsize {
 
 #[test]
 fn shared_service_sequence_separates_interleaved_command_query_admissions_and_refusals() {
-    use minipi_api::requests::RequestSequence;
+    use octarium_api::requests::RequestSequence;
     let identity = service(55);
     let sequence = RequestSequence::new(identity.clone());
     let (commands, command_rx) =
@@ -170,7 +170,7 @@ fn shared_service_sequence_separates_interleaved_command_query_admissions_and_re
 
 #[test]
 fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_drop() {
-    use minipi_api::identity::{RuntimeLease, SessionKey, WorkspaceKey};
+    use octarium_api::identity::{RuntimeLease, SessionKey, WorkspaceKey};
     let (queue, receiver) = RequestQueue::<_, CommandResult>::bounded(service(31), capacity(2));
     let (first, retained) = queue.admit(()).unwrap();
     let original = first.id().clone();
@@ -181,9 +181,9 @@ fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_d
         session: SessionKey {
             workspace: WorkspaceKey {
                 backend: service(31).backend,
-                workspace: minipi_domain::workspace::WorkspaceId::parse("ws-queue").unwrap(),
+                workspace: octarium_domain::workspace::WorkspaceId::parse("ws-queue").unwrap(),
             },
-            session: minipi_domain::SessionId::new("session-queue"),
+            session: octarium_domain::SessionId::new("session-queue"),
         },
         generation: 7,
     };
@@ -442,7 +442,7 @@ fn wake_runs_outside_locks_and_unsubscription_has_no_state_effect() {
 
 #[test]
 fn service_epochs_and_backend_scopes_disambiguate_equal_resource_names() {
-    let workspace = minipi_domain::workspace::WorkspaceId::parse("ws-test").unwrap();
+    let workspace = octarium_domain::workspace::WorkspaceId::parse("ws-test").unwrap();
     let first = WorkspaceKey {
         backend: BackendId::parse("a").unwrap(),
         workspace: workspace.clone(),
@@ -522,7 +522,7 @@ fn concurrent_bootstrap_cannot_lose_a_committed_update() {
 
 #[test]
 fn authoritative_projection_keeps_history_and_queue_without_client_drafts() {
-    use minipi_domain::{ConversationSnapshot, ConversationState, session::event::SessionEvent};
+    use octarium_domain::{ConversationSnapshot, ConversationState, session::event::SessionEvent};
     let mut state = ConversationState::default();
     state.drafts.prompt = "private unsubmitted client text".into();
     // Drive the existing reducer, not a manufactured API backend state.
@@ -551,15 +551,15 @@ fn desktop_policy_preserves_existing_deadlines() {
 
 #[test]
 fn exact_release_validation_rejects_old_lifetimes_generations_and_owners() {
-    use minipi_api::identity::RuntimeLease;
+    use octarium_api::identity::RuntimeLease;
     let current = RuntimeLease {
         service: service(2),
         session: SessionKey {
             workspace: WorkspaceKey {
                 backend: service(2).backend,
-                workspace: minipi_domain::workspace::WorkspaceId::parse("ws").unwrap(),
+                workspace: octarium_domain::workspace::WorkspaceId::parse("ws").unwrap(),
             },
-            session: minipi_domain::SessionId::new("session"),
+            session: octarium_domain::SessionId::new("session"),
         },
         generation: 7,
     };
@@ -586,7 +586,7 @@ fn exact_release_validation_rejects_old_lifetimes_generations_and_owners() {
 
 #[test]
 fn settings_projection_metadata_and_progress_survive_overflow_rebootstrap() {
-    use minipi_api::{
+    use octarium_api::{
         commands::{ModelChoice, ThinkingChoice},
         snapshots::{SelectedModel, Selection, SettingsProgress, SettingsSnapshot, SettingsStage},
     };
@@ -652,7 +652,7 @@ fn settings_projection_metadata_and_progress_survive_overflow_rebootstrap() {
 
 #[test]
 fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstrap() {
-    use minipi_api::{
+    use octarium_api::{
         commands::ModelChoice,
         snapshots::{ModelOption, SelectedModel, Selection, SettingsSnapshot},
     };
@@ -684,7 +684,7 @@ fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstr
             ..Default::default()
         };
         let mut conversation =
-            minipi_domain::ConversationSnapshot::from(&minipi_domain::ConversationState::default());
+            octarium_domain::ConversationSnapshot::from(&octarium_domain::ConversationState::default());
         conversation.context_tokens = Some(0);
         let hub = EventHub::new(service(92), (settings, conversation));
         let slow = hub.snapshot_subscribe(capacity(1), None).unwrap();
@@ -750,7 +750,7 @@ fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstr
 
 #[test]
 fn editor_text_versions_are_nonzero_and_latest_empty_intent_survives_resync() {
-    use minipi_api::{
+    use octarium_api::{
         identity::{EditorTextVersion, RuntimeLease},
         snapshots::EditorTextObservation,
     };
@@ -771,9 +771,9 @@ fn editor_text_versions_are_nonzero_and_latest_empty_intent_survives_resync() {
         session: SessionKey {
             workspace: WorkspaceKey {
                 backend: service(93).backend,
-                workspace: minipi_domain::workspace::WorkspaceId::parse("editor").unwrap(),
+                workspace: octarium_domain::workspace::WorkspaceId::parse("editor").unwrap(),
             },
-            session: minipi_domain::SessionId::new("editor"),
+            session: octarium_domain::SessionId::new("editor"),
         },
         generation: 1,
     };

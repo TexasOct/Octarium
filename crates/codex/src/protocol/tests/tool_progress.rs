@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn command_deltas_accumulate_and_interrupted_tool_retains_observed_output() {
     let mut p = projection();
-    let mut state = minipi_domain::ConversationState::default();
+    let mut state = octarium_domain::ConversationState::default();
     for event in p.notification("item/started", &json!({"threadId":"thread","turnId":"turn","item":{"id":"shell","type":"commandExecution","command":"fixture","status":"inProgress"}})).unwrap() { state.apply(event); }
     for text in ["first\n", "second\n"] {
         for event in p
@@ -37,7 +37,7 @@ fn command_deltas_accumulate_and_interrupted_tool_retains_observed_output() {
         state.apply(event);
     }
     let activity = state.activities.values().next().unwrap();
-    assert_eq!(activity.state, minipi_domain::ActivityState::Interrupted);
+    assert_eq!(activity.state, octarium_domain::ActivityState::Interrupted);
     assert_eq!(
         activity.latest.as_ref().unwrap()["content"][0]["text"],
         "first\nsecond\n"
@@ -98,7 +98,7 @@ fn interrupted_patch_and_mcp_tools_keep_latest_observed_progress() {
         assert!(events.iter().any(|event| matches!(
             event,
             SessionEvent::ToolStateUpdated {
-                state: minipi_domain::ActivityState::Interrupted,
+                state: octarium_domain::ActivityState::Interrupted,
                 ..
             }
         )));

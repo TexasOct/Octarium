@@ -14,7 +14,7 @@ fn creation_omits_workspace_chrome_and_drawer_then_restores_preferences(cx: &mut
     root.update_in(visual, |root, _, cx| {
         root.shell.update(cx, |shell, cx| {
             shell.adopt_panel_preferences(
-                minipi_ui_shell::ShellPanelPreferences {
+                octarium_ui_shell::ShellPanelPreferences {
                     session_width: 310.,
                     workspace_width: 270.,
                     session_visible: true,
@@ -31,7 +31,7 @@ fn creation_omits_workspace_chrome_and_drawer_then_restores_preferences(cx: &mut
     });
     root.update_in(visual, |root, window, cx| {
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(project),
+            octarium_ui_workspace::navigation::NavigationIntent::NewWorkspace(project),
             window,
             cx,
         );
@@ -66,8 +66,8 @@ fn creation_omits_workspace_chrome_and_drawer_then_restores_preferences(cx: &mut
     });
 }
 
-pub(super) fn project_settings(id: &str) -> minipi_api::snapshots::SettingsSnapshot {
-    use minipi_api::{
+pub(super) fn project_settings(id: &str) -> octarium_api::snapshots::SettingsSnapshot {
+    use octarium_api::{
         commands::{ModelChoice, ThinkingChoice},
         snapshots::*,
     };
@@ -102,11 +102,11 @@ pub(super) fn project_settings(id: &str) -> minipi_api::snapshots::SettingsSnaps
 
 #[derive(Default)]
 struct PendingRead {
-    result: Option<Result<minipi_api::snapshots::SettingsSnapshot, String>>,
+    result: Option<Result<octarium_api::snapshots::SettingsSnapshot, String>>,
     waker: Option<std::task::Waker>,
 }
 impl PendingRead {
-    fn complete(&mut self, result: Result<minipi_api::snapshots::SettingsSnapshot, String>) {
+    fn complete(&mut self, result: Result<octarium_api::snapshots::SettingsSnapshot, String>) {
         self.result = Some(result);
         if let Some(waker) = self.waker.take() {
             waker.wake();
@@ -160,7 +160,7 @@ fn project_catalog_reads_follow_selection_reject_stale_results_and_die_with_page
             .push(destination.clone());
         root.hydrate_navigator(cx);
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(original.clone()),
+            octarium_ui_workspace::navigation::NavigationIntent::NewWorkspace(original.clone()),
             window,
             cx,
         );
@@ -252,7 +252,7 @@ fn project_catalog_reads_follow_selection_reject_stale_results_and_die_with_page
             root.residents
                 .values()
                 .all(|r| r.features.sessions.read().open_ids()
-                    == vec![minipi_domain::SessionId::new("anchor")])
+                    == vec![octarium_domain::SessionId::new("anchor")])
         );
         page.downgrade()
     });

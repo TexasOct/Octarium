@@ -4,6 +4,6 @@ import { Plugin } from "@opencode/plugin";
 // Only the TUI observer publishes state: mixing server and TUI streams would
 // lose selected-session authority and collide sequence numbers.
 export default Plugin.define({
-  id: "minipi-terminal-observer",
+  id: "octarium-terminal-observer",
   setup() {},
 });

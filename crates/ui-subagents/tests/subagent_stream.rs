@@ -6,10 +6,10 @@ use gpui_kit::{
     div, px,
     test::TestWindowExt as _,
 };
-use minipi_domain::{
+use octarium_domain::{
     session::subagents::observation::ObservationInspection, settings::locale::SupportedLocale,
 };
-use minipi_ui_subagents::render_subagent_stream;
+use octarium_ui_subagents::render_subagent_stream;
 use serde_json::json;
 
 struct StreamFixture {
@@ -31,7 +31,7 @@ impl Render for StreamFixture {
 }
 fn inspection(messages: serde_json::Value) -> ObservationInspection {
     let raw = json!({
-        "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"request-one",
+        "kind":"octarium.subagents.inspect-reply", "version":1, "requestId":"request-one",
         "target":{"ownerSessionUuid":"owner", "providerId":"pi-subagents", "runId":"one", "nodeId":"child:0", "epoch":"epoch"},
         "revision":1, "producer":"capture", "messages":messages,
         "fields":{"task":"available", "transcript":"available", "output":"available"},
@@ -45,7 +45,7 @@ fn inspection(messages: serde_json::Value) -> ObservationInspection {
 }
 fn plugin_inspection(messages: serde_json::Value) -> ObservationInspection {
     let raw = json!({
-        "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"request-one",
+        "kind":"octarium.subagents.inspect-reply", "version":1, "requestId":"request-one",
         "target":{"ownerSessionUuid":"owner", "providerId":"pi-subagents", "runId":"one", "nodeId":"child:0", "epoch":"epoch"},
         "revision":1, "producer":"plugin", "messages":messages,
         "fields":{"task":"available", "transcript":"available", "output":"available"},
@@ -60,8 +60,8 @@ fn plugin_inspection(messages: serde_json::Value) -> ObservationInspection {
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
 }
 fn draw(cx: &mut VisualTestContext) {
@@ -197,7 +197,7 @@ fn public_stream_recovers_loss_without_hiding_execution_or_history_errors(cx: &m
         "messages":[{"key":"one","role":"assistant","kind":"text","text":"prefix","phase":"complete","canonicalId":"committed"}]})).unwrap());
     data.reply.history = Some(serde_json::from_value(json!({"version":1,"sessionId":"child","entries":[],"leafId":null,
         "error":"History watcher failed","truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}})).unwrap());
-    minipi_pi::agent::child::normalize_observation_reply(&mut data.reply);
+    octarium_pi::agent::child::normalize_observation_reply(&mut data.reply);
     let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
     let saved = holder.clone();
     let (_, cx) = cx.add_window_view(move |window, cx| {
@@ -216,7 +216,7 @@ fn public_stream_recovers_loss_without_hiding_execution_or_history_errors(cx: &m
     });
     assert_eq!(copy_markdown("session-message-prose", cx), "prefix");
     holder.borrow().as_ref().unwrap().update(cx, |view, cx| {
-        view.inspection.history = Some(minipi_pi::history::entry::decode_history_batch(json!({"leafId":"committed","entries":[
+        view.inspection.history = Some(octarium_pi::history::entry::decode_history_batch(json!({"leafId":"committed","entries":[
             {"type":"message","id":"committed","parentId":null,"message":{"role":"assistant","content":"complete answer"}},
             {"type":"message","id":"successor-B","parentId":"committed","message":{"role":"assistant","content":"resumed attempt B must stay hidden"}}]})));
         cx.notify();
@@ -285,8 +285,8 @@ fn plugin_preview_is_status_only_and_never_becomes_a_conversation(cx: &mut TestA
 
 fn normalized_reply(
     raw: serde_json::Value,
-) -> minipi_domain::session::subagents::observation::ObservationInspectReply {
+) -> octarium_domain::session::subagents::observation::ObservationInspectReply {
     let mut reply = serde_json::from_value(raw).unwrap();
-    minipi_pi::agent::child::normalize_observation_reply(&mut reply);
+    octarium_pi::agent::child::normalize_observation_reply(&mut reply);
     reply
 }

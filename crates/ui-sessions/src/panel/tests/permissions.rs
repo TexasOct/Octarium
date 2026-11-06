@@ -6,21 +6,21 @@ use gpui_kit::{
     AppContext as _, Entity, TestAppContext, VisualTestContext, component::Root,
     test::TestWindowExt as _,
 };
-use minipi_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
-use minipi_api::{
+use octarium_agent_protocol::{AgentEnvelope, AgentEvent, AgentObservation};
+use octarium_api::{
     Backend as _, Command, CommandResult, ErrorCode,
     identity::{ResourceKey, RuntimeLease},
 };
-use minipi_domain::session::permission::{
+use octarium_domain::session::permission::{
     PermissionDecision, PermissionOption, PermissionOptionKind, PermissionRequest,
 };
-use minipi_test_support::backend::ControlledBackend;
+use octarium_test_support::backend::ControlledBackend;
 
 use super::{
     SessionPanel, SessionResource, activate, focus_composer, paint, summary, visible_draft,
 };
 
-type Source = minipi_sessions::SessionResource;
+type Source = octarium_sessions::SessionResource;
 fn event(source: &mut Source, kind: AgentEvent) {
     source.route_runtime_event(AgentEnvelope {
         session_id: source.summary().id.clone(),
@@ -31,12 +31,12 @@ fn event(source: &mut Source, kind: AgentEvent) {
 }
 fn publish(
     backend: &Arc<ControlledBackend>,
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     source: &Source,
     target: &Entity<SessionResource>,
     cx: &mut VisualTestContext,
 ) {
-    backend.publish_session(minipi_service::session_snapshot(
+    backend.publish_session(octarium_service::session_snapshot(
         source,
         key,
         backend.service(),
@@ -67,7 +67,7 @@ fn setup(
     cx: &mut TestAppContext,
 ) -> (
     Arc<ControlledBackend>,
-    minipi_api::SessionKey,
+    octarium_api::SessionKey,
     Source,
     Entity<SessionResource>,
     Entity<SessionPanel>,
@@ -75,10 +75,10 @@ fn setup(
 ) {
     crate::test_support::app::init_sessions_app(cx);
     let summary = summary("Permission controls");
-    let key = minipi_api::SessionKey {
-        workspace: minipi_api::WorkspaceKey {
-            backend: minipi_api::BackendId::parse("permission-panel").unwrap(),
-            workspace: minipi_domain::workspace::WorkspaceId::parse("permission-panel").unwrap(),
+    let key = octarium_api::SessionKey {
+        workspace: octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("permission-panel").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::parse("permission-panel").unwrap(),
         },
         session: summary.id.clone(),
     };
@@ -186,7 +186,7 @@ fn permission_buttons_require_the_observed_full_lease_and_uncertain_replies_cann
     );
     admitted
         .completion
-        .complete(Err(minipi_api::BackendError::new(
+        .complete(Err(octarium_api::BackendError::new(
             ErrorCode::UnknownOutcome,
             "reply uncertain",
         )))

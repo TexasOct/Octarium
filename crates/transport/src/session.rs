@@ -6,7 +6,7 @@
 //! credential and workspace policy stay outside this crate.
 use std::{error::Error, fmt};
 
-use minipi_protocol::{
+use octarium_protocol::{
     ChannelId, CodecError, FrameKind, Hello, Limits, PROTOCOL_VERSION, Ready, Refusal,
     ServerIdentity, decode_payload, deserialize, encode, encode_payload, negotiate, serialize,
 };

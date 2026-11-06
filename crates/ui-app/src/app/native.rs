@@ -5,9 +5,9 @@ use std::{
 };
 
 use gpui_kit::{Context, Window};
-use minipi_ui_framework::{CloseResolution, WindowCloseRequest, WindowHost};
-use minipi_ui_sessions::{CloseDecisionStatus, CloseIntentKey};
-use minipi_ui_terminal::runtime::TerminalRuntime;
+use octarium_ui_framework::{CloseResolution, WindowCloseRequest, WindowHost};
+use octarium_ui_sessions::{CloseDecisionStatus, CloseIntentKey};
+use octarium_ui_terminal::runtime::TerminalRuntime;
 
 use super::AppView;
 use crate::client::{
@@ -15,15 +15,15 @@ use crate::client::{
     WorkspaceCapture, WorkspaceLayoutCapture,
 };
 
-type DraftResult = Result<Vec<minipi_ui_files::client::DraftPersisted>, String>;
+type DraftResult = Result<Vec<octarium_ui_files::client::DraftPersisted>, String>;
 pub(super) struct Work {
     pub(super) deadline: Instant,
     writer_deadline: Option<Instant>,
     pub(super) keys: Vec<CloseIntentKey>,
     capture: Option<WorkspaceCapture>,
-    pub(super) files: Option<minipi_ui_files::FilesCapture>,
+    pub(super) files: Option<octarium_ui_files::FilesCapture>,
     drafts: Option<Receiver<DraftResult>>,
-    pub(super) receipts: Option<Vec<minipi_ui_files::client::DraftPersisted>>,
+    pub(super) receipts: Option<Vec<octarium_ui_files::client::DraftPersisted>>,
     pub(super) committed: bool,
     log_phase: &'static str,
     log_reason: &'static str,
@@ -32,9 +32,9 @@ pub(super) struct Work {
 }
 struct ScopeCapture {
     capture: Option<WorkspaceCapture>,
-    files: Option<minipi_ui_files::FilesCapture>,
+    files: Option<octarium_ui_files::FilesCapture>,
     drafts: Receiver<DraftResult>,
-    receipts: Option<Vec<minipi_ui_files::client::DraftPersisted>>,
+    receipts: Option<Vec<octarium_ui_files::client::DraftPersisted>>,
 }
 enum Phase {
     Decision(Option<bool>),
@@ -47,7 +47,7 @@ enum Phase {
     Failed,
 }
 pub(super) struct Closing {
-    context: minipi_logging::LogContext,
+    context: octarium_logging::LogContext,
     started: Instant,
     business_logged: bool,
     failure_metadata: Option<(ClosePhase, CloseFailureReason)>,
@@ -74,13 +74,13 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
 impl<R: NativeWindowResources, T: TerminalRuntime> AppView<R, T>
 where
     <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:
-        minipi_ui_terminal::runtime::TerminalFactory<Runtime = T>,
+        octarium_ui_terminal::runtime::TerminalFactory<Runtime = T>,
 {
     pub fn enable_native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._subscriptions
             .push(cx.observe_window_appearance(window, |view, window, cx| {
                 let p = view.settings.read(cx).preferences().clone();
-                minipi_ui_theme::apply_theme(p.theme_preset, p.appearance, window, cx);
+                octarium_ui_theme::apply_theme(p.theme_preset, p.appearance, window, cx);
                 view.refresh_files_syntax(window, cx);
             }));
         self.persist_dock_close = Some(Self::persist_dock_close);
@@ -145,7 +145,7 @@ where
     }
     pub fn apply_native_preferences(
         &mut self,
-        change: minipi_ui_settings::PreferenceChange,
+        change: octarium_ui_settings::PreferenceChange,
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
@@ -155,7 +155,7 @@ where
     }
     fn log_close_failure_labels(
         &self,
-        context: &minipi_logging::LogContext,
+        context: &octarium_logging::LogContext,
         started: Instant,
         phase: &'static str,
         reason: &'static str,
@@ -194,7 +194,7 @@ where
     }
     fn native_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.shell.update(cx, |shell, cx| {
-            shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+            shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
         });
     }
     fn poll_native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -204,7 +204,7 @@ where
         };
         if let Some(resources) = owner.resources.as_mut() {
             for change in std::mem::take(&mut self.native_preferences) {
-                use minipi_ui_settings::SettingsIntent;
+                use octarium_ui_settings::SettingsIntent;
                 let p = change.preferences;
                 let result = match change.intent {
                     SettingsIntent::Font(..) | SettingsIntent::ResetFonts => {
@@ -212,9 +212,9 @@ where
                     }
                     SettingsIntent::SyntaxTheme { dark, id } => {
                         resources.schedule_syntax_theme(if dark {
-                            minipi_domain::settings::syntax::SyntaxThemePatch::Dark(id)
+                            octarium_domain::settings::syntax::SyntaxThemePatch::Dark(id)
                         } else {
-                            minipi_domain::settings::syntax::SyntaxThemePatch::Light(id)
+                            octarium_domain::settings::syntax::SyntaxThemePatch::Light(id)
                         })
                     }
                     _ => resources.schedule_preferences(crate::client::Preferences {
@@ -237,13 +237,13 @@ where
         }
         let preferences = self.settings.read(cx).preferences().clone();
         if self.native_presented.as_ref() != Some(&preferences) {
-            minipi_ui_theme::apply_theme(
+            octarium_ui_theme::apply_theme(
                 preferences.theme_preset,
                 preferences.appearance,
                 window,
                 cx,
             );
-            minipi_ui_theme::fonts::apply(preferences.fonts.clone(), cx);
+            octarium_ui_theme::fonts::apply(preferences.fonts.clone(), cx);
             let locale =
                 crate::hosting::preference_locale(&preferences, self.system_locale.as_ref());
             self.apply_locale(locale, window, cx);
@@ -623,7 +623,7 @@ where
     }
     pub(super) fn prepare_native_scopes(
         &mut self,
-        targets: Option<&[minipi_domain::workspace::WorkspaceDefinition]>,
+        targets: Option<&[octarium_domain::workspace::WorkspaceDefinition]>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Work, String> {
@@ -632,7 +632,7 @@ where
     }
     fn prepare_native_scopes_classified(
         &mut self,
-        targets: Option<&[minipi_domain::workspace::WorkspaceDefinition]>,
+        targets: Option<&[octarium_domain::workspace::WorkspaceDefinition]>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Work, CloseFailure> {
@@ -943,9 +943,9 @@ where
                         .commit_prepared_close(&key, &token, &lease, Instant::now(), cx)
                         .map_err(|e| {
                             work.log_reason = match &e {
-                                minipi_ui_sessions::CommandFeedback::Busy => "busy",
-                                minipi_ui_sessions::CommandFeedback::Disconnected => "disconnected",
-                                minipi_ui_sessions::CommandFeedback::NotOpen => "unavailable",
+                                octarium_ui_sessions::CommandFeedback::Busy => "busy",
+                                octarium_ui_sessions::CommandFeedback::Disconnected => "disconnected",
+                                octarium_ui_sessions::CommandFeedback::NotOpen => "unavailable",
                                 _ => "unknown",
                             };
                             (format!("session commit refused: {e:?}"), true)

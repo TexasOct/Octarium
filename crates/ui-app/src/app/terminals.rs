@@ -1,8 +1,8 @@
 //! Terminal admission and settlement stay with the original resource owners.
 use gpui_kit::{AppContext as _, Context, Window};
-use minipi_domain::workspace::WorkspaceTerminalId;
-use minipi_ui_framework::{CloseRequest, PanelRegistration, RestoreRequest};
-use minipi_ui_terminal::{
+use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_ui_framework::{CloseRequest, PanelRegistration, RestoreRequest};
+use octarium_ui_terminal::{
     TerminalPanel,
     runtime::{TerminalFactory as _, TerminalRuntime},
 };
@@ -18,7 +18,7 @@ pub(super) enum Placement {
 pub(crate) struct TerminalClose<T: TerminalRuntime> {
     pub request: Option<CloseRequest>,
     pub registration: PanelRegistration,
-    pub settlement: minipi_ui_terminal::settlement::StartSettlement<T>,
+    pub settlement: octarium_ui_terminal::settlement::StartSettlement<T>,
 }
 
 impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
@@ -66,7 +66,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
             return;
         };
         for id in exited {
-            let Ok(key) = minipi_ui_terminal::terminal_key(features.dock.registry().scope(), &id)
+            let Ok(key) = octarium_ui_terminal::terminal_key(features.dock.registry().scope(), &id)
             else {
                 continue;
             };
@@ -87,7 +87,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
 impl<R: RootStartupResources, T: TerminalRuntime> AppView<R, T>
 where
     <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:
-        minipi_ui_terminal::runtime::TerminalFactory<Runtime = T>,
+        octarium_ui_terminal::runtime::TerminalFactory<Runtime = T>,
 {
     pub(super) fn mount_terminal(
         &mut self,
@@ -103,7 +103,7 @@ where
         &mut self,
         id: WorkspaceTerminalId,
         placement: Placement,
-        agent: Option<minipi_api::terminal_agents::TerminalAgentKind>,
+        agent: Option<octarium_api::terminal_agents::TerminalAgentKind>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -123,7 +123,7 @@ where
             }
             _ => {}
         }
-        let key = minipi_ui_terminal::terminal_key(features.dock.registry().scope(), &id)?;
+        let key = octarium_ui_terminal::terminal_key(features.dock.registry().scope(), &id)?;
         if self
             .terminal_closes
             .iter()
@@ -154,7 +154,7 @@ where
         }
         let saved = match &placement {
             Placement::Saved(request) => {
-                use minipi_domain::workspace::{
+                use octarium_domain::workspace::{
                     DecodedPanelPayload, WorkspacePanelPayload, decode_panel_payload,
                 };
                 let gpui_kit::component::dock::PanelInfo::Panel(payload) =
@@ -179,7 +179,7 @@ where
         };
         let managed = saved
             .clone()
-            .or_else(|| agent.map(minipi_api::terminal_agents::TerminalAgentRestore::new));
+            .or_else(|| agent.map(octarium_api::terminal_agents::TerminalAgentRestore::new));
         let is_managed = managed.is_some();
         let saved_leaf = match &placement {
             Placement::Saved(request) if is_managed => Some(request.saved_leaf().clone()),
@@ -225,7 +225,7 @@ where
         self.terminal_active = Some(workspace.clone());
         let registration = match features.registrations.get(&key) {
             Some(registration) => registration.clone(),
-            None => minipi_ui_terminal::terminal_registration(
+            None => octarium_ui_terminal::terminal_registration(
                 key.scope(),
                 &id,
                 panel.clone(),
@@ -304,7 +304,7 @@ where
                             features.dock.fail_restore(&request, error.clone(), cx);
                         }
                         self.shell.update(cx, |shell, cx| {
-                            shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                            shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                         });
                     }
                 }

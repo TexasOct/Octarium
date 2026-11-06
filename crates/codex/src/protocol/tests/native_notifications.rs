@@ -105,7 +105,7 @@ fn native_thread_and_status_notifications_never_become_transcript_rows() {
 #[test]
 fn reasoning_summary_content_and_plan_stream_into_neutral_messages_and_reconcile() {
     let mut projection = projection();
-    let mut conversation = minipi_domain::ConversationState::default();
+    let mut conversation = octarium_domain::ConversationState::default();
     let reasoning = item(
         "reason",
         json!({"type":"reasoning","summary":[],"content":[]}),
@@ -197,8 +197,8 @@ fn reasoning_summary_content_and_plan_stream_into_neutral_messages_and_reconcile
         .timeline
         .iter()
         .filter_map(|row| match row {
-            minipi_domain::TimelineItem::HistoryMessage(message)
-            | minipi_domain::TimelineItem::Message(message) => Some(message),
+            octarium_domain::TimelineItem::HistoryMessage(message)
+            | octarium_domain::TimelineItem::Message(message) => Some(message),
             _ => None,
         })
         .collect();

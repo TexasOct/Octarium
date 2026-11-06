@@ -1,7 +1,7 @@
 //! Embedded Fluent resources, active-to-English fallback, and safe diagnostics.
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 use unic_langid::LanguageIdentifier;
 
 use super::{

@@ -37,8 +37,8 @@ P0–P3、W0／W2–W4 及其未完成待办保留，不因归档补勾；再次
   不清理 worktree，不复制用户会话、堆内容或大体积诊断日志。
 - 本轮只核查文件保留、链接、探针 manifest 解析及归档差异；不修改业务代码，
   不执行 Cargo 编译／产品测试／原生采样，不重启或替换用户程序。
-- 历史原始回执位于文档注明的仓库外 `/tmp/minipi-*`，可能失效；本次不声称已复核它们。
-  归档前基线与核查脚本放在 `/tmp/minipi-memory-logging-archive/`，不作为永久产品验收凭据。
+- 历史原始回执位于文档注明的仓库外 `/tmp/octarium-*`，可能失效；本次不声称已复核它们。
+  归档前基线与核查脚本放在 `/tmp/octarium-memory-logging-archive/`，不作为永久产品验收凭据。
 - 归档核查通过：15 个原文件无缺失；Rust／锁文件／JSON 字节不变、待办勾选不变；
   两项任务及相关导航共 28 个 Markdown 文档无新增路径／锚点失效，scoped `git diff --check` 通过。
   `cargo metadata --manifest-path .archive/memory-optimization/probe/Cargo.toml --no-deps --format-version 1 --locked --offline`

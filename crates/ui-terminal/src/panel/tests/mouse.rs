@@ -13,7 +13,7 @@ fn mount<'a>(
 ) -> (Entity<Panel>, Arc<Fixture>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();

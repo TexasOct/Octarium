@@ -14,11 +14,11 @@ from pathlib import Path
 
 OUT: Path | None = None
 INPUT = Path(os.environ.get("IB_STATS_INPUT", str(Path(__file__).parent)))
-ROOT = Path(os.environ.get("IB_STATS_REPO", "/Users/texas/Workspace/minipi-ui"))
+ROOT = Path(os.environ.get("IB_STATS_REPO", "/Users/texas/Workspace/octarium-ui"))
 TOP = Path(
     os.environ.get(
         "IB_STATS_TOP",
-        "/Users/texas/.pi/agent/sessions/--Users-texas-Workspace-minipi-ui--",
+        "/Users/texas/.pi/agent/sessions/--Users-texas-Workspace-octarium-ui--",
     )
 )
 CREW = ROOT / ".crew/artifacts"
@@ -794,7 +794,7 @@ if __name__ == "__main__":
     OUT = (
         Path(output)
         if output
-        else Path(tempfile.mkdtemp(prefix="minipi-information-bodies-"))
+        else Path(tempfile.mkdtemp(prefix="octarium-information-bodies-"))
     )
     if OUT.resolve() == INPUT.resolve():
         parser.error("output must not overwrite the frozen input directory")

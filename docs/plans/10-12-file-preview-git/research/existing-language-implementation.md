@@ -29,7 +29,7 @@ The grammar builder documentation describes loading definitions from filesystem 
 
 The theme documentation exposes `ThemeSet::get_theme` for loading `.tmTheme` files and folder-based theme discovery.
 
-These interfaces establish runtime file loading, not an already implemented MiniPi hot-reload manager. A reload should build a complete candidate registry, reject invalid resources without discarding the previous registry, then swap the accepted resource revision and refresh retained file highlighters.
+These interfaces establish runtime file loading, not an already implemented Octarium hot-reload manager. A reload should build a complete candidate registry, reject invalid resources without discarding the previous registry, then swap the accepted resource revision and refresh retained file highlighters.
 
 ## GPUI integration evidence
 

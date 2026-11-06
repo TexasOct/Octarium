@@ -157,9 +157,9 @@ Evidence at this checkpoint:
 
 | Check | Result |
 | --- | --- |
-| `cargo test -p minipi-backend --lib child_history` | 14 passed, including byte-estimate, oldest-first eviction, single-oversized-capture retention and the 8-per-session count limit |
-| `cargo test -p minipi-backend --lib backend::` | 392 passed |
-| `cargo clippy -p minipi-backend --all-targets -D warnings` | Passed |
+| `cargo test -p octarium-backend --lib child_history` | 14 passed, including byte-estimate, oldest-first eviction, single-oversized-capture retention and the 8-per-session count limit |
+| `cargo test -p octarium-backend --lib backend::` | 392 passed |
+| `cargo clippy -p octarium-backend --all-targets -D warnings` | Passed |
 | `cargo check --workspace --all-targets` | Passed |
 
 Remaining limits:
@@ -203,11 +203,11 @@ Evidence at this checkpoint (`--locked --offline`, tests
 
 | Check | Result |
 | --- | --- |
-| `cargo test -p minipi-ui-sessions --lib panel::tests::transcript::cold` | 3 passed: warm window within the grace period, cold release with the same reading position and draft, tail-following resumes, and a cancelled reclaim never rebuilds a warm panel |
-| `cargo test -p minipi-ui-sessions --lib` | 541 passed, 28 existing ignored |
-| `cargo test -p minipi-ui-message --lib` | 52 passed |
+| `cargo test -p octarium-ui-sessions --lib panel::tests::transcript::cold` | 3 passed: warm window within the grace period, cold release with the same reading position and draft, tail-following resumes, and a cancelled reclaim never rebuilds a warm panel |
+| `cargo test -p octarium-ui-sessions --lib` | 541 passed, 28 existing ignored |
+| `cargo test -p octarium-ui-message --lib` | 52 passed |
 | `cargo check --workspace --all-targets` | Passed |
-| `cargo clippy -p minipi-ui-message -p minipi-ui-sessions --all-targets --no-deps -D warnings` | Passed |
+| `cargo clippy -p octarium-ui-message -p octarium-ui-sessions --all-targets --no-deps -D warnings` | Passed |
 | Focused rustfmt / `git diff --check` | Passed |
 
 An unmodified crate outside this change (`crates/backend/src/sessions/service.rs`,
@@ -218,7 +218,7 @@ is linted as a dependency of Sessions; it was not modified or suppressed here.
 
 Windowing the *source* history — keeping only a window of the conversation in
 memory and reading older spans back from the Pi JSONL on demand — is the item-1
-lever that ChatGPT gets for free from its server-backed model. In MiniPi the
+lever that ChatGPT gets for free from its server-backed model. In Octarium the
 retained domain conversation is shared by every reader through
 `Arc<SessionSnapshot>`, so a per-panel window cannot be dropped unilaterally:
 it would need a windowed observation contract (window identity, cursor/anchor,
@@ -270,9 +270,9 @@ Implemented after the user requested continuing memory work:
 
 Verification at this follow-up checkpoint:
 
-- `cargo test -p minipi-ui-sessions --lib panel::attachments --locked --offline -- --test-threads=1`: **24 passed**, including FIFO/wake/cancellation, worker-held permit, completion self-removal, real-panel queued-preview release and panel-drop release.
+- `cargo test -p octarium-ui-sessions --lib panel::attachments --locked --offline -- --test-threads=1`: **24 passed**, including FIFO/wake/cancellation, worker-held permit, completion self-removal, real-panel queued-preview release and panel-drop release.
 - Composer transitions filter: **5 passed**.
-- `cargo clippy -p minipi-ui-sessions --all-targets --locked --offline -- -D warnings`: passed.
+- `cargo clippy -p octarium-ui-sessions --all-targets --locked --offline -- -D warnings`: passed.
 - Changed attachment paths: active LSP **5 clean**, scoped format and diff whitespace checks passed.
 - Final `cargo check --workspace --all-targets --locked --offline`: passed.
   An intermediate run encountered an unrelated concurrent edit at
@@ -280,7 +280,7 @@ Verification at this follow-up checkpoint:
   rerun. No unrelated source was changed by this task to bypass it. One unrelated
   `unused_mut` warning remained at `crates/ui-app/src/app/navigation.rs:298`.
 - The recurring cached backend test diagnostic at line 5395 was independently
-  rechecked with `cargo check -p minipi-backend --tests`; exit 0. Large-file LSP
+  rechecked with `cargo check -p octarium-backend --tests`; exit 0. Large-file LSP
   cannot refresh that entire file, so the old cache is not a current compiler error.
 
 This validates bounded execution and release, not a measured native MB reduction.
@@ -323,11 +323,11 @@ Evidence at this checkpoint (`--locked --offline`, tests
 
 | Check | Result |
 | --- | --- |
-| `cargo test -p minipi-ui-subagents --lib` | 85 passed (includes 3 new evidence-key controls, one of which hashes a >100 kB synthetic history and asserts the key stays 32 characters) |
-| `minipi-ui-subagents` control tests | 26 passed; the multi-phase inspection adoption test now also asserts the cached key equals a freshly derived key after every adoption |
-| `cargo test -p minipi-ui-subagents --test subagent_stream --test public_stream_live` | 5 passed |
-| `cargo test -p minipi-ui-syntax --lib readonly` | 6 passed, including worker release and on-demand restart |
-| `cargo clippy -p minipi-ui-subagents -p minipi-ui-syntax --all-targets -D warnings` | Passed |
+| `cargo test -p octarium-ui-subagents --lib` | 85 passed (includes 3 new evidence-key controls, one of which hashes a >100 kB synthetic history and asserts the key stays 32 characters) |
+| `octarium-ui-subagents` control tests | 26 passed; the multi-phase inspection adoption test now also asserts the cached key equals a freshly derived key after every adoption |
+| `cargo test -p octarium-ui-subagents --test subagent_stream --test public_stream_live` | 5 passed |
+| `cargo test -p octarium-ui-syntax --lib readonly` | 6 passed, including worker release and on-demand restart |
+| `cargo clippy -p octarium-ui-subagents -p octarium-ui-syntax --all-targets -D warnings` | Passed |
 
 Remaining limits:
 

@@ -1,5 +1,5 @@
 //! Source-owned tool adaptation. No native item keys escape into generic UI logic.
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     message::{ContentBlock, MessageRole, NormalizedMessage, PayloadCoverage},
@@ -335,7 +335,7 @@ pub(crate) fn messages(
     response.is_error = failed;
     response.state = facts_presentation.state;
     response.reported_duration = item["durationMs"].as_u64().map(|duration| {
-        minipi_domain::session::message::MessageDuration::ToolExecution(
+        octarium_domain::session::message::MessageDuration::ToolExecution(
             std::time::Duration::from_millis(duration),
         )
     });

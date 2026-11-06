@@ -102,7 +102,7 @@ falls back to English. That test cannot establish Chinese catalog coverage.
 Registry unit tests belong next to the macro. Strict resource checks and
 their in-memory negative fixtures belong in the normal test child module
 `crates/i18n/src/catalog/tests/contract.rs`. They run through ordinary
-`cargo test -p minipi-i18n`
+`cargo test -p octarium-i18n`
 without GUI startup, ignored tests, or a custom test feature.
 
 Assert exact locale/registry sets, duplicate and syntax failures, value
@@ -120,7 +120,7 @@ To add a message:
 3. Define typed fixtures for new variable names and semantic assertions for
    new formatting behavior.
 4. Use the enum variant at call sites.
-5. Run `cargo test -p minipi-i18n --lib catalog --locked --offline -- --test-threads=1`, then the full workspace gates in [Directory Structure](../architecture/directory-structure.md).
+5. Run `cargo test -p octarium-i18n --lib catalog --locked --offline -- --test-threads=1`, then the full workspace gates in [Directory Structure](../architecture/directory-structure.md).
 
 Removal deletes the declaration and both locale entries together. Rust checks
 remaining variant references; catalog tests check stale translation entries.

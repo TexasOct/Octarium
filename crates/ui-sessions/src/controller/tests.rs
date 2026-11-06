@@ -18,8 +18,8 @@ use gpui_kit::{
     Context, Entity, IntoElement, ParentElement as _, Render, TestAppContext, VisualTestContext,
     Window, div,
 };
-use minipi_domain::session::message::{ExtensionMethod, ExtensionRequest};
-use minipi_sessions::service::MAX_START_RETRIES;
+use octarium_domain::session::message::{ExtensionMethod, ExtensionRequest};
+use octarium_sessions::service::MAX_START_RETRIES;
 use runtime::FakeRuntime;
 use serde_json::{Value, json};
 
@@ -71,7 +71,7 @@ fn probe(cx: &mut TestAppContext) -> (Probe, &mut VisualTestContext) {
 /// per-open and virtual-model discovery stay expressible.
 fn probe_with_reader(
     cx: &mut TestAppContext,
-    reader: minipi_agent_protocol::ModelCatalogReader,
+    reader: octarium_agent_protocol::ModelCatalogReader,
 ) -> (Probe, &mut VisualTestContext) {
     probe_with_owner(cx, move |root| {
         owner::FixtureOwner::with_reader(root, reader)
@@ -83,8 +83,8 @@ fn probe_with_reader(
 /// isolated storage roots; its backend is never bound or pumped here.
 fn probe_with_backend(
     cx: &mut TestAppContext,
-    handle: minipi_api::BackendHandle,
-    workspace: minipi_api::WorkspaceKey,
+    handle: octarium_api::BackendHandle,
+    workspace: octarium_api::WorkspaceKey,
 ) -> (Probe, &mut VisualTestContext) {
     probe_with_owner_and_binding(cx, owner::FixtureOwner::new, handle, workspace)
 }
@@ -93,7 +93,7 @@ fn probe_with_backend(
 /// observable without multi-second wall-clock waits.
 fn probe_with_lifetime(
     cx: &mut TestAppContext,
-    lifetime: minipi_api::LocalLifetimePolicy,
+    lifetime: octarium_api::LocalLifetimePolicy,
 ) -> (Probe, &mut VisualTestContext) {
     probe_with_owner(cx, move |root| {
         owner::FixtureOwner::with_lifetime(root, lifetime)
@@ -110,8 +110,8 @@ fn probe_with_owner(
 fn probe_with_owner_and_binding(
     cx: &mut TestAppContext,
     make_owner: impl FnOnce(&Path) -> owner::FixtureOwner,
-    handle: minipi_api::BackendHandle,
-    workspace: minipi_api::WorkspaceKey,
+    handle: octarium_api::BackendHandle,
+    workspace: octarium_api::WorkspaceKey,
 ) -> (Probe, &mut VisualTestContext) {
     probe_with_owner_binding(cx, make_owner, Some((handle, workspace)))
 }
@@ -119,7 +119,7 @@ fn probe_with_owner_and_binding(
 fn probe_with_owner_binding(
     cx: &mut TestAppContext,
     make_owner: impl FnOnce(&Path) -> owner::FixtureOwner,
-    binding: Option<(minipi_api::BackendHandle, minipi_api::WorkspaceKey)>,
+    binding: Option<(octarium_api::BackendHandle, octarium_api::WorkspaceKey)>,
 ) -> (Probe, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let session_root = tempfile::tempdir().expect("session root");
@@ -372,7 +372,7 @@ fn settle_backend(probe: &Probe, cx: &mut VisualTestContext) -> DrainResult {
 
 fn pi_event(session: &SessionId, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -389,7 +389,7 @@ fn response_event(
     error: Option<&str>,
 ) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -405,7 +405,7 @@ fn response_event(
 
 fn exited(session: &SessionId, generation: u64) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Exited { code: Some(0) },

@@ -2,13 +2,13 @@
 
 use std::fs;
 
-use minipi_api::{
+use octarium_api::{
     BackendId,
     error::ErrorCode,
     files::SaveTarget,
     identity::{FileKey, WorkspaceKey},
 };
-use minipi_domain::workspace::{ProjectId, WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{ProjectId, WorkspaceFileId, WorkspaceId};
 use tempfile::tempdir;
 
 use super::FileServiceAdapter;
@@ -76,15 +76,15 @@ fn preview_classifies_text_binary_oversized_and_rejects_missing() {
     };
     assert!(matches!(
         adapter.preview(&key("text.txt")).unwrap(),
-        minipi_api::files::Preview::Text { .. }
+        octarium_api::files::Preview::Text { .. }
     ));
     assert!(matches!(
         adapter.preview(&key("binary.bin")).unwrap(),
-        minipi_api::files::Preview::Binary { .. }
+        octarium_api::files::Preview::Binary { .. }
     ));
     assert!(matches!(
         adapter.preview(&key("large.txt")).unwrap(),
-        minipi_api::files::Preview::Oversized { .. }
+        octarium_api::files::Preview::Oversized { .. }
     ));
     let missing = adapter.preview(&key("missing.txt")).unwrap_err();
     assert_eq!(missing.code, ErrorCode::ReadFailed);

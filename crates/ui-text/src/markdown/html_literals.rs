@@ -29,7 +29,7 @@ use crate::theme;
 #[path = "html_literals/tests.rs"]
 mod tests;
 
-pub(super) const NAME: &str = "minipi-html-literals";
+pub(super) const NAME: &str = "octarium-html-literals";
 
 type ReferenceLookup = dyn Fn(&str) -> Option<SharedString> + Send + Sync;
 

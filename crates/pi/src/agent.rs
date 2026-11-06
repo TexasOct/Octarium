@@ -5,7 +5,7 @@
 //! a capability — argv, JSONL, session directories, the SDK probe — stays in the
 //! rest of this crate.
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentAvailability, AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, AgentUnavailable,
     AgentVersion, Capability, ToolDisplayProfile, UnavailableReason,
 };
@@ -14,8 +14,8 @@ use minipi_agent_protocol::{
 pub const KEY: &str = "pi";
 
 /// What the user can do when Pi cannot be resolved.
-const RESOLUTION_HINT: &str = "Install Node and Pi together, or set MINIPI_NODE_PATH, \
-     MINIPI_PI_PATH and MINIPI_PI_SDK_PATH in the launch environment.";
+const RESOLUTION_HINT: &str = "Install Node and Pi together, or set OCTARIUM_NODE_PATH, \
+     OCTARIUM_PI_PATH and OCTARIUM_PI_SDK_PATH in the launch environment.";
 
 /// The Pi implementation, described to the product without any wire detail.
 #[derive(Clone, Copy, Debug, Default)]
@@ -58,10 +58,10 @@ impl AgentProfile for PiAgent {
 
     fn new_subagent_inspection(
         &self,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         limit: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, String> {
-        use minipi_domain::session::subagents::{
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, String> {
+        use octarium_domain::session::subagents::{
             SubagentInspectionRequest as R, SubagentInspectionTarget as T,
         };
         match target {
@@ -73,9 +73,9 @@ impl AgentProfile for PiAgent {
     }
     fn new_subagent_steering(
         &self,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, String>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, String>
     {
         crate::protocol::subagents::observation::new_steer_request(target, text)
     }
@@ -130,14 +130,14 @@ pub mod subagents;
 mod values;
 
 /// Lazy per-session construction; registration never resolves Node or an SDK.
-impl minipi_agent_protocol::AgentFactory for PiAgent {
-    fn host(&self) -> Box<dyn minipi_agent_protocol::AgentRuntimeHost> {
+impl octarium_agent_protocol::AgentFactory for PiAgent {
+    fn host(&self) -> Box<dyn octarium_agent_protocol::AgentRuntimeHost> {
         Box::new(crate::process::RuntimeSupervisor::with_shared_runtime())
     }
 }
 
-pub fn registration() -> minipi_agent_protocol::AgentRegistration {
+pub fn registration() -> octarium_agent_protocol::AgentRegistration {
     use std::sync::Arc;
-    minipi_agent_protocol::AgentRegistration::new(Arc::new(PiAgent), Arc::new(PiAgent))
+    octarium_agent_protocol::AgentRegistration::new(Arc::new(PiAgent), Arc::new(PiAgent))
         .with_catalog(Arc::new(catalog::PiCatalog::default()))
 }

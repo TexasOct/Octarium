@@ -76,7 +76,7 @@ Relevant verified facts in this installed **Pi 1.4.0** candidate:
 - Non-triggering direct custom messages use their own append/start/end path (`agent-session.js:1844–1900`), not a universal second event stream. Live timestamps and entry timestamps are different representations; arbitrary reverse correspondence cannot be proved from them.
 - Context replacement changes future model input, not raw history/UI/export/accounting (`docs/session-format.md:139–147`; `session-manager.js:235–277`).
 
-The installed pi-subagents package inspected for notification safety is **0.83.0**, not the older 0.81.0 documented by the separate full-tree compatibility patch. No package was installed or patched here. The app-selected/cached runtime remains unverified; current harness MINIPI runtime overrides were unset, which does not establish the running application's captured resolution. No provider request, live Pi process or user session mutation was performed.
+The installed pi-subagents package inspected for notification safety is **0.83.0**, not the older 0.81.0 documented by the separate full-tree compatibility patch. No package was installed or patched here. The app-selected/cached runtime remains unverified; current harness OCTARIUM runtime overrides were unset, which does not establish the running application's captured resolution. No provider request, live Pi process or user session mutation was performed.
 
 ## 3. Owners and new regression entry points
 
@@ -100,7 +100,7 @@ Existing exact-object fixtures were updated only for new source identity fields.
 
 ## 4. Validation receipts
 
-Local logs: `/tmp/minipi-entry-appended-implementation/`. Counts describe the checked dirty working tree, which also contains concurrent changes; growth is not entirely attributed to this slice.
+Local logs: `/tmp/octarium-entry-appended-implementation/`. Counts describe the checked dirty working tree, which also contains concurrent changes; growth is not entirely attributed to this slice.
 
 | Gate | Latest checked result |
 | --- | --- |

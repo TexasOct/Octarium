@@ -1,4 +1,4 @@
-use minipi_domain::session::{
+use octarium_domain::session::{
     history::{EntryMeta, SessionEntry, SessionEntryKind},
     message::{ContentBlock, NormalizedMessage},
 };

@@ -1,8 +1,8 @@
-use minipi_domain::{
+use octarium_domain::{
     ConversationState, HistoryApplyMode, TimelineItem,
     session::{conversation::ConversationPhase, message::MessageRole},
 };
-use minipi_pi::{
+use octarium_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, decode_record},
 };
@@ -232,7 +232,7 @@ fn entry_appended_pending_survives_snapshot_adoption_and_stale_full_history() {
         assert_eq!(state.last_entry_id.as_deref(), Some("newer"));
         assert_eq!(state.history_entries.len(), 2);
         assert!(
-            minipi_domain::ConversationSnapshot::from(&state)
+            octarium_domain::ConversationSnapshot::from(&state)
                 .pending_appended_entries
                 .is_empty()
         );
@@ -383,9 +383,9 @@ fn entry_appended_full_history_settles_existing_plain_tool_observation() {
         assert_eq!(
             state.activities["call"].state,
             if error {
-                minipi_domain::ActivityState::Failed
+                octarium_domain::ActivityState::Failed
             } else {
-                minipi_domain::ActivityState::Succeeded
+                octarium_domain::ActivityState::Succeeded
             }
         );
     }

@@ -1,5 +1,5 @@
 //! Correlated results, decoded by implementations before orchestration.
-use minipi_domain::session::history::HistoryBatch;
+use octarium_domain::session::history::HistoryBatch;
 use serde_json::Value;
 
 use crate::{AvailableModel, SessionSelection, ThinkingLevel};
@@ -31,9 +31,9 @@ pub enum ResponsePayload {
     /// and must never authorize an automatic retry of the original setter.
     UnknownOutcome,
     Commands(Result<CommandInventory, String>),
-    Compaction(Option<minipi_domain::session::message::NormalizedMessage>),
+    Compaction(Option<octarium_domain::session::message::NormalizedMessage>),
     Bash {
-        blocks: Vec<minipi_domain::session::message::ContentBlock>,
+        blocks: Vec<octarium_domain::session::message::ContentBlock>,
     },
     Selection(Result<SessionSelection, String>),
     Model(Result<AvailableModel, String>),

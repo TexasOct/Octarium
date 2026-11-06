@@ -3,7 +3,7 @@ mod discovery_scope;
 mod legacy_opening;
 use std::sync::atomic::Ordering;
 
-use minipi_domain::workspace::{WorkspaceDefinition, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceDefinition, WorkspaceId};
 
 use super::*;
 use crate::test_support::*;

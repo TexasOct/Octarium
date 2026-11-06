@@ -62,13 +62,13 @@ pub type Generation = u64;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct NativeSessionIdentity {
-    pub session_id: minipi_domain::SessionId,
+    pub session_id: octarium_domain::SessionId,
     pub locator: NativeSessionRef,
     pub authority: Option<PathBuf>,
 }
 
 impl NativeSessionIdentity {
-    pub fn new(session_id: minipi_domain::SessionId, locator: NativeSessionRef) -> Self {
+    pub fn new(session_id: octarium_domain::SessionId, locator: NativeSessionRef) -> Self {
         Self {
             session_id,
             locator,

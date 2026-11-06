@@ -7,7 +7,7 @@ use std::{
 use crate::runtime::TerminalRuntime;
 
 struct State<R> {
-    logging: Option<(minipi_logging::Logger, minipi_logging::LogContext)>,
+    logging: Option<(octarium_logging::Logger, octarium_logging::LogContext)>,
     started: Instant,
     result: Option<Result<Arc<R>, String>>,
     closing: bool,
@@ -48,7 +48,7 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         Self::pending_with_logging(None)
     }
     pub(crate) fn pending_with_logging(
-        logging: Option<(minipi_logging::Logger, minipi_logging::LogContext)>,
+        logging: Option<(octarium_logging::Logger, octarium_logging::LogContext)>,
     ) -> Self {
         Self(Arc::new((
             Mutex::new(State {
@@ -153,10 +153,10 @@ impl<R: TerminalRuntime> StartSettlement<R> {
     }
 }
 
-const FIELDS: &[minipi_logging::FieldSpec] = &[
-    minipi_logging::FieldSpec::new(
+const FIELDS: &[octarium_logging::FieldSpec] = &[
+    octarium_logging::FieldSpec::new(
         "stage",
-        minipi_logging::FieldKind::Label(&[
+        octarium_logging::FieldKind::Label(&[
             "unknown",
             "admission",
             "environment",
@@ -171,9 +171,9 @@ const FIELDS: &[minipi_logging::FieldSpec] = &[
             "adoption",
         ]),
     ),
-    minipi_logging::FieldSpec::new(
+    octarium_logging::FieldSpec::new(
         "reason",
-        minipi_logging::FieldKind::Label(&[
+        octarium_logging::FieldKind::Label(&[
             "none",
             "cancelled",
             "unknown",
@@ -186,36 +186,36 @@ const FIELDS: &[minipi_logging::FieldSpec] = &[
             "unsupported",
         ]),
     ),
-    minipi_logging::FieldSpec::new("duration_ms", minipi_logging::FieldKind::Unsigned),
+    octarium_logging::FieldSpec::new("duration_ms", octarium_logging::FieldKind::Unsigned),
 ];
-static START_COMPLETED: minipi_logging::EventSpec = minipi_logging::EventSpec::new(
-    "minipi::terminal",
-    minipi_logging::Level::Debug,
+static START_COMPLETED: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+    "octarium::terminal",
+    octarium_logging::Level::Debug,
     "terminal.start.completed",
     "Original terminal launch completed",
     FIELDS,
 );
-static START_FAILED: minipi_logging::EventSpec = minipi_logging::EventSpec::new(
-    "minipi::terminal",
-    minipi_logging::Level::Error,
+static START_FAILED: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+    "octarium::terminal",
+    octarium_logging::Level::Error,
     "terminal.start.failed",
     "Original terminal launch failed",
     FIELDS,
 );
-static START_CANCELLED: minipi_logging::EventSpec = minipi_logging::EventSpec::new(
-    "minipi::terminal",
-    minipi_logging::Level::Info,
+static START_CANCELLED: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+    "octarium::terminal",
+    octarium_logging::Level::Info,
     "terminal.start.cancelled",
     "Original terminal launch retired before adoption",
     FIELDS,
 );
-pub static INVENTORY: &[&minipi_logging::EventSpec] =
+pub static INVENTORY: &[&octarium_logging::EventSpec] =
     &[&START_COMPLETED, &START_FAILED, &START_CANCELLED];
 #[cfg(test)]
 mod logging_tests {
     #[test]
     fn inventory_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }
 
@@ -224,8 +224,8 @@ mod capture_tests {
     #[test]
     fn cancelled_start_and_duplicate_completion_are_not_generic_errors() {
         let root = tempfile::tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
                 .with_stderr(false),

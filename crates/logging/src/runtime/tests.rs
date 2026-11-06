@@ -111,7 +111,7 @@ fn no_output_admission_is_never_reported_as_submitted() {
 #[test]
 fn advisory_coalescing_is_bounded_and_flushes_a_safe_summary() {
     static ADVISORY: EventSpec = EventSpec::new(
-        "minipi::runtime",
+        "octarium::runtime",
         Level::Warn,
         "runtime.input.malformed",
         "Malformed input ignored",
@@ -191,7 +191,7 @@ fn stderr_color_never_changes_persistent_plain_renderings() {
         }
     }
     static EVENT: EventSpec = EventSpec::new(
-        "minipi::app",
+        "octarium::app",
         Level::Info,
         "color.composed",
         "Safe color route",
@@ -336,7 +336,7 @@ fn identical_diagnostic_restart_crossing_expiry_at_start_lock_advances_generatio
 #[test]
 fn forced_diagnostic_control_contention_reports_loss_without_replaying_attempt() {
     static SNAPSHOT: EventSpec = EventSpec::new(
-        "minipi::app",
+        "octarium::app",
         Level::Debug,
         "fixture.snapshot",
         "Fixture snapshot",

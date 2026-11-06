@@ -1,7 +1,7 @@
 //! Application root retaining the feature entities mounted in its window.
 use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Window};
-use minipi_ui_settings::SettingsView;
-use minipi_ui_shell::{ShellAction, ShellView};
+use octarium_ui_settings::SettingsView;
+use octarium_ui_shell::{ShellAction, ShellView};
 
 use crate::client::SelectedBinding as _;
 
@@ -21,56 +21,56 @@ mod creation;
 /// Register application shortcuts before native menus/windows are created.
 /// Embedded hosts are also supported through `AppView::new`.
 pub fn init(cx: &mut gpui_kit::App) {
-    minipi_component::shortcuts::init(cx);
+    octarium_component::shortcuts::init(cx);
 }
 
 /// Window-aware dispatch retained independently of any selected workspace.
 type WindowNavigationRequest<V> =
-    fn(&mut V, minipi_ui_workspace::navigation::NavigationIntent, &mut Window, &mut Context<V>);
+    fn(&mut V, octarium_ui_workspace::navigation::NavigationIntent, &mut Window, &mut Context<V>);
 
 type SessionScopeCapture<V> = fn(&mut V, &std::rc::Rc<()>, &mut Context<V>) -> bool;
 
 type NativeCreateAt<V> = fn(
     &mut V,
     gpui_kit::component::dock::NodeId,
-    Option<minipi_api::commands::SessionInitialState>,
-    (minipi_domain::SessionId, gpui_kit::EntityId),
-    minipi_ui_sessions::NewSessionCompletion,
+    Option<octarium_api::commands::SessionInitialState>,
+    (octarium_domain::SessionId, gpui_kit::EntityId),
+    octarium_ui_sessions::NewSessionCompletion,
     &mut Window,
     &mut Context<V>,
 ) -> Result<(), String>;
 
 enum SessionCreationOrigin {
     Workspace,
-    Source(minipi_domain::SessionId, gpui_kit::EntityId),
+    Source(octarium_domain::SessionId, gpui_kit::EntityId),
     Page(std::rc::Rc<()>),
 }
 
 type SessionCreationCompletion<V> =
-    Box<dyn FnOnce(&mut V, Result<minipi_domain::SessionId, String>, &mut Window, &mut Context<V>)>;
+    Box<dyn FnOnce(&mut V, Result<octarium_domain::SessionId, String>, &mut Window, &mut Context<V>)>;
 
 #[derive(PartialEq)]
 struct DiagnosticCapture {
     generation: u64,
     readiness: u8,
     navigation_serial: u64,
-    selected_owner: Option<(minipi_api::WorkspaceKey, minipi_api::ServiceId)>,
+    selected_owner: Option<(octarium_api::WorkspaceKey, octarium_api::ServiceId)>,
 }
 
 #[cfg(test)]
 type DiagnosticBoundary =
-    dyn FnMut(&'static str, &minipi_logging::Logger, &minipi_logging::DiagnosticObservation);
+    dyn FnMut(&'static str, &octarium_logging::Logger, &octarium_logging::DiagnosticObservation);
 
-pub struct AppView<R: Send + 'static = (), T: minipi_ui_terminal::runtime::TerminalRuntime = minipi_ui_terminal::runtime::NoTerminalRuntime> {
+pub struct AppView<R: Send + 'static = (), T: octarium_ui_terminal::runtime::TerminalRuntime = octarium_ui_terminal::runtime::NoTerminalRuntime> {
     evidence: crate::instrumentation::Evidence,
     logging_health_notified: bool,
     diagnostic_capture: Option<DiagnosticCapture>,
     #[cfg(test)]
     diagnostic_boundary: Option<Box<DiagnosticBoundary>>,
     #[cfg(test)]
-    diagnostic_attempts: std::cell::RefCell<Vec<(&'static str,minipi_logging::LogContext)>>,
+    diagnostic_attempts: std::cell::RefCell<Vec<(&'static str,octarium_logging::LogContext)>>,
     #[cfg(test)]
-    feature_receipts: std::cell::RefCell<Vec<(minipi_logging::LogContext,minipi_logging::EmitOutcome)>>,
+    feature_receipts: std::cell::RefCell<Vec<(octarium_logging::LogContext,octarium_logging::EmitOutcome)>>,
     startup_phase: &'static str,
     dependencies_known: bool,
     diagnostic_tick: Option<fn(&mut Self, &gpui_kit::App)>,
@@ -78,29 +78,29 @@ pub struct AppView<R: Send + 'static = (), T: minipi_ui_terminal::runtime::Termi
     logging_shutdown_status: Option<crate::LoggingShutdownStatus>,
     shell: Entity<ShellView>,
     settings: Entity<SettingsView>,
-    system_locale: std::rc::Rc<dyn Fn() -> minipi_domain::settings::locale::SupportedLocale>,
+    system_locale: std::rc::Rc<dyn Fn() -> octarium_domain::settings::locale::SupportedLocale>,
     _subscriptions: Vec<Subscription>,
     startup: Option<crate::startup::StartupPublication<StartupOwner<R, T>>>,
     switching: bool,
     navigation_owner: std::rc::Rc<()>,
     navigation_serial: u64,
     navigation_subscription: Option<Subscription>,
-    queued_navigation: Option<minipi_ui_workspace::navigation::NavigationIntent>,
-    residents: std::collections::HashMap<minipi_domain::workspace::WorkspaceId, navigation::Resident>,
+    queued_navigation: Option<octarium_ui_workspace::navigation::NavigationIntent>,
+    residents: std::collections::HashMap<octarium_domain::workspace::WorkspaceId, navigation::Resident>,
     selected: Option<crate::client::SelectedFeatures>,
     selected_scope: Option<std::rc::Rc<()>>,
     closing: bool,
-    terminals: minipi_ui_terminal::lifecycle::TerminalRegistry<T>,
-    terminal_active: Option<minipi_domain::workspace::WorkspaceId>,
+    terminals: octarium_ui_terminal::lifecycle::TerminalRegistry<T>,
+    terminal_active: Option<octarium_domain::workspace::WorkspaceId>,
     terminal_closes: Vec<terminals::TerminalClose<T>>,
-    catalog: minipi_domain::SessionCatalog,
-    unowned_sessions: Vec<minipi_domain::SessionSummary>,
+    catalog: octarium_domain::SessionCatalog,
+    unowned_sessions: Vec<octarium_domain::SessionSummary>,
     pending_catalog: Vec<(std::rc::Rc<()>, crate::client::DiscoveredCatalog)>,
     discovery: Option<DiscoveryOwner<R>>,
     dock_close_removed: bool,
     persist_dock_close: Option<fn(&mut Self, &mut Context<Self>)>,
     persist_session_scope: Option<SessionScopeCapture<Self>>,
-    session_capture_observers: std::collections::HashMap<gpui_kit::EntityId, (minipi_ui_sessions::WeakSessionObservation, Subscription)>,
+    session_capture_observers: std::collections::HashMap<gpui_kit::EntityId, (octarium_ui_sessions::WeakSessionObservation, Subscription)>,
     restore_selected_terminals: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
     /// Owner-side create for the band's action. Set once the selected features
     /// exist, because the request needs the binding's own callbacks.
@@ -111,17 +111,17 @@ pub struct AppView<R: Send + 'static = (), T: minipi_ui_terminal::runtime::Termi
     native_tick: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
     removal: Option<removal::Removal<R, T>>,
     navigation_request: Option<WindowNavigationRequest<Self>>,
-    navigator: Option<Entity<minipi_ui_workspace::navigation::Navigator>>,
-    native_preferences: Vec<minipi_ui_settings::PreferenceChange>,
-    native_presented: Option<minipi_ui_settings::SettingsPreferences>,
-    syntax_resources: Option<Entity<minipi_ui_syntax::SyntaxResources>>,
+    navigator: Option<Entity<octarium_ui_workspace::navigation::Navigator>>,
+    native_preferences: Vec<octarium_ui_settings::PreferenceChange>,
+    native_presented: Option<octarium_ui_settings::SettingsPreferences>,
+    syntax_resources: Option<Entity<octarium_ui_syntax::SyntaxResources>>,
     workspace_search: Option<(Entity<search::WorkspaceSearch>, Subscription)>,
-    pending_search: Option<(minipi_domain::workspace::WorkspaceId, minipi_ui_framework::PanelKey)>,
+    pending_search: Option<(octarium_domain::workspace::WorkspaceId, octarium_ui_framework::PanelKey)>,
     /// Add-workspace page; present only while no row has been registered.
     pending_creation: Option<creation::PendingCreation>,
 }
 
-impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
     /// Only the executable's final root owner supplies this worker-only callback.
     pub fn set_logging_shutdown(
         &mut self,
@@ -132,28 +132,28 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     pub fn logging_shutdown_status(&self) -> Option<crate::LoggingShutdownStatus> {
         self.logging_shutdown_status
     }
-    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+    pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.evidence.logger = logger;
     }
     /// Existing composition/control seam: temporary options never become preferences.
     pub fn start_logging_diagnostic(
         &mut self,
-        options: minipi_logging::DiagnosticOptions,
-    ) -> Result<(), minipi_logging::DiagnosticError> {
+        options: octarium_logging::DiagnosticOptions,
+    ) -> Result<(), octarium_logging::DiagnosticError> {
         let logger = self
             .evidence
             .logger
             .as_ref()
-            .ok_or(minipi_logging::DiagnosticError::Closed)?;
+            .ok_or(octarium_logging::DiagnosticError::Closed)?;
         logger.start_diagnostic(options)?;
         Ok(())
     }
     /// Capture already-retained feature counters without queries, I/O or starting a runtime.
     pub fn start_logging_diagnostic_with_snapshot(
         &mut self,
-        options: minipi_logging::DiagnosticOptions,
+        options: octarium_logging::DiagnosticOptions,
         cx: &gpui_kit::App,
-    ) -> Result<(), minipi_logging::DiagnosticError>
+    ) -> Result<(), octarium_logging::DiagnosticError>
     where
         R: RootStartupResources,
     {
@@ -212,8 +212,8 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     fn log_feature_snapshot(
         &mut self,
         cx: &gpui_kit::App,
-        logger: &minipi_logging::Logger,
-        observation: &minipi_logging::DiagnosticObservation,
+        logger: &octarium_logging::Logger,
+        observation: &octarium_logging::DiagnosticObservation,
     ) where
         R: RootStartupResources,
     {
@@ -224,8 +224,8 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         if status.scopes().iter().any(|scope| {
             matches!(
                 scope,
-                minipi_logging::DiagnosticScope::Workspace
-                    | minipi_logging::DiagnosticScope::Startup
+                octarium_logging::DiagnosticScope::Workspace
+                    | octarium_logging::DiagnosticScope::Startup
             )
         }) && logger.diagnostic_is_current(observation)
             && let Some(resources) = self
@@ -245,7 +245,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         }
         if status
             .scopes()
-            .contains(&minipi_logging::DiagnosticScope::FilesAndTerminal)
+            .contains(&octarium_logging::DiagnosticScope::FilesAndTerminal)
         {
             let file_count = self
                 .selected
@@ -325,7 +325,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         }
         if status
             .scopes()
-            .contains(&minipi_logging::DiagnosticScope::Sessions)
+            .contains(&octarium_logging::DiagnosticScope::Sessions)
         {
             for features in self
                 .selected
@@ -341,7 +341,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         let mut session_context = context.clone();
                         let service_ref = read.typed_client_scope().and_then(|(_, service)| {
                             logger.reference(
-                                minipi_logging::IdentityKind::Service,
+                                octarium_logging::IdentityKind::Service,
                                 None,
                                 &format!(
                                     "{}:{}:{}",
@@ -353,28 +353,28 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         });
                         if let Some(service) = &service_ref {
                             session_context = session_context.with_reference(
-                                minipi_logging::IdentityKind::Service,
+                                octarium_logging::IdentityKind::Service,
                                 service.clone(),
                             );
                         }
                         let workspace = read.typed_client_scope().and_then(|(workspace, _)| {
                             logger.reference(
-                                minipi_logging::IdentityKind::Workspace,
+                                octarium_logging::IdentityKind::Workspace,
                                 service_ref.as_ref(),
                                 workspace.workspace.as_str(),
                             )
                         });
                         if let Some(reference) = logger.reference(
-                            minipi_logging::IdentityKind::Session,
+                            octarium_logging::IdentityKind::Session,
                             workspace.as_ref(),
                             &id.0,
                         ) {
                             session_context = session_context
-                                .with_reference(minipi_logging::IdentityKind::Session, reference);
+                                .with_reference(octarium_logging::IdentityKind::Session, reference);
                         }
                         if let Some(workspace) = workspace {
                             session_context = session_context
-                                .with_reference(minipi_logging::IdentityKind::Workspace, workspace);
+                                .with_reference(octarium_logging::IdentityKind::Workspace, workspace);
                         }
                         if let Some(generation) = resource.runtime_generation() {
                             session_context = session_context.with_generation(generation);
@@ -410,7 +410,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     }
     fn log_startup_discarded(
         &self,
-        context: &minipi_logging::LogContext,
+        context: &octarium_logging::LogContext,
         started: std::time::Instant,
         reason: &'static str,
     ) {
@@ -426,7 +426,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             });
         }
     }
-    pub fn logging_handle(&self) -> Option<minipi_logging::Logger> {
+    pub fn logging_handle(&self) -> Option<octarium_logging::Logger> {
         self.evidence.logger.clone()
     }
     fn poll_logging_health(&mut self, cx: &mut Context<Self>) {
@@ -438,13 +438,13 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         };
         let health = logger.health();
         if health.is_file_start_failed()
-            || (health.text().status() == minipi_logging::SinkStatus::Failed
-                && health.json().status() == minipi_logging::SinkStatus::Failed)
+            || (health.text().status() == octarium_logging::SinkStatus::Failed
+                && health.json().status() == octarium_logging::SinkStatus::Failed)
         {
             self.logging_health_notified = true;
             self.shell.update(cx, |shell, cx| {
                 shell.show_notice(
-                    minipi_ui_shell::NoticeKind::Error,
+                    octarium_ui_shell::NoticeKind::Error,
                     "Persistent diagnostic logging is unavailable for this launch.".into(),
                     cx,
                 )
@@ -453,10 +453,10 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     }
     fn log_diagnostic_snapshot(
         &mut self,
-        logger: &minipi_logging::Logger,
-        observation: &minipi_logging::DiagnosticObservation,
+        logger: &octarium_logging::Logger,
+        observation: &octarium_logging::DiagnosticObservation,
     ) {
-        use minipi_logging::DiagnosticScope;
+        use octarium_logging::DiagnosticScope;
 
         use crate::instrumentation as log;
         let Some(status) = observation.active() else {
@@ -497,7 +497,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         .map(|(w, s)| (w.clone(), s.clone()))
                 }) {
                     let service_ref = logger.reference(
-                        minipi_logging::IdentityKind::Service,
+                        octarium_logging::IdentityKind::Service,
                         None,
                         &format!(
                             "{}:{}:{}",
@@ -507,7 +507,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         ),
                     );
                     if let Some(reference) = logger.reference(
-                        minipi_logging::IdentityKind::Workspace,
+                        octarium_logging::IdentityKind::Workspace,
                         service_ref.as_ref(),
                         workspace.workspace.as_str(),
                     ) {
@@ -561,7 +561,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     pub fn new(
         shell: Entity<ShellView>,
         settings: Entity<SettingsView>,
-        system_locale: impl Fn() -> minipi_domain::settings::locale::SupportedLocale + 'static,
+        system_locale: impl Fn() -> octarium_domain::settings::locale::SupportedLocale + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -600,7 +600,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                     .settings
                     .update(cx, |settings, cx| settings.open(window, cx)),
                 ShellAction::OpenSubagents => view.request_subagents(cx),
-                ShellAction::SelectDrawer(minipi_ui_shell::DrawerPane::Subagents) => {
+                ShellAction::SelectDrawer(octarium_ui_shell::DrawerPane::Subagents) => {
                     if let Some(features) = &view.selected {
                         features.request_subagents_sidebar(cx);
                     }
@@ -644,7 +644,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             terminals: Default::default(),
             terminal_active: None,
             terminal_closes: Vec::new(),
-            catalog: minipi_domain::SessionCatalog::default(),
+            catalog: octarium_domain::SessionCatalog::default(),
             unowned_sessions: Vec::new(),
             pending_catalog: Vec::new(),
             discovery: None,
@@ -801,7 +801,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 pending.push(request);
                 continue;
             }
-            let id = minipi_domain::SessionId::new(request.key().id());
+            let id = octarium_domain::SessionId::new(request.key().id());
             let Some(seed) = seeds.iter().find(|seed| seed.id == id) else {
                 pending.push(request);
                 continue;
@@ -825,14 +825,14 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                     .fail_restore(&request, "session cleanup is still pending", cx);
                 continue;
             }
-            let initial = minipi_api::commands::SessionInitialState {
+            let initial = octarium_api::commands::SessionInitialState {
                 agent: None,
                 name: seed.summary.name.clone(),
                 model: seed
                     .displayed
                     .as_ref()
                     .and_then(|s| s.selected_model.as_ref())
-                    .map(|model| minipi_api::commands::InitialModel {
+                    .map(|model| octarium_api::commands::InitialModel {
                         identity: model.identity.clone(),
                         name: model.name.clone(),
                         reasoning: model.reasoning,
@@ -840,11 +840,11 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 thinking: seed.displayed.as_ref().and_then(|s| s.thinking.clone()),
             };
             let result = if retained {
-                Ok(minipi_ui_sessions::OpenResult::Focused)
+                Ok(octarium_ui_sessions::OpenResult::Focused)
             } else {
                 if restore_scope.is_none() {
                     restore_scope = self.evidence.logger.clone().map(|logger| {
-                        minipi_logging::LogScope::new(logger, self.evidence.operation())
+                        octarium_logging::LogScope::new(logger, self.evidence.operation())
                     });
                 }
                 features.sessions.restore_retained(
@@ -857,24 +857,24 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             };
             match result {
                 Ok(result) => {
-                    if result == minipi_ui_sessions::OpenResult::Opened
+                    if result == octarium_ui_sessions::OpenResult::Opened
                         && let Err(error) = features.sessions.set_draft(
                             &id,
-                            minipi_domain::session::DraftMode::Prompt,
+                            octarium_domain::session::DraftMode::Prompt,
                             seed.prompt.clone(),
                             cx,
                         )
                     {
                         self.shell.update(cx, |shell, cx| {
                             shell.show_notice(
-                                minipi_ui_shell::NoticeKind::Error,
+                                octarium_ui_shell::NoticeKind::Error,
                                 format!("Could not restore session draft: {error:?}"),
                                 cx,
                             )
                         });
                     }
                     if let Some(panel) = features.sessions.panel(&id) {
-                        match minipi_ui_sessions::session_registration(
+                        match octarium_ui_sessions::session_registration(
                             request.key().scope(),
                             &id,
                             panel,
@@ -902,7 +902,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         }
                     }
                 }
-                Err(minipi_ui_sessions::CommandFeedback::Busy) => pending.push(request),
+                Err(octarium_ui_sessions::CommandFeedback::Busy) => pending.push(request),
                 Err(error) => {
                     features
                         .dock
@@ -961,7 +961,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     /// selected feature re-localize in place without replacing any entity.
     pub fn apply_locale(
         &mut self,
-        locale: minipi_domain::settings::locale::SupportedLocale,
+        locale: octarium_domain::settings::locale::SupportedLocale,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -982,7 +982,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         if let Some(nav) = &self.navigator {
             nav.update(cx, |nav, cx| {
                 nav.update_presentation(
-                    minipi_ui_workspace::navigation::NavigationLabels::localized(locale),
+                    octarium_ui_workspace::navigation::NavigationLabels::localized(locale),
                     nav.root_unavailable(),
                     cx,
                 );
@@ -995,7 +995,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         startup: &crate::client::StartupPreferences,
         cx: &mut Context<Self>,
     ) {
-        let preferences = minipi_ui_settings::SettingsPreferences {
+        let preferences = octarium_ui_settings::SettingsPreferences {
             appearance: startup.preferences.appearance,
             theme_preset: startup.preferences.theme_preset,
             locale_override: startup.preferences.locale_override.clone(),
@@ -1008,7 +1008,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     }
 }
 
-impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render for AppView<R, T> {
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> Render for AppView<R, T> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.pending_eligible.is_empty() && !self.closing {
             let weak = cx.weak_entity();
@@ -1027,28 +1027,28 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
             .size_full()
             .relative()
             .on_action(cx.listener(
-                |root, _: &minipi_ui_workspace::navigation::OpenWorkspaceSearch, window, cx| {
+                |root, _: &octarium_ui_workspace::navigation::OpenWorkspaceSearch, window, cx| {
                     root.open_workspace_search(window, cx);
                 },
             ))
             .on_action(cx.listener(
-                |root, _: &minipi_component::settings::OpenSettings, window, cx| {
+                |root, _: &octarium_component::settings::OpenSettings, window, cx| {
                     root.settings
                         .update(cx, |settings, cx| settings.open(window, cx));
                 },
             ))
             .on_action(cx.listener(
-                |root, _: &minipi_component::shortcuts::NewAgent, window, cx| {
+                |root, _: &octarium_component::shortcuts::NewAgent, window, cx| {
                     root.request_dock_creation(false, window, cx);
                 },
             ))
             .on_action(cx.listener(
-                |root, _: &minipi_component::shortcuts::NewTerminal, window, cx| {
+                |root, _: &octarium_component::shortcuts::NewTerminal, window, cx| {
                     root.request_dock_creation(true, window, cx);
                 },
             ))
             .on_action(cx.listener(
-                |root, _: &minipi_component::shortcuts::OpenSubagents, _, cx| {
+                |root, _: &octarium_component::shortcuts::OpenSubagents, _, cx| {
                     root.request_subagents(cx);
                 },
             ))
@@ -1063,20 +1063,20 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
                 self.settings.read(cx).preferences(),
                 self.system_locale.as_ref(),
             );
-            let mut i18n = minipi_i18n::I18n::new(locale);
-            use minipi_i18n::message::MessageId;
-            content = content.child(minipi_component::dialog::confirmation(
+            let mut i18n = octarium_i18n::I18n::new(locale);
+            use octarium_i18n::message::MessageId;
+            content = content.child(octarium_component::dialog::confirmation(
                 i18n.tr(
                     MessageId::NoticeStopActiveWorkAndClose,
-                    &[("name", minipi_i18n::message::UiValue::Text("MiniPi".into()))],
+                    &[("name", octarium_i18n::message::UiValue::Text("Octarium".into()))],
                 ),
-                minipi_component::controls::button("window-close-cancel")
+                octarium_component::controls::button("window-close-cancel")
                     .label(i18n.tr(MessageId::NoticeCancel, &[]))
                     .on_click(cx.listener(|root, _, _, cx| {
                         root.decide_native_close(false);
                         cx.notify();
                     })),
-                minipi_component::controls::button("window-close-confirm")
+                octarium_component::controls::button("window-close-confirm")
                     .primary()
                     .label(i18n.tr(MessageId::NoticeStopAndClose, &[]))
                     .on_click(cx.listener(|root, _, _, cx| {
@@ -1098,8 +1098,8 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
                 self.settings.read(cx).preferences(),
                 self.system_locale.as_ref(),
             );
-            let mut i18n = minipi_i18n::I18n::new(locale);
-            use minipi_i18n::message::MessageId;
+            let mut i18n = octarium_i18n::I18n::new(locale);
+            use octarium_i18n::message::MessageId;
             let unnamed = i18n.tr(MessageId::AppNewSessionName, &[]);
             let name = close
                 .request
@@ -1108,21 +1108,21 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Render 
                     self.selected
                         .as_ref()?
                         .sessions
-                        .summary(&minipi_domain::SessionId::new(key.id()), cx)
+                        .summary(&octarium_domain::SessionId::new(key.id()), cx)
                 })
                 .map(|summary| summary.display_name_or(&unnamed).to_owned())
                 .unwrap_or(unnamed);
-            content = content.child(minipi_component::dialog::confirmation(
+            content = content.child(octarium_component::dialog::confirmation(
                 i18n.tr(
                     MessageId::NoticeStopActiveWorkAndClose,
-                    &[("name", minipi_i18n::message::UiValue::Text(name))],
+                    &[("name", octarium_i18n::message::UiValue::Text(name))],
                 ),
-                minipi_component::controls::button("session-close-cancel")
+                octarium_component::controls::button("session-close-cancel")
                     .label(i18n.tr(MessageId::NoticeCancel, &[]))
                     .on_click(cx.listener(move |root, _, _, cx| {
                         root.decide_session_close(&cancel_intent, false, cx)
                     })),
-                minipi_component::controls::button("session-close-confirm")
+                octarium_component::controls::button("session-close-confirm")
                     .primary()
                     .label(i18n.tr(MessageId::NoticeStopAndClose, &[]))
                     .on_click(cx.listener(move |root, _, _, cx| {
@@ -1148,8 +1148,8 @@ pub trait RootStartupResources:
     /// recheck it before each emission after callbacks or other owner readwork.
     fn log_diagnostic_snapshot(
         &self,
-        _logger: &minipi_logging::Logger,
-        _observation: &minipi_logging::DiagnosticObservation,
+        _logger: &octarium_logging::Logger,
+        _observation: &octarium_logging::DiagnosticObservation,
     ) {
     }
     fn dependency_resolution_known(&self) -> bool {
@@ -1164,7 +1164,7 @@ pub trait RootStartupResources:
     fn request_id(&self) -> u64;
     fn retire(self, executor: gpui_kit::BackgroundExecutor);
     type Binding: crate::client::SelectedBinding<Self>;
-    fn selected_binding(&self) -> Option<(&minipi_domain::workspace::WorkspaceId, &Self::Binding)>;
+    fn selected_binding(&self) -> Option<(&octarium_domain::workspace::WorkspaceId, &Self::Binding)>;
 }
 
 struct DiscoveryOwner<R: 'static> {
@@ -1177,14 +1177,14 @@ impl<R: 'static> Drop for DiscoveryOwner<R> {
     }
 }
 
-struct StartupOwner<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime = minipi_ui_terminal::runtime::NoTerminalRuntime> {
+struct StartupOwner<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime = octarium_ui_terminal::runtime::NoTerminalRuntime> {
     resources: Option<R>,
     executor: gpui_kit::BackgroundExecutor,
     retire: fn(R, gpui_kit::BackgroundExecutor),
-    terminals: Vec<minipi_ui_terminal::settlement::StartSettlement<T>>,
+    terminals: Vec<octarium_ui_terminal::settlement::StartSettlement<T>>,
 }
 
-impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Drop
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> Drop
     for StartupOwner<R, T>
 {
     fn drop(&mut self) {
@@ -1211,10 +1211,10 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> Drop
     }
 }
 
-impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T>
+impl<R: RootStartupResources, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T>
 where
     <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:
-        minipi_ui_terminal::runtime::TerminalFactory<Runtime = T>,
+        octarium_ui_terminal::runtime::TerminalFactory<Runtime = T>,
 {
     /// Create at the center root through the selected binding's own intent
     /// path, which revalidates the target before any resource is admitted.
@@ -1248,7 +1248,7 @@ where
             Ok(None) => return,
             Err(error) => {
                 self.shell.update(cx, |shell, cx| {
-                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                 });
                 return;
             }
@@ -1293,7 +1293,7 @@ where
                             Err(error) => {
                                 root.discovery = None;
                                 root.shell.update(cx, |shell, cx| {
-                                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                                 });
                                 false
                             }
@@ -1332,13 +1332,13 @@ where
         }
         if let crate::client::MaterialIntent::NewTerminal { target } = intent {
             if let Err(error) = self.mount_terminal(
-                minipi_domain::workspace::WorkspaceTerminalId::new(),
+                octarium_domain::workspace::WorkspaceTerminalId::new(),
                 terminals::Placement::New(target),
                 window,
                 cx,
             ) {
                 self.shell.update(cx, |shell, cx| {
-                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                 });
             }
             return;
@@ -1346,7 +1346,7 @@ where
         let result = match intent {
             crate::client::MaterialIntent::NewTerminalAgent { target, kind } => self
                 .mount_terminal_agent(
-                    minipi_domain::workspace::WorkspaceTerminalId::new(),
+                    octarium_domain::workspace::WorkspaceTerminalId::new(),
                     terminals::Placement::New(target),
                     Some(kind),
                     window,
@@ -1359,7 +1359,7 @@ where
         };
         if let Err(error) = result {
             self.shell.update(cx, |shell, cx| {
-                shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
             });
         }
     }
@@ -1376,7 +1376,7 @@ where
             Box::new(|root, result, _, cx| {
                 if let Err(error) = result {
                     root.shell.update(cx, |shell, cx| {
-                        shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                        shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                     });
                 }
             }),
@@ -1387,9 +1387,9 @@ where
     fn create_session_initialized_at(
         &mut self,
         target: gpui_kit::component::dock::NodeId,
-        initial: Option<minipi_api::commands::SessionInitialState>,
-        source: (minipi_domain::SessionId, gpui_kit::EntityId),
-        done: minipi_ui_sessions::NewSessionCompletion,
+        initial: Option<octarium_api::commands::SessionInitialState>,
+        source: (octarium_domain::SessionId, gpui_kit::EntityId),
+        done: octarium_ui_sessions::NewSessionCompletion,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -1411,7 +1411,7 @@ where
     fn create_session_id_at(
         &mut self,
         target: gpui_kit::component::dock::NodeId,
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
         origin: SessionCreationOrigin,
         done: SessionCreationCompletion<Self>,
         window: &mut Window,
@@ -1456,8 +1456,8 @@ where
                     SessionCreationOrigin::Page(token) => root.pending_creation.as_ref().and_then(|pending| pending.admission.as_ref()).is_some_and(|current| std::rc::Rc::ptr_eq(current, token)),
                     SessionCreationOrigin::Source(id, entity) => root.selected.as_ref().is_some_and(|features| {
                         features.sessions.panel(id).is_some_and(|panel| panel.entity_id() == *entity)
-                            && features.sessions.read().observe_resource(id, cx, |resource| matches!(resource.close_phase(), minipi_ui_sessions::ClosePhase::Open) && !resource.transition_prepared()) == Some(true)
-                            && minipi_ui_sessions::session_key(features.dock.registry().scope(), id).ok().and_then(|key| features.registrations.get(&key)).is_some_and(|registration| features.dock.is_mounted(registration, cx))
+                            && features.sessions.read().observe_resource(id, cx, |resource| matches!(resource.close_phase(), octarium_ui_sessions::ClosePhase::Open) && !resource.transition_prepared()) == Some(true)
+                            && octarium_ui_sessions::session_key(features.dock.registry().scope(), id).ok().and_then(|key| features.registrations.get(&key)).is_some_and(|registration| features.dock.is_mounted(registration, cx))
                             && features.dock.mount().downcast::<gpui_kit::component::dock::DockArea>().ok().and_then(|area| area.read(cx).layout(gpui_kit::component::dock::DockPlacement::Center).and_then(|tree| tree.find_panel_node((*entity).into()))) == Some(target)
                     }),
                 };
@@ -1500,7 +1500,7 @@ where
         self.diagnostic_tick = Some(Self::poll_diagnostic_capture);
         self.startup_phase = "resolving";
         let startup_started = std::time::Instant::now();
-        let startup_context = minipi_logging::LogScope::capture()
+        let startup_context = octarium_logging::LogScope::capture()
             .map(|scope| scope.context().clone())
             .unwrap_or_else(|| self.evidence.operation());
         self.switching = false;
@@ -1530,7 +1530,7 @@ where
         let cleanup_executor = executor.clone();
         let resolver_scope =
             self.evidence.logger.as_ref().map(|logger| {
-                minipi_logging::LogScope::new(logger.clone(), startup_context.clone())
+                octarium_logging::LogScope::new(logger.clone(), startup_context.clone())
             });
         let resolve = executor.spawn(async move {
             let future = startup.into_future(request_id);
@@ -1540,7 +1540,7 @@ where
                 future.await
             };
             let syntax = resources.syntax_resource_directory().map(|directory| {
-                minipi_ui_syntax::ResourceRegistry::bundled().map(|registry| (registry, directory))
+                octarium_ui_syntax::ResourceRegistry::bundled().map(|registry| (registry, directory))
             });
             (
                 StartupOwner {
@@ -1592,7 +1592,7 @@ where
                             Some(Ok((registry, directory))) => {
                                 use gpui_kit::AppContext as _;
                                 let resources = cx.new(|cx| {
-                                    minipi_ui_syntax::SyntaxResources::new(
+                                    octarium_ui_syntax::SyntaxResources::new(
                                         registry, directory, window, cx,
                                     )
                                 });
@@ -1605,7 +1605,7 @@ where
                             Some(Err(error)) => {
                                 startup_degraded = true;
                                 view.shell.update(cx, |shell, cx| {
-                                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                                 });
                             }
                             None => {}
@@ -1635,7 +1635,7 @@ where
                         view.dependencies_known = resources.dependency_resolution_known();
                         if let Some((workspace, binding)) = resources.selected_binding() {
                             if let Some(restored) = resources.restored_workspace(workspace) {
-                                let panels = minipi_ui_shell::ShellPanelPreferences {
+                                let panels = octarium_ui_shell::ShellPanelPreferences {
                                     session_width: restored.layout.session_width,
                                     session_visible: restored.layout.session_visible,
                                     workspace_width: restored.layout.files_width,
@@ -1690,7 +1690,7 @@ where
                                         .restored_workspace(workspace)
                                         .map(|saved| saved.sessions.clone())
                                         .unwrap_or_default();
-                                    let slots = minipi_ui_shell::ShellSlots {
+                                    let slots = octarium_ui_shell::ShellSlots {
                                         navigator: features.navigator.clone(),
                                         center: features.dock.mount_surface(),
                                         workspace: Some(features.files.mount()),
@@ -1706,7 +1706,7 @@ where
                                     );
                                     features.files.set_active(true, window, cx);
                                     view.selected = Some(features);
-                                    view.catalog = minipi_domain::SessionCatalog::default();
+                                    view.catalog = octarium_domain::SessionCatalog::default();
                                     view.unowned_sessions.clear();
                                     view.pending_eligible.push((scope.clone(), initial_seeds));
                                     view.selected_scope = Some(scope);
@@ -1718,7 +1718,7 @@ where
                                     startup_degraded = true;
                                     view.shell.update(cx, |shell, cx| {
                                         shell.show_notice(
-                                            minipi_ui_shell::NoticeKind::Error,
+                                            octarium_ui_shell::NoticeKind::Error,
                                             error,
                                             cx,
                                         )

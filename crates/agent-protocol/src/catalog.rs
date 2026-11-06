@@ -2,7 +2,7 @@
 //! callers retain workspace/storage authority and captured-source identity.
 use std::path::{Path, PathBuf};
 
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     session::{
         catalog::SessionSummary, history::HistoryBatch, subagents::observation::RetainedObservation,
@@ -199,7 +199,7 @@ pub trait AgentCatalog: Send + Sync {
     /// the implementation; canonical history retention can remove this seam.
     fn retained_history(
         &self,
-        entries: &[minipi_domain::session::history::EntryMeta],
+        entries: &[octarium_domain::session::history::EntryMeta],
         leaf: Option<String>,
     ) -> Result<HistoryBatch, AgentCatalogError> {
         let _ = (entries, leaf);

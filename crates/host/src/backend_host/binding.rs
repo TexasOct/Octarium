@@ -4,7 +4,7 @@ use std::{
     time::Instant,
 };
 
-use minipi_api::{
+use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll, ServiceId,
     WorkspaceKey, commands::ReleasePreparation, snapshots::ReleaseProgress,
 };
@@ -228,12 +228,12 @@ pub(super) fn allocate_owner() -> Result<u64, HostError> {
 fn error(detail: impl Into<String>) -> HostError {
     HostError::Backend(detail.into())
 }
-fn backend_error(error: minipi_api::BackendError) -> HostError {
+fn backend_error(error: octarium_api::BackendError) -> HostError {
     HostError::Backend(error.to_string())
 }
 fn poll<T: Clone>(request: &RequestHandle<T>) -> Result<Option<T>, HostError> {
     let observed = match request.try_poll() {
-        Err(error) if error.code == minipi_api::ErrorCode::Busy => return Ok(None),
+        Err(error) if error.code == octarium_api::ErrorCode::Busy => return Ok(None),
         result => result.map_err(backend_error)?,
     };
     match observed {
@@ -728,7 +728,7 @@ impl LocalBackendHost {
         #[cfg(test)]
         let validation_hook = self.validation_hook.clone();
         let worker = thread::Builder::new()
-            .name("minipi-host-validation".into())
+            .name("octarium-host-validation".into())
             .spawn(move || {
                 #[cfg(test)]
                 if let Some(hook) = &validation_hook {
@@ -1060,7 +1060,7 @@ impl LocalBackendHost {
             let Ok(RequestPoll::Ready(Err(refusal))) = original.try_poll() else {
                 return;
             };
-            if refusal.code == minipi_api::ErrorCode::PartialTeardown {
+            if refusal.code == octarium_api::ErrorCode::PartialTeardown {
                 return;
             }
             let admitted = (|| {
@@ -1094,7 +1094,7 @@ impl LocalBackendHost {
         };
         let result = match request.try_poll() {
             Ok(RequestPoll::Pending) => return,
-            Err(error) if error.code == minipi_api::ErrorCode::Busy => return,
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => return,
             Ok(RequestPoll::Ready(Ok(QueryResult::ReleaseValidated(proof)))) => {
                 if self.cancellation_proof_matches(state, request, &proof) {
                     state.committed = false;

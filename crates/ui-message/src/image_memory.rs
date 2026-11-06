@@ -183,7 +183,7 @@ pub(crate) fn full(source: Arc<Image>) -> ImageSource {
 fn source_for(source: Arc<Image>, resolution: Resolution) -> ImageSource {
     ImageSource::from(move |window: &mut Window, cx: &mut App| {
         let key = format!(
-            "minipi-raster-{}-{}-{resolution:?}",
+            "octarium-raster-{}-{}-{resolution:?}",
             source.id(),
             source.format().mime_type()
         );

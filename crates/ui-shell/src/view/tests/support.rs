@@ -29,7 +29,7 @@ pub(super) fn shell(
 pub(super) fn bare_shell(cx: &mut TestAppContext) -> (Entity<ShellView>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let captured = Rc::new(RefCell::new(None));

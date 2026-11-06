@@ -1,5 +1,5 @@
 use gpui_kit::{Focusable as _, test::TestWindowExt as _};
-use minipi_agent_protocol::ThinkingLevel;
+use octarium_agent_protocol::ThinkingLevel;
 use serde_json::json;
 
 use super::decode_agent_model as decode_model;
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{domain::ConversationPhase, resource::fixture::PresentationSource};
 
-fn model(provider: &str, id: &str, name: &str) -> minipi_agent_protocol::AvailableModel {
+fn model(provider: &str, id: &str, name: &str) -> octarium_agent_protocol::AvailableModel {
     decode_model(json!({"provider":provider,"id":id,"name":name,"reasoning":true})).unwrap()
 }
 
@@ -24,7 +24,7 @@ fn model(provider: &str, id: &str, name: &str) -> minipi_agent_protocol::Availab
 fn connected_settings_failure_offers_a_read_retry_without_consuming_the_draft(
     cx: &mut TestAppContext,
 ) {
-    use minipi_sessions::{SettingsFailure, SettingsFailureKind};
+    use octarium_sessions::{SettingsFailure, SettingsFailureKind};
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.session_settings_required = true;
     source.resource.attach_runtime(1).unwrap();
@@ -56,7 +56,7 @@ fn connected_settings_failure_offers_a_read_retry_without_consuming_the_draft(
     cx.run_until_parked();
     assert_eq!(
         *intents.borrow(),
-        vec![minipi_api::commands::SettingsIntent::Retry]
+        vec![octarium_api::commands::SettingsIntent::Retry]
     );
     assert_eq!(visible_draft(&panel, cx), "retained while settings failed");
 }
@@ -65,7 +65,7 @@ fn connected_settings_failure_offers_a_read_retry_without_consuming_the_draft(
 fn unknown_thinking_label_preserves_value_and_identifies_unknown_state(cx: &mut TestAppContext) {
     let (_, panel, cx) = setup(cx, 0);
     panel.update(cx, |p, _| {
-        let label = p.thinking_label(&minipi_api::commands::ThinkingChoice("ultra".into()));
+        let label = p.thinking_label(&octarium_api::commands::ThinkingChoice("ultra".into()));
         assert_eq!(
             label,
             format!(
@@ -79,7 +79,7 @@ fn unknown_thinking_label_preserves_value_and_identifies_unknown_state(cx: &mut 
 
 #[gpui_kit::test]
 fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext) {
-    use minipi_api::commands::SettingsIntent;
+    use octarium_api::commands::SettingsIntent;
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.resource.settings.models = vec![
         model("alpha", "same", "Shared model"),
@@ -226,7 +226,7 @@ fn pointer_search_keyboard_confirm_escape_preserve_draft(cx: &mut TestAppContext
 fn pointer_confirmation_rechecks_settings_operation_and_targets_originating_panel(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::commands::SettingsIntent;
+    use octarium_api::commands::SettingsIntent;
     let (_, ra, rb, pa, pb, cx) = setup_ab(cx);
     let mut presentation_source =
         PresentationSource::new(ra.read_with(cx, |r, _| r.summary().clone()));
@@ -293,7 +293,7 @@ fn pointer_confirmation_rechecks_settings_operation_and_targets_originating_pane
 
 #[gpui_kit::test]
 fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut TestAppContext) {
-    use minipi_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
+    use octarium_api::commands::{ModelChoice, SettingsIntent, ThinkingChoice};
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.resource.settings.models = vec![model("p", "a", "Model A"), model("p", "b", "Model B")];
     source.resource.settings.local = Some(
@@ -410,7 +410,7 @@ fn active_work_allows_model_and_thinking_pointer_and_keyboard_changes(cx: &mut T
 
 #[gpui_kit::test]
 fn advertised_opaque_thinking_is_fenced_and_preserves_the_draft(cx: &mut TestAppContext) {
-    use minipi_api::commands::{SettingsChange, SettingsIntent, ThinkingChoice};
+    use octarium_api::commands::{SettingsChange, SettingsIntent, ThinkingChoice};
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let level = ThinkingLevel::from("balanced");
     let r = &mut source.resource;
@@ -418,7 +418,7 @@ fn advertised_opaque_thinking_is_fenced_and_preserves_the_draft(cx: &mut TestApp
     r.set_runtime_state(crate::domain::RuntimeState::Idle);
     let mut selection = crate::panel::tests::decode_agent_selection(json!({"sessionId":"session-probe","model":{"provider":"p","id":"a","name":"Model A","reasoning":true},"thinkingLevel":"balanced"})).unwrap();
     selection.settings = Some(
-        minipi_agent_protocol::SessionSettingsFacts::discovered(
+        octarium_agent_protocol::SessionSettingsFacts::discovered(
             7,
             vec![model("p", "a", "Model A")],
             true,
@@ -428,7 +428,7 @@ fn advertised_opaque_thinking_is_fenced_and_preserves_the_draft(cx: &mut TestApp
         .with_choices(
             vec![],
             vec![
-                minipi_domain::session::settings::SessionOptionChoice::new(
+                octarium_domain::session::settings::SessionOptionChoice::new(
                     "balanced",
                     "Server balanced",
                 )
@@ -498,8 +498,8 @@ fn advertised_opaque_thinking_is_fenced_and_preserves_the_draft(cx: &mut TestApp
 fn additional_settings_show_committed_values_and_fence_pointer_and_keyboard_changes(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::commands::{SettingsChange, SettingsIntent};
-    use minipi_domain::session::settings::{
+    use octarium_api::commands::{SettingsChange, SettingsIntent};
+    use octarium_domain::session::settings::{
         SessionOption, SessionOptionChange, SessionOptionChoice,
     };
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
@@ -519,12 +519,12 @@ fn additional_settings_show_committed_values_and_fence_pointer_and_keyboard_chan
         ),
         SessionOption::boolean("fast", "Fast mode", false),
     ];
-    let mut selection = minipi_agent_protocol::SessionSelection {
+    let mut selection = octarium_agent_protocol::SessionSelection {
         session_id: "session-probe".into(),
         ..Default::default()
     };
     selection.settings = Some(
-        minipi_agent_protocol::SessionSettingsFacts::discovered(9, vec![], false, false)
+        octarium_agent_protocol::SessionSettingsFacts::discovered(9, vec![], false, false)
             .with_options(options),
     );
     source.resource.settings.confirmed = Some(selection);
@@ -648,7 +648,7 @@ fn additional_settings_show_committed_values_and_fence_pointer_and_keyboard_chan
 
 #[gpui_kit::test]
 fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppContext) {
-    use minipi_api::commands::SettingsIntent;
+    use octarium_api::commands::SettingsIntent;
     let (mut presentation_source, resource, panel, cx) = setup_source(cx, 0);
     {
         let r = &mut presentation_source.resource;
@@ -708,7 +708,7 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
     assert_eq!(
         *intents.borrow(),
         vec![SettingsIntent::Thinking(
-            minipi_api::commands::ThinkingChoice(ThinkingLevel::Max.as_str().to_owned())
+            octarium_api::commands::ThinkingChoice(ThinkingLevel::Max.as_str().to_owned())
         )]
     );
     cx.update(|w, cx| w.input("!", cx));
@@ -797,7 +797,7 @@ fn thinking_level_names_are_english_in_every_ui_locale(cx: &mut TestAppContext) 
                 ("max", "Max"),
             ] {
                 assert_eq!(
-                    panel.thinking_label(&minipi_api::commands::ThinkingChoice(wire.into())),
+                    panel.thinking_label(&octarium_api::commands::ThinkingChoice(wire.into())),
                     label
                 );
             }

@@ -1,17 +1,17 @@
-# minipi-host
+# octarium-host
 
 [Core index](../../docs/code-index/core/README.md)
 
 Composition of one local host process: `LocalBackendOwner`, `RuntimeDependencies`,
 `StartupConfig`, workspace acquisition and admission, execution reservations,
 rebind and shutdown. The host composes the state machine in
-[`minipi-service`](../service/README.md) and the session cluster in
-[`minipi-sessions`](../sessions/README.md) without owning either. Nothing here
+[`octarium-service`](../service/README.md) and the session cluster in
+[`octarium-sessions`](../sessions/README.md) without owning either. Nothing here
 knows about GPUI, the desktop, PTYs or Git.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-host`; service, sessions and store composition, `test-support` feature |
+| [Cargo.toml](Cargo.toml) | Package `octarium-host`; service, sessions and store composition, `test-support` feature |
 | [src/lib.rs](src/lib.rs) | `LocalBackendHost`/`LocalBackendOwner` re-exports, `StartupConfig`, `AppServices` and the desktop activation helpers |
 | [backend_host](src/backend_host.rs) | One stable local identity, split-store activation, the host worker and shutdown |
 | [config](src/config.rs) | Process configuration captured before the window's services are built |
@@ -37,19 +37,19 @@ runs through retained background opening producers, never on the event pump.
 
 ## Rules
 
-`minipi-host` must not depend on `minipi-backend`, `minipi-ui-*`, the apps or
+`octarium-host` must not depend on `octarium-backend`, `octarium-ui-*`, the apps or
 GPUI, and it owns no PTY or Git behavior.
 
 The state machine and the session cluster stay in their own crates: the host
-composes `minipi-service` and `minipi-sessions` and reaches them through their
+composes `octarium-service` and `octarium-sessions` and reaches them through their
 public API, never by moving their modules back.
 
-Internal aliases (`pub(crate) use minipi_service as backend;` and friends) keep
+Internal aliases (`pub(crate) use octarium_service as backend;` and friends) keep
 moved call sites readable; none of them is a public facade, and consumers outside
-this crate import `minipi_service`, `minipi_sessions` or `minipi_store` directly.
+this crate import `octarium_service`, `octarium_sessions` or `octarium_store` directly.
 
 A moved module is not re-exported from `crates/backend`. Callers import
-`minipi_host::…` directly.
+`octarium_host::…` directly.
 
 ## Tests
 
@@ -69,15 +69,15 @@ A moved module is not re-exported from `crates/backend`. Callers import
 Scoped commands run from the repository root:
 
 ```sh
-cargo ck -p minipi-host
-cargo ckt -p minipi-host
-cargo nextest run -p minipi-host
+cargo ck -p octarium-host
+cargo ckt -p octarium-host
+cargo nextest run -p octarium-host
 ```
 
 Feature and lint gates:
 
 ```sh
-cargo ck -p minipi-host --features test-support
-cargo clippy -p minipi-host --all-targets --all-features --locked --offline -- -D warnings
-cargo fmt -p minipi-host
+cargo ck -p octarium-host --features test-support
+cargo clippy -p octarium-host --all-targets --all-features --locked --offline -- -D warnings
+cargo fmt -p octarium-host
 ```

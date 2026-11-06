@@ -11,7 +11,7 @@ use std::{
 };
 
 use agent_client_protocol::{self as acp, schema::v1::*};
-use minipi_domain::session::permission::{
+use octarium_domain::session::permission::{
     PermissionConsumer, PermissionDecision, PermissionOption, PermissionOptionKind as Kind,
     PermissionRequest,
 };

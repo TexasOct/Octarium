@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use minipi_ui_theme::{MaterialTokens, shape, spacing, typography};
+use octarium_ui_theme::{MaterialTokens, shape, spacing, typography};
 
 use crate::{
     controls::setting_trigger,

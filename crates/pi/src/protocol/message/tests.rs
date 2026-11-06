@@ -1,4 +1,4 @@
-use minipi_domain::session::message::{ContentBlock, MessageVisibility};
+use octarium_domain::session::message::{ContentBlock, MessageVisibility};
 use serde_json::json;
 
 use super::*;

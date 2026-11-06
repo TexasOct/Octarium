@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{AppContext, ParentElement, TestAppContext, div};
-use minipi_ui_terminal::runtime::*;
+use octarium_ui_terminal::runtime::*;
 
 use super::*;
 use crate::client::*;
@@ -71,7 +71,7 @@ impl<R> SelectedBinding<R> for Absent {
     fn terminal_factory(
         &self,
         _: &R,
-        _: &minipi_domain::workspace::WorkspaceTerminalId,
+        _: &octarium_domain::workspace::WorkspaceTerminalId,
     ) -> Result<Self, String> {
         match *self {}
     }
@@ -103,7 +103,7 @@ impl StartupView for Resources {
     }
     fn restored_workspace(
         &self,
-        _: &minipi_domain::workspace::WorkspaceId,
+        _: &octarium_domain::workspace::WorkspaceId,
     ) -> Option<&RestoredWorkspace> {
         None
     }
@@ -111,9 +111,9 @@ impl StartupView for Resources {
 impl crate::client::SessionRegistration for Resources {
     fn register_new_session(
         &mut self,
-        _: &minipi_api::WorkspaceKey,
-        _: &[minipi_domain::SessionId],
-    ) -> Result<minipi_domain::SessionSummary, String> {
+        _: &octarium_api::WorkspaceKey,
+        _: &[octarium_domain::SessionId],
+    ) -> Result<octarium_domain::SessionSummary, String> {
         Err("no acquired owner".into())
     }
 }
@@ -132,7 +132,7 @@ impl RootStartupResources for Resources {
     fn retire(self, _: gpui_kit::BackgroundExecutor) {
         self.receipts.lock().unwrap().push(self.id);
     }
-    fn selected_binding(&self) -> Option<(&minipi_domain::workspace::WorkspaceId, &Absent)> {
+    fn selected_binding(&self) -> Option<(&octarium_domain::workspace::WorkspaceId, &Absent)> {
         None
     }
 }
@@ -177,11 +177,11 @@ fn root_held_startup_replacement_mismatch_and_drop(cx: &mut TestAppContext) {
 }
 fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -195,12 +195,12 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
         let settings = cx.new(|_| SettingsView::new(|_, _, _| {}));
         let shell = cx.new(|cx| {
             ShellView::new(
-                minipi_ui_shell::ShellSlots {
+                octarium_ui_shell::ShellSlots {
                     navigator: pane.clone().into(),
                     center: pane.into(),
                     workspace: None,
                 },
-                minipi_ui_shell::ShellLabels {
+                octarium_ui_shell::ShellLabels {
                     sessions: "Sessions".into(),
                     files: "Files".into(),
                     settings: "Settings".into(),
@@ -214,7 +214,7 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
         AppView::<Resources>::new(
             shell,
             settings,
-            || minipi_domain::settings::locale::SupportedLocale::EnUs,
+            || octarium_domain::settings::locale::SupportedLocale::EnUs,
             window,
             cx,
         )
@@ -293,17 +293,17 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
         let ready = Arc::new(Mutex::new(None));
         let waker = Arc::new(Mutex::new(None));
         app.update_in(cx, |app, window, cx| {
-            let context = minipi_logging::LogContext::new().with_reference(
-                minipi_logging::IdentityKind::Operation,
+            let context = octarium_logging::LogContext::new().with_reference(
+                octarium_logging::IdentityKind::Operation,
                 logger
                     .reference(
-                        minipi_logging::IdentityKind::Operation,
+                        octarium_logging::IdentityKind::Operation,
                         None,
                         &format!("startup-{id}"),
                     )
                     .unwrap(),
             );
-            minipi_logging::LogScope::new(logger.clone(), context).run(|| {
+            octarium_logging::LogScope::new(logger.clone(), context).run(|| {
                 app.begin_startup(
                     id,
                     Held {
@@ -332,8 +332,8 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
     let first = begin(1, &app, cx);
     app.update(cx, |app, cx| {
         app.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
         )
@@ -380,12 +380,12 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
         let settings = cx.new(|_| SettingsView::new(|_, _, _| {}));
         let shell = cx.new(|cx| {
             ShellView::new(
-                minipi_ui_shell::ShellSlots {
+                octarium_ui_shell::ShellSlots {
                     navigator: pane.clone().into(),
                     center: pane.into(),
                     workspace: None,
                 },
-                minipi_ui_shell::ShellLabels {
+                octarium_ui_shell::ShellLabels {
                     sessions: "Sessions".into(),
                     files: "Files".into(),
                     settings: "Settings".into(),
@@ -399,7 +399,7 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
         AppView::<Resources>::new(
             shell,
             settings,
-            || minipi_domain::settings::locale::SupportedLocale::EnUs,
+            || octarium_domain::settings::locale::SupportedLocale::EnUs,
             window,
             cx,
         )
@@ -476,7 +476,7 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
                 record["context"]["operation_id"]
                     == logger
                         .reference(
-                            minipi_logging::IdentityKind::Operation,
+                            octarium_logging::IdentityKind::Operation,
                             None,
                             &format!("startup-{id}"),
                         )
@@ -503,11 +503,11 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
                 _ => "app.startup.discarded",
             }
         );
-        let context = minipi_logging::LogContext::new().with_reference(
-            minipi_logging::IdentityKind::Operation,
+        let context = octarium_logging::LogContext::new().with_reference(
+            octarium_logging::IdentityKind::Operation,
             logger
                 .reference(
-                    minipi_logging::IdentityKind::Operation,
+                    octarium_logging::IdentityKind::Operation,
                     None,
                     &format!("startup-{id}"),
                 )
@@ -566,7 +566,7 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
     ] {
         let operation = logger
             .reference(
-                minipi_logging::IdentityKind::Operation,
+                octarium_logging::IdentityKind::Operation,
                 None,
                 &format!("startup-{id}"),
             )
@@ -581,8 +581,8 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
             assert_eq!(
                 record["context"],
                 serde_json::to_value(
-                    minipi_logging::LogContext::new()
-                        .with_reference(minipi_logging::IdentityKind::Operation, operation.clone())
+                    octarium_logging::LogContext::new()
+                        .with_reference(octarium_logging::IdentityKind::Operation, operation.clone())
                 )
                 .unwrap()
             );

@@ -18,7 +18,7 @@ fn native_source_confirmation_is_exact_generation_idempotent_and_conflict_safe()
     );
     assert_eq!(
         h.service.sessions[&id].native,
-        Some(minipi_agent_protocol::NativeSessionRef::file(&first))
+        Some(octarium_agent_protocol::NativeSessionRef::file(&first))
     );
     h.service
         .confirm_native_source(&id, generation, &first)
@@ -33,7 +33,7 @@ fn native_source_confirmation_is_exact_generation_idempotent_and_conflict_safe()
     );
     assert_eq!(
         h.service.sessions[&id].native,
-        Some(minipi_agent_protocol::NativeSessionRef::file(&first))
+        Some(octarium_agent_protocol::NativeSessionRef::file(&first))
     );
     #[cfg(unix)]
     {
@@ -44,7 +44,7 @@ fn native_source_confirmation_is_exact_generation_idempotent_and_conflict_safe()
             .unwrap();
         assert_eq!(
             h.service.sessions[&id].native,
-            Some(minipi_agent_protocol::NativeSessionRef::file(&first))
+            Some(octarium_agent_protocol::NativeSessionRef::file(&first))
         );
     }
     h.service.quarantine(&id, generation);
@@ -55,6 +55,6 @@ fn native_source_confirmation_is_exact_generation_idempotent_and_conflict_safe()
     );
     assert_eq!(
         h.service.sessions[&id].native,
-        Some(minipi_agent_protocol::NativeSessionRef::file(&first))
+        Some(octarium_agent_protocol::NativeSessionRef::file(&first))
     );
 }

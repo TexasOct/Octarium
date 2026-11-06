@@ -37,8 +37,8 @@ fn shared_values_are_imported_from_their_neutral_owners() {
     ] {
         let source = compact_source(root, path);
         for forwarding in [
-            "pubuseminipi_domain",
-            "pubuseminipi_agent_protocol",
+            "pubuseoctarium_domain",
+            "pubuseoctarium_agent_protocol",
             "pubusecrate::domain",
         ] {
             assert!(

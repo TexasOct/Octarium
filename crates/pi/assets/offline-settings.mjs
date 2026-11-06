@@ -21,7 +21,7 @@ function packageRoot(input) {
     directory = parent;
   }
   throw new Error(
-    "Cannot locate installed Pi SDK; set MINIPI_PI_SDK_PATH to its package directory",
+    "Cannot locate installed Pi SDK; set OCTARIUM_PI_SDK_PATH to its package directory",
   );
 }
 
@@ -58,13 +58,13 @@ function executablePackageRoot(binary) {
 }
 
 function resolveSdk() {
-  if (process.env.MINIPI_PI_SDK_PATH)
-    return packageRoot(process.env.MINIPI_PI_SDK_PATH);
+  if (process.env.OCTARIUM_PI_SDK_PATH)
+    return packageRoot(process.env.OCTARIUM_PI_SDK_PATH);
   if (process.env.PI_PACKAGE_DIR)
     return packageRoot(process.env.PI_PACKAGE_DIR);
-  if (process.env.MINIPI_PI_PATH) {
+  if (process.env.OCTARIUM_PI_PATH) {
     try {
-      return executablePackageRoot(process.env.MINIPI_PI_PATH);
+      return executablePackageRoot(process.env.OCTARIUM_PI_PATH);
     } catch (error) {
       if (process.argv[1] === "--runtime") throw error;
     }
@@ -84,7 +84,7 @@ function resolveSdk() {
       return managedPackageRoot(process.env.PI_MANAGED_INSTALL_ROOT);
     } catch {}
   }
-  const require = createRequire(path.join(process.cwd(), "minipi-offline.cjs"));
+  const require = createRequire(path.join(process.cwd(), "octarium-offline.cjs"));
   try {
     return packageRoot(require.resolve("@earendil-works/pi-coding-agent"));
   } catch {}
@@ -92,7 +92,7 @@ function resolveSdk() {
     return managedPackageRoot(path.join(os.homedir(), ".pi/agent/install"));
   } catch {}
   throw new Error(
-    "Pi SDK is unavailable; set MINIPI_PI_SDK_PATH to its installed package directory",
+    "Pi SDK is unavailable; set OCTARIUM_PI_SDK_PATH to its installed package directory",
   );
 }
 
@@ -124,12 +124,12 @@ try {
   if (process.argv[1] === "--runtime") {
     const canonicalRoot = fs.realpathSync(root);
     if (
-      process.env.MINIPI_PI_PATH &&
-      fs.realpathSync(executablePackageRoot(process.env.MINIPI_PI_PATH)) !==
+      process.env.OCTARIUM_PI_PATH &&
+      fs.realpathSync(executablePackageRoot(process.env.OCTARIUM_PI_PATH)) !==
         canonicalRoot
     ) {
       throw new Error(
-        "MINIPI_PI_PATH and MINIPI_PI_SDK_PATH select different Pi installations",
+        "OCTARIUM_PI_PATH and OCTARIUM_PI_SDK_PATH select different Pi installations",
       );
     }
     const pkg = JSON.parse(
@@ -139,7 +139,7 @@ try {
     const semver = require("semver");
     if (!semver.valid(pkg.version) || !semver.gt(pkg.version, "1.2.0")) {
       throw new Error(
-        `Incompatible Pi version ${pkg.version}: MiniPi requires SemVer strictly newer than 1.2.0`,
+        `Incompatible Pi version ${pkg.version}: Octarium requires SemVer strictly newer than 1.2.0`,
       );
     }
     if (
@@ -237,7 +237,7 @@ try {
     // Help is the CLI compatibility criterion; isolate config and disable compile
     // cache so probing cannot touch the user's auth/history/plugin installation.
     const probeHome = fs.mkdtempSync(
-      path.join(os.tmpdir(), "minipi-cli-probe-"),
+      path.join(os.tmpdir(), "octarium-cli-probe-"),
     );
     try {
       const help = spawnSync(process.execPath, [entrypoint, "--help"], {

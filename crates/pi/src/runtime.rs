@@ -38,7 +38,7 @@ impl ResolvedRuntime {
     }
     pub fn helper_command(&self) -> Command {
         let mut command = Command::new(&self.node);
-        command.env("MINIPI_PI_SDK_PATH", &self.package);
+        command.env("OCTARIUM_PI_SDK_PATH", &self.package);
         command
     }
 }
@@ -55,9 +55,9 @@ impl RuntimeOptions {
     pub fn capture() -> Result<Self, String> {
         Ok(Self {
             executable: std::env::current_exe().map_err(|e| e.to_string())?,
-            node: std::env::var_os("MINIPI_NODE_PATH"),
-            pi: std::env::var_os("MINIPI_PI_PATH"),
-            sdk: std::env::var_os("MINIPI_PI_SDK_PATH")
+            node: std::env::var_os("OCTARIUM_NODE_PATH"),
+            pi: std::env::var_os("OCTARIUM_PI_PATH"),
+            sdk: std::env::var_os("OCTARIUM_PI_SDK_PATH")
                 .or_else(|| std::env::var_os("PI_PACKAGE_DIR")),
             path: std::env::var_os("PATH").unwrap_or_default(),
         })
@@ -92,7 +92,7 @@ fn find_executable(value: &OsStr, path: &OsStr) -> Result<PathBuf, String> {
         }
     }
     Err(format!(
-        "Runtime executable {value:?} is missing or not executable; check MINIPI_NODE_PATH/MINIPI_PI_PATH"
+        "Runtime executable {value:?} is missing or not executable; check OCTARIUM_NODE_PATH/OCTARIUM_PI_PATH"
     ))
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,15 +131,15 @@ fn resolve_checked(options: &RuntimeOptions) -> Result<ResolvedRuntime, Resoluti
             "--runtime",
         ])
         .env("PATH", &options.path)
-        .env_remove("MINIPI_PI_PATH")
-        .env_remove("MINIPI_PI_SDK_PATH")
+        .env_remove("OCTARIUM_PI_PATH")
+        .env_remove("OCTARIUM_PI_SDK_PATH")
         .env_remove("PI_PACKAGE_DIR");
     if let Some(sdk) = &options.sdk {
-        command.env("MINIPI_PI_SDK_PATH", sdk);
+        command.env("OCTARIUM_PI_SDK_PATH", sdk);
     }
     if let Some(pi) = &options.pi {
         command.env(
-            "MINIPI_PI_PATH",
+            "OCTARIUM_PI_PATH",
             find_executable(pi, &options.path).map_err(ResolutionError::NotInstalled)?,
         );
     }

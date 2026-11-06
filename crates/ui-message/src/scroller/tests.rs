@@ -71,7 +71,7 @@ fn draw(cx: &mut VisualTestContext) {
 
 #[gpui_kit::test]
 fn remeasure_many_invalidates_every_target_without_resetting_the_list(cx: &mut TestAppContext) {
-    minipi_test_support::app::init_sessions_app(cx);
+    octarium_test_support::app::init_sessions_app(cx);
     let scroller = cx.new(|cx| TranscriptScrollerState::new(3, cx));
     let heights = Rc::new(RefCell::new(vec![20., 30., 40.]));
     let retained = scroller.clone();

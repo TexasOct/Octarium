@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use minipi_api::{
+use octarium_api::{
     CommandResult,
     commands::{PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt},
     identity::{QueueItemId, RuntimeLease, SessionKey},
@@ -49,8 +49,8 @@ fn queue_control_waits_for_poll_contention(delete: bool) {
         assert_eq!(h.command_count("clear_queue"), 0);
         assert!(matches!(
             h.worker.inner.pending_queue_outcome(command.id()),
-            Some(minipi_api::requests::RetainedOutcome::Pending(
-                minipi_api::requests::RequestPhase::Executing
+            Some(octarium_api::requests::RetainedOutcome::Pending(
+                octarium_api::requests::RequestPhase::Executing
             ))
         ));
         drop(held);
@@ -169,7 +169,7 @@ fn d_queue(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
         h.drain_runtime();
         assert!(matches!(
             command.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+            RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
         ));
         let request = h.issued("prompt");
         h.reply(
@@ -229,7 +229,7 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
         .1
         .clone();
     assert_eq!(retained.text, " accepted prefix \n");
-    assert_eq!(retained.slot, minipi_domain::session::DraftMode::FollowUp);
+    assert_eq!(retained.slot, octarium_domain::session::DraftMode::FollowUp);
     assert_eq!(retained.images, vec![image_a_payload("YWJj")]);
     let prompt_count = h.command_count("prompt");
     let trace_before = h.trace.lock().unwrap().commands.len();
@@ -280,7 +280,7 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
         "/../test-support/src/fixtures/d-unknown-replay-recovery.json"
     )))
     .unwrap();
-    let images = |images: &[minipi_domain::session::PromptImage]| {
+    let images = |images: &[octarium_domain::session::PromptImage]| {
         images.iter().map(|i| serde_json::json!({"mime_type":i.mime_type,"data":&*i.data,"display_name":i.display_name})).collect::<Vec<_>>()
     };
     let flight_oracle = serde_json::json!({"text":flying.text,"mode":format!("{:?}",flying.mode),"image_count":flying.image_count,"mutable":flying.mutable,"images":images(&retained.images)});
@@ -308,7 +308,7 @@ fn unknown_rebuild_expiry(real_deadline: bool) {
     let error = result.error.as_ref().unwrap();
     assert_eq!(
         error.resource.as_deref(),
-        Some(&minipi_api::identity::ResourceKey::Session(key.clone()))
+        Some(&octarium_api::identity::ResourceKey::Session(key.clone()))
     );
     let actual = serde_json::json!({"action":format!("{:?}",result.action),"disposition":format!("{:?}",result.disposition),"error":{"code":format!("{:?}",error.code),"detail":error.detail,"conflict":error.conflict,"limit":error.limit},"recovery":result.recovery.iter().map(|p| serde_json::json!({"text":p.text,"mode":format!("{:?}",p.mode),"images":images(&p.images)})).collect::<Vec<_>>(),"flight":flight_oracle});
     assert_eq!(actual, oracle);
@@ -648,7 +648,7 @@ fn d6_full_reconciliation_reservation_refuses_actual_clear_before_transport() {
             .queue_reconciliation
             .reserve(
                 super::super::queue_reconciliation::RecoveryOwner {
-                    operation: minipi_api::RequestId {
+                    operation: octarium_api::RequestId {
                         service: lease.service.clone(),
                         sequence: u64::MAX - sequence,
                     },
@@ -710,7 +710,7 @@ fn d6_late_clear_publishes_original_payload_once_and_acknowledges_exact_owner() 
         assert_eq!(payload.images, source.images);
         assert_eq!(
             payload.mode,
-            if source.slot == minipi_domain::session::DraftMode::Steer {
+            if source.slot == octarium_domain::session::DraftMode::Steer {
                 PromptMode::Steer
             } else {
                 PromptMode::FollowUp
@@ -1007,7 +1007,7 @@ fn queued(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
         h.drain_runtime();
         assert!(matches!(
             send.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+            RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
         ));
         let request = h.issued("prompt");
         h.reply(
@@ -1054,14 +1054,14 @@ fn queued(h: &mut Harness) -> (SessionKey, RuntimeLease, Vec<QueueItemId>) {
 
 fn update(h: &mut Harness, key: &SessionKey, generation: u64, raw: serde_json::Value) {
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
     });
     h.drain_runtime();
 }
-fn snapshot(h: &mut Harness, key: &SessionKey) -> minipi_api::snapshots::SessionSnapshot {
+fn snapshot(h: &mut Harness, key: &SessionKey) -> octarium_api::snapshots::SessionSnapshot {
     let query = h
         .backend
         .handle()
@@ -1075,8 +1075,8 @@ fn snapshot(h: &mut Harness, key: &SessionKey) -> minipi_api::snapshots::Session
     };
     *s
 }
-fn receipt(handle: &minipi_api::RequestHandle<minipi_api::CommandResult>) -> QueueItemReceipt {
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::QueueItemChanged(r))) =
+fn receipt(handle: &octarium_api::RequestHandle<octarium_api::CommandResult>) -> QueueItemReceipt {
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::QueueItemChanged(r))) =
         handle.try_poll().unwrap()
     else {
         panic!("item receipt");
@@ -1088,7 +1088,7 @@ fn begin(
     lease: &RuntimeLease,
     item: &QueueItemId,
     action: QueueItemAction,
-) -> minipi_api::RequestHandle<minipi_api::CommandResult> {
+) -> octarium_api::RequestHandle<octarium_api::CommandResult> {
     let command = h
         .backend
         .handle()
@@ -1192,12 +1192,12 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
                 .unwrap();
             h.worker.inner.run_once();
             let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                minipi_api::requests::RetainedOutcome::Command(Ok(terminal)),
+                octarium_api::requests::RetainedOutcome::Command(Ok(terminal)),
             ))) = query.try_poll().unwrap()
             else {
                 panic!("retained terminal item outcome");
             };
-            let minipi_api::CommandResult::QueueItemChanged(retained) = *terminal else {
+            let octarium_api::CommandResult::QueueItemChanged(retained) = *terminal else {
                 panic!("retained item receipt");
             };
             assert_eq!(retained.operation, result.operation);
@@ -1206,10 +1206,10 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
             assert_eq!(retained.disposition, result.disposition);
         }
         let mut observed = false;
-        while let minipi_api::SubscriptionPoll::Event(e) =
+        while let octarium_api::SubscriptionPoll::Event(e) =
             subscription.subscription.try_poll().unwrap()
         {
-            if let minipi_api::events::BackendEvent::SessionChanged(s) = e.value {
+            if let octarium_api::events::BackendEvent::SessionChanged(s) = e.value {
                 observed |= s.queue.iter().any(|p| !p.mutable);
             }
         }
@@ -1230,7 +1230,7 @@ fn typed_item_public_actions_preserve_exact_duplicates_images_order_and_retained
             h.drain_runtime();
             assert!(matches!(
                 send.try_poll().unwrap(),
-                RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+                RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
             ));
             let request = h.issued("prompt");
             h.reply(
@@ -1522,7 +1522,7 @@ fn typed_item_exit_keeps_unsent_recovery_and_never_replays_accepted_unknown_flig
     let command = begin(&mut h, &lease, &ids[2], QueueItemAction::Edit);
     clear(&mut h, &key, &lease);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(1) },
@@ -1555,7 +1555,7 @@ fn typed_item_pending_original_prompt_blocks_mutation_until_its_genuine_receipt_
     h.drain_runtime();
     assert!(matches!(
         send.try_poll().unwrap(),
-        RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(_)))
+        RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(_)))
     ));
     let queued = h.issued("prompt");
     h.reply(

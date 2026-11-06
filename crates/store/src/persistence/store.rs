@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceRestoreResolver,
 };
 
@@ -137,7 +137,7 @@ impl UiMetadataStore {
     }
 
     pub fn default_path() -> PathBuf {
-        if let Some(path) = std::env::var_os("MINIPI_UI_DATA_DIR") {
+        if let Some(path) = std::env::var_os("OCTARIUM_UI_DATA_DIR") {
             return PathBuf::from(path).join("ui-metadata.json");
         }
         if cfg!(target_os = "windows") {
@@ -145,18 +145,18 @@ impl UiMetadataStore {
                 .or_else(|| std::env::var_os("APPDATA"))
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("."))
-                .join("minipi-ui/ui-metadata.json");
+                .join("octarium-ui/ui-metadata.json");
         }
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
         if cfg!(target_os = "macos") {
-            home.join("Library/Application Support/minipi-ui/ui-metadata.json")
+            home.join("Library/Application Support/octarium-ui/ui-metadata.json")
         } else {
             std::env::var_os("XDG_DATA_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".local/share"))
-                .join("minipi-ui/ui-metadata.json")
+                .join("octarium-ui/ui-metadata.json")
         }
     }
 

@@ -1,7 +1,7 @@
 //! Exact close intent survives delayed preparation and dialog dismissal.
 use std::{collections::HashMap, time::Instant};
 
-use minipi_api::{
+use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueryResult, RequestHandle, RequestId,
     RequestPoll, ServiceId, SessionKey,
     identity::{PreparationToken, RuntimeLease},
@@ -202,9 +202,9 @@ impl SessionController {
             Intent {
                 key: key.clone(),
                 admission_deadline: lifecycle_deadline.map_or(
-                    now + minipi_api::requests::PREPARATION_ADMISSION_BUDGET,
+                    now + octarium_api::requests::PREPARATION_ADMISSION_BUDGET,
                     |deadline| {
-                        deadline.min(now + minipi_api::requests::PREPARATION_ADMISSION_BUDGET)
+                        deadline.min(now + octarium_api::requests::PREPARATION_ADMISSION_BUDGET)
                     },
                 ),
                 choice: (!active && !prepare_only).then_some(true),

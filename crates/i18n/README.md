@@ -1,4 +1,4 @@
-# minipi-i18n
+# octarium-i18n
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -9,7 +9,7 @@ External Pi, extension and file text stays owned by its producer.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `minipi-i18n`; domain, Fluent, language ID and time dependencies; Fluent syntax dev dependency |
+| [Cargo.toml](Cargo.toml) | `octarium-i18n`; domain, Fluent, language ID and time dependencies; Fluent syntax dev dependency |
 | [src/lib.rs](src/lib.rs) | I18n facade: active locale, deferred text rendering, diagnostics and format helpers |
 | [Typed key contract](../../docs/spec/ui/i18n-key-contract.md) | Authority for registry, catalogs, variables and strict coverage checks |
 
@@ -44,13 +44,13 @@ message content and runtime selection policy.
 The [root README](../../README.md) is command authority. Package-scoped forms:
 
 ```sh
-cargo check -p minipi-i18n --all-targets --locked --offline
-cargo clippy -p minipi-i18n --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-i18n --all-targets --locked --offline -- --test-threads=1
+cargo check -p octarium-i18n --all-targets --locked --offline
+cargo clippy -p octarium-i18n --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p octarium-i18n --all-targets --locked --offline -- --test-threads=1
 ```
 
 The key contract's focused route is
-`cargo test -p minipi-i18n --lib catalog --locked --offline -- --test-threads=1`.
+`cargo test -p octarium-i18n --lib catalog --locked --offline -- --test-threads=1`.
 Use the root README for formatting and combined gates; offline checks need the
 locked dependency cache and require no GUI startup for this crate.
 

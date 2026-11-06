@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use minipi_api::{
+use octarium_api::{
     commands::{ModelChoice, SettingsIntent, ThinkingChoice},
     snapshots::SettingsStage,
 };
@@ -126,7 +126,7 @@ fn provider_error_allows_model_choice_before_runtime_settlement(cx: &mut TestApp
         ),
         cx,
     );
-    let choice = minipi_api::commands::SettingsIntent::Model(minipi_api::commands::ModelChoice {
+    let choice = octarium_api::commands::SettingsIntent::Model(octarium_api::commands::ModelChoice {
         provider: "p".into(),
         id: "b".into(),
     });
@@ -264,7 +264,7 @@ fn unsent_startup_busy_delivery_timeout_exit_and_idle_protection(cx: &mut TestAp
                 .and_then(|settings| settings.failure.as_ref())
                 .map(|failure| failure.code)
         }),
-        Some(minipi_api::ErrorCode::Rejected)
+        Some(octarium_api::ErrorCode::Rejected)
     );
     p.owner.runtime.lock().unwrap().send_error = None;
     p.controller.borrow_mut().settings_intent(

@@ -46,7 +46,7 @@ impl Projection {
         Ok(())
     }
 
-    /// Public native history cannot supply MiniPi-only live observations.
+    /// Public native history cannot supply Octarium-only live observations.
     /// Strip reserved fields before native completion/identity admission.
     pub(crate) fn hydrate_saved_record(
         &mut self,

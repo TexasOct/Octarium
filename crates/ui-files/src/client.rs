@@ -8,7 +8,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -196,7 +196,7 @@ pub trait ResolveFileJob: Send + 'static {
 
 pub trait FilePolicyFactory: Send + Sync {
     /// Optional verified local-image reader. No synchronous UI filesystem work.
-    fn image_loader(&self) -> Option<minipi_ui_text::image::ImageLoader> {
+    fn image_loader(&self) -> Option<octarium_ui_text::image::ImageLoader> {
         None
     }
     fn resolve(

@@ -15,7 +15,7 @@ pub(super) fn verify(
     records: &[Value],
     expected: &[ExpectedRecord],
     run_id: &str,
-    receipts: &[(minipi_logging::LogContext, minipi_logging::EmitOutcome)],
+    receipts: &[(octarium_logging::LogContext, octarium_logging::EmitOutcome)],
     before: &Value,
     after: &Value,
 ) -> bool {
@@ -93,9 +93,9 @@ mod tests {
         after["control_dropped"] = 1.into();
         for (event, context, fields) in cases {
             let target = match event {
-                "diagnostic.writer.snapshot" => "minipi::persistence",
-                "diagnostic.workspace.snapshot" => "minipi::workspace",
-                _ => "minipi::runtime",
+                "diagnostic.writer.snapshot" => "octarium::persistence",
+                "diagnostic.workspace.snapshot" => "octarium::workspace",
+                _ => "octarium::runtime",
             };
             let expected = [
                 ExpectedRecord {
@@ -108,7 +108,7 @@ mod tests {
                     event: "required.B",
                     context: serde_json::json!({}),
                     fields: serde_json::json!({}),
-                    target: "minipi::runtime",
+                    target: "octarium::runtime",
                 },
             ];
             let record = serde_json::json!({"schema_version":1,"run_id":"test","record_seq":1,"event":event,"level":"DEBUG","target":target,"context":context,"fields":fields});
@@ -157,8 +157,8 @@ mod tests {
                 &[],
                 "test",
                 &[(
-                    minipi_logging::LogContext::new(),
-                    minipi_logging::EmitOutcome::Submitted
+                    octarium_logging::LogContext::new(),
+                    octarium_logging::EmitOutcome::Submitted
                 )],
                 &before,
                 &after

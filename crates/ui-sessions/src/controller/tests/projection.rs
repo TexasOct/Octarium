@@ -1,4 +1,4 @@
-use minipi_api::Backend as _;
+use octarium_api::Backend as _;
 
 use super::{
     CommandFeedback, Duration, Instant, PiEvent, Probe, RuntimeCommandError, RuntimeState,
@@ -22,13 +22,13 @@ fn drain_all(probe: &Probe, cx: &mut VisualTestContext) -> super::DrainResult {
 }
 
 /// Retained session title read back from the Backend authority.
-fn session_snapshot(probe: &Probe, id: &SessionId) -> minipi_api::snapshots::SessionSnapshot {
+fn session_snapshot(probe: &Probe, id: &SessionId) -> octarium_api::snapshots::SessionSnapshot {
     let workspace = probe.owner.workspace.clone();
     let request = probe
         .owner
         .backend
-        .query(minipi_api::Query::Session {
-            session: minipi_api::identity::SessionKey {
+        .query(octarium_api::Query::Session {
+            session: octarium_api::identity::SessionKey {
                 workspace,
                 session: id.clone(),
             },
@@ -38,14 +38,14 @@ fn session_snapshot(probe: &Probe, id: &SessionId) -> minipi_api::snapshots::Ses
     loop {
         probe.owner.worker.lock().unwrap().run_once();
         match request.try_poll().expect("retained session query") {
-            minipi_api::RequestPoll::Pending => {
+            octarium_api::RequestPoll::Pending => {
                 assert!(Instant::now() < deadline, "the session query completed");
                 std::thread::yield_now();
             }
-            minipi_api::RequestPoll::Ready(Ok(minipi_api::QueryResult::Session(snapshot))) => {
+            octarium_api::RequestPoll::Ready(Ok(octarium_api::QueryResult::Session(snapshot))) => {
                 return *snapshot;
             }
-            minipi_api::RequestPoll::Ready(outcome) => {
+            octarium_api::RequestPoll::Ready(outcome) => {
                 panic!("unexpected query outcome: {outcome:?}")
             }
         }
@@ -122,7 +122,7 @@ fn bootstrap(
 fn refresh_history(probe: &Probe, id: &SessionId, cx: &mut VisualTestContext) {
     probe.controller.borrow_mut().settings_intent(
         id,
-        minipi_api::commands::SettingsIntent::Refresh,
+        octarium_api::commands::SettingsIntent::Refresh,
         cx,
     );
     drain_all(probe, cx);
@@ -430,7 +430,7 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
             assert!(probe.owner.jobs.lock().unwrap().is_empty());
             let start = std::thread::scope(|scope| {
                 let (run, receive) =
-                    std::sync::mpsc::sync_channel::<minipi_sessions::service::WorkerJob>(1);
+                    std::sync::mpsc::sync_channel::<octarium_sessions::service::WorkerJob>(1);
                 let (entered, acquired) = std::sync::mpsc::sync_channel(1);
                 let (release, resume) = std::sync::mpsc::sync_channel(1);
                 struct Release(std::sync::mpsc::SyncSender<()>);
@@ -450,8 +450,8 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
                 let start = probe
                     .owner
                     .backend
-                    .command(minipi_api::Command::EnsureSessionRuntime {
-                        session: minipi_api::SessionKey {
+                    .command(octarium_api::Command::EnsureSessionRuntime {
+                        session: octarium_api::SessionKey {
                             workspace: probe.owner.workspace.clone(),
                             session: contender.clone(),
                         },
@@ -490,7 +490,7 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
             for _ in 0..8 {
                 drain_all(&probe, cx);
             }
-            let minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::RuntimeAttached {
+            let octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::RuntimeAttached {
                 lease,
             })) = start.try_poll().unwrap()
             else {
@@ -826,24 +826,24 @@ fn fresh_refresh_identity_mismatch_preserves_history_and_rejects_overlapping_ref
         .request_id_for("get_state");
     probe.controller.borrow_mut().settings_intent(
         &id,
-        minipi_api::commands::SettingsIntent::Refresh,
+        octarium_api::commands::SettingsIntent::Refresh,
         cx,
     );
     drain_all(&probe, cx);
     let fresh_state = probe
         .owner
         .backend
-        .command(minipi_api::Command::Settings {
-            session: minipi_api::SessionKey {
+        .command(octarium_api::Command::Settings {
+            session: octarium_api::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: id.clone(),
             },
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     drain_all(&probe, cx);
     assert!(
-        matches!(fresh_state.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy),
+        matches!(fresh_state.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy),
         "canonical single-flight refuses the original second refresh"
     );
     assert_ne!(

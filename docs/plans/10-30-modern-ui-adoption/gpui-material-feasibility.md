@@ -2,7 +2,7 @@
 
 调研日期：2026-11-04。状态：源码调查与建议，**未实施、未做原生窗口验收**。
 
-本轮只核对当前安装依赖、MiniPi 源码与版本对应的 API；没有修改 Rust、依赖、
+本轮只核对当前安装依赖、Octarium 源码与版本对应的 API；没有修改 Rust、依赖、
 正式视觉契约或浏览器预览，也没有启动原生实验。本文不替代[迁移计划](../10-30-modern-ui-adoption/README.md)。
 
 ## 结论
@@ -26,7 +26,7 @@ Windows／Linux 的实际效果与降级必须另行验收。
 - 以下能力判断来自安装的 **0.8.1／0.3.10**，不以最新主分支或未合并提案为依据。
 
 依据：[根 manifest](../../../Cargo.toml)、[锁文件](../../../Cargo.lock)、
-[Desktop manifest](../../../apps/minipi-desktop/Cargo.toml)；安装源见 §7。
+[Desktop manifest](../../../apps/octarium-desktop/Cargo.toml)；安装源见 §7。
 
 ## 2. 对照当前 preview
 
@@ -98,7 +98,7 @@ CABackdropLayer”的针对性替换注释，不能把网上旧问题直接套�
 原生外窗圆角、阴影与 traffic lights 应优先由系统／现有 chrome 控制；不要把
 HTML 外围的桌面留白、假 traffic lights、网页窗口阴影照搬进应用内容。
 
-## 5. MiniPi 需要的工程变更
+## 5. Octarium 需要的工程变更
 
 这不是升级依赖的任务，主要是呈现角色和设置接线：
 

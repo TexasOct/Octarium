@@ -3,10 +3,10 @@
 `python3 packaging/distribute.py` retains internal/ad-hoc packaging. On native macOS
 arm64, `python3 packaging/distribute.py --formal-release` requires all of:
 
-- `MINIPI_SIGN_IDENTITY`: exact available `Developer ID Application: Publisher (TEAMID)` name.
-- `MINIPI_EXPECTED_TEAM_ID`: explicitly confirmed nonempty 10-character Apple Team ID.
-- `MINIPI_BUNDLE_ID`: explicitly confirmed reverse-DNS identifier; no formal default.
-- `MINIPI_NOTARY_PROFILE`: existing `notarytool` keychain credential profile.
+- `OCTARIUM_SIGN_IDENTITY`: exact available `Developer ID Application: Publisher (TEAMID)` name.
+- `OCTARIUM_EXPECTED_TEAM_ID`: explicitly confirmed nonempty 10-character Apple Team ID.
+- `OCTARIUM_BUNDLE_ID`: explicitly confirmed reverse-DNS identifier; no formal default.
+- `OCTARIUM_NOTARY_PROFILE`: existing `notarytool` keychain credential profile.
 
 The CI owner must provision/unlock the signing keychain and notary profile before
 invoking this command. This script imports no certificate, writes no private key,
@@ -15,7 +15,7 @@ and credential files it owns. No secrets, publishing, or CI configuration are ad
 here. Credentials and signing identity availability are checked before output
 staging or Cargo build, including an authenticated notary history request.
 
-Outputs remain fixed at `target/distribution/minipi-only/darwin-arm64` and an
+Outputs remain fixed at `target/distribution/octarium-only/darwin-arm64` and an
 existing directory fails rather than being deleted or reused. Archive that exact
 generated directory before a new build. macOS uses the executable reported by the
 current Cargo invocation, including when Cargo target-directory settings differ;

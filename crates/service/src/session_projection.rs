@@ -1,10 +1,10 @@
 //! Correlated attached settings reads. Transport admission never confirms selection.
 use std::time::Instant;
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentResponse as RpcResponse, HistoryAnchor, ResponsePayload, SessionIntent,
 };
-use minipi_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
+use octarium_api::{BackendError, CommandResult, ErrorCode, identity::SessionKey};
 
 use super::LocalBackendWorker;
 use crate::{
@@ -23,7 +23,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        selection: minipi_agent_protocol::SessionSelection,
+        selection: octarium_agent_protocol::SessionSelection,
     ) -> bool {
         // Only adapters supplying complete discovered facts use this channel.
         if selection.settings.is_none() {
@@ -343,7 +343,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         response: RpcResponse,
-        observation: Option<&minipi_agent_protocol::AgentObservation>,
+        observation: Option<&octarium_agent_protocol::AgentObservation>,
     ) -> bool {
         let logger = self.state.runtime.logger().cloned();
         let rejected = |reason, command: &str| {
@@ -710,7 +710,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .is_none_or(|profile| {
                         profile
                             .capabilities()
-                            .supports(minipi_agent_protocol::Capability::ThinkingLevels)
+                            .supports(octarium_agent_protocol::Capability::ThinkingLevels)
                     });
                 let model_required =
                     self.state
@@ -719,9 +719,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .as_ref()
                         .is_none_or(|profile| {
                             let capabilities = profile.capabilities();
-                            capabilities.supports(minipi_agent_protocol::Capability::ModelSwitch)
+                            capabilities.supports(octarium_agent_protocol::Capability::ModelSwitch)
                                 || capabilities
-                                    .supports(minipi_agent_protocol::Capability::ThinkingLevels)
+                                    .supports(octarium_agent_protocol::Capability::ThinkingLevels)
                         });
                 let selection = match response.payload {
                     ResponsePayload::Selection(result) => result,

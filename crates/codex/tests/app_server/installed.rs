@@ -30,7 +30,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
     let launcher = root.path().join("codex-local-provider");
     let provider =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
-    let native = std::env::var("MINIPI_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     std::fs::write(
         &launcher,
@@ -68,11 +68,11 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
             "{events:?}"
         );
         assert!(events.iter().any(|event| matches!(&event.kind,
-            AgentEvent::Session(SessionEvent::MessageUpdate { delta: minipi_domain::session::message::MessageDelta::Text { delta, .. } })
+            AgentEvent::Session(SessionEvent::MessageUpdate { delta: octarium_domain::session::message::MessageDelta::Text { delta, .. } })
             if delta=="Native Codex fixture reply 1")), "native text was not streamed: {events:?}");
         assert!(events.iter().any(|event| matches!(&event.kind,
             AgentEvent::Session(SessionEvent::MessageEnd { message }) if message.blocks.iter().any(|block|
-                matches!(block,minipi_domain::session::message::ContentBlock::Thinking(text) if text=="Check the fixture.")))),
+                matches!(block,octarium_domain::session::message::ContentBlock::Thinking(text) if text=="Check the fixture.")))),
             "native reasoning was not normalized: {events:?}");
         assert!(
             !events.iter().any(|event| matches!(
@@ -81,7 +81,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
             )),
             "known native lifecycle must not become unknown transcript activity: {events:?}"
         );
-        let mut conversation = minipi_domain::ConversationState::default();
+        let mut conversation = octarium_domain::ConversationState::default();
         for event in &events {
             if let AgentEvent::Session(event) = &event.kind {
                 conversation.apply(event.clone());
@@ -100,7 +100,7 @@ fn installed_codex_translates_native_turn_and_resumes_the_same_thread() {
         assert_eq!(usage.model.as_deref(), Some("gpt-5.4"));
         assert!(usage.observation.is_some());
         assert_eq!(conversation.timeline.iter().filter(|row| matches!(row,
-            minipi_domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Native Codex fixture reply 1")).count(),1,
+            octarium_domain::TimelineItem::HistoryMessage(message) if message.plain_text()=="Native Codex fixture reply 1")).count(),1,
             "native live and canonical messages must reconcile: {:?}",conversation.timeline);
         let selection = host.send(&session, SessionIntent::ReadSelection).unwrap();
         let events = native_wait(&mut host, &wake, |events| {

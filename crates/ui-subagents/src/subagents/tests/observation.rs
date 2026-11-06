@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{TestAppContext, test::TestWindowExt as _};
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentEvent, SubagentInspectionRequest, SubagentInspectionTarget,
     observation::{ObservationEvent, ObservationInspectRequest, ObservationInspection},
 };
@@ -111,7 +111,7 @@ fn observed_buttons_query_exact_same_name_runs_and_preserve_source_on_disconnect
     assert_eq!(requests[1].target.identity.run_id, "run-b");
     assert_eq!(requests[1].target.identity.node_id, "child:0");
     let emit = |request: &ObservationInspectRequest| {
-        let reply = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+        let reply = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
             "task":"  exact task 😀\n", "messages":[], "finalOutput":"  exact output\n", "fields":{"task":"available","transcript":"unavailable","output":"available"},
             "fieldErrors":{"transcript":"record missing"},"truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},"future":{"keep":true}});
         let source = format!("  {reply}\n");
@@ -243,13 +243,13 @@ fn epoch_replacement_preserves_selection_but_refresh_uses_new_target(cx: &mut Te
 
 #[gpui_kit::test]
 fn dormant_saved_details_copy_task_and_retain_output_without_any_query(cx: &mut TestAppContext) {
-    use minipi_domain::session::subagents::observation::{
+    use octarium_domain::session::subagents::observation::{
         ObservationFreshness, ObservationSavedDetail, RetainedObservation,
     };
     let (surface, mut source, requests, cx) = setup(cx);
     let mut saved = snapshot("history:old-epoch", 9);
     saved.active_executions = 0;
-    fn mark(nodes: &mut [minipi_domain::session::subagents::observation::ObservationNode]) {
+    fn mark(nodes: &mut [octarium_domain::session::subagents::observation::ObservationNode]) {
         for node in nodes {
             node.freshness = Some(ObservationFreshness::LastKnown);
             mark(&mut node.children);
@@ -318,7 +318,7 @@ fn dormant_saved_details_copy_task_and_retain_output_without_any_query(cx: &mut 
 fn child_runtime_metadata_is_available_before_history_hydration(cx: &mut TestAppContext) {
     let (surface, _, _, cx) = setup(cx);
     let reply=ObservationInspection { history:None, source:String::new(), reply:serde_json::from_value(json!({
-        "kind":"minipi.subagents.inspect-reply","version":1,"requestId":"metadata","revision":1,
+        "kind":"octarium.subagents.inspect-reply","version":1,"requestId":"metadata","revision":1,
         "target":{"ownerSessionUuid":"surface-owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"},
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},

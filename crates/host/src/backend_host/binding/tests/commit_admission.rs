@@ -23,7 +23,7 @@ fn actual_commit_busy_requires_one_matching_owner_proof_then_real_cancel_and_fre
         .clone();
     stepped_failed_commit(&mut f, &step, &token);
     assert!(
-        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Busy)
+        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Busy)
     );
     assert!(f.host.cancel_rebind(&token).is_err());
     let failed = format!("{:?}", f.host.poll_rebind(&token).unwrap());
@@ -105,7 +105,7 @@ fn actual_commit_busy_requires_one_matching_owner_proof_then_real_cancel_and_fre
     assert!(fresh.sequence() > token.sequence());
     assert!(f.host.poll_rebind(&token).is_err());
     assert!(
-        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Busy)
+        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Busy)
     );
     assert_eq!(trace.lock().unwrap().stops, 0);
     f.host
@@ -198,7 +198,7 @@ fn actual_committed_observer_capacity_busy_cannot_become_cancellable() {
         .clone();
     stepped_failed_commit(&mut f, &step, &token);
     assert!(
-        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Busy)
+        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Busy)
     );
     let failed = format!("{:?}", f.host.poll_rebind(&token).unwrap());
     let proof = match &f.host.transition.as_ref().unwrap().cancellation_proof {
@@ -208,7 +208,7 @@ fn actual_committed_observer_capacity_busy_cannot_become_cancellable() {
     step.pump();
     assert_eq!(format!("{:?}", f.host.poll_rebind(&token).unwrap()), failed);
     assert!(
-        matches!(proof.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Rejected)
+        matches!(proof.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Rejected)
     );
     let queries = f.host.transition.as_ref().unwrap().original_queries.len();
     for _ in 0..4 {
@@ -244,7 +244,7 @@ fn actual_committed_observer_capacity_busy_cannot_become_cancellable() {
         RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
     )));
     assert!(
-        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Busy)
+        matches!(original.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Busy)
     );
     assert!(f.host.cancel_rebind(&token).is_err());
     eprintln!(
@@ -274,7 +274,7 @@ fn actual_failed_zero_effect_proof_is_cached_after_runtime_unlock() {
     step.pump();
     f.host.poll_rebind(&token).unwrap();
     assert!(
-        matches!(proof.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Busy)
+        matches!(proof.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Busy)
     );
     let queries = f.host.transition.as_ref().unwrap().original_queries.len();
     drop(lock);
@@ -430,7 +430,7 @@ fn actual_competing_commit_after_positive_proof_refuses_cancellation_without_rol
         }
     ));
     assert!(
-        matches!(cancellation.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Rejected)
+        matches!(cancellation.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Rejected)
     );
     step.run_jobs();
     step.pump();

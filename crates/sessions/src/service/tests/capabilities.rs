@@ -1,5 +1,5 @@
 //! Static capabilities constrain every session-intent transport entrance.
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCapabilities, AgentIdentity, AgentKey, AgentProfile, Capability, PromptDelivery,
     SessionIntent,
 };
@@ -34,13 +34,13 @@ fn unsupported_intents_never_reach_transport_or_allocate_receipts() {
     for (intent, capability) in [
         (
             SessionIntent::SetModel {
-                model: minipi_agent_protocol::ModelIdentity::new("p", "m"),
+                model: octarium_agent_protocol::ModelIdentity::new("p", "m"),
             },
             Capability::ModelSwitch,
         ),
         (
             SessionIntent::SetThinking {
-                level: minipi_agent_protocol::ThinkingLevel::High,
+                level: octarium_agent_protocol::ThinkingLevel::High,
             },
             Capability::ThinkingLevels,
         ),
@@ -122,7 +122,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
             )
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Unsupported
+        octarium_api::ErrorCode::Unsupported
     );
     let owner = admitted_queue_owner(&mut h, &lease, deadline);
     assert_eq!(
@@ -130,7 +130,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Unsupported
+        octarium_api::ErrorCode::Unsupported
     );
     assert!(
         h.service.queue_pinned_owners.is_empty(),
@@ -143,7 +143,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
         request_id: "old".into(),
         text: "keep bytes".into(),
         images: Vec::new(),
-        slot: minipi_domain::session::DraftMode::FollowUp,
+        slot: octarium_domain::session::DraftMode::FollowUp,
         queued: true,
     };
     assert_eq!(
@@ -151,7 +151,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
             .replay_queue_payload(
                 &lease,
                 &payload,
-                &minipi_api::identity::QueueItemId::new(
+                &octarium_api::identity::QueueItemId::new(
                     lease.clone(),
                     std::num::NonZeroU64::new(1).unwrap()
                 ),
@@ -159,7 +159,7 @@ fn specialized_compact_queue_replay_and_deferred_paths_enforce_capabilities() {
             )
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Unsupported
+        octarium_api::ErrorCode::Unsupported
     );
     h.service
         .defer_prompt(&id, "retained unsent".into(), true, ComposerMode::Steer);
@@ -216,7 +216,7 @@ fn non_queuing_stop_owns_one_abort_and_retains_its_exact_late_receipt_without_cu
             .send_initial_abort(&lease, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Busy
+        octarium_api::ErrorCode::Busy
     );
     assert!(
         !h.service
@@ -239,12 +239,12 @@ fn non_queuing_stop_owns_one_abort_and_retains_its_exact_late_receipt_without_cu
     h.service.finish_queue_control(&lease, deadline);
     assert!(h.service.queue_control_pending(&id));
     assert!(h.service.completed_queue_drains().is_empty());
-    let mut response = minipi_agent_protocol::AgentResponse {
+    let mut response = octarium_agent_protocol::AgentResponse {
         id: Some("fake-request".into()),
-        command: Some(minipi_agent_protocol::SessionOperation::Abort),
+        command: Some(octarium_agent_protocol::SessionOperation::Abort),
         success: true,
         error: None,
-        payload: minipi_agent_protocol::ResponsePayload::Ack,
+        payload: octarium_agent_protocol::ResponsePayload::Ack,
         selection_metadata: None,
         output: None,
     };
@@ -260,13 +260,13 @@ fn non_queuing_stop_owns_one_abort_and_retains_its_exact_late_receipt_without_cu
             .is_none()
     );
     response.id = Some("fake-request".into());
-    response.command = Some(minipi_agent_protocol::SessionOperation::ClearQueue);
+    response.command = Some(octarium_agent_protocol::SessionOperation::ClearQueue);
     assert!(
         h.service
             .take_detached_queue_response(&id, generation, &response)
             .is_none()
     );
-    response.command = Some(minipi_agent_protocol::SessionOperation::Abort);
+    response.command = Some(octarium_agent_protocol::SessionOperation::Abort);
     let (operation, actual_lease, receipt) = h
         .service
         .take_detached_queue_response(&id, generation, &response)
@@ -329,11 +329,11 @@ fn non_queuing_stop_refusal_keeps_no_receipt_or_deadline() {
         assert_eq!(
             error.code,
             match failure {
-                "expired" => minipi_api::ErrorCode::DeadlineExceeded,
-                "replaced" => minipi_api::ErrorCode::StaleGeneration,
-                "closed" => minipi_api::ErrorCode::Stopping,
-                "backpressure" => minipi_api::ErrorCode::Backpressure,
-                _ => minipi_api::ErrorCode::Busy,
+                "expired" => octarium_api::ErrorCode::DeadlineExceeded,
+                "replaced" => octarium_api::ErrorCode::StaleGeneration,
+                "closed" => octarium_api::ErrorCode::Stopping,
+                "backpressure" => octarium_api::ErrorCode::Backpressure,
+                _ => octarium_api::ErrorCode::Busy,
             }
         );
         drop(guard);
@@ -377,7 +377,7 @@ fn any_queue_capability_or_absent_profile_preserves_clear_and_custody_requiremen
                 .send_initial_abort(&lease, deadline)
                 .unwrap_err()
                 .code,
-            minipi_api::ErrorCode::Backpressure
+            octarium_api::ErrorCode::Backpressure
         );
         assert!(!h.service.queue_control_pending(&id));
         assert!(h.service.sessions[&id].host.pending.is_empty());
@@ -405,7 +405,7 @@ fn extension_capability_refusal_remains_dedicated_and_precedes_expiry() {
             .service
             .deliver_extension_response(&lease, typed_extension_reply().into(), deadline)
             .unwrap_err();
-        assert_eq!(error.code, minipi_api::ErrorCode::Unsupported);
+        assert_eq!(error.code, octarium_api::ErrorCode::Unsupported);
     }
     assert!(h.service.sessions[&id].host.pending.is_empty());
     assert!(
@@ -425,7 +425,7 @@ fn extension_capability_refusal_remains_dedicated_and_precedes_expiry() {
             .deliver_extension_response(&lease, typed_extension_reply().into(), None)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Unsupported
+        octarium_api::ErrorCode::Unsupported
     );
 }
 
@@ -458,7 +458,7 @@ fn every_prompt_delivery_uses_product_canonical_text_not_native_encoder_policy()
         request_id: "source".into(),
         text: "\n replay \t".into(),
         images: Vec::new(),
-        slot: minipi_domain::session::DraftMode::FollowUp,
+        slot: octarium_domain::session::DraftMode::FollowUp,
         queued: true,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -471,7 +471,7 @@ fn every_prompt_delivery_uses_product_canonical_text_not_native_encoder_policy()
         .host
         .pending
         .clear();
-    let item_id = minipi_api::identity::QueueItemId::new(
+    let item_id = octarium_api::identity::QueueItemId::new(
         lease.clone(),
         std::num::NonZeroU64::new(1).unwrap(),
     );

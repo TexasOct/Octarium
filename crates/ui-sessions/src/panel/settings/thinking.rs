@@ -1,6 +1,6 @@
 //! Thinking-level trigger and level picker synchronization.
 use gpui_kit::{IntoElement as _, div};
-use minipi_api::commands::ThinkingChoice;
+use octarium_api::commands::ThinkingChoice;
 
 use super::{
     super::{Context, SessionPanel, Window},
@@ -71,13 +71,13 @@ impl SessionPanel {
         } else {
             label.clone()
         };
-        let choices: Vec<minipi_component::picker::PickerChoice<PickerValue<ThinkingChoice>>> =
+        let choices: Vec<octarium_component::picker::PickerChoice<PickerValue<ThinkingChoice>>> =
             settings
                 .levels
                 .iter()
                 .map(|candidate| {
                     let available = thinking_choice_available(settings, candidate);
-                    let mut choice = minipi_component::picker::PickerChoice::new(
+                    let mut choice = octarium_component::picker::PickerChoice::new(
                         format!("session-thinking-option-{}", candidate.0),
                         PickerValue::new(candidate.clone(), settings),
                         advertised(candidate).map_or_else(
@@ -104,7 +104,7 @@ impl SessionPanel {
                 &MaterialTokens::current(cx),
                 label.into(),
                 detail.into(),
-                minipi_ui_composer::composer::setting_value_with_icon(
+                octarium_ui_composer::composer::setting_value_with_icon(
                     "session-thinking-value",
                     value,
                     "session-thinking-icon",

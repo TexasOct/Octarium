@@ -1,6 +1,6 @@
 # Internal macOS and Linux artifacts
 
-Current implementation scope: **MiniPi only** for macOS arm64 and Linux x86_64.
+Current implementation scope: **Octarium only** for macOS arm64 and Linux x86_64.
 The latest user requirement supersedes both the original bundled-runtime proposal
 and the intermediate proposal retaining pinned Pi/SDK: Node, Pi CLI/SDK and plugins
 are user managed. Nothing installs, pins, downloads or upgrades those components
@@ -12,7 +12,7 @@ Users must install their own compatible Node and Pi agent **strictly newer than
 installation's `engines.node` requirement. Plugins, authentication, trust, history
 and workspace tools remain under their existing owners. GUI launches have a
 restricted PATH: use the runtime owner's documented absolute overrides
-`MINIPI_NODE_PATH`, `MINIPI_PI_PATH`, `MINIPI_PI_SDK_PATH` (`PI_PACKAGE_DIR` alias)
+`OCTARIUM_NODE_PATH`, `OCTARIUM_PI_PATH`, `OCTARIUM_PI_SDK_PATH` (`PI_PACKAGE_DIR` alias)
 when discovery cannot find the installation. Set those in the GUI launch environment,
 not only an interactive shell profile. Do not point CLI and SDK at different Pi
 installations. A clean machine without Node/Pi can install/open the UI, but agent
@@ -38,16 +38,16 @@ python3 -m unittest discover -s packaging -p 'test_*.py' -v
 python3 packaging/distribute.py
 ```
 
-The command executes `cargo build --profile dist --locked --bin minipi-ui`, derives the
+The command executes `cargo build --profile dist --locked --bin octarium-ui`, derives the
 version from Cargo.toml, and stages only explicitly named build inputs. No home
 folders, credentials, sessions, external Pi or plugins are copied. Outputs are fixed
-under `target/distribution/minipi-only/{darwin-arm64,linux-x64}`. Existing stage
+under `target/distribution/octarium-only/{darwin-arm64,linux-x64}`. Existing stage
 directories cause failure; archive or remove that **specific generated directory**
 before rebuilding. No environment variable controls a deletion target.
 `build-provenance.json` records commit/dirty state, Rust version and Cargo.lock hash;
 `SHA256SUMS` hashes completed installers, and layout checksums describe staged files.
 Cargo dependency license metadata and available upstream notice files are shipped
-under app Resources/licenses or /usr/share/doc/minipi-ui/licenses. The inventory
+under app Resources/licenses or /usr/share/doc/octarium-ui/licenses. The inventory
 includes workspace/development graph entries and is not an exact linked-binary SBOM.
 This repository has no top-level LICENSE; confirm project redistribution rights
 and dependency notice completeness before public publication.
@@ -55,17 +55,17 @@ Integrity hashes alone do not authenticate a publisher. Native packaging is repe
 from locked Rust sources but installers are not promised byte-for-byte reproducible
 (signatures, filesystem metadata and DMG/AppImage tools can include timestamps).
 
-macOS produces `MiniPi.app` and `MiniPi-<version>-macos-arm64-unsigned.dmg`.
-Its executable is `Contents/MacOS/minipi-ui`; there is **no runtime directory**.
+macOS produces `Octarium.app` and `Octarium-<version>-macos-arm64-unsigned.dmg`.
+Its executable is `Contents/MacOS/octarium-ui`; there is **no runtime directory**.
 The unsigned label means an ad-hoc signature for internal use, not Developer ID
-or Gatekeeper approval. Bundle identifier `dev.minipi.ui` is provisional; the app
+or Gatekeeper approval. Bundle identifier `dev.octarium.ui` is provisional; the app
 currently uses the platform's generic app icon. The declared macOS 13 floor is a
 candidate, not oldest-OS validation. A signing identity and final publisher/icon
 must be confirmed before public distribution.
 
-Linux produces `MiniPi-<version>-linux-x86_64.deb` and `.AppImage`. DEB installs the
-real binary at `/usr/lib/minipi-ui/minipi-ui`, relative symlink at
-`/usr/bin/minipi-ui`, desktop entry and scalable icon under `/usr/share`. AppImage
+Linux produces `Octarium-<version>-linux-x86_64.deb` and `.AppImage`. DEB installs the
+real binary at `/usr/lib/octarium-ui/octarium-ui`, relative symlink at
+`/usr/bin/octarium-ui`, desktop entry and scalable icon under `/usr/share`. AppImage
 uses the same private executable location inside a relocatable AppDir; AppRun
 preserves argv, spaces and the desktop process environment. Neither format supplies
 Node/Pi. `dpkg-shlibdeps` derives linked dependencies from the actual native build;
@@ -83,19 +83,19 @@ the macOS implementation host.
 
 ## Signing, installation and upgrades
 
-To use existing credentials in the macOS keychain, set `MINIPI_SIGN_IDENTITY` to
+To use existing credentials in the macOS keychain, set `OCTARIUM_SIGN_IDENTITY` to
 a Developer ID Application identity. The script signs Mach-O files from the inside
 out with Hardened Runtime and secure timestamps, then signs the app. There is no
-embedded Node/JIT entitlement. Set `MINIPI_NOTARY_PROFILE` to an existing
+embedded Node/JIT entitlement. Set `OCTARIUM_NOTARY_PROFILE` to an existing
 `notarytool` keychain profile to submit the DMG, wait for success and staple it.
 No credentials are checked in. The separate protected formal CI provisions temporary
 credentials; see the [formal macOS release runbook](macos-release.md). Signed-but-not-notarized builds
 are labeled `signed`; do not infer notarization from the name. This optional path
 requires separate credentialed native acceptance and Gatekeeper/quarantine testing.
 
-Mount the DMG and drag MiniPi to Applications. Close MiniPi and its agent processes
+Mount the DMG and drag Octarium to Applications. Close Octarium and its agent processes
 before replacing the app; install a newer DEB via the package manager, or replace
-the AppImage file. These manual upgrades replace MiniPi only. Node/Pi/plugin
+the AppImage file. These manual upgrades replace Octarium only. Node/Pi/plugin
 upgrades remain the user's responsibility. Existing UI metadata, drafts, Pi config,
 credentials and sessions retain their existing locations. Uninstall removes app
 files; deleting user state requires a separate explicit action. Verify upgrades
@@ -126,7 +126,7 @@ The initial pinned-runtime spike under `target/distribution/darwin-arm64` is obs
 and is excluded from all current artifact paths/uploads; do not distribute it.
 
 On the implementation host (macOS 27.0 arm64), the locked release build and
-MiniPi-only app/DMG assembly passed. The DMG was mounted read-only; installed app
+Octarium-only app/DMG assembly passed. The DMG was mounted read-only; installed app
 layout, ad-hoc signature and image/artifact checksums passed. Five packaging tests,
 Python compilation and Ruff E/F/I checks passed. This does not establish GUI agent
 behavior, macOS 13 compatibility, signing/notarization or native Linux acceptance.

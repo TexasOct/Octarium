@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_service::LocalBackendWorker;
-use minipi_sessions::service::WorkerJob;
+use octarium_service::LocalBackendWorker;
+use octarium_sessions::service::WorkerJob;
 
 use super::{
     CommandFeedback, DrainResult, SessionController, SessionId,

@@ -17,12 +17,12 @@ fn producer_resolution_retires_only_matching_current_extension_version() {
             .lock()
             .unwrap()
             .neutral_events
-            .push(minipi_agent_protocol::AgentEnvelope {
+            .push(octarium_agent_protocol::AgentEnvelope {
                 session_id: key.session.clone(),
                 generation,
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
-                kind: minipi_agent_protocol::AgentEvent::Session(
-                    minipi_domain::session::event::SessionEvent::ExtensionRequestResolved {
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
+                kind: octarium_agent_protocol::AgentEvent::Session(
+                    octarium_domain::session::event::SessionEvent::ExtensionRequestResolved {
                         id: id.into(),
                     },
                 ),
@@ -57,7 +57,7 @@ fn producer_resolution_retires_only_matching_current_extension_version() {
         &lease,
         version,
         "dialog",
-        minipi_api::commands::ExtensionAnswer::Confirm(true),
+        octarium_api::commands::ExtensionAnswer::Confirm(true),
     );
     h.worker.inner.run_once();
     assert_eq!(extension_error(&late), ErrorCode::Rejected);

@@ -1,4 +1,4 @@
-use minipi_domain::session::message::{
+use octarium_domain::session::message::{
     ExtensionMethod, ExtensionNotificationLevel, ExtensionRequest,
 };
 use serde::{Deserialize, Deserializer, Serialize};

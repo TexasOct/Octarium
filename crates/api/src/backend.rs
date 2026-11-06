@@ -14,7 +14,7 @@ pub trait Backend: Send + Sync {
     fn permission_consumer(
         &self,
         _workspace: &WorkspaceKey,
-    ) -> Result<minipi_domain::session::permission::PermissionConsumerGuard, BackendError> {
+    ) -> Result<octarium_domain::session::permission::PermissionConsumerGuard, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "permission response consumer unavailable",
@@ -25,9 +25,9 @@ pub trait Backend: Send + Sync {
     /// clients never encode Pi commands. Remote adapters may refuse this seam.
     fn new_subagent_inspection(
         &self,
-        _target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        _target: octarium_domain::session::subagents::SubagentInspectionTarget,
         _lines: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "inspection request producer unavailable",
@@ -35,9 +35,9 @@ pub trait Backend: Send + Sync {
     }
     fn new_subagent_steering(
         &self,
-        _target: minipi_domain::session::subagents::observation::ObservationTarget,
+        _target: octarium_domain::session::subagents::observation::ObservationTarget,
         _text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
         Err(BackendError::new(
             ErrorCode::Unsupported,
@@ -48,17 +48,17 @@ pub trait Backend: Send + Sync {
     fn new_subagent_inspection_for(
         &self,
         _owner: &SessionKey,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
         self.new_subagent_inspection(target, lines)
     }
     fn new_subagent_steering_for(
         &self,
         _owner: &SessionKey,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
         self.new_subagent_steering(target, text)
     }

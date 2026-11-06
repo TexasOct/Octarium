@@ -18,7 +18,7 @@ use gpui_kit::{
     div,
     test::TestWindowExt as _,
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     DockAction, DockActions, DockHost, DockTabStrip, PanelKey, PanelKind, PanelPresentation,
     PanelRegistration, PanelRegistry,
 };
@@ -59,7 +59,7 @@ impl Render for Owner {
             .v_flex()
             .child(
                 div()
-                    .h(minipi_component::pane_tabs::PANE_CONTROL_HEIGHT)
+                    .h(octarium_component::pane_tabs::PANE_CONTROL_HEIGHT)
                     .child(self.strip.clone()),
             )
             .child(div().flex_1().min_h_0().child(self.host.mount()))
@@ -75,7 +75,7 @@ fn registration(
 ) -> (PanelKey, PanelRegistration) {
     let key = PanelKey::new(
         host.registry().scope(),
-        PanelKind::new("minipi.sample.v1").unwrap(),
+        PanelKind::new("octarium.sample.v1").unwrap(),
         label,
     )
     .unwrap();
@@ -108,16 +108,16 @@ fn harness_with_close(
             let mut registry = PanelRegistry::default();
             registry
                 .register_kind(
-                    PanelKind::new("minipi.sample.v1").unwrap(),
+                    PanelKind::new("octarium.sample.v1").unwrap(),
                     "Sample",
                     |scope, value| {
                         PanelKey::new(
                             scope,
-                            PanelKind::new("minipi.sample.v1")?,
+                            PanelKind::new("octarium.sample.v1")?,
                             value["id"].as_str().ok_or("id")?,
                         )
                     },
-                    |key| Ok(json!({"kind":"minipi.sample.v1","id":key.id()})),
+                    |key| Ok(json!({"kind":"octarium.sample.v1","id":key.id()})),
                 )
                 .unwrap();
             let actions = DockActions::new(
@@ -263,8 +263,8 @@ fn close_overlay_does_not_add_width_to_short_or_truncated_titles(cx: &mut TestAp
 #[gpui_kit::test]
 fn long_tab_close_has_a_local_fade_on_hover_and_keyboard_focus(cx: &mut TestAppContext) {
     use gpui_kit::{linear_color_stop, linear_gradient, px, size};
-    use minipi_component::pane_tabs::{PANE_CLOSE_FADE, PANE_CLOSE_WIDTH};
-    use minipi_ui_theme::{AppearancePreference, MaterialTokens, ThemePreset};
+    use octarium_component::pane_tabs::{PANE_CLOSE_FADE, PANE_CLOSE_WIDTH};
+    use octarium_ui_theme::{AppearancePreference, MaterialTokens, ThemePreset};
 
     let (owner, cx) = harness(cx);
     cx.simulate_resize(size(px(1200.), px(700.)));
@@ -295,8 +295,8 @@ fn long_tab_close_has_a_local_fade_on_hover_and_keyboard_focus(cx: &mut TestAppC
     for appearance in [AppearancePreference::Light, AppearancePreference::Dark] {
         for rem in [14., 16., 20.] {
             cx.update(|window, cx| {
-                minipi_ui_theme::register_themes(cx);
-                minipi_ui_theme::apply_theme(ThemePreset::default(), appearance, window, cx);
+                octarium_ui_theme::register_themes(cx);
+                octarium_ui_theme::apply_theme(ThemePreset::default(), appearance, window, cx);
                 gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
                 window.set_rem_size(px(rem));
                 page_focus.focus(window, cx);
@@ -406,7 +406,7 @@ fn the_fade_is_title_area_not_an_expanded_close_target(cx: &mut TestAppContext) 
         window.hover(0usize, cx);
         let tab = window.within("dock-tab-strip").find(0usize).bounds();
         let close = window.find(("framework-tab-close", id)).bounds();
-        let fade_width = minipi_component::pane_tabs::PANE_CLOSE_FADE.to_pixels(window.rem_size());
+        let fade_width = octarium_component::pane_tabs::PANE_CLOSE_FADE.to_pixels(window.rem_size());
         let offset = close.left() - tab.left() - fade_width / 2.;
         assert!(offset > px(0.));
         window.click_at(0usize, point(offset, tab.size.height / 2.), cx);
@@ -445,7 +445,7 @@ fn the_hosted_row_replaces_the_docks_own_copy_of_that_one_row(cx: &mut TestAppCo
         let last = window.within("dock-tab-strip").find(1usize).bounds();
         let create = window.find("new-sample").bounds();
         let menu = window.find("framework-panel-menu").bounds();
-        assert_eq!(create.left() - last.right(), minipi_ui_theme::spacing::XS);
+        assert_eq!(create.left() - last.right(), octarium_ui_theme::spacing::XS);
         assert_eq!(
             menu.right(),
             band.right(),

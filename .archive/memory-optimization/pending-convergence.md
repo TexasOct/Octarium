@@ -143,7 +143,7 @@ keep Git staging untouched, then run main-folder gates. Do not copy the entire
 worktree or merge its inherited input/composer edits. No automatic application
 restart, release launch, commit or push is part of integration.
 
-Evidence: `/tmp/minipi-pending-convergence-20261027/`, with baseline and final
+Evidence: `/tmp/octarium-pending-convergence-20261027/`, with baseline and final
 command logs. Main integration backups/manifests are under
-`/tmp/minipi-memory-integration-20261027/`. These temporary raw receipts can expire;
+`/tmp/octarium-memory-integration-20261027/`. These temporary raw receipts can expire;
 source/tests and this scope record remain reproducible.

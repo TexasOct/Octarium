@@ -10,7 +10,7 @@ use std::{
 };
 
 use adapter::{LaunchContext, ProgramSpec, adapter};
-use minipi_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation};
+use octarium_api::terminal_agents::{TerminalAgentKind, TerminalAgentObservation};
 use tempfile::TempDir;
 
 mod adapter;
@@ -71,7 +71,7 @@ impl PreparedAgent {
 
     /// Restore exactly the persisted session, or fail without launching a fresh CLI.
     pub fn restore(
-        saved: &minipi_api::terminal_agents::TerminalAgentRestore,
+        saved: &octarium_api::terminal_agents::TerminalAgentRestore,
         helper: &Path,
         root: &Path,
     ) -> Result<Self, String> {
@@ -102,7 +102,7 @@ impl PreparedAgent {
         )?;
         prepared
             .environment
-            .push(("MINIPI_RESUME_SESSION_ID".into(), session.id.clone().into()));
+            .push(("OCTARIUM_RESUME_SESSION_ID".into(), session.id.clone().into()));
         prepared.environment.extend(context.environment());
         prepared.restore_context = Some(context);
         prepared.receiver.expect_resume(session.id);
@@ -136,7 +136,7 @@ impl PreparedAgent {
     ) -> Result<Self, String> {
         let behavior = adapter(kind);
         let directory = tempfile::Builder::new()
-            .prefix("minipi-agent-")
+            .prefix("octarium-agent-")
             .tempdir_in("/tmp")
             .map_err(|e| e.to_string())?;
         let socket = directory.path().join("events");
@@ -477,12 +477,12 @@ mod tests {
         assert!(
             pi.environment()
                 .iter()
-                .any(|(key, _)| key == "MINIPI_PI_OBSERVER_SOCKET")
+                .any(|(key, _)| key == "OCTARIUM_PI_OBSERVER_SOCKET")
         );
         assert!(
             pi.environment()
                 .iter()
-                .any(|(key, _)| key == "MINIPI_PI_OBSERVER_TOKEN")
+                .any(|(key, _)| key == "OCTARIUM_PI_OBSERVER_TOKEN")
         );
     }
 

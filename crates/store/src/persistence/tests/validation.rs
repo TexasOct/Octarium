@@ -1,4 +1,4 @@
-use minipi_domain::workspace::WorkspaceId;
+use octarium_domain::workspace::WorkspaceId;
 
 use super::*;
 

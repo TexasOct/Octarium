@@ -4,14 +4,14 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::{BackendId, Capabilities, CommandResult, WorkspaceKey};
-use minipi_domain::{
+use octarium_api::{BackendId, Capabilities, CommandResult, WorkspaceKey};
+use octarium_domain::{
     RuntimeState, SessionId, SessionSummary,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
-use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id};
-use minipi_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
-use minipi_store::{
+use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker, allocate_service_id};
+use octarium_sessions::service::{RuntimeAdapter, RuntimeService, WorkerSpawner};
+use octarium_store::{
     files::{FileServiceAdapter, WorkspaceService},
     persistence::{DraftStore, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
@@ -24,13 +24,13 @@ struct Trace {
 }
 pub struct Runtime(Arc<Mutex<Trace>>);
 impl RuntimeAdapter for Runtime {
-    fn status(&self, _: &SessionId) -> minipi_agent_protocol::AgentStatus {
-        minipi_agent_protocol::AgentStatus::NotRunning
+    fn status(&self, _: &SessionId) -> octarium_agent_protocol::AgentStatus {
+        octarium_agent_protocol::AgentStatus::NotRunning
     }
     fn start(
         &mut self,
-        _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        _request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         self.0.lock().unwrap().starts += 1;
         panic!("opening a fresh retained view must not start a runtime")
@@ -38,26 +38,26 @@ impl RuntimeAdapter for Runtime {
     fn send(
         &mut self,
         _: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
         self.0
             .lock()
             .unwrap()
             .commands
-            .push(minipi_pi::agent::commands::encode_intent(command)?);
+            .push(octarium_pi::agent::commands::encode_intent(command)?);
         panic!("no-prompt retained view must not dispatch transport commands")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
-    ) -> Result<(), minipi_agent_protocol::AgentCommandError> {
+        _: octarium_agent_protocol::ExtensionReply,
+    ) -> Result<(), octarium_agent_protocol::AgentCommandError> {
         panic!("no extension request was issued")
     }
-    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent_protocol::AgentStopOutcome {
+    fn stop(&mut self, _: &SessionId, _: Duration) -> octarium_agent_protocol::AgentStopOutcome {
         panic!("no runtime was attached")
     }
-    fn poll(&mut self) -> Vec<minipi_agent_protocol::AgentEnvelope> {
+    fn poll(&mut self) -> Vec<octarium_agent_protocol::AgentEnvelope> {
         vec![]
     }
 }
@@ -113,7 +113,7 @@ impl Fixture {
             Runtime(trace.clone()),
             WorkerSpawner::threaded(),
             sessions,
-            std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
+            std::sync::Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
         );
         let files = FileServiceAdapter::new(
             WorkspaceService::for_workspace(project.id.as_path(), workspace.workspace.clone())
@@ -133,7 +133,7 @@ impl Fixture {
                     workspace_registry: true,
                     request_capacity: std::num::NonZeroUsize::new(256).unwrap(),
                     subscription_capacity: std::num::NonZeroUsize::new(256).unwrap(),
-                    lifetime: minipi_api::LocalLifetimePolicy::desktop(),
+                    lifetime: octarium_api::LocalLifetimePolicy::desktop(),
                 },
                 offline_reader: Arc::new(|_| {
                     serde_json::from_value(serde_json::json!({"models":[],"capabilities":[],"default":{"model":null,"thinking":null}})).map_err(|e| e.to_string())

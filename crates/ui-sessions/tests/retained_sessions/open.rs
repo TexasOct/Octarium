@@ -1,5 +1,5 @@
-use minipi_domain::{SessionId, session::DraftMode};
-use minipi_ui_sessions::OpenResult;
+use octarium_domain::{SessionId, session::DraftMode};
+use octarium_ui_sessions::OpenResult;
 
 use super::*;
 
@@ -9,8 +9,8 @@ fn public_retained_open_preserves_selected_composer_focus_range_and_existing_sta
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let mut fixture = Fixture::new();
     let handle =
@@ -90,7 +90,7 @@ fn public_retained_open_preserves_selected_composer_focus_range_and_existing_sta
             assert_eq!(
                 handle.open_retained(
                     summary,
-                    Some(minipi_api::commands::SessionInitialState {
+                    Some(octarium_api::commands::SessionInitialState {
                         agent: None,
                         name: Some("must not replace".into()),
                         model: None,

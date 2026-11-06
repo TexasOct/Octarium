@@ -21,7 +21,7 @@ fn navigation_away_invalidates_pending_creation_before_late_admission_failure(
         resources.inner.spy.lock().unwrap().held_admission = Some(held.clone());
         let project = resources.inner.workspaces.projects[0].id.clone();
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::NewWorkspace(project),
+            octarium_ui_workspace::navigation::NavigationIntent::NewWorkspace(project),
             window,
             cx,
         );
@@ -42,7 +42,7 @@ fn navigation_away_invalidates_pending_creation_before_late_admission_failure(
     });
     root.update_in(visual, |root, window, cx| {
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
+            octarium_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
                 WorkspaceId::parse("second").unwrap(),
             ),
             window,
@@ -70,7 +70,7 @@ fn navigation_away_invalidates_pending_creation_before_late_admission_failure(
             !root
                 .catalog
                 .sessions
-                .contains_key(&minipi_domain::SessionId::new("created"))
+                .contains_key(&octarium_domain::SessionId::new("created"))
         );
     });
     visual.update(|window, _| assert!(window.try_find("workspace-create").is_none()));

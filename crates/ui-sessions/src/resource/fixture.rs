@@ -5,21 +5,21 @@
 //! This fixture has no worker, runtime attachment or transport receipt control.
 
 use gpui_kit::{AppContext, Entity};
-use minipi_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor};
-use minipi_domain::workspace::WorkspaceId;
+use octarium_api::{BackendId, ServiceId, SessionKey, WorkspaceKey, identity::EventCursor};
+use octarium_domain::workspace::WorkspaceId;
 
 use super::SessionResource;
 use crate::domain::SessionSummary;
 
 pub(crate) struct PresentationSource {
-    pub(crate) resource: minipi_sessions::SessionResource,
+    pub(crate) resource: octarium_sessions::SessionResource,
     key: SessionKey,
     service: ServiceId,
     revision: u64,
-    pub(crate) input_capabilities: Option<minipi_api::snapshots::InputCapabilities>,
+    pub(crate) input_capabilities: Option<octarium_api::snapshots::InputCapabilities>,
     pub(crate) session_settings_required: bool,
     pub(crate) agent: Option<String>,
-    pub(crate) agents: Vec<minipi_api::snapshots::AgentOption>,
+    pub(crate) agents: Vec<octarium_api::snapshots::AgentOption>,
 }
 
 impl PresentationSource {
@@ -34,12 +34,12 @@ impl PresentationSource {
                 session: summary.id.clone(),
             },
             service: ServiceId { backend, epoch: 1 },
-            resource: minipi_sessions::SessionResource::new(summary),
+            resource: octarium_sessions::SessionResource::new(summary),
             revision: 0,
             // This fixture's historical queue tests model a fully capable agent.
             // Capability-limited tests replace this explicit observation.
             input_capabilities: Some(
-                minipi_api::snapshots::InputCapabilities::new(true, true, true)
+                octarium_api::snapshots::InputCapabilities::new(true, true, true)
                     .with_settings(true, true),
             ),
             session_settings_required: false,
@@ -50,7 +50,7 @@ impl PresentationSource {
 
     pub(crate) fn publish(&mut self, target: &Entity<SessionResource>, cx: &mut impl AppContext) {
         self.revision = self.revision.checked_add(1).unwrap();
-        let mut snapshot = minipi_service::session_snapshot(
+        let mut snapshot = octarium_service::session_snapshot(
             &self.resource,
             &self.key,
             &self.service,

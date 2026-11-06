@@ -1,5 +1,5 @@
 //! Absolute, bounded usage observations, independent of transcript capacity.
-use minipi_domain::session::usage::{TokenUsage, UsageObservation, UsageSnapshot};
+use octarium_domain::session::usage::{TokenUsage, UsageObservation, UsageSnapshot};
 use sha2::{Digest, Sha256};
 
 use super::*;

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use minipi_domain::session::permission::PermissionConsumer;
+use octarium_domain::session::permission::PermissionConsumer;
 
 use super::*;
 

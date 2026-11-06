@@ -8,12 +8,12 @@ use gpui_kit::{
     div, px, size,
     test::TestWindowExt as _,
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     DockAction, DockActions, DockHost, PanelKey, PanelKind, PanelPresentation, PanelRegistration,
     PanelRegistry,
 };
-use minipi_ui_shell::{DrawerPane, ShellLabels, ShellPanelPreferences, ShellSlots, ShellView};
-use minipi_ui_theme::{AppearancePreference, ThemePreset};
+use octarium_ui_shell::{DrawerPane, ShellLabels, ShellPanelPreferences, ShellSlots, ShellView};
+use octarium_ui_theme::{AppearancePreference, ThemePreset};
 
 struct Page(FocusHandle);
 impl Focusable for Page {
@@ -31,7 +31,7 @@ impl Render for Page {
 fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let retained = Rc::new(RefCell::new(None));
@@ -40,7 +40,7 @@ fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppC
     let captured_shell = shell_slot.clone();
     let (_, cx) = cx.add_window_view(move |window, cx| {
         let mut registry = PanelRegistry::default();
-        let kind = PanelKind::new("minipi.band.v1").unwrap();
+        let kind = PanelKind::new("octarium.band.v1").unwrap();
         registry
             .register_kind(
                 kind.clone(),
@@ -48,11 +48,11 @@ fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppC
                 |scope, value| {
                     PanelKey::new(
                         scope,
-                        PanelKind::new("minipi.band.v1")?,
+                        PanelKind::new("octarium.band.v1")?,
                         value["id"].as_str().ok_or("id")?,
                     )
                 },
-                |key| Ok(serde_json::json!({"kind":"minipi.band.v1", "id":key.id()})),
+                |key| Ok(serde_json::json!({"kind":"octarium.band.v1", "id":key.id()})),
             )
             .unwrap();
         let key = PanelKey::new(registry.scope(), kind, "page").unwrap();
@@ -123,7 +123,7 @@ fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppC
             while opened < tab_count {
                 let key = PanelKey::new(
                     host.registry().scope(),
-                    PanelKind::new("minipi.band.v1").unwrap(),
+                    PanelKind::new("octarium.band.v1").unwrap(),
                     format!("page-{opened}"),
                 )
                 .unwrap();
@@ -147,7 +147,7 @@ fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppC
                     for choice in [DrawerPane::Files, DrawerPane::Subagents] {
                         shell.update(cx, |shell, cx| shell.select_drawer(choice, cx));
                         cx.update(|window, cx| {
-                            minipi_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
+                            octarium_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
                             Theme::update(cx, |theme| theme.font_size = px(rem));
                             window.set_rem_size(px(rem));
                             window.render_frame(cx);
@@ -175,13 +175,13 @@ fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppC
                             let drop = window.find("tab-bar-empty-space").bounds();
                             assert_eq!(
                                 action.left() - viewport.right(),
-                                minipi_ui_theme::spacing::XS,
+                                octarium_ui_theme::spacing::XS,
                                 "primary follows the tab viewport with the shared gap"
                             );
                             if last_tab.right() <= viewport.right() {
                                 assert_eq!(
                                     action.left() - last_tab.right(),
-                                    minipi_ui_theme::spacing::XS,
+                                    octarium_ui_theme::spacing::XS,
                                     "primary follows the last fitting tab"
                                 );
                             }

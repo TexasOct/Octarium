@@ -4,11 +4,11 @@ use std::{
     sync::Arc,
 };
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, ModelCatalogReader,
     NativeSessionRef, SavedHistory, SavedOpening, SavedSession,
 };
-use minipi_domain::SessionId;
+use octarium_domain::SessionId;
 
 #[derive(Clone)]
 pub struct PiCatalog {
@@ -81,7 +81,7 @@ fn header(
 impl AgentCatalog for PiCatalog {
     fn validate_identity(
         &self,
-        identity: &minipi_agent_protocol::NativeSessionIdentity,
+        identity: &octarium_agent_protocol::NativeSessionIdentity,
     ) -> Result<(), AgentCatalogError> {
         let path = file(&identity.locator)?;
         if identity.authority.is_some()
@@ -103,15 +103,15 @@ impl AgentCatalog for PiCatalog {
     }
     fn execution_source(
         &self,
-        request: &minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<Option<minipi_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
+        request: &octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<Option<octarium_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
         // Never reinterpret a foreign handle as a fresh Pi session.
         request
             .resume
             .as_ref()
             .map(|native| {
                 file(native).map(|path| {
-                    minipi_agent_protocol::catalog::ExecutionSource::File(path.to_path_buf())
+                    octarium_agent_protocol::catalog::ExecutionSource::File(path.to_path_buf())
                 })
             })
             .transpose()
@@ -181,7 +181,7 @@ impl AgentCatalog for PiCatalog {
     fn source_identity(
         &self,
         prefix: &[u8],
-    ) -> Result<minipi_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
         let raw: serde_json::Value = serde_json::from_slice(prefix).map_err(corrupt)?;
         if !raw.is_object() {
             return Err(corrupt("session header is not an object"));
@@ -200,7 +200,7 @@ impl AgentCatalog for PiCatalog {
             .map(PathBuf::from)
             .filter(|cwd| cwd.is_absolute())
             .ok_or_else(|| corrupt("missing absolute session cwd"))?;
-        Ok(minipi_agent_protocol::catalog::SavedSourceIdentity {
+        Ok(octarium_agent_protocol::catalog::SavedSourceIdentity {
             session: SessionId::new(id),
             workspace,
             format_version: header.version,
@@ -286,19 +286,19 @@ impl AgentCatalog for PiCatalog {
         expected: &SessionId,
         native: &NativeSessionRef,
         bytes: &[u8],
-    ) -> Result<minipi_agent_protocol::CapturedHistorySource, AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::CapturedHistorySource, AgentCatalogError> {
         file(native)?;
         let (recorded_workspace, format_version) = header(workspace, expected, bytes, true)?;
-        Ok(minipi_agent_protocol::CapturedHistorySource {
+        Ok(octarium_agent_protocol::CapturedHistorySource {
             recorded_workspace,
             format_version,
         })
     }
     fn retained_history(
         &self,
-        entries: &[minipi_domain::session::history::EntryMeta],
+        entries: &[octarium_domain::session::history::EntryMeta],
         leaf: Option<String>,
-    ) -> Result<minipi_domain::session::history::HistoryBatch, AgentCatalogError> {
+    ) -> Result<octarium_domain::session::history::HistoryBatch, AgentCatalogError> {
         Ok(crate::history::entry::decode_history_batch(
             serde_json::json!({ "entries": entries.iter().map(|entry| entry.raw.clone()).collect::<Vec<_>>(), "leafId": leaf }),
         ))
@@ -309,7 +309,7 @@ impl AgentCatalog for PiCatalog {
         native: &NativeSessionRef,
         bytes: &[u8],
         execution_leaf: Option<&str>,
-    ) -> Result<minipi_domain::session::history::HistoryBatch, AgentCatalogError> {
+    ) -> Result<octarium_domain::session::history::HistoryBatch, AgentCatalogError> {
         let path = native.as_file().ok_or(AgentCatalogError::Unsupported)?;
         let records =
             crate::history::saved::read_saved_snapshot_records(expected, bytes).map_err(io)?;
@@ -346,7 +346,7 @@ impl From<crate::offline::OfflineSettings> for ModelCatalog {
             capabilities: value
                 .capabilities
                 .into_iter()
-                .map(|c| minipi_agent_protocol::ModelCapabilities {
+                .map(|c| octarium_agent_protocol::ModelCapabilities {
                     model: c.model.into(),
                     levels: c.levels.into_iter().map(Into::into).collect(),
                     default_thinking: c.default_thinking.into(),
@@ -354,7 +354,7 @@ impl From<crate::offline::OfflineSettings> for ModelCatalog {
                     virtual_model: c.is_virtual,
                 })
                 .collect(),
-            default: minipi_agent_protocol::ModelDefaults {
+            default: octarium_agent_protocol::ModelDefaults {
                 model: value.default.model.map(Into::into),
                 thinking: value.default.thinking.map(Into::into),
             },

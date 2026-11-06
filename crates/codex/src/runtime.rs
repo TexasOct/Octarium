@@ -10,8 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::{intent::ExtensionAnswer, *};
-use minipi_domain::SessionId;
+use octarium_agent_protocol::{intent::ExtensionAnswer, *};
+use octarium_domain::SessionId;
 
 use crate::CodexConfig;
 
@@ -377,7 +377,7 @@ pub struct CodexHost {
     generations: HashMap<SessionId, Generation>,
     started_sessions: HashSet<SessionId>,
     sink: Arc<Sink>,
-    identities: HashMap<SessionId, minipi_logging::LogContext>,
+    identities: HashMap<SessionId, octarium_logging::LogContext>,
     receipt: u64,
 }
 impl CodexHost {
@@ -435,7 +435,7 @@ impl CodexHost {
     }
 }
 impl AgentRuntimeHost for CodexHost {
-    fn bind_session_identity(&mut self, session: &SessionId, context: minipi_logging::LogContext) {
+    fn bind_session_identity(&mut self, session: &SessionId, context: octarium_logging::LogContext) {
         self.identities.insert(session.clone(), context);
     }
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {

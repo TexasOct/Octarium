@@ -11,9 +11,9 @@ Use the parent's [ownership contract](../10-04-workspace-remote-refactor/researc
 | ID | Depends on | Owner and write scope | Gate |
 | --- | --- | --- | --- |
 | S0-C | T3-G | I: SSH profile/probe/install/enrollment/tunnel interfaces, credential-store binding and deployment contract | Reviewed host/architecture/artifact trust, first-contact UX, user-service fallback, credential revocation and active-session upgrade/rollback policy |
-| S1-H | S0-C | SSH access worker: minipi-ssh profile.rs/probe.rs/diagnostics.rs and trust/probe fixtures | Actual isolated OpenSSH agent/profile/ProxyJump, known/new/changed host identity and prerequisite probe; no forwarded/copied private keys |
-| S1-I | S0-C | Installer worker: minipi-ssh install.rs and installer/service fixtures using frozen probe/artifact doubles | Verified pinned staging, separate binary/config/data/log paths, user-service activation, interrupted transfer/upgrade and rollback with data/session outcomes preserved |
-| S2-E | S1-H, S1-I | Enrollment/tunnel worker: minipi-ssh credentials.rs/tunnel.rs and composed SSH TCP tests | Actual verified SSH install/enrollment/readiness and loopback TCP/TLS identity; tunnel teardown/port conflict/reconnect; secrets absent from logs/command text/metadata |
+| S1-H | S0-C | SSH access worker: octarium-ssh profile.rs/probe.rs/diagnostics.rs and trust/probe fixtures | Actual isolated OpenSSH agent/profile/ProxyJump, known/new/changed host identity and prerequisite probe; no forwarded/copied private keys |
+| S1-I | S0-C | Installer worker: octarium-ssh install.rs and installer/service fixtures using frozen probe/artifact doubles | Verified pinned staging, separate binary/config/data/log paths, user-service activation, interrupted transfer/upgrade and rollback with data/session outcomes preserved |
+| S2-E | S1-H, S1-I | Enrollment/tunnel worker: octarium-ssh credentials.rs/tunnel.rs and composed SSH TCP tests | Actual verified SSH install/enrollment/readiness and loopback TCP/TLS identity; tunnel teardown/port conflict/reconnect; secrets absent from logs/command text/metadata |
 | S3-I | S2-E | I: SSH public facade/desktop connection_profiles registration, credential-store binding and setup flow | Actual desktop setup/tunnel actions report trust/prerequisite/install/upgrade failures and preserve LocalBackend/direct profiles; concrete deployment preview available |
 | S4-G | S3-I | I: isolated-host SSH acceptance and child evidence | All AC-S1-AC-S6 with actual OpenSSH/service behavior; SSH TCP tunnel accepted independently; QUIC integration deferred to F0-G |
 
@@ -26,8 +26,8 @@ Keep a concrete destination/artifact/action preview before any separately author
 ## Planned checks
 
 ```bash
-cargo check -p minipi-ssh --all-targets --locked
-cargo test -p minipi-ssh --all-targets --locked
+cargo check -p octarium-ssh --all-targets --locked
+cargo test -p octarium-ssh --all-targets --locked
 cargo test --workspace --all-targets --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

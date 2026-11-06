@@ -88,7 +88,7 @@ class ReleaseGates(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(os.chdir, previous)
         Path("Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
-        desktop = Path("apps/minipi-desktop")
+        desktop = Path("apps/octarium-desktop")
         desktop.mkdir(parents=True)
         (desktop / "Cargo.toml").write_text("[package]\nversion.workspace = true\n")
         env = {
@@ -128,7 +128,7 @@ class ReleaseGates(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         path = Path("release-candidate")
         path.mkdir()
-        dmg = "MiniPi-0.1.0-macos-arm64-signed.dmg"
+        dmg = "Octarium-0.1.0-macos-arm64-signed.dmg"
         (path / dmg).write_bytes(b"fixture")
         digest = hashlib.sha256(b"fixture").hexdigest()
         provenance = {
@@ -142,7 +142,7 @@ class ReleaseGates(unittest.TestCase):
         }
         (path / "build-provenance.json").write_text(json.dumps(provenance))
         (path / "SHA256SUMS").write_text(f"{digest}  {dmg}\n")
-        (path / "MiniPi.app-SHA256SUMS").write_text("fixture")
+        (path / "Octarium.app-SHA256SUMS").write_text("fixture")
         (path / "notary-submit.json").write_text('{"status":"Accepted","id":"id"}')
         (path / "notary-log.json").write_text("{}")
         with patch.dict(

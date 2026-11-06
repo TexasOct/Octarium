@@ -14,7 +14,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use minipi_api::BackendId;
+use octarium_api::BackendId;
 
 use super::{
     activation::{ActivationV1, SplitStorePaths, valid_generation_name},
@@ -99,7 +99,7 @@ pub fn plan_generation(
         syntax_themes: Default::default(),
         fonts: Default::default(),
         active_workspace: source.active_workspace.clone().map(|workspace| {
-            minipi_api::WorkspaceKey {
+            octarium_api::WorkspaceKey {
                 backend: backend_id.clone(),
                 workspace,
             }

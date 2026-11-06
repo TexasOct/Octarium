@@ -10,7 +10,7 @@ fn directory(f: &Fixture) -> AgentDirectory {
     registry
         .register(
             AgentRegistration::new(fake.clone(), fake).with_catalog(Arc::new(
-                minipi_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
+                octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
                     Ok(ModelCatalog::default())
                 })),
             )),
@@ -70,7 +70,7 @@ fn legacy_file_adopts_native_header_only_after_current_opening_acceptance() {
                 let another = SessionId::new("another-local");
                 directory.bind(&another).unwrap();
                 f.registry
-                    .confirm_session_binding(minipi_store::persistence::SessionBinding::new(
+                    .confirm_session_binding(octarium_store::persistence::SessionBinding::new(
                         another,
                         f.workspace.workspace.clone(),
                         AgentKey::new("first"),

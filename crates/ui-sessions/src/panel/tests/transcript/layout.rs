@@ -11,7 +11,7 @@ fn inactive_panel_suspends_row_projection_but_keeps_model_state(cx: &mut TestApp
         assert_eq!(
             presentation_source.resource.route_runtime_event(
                 (RuntimeEvent {
-                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                    observation: octarium_agent_protocol::AgentObservation::synthetic(),
                     session_id,
                     generation: 1,
                     kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(
@@ -444,10 +444,10 @@ fn short_panel_keeps_single_frame_composer_visible_below_shrinking_transcript(
 fn informational_rows_have_inline_content_without_standalone_title_lines(cx: &mut TestAppContext) {
     let (mut presentation_source, r, p, cx) = setup_source(cx, 0);
     let mut items: Vec<_> = [
-        minipi_domain::session::message::ExtensionNotificationLevel::Info,
-        minipi_domain::session::message::ExtensionNotificationLevel::Warning,
-        minipi_domain::session::message::ExtensionNotificationLevel::Error,
-        minipi_domain::session::message::ExtensionNotificationLevel::Unknown("custom".into()),
+        octarium_domain::session::message::ExtensionNotificationLevel::Info,
+        octarium_domain::session::message::ExtensionNotificationLevel::Warning,
+        octarium_domain::session::message::ExtensionNotificationLevel::Error,
+        octarium_domain::session::message::ExtensionNotificationLevel::Unknown("custom".into()),
     ]
     .into_iter()
     .enumerate()
@@ -635,14 +635,14 @@ fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppCont
         (
             TimelineItem::Notification {
                 message: "Auto-compacted context during team run".into(),
-                level: minipi_domain::session::message::ExtensionNotificationLevel::Info,
+                level: octarium_domain::session::message::ExtensionNotificationLevel::Info,
             },
             false,
         ),
         (
             TimelineItem::Notification {
                 message: "Auto-compacted context during team run，保留完整信息。".repeat(12),
-                level: minipi_domain::session::message::ExtensionNotificationLevel::Info,
+                level: octarium_domain::session::message::ExtensionNotificationLevel::Info,
             },
             false,
         ),
@@ -663,7 +663,7 @@ fn tools_and_direct_information_share_icon_and_text_columns(cx: &mut TestAppCont
         (
             TimelineItem::Notification {
                 message: "complete warning detail ".repeat(12),
-                level: minipi_domain::session::message::ExtensionNotificationLevel::Warning,
+                level: octarium_domain::session::message::ExtensionNotificationLevel::Warning,
             },
             false,
         ),

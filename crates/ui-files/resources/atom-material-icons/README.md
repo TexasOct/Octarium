@@ -58,7 +58,7 @@ extensions use the longest match; unknown names use the upstream `file` and
 and listed in `manifest.json`: `groovyfile`, and the `empty`, `profile`,
 `plastic`, `skeleton`, `zod` folder pairs.
 
-MiniPi does not implement the extension's user-customizable icon packs, opacity
+Octarium does not implement the extension's user-customizable icon packs, opacity
 or saturation filters, product icons, or language-ID associations (the tree has
 filenames, not editor language identities).
 
@@ -66,9 +66,9 @@ filenames, not editor language identities).
 
 `IconAssets` resolves the first existing `index.json` from:
 
-1. `$MINIPI_ATOM_ICON_DIR` — an explicit theme directory;
-2. `$MINIPI_UI_DATA_DIR/atom-material-icons/theme`, or the platform equivalent
-   (`~/Library/Application Support/minipi-ui/atom-material-icons/theme` on
+1. `$OCTARIUM_ATOM_ICON_DIR` — an explicit theme directory;
+2. `$OCTARIUM_UI_DATA_DIR/atom-material-icons/theme`, or the platform equivalent
+   (`~/Library/Application Support/octarium-ui/atom-material-icons/theme` on
    macOS, `$XDG_DATA_HOME`/`~/.local/share` on Linux, `%LOCALAPPDATA%` on
    Windows);
 3. the development checkout, `crates/ui-files/resources/atom-material-icons/theme`.
@@ -77,7 +77,7 @@ For a packaged build, install the theme into the user directory:
 
 ```sh
 python3 scripts/import-atom-material-icons.py \
-  --dest "$HOME/Library/Application Support/minipi-ui/atom-material-icons"
+  --dest "$HOME/Library/Application Support/octarium-ui/atom-material-icons"
 ```
 
 Without an installed theme the app still renders: every file uses `core/file`,

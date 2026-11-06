@@ -49,7 +49,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
             assert!(matches!(
                 prompt_outcome(&mut h, prompt.id()),
-                minipi_api::requests::RetainedOutcome::Pending(_)
+                octarium_api::requests::RetainedOutcome::Pending(_)
             ));
             assert_eq!(h.trace.lock().unwrap().start_calls, 0);
             assert_eq!(h.command_count("prompt"), 0);
@@ -72,7 +72,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             }
             assert!(matches!(
                 prompt_outcome(&mut h, prompt.id()),
-                minipi_api::requests::RetainedOutcome::Command(Ok(_))
+                octarium_api::requests::RetainedOutcome::Command(Ok(_))
             ));
             h.drain_runtime();
             let trace = h.trace.lock().unwrap();
@@ -81,7 +81,7 @@ fn first_prompt_rename_cannot_authorize_held_reads() {
             assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
             assert_eq!(
                 trace.starts[0].4.thinking,
-                Some(minipi_agent_protocol::ThinkingLevel::High)
+                Some(octarium_agent_protocol::ThinkingLevel::High)
             );
             drop(trace);
             assert_eq!(h.command_count("prompt"), 1);
@@ -119,7 +119,7 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         "entries":[{"type":"message","id":"advanced","parentId":null,
         "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -142,7 +142,7 @@ fn first_prompt_ready_correlated_history_precedes_unlocked_delivery() {
         if error.code == ErrorCode::StaleRevision)
     );
     assert!(matches!(prompt_outcome(&mut h, prompt.id()),
-        minipi_api::requests::RetainedOutcome::Command(Err(error))
+        octarium_api::requests::RetainedOutcome::Command(Err(error))
             if error.code == ErrorCode::StaleRevision));
     h.drain_runtime();
     assert_eq!(h.command_count("prompt"), before);
@@ -194,7 +194,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
             assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
             assert!(matches!(
                 prompt_outcome(&mut h, prompt.id()),
-                minipi_api::requests::RetainedOutcome::Pending(_)
+                octarium_api::requests::RetainedOutcome::Pending(_)
             ));
             reads.remove(if history_first { 0 } else { 1 }).unwrap()();
             h.worker.inner.pump();
@@ -206,7 +206,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
                 if error.code == ErrorCode::ReadFailed)
             );
             assert!(matches!(prompt_outcome(&mut h, prompt.id()),
-                minipi_api::requests::RetainedOutcome::Command(Err(error))
+                octarium_api::requests::RetainedOutcome::Command(Err(error))
                     if error.code == ErrorCode::ReadFailed));
             h.drain_runtime();
             assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -222,7 +222,7 @@ fn first_prompt_failed_reads_cannot_be_authorized_by_a_failed_rename() {
                 .backend
                 .command(Command::Settings {
                     session: key.clone(),
-                    intent: minipi_api::commands::SettingsIntent::Retry,
+                    intent: octarium_api::commands::SettingsIntent::Retry,
                 })
                 .unwrap();
             h.worker.run_once();
@@ -275,7 +275,7 @@ fn first_prompt_rejects_an_incidental_pre_read_runtime_instead_of_adopting_it() 
         if error.code == ErrorCode::Rejected)
     );
     assert!(matches!(prompt_outcome(&mut h, prompt.id()),
-        minipi_api::requests::RetainedOutcome::Command(Err(error))
+        octarium_api::requests::RetainedOutcome::Command(Err(error))
             if error.code == ErrorCode::Rejected));
     while let Some(read) = reads.pop_front() {
         read();
@@ -329,7 +329,7 @@ fn first_prompt_replaces_a_pre_read_incidental_retry_with_eligible_selection() {
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::High)
+        Some(octarium_agent_protocol::ThinkingLevel::High)
     );
     drop(trace);
     assert_eq!(h.command_count("prompt"), 1);
@@ -352,8 +352,8 @@ fn first_prompt_pending_observers_survive_retention_pressure_and_share_one_start
     assert!(matches!(first.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        minipi_api::requests::RetainedOutcome::Pending(
-            minipi_api::requests::RequestPhase::Executing
+        octarium_api::requests::RetainedOutcome::Pending(
+            octarium_api::requests::RequestPhase::Executing
         )
     ));
     assert_eq!(h.worker.deferred_prompt_version(&key), Some(version));
@@ -369,7 +369,7 @@ fn first_prompt_pending_observers_survive_retention_pressure_and_share_one_start
     assert_eq!(h.command_count("prompt"), 1);
     assert!(matches!(
         prompt_outcome(&mut h, first.id()),
-        minipi_api::requests::RetainedOutcome::Expired
+        octarium_api::requests::RetainedOutcome::Expired
     ));
 }
 
@@ -390,7 +390,7 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
             // The adapter creates a replacement generation; the service still
             // owns its original lease and must refuse the actual send.
             guard
-                .start(minipi_agent_protocol::AgentLaunchRequest {
+                .start(octarium_agent_protocol::AgentLaunchRequest {
                     session: key.session.clone(),
                     workspace: h.project_root.to_path_buf(),
                     storage_root: Some(h._dir.path().join("sessions").to_path_buf()),
@@ -414,7 +414,7 @@ fn first_prompt_delivery_deadline_and_replaced_runtime_report_typed_terminal_out
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
         h.drain_runtime();
         assert_eq!(h.command_count("prompt"), before);
@@ -453,7 +453,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 "entries":[{"type":"message","id":"advanced","parentId":null,
                     "message":{"role":"user","content":"authoritative update"}}],"leafId":"advanced"}});
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: crate::pi::process::RuntimeEventKind::Record(
@@ -470,7 +470,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
                 .backend
                 .command(Command::Settings {
                     session: key.clone(),
-                    intent: minipi_api::commands::SettingsIntent::Refresh,
+                    intent: octarium_api::commands::SettingsIntent::Refresh,
                 })
                 .unwrap();
             h.worker.inner.run_once();
@@ -490,7 +490,7 @@ fn first_prompt_advanced_catalog_and_correlated_history_retire_unsent_ownership(
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
         drop(guard);
         h.drain_runtime();
@@ -524,8 +524,8 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         ));
         assert!(matches!(
             prompt_outcome(&mut h, first.id()),
-            minipi_api::requests::RetainedOutcome::Pending(
-                minipi_api::requests::RequestPhase::Executing
+            octarium_api::requests::RetainedOutcome::Pending(
+                octarium_api::requests::RequestPhase::Executing
             )
         ));
         assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -548,11 +548,11 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         assert_eq!(h.worker.deferred_prompt_version(&key), None);
         assert!(matches!(
             prompt_outcome(&mut h, first.id()),
-            minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            octarium_api::requests::RetainedOutcome::Command(Ok(_))
         ));
         assert!(matches!(
             prompt_outcome(&mut h, duplicate.id()),
-            minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            octarium_api::requests::RetainedOutcome::Command(Ok(_))
         ));
         h.drain_runtime();
         let trace = h.trace.lock().unwrap();
@@ -569,7 +569,7 @@ fn first_prompt_waits_for_both_reads_and_duplicates_share_actual_delivery() {
         assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
         assert_eq!(
             trace.starts[0].4.thinking,
-            Some(minipi_agent_protocol::ThinkingLevel::High)
+            Some(octarium_agent_protocol::ThinkingLevel::High)
         );
         drop(trace);
         assert_eq!(h.command_count("set_session_name"), 0);
@@ -596,8 +596,8 @@ fn first_prompt_captures_a_late_explicit_choice_after_catalog_before_history() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Model(
-                minipi_api::commands::ModelChoice {
+            intent: octarium_api::commands::SettingsIntent::Model(
+                octarium_api::commands::ModelChoice {
                     provider: "p".into(),
                     id: "b".into(),
                 },
@@ -619,7 +619,7 @@ fn first_prompt_captures_a_late_explicit_choice_after_catalog_before_history() {
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "b");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::Off)
+        Some(octarium_agent_protocol::ThinkingLevel::Off)
     );
     drop(trace);
     assert_eq!(h.command_count("prompt"), 1);
@@ -647,13 +647,13 @@ fn first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_sele
         assert_eq!(error.code, ErrorCode::Cancelled);
         assert_eq!(
             error.resource,
-            Some(Box::new(minipi_api::identity::ResourceKey::Session(
+            Some(Box::new(octarium_api::identity::ResourceKey::Session(
                 key.clone()
             )))
         );
         assert!(matches!(
             prompt_outcome(&mut h, handle.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
     }
     for _ in 0..3 {
@@ -671,7 +671,7 @@ fn first_prompt_changed_intent_cancels_old_observers_and_preserves_captured_sele
     assert_eq!(trace.starts[0].4.model.as_ref().unwrap().id, "a");
     assert_eq!(
         trace.starts[0].4.thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::High)
+        Some(octarium_agent_protocol::ThinkingLevel::High)
     );
     assert_eq!(trace.commands.last().unwrap().2["message"], "same");
     drop(trace);
@@ -695,7 +695,7 @@ fn first_prompt_attached_busy_later_drains_and_never_replays_after_acceptance() 
     assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         prompt_outcome(&mut h, prompt.id()),
-        minipi_api::requests::RetainedOutcome::Pending(_)
+        octarium_api::requests::RetainedOutcome::Pending(_)
     ));
     drop(guard);
     h.drain_runtime();
@@ -711,7 +711,7 @@ fn first_prompt_attached_busy_later_drains_and_never_replays_after_acceptance() 
     assert_eq!(h.command_count("prompt"), before + 1);
     assert!(matches!(
         prompt_outcome(&mut h, prompt.id()),
-        minipi_api::requests::RetainedOutcome::Command(Ok(_))
+        octarium_api::requests::RetainedOutcome::Command(Ok(_))
     ));
 }
 
@@ -737,7 +737,7 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
             panic!("terminal refusal");
         };
         assert_eq!(error.code, code);
-        let diagnostics = |snapshot: &minipi_api::snapshots::SessionSnapshot| {
+        let diagnostics = |snapshot: &octarium_api::snapshots::SessionSnapshot| {
             snapshot.conversation.timeline.iter()
             .filter(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message == &error.detail)).count()
         };
@@ -748,7 +748,7 @@ fn first_prompt_transport_failures_are_terminal_and_retained_without_replay() {
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
         runtime.lock().unwrap().send_error = None;
         h.drain_runtime();
@@ -798,7 +798,7 @@ fn first_prompt_start_failure_and_timeout_settle_original_handle_and_retire_late
         );
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
         h.drain_runtime();
         assert_eq!(h.worker.attached_generation(&key), None);
@@ -834,7 +834,7 @@ fn first_prompt_start_contention_and_attached_delivery_contention_are_bounded() 
         assert_eq!(error.code, ErrorCode::WorkerFailed);
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
         drop(guard);
         h.drain_runtime();
@@ -860,7 +860,7 @@ fn first_prompt_read_failure_requires_explicit_recovery_and_new_admission() {
                 .backend
                 .command(Command::Settings {
                     session: key.clone(),
-                    intent: minipi_api::commands::SettingsIntent::Refresh,
+                    intent: octarium_api::commands::SettingsIntent::Refresh,
                 })
                 .unwrap();
             h.worker.inner.run_once();
@@ -882,7 +882,7 @@ fn first_prompt_read_failure_requires_explicit_recovery_and_new_admission() {
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Retry,
+                intent: octarium_api::commands::SettingsIntent::Retry,
             })
             .unwrap();
         h.worker.run_once();
@@ -896,7 +896,7 @@ fn first_prompt_read_failure_requires_explicit_recovery_and_new_admission() {
         delivered_test_prompt(&fresh);
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
         assert_eq!(h.command_count("prompt"), 1);
         assert_eq!(fs::read(path).unwrap(), bytes);
@@ -923,7 +923,7 @@ fn first_prompt_actual_prepare_cancel_retires_held_reads_and_started_workers() {
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(minipi_api::CommandResult::Prepared(preparation))) =
+        let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
             prepare.try_poll().unwrap()
         else {
             panic!("actual preparation");
@@ -950,7 +950,7 @@ fn first_prompt_actual_prepare_cancel_retires_held_reads_and_started_workers() {
         assert_eq!(h.trace.lock().unwrap().start_calls, usize::from(started));
         assert!(matches!(
             prompt_outcome(&mut h, prompt.id()),
-            minipi_api::requests::RetainedOutcome::Command(Err(_))
+            octarium_api::requests::RetainedOutcome::Command(Err(_))
         ));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
@@ -969,7 +969,7 @@ fn first_prompt_close_reopen_does_not_adopt_or_send_a_retired_start() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("close preparation");
@@ -1021,12 +1021,12 @@ fn first_prompt_dropped_handle_and_subscription_preserve_owned_delivery_and_quer
     drop(prompt);
     drop(bootstrap);
     h.settle_start(&key.session);
-    let minipi_api::requests::RetainedOutcome::Command(Ok(result)) =
+    let octarium_api::requests::RetainedOutcome::Command(Ok(result)) =
         prompt_outcome(&mut h, &request)
     else {
         panic!("retained unobserved acceptance");
     };
-    let minipi_api::CommandResult::Delivered(receipt) = *result else {
+    let octarium_api::CommandResult::Delivered(receipt) = *result else {
         panic!("delivery receipt");
     };
     assert_eq!(receipt.request, request);

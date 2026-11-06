@@ -95,7 +95,7 @@ fn unsupported_locale_survives_unrelated_early_choice() {
 /// `preferences/original_locale.rs::startup_merges_early_system_selection_over_stored_explicit`.
 #[test]
 fn startup_merges_early_system_selection_over_stored_explicit() {
-    use minipi_domain::settings::locale::LocalePreference;
+    use octarium_domain::settings::locale::LocalePreference;
     let mut state = SettingsState::default();
     // Choosing System before the load clears the stored explicit language.
     state
@@ -123,7 +123,7 @@ fn startup_merges_early_system_selection_over_stored_explicit() {
 /// `preferences/original_locale.rs::unsupported_stored_value_does_not_rewrite_metadata`.
 #[test]
 fn unsupported_stored_value_does_not_rewrite_metadata() {
-    use minipi_domain::settings::locale::LocalePreference;
+    use octarium_domain::settings::locale::LocalePreference;
     let mut state = SettingsState::default();
     state.adopt(SettingsPreferences {
         locale_override: Some("future-Latn".into()),
@@ -177,7 +177,7 @@ fn early_explicit_choice_overrides_stored_language_without_losing_other_settings
     let mut state = SettingsState::default();
     state
         .select(SettingsIntent::Locale(LocalePreference::Explicit(
-            minipi_domain::settings::locale::SupportedLocale::ZhCn,
+            octarium_domain::settings::locale::SupportedLocale::ZhCn,
         )))
         .unwrap();
     let loaded = SettingsPreferences {

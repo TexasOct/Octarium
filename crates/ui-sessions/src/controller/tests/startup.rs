@@ -49,7 +49,7 @@ fn close_during_start_requires_fresh_approval_before_reopen(cx: &mut TestAppCont
     run_jobs(&probe);
     let completed = std::thread::scope(|scope| {
         let (dispatch, receive) =
-            std::sync::mpsc::sync_channel::<minipi_sessions::service::WorkerJob>(1);
+            std::sync::mpsc::sync_channel::<octarium_sessions::service::WorkerJob>(1);
         let (entered, acquired) = std::sync::mpsc::sync_channel(1);
         let (release, resume) = std::sync::mpsc::sync_channel(1);
         let (done, completed) = std::sync::mpsc::sync_channel(1);
@@ -108,7 +108,7 @@ fn close_during_start_requires_fresh_approval_before_reopen(cx: &mut TestAppCont
             matches!(
                 &status,
                 Some(super::super::authority::CloseDecisionStatus::Refused(error))
-                    if error.code == minipi_api::ErrorCode::Starting
+                    if error.code == octarium_api::ErrorCode::Starting
             ),
             "original preparation outcome: {status:?}"
         );
@@ -209,7 +209,7 @@ fn close_during_start_requires_fresh_approval_before_reopen(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn dormant_start_retries_a_busy_supervisor_and_seeds_one_worker(cx: &mut TestAppContext) {
-    use minipi_api::Backend as _;
+    use octarium_api::Backend as _;
     let (probe, cx) = probe(cx);
     let first = SessionId::new("first");
     let second = SessionId::new("second");
@@ -222,8 +222,8 @@ fn dormant_start_retries_a_busy_supervisor_and_seeds_one_worker(cx: &mut TestApp
     let request = probe
         .owner
         .backend
-        .command(minipi_api::Command::EnsureSessionRuntime {
-            session: minipi_api::identity::SessionKey {
+        .command(octarium_api::Command::EnsureSessionRuntime {
+            session: octarium_api::identity::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: second.clone(),
             },
@@ -233,7 +233,7 @@ fn dormant_start_retries_a_busy_supervisor_and_seeds_one_worker(cx: &mut TestApp
         pulse(&probe, cx);
         assert!(matches!(
             request.try_poll().unwrap(),
-            minipi_api::RequestPoll::Pending
+            octarium_api::RequestPoll::Pending
         ));
     }
     assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 1);
@@ -263,7 +263,7 @@ fn dormant_start_retries_a_busy_supervisor_and_seeds_one_worker(cx: &mut TestApp
     assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 2);
     assert!(matches!(
         request.try_poll().unwrap(),
-        minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::RuntimeAttached { .. }))
+        octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::RuntimeAttached { .. }))
     ));
     super::settle_settings(&probe, &second, cx);
     let runtime = probe.owner.runtime.lock().unwrap();

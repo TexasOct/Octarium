@@ -40,13 +40,13 @@ fn catalog_discovers_and_hydrates_with_exact_recorded_provenance_without_sdk() {
         .unwrap();
     assert_eq!(
         saved.history.selection.model,
-        Some(minipi_agent_protocol::ModelIdentity::new(
+        Some(octarium_agent_protocol::ModelIdentity::new(
             "physical", "answer"
         ))
     );
     assert_eq!(
         saved.history.selection.preceding_model_change,
-        Some(minipi_agent_protocol::ModelIdentity::new("router", "auto"))
+        Some(octarium_agent_protocol::ModelIdentity::new("router", "auto"))
     );
     assert!(saved.history.selection.has_messages);
     assert!(saved.history.selection.thinking.is_none());
@@ -105,7 +105,7 @@ fn captured_catalog_uses_supplied_bytes_and_rejects_foreign_identity_workspace_a
 
 #[test]
 fn native_identity_requires_pi_file_and_no_external_authority_without_touching_disk() {
-    use minipi_agent_protocol::NativeSessionIdentity;
+    use octarium_agent_protocol::NativeSessionIdentity;
     let dir = tempfile::tempdir().unwrap();
     let future = dir.path().join("not-yet-created.jsonl");
     let catalog = PiCatalog::default();

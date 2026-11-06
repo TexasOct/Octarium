@@ -7,7 +7,7 @@ The [overall plan](plan.md) remains incomplete.
 
 ## Scope
 
-Worktree: `/Users/texas/Workspace/minipi-ui-memory-optimization`.
+Worktree: `/Users/texas/Workspace/octarium-ui-memory-optimization`.
 Branch: `perf/memory-optimization`, base `9b7a7e4502f324aada999b0d51e69a00f43a1947`.
 
 This batch changes `crates/ui-message/src/projection.rs`, registers an external
@@ -117,7 +117,7 @@ Commands run from the independent worktree using `--locked --offline` and
 
 | Check | Result |
 | --- | --- |
-| `minipi-ui-message` all-target tests |43 passed,0 failed, including8 new controls |
+| `octarium-ui-message` all-target tests |43 passed,0 failed, including8 new controls |
 | ui-message all-target/all-feature check | exit0 |
 | ui-message all-target/all-feature strict Clippy (`-D warnings`) | exit0 |
 | ui-message package-scoped format check | exit0 |
@@ -151,7 +151,7 @@ separate candidates with their own revision/observer contracts.
 ## Source and log identity
 
 Raw outputs and complete source/log hash manifest:
-`/tmp/minipi-tool-outputs-20261027/verification-manifest.json`.
+`/tmp/octarium-tool-outputs-20261027/verification-manifest.json`.
 Local artifacts can expire; the retained source and test names support reruns,
 not attribution of a future run to these original receipts.
 

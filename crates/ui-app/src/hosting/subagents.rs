@@ -9,15 +9,15 @@ use std::{
 };
 
 use gpui_kit::{App, AppContext as _, Entity, Window};
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     workspace::{AgentIdentity, DecodedPanelPayload, WorkspacePanelPayload, decode_panel_payload},
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     CloseResolution, DockAction, PanelKey, PanelKind, PanelRegistration, PanelRegistry,
     RestoreOutcome, RestoreRequest,
 };
-use minipi_ui_subagents::{
+use octarium_ui_subagents::{
     BrowserActions, ConversationSource, SubagentDockPanel, SubagentPlacement, SubagentsBrowser,
     SubagentsSurface, WorkspaceBrowserActions, WorkspaceBrowserPanel,
 };
@@ -56,7 +56,7 @@ struct RetiredOwner {
 /// Restoration can activate the pane before the controller receives a focus
 /// command. Use that sole active resource without inventing session ownership.
 pub(super) fn chrome_session(
-    sessions: &minipi_ui_sessions::SessionsHandle,
+    sessions: &octarium_ui_sessions::SessionsHandle,
     cx: &App,
 ) -> Option<SessionId> {
     let read = sessions.try_read().ok()?;
@@ -75,9 +75,9 @@ pub(super) fn chrome_session(
     }
 }
 pub(crate) struct SubagentsOwner {
-    workspace: minipi_api::WorkspaceKey,
+    workspace: octarium_api::WorkspaceKey,
     lifetime: Rc<()>,
-    sessions: minipi_ui_sessions::SessionsHandle,
+    sessions: octarium_ui_sessions::SessionsHandle,
     queue: Rc<RefCell<Vec<Intent>>>,
     restores: Arc<Mutex<Vec<RestoreRequest>>>,
     incarnations: HashMap<SessionId, gpui_kit::EntityId>,
@@ -106,7 +106,7 @@ pub(crate) struct SuspendedPresentations {
 
 impl SubagentsOwner {
     pub(crate) fn new(
-        sessions: minipi_ui_sessions::SessionsHandle,
+        sessions: octarium_ui_sessions::SessionsHandle,
         registry: &mut PanelRegistry,
     ) -> Result<Self, String> {
         let workspace = sessions
@@ -115,9 +115,9 @@ impl SubagentsOwner {
             .ok_or("subagents require the selected original workspace")?
             .0
             .clone();
-        minipi_ui_subagents::host::register_browser_kind(registry)?;
-        minipi_ui_subagents::host::register_subagents_kind(registry)?;
-        minipi_ui_subagents::host::register_agent_kind(registry)?;
+        octarium_ui_subagents::host::register_browser_kind(registry)?;
+        octarium_ui_subagents::host::register_subagents_kind(registry)?;
+        octarium_ui_subagents::host::register_agent_kind(registry)?;
         let restores = Arc::new(Mutex::new(Vec::new()));
         for kind in ["subagents_browser", "subagents", "agent"] {
             let queue = restores.clone();
@@ -127,12 +127,12 @@ impl SubagentsOwner {
             })?;
         }
         let queue = Rc::new(RefCell::new(Vec::new()));
-        let locale = minipi_domain::settings::locale::SupportedLocale::from_candidate(
+        let locale = octarium_domain::settings::locale::SupportedLocale::from_candidate(
             &gpui_kit::component::locale(),
         )
         .unwrap_or_default();
-        let unnamed_title = minipi_i18n::I18n::new(locale)
-            .tr(minipi_i18n::message::MessageId::AppNewSessionName, &[]);
+        let unnamed_title = octarium_i18n::I18n::new(locale)
+            .tr(octarium_i18n::message::MessageId::AppNewSessionName, &[]);
         Ok(Self {
             workspace,
             lifetime: Rc::new(()),
@@ -152,7 +152,7 @@ impl SubagentsOwner {
             browser: None,
             sidebar: None,
             finished: HashMap::new(),
-            finished_linger: minipi_ui_subagents::FINISHED_LINGER,
+            finished_linger: octarium_ui_subagents::FINISHED_LINGER,
         })
     }
     /// Override how long a finished Agent view is kept before its retained panel
@@ -191,12 +191,12 @@ impl SubagentsOwner {
     /// placement controls, drafts and inspection targets stay mounted.
     pub(crate) fn set_locale(
         &mut self,
-        locale: minipi_domain::settings::locale::SupportedLocale,
+        locale: octarium_domain::settings::locale::SupportedLocale,
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.unnamed_title = minipi_i18n::I18n::new(locale)
-            .tr(minipi_i18n::message::MessageId::AppNewSessionName, &[]);
+        self.unnamed_title = octarium_i18n::I18n::new(locale)
+            .tr(octarium_i18n::message::MessageId::AppNewSessionName, &[]);
         for surface in self.overviews.values() {
             surface.update(cx, |surface, cx| surface.set_locale(locale, cx));
         }
@@ -233,14 +233,14 @@ impl SubagentsOwner {
             }
             let opened = self.sessions.open_retained(
                 seed.summary.clone(),
-                Some(minipi_api::commands::SessionInitialState {
+                Some(octarium_api::commands::SessionInitialState {
                     agent: None,
                     name: seed.summary.name.clone(),
                     model: seed
                         .displayed
                         .as_ref()
                         .and_then(|s| s.selected_model.as_ref())
-                        .map(|model| minipi_api::commands::InitialModel {
+                        .map(|model| octarium_api::commands::InitialModel {
                             identity: model.identity.clone(),
                             name: model.name.clone(),
                             reasoning: model.reasoning,
@@ -252,13 +252,13 @@ impl SubagentsOwner {
             );
             match opened {
                 Ok(_) => {}
-                Err(minipi_ui_sessions::CommandFeedback::Busy) => return Ok(false),
+                Err(octarium_ui_sessions::CommandFeedback::Busy) => return Ok(false),
                 Err(error) => return Err(format!("subagents session acquisition: {error:?}")),
             }
             self.sessions
                 .set_draft(
                     id,
-                    minipi_domain::session::DraftMode::Prompt,
+                    octarium_domain::session::DraftMode::Prompt,
                     seed.prompt.clone(),
                     cx,
                 )
@@ -638,7 +638,7 @@ impl SelectedFeatures {
             let initial_scope = chrome_session(&self.sessions, cx);
             let browser = self.subagents.browser(initial_scope, window, cx)?;
             let panel = cx.new(|cx| WorkspaceBrowserPanel::new(browser, cx));
-            let registration = minipi_ui_subagents::host::browser_registration(
+            let registration = octarium_ui_subagents::host::browser_registration(
                 key.scope(),
                 panel,
                 self.close_label(),
@@ -712,7 +712,7 @@ impl SelectedFeatures {
         };
         let actions = self.subagents.actions_for(&id);
         let panel = cx.new(|cx| SubagentDockPanel::new(id, surface, actions, browser, label, cx));
-        let registration = minipi_ui_subagents::host::subagent_registration(
+        let registration = octarium_ui_subagents::host::subagent_registration(
             key.scope(),
             panel.clone(),
             self.close_label(),
@@ -732,7 +732,7 @@ impl SelectedFeatures {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<bool, String> {
-        let key = minipi_ui_subagents::host::browser_key(self.dock.registry().scope())?;
+        let key = octarium_ui_subagents::host::browser_key(self.dock.registry().scope())?;
         if let Some(registration) = self.registrations.get(&key) {
             if let Some(request) = self.dock.request_close(registration, cx) {
                 self.dock
@@ -748,7 +748,7 @@ impl SelectedFeatures {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<bool, String> {
-        let key = minipi_ui_subagents::host::browser_key(self.dock.registry().scope())?;
+        let key = octarium_ui_subagents::host::browser_key(self.dock.registry().scope())?;
         let registration = self.subagent_registration(&key, window, cx)?;
         self.dock.open(registration, window, cx)
     }
@@ -758,7 +758,7 @@ impl SelectedFeatures {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<bool, String> {
-        let key = minipi_ui_subagents::host::subagents_key(self.dock.registry().scope(), id)?;
+        let key = octarium_ui_subagents::host::subagents_key(self.dock.registry().scope(), id)?;
         let registration = self.subagent_registration(&key, window, cx)?;
         self.dock.open(registration, window, cx)
     }
@@ -803,7 +803,7 @@ impl SelectedFeatures {
             return self.dock.open(registration, window, cx);
         }
         let key =
-            minipi_ui_subagents::host::agent_key(self.dock.registry().scope(), id, &identity)?;
+            octarium_ui_subagents::host::agent_key(self.dock.registry().scope(), id, &identity)?;
         let registration = self.subagent_registration(&key, window, cx)?;
         self.dock.open(registration, window, cx)
     }
@@ -820,7 +820,7 @@ impl SelectedFeatures {
                     if !self.subagents.current(&id, incarnation) {
                         continue;
                     }
-                    let key = minipi_ui_subagents::host::agent_key(
+                    let key = octarium_ui_subagents::host::agent_key(
                         self.dock.registry().scope(),
                         &id,
                         &identity,
@@ -839,7 +839,7 @@ impl SelectedFeatures {
                     if !self.subagents.current(&id, incarnation) {
                         continue;
                     }
-                    let key = minipi_ui_subagents::host::subagents_key(
+                    let key = octarium_ui_subagents::host::subagents_key(
                         self.dock.registry().scope(),
                         &id,
                     )?;

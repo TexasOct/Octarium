@@ -1,18 +1,18 @@
 [package]
 edition.workspace = true
-name              = "minipi-codex"
+name              = "octarium-codex"
 version.workspace = true
 
 [dependencies]
 libc.workspace                  = true
-minipi-agent-protocol.workspace = true
-minipi-domain.workspace         = true
-minipi-logging.workspace        = true
+octarium-agent-protocol.workspace = true
+octarium-domain.workspace         = true
+octarium-logging.workspace        = true
 serde_json.workspace            = true
 sha2.workspace                  = true
 
 [dev-dependencies]
-minipi-api.workspace     = true
-minipi-host.workspace    = true
-minipi-store.workspace = true
+octarium-api.workspace     = true
+octarium-host.workspace    = true
+octarium-store.workspace = true
 tempfile.workspace       = true

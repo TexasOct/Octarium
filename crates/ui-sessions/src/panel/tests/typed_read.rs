@@ -1,13 +1,13 @@
 //! Borrowed read compatibility through public Backend observations and Root.
 use std::sync::{Arc, Mutex, mpsc};
 
-use minipi_api::{
+use octarium_api::{
     Backend, Command, CommandResult, Query, QueryResult,
     requests::{RequestHandle, RequestPoll},
 };
-use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use minipi_sessions::service::RuntimeAdapter;
-use minipi_store::{
+use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use octarium_sessions::service::RuntimeAdapter;
+use octarium_store::{
     persistence::{DraftStore, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
@@ -33,7 +33,7 @@ struct Trace {
 
 struct FakeRuntime(Arc<Mutex<Trace>>);
 
-impl minipi_agent_protocol::QueueCustody for FakeRuntime {
+impl octarium_agent_protocol::QueueCustody for FakeRuntime {
     fn reserve(&mut self, _: &SessionId, generation: u64) -> bool {
         // Trace owns all original events until mem::take in poll. This fixture
         // has one generation and never stops/replaces its event source.
@@ -46,26 +46,26 @@ impl minipi_agent_protocol::QueueCustody for FakeRuntime {
 }
 
 impl RuntimeAdapter for FakeRuntime {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
     }
-    fn status(&self, _: &SessionId) -> minipi_agent_protocol::AgentStatus {
+    fn status(&self, _: &SessionId) -> octarium_agent_protocol::AgentStatus {
         if self.0.lock().unwrap().running {
-            minipi_agent_protocol::AgentStatus::Running { generation: 1 }
+            octarium_agent_protocol::AgentStatus::Running { generation: 1 }
         } else {
-            minipi_agent_protocol::AgentStatus::NotRunning
+            octarium_agent_protocol::AgentStatus::NotRunning
         }
     }
 
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
-        let native = minipi_agent_protocol::NativeSessionIdentity::new(
+        let native = octarium_agent_protocol::NativeSessionIdentity::new(
             request.session.clone(),
             request.resume.clone().unwrap_or_else(|| {
-                minipi_agent_protocol::NativeSessionRef::file(
+                octarium_agent_protocol::NativeSessionRef::file(
                     request
                         .storage_root
                         .as_ref()
@@ -77,19 +77,19 @@ impl RuntimeAdapter for FakeRuntime {
         let mut trace = self.0.lock().unwrap();
         trace.running = true;
         trace.starts += 1;
-        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
+        Ok(octarium_agent_protocol::AgentStartResult::new(1, native))
     }
 
     fn send(
         &mut self,
         _: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
         let mut trace = self.0.lock().unwrap();
         trace
             .commands
-            .push(minipi_pi::agent::commands::encode_intent(command)?);
-        Ok(minipi_agent_protocol::Receipt::new(format!(
+            .push(octarium_pi::agent::commands::encode_intent(command)?);
+        Ok(octarium_agent_protocol::Receipt::new(format!(
             "fixture-{}",
             trace.commands.len()
         )))
@@ -98,23 +98,23 @@ impl RuntimeAdapter for FakeRuntime {
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
-    ) -> Result<(), minipi_agent_protocol::AgentCommandError> {
+        _: octarium_agent_protocol::ExtensionReply,
+    ) -> Result<(), octarium_agent_protocol::AgentCommandError> {
         panic!("reader never replies to extensions")
     }
 
-    fn stop(&mut self, _: &SessionId, _: Duration) -> minipi_agent_protocol::AgentStopOutcome {
+    fn stop(&mut self, _: &SessionId, _: Duration) -> octarium_agent_protocol::AgentStopOutcome {
         panic!("reader never schedules stop")
     }
 
-    fn poll(&mut self) -> Vec<minipi_agent_protocol::AgentEnvelope> {
+    fn poll(&mut self) -> Vec<octarium_agent_protocol::AgentEnvelope> {
         let mut trace = self.0.lock().unwrap();
         std::mem::take(&mut trace.events)
             .into_iter()
             .map(|event| {
                 let accepted = match &event.kind {
-                    minipi_pi::process::RuntimeEventKind::Record(
-                        minipi_pi::protocol::DecodedRecord::Response(response),
+                    octarium_pi::process::RuntimeEventKind::Record(
+                        octarium_pi::protocol::DecodedRecord::Response(response),
                     ) => trace
                         .commands
                         .iter()
@@ -126,7 +126,7 @@ impl RuntimeAdapter for FakeRuntime {
                         .and_then(|(_, command)| command["type"].as_str()),
                     _ => None,
                 };
-                minipi_pi::agent::runtime::normalize_event(event, accepted)
+                octarium_pi::agent::runtime::normalize_event(event, accepted)
             })
             .collect()
     }
@@ -146,7 +146,7 @@ struct Fixture {
     inline_jobs: bool,
     backend: LocalBackend,
     worker: LocalBackendWorker<FakeRuntime>,
-    key: minipi_api::SessionKey,
+    key: octarium_api::SessionKey,
     trace: Arc<Mutex<Trace>>,
     entered: mpsc::Receiver<()>,
     release: Release,
@@ -161,14 +161,14 @@ impl Fixture {
     fn observation(
         &mut self,
     ) -> (
-        minipi_api::identity::EventCursor,
-        Arc<minipi_api::snapshots::SessionSnapshot>,
+        octarium_api::identity::EventCursor,
+        Arc<octarium_api::snapshots::SessionSnapshot>,
     ) {
         self.snapshot();
         let bootstrap = self
             .backend
             .snapshot_subscribe(
-                vec![minipi_api::identity::ResourceKey::Session(self.key.clone())],
+                vec![octarium_api::identity::ResourceKey::Session(self.key.clone())],
                 None,
             )
             .unwrap();
@@ -202,7 +202,7 @@ impl Fixture {
         let metadata_path = dir.path().join("metadata.json");
         let metadata = UiMetadataStore::new(&metadata_path);
         let drafts = DraftStore::for_metadata_path(&metadata_path);
-        let backend_id = minipi_api::BackendId::parse("transcript-read").unwrap();
+        let backend_id = octarium_api::BackendId::parse("transcript-read").unwrap();
         let registry = WorkspaceRegistryAdapter::migrate_and_open(
             &metadata,
             &drafts,
@@ -225,11 +225,11 @@ impl Fixture {
                 session_ids: vec![],
             })
             .unwrap();
-        let workspace = minipi_api::WorkspaceKey {
+        let workspace = octarium_api::WorkspaceKey {
             backend: backend_id.clone(),
             workspace: workspace_id,
         };
-        let key = minipi_api::SessionKey {
+        let key = octarium_api::SessionKey {
             workspace: workspace.clone(),
             session: SessionId::new("reader-session"),
         };
@@ -253,7 +253,7 @@ impl Fixture {
             LocalBackendConfig {
                 backend_id,
                 workspace,
-                capabilities: minipi_api::Capabilities {
+                capabilities: octarium_api::Capabilities {
                     sessions: true,
                     settings: true,
                     extensions: true,
@@ -262,7 +262,7 @@ impl Fixture {
                     workspace_registry: true,
                     request_capacity: std::num::NonZeroUsize::new(256).unwrap(),
                     subscription_capacity: std::num::NonZeroUsize::new(256).unwrap(),
-                    lifetime: minipi_api::LocalLifetimePolicy::desktop(),
+                    lifetime: octarium_api::LocalLifetimePolicy::desktop(),
                 },
                 offline_reader: Arc::new(move |_| {
                     if !inline_jobs && let Some(receiver) = release_rx.lock().unwrap().take() {
@@ -278,14 +278,14 @@ impl Fixture {
             },
             FakeRuntime(trace.clone()),
             if inline_jobs {
-                minipi_sessions::service::WorkerSpawner::new(|job| job())
+                octarium_sessions::service::WorkerSpawner::new(|job| job())
             } else {
-                minipi_sessions::service::WorkerSpawner::threaded()
+                octarium_sessions::service::WorkerSpawner::threaded()
             },
             session_root,
             &project.id,
             registry,
-            minipi_pi::agent::registration(),
+            octarium_pi::agent::registration(),
             None,
         );
         Self {
@@ -324,7 +324,7 @@ impl Fixture {
         }
     }
 
-    fn snapshot(&mut self) -> minipi_api::snapshots::SessionSnapshot {
+    fn snapshot(&mut self) -> octarium_api::snapshots::SessionSnapshot {
         let handle = self
             .backend
             .query(Query::Session {
@@ -368,7 +368,7 @@ impl Fixture {
             .backend
             .command(Command::Settings {
                 session: self.key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Refresh,
+                intent: octarium_api::commands::SettingsIntent::Refresh,
             })
             .unwrap();
         self.complete(&refresh);
@@ -385,7 +385,7 @@ impl Fixture {
 
     fn event(&mut self, event: PiEvent) {
         self.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: self.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(crate::pi::protocol::DecodedRecord::Event(Box::new(
@@ -395,7 +395,7 @@ impl Fixture {
     }
 }
 
-fn assert_borrows(snapshot: &minipi_api::snapshots::SessionSnapshot) {
+fn assert_borrows(snapshot: &octarium_api::snapshots::SessionSnapshot) {
     let read = TranscriptRead::from_snapshot(snapshot);
     assert!(std::ptr::eq(
         read.timeline,
@@ -481,7 +481,7 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
         .command(Command::Prompt {
             session: fixture.key.clone(),
             text: "fixture prompt".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     assert!(matches!(
@@ -712,7 +712,7 @@ fn public_runtime_snapshots_match_legacy_sparse_tokens_and_completion_keys() {
         let mut trace = fixture.trace.lock().unwrap();
         trace.running = false;
         trace.events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: fixture.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Exited { code: None },

@@ -1,5 +1,5 @@
 //! Live receive order is independent of canonical completion order.
-use minipi_domain::session::{
+use octarium_domain::session::{
     event::SessionEvent, message::MessageDelta, projection::ConversationState,
 };
 
@@ -113,7 +113,7 @@ fn sparse_native_result_is_one_row_and_keeps_its_key_on_completion() {
         ContentBlock::Text("part 2".into()),
         ContentBlock::Text("part 7".into()),
     ];
-    result.state = Some(minipi_domain::ActivityState::Succeeded);
+    result.state = Some(octarium_domain::ActivityState::Succeeded);
     state.apply(SessionEvent::MessageEnd { message: result });
     presentation.update_read(observed(&state, 2), |_, _| true);
     assert_eq!(presentation.rows.len(), 1);
@@ -245,7 +245,7 @@ fn live_work_timer_stays_after_new_user_when_earlier_tools_remain() {
 
 #[test]
 fn user_precedes_streaming_reply_during_history_handoff() {
-    use minipi_domain::session::{
+    use octarium_domain::session::{
         conversation::HistoryApplyMode,
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     };
@@ -303,7 +303,7 @@ fn user_precedes_streaming_reply_during_history_handoff() {
                         if step == history_at {
                             let mut saved_user = user.clone();
                             saved_user.raw = json!({"role":"user", "content":[{"type":"text","text":"request"}],"timestamp":1});
-                            saved_user.history_reconciliation = minipi_domain::session::message::HistoryReconciliation::NormalizedContent;
+                            saved_user.history_reconciliation = octarium_domain::session::message::HistoryReconciliation::NormalizedContent;
                             let mut entries = vec![SessionEntry {
                                 meta: EntryMeta::new(
                                     Some("user-entry".into()),
@@ -373,7 +373,7 @@ fn user_precedes_streaming_reply_during_history_handoff() {
 
 #[test]
 fn incremental_user_history_is_a_boundary_for_an_already_observed_reply() {
-    use minipi_domain::session::{
+    use octarium_domain::session::{
         conversation::HistoryApplyMode,
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     };
@@ -404,7 +404,7 @@ fn incremental_user_history_is_a_boundary_for_an_already_observed_reply() {
                 json!({"role":"user","content":"request"}),
             );
             if blocks.is_empty() {
-                user.coverage = minipi_domain::session::message::PayloadCoverage::source_envelope();
+                user.coverage = octarium_domain::session::message::PayloadCoverage::source_envelope();
             }
             let mut reply = NormalizedMessage::new(
                 MessageRole::Assistant,

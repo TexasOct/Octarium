@@ -23,7 +23,7 @@ Reading preferences, mounted-key adoption and `RemeasureInformation` remain owne
 
 ## Verification and limits
 
-Local receipts are under `/tmp/minipi-information-style-20261027/`; they apply to their actual checked working tree. No native OS window, model/provider or Pi session mutation was performed.
+Local receipts are under `/tmp/octarium-information-style-20261027/`; they apply to their actual checked working tree. No native OS window, model/provider or Pi session mutation was performed.
 
 | Check | Evidence |
 | --- | --- |
@@ -42,7 +42,7 @@ The integration tests inspect actual native bounds and run real pointer/key hand
 
 ### Concurrent build changes — not reported as green
 
-During final validation a separate logging/search integration was actively changing dependencies and event shapes. Earlier temporary failures included `Logger` Debug, missing `minipi_logging` wiring and event-reference type changes; these were not repaired or reverted by this style task. After those changes became compilable, the full native suites above were rerun and passed.
+During final validation a separate logging/search integration was actively changing dependencies and event shapes. Earlier temporary failures included `Logger` Debug, missing `octarium_logging` wiring and event-reference type changes; these were not repaired or reverted by this style task. After those changes became compilable, the full native suites above were rerun and passed.
 
 The delivery recheck (`delivery-workspace-check.log`) now passes full-workspace all-target compilation. Full-workspace Clippy is still blocked by the concurrent Pi instrumentation argument count (`delivery-workspace-clippy.log`). Earlier final-check attempts recorded these independent issues:
 

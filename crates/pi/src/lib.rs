@@ -1,4 +1,4 @@
-use minipi_domain as domain;
+use octarium_domain as domain;
 
 use crate as pi;
 

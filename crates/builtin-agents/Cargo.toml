@@ -1,10 +1,10 @@
 [package]
 edition.workspace = true
-name              = "minipi-builtin-agents"
+name              = "octarium-builtin-agents"
 version.workspace = true
 [dependencies]
-minipi-acp.workspace            = true
-minipi-agent-protocol.workspace = true
-minipi-codex.workspace          = true
-minipi-host.workspace           = true
-minipi-pi.workspace             = true
+octarium-acp.workspace            = true
+octarium-agent-protocol.workspace = true
+octarium-codex.workspace          = true
+octarium-host.workspace           = true
+octarium-pi.workspace             = true

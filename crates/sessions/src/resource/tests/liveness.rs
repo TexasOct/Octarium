@@ -2,8 +2,8 @@ use super::*;
 
 fn observation(id: &str, active: bool) -> PiEvent {
     let raw = json!({"type":"extension_ui_request","method":"setStatus",
-        "statusKey":"minipi-session-liveness",
-        "statusText":json!({"kind":"minipi.session-liveness","version":1,
+        "statusKey":"octarium-session-liveness",
+        "statusText":json!({"kind":"octarium.session-liveness","version":1,
             "sessionId":id,"active":active,"subagentsRegistered":true}).to_string()});
     let DecodedRecord::Event(event) = crate::pi::protocol::decode_record(raw) else {
         panic!("expected typed provider observation")

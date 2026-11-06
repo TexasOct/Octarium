@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-terminal` owns the generic terminal panel, input/paint behavior,
+`octarium-ui-terminal` owns the generic terminal panel, input/paint behavior,
 host registration and retained launch/cleanup lifecycle. The application injects
 a factory/runtime; the concrete PTY adapter and process cleanup live in backend.
 
@@ -30,10 +30,10 @@ changes, pending launches, close settlement or cleanup deadlines.
 | [host.rs](src/host.rs) | Logical terminal codec/registration over the existing entity and exact close request | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
 Application Copy/Paste commands consume the shared
-`minipi_component::shortcuts` definitions under `TERMINAL_CONTEXT`. Their handlers
+`octarium_component::shortcuts` definitions under `TERMINAL_CONTEXT`. Their handlers
 retain selection, clipboard, composition and bracketed-paste behavior here;
 ordinary Ctrl+C/V and terminal escape/function-key byte encoding stay on the PTY
-path. The crate depends on `minipi-component` for these action identities rather
+path. The crate depends on `octarium-component` for these action identities rather
 than declaring another keymap.
 
 A focused terminal takes its PTY keys before key bindings resolve, so
@@ -164,9 +164,9 @@ state, scrollback or a replayed prompt.
 Use the [root README](../../README.md) as command authority:
 
 ```sh
-cargo check -p minipi-ui-terminal --all-targets --locked --offline
-cargo test -p minipi-ui-terminal --lib --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-terminal --test native_cell_paint --locked --offline
+cargo check -p octarium-ui-terminal --all-targets --locked --offline
+cargo test -p octarium-ui-terminal --lib --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-terminal --test native_cell_paint --locked --offline
 ```
 
 These active seams have separate UI, physical-launch and real-PTY evidence
@@ -178,7 +178,7 @@ contract receipt's scope rather than inferring a whole-task pass from local test
 
 The opt-in [full-panel example](examples/scroll_latency.rs) measures actual
 viewport-sized scene construction with native text shaping and offscreen
-raster/readback separately. Run `cargo run -p minipi-ui-terminal --example
+raster/readback separately. Run `cargo run -p octarium-ui-terminal --example
 scroll_latency`; it requires the platform headless renderer. It is not a visible
 window presentation benchmark. The default debug profile is not representative
 of packaged release performance.

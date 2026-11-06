@@ -70,7 +70,7 @@ fn cold_messages_and_tools_survive_old_lifetime_limits_and_keep_exact_joins() {
 #[test]
 fn a_broken_cold_record_still_settles_every_exact_preview_once() {
     let mut projection = StreamProjection::new(acp::SessionId::new("native"), "failure".into());
-    let mut state = minipi_domain::ConversationState::default();
+    let mut state = octarium_domain::ConversationState::default();
     for event in projection
         .begin_prompt(
             1,
@@ -135,7 +135,7 @@ fn a_broken_cold_record_still_settles_every_exact_preview_once() {
     assert!(state.suspended_streams.is_empty());
     assert_eq!(
         state.phase,
-        minipi_domain::session::conversation::ConversationPhase::Failed
+        octarium_domain::session::conversation::ConversationPhase::Failed
     );
     assert!(projection.refuse_prompt("same fault".into()).is_empty());
 }
@@ -144,7 +144,7 @@ fn completion_stream(
     count: usize,
 ) -> (
     AcpStream,
-    minipi_domain::ConversationState,
+    octarium_domain::ConversationState,
     tempfile::TempDir,
 ) {
     let directory = tempfile::tempdir().unwrap();
@@ -158,7 +158,7 @@ fn completion_stream(
         "completion".into(),
     )
     .unwrap();
-    let mut state = minipi_domain::ConversationState::default();
+    let mut state = octarium_domain::ConversationState::default();
     for event in stream
         .projection
         .begin_prompt(
@@ -292,7 +292,7 @@ fn incremental_cold_read_failure_retires_previews_before_one_refusal_and_origina
     assert!(state.suspended_streams.is_empty());
     assert_eq!(
         state.phase,
-        minipi_domain::session::conversation::ConversationPhase::Failed
+        octarium_domain::session::conversation::ConversationPhase::Failed
     );
     assert!(stream.poisoned);
 }

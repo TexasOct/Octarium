@@ -3,7 +3,7 @@ use gpui_kit::{
     component::{ActiveTheme as _, dock::Panel as _},
     test::TestWindowExt as _,
 };
-use minipi_api::commands::SettingsIntent;
+use octarium_api::commands::SettingsIntent;
 
 use super::{
     ContentBlock, MessageRole, NormalizedMessage, PiEvent, RoutedEvent, RuntimeEvent,
@@ -127,7 +127,7 @@ fn call(id: &str, arguments: serde_json::Value) -> TimelineItem {
         }],
         json!({"role":"assistant"}),
     );
-    minipi_pi::tools::annotate(&mut message);
+    octarium_pi::tools::annotate(&mut message);
     TimelineItem::Message(message)
 }
 
@@ -149,7 +149,7 @@ fn result(id: &str, text: &str) -> TimelineItem {
     );
     m.tool_call_id = Some(id.into());
     m.tool_name = Some("read".into());
-    minipi_pi::tools::annotate(&mut m);
+    octarium_pi::tools::annotate(&mut m);
     TimelineItem::Message(m)
 }
 fn thinking(text: &str) -> TimelineItem {
@@ -214,7 +214,7 @@ fn prepared_output(
     panel: &Entity<SessionPanel>,
     source: usize,
     cx: &VisualTestContext,
-) -> minipi_ui_text::TextDocument {
+) -> octarium_ui_text::TextDocument {
     panel.read_with(cx, |panel, _| {
         let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection.source_location(source, 0).unwrap();

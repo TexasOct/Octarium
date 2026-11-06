@@ -13,7 +13,7 @@ and recover stream diagnostics`）进入主工作区，并适配了 `b160edd1` �
 接口。原文记录的 Node 39、Backend 43、UI Subagents 98、`subagent_stream` 5、
 Domain/Pi/i18n 229/3 ignored 等回执属于当时分支；本轮没有重跑。
 
-仍开放：真实运行时采用（重建 MiniPi 并从全新 Pi runtime 启动，旧 capture 无法追溯
+仍开放：真实运行时采用（重建 Octarium 并从全新 Pi runtime 启动，旧 capture 无法追溯
 获得 final-leaf／loss 身份证据）、real-model 与原生 compositor 验收，以及原文保留的
 full-workspace 失败与 harness 超时限制。归档不改变这些状态，也不补勾父计划
 [Agent 通用流程与适配器抽象](../10-29-agent-adapter/prd.md) 的验收项。

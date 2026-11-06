@@ -7,9 +7,9 @@ use super::*;
 // Most fixtures exercise legacy follow-current semantics; explicit attempt tests
 // call the production reader with a pinned execution leaf below.
 fn read_child(
-    catalog: &dyn minipi_agent_protocol::AgentCatalog,
+    catalog: &dyn octarium_agent_protocol::AgentCatalog,
     root: &Path,
-    workspace: &minipi_domain::workspace::WorkspaceId,
+    workspace: &octarium_domain::workspace::WorkspaceId,
     path: &Path,
     session: &SessionId,
 ) -> Result<HistoryBatch, String> {
@@ -20,7 +20,7 @@ fn read_child(
 fn failed_attempt_history_stays_pinned_after_resume_and_waits_for_final_commit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shared.jsonl");
-    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let workspace = octarium_domain::workspace::WorkspaceId::new();
     let session = SessionId("child".into());
     let mut file = std::fs::File::create(&path).unwrap();
     writeln!(
@@ -95,7 +95,7 @@ fn complete_child_history_exceeds_wire_tail_and_tracks_append_with_original_ids(
         writeln!(file, "{}", record(n)).unwrap();
     }
     assert!(file.metadata().unwrap().len() > 256 * 1024);
-    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let workspace = octarium_domain::workspace::WorkspaceId::new();
     let first = read_child(
         &crate::pi::agent::catalog::PiCatalog::default(),
         dir.path(),
@@ -148,7 +148,7 @@ fn child_history_refuses_outside_and_symlink_sources() {
     let outside = tempfile::tempdir().unwrap();
     let path = outside.path().join("child.jsonl");
     std::fs::write(&path, "{}").unwrap();
-    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let workspace = octarium_domain::workspace::WorkspaceId::new();
     assert!(
         read_child(
             &crate::pi::agent::catalog::PiCatalog::default(),
@@ -177,7 +177,7 @@ fn child_history_refuses_outside_and_symlink_sources() {
 }
 
 fn pending(path: PathBuf) -> Pending {
-    use minipi_api::identity::{BackendId, ServiceId, SessionKey, WorkspaceKey};
+    use octarium_api::identity::{BackendId, ServiceId, SessionKey, WorkspaceKey};
     let backend = BackendId::parse("child-history-test").unwrap();
     let owner = SessionId("owner".into());
     Pending {
@@ -192,7 +192,7 @@ fn pending(path: PathBuf) -> Pending {
             session: SessionKey {
                 workspace: WorkspaceKey {
                     backend,
-                    workspace: minipi_domain::workspace::WorkspaceId::new(),
+                    workspace: octarium_domain::workspace::WorkspaceId::new(),
                 },
                 session: owner,
             },
@@ -439,7 +439,7 @@ fn retained_batches_still_apply_the_per_session_count_limit() {
 /// boundaries it cannot implement. It never invokes the Pi decoder.
 type BoundaryCapture = (
     SessionId,
-    minipi_agent_protocol::NativeSessionRef,
+    octarium_agent_protocol::NativeSessionRef,
     Vec<u8>,
     Option<String>,
 );
@@ -447,52 +447,52 @@ type BoundaryCapture = (
 struct BoundaryRefusingCatalog {
     captured: std::sync::Mutex<Option<BoundaryCapture>>,
 }
-impl minipi_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
-    fn storage_root(&self, _: &Path) -> Result<PathBuf, minipi_agent_protocol::AgentCatalogError> {
-        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
+impl octarium_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
+    fn storage_root(&self, _: &Path) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
+        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn saved_sessions(
         &self,
         _: &Path,
         _: &Path,
-    ) -> Result<Vec<minipi_agent_protocol::SavedSession>, minipi_agent_protocol::AgentCatalogError>
+    ) -> Result<Vec<octarium_agent_protocol::SavedSession>, octarium_agent_protocol::AgentCatalogError>
     {
-        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
+        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn open_saved(
         &self,
         _: &Path,
         _: &SessionId,
-        _: &minipi_agent_protocol::NativeSessionRef,
-    ) -> Result<minipi_agent_protocol::SavedOpening, minipi_agent_protocol::AgentCatalogError> {
-        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
+        _: &octarium_agent_protocol::NativeSessionRef,
+    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError> {
+        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn model_catalog(
         &self,
         _: &Path,
-    ) -> Result<minipi_agent_protocol::ModelCatalog, minipi_agent_protocol::AgentCatalogError> {
-        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
+    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError> {
+        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn read_captured(
         &self,
         _: &Path,
         _: &SessionId,
-        _: &minipi_agent_protocol::NativeSessionRef,
+        _: &octarium_agent_protocol::NativeSessionRef,
         _: &[u8],
-    ) -> Result<minipi_agent_protocol::CapturedHistory, minipi_agent_protocol::AgentCatalogError>
+    ) -> Result<octarium_agent_protocol::CapturedHistory, octarium_agent_protocol::AgentCatalogError>
     {
-        Err(minipi_agent_protocol::AgentCatalogError::Unsupported)
+        Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
-    fn native_ref(&self, _: &Path, path: &Path) -> Option<minipi_agent_protocol::NativeSessionRef> {
-        Some(minipi_agent_protocol::NativeSessionRef::file(path))
+    fn native_ref(&self, _: &Path, path: &Path) -> Option<octarium_agent_protocol::NativeSessionRef> {
+        Some(octarium_agent_protocol::NativeSessionRef::file(path))
     }
     fn read_child_history(
         &self,
         expected: &SessionId,
-        native: &minipi_agent_protocol::NativeSessionRef,
+        native: &octarium_agent_protocol::NativeSessionRef,
         bytes: &[u8],
         leaf: Option<&str>,
-    ) -> Result<HistoryBatch, minipi_agent_protocol::AgentCatalogError> {
+    ) -> Result<HistoryBatch, octarium_agent_protocol::AgentCatalogError> {
         *self.captured.lock().unwrap() = Some((
             expected.clone(),
             native.clone(),
@@ -500,7 +500,7 @@ impl minipi_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
             leaf.map(str::to_owned),
         ));
         if leaf.is_some() {
-            return Err(minipi_agent_protocol::AgentCatalogError::Unsupported);
+            return Err(octarium_agent_protocol::AgentCatalogError::Unsupported);
         }
         Ok(HistoryBatch {
             entries: vec![],
@@ -519,7 +519,7 @@ fn captured_catalog_receives_exact_boundary_and_unsupported_is_not_silently_foll
     let bytes = b"opaque adapter source\n";
     std::fs::write(&path, bytes).unwrap();
     let catalog = BoundaryRefusingCatalog::default();
-    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let workspace = octarium_domain::workspace::WorkspaceId::new();
     let session = SessionId::new("neutral child");
     for leaf in [None, Some("exact attempt A"), Some("exact attempt B")] {
         let result = super::read_child(&catalog, dir.path(), &workspace, &path, &session, leaf);

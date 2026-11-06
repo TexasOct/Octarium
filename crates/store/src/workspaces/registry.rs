@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     IdentityError, ProjectId, RestorePathError, WorkspaceRestoreResolver, WorkspaceTabKey,
 };
 

@@ -140,12 +140,12 @@ fn inspector_running_step_requests_animation_frames_and_honors_reduced_motion(
     source.update(cx, |resource| {
         let roots = &mut resource.conversation_mut().subagents.as_mut().unwrap().runs;
         for root in roots.iter_mut() {
-            root.state = minipi_domain::session::subagents::SubagentState::Complete;
+            root.state = octarium_domain::session::subagents::SubagentState::Complete;
             for child in &mut root.children {
                 child.state = root.state;
             }
         }
-        roots[0].children[0].state = minipi_domain::session::subagents::SubagentState::Running;
+        roots[0].children[0].state = octarium_domain::session::subagents::SubagentState::Running;
     });
     draw(cx);
     toggle_tree(cx);
@@ -182,12 +182,12 @@ fn inspector_running_step_requests_animation_frames_and_honors_reduced_motion(
 fn inspector_disconnected_and_last_known_running_steps_do_not_animate(cx: &mut TestAppContext) {
     let (surface, mut source, _, cx) = setup(cx);
     surface.update(cx, |surface, _| {
-        surface.sink = Rc::new(|_, _, _, _| Err(minipi_ui_sessions::CommandFeedback::NotOpen));
+        surface.sink = Rc::new(|_, _, _, _| Err(octarium_ui_sessions::CommandFeedback::NotOpen));
     });
     let mut snapshot = super::support::snapshot("epoch", 1);
     snapshot.roots.truncate(1);
     // Keep a structural root so the inspector also shows a descendant step.
-    snapshot.roots[0].state = minipi_domain::session::subagents::SubagentState::Complete;
+    snapshot.roots[0].state = octarium_domain::session::subagents::SubagentState::Complete;
     source.update(cx, |resource| {
         resource
             .conversation_mut()
@@ -195,7 +195,7 @@ fn inspector_disconnected_and_last_known_running_steps_do_not_animate(cx: &mut T
         resource
             .conversation_mut()
             .apply(PiEvent::Subagents(SubagentEvent::Observation(
-                minipi_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
+                octarium_domain::session::subagents::observation::ObservationEvent::Snapshot(Some(
                     Box::new(snapshot),
                 )),
             )));
@@ -213,11 +213,11 @@ fn inspector_disconnected_and_last_known_running_steps_do_not_animate(cx: &mut T
     for (connected, freshness) in [
         (
             true,
-            minipi_domain::session::subagents::observation::ObservationFreshness::LastKnown,
+            octarium_domain::session::subagents::observation::ObservationFreshness::LastKnown,
         ),
         (
             false,
-            minipi_domain::session::subagents::observation::ObservationFreshness::Live,
+            octarium_domain::session::subagents::observation::ObservationFreshness::Live,
         ),
     ] {
         source.update(cx, |resource| {
@@ -249,7 +249,7 @@ fn preview_task_cards_show_real_duration_origin_and_child_model_without_fake_rol
     });
     source.update(cx, |resource| {
         let root = &mut resource.conversation_mut().subagents.as_mut().unwrap().runs[0];
-        root.state = minipi_domain::session::subagents::SubagentState::Complete;
+        root.state = octarium_domain::session::subagents::SubagentState::Complete;
         root.children[0].state = root.state;
         root.started_at = Some(1000.);
         root.ended_at = Some(92000.);
@@ -334,8 +334,8 @@ fn preview_task_cards_show_real_duration_origin_and_child_model_without_fake_rol
     })));
     emit(&mut source, next, cx);
     for locale in [
-        minipi_domain::settings::locale::SupportedLocale::EnUs,
-        minipi_domain::settings::locale::SupportedLocale::ZhCn,
+        octarium_domain::settings::locale::SupportedLocale::EnUs,
+        octarium_domain::settings::locale::SupportedLocale::ZhCn,
     ] {
         surface.update(cx, |surface, cx| surface.set_locale(locale, cx));
         draw(cx);

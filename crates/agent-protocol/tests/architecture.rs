@@ -25,12 +25,12 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
         .map(|package| (package["name"].as_str().unwrap(), package))
         .collect();
     for name in packages.keys().filter(|name| {
-        **name == "minipi-host"
-            || **name == "minipi-service"
-            || **name == "minipi-agent-protocol"
-            || **name == "minipi-domain"
-            || **name == "minipi-test-support"
-            || name.starts_with("minipi-ui-")
+        **name == "octarium-host"
+            || **name == "octarium-service"
+            || **name == "octarium-agent-protocol"
+            || **name == "octarium-domain"
+            || **name == "octarium-test-support"
+            || name.starts_with("octarium-ui-")
     }) {
         let mut pending = vec![*name];
         let mut seen = HashSet::new();
@@ -39,7 +39,7 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
                 continue;
             }
             assert!(
-                !matches!(current, "minipi-pi" | "minipi-codex"),
+                !matches!(current, "octarium-pi" | "octarium-codex"),
                 "{name} has a production path to concrete adapter {current}"
             );
             if let Some(package) = packages.get(current) {

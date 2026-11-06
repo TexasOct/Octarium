@@ -4,7 +4,7 @@ use super::*;
 fn actual_host_commit_waits_for_original_exact_stop_and_retains_lease_progress_without_replay() {
     let (mut f, step, _runtime, trace, release) = controlled_host_fixture();
     controlled_attach(&mut f, &step, "held-stop");
-    let key = minipi_api::SessionKey {
+    let key = octarium_api::SessionKey {
         workspace: f.a.clone(),
         session: crate::domain::SessionId::new("held-stop"),
     };
@@ -96,7 +96,7 @@ fn actual_host_commit_waits_for_original_exact_stop_and_retains_lease_progress_w
         assert!(matches!(
             query.try_poll().unwrap(),
             RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-                minipi_api::requests::RetainedOutcome::Command(Ok(_))
+                octarium_api::requests::RetainedOutcome::Command(Ok(_))
             )))
         ));
         assert!(matches!(
@@ -133,7 +133,7 @@ fn actual_host_partial_release_failure_keeps_outgoing_owner_and_original_progres
             );
             assert_eq!(
                 progress.as_ref().unwrap().failures[0].code,
-                minipi_api::ErrorCode::DeadlineExceeded
+                octarium_api::ErrorCode::DeadlineExceeded
             );
             assert_eq!(progress.unwrap().failures.len(), 1);
             break;

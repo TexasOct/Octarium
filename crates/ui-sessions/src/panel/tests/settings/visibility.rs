@@ -1,6 +1,6 @@
 //! Agent capability facts control presence, not transient mutation readiness.
-use minipi_agent_protocol::SessionSettingsFacts;
-use minipi_domain::session::settings::SessionOption;
+use octarium_agent_protocol::SessionSettingsFacts;
+use octarium_domain::session::settings::SessionOption;
 
 use super::*;
 
@@ -15,7 +15,7 @@ fn session_controls_follow_live_agent_facts_and_stay_visible_while_synchronizing
         .set_runtime_state(crate::domain::RuntimeState::Idle);
     source.session_settings_required = true;
     source.agent = Some("fixture-agent".into());
-    source.agents = vec![minipi_api::snapshots::AgentOption::new(
+    source.agents = vec![octarium_api::snapshots::AgentOption::new(
         "fixture-agent",
         "Agent",
         true,
@@ -84,7 +84,7 @@ fn session_controls_follow_live_agent_facts_and_stay_visible_while_synchronizing
         });
     }
     source.resource.settings.begin(
-        minipi_sessions::SettingsStage::Synchronizing,
+        octarium_sessions::SettingsStage::Synchronizing,
         std::time::Instant::now(),
     );
     source.publish(&resource, cx);
@@ -148,7 +148,7 @@ fn disconnected_session_discovery_and_unsupported_offline_agents_do_not_show_pla
 ) {
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     source.agent = Some("not-a-special-case-name".into());
-    source.agents = vec![minipi_api::snapshots::AgentOption::new(
+    source.agents = vec![octarium_api::snapshots::AgentOption::new(
         "not-a-special-case-name",
         "Agent",
         true,
@@ -176,7 +176,7 @@ fn disconnected_session_discovery_and_unsupported_offline_agents_do_not_show_pla
     source.session_settings_required = false;
     for (model, thinking) in [(false, false), (true, false), (false, true), (true, true)] {
         source.input_capabilities = Some(
-            minipi_api::snapshots::InputCapabilities::default().with_settings(model, thinking),
+            octarium_api::snapshots::InputCapabilities::default().with_settings(model, thinking),
         );
         source.publish(&resource, cx);
         paint(&panel, cx);

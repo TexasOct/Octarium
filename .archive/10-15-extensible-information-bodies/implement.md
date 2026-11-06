@@ -102,12 +102,12 @@ These are **planned native commands, not run for this design delivery**. Reconfi
 
 ```sh
 cargo metadata --locked --offline --no-deps --format-version 1
-cargo tree -p minipi-domain -e normal,build,dev --locked --offline
-cargo tree -p minipi-api -e normal,build,dev --locked --offline
-cargo check -p minipi-domain -p minipi-pi -p minipi-api -p minipi-backend --all-targets --locked --offline -j1
-cargo test -p minipi-domain -p minipi-pi -p minipi-api -p minipi-backend --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-message --all-targets --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
+cargo tree -p octarium-domain -e normal,build,dev --locked --offline
+cargo tree -p octarium-api -e normal,build,dev --locked --offline
+cargo check -p octarium-domain -p octarium-pi -p octarium-api -p octarium-backend --all-targets --locked --offline -j1
+cargo test -p octarium-domain -p octarium-pi -p octarium-api -p octarium-backend --all-targets --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-ui-message --all-targets --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-ui-framework --test ui_architecture --locked --offline -j1 -- --test-threads=1
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked --offline -j1
 cargo clippy --workspace --all-targets --all-features --locked --offline -j1 -- -D warnings

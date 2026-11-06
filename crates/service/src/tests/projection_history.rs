@@ -14,13 +14,13 @@ mod entry_appended;
 mod neutral_runtime;
 mod response_lifecycle;
 
-fn attached() -> (Harness, minipi_api::SessionKey, u64) {
+fn attached() -> (Harness, octarium_api::SessionKey, u64) {
     started_for_projection()
 }
 
-fn event(key: &minipi_api::SessionKey, generation: u64, event: PiEvent) -> RuntimeEvent {
+fn event(key: &octarium_api::SessionKey, generation: u64, event: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -41,7 +41,7 @@ fn deliver(h: &mut Harness, events: Vec<RuntimeEvent>) -> crate::sessions::servi
 }
 
 fn response(
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     generation: u64,
     request: &str,
     command: &str,
@@ -57,7 +57,7 @@ fn response(
         raw["error"] = error.into();
     }
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -69,7 +69,7 @@ fn history(entries: Value, leaf: &str) -> Value {
 }
 
 /// Complete the real issued state read so canonical attachment issues history.
-fn startup_history(h: &mut Harness, key: &minipi_api::SessionKey, generation: u64) -> String {
+fn startup_history(h: &mut Harness, key: &octarium_api::SessionKey, generation: u64) -> String {
     let state = h.issued("get_state");
     deliver(
         h,
@@ -88,10 +88,10 @@ fn startup_history(h: &mut Harness, key: &minipi_api::SessionKey, generation: u6
 
 /// No Prompt or synthetic attachment: execute the registered startup job and
 /// claim its original completion before reading the real generation.
-fn started_for_projection() -> (Harness, minipi_api::SessionKey, u64) {
+fn started_for_projection() -> (Harness, octarium_api::SessionKey, u64) {
     started_for_projection_with_file(None)
 }
-fn started_for_projection_with_file(file: Option<&str>) -> (Harness, minipi_api::SessionKey, u64) {
+fn started_for_projection_with_file(file: Option<&str>) -> (Harness, octarium_api::SessionKey, u64) {
     let mut h = harness();
     h.trace.lock().unwrap().native_file = file.map(Into::into);
     let key = h.session_key("session-1");
@@ -111,7 +111,7 @@ fn started_for_projection_with_file(file: Option<&str>) -> (Harness, minipi_api:
     (h, key, generation)
 }
 
-fn resource_diagnostics(h: &Harness, key: &minipi_api::SessionKey) -> Vec<String> {
+fn resource_diagnostics(h: &Harness, key: &octarium_api::SessionKey) -> Vec<String> {
     h.worker.state.sessions[&key.session]
         .conversation()
         .timeline

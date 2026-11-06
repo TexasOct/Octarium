@@ -806,7 +806,7 @@ fn expanded_payload_copy_controls_write_their_own_source(cx: &mut TestAppContext
     use gpui_kit::ClipboardItem;
 
     use crate::{domain::settings::locale::SupportedLocale, i18n::message::MessageId};
-    const SENTINEL: &str = "minipi-copy-sentinel";
+    const SENTINEL: &str = "octarium-copy-sentinel";
     let clipboard = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             cx.read_from_clipboard()

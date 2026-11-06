@@ -8,27 +8,27 @@ use std::{
 };
 
 const UI_CRATES: &[&str] = &[
-    "minipi-ui-theme",
-    "minipi-component",
-    "minipi-ui-text",
-    "minipi-ui-terminal",
-    "minipi-ui-shell",
-    "minipi-ui-sessions",
-    "minipi-ui-workspace",
-    "minipi-ui-files",
-    "minipi-ui-settings",
-    "minipi-ui-subagents",
-    "minipi-ui-app",
-    "minipi-ui-syntax",
+    "octarium-ui-theme",
+    "octarium-component",
+    "octarium-ui-text",
+    "octarium-ui-terminal",
+    "octarium-ui-shell",
+    "octarium-ui-sessions",
+    "octarium-ui-workspace",
+    "octarium-ui-files",
+    "octarium-ui-settings",
+    "octarium-ui-subagents",
+    "octarium-ui-app",
+    "octarium-ui-syntax",
 ];
 
 // Several packages have no directory matching their package name by the
-// usual `minipi-` prefix strip, so the members this file scans are mapped
+// usual `octarium-` prefix strip, so the members this file scans are mapped
 // explicitly. A missing directory is then a broken guard, not a silent pass.
 fn member_dir(member: &str) -> &str {
     match member {
-        "minipi-component" => "ui-component",
-        other => other.strip_prefix("minipi-").unwrap_or(other),
+        "octarium-component" => "ui-component",
+        other => other.strip_prefix("octarium-").unwrap_or(other),
     }
 }
 
@@ -512,7 +512,7 @@ fn production_common_controls_use_shared_recipes() {
         .iter()
         .flat_map(|path| {
             // These roles deliberately differ from ordinary commands. New
-            // general-purpose button skins belong in minipi-component instead.
+            // general-purpose button skins belong in octarium-component instead.
             let feature_style_owner = [
                 "crates/ui-sessions/src/panel/settings.rs", // Model/Thinking trigger.
                 "crates/ui-subagents/src/controls.rs",      // Placement affordances.
@@ -528,7 +528,7 @@ fn production_common_controls_use_shared_recipes() {
         .collect();
     assert!(
         violations.is_empty(),
-        "Use minipi_component constructors/menu traits:\n{}",
+        "Use octarium_component constructors/menu traits:\n{}",
         violations.join("\n")
     );
 }
@@ -545,7 +545,7 @@ fn control_boundary_detects_aliases_without_rejecting_types_or_test_items() {
         !common_control_bypasses("use gpui_kit::component::menu::{DropdownMenu as _};").is_empty()
     );
     assert!(!common_control_bypasses("gpui_kit::base::Button::new(id)").is_empty());
-    assert!(!common_control_bypasses("let button = minipi_component::controls::button(id).custom(ButtonCustomVariant::new(cx));").is_empty());
+    assert!(!common_control_bypasses("let button = octarium_component::controls::button(id).custom(ButtonCustomVariant::new(cx));").is_empty());
     assert!(
         !common_control_bypasses(
             "use gpui_kit::component::button::ButtonCustomVariant as LocalSkin; LocalSkin::new(cx)"
@@ -578,7 +578,7 @@ fn control_boundary_detects_aliases_without_rejecting_types_or_test_items() {
             r##"// Button::new(id)
         const S: &str = r#"Input::new(state)"#;
         #[cfg(test)] mod tests { fn f() { Tooltip::new("test"); } }
-        fn f() { minipi_component::controls::button(id); }
+        fn f() { octarium_component::controls::button(id); }
     "##
         )
         .is_empty()
@@ -622,7 +622,7 @@ fn production_shortcut_bindings_have_one_shared_owner() {
     assert!(checked > 0);
     assert!(
         violations.is_empty(),
-        "Declare and bind MiniPi shortcuts in minipi_component::shortcuts:\n{}",
+        "Declare and bind Octarium shortcuts in octarium_component::shortcuts:\n{}",
         violations.join("\n")
     );
 }
@@ -730,7 +730,7 @@ fn service_dependency_guard_checks_paths_and_imports_without_matching_prose() {
 #[test]
 fn workspace_and_persistence_contracts_have_no_ui_dependencies() {
     for owner in ["workspaces", "persistence"] {
-        let directory = member_source("minipi-store", owner);
+        let directory = member_source("octarium-store", owner);
         assert!(directory.is_dir(), "{} must exist", directory.display());
         for file in rust_files(&directory) {
             assert!(
@@ -871,7 +871,7 @@ fn public_open_app_guard_requires_a_public_entry() {
 
 #[test]
 fn root_is_a_real_thin_facade() {
-    let path = member_source("minipi-ui-app", "lib.rs");
+    let path = member_source("octarium-ui-app", "lib.rs");
     let text = source(&path);
     let words = tokens(&text);
     for name in [
@@ -910,7 +910,7 @@ fn root_is_a_real_thin_facade() {
         );
     }
     assert!(has_sequence(
-        &tokens(&source(&member_source("minipi-ui-app", "app.rs"))),
+        &tokens(&source(&member_source("octarium-ui-app", "app.rs"))),
         &["pub", "fn", "new"]
     ));
     let meaningful_lines = code_only(&text)
@@ -926,7 +926,7 @@ fn root_is_a_real_thin_facade() {
 
 #[test]
 fn ui_uses_modules_without_implementation_includes() {
-    let syntax_resource_owner = member_source("minipi-ui-syntax", "bundled.rs");
+    let syntax_resource_owner = member_source("octarium-ui-syntax", "bundled.rs");
     for file in UI_CRATES
         .iter()
         .flat_map(|owner| rust_files(&member_source(owner, "")))
@@ -967,7 +967,7 @@ fn old_flat_ui_owners_are_gone() {
         "panel/retained_text",
         "panel/observed_stream.rs",
     ] {
-        let path = member_source("minipi-ui-sessions", name);
+        let path = member_source("octarium-ui-sessions", name);
         assert!(
             !path.exists(),
             "{} belongs to the Text or Subagents owner",
@@ -979,52 +979,52 @@ fn old_flat_ui_owners_are_gone() {
 #[test]
 fn reviewed_feature_hierarchy_exists() {
     let required = [
-        ("minipi-ui-app", "app.rs"),
-        ("minipi-ui-app", "startup.rs"),
-        ("minipi-ui-app", "background.rs"),
-        ("minipi-ui-app", "lifecycle.rs"),
-        ("minipi-ui-app", "persistence.rs"),
-        ("minipi-ui-shell", "view.rs"),
-        ("minipi-ui-shell", "geometry.rs"),
-        ("minipi-ui-shell", "chrome.rs"),
-        ("minipi-ui-shell", "notices.rs"),
-        ("minipi-ui-workspace", "navigation.rs"),
-        ("minipi-ui-workspace", "dock.rs"),
-        ("minipi-ui-workspace", "registration.rs"),
-        ("minipi-ui-workspace", "snapshot.rs"),
-        ("minipi-ui-sessions", "controller.rs"),
-        ("minipi-ui-sessions", "resource.rs"),
-        ("minipi-ui-sessions", "panel.rs"),
-        ("minipi-ui-sessions", "controller/commands.rs"),
-        ("minipi-ui-sessions", "controller/runtime.rs"),
-        ("minipi-ui-sessions", "controller/lifecycle.rs"),
-        ("minipi-ui-sessions", "controller/projection.rs"),
-        ("minipi-ui-subagents", "stream.rs"),
-        ("minipi-ui-sessions", "panel/composer.rs"),
-        ("minipi-ui-sessions", "panel/activity.rs"),
-        ("minipi-ui-sessions", "panel/extensions.rs"),
-        ("minipi-sessions", "resource.rs"),
-        ("minipi-sessions", "resource/state.rs"),
-        ("minipi-sessions", "resource/routing.rs"),
-        ("minipi-sessions", "resource/workspace.rs"),
-        ("minipi-ui-files", "editor.rs"),
-        ("minipi-ui-files", "navigator.rs"),
-        ("minipi-ui-files", "surface.rs"),
-        ("minipi-ui-settings", "state.rs"),
-        ("minipi-ui-settings", "view.rs"),
-        ("minipi-ui-text", "document.rs"),
-        ("minipi-ui-text", "markdown.rs"),
-        ("minipi-ui-text", "retained_text.rs"),
-        ("minipi-ui-terminal", "panel.rs"),
-        ("minipi-ui-terminal", "lifecycle.rs"),
-        ("minipi-ui-terminal", "settlement.rs"),
-        ("minipi-ui-subagents", "subagents.rs"),
-        ("minipi-ui-subagents", "browser.rs"),
-        ("minipi-ui-syntax", "registry.rs"),
-        ("minipi-ui-syntax", "editor.rs"),
-        ("minipi-ui-theme", "lib.rs"),
-        ("minipi-component", "lib.rs"),
-        ("minipi-ui-framework", "snapshot.rs"),
+        ("octarium-ui-app", "app.rs"),
+        ("octarium-ui-app", "startup.rs"),
+        ("octarium-ui-app", "background.rs"),
+        ("octarium-ui-app", "lifecycle.rs"),
+        ("octarium-ui-app", "persistence.rs"),
+        ("octarium-ui-shell", "view.rs"),
+        ("octarium-ui-shell", "geometry.rs"),
+        ("octarium-ui-shell", "chrome.rs"),
+        ("octarium-ui-shell", "notices.rs"),
+        ("octarium-ui-workspace", "navigation.rs"),
+        ("octarium-ui-workspace", "dock.rs"),
+        ("octarium-ui-workspace", "registration.rs"),
+        ("octarium-ui-workspace", "snapshot.rs"),
+        ("octarium-ui-sessions", "controller.rs"),
+        ("octarium-ui-sessions", "resource.rs"),
+        ("octarium-ui-sessions", "panel.rs"),
+        ("octarium-ui-sessions", "controller/commands.rs"),
+        ("octarium-ui-sessions", "controller/runtime.rs"),
+        ("octarium-ui-sessions", "controller/lifecycle.rs"),
+        ("octarium-ui-sessions", "controller/projection.rs"),
+        ("octarium-ui-subagents", "stream.rs"),
+        ("octarium-ui-sessions", "panel/composer.rs"),
+        ("octarium-ui-sessions", "panel/activity.rs"),
+        ("octarium-ui-sessions", "panel/extensions.rs"),
+        ("octarium-sessions", "resource.rs"),
+        ("octarium-sessions", "resource/state.rs"),
+        ("octarium-sessions", "resource/routing.rs"),
+        ("octarium-sessions", "resource/workspace.rs"),
+        ("octarium-ui-files", "editor.rs"),
+        ("octarium-ui-files", "navigator.rs"),
+        ("octarium-ui-files", "surface.rs"),
+        ("octarium-ui-settings", "state.rs"),
+        ("octarium-ui-settings", "view.rs"),
+        ("octarium-ui-text", "document.rs"),
+        ("octarium-ui-text", "markdown.rs"),
+        ("octarium-ui-text", "retained_text.rs"),
+        ("octarium-ui-terminal", "panel.rs"),
+        ("octarium-ui-terminal", "lifecycle.rs"),
+        ("octarium-ui-terminal", "settlement.rs"),
+        ("octarium-ui-subagents", "subagents.rs"),
+        ("octarium-ui-subagents", "browser.rs"),
+        ("octarium-ui-syntax", "registry.rs"),
+        ("octarium-ui-syntax", "editor.rs"),
+        ("octarium-ui-theme", "lib.rs"),
+        ("octarium-component", "lib.rs"),
+        ("octarium-ui-framework", "snapshot.rs"),
     ];
     let missing: Vec<_> = required
         .iter()
@@ -1040,7 +1040,7 @@ fn reviewed_feature_hierarchy_exists() {
 
 #[test]
 fn retired_flat_ui_package_is_gone() {
-    // The legacy `minipi-ui` package was a re-export facade plus three
+    // The legacy `octarium-ui` package was a re-export facade plus three
     // capability owners. Each capability now lives with its real owner, so a
     // reintroduced facade crate, dependency edge or feature gate is a
     // regression rather than a build convenience.
@@ -1054,7 +1054,7 @@ fn retired_flat_ui_package_is_gone() {
     let root = fs::read_to_string(workspace.join("Cargo.toml")).unwrap();
     assert!(
         !root.lines().any(declares_flat_ui_package),
-        "the root workspace must not declare the retired minipi-ui package"
+        "the root workspace must not declare the retired octarium-ui package"
     );
     let mut manifests: Vec<PathBuf> = Vec::new();
     for group in ["apps", "crates"] {
@@ -1070,14 +1070,14 @@ fn retired_flat_ui_package_is_gone() {
         let text = fs::read_to_string(&manifest).unwrap();
         assert!(
             !text.lines().any(declares_flat_ui_package),
-            "{} must not depend on the retired minipi-ui package",
+            "{} must not depend on the retired octarium-ui package",
             manifest.display()
         );
         assert!(
             !text
                 .split(|c: char| c.is_whitespace() || "[]\"',=(){}".contains(c))
-                .any(|token| token == "dep:minipi-ui"),
-            "{} must not gate a feature on the retired minipi-ui package",
+                .any(|token| token == "dep:octarium-ui"),
+            "{} must not gate a feature on the retired octarium-ui package",
             manifest.display()
         );
     }
@@ -1085,13 +1085,13 @@ fn retired_flat_ui_package_is_gone() {
 
 fn declares_flat_ui_package(line: &str) -> bool {
     line.trim()
-        .strip_prefix("minipi-ui")
+        .strip_prefix("octarium-ui")
         .is_some_and(|rest| rest.starts_with(" =") || rest.starts_with(".workspace"))
 }
 
 #[test]
 fn shared_components_have_feature_consumers_without_reverse_dependencies() {
-    let component_files = rust_files(&member_source("minipi-component", ""));
+    let component_files = rust_files(&member_source("octarium-component", ""));
     assert!(
         component_files
             .iter()
@@ -1102,7 +1102,7 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
     for branch in UI_CRATES
         .iter()
         .copied()
-        .filter(|owner| !["minipi-component", "minipi-ui-syntax"].contains(owner))
+        .filter(|owner| !["octarium-component", "octarium-ui-syntax"].contains(owner))
     {
         for file in rust_files(&member_source(branch, ""))
             .into_iter()
@@ -1116,11 +1116,11 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
         {
             let words = tokens(&source(&file));
             for (index, window) in words.windows(4).enumerate() {
-                if window[0] != "minipi_component" || window[1] != ":" || window[2] != ":" {
+                if window[0] != "octarium_component" || window[1] != ":" || window[2] != ":" {
                     continue;
                 }
                 if window[3] == "{" {
-                    // Accept grouped imports such as minipi_component::{StatusChip, Notice}.
+                    // Accept grouped imports such as octarium_component::{StatusChip, Notice}.
                     for item in words[index + 4..]
                         .split(|word| word == "}")
                         .next()
@@ -1159,7 +1159,7 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
         }
         for owner in UI_CRATES
             .iter()
-            .filter(|owner| **owner != "minipi-ui-theme" && **owner != "minipi-ui-syntax")
+            .filter(|owner| **owner != "octarium-ui-theme" && **owner != "octarium-ui-syntax")
         {
             let name = owner.replace('-', "_");
             assert!(
@@ -1196,14 +1196,14 @@ fn shared_components_have_feature_consumers_without_reverse_dependencies() {
 
 #[test]
 fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
-    let facade = source(&member_source("minipi-ui-framework", "snapshot.rs"));
+    let facade = source(&member_source("octarium-ui-framework", "snapshot.rs"));
     assert!(has_sequence(
         &tokens(&facade),
         &["pub", "fn", "encode_panel_state"]
     ));
-    for file in [member_source("minipi-ui-framework", "snapshot.rs")] {
+    for file in [member_source("octarium-ui-framework", "snapshot.rs")] {
         let words = tokens(&source(&file));
-        for forbidden in ["minipi_pi", "minipi_ui_workspace", "AppView"] {
+        for forbidden in ["octarium_pi", "octarium_ui_workspace", "AppView"] {
             assert!(
                 !words.iter().any(|word| word == forbidden),
                 "{} must not depend on {forbidden}",
@@ -1216,16 +1216,16 @@ fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
     // session dock adapter owns its Panel impl in panel/dock.rs, not the
     // panel.rs module facade.
     for (owner, panel) in [
-        ("minipi-ui-sessions", "panel/dock.rs"),
-        ("minipi-ui-subagents", "panel.rs"),
-        ("minipi-ui-terminal", "panel.rs"),
+        ("octarium-ui-sessions", "panel/dock.rs"),
+        ("octarium-ui-subagents", "panel.rs"),
+        ("octarium-ui-terminal", "panel.rs"),
     ] {
         let text = source(&member_source(owner, panel));
         let words = tokens(&text);
         assert!(
             has_sequence(
                 &words,
-                &["minipi_ui_framework", ":", ":", "encode_panel_state"]
+                &["octarium_ui_framework", ":", ":", "encode_panel_state"]
             ),
             "{owner} must reference the shared panel codec"
         );
@@ -1239,7 +1239,7 @@ fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
         );
         assert!(!text.contains("crate::ui::workspace::snapshot::encode_panel_state"));
     }
-    let workspace = source(&member_source("minipi-ui-workspace", "snapshot.rs"));
+    let workspace = source(&member_source("octarium-ui-workspace", "snapshot.rs"));
     assert!(!has_sequence(
         &tokens(&workspace),
         &["fn", "encode_panel_state"]
@@ -1248,10 +1248,10 @@ fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
 
 #[test]
 fn client_session_presentation_stores_observations_without_execution_authority() {
-    let text = source(&member_source("minipi-ui-sessions", "resource/client.rs"));
+    let text = source(&member_source("octarium-ui-sessions", "resource/client.rs"));
     let words = tokens(&text);
     for forbidden in [
-        "minipi_pi",
+        "octarium_pi",
         "SessionResource",
         "RuntimeSupervisor",
         "ConversationState",
@@ -1357,6 +1357,6 @@ fn ui_crates_render_the_product_icon_family() {
     }
     assert!(
         missing.is_empty(),
-        "add MiniPi drawings under crates/ui-theme/resources/icons for: {missing:?}"
+        "add Octarium drawings under crates/ui-theme/resources/icons for: {missing:?}"
     );
 }

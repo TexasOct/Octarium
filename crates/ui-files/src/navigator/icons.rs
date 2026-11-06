@@ -26,9 +26,9 @@ const INDEX_FILE: &str = "index.json";
 const SCHEMA: u32 = 1;
 const THEME_DIR: &str = "theme";
 /// Points directly at a generated theme directory, bypassing discovery.
-const ASSET_DIR_ENV: &str = "MINIPI_ATOM_ICON_DIR";
+const ASSET_DIR_ENV: &str = "OCTARIUM_ATOM_ICON_DIR";
 /// Shared with the UI metadata store so per-user assets live together.
-const DATA_DIR_ENV: &str = "MINIPI_UI_DATA_DIR";
+const DATA_DIR_ENV: &str = "OCTARIUM_UI_DATA_DIR";
 
 #[derive(Deserialize)]
 struct RawIndex {
@@ -176,18 +176,18 @@ fn data_dir() -> PathBuf {
             .or_else(|| std::env::var_os("APPDATA"))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("minipi-ui/atom-material-icons");
+            .join("octarium-ui/atom-material-icons");
     }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/minipi-ui/atom-material-icons")
+        home.join("Library/Application Support/octarium-ui/atom-material-icons")
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local/share"))
-            .join("minipi-ui/atom-material-icons")
+            .join("octarium-ui/atom-material-icons")
     }
 }
 

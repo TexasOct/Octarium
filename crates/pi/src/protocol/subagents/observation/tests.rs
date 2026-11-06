@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use minipi_domain::{ConversationState, session::event::SessionEvent};
+use octarium_domain::{ConversationState, session::event::SessionEvent};
 use serde_json::json;
 
 use super::*;
@@ -223,7 +223,7 @@ fn observation_revisions_epochs_and_disconnect_retain_facts_without_retirement_a
     assert_eq!(retained.freshness, Some(ObservationFreshness::Disconnected));
     assert_eq!(
         retained.state,
-        minipi_domain::session::subagents::SubagentState::Running
+        octarium_domain::session::subagents::SubagentState::Running
     );
 }
 
@@ -280,7 +280,7 @@ fn encoded_command_preserves_opaque_identifiers_and_inspection_retraction_preser
     let encoded = command["message"]
         .as_str()
         .unwrap()
-        .strip_prefix("/minipi-subagents-inspect ")
+        .strip_prefix("/octarium-subagents-inspect ")
         .unwrap();
     assert!(!encoded.contains(char::is_whitespace));
     let decoded: ObservationInspectRequest = serde_json::from_slice(
@@ -316,7 +316,7 @@ fn child_control_command_preserves_text_and_bounds_the_actual_frame() {
     let encoded = command["message"]
         .as_str()
         .unwrap()
-        .strip_prefix("/minipi-subagents-steer ")
+        .strip_prefix("/octarium-subagents-steer ")
         .unwrap();
     let decoded: ObservationSteerRequest = serde_json::from_slice(
         &base64::engine::general_purpose::URL_SAFE_NO_PAD

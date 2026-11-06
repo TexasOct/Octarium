@@ -6,9 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use minipi_agent_protocol::ThinkingLevel;
-pub use minipi_domain::workspace::DOCK_STATE_VERSION;
-use minipi_domain::{
+use octarium_agent_protocol::ThinkingLevel;
+pub use octarium_domain::workspace::DOCK_STATE_VERSION;
+use octarium_domain::{
     SessionId,
     workspace::{
         DecodedPanelPayload, IdentityError, MAX_EXPANDED_PATHS, MAX_LAYOUT_DEPTH, MAX_LAYOUT_NODES,
@@ -28,7 +28,7 @@ pub const MAX_SESSION_NAME_BYTES: usize = 256;
 pub const MAX_SESSION_DRAFT_BYTES: usize = 64 * 1024;
 pub const MAX_SESSION_MODEL_FIELD_BYTES: usize = 256;
 
-pub use minipi_domain::workspace::{
+pub use octarium_domain::workspace::{
     DockSidePlacement, DockSnapshot, PanelSnapshot, PanelSnapshotInfo, SideDockSnapshot,
 };
 

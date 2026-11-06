@@ -102,8 +102,8 @@ fn connected_session_with_missing_or_unsupported_policy_does_not_stage_images(
     source.session_settings_required = true;
     source.resource.attach_runtime(1).unwrap();
     source.resource.settings.runtime_confirmed = true;
-    source.resource.settings.confirmed = Some(minipi_agent_protocol::SessionSelection {
-        settings: Some(minipi_agent_protocol::SessionSettingsFacts::discovered(
+    source.resource.settings.confirmed = Some(octarium_agent_protocol::SessionSelection {
+        settings: Some(octarium_agent_protocol::SessionSettingsFacts::discovered(
             1,
             vec![],
             false,
@@ -117,7 +117,7 @@ fn connected_session_with_missing_or_unsupported_policy_does_not_stage_images(
         assert!(!r.images_available());
         assert_eq!(
             r.validate_input("", std::slice::from_ref(&image)),
-            Err(minipi_domain::session::prompt::PromptInputError::DiscoveryRequired)
+            Err(octarium_domain::session::prompt::PromptInputError::DiscoveryRequired)
         );
     });
 }

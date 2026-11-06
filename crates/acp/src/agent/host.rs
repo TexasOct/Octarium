@@ -2,9 +2,9 @@
 //! process/conversation and remains retained through terminal custody drain.
 use std::{collections::HashMap, time::Duration};
 
-use minipi_agent_protocol::*;
-use minipi_domain::{SessionId, session::permission::PermissionConsumer};
-use minipi_logging::LogContext;
+use octarium_agent_protocol::*;
+use octarium_domain::{SessionId, session::permission::PermissionConsumer};
+use octarium_logging::LogContext;
 
 use super::{catalog::Catalog, runtime::SessionHost};
 use crate::protocol::AcpAgentConfig;

@@ -4,7 +4,7 @@
 //! [`RuntimeService`] owns process scheduling, reservations, receipts and exact
 //! generation stops; the backend-owned [`SessionResource`] owns the retained
 //! conversation, settings and close phase; the durable adapters own files and
-//! the registry. This module translates the frozen `minipi_api` command/query
+//! the registry. This module translates the frozen `octarium_api` command/query
 //! vocabulary into those operations and projects the results back. It never
 //! fabricates success for an operation it cannot perform.
 //!
@@ -24,8 +24,8 @@ use std::{
     time::{Instant, UNIX_EPOCH},
 };
 
-use minipi_agent_protocol::RecordedSelection;
-use minipi_api::{
+use octarium_agent_protocol::RecordedSelection;
+use octarium_api::{
     BackendError, ErrorCode,
     commands::{
         CommandResult, ExtensionAnswer, PromptMode, ReleasePreparation, SettingsIntent,
@@ -61,7 +61,7 @@ pub(super) fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) 
         ExecutionFeedback::Unsupported { .. } => ErrorCode::Unsupported,
     };
     let mut error = BackendError::new(code, format!("{feedback:?}"));
-    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
         session.clone(),
     )));
     error
@@ -85,7 +85,7 @@ fn now_epoch_seconds() -> u64 {
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Service identity this worker is scoped to, for building receipts.
-    fn service_id(&self) -> minipi_api::ServiceId {
+    fn service_id(&self) -> octarium_api::ServiceId {
         self.inner.identity.service.clone()
     }
 
@@ -166,7 +166,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: &SessionKey,
         mut summary: SessionSummary,
-        initial: minipi_api::commands::SessionInitialState,
+        initial: octarium_api::commands::SessionInitialState,
         use_discovered: bool,
     ) -> Result<bool, BackendError> {
         if summary.name.is_none() {
@@ -183,12 +183,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         if initial.model.is_some() || initial.thinking.is_some() {
-            resource.settings.local = Some(minipi_agent_protocol::SessionSelection {
+            resource.settings.local = Some(octarium_agent_protocol::SessionSelection {
                 settings: None,
                 session_id: key.session.0.clone(),
                 model: initial
                     .model
-                    .map(|model| minipi_agent_protocol::AvailableModel {
+                    .map(|model| octarium_agent_protocol::AvailableModel {
                         provider: model.identity.provider,
                         id: model.identity.id,
                         name: model.name,
@@ -354,7 +354,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn create_session_initialized(
         &mut self,
         workspace: WorkspaceKey,
-        initial: minipi_api::commands::SessionInitialState,
+        initial: octarium_api::commands::SessionInitialState,
     ) -> Result<CommandResult, BackendError> {
         let key = SessionKey {
             workspace,
@@ -377,7 +377,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn open_session_at(
         &mut self,
         key: SessionKey,
-        source: minipi_api::commands::SessionOpenSource,
+        source: octarium_api::commands::SessionOpenSource,
         workspace_root: PathBuf,
     ) -> Result<CommandResult, BackendError> {
         self.open_session_initialized(key, source, workspace_root, Default::default())
@@ -386,9 +386,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn open_session_initialized(
         &mut self,
         key: SessionKey,
-        source: minipi_api::commands::SessionOpenSource,
+        source: octarium_api::commands::SessionOpenSource,
         workspace_root: PathBuf,
-        initial: minipi_api::commands::SessionInitialState,
+        initial: octarium_api::commands::SessionInitialState,
     ) -> Result<CommandResult, BackendError> {
         self.validate_session(&key)?;
         if self.is_open(&key.session) {
@@ -403,7 +403,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             ));
         }
         let discovered_summary = match &source {
-            minipi_api::commands::SessionOpenSource::Discovered(expected) => {
+            octarium_api::commands::SessionOpenSource::Discovered(expected) => {
                 let saved = self
                     .state
                     .opening
@@ -426,14 +426,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             _ => None,
         };
         let session_file = match source {
-            minipi_api::commands::SessionOpenSource::Discovered(ref summary) => {
+            octarium_api::commands::SessionOpenSource::Discovered(ref summary) => {
                 summary.session_file.clone()
             }
-            minipi_api::commands::SessionOpenSource::Pathless => None,
-            minipi_api::commands::SessionOpenSource::SavedFile(path) if path.is_absolute() => {
+            octarium_api::commands::SessionOpenSource::Pathless => None,
+            octarium_api::commands::SessionOpenSource::SavedFile(path) if path.is_absolute() => {
                 Some(path)
             }
-            minipi_api::commands::SessionOpenSource::SavedFile(_) => {
+            octarium_api::commands::SessionOpenSource::SavedFile(_) => {
                 return Err(super::opening::session_error(
                     &key,
                     ErrorCode::InvalidInput,
@@ -486,7 +486,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .session_profile(id)
             .is_some_and(|profile| {
-                profile.settings_discovery() == minipi_agent_protocol::SettingsDiscovery::Session
+                profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
             })
         {
             return RecordedSelection::default();
@@ -517,7 +517,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "session name is empty",
             ));
         }
-        let command = minipi_agent_protocol::SessionIntent::RenameSession {
+        let command = octarium_agent_protocol::SessionIntent::RenameSession {
             name: Some(name.trim().to_owned()),
         };
         self.state
@@ -623,13 +623,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ));
                 }
                 match change {
-                    minipi_api::commands::SettingsChange::Model(choice) => {
+                    octarium_api::commands::SettingsChange::Model(choice) => {
                         SettingsIntent::Model(choice)
                     }
-                    minipi_api::commands::SettingsChange::Thinking(choice) => {
+                    octarium_api::commands::SettingsChange::Thinking(choice) => {
                         SettingsIntent::Thinking(choice)
                     }
-                    minipi_api::commands::SettingsChange::Option(choice) => {
+                    octarium_api::commands::SettingsChange::Option(choice) => {
                         SettingsIntent::Option(choice)
                     }
                 }
@@ -647,7 +647,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .session_profile(&session.session)
                     .is_some_and(|profile| {
                         profile.settings_discovery()
-                            == minipi_agent_protocol::SettingsDiscovery::Session
+                            == octarium_agent_protocol::SettingsDiscovery::Session
                     })
                 {
                     return Err(BackendError::new(
@@ -738,7 +738,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ErrorCode::Busy,
                     "Refresh or retry settings before changing the local selection",
                 );
-                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                     session.clone(),
                 )));
                 return Err(error);
@@ -789,26 +789,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 result
             }
             SettingsIntent::Model(choice) => {
-                let identity = minipi_agent_protocol::ModelIdentity {
+                let identity = octarium_agent_protocol::ModelIdentity {
                     provider: choice.provider.clone(),
                     id: choice.id.clone(),
                 };
                 self.apply_setter_command(
                     &session,
-                    minipi_agent_protocol::SessionIntent::SetModel { model: identity },
+                    octarium_agent_protocol::SessionIntent::SetModel { model: identity },
                     "model change was refused",
                 )
             }
             SettingsIntent::Option(choice) => self.apply_setter_command(
                 &session,
-                minipi_agent_protocol::SessionIntent::SetOption(choice),
+                octarium_agent_protocol::SessionIntent::SetOption(choice),
                 "session option change was refused",
             ),
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
-                let parsed = minipi_agent_protocol::ThinkingLevel::from(level.clone());
+                let parsed = octarium_agent_protocol::ThinkingLevel::from(level.clone());
                 self.apply_setter_command(
                     &session,
-                    minipi_agent_protocol::SessionIntent::SetThinking { level: parsed },
+                    octarium_agent_protocol::SessionIntent::SetThinking { level: parsed },
                     "thinking change was refused",
                 )
             }
@@ -828,7 +828,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .is_none_or(|profile| {
                 profile
                     .capabilities()
-                    .supports(minipi_agent_protocol::Capability::ThinkingLevels)
+                    .supports(octarium_agent_protocol::Capability::ThinkingLevels)
             });
         let prompt_waits_for_reads = self.prompt_waits_for_reads(&session.session);
         let resource = self
@@ -873,14 +873,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Err(feedback_error(
                 session,
                 ExecutionFeedback::Unsupported {
-                    capability: minipi_agent_protocol::Capability::ThinkingLevels,
+                    capability: octarium_agent_protocol::Capability::ThinkingLevels,
                 },
             ));
         }
         let settings = &mut resource.settings;
         let result = match intent {
             SettingsIntent::Model(choice) => {
-                let identity = minipi_agent_protocol::ModelIdentity {
+                let identity = octarium_agent_protocol::ModelIdentity {
                     provider: choice.provider,
                     id: choice.id,
                 };
@@ -895,7 +895,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .find(|c| c.model == identity);
                 match (model, capability) {
                     (Some(model), _) if !thinking_supported => {
-                        settings.local = Some(minipi_agent_protocol::SessionSelection {
+                        settings.local = Some(octarium_agent_protocol::SessionSelection {
                             session_id: session.session.0.clone(),
                             model: Some(model),
                             thinking_level: None,
@@ -909,7 +909,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         if capability.default_thinking.is_known()
                             && capability.levels.contains(&capability.default_thinking) =>
                     {
-                        settings.local = Some(minipi_agent_protocol::SessionSelection {
+                        settings.local = Some(octarium_agent_protocol::SessionSelection {
                             session_id: session.session.0.clone(),
                             model: Some(model),
                             thinking_level: Some(capability.default_thinking.clone()),
@@ -926,7 +926,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             }
             SettingsIntent::Thinking(ThinkingChoice(level)) => {
-                let level = minipi_agent_protocol::ThinkingLevel::from(level);
+                let level = octarium_agent_protocol::ThinkingLevel::from(level);
                 let model = settings.local.as_ref().and_then(|s| s.model.as_ref());
                 if level.is_known()
                     && settings.levels.contains(&level)
@@ -952,7 +952,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             settings.fail(SettingsFailureKind::Rejected, message);
             self.publish_session(&session.session)?;
             let mut error = BackendError::new(ErrorCode::Rejected, message);
-            error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+            error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                 session.clone(),
             )));
             return Err(error);
@@ -982,7 +982,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn apply_setter_command(
         &mut self,
         session: &SessionKey,
-        command: minipi_agent_protocol::SessionIntent,
+        command: octarium_agent_protocol::SessionIntent,
         refusal: &str,
     ) -> Result<CommandResult, BackendError> {
         if let Some(resource) = self.state.sessions.get(&session.session) {
@@ -993,7 +993,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "The previous settings outcome is unknown; recover it before changing settings",
                 ));
             }
-            if matches!(command, minipi_agent_protocol::SessionIntent::SetOption(_))
+            if matches!(command, octarium_agent_protocol::SessionIntent::SetOption(_))
                 && (!settings.runtime_confirmed
                     || settings
                         .confirmed
@@ -1012,17 +1012,17 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .and_then(|selection| selection.settings.as_ref())
             {
                 let available = match &command {
-                    minipi_agent_protocol::SessionIntent::SetModel { model } => {
+                    octarium_agent_protocol::SessionIntent::SetModel { model } => {
                         facts.model_available
                             && facts
                                 .models
                                 .iter()
                                 .any(|option| option.identity() == *model)
                     }
-                    minipi_agent_protocol::SessionIntent::SetThinking { level } => {
+                    octarium_agent_protocol::SessionIntent::SetThinking { level } => {
                         facts.thinking_available && facts.thinking_levels.contains(level)
                     }
-                    minipi_agent_protocol::SessionIntent::SetOption(change) => facts
+                    octarium_agent_protocol::SessionIntent::SetOption(change) => facts
                         .options
                         .iter()
                         .any(|option| option.id == change.id && option.accepts(&change.value)),
@@ -1363,7 +1363,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.inner.hub.publish(|state| {
             state.sessions.retain(|session| session.key.session != *id);
             BackendEvent::Diagnostic {
-                resource: minipi_api::identity::ResourceKey::Session(SessionKey {
+                resource: octarium_api::identity::ResourceKey::Session(SessionKey {
                     workspace: workspace.clone(),
                     session: id.clone(),
                 }),
@@ -1377,13 +1377,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         lease: RuntimeLease,
         request: String,
-        version: minipi_api::identity::ExtensionRequestVersion,
+        version: octarium_api::identity::ExtensionRequestVersion,
         answer: ExtensionAnswer,
     ) -> Result<CommandResult, BackendError> {
         let key = lease.session.clone();
         self.answer_extension(lease, request, version, answer)
             .map_err(|mut error| {
-                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(key)));
+                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(key)));
                 error
             })
     }
@@ -1477,7 +1477,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         workspace: WorkspaceKey,
         leases: Vec<RuntimeLease>,
         captures: Vec<super::release::SessionCapture>,
-        registry: minipi_api::commands::CapturedRegistryAuthority,
+        registry: octarium_api::commands::CapturedRegistryAuthority,
     ) -> Result<CommandResult, BackendError> {
         self.state
             .registry
@@ -1532,7 +1532,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     session, after.key,
                     "refresh preserves original capture membership"
                 );
-                minipi_api::commands::PreparedOpening {
+                octarium_api::commands::PreparedOpening {
                     lease: leases
                         .iter()
                         .find(|lease| lease.session == session)

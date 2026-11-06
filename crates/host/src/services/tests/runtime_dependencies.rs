@@ -18,22 +18,22 @@ impl RuntimeAdapter for ObservedRuntime {
     }
     fn start(
         &mut self,
-        _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        _request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         panic!("construction control must not start a session")
     }
     fn send(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        _: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         panic!("construction control must not deliver a command")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         panic!("construction control must not deliver an extension response")
     }
@@ -144,7 +144,7 @@ fn exercise_services_dependencies(controlled: bool, separate_discovery: bool) {
     let mut none = services.open_backend(None).unwrap();
     assert!(none.handle().is_none());
     assert_eq!(count.load(Ordering::SeqCst), 0);
-    let key = minipi_api::WorkspaceKey {
+    let key = octarium_api::WorkspaceKey {
         backend: none.backend_id().clone(),
         workspace,
     };
@@ -159,7 +159,7 @@ fn exercise_services_dependencies(controlled: bool, separate_discovery: bool) {
     let request = host
         .handle()
         .unwrap()
-        .query(minipi_api::Query::DiscoverSessions { workspace: key })
+        .query(octarium_api::Query::DiscoverSessions { workspace: key })
         .unwrap();
     if controlled {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -175,12 +175,12 @@ fn exercise_services_dependencies(controlled: bool, separate_discovery: bool) {
         };
         assert!(matches!(
             request.try_poll().unwrap(),
-            minipi_api::RequestPoll::Pending
+            octarium_api::RequestPoll::Pending
         ));
         std::thread::spawn(job).join().unwrap();
     }
     assert!(
-        matches!(request.wait_timeout(Duration::from_secs(2)).unwrap(), minipi_api::RequestPoll::Ready(Ok(minipi_api::QueryResult::Sessions(records))) if records.is_empty())
+        matches!(request.wait_timeout(Duration::from_secs(2)).unwrap(), octarium_api::RequestPoll::Ready(Ok(octarium_api::QueryResult::Sessions(records))) if records.is_empty())
     );
     assert_eq!(reader.load(Ordering::SeqCst), 0);
     assert_eq!(

@@ -34,15 +34,15 @@ Phase 3 已把 26 个参数化 GPUI wrapper 合并为 11 个 case-loop 测试，
 3,224 个可列出测试 + 4 个自定义 harness 目标（`ui-files` 编译阻塞已解除）。
 
 统一日志已按用户要求归档，见 [归档说明](../../.archive/unified-client-logging/archive-note.md)。
-独立 [minipi-logging 库](../../crates/logging/README.md)与客户端／业务埋点已接入；最新
+独立 [octarium-logging 库](../../crates/logging/README.md)与客户端／业务埋点已接入；最新
 [日志专项验收](../../.archive/unified-client-logging/daily-output.md#logging-only-acceptance)
 记录约定范围内的测试全部通过。历史 [交付与开放门禁](../../.archive/unified-client-logging/delivery.md)
 保留整产品测试、安装后原生验收与原 index 门禁限制，不据此宣称可以合并或发布。
-旧 `minipi.runtime` 无分级输出保持移除，文本与 JSONL 同时保存；不引入自动上传或远端链路。
+旧 `octarium.runtime` 无分级输出保持移除，文本与 JSONL 同时保存；不引入自动上传或远端链路。
 
 Session UI 拆分已按用户要求归档，见
 [Session UI 拆分实施记录](../../.archive/session-ui-split/implementation.md)。
-消息展示实现已迁入 `minipi-ui-message`，宿主通过单向依赖保留资源和
+消息展示实现已迁入 `octarium-ui-message`，宿主通过单向依赖保留资源和
 命令权限；完整回归的三个既有失败及原生交互验收限制随记录保留。
 client/composer 独立 crate 仍等真实复用需求。
 

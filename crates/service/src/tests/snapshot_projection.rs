@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn publication_shares_one_immutable_version_with_all_observers() {
-    use minipi_api::events::{BackendEvent, SubscriptionPoll};
+    use octarium_api::events::{BackendEvent, SubscriptionPoll};
     let mut h = harness();
     let key = h.session_key("shared-snapshot");
     h.worker.open_session(key.clone()).unwrap();
@@ -13,7 +13,7 @@ fn publication_shares_one_immutable_version_with_all_observers() {
         &b.snapshot.sessions[0]
     ));
     h.worker.publish_session(&key.session).unwrap();
-    let event_snapshot = |reader: &minipi_api::events::Subscription<BackendEvent>| {
+    let event_snapshot = |reader: &octarium_api::events::Subscription<BackendEvent>| {
         let SubscriptionPoll::Event(event) = reader.try_poll().unwrap() else {
             panic!("publication")
         };
@@ -32,7 +32,7 @@ fn publication_shares_one_immutable_version_with_all_observers() {
 
 #[test]
 fn retained_bootstrap_after_publication_preserves_atomic_cursor_and_event_order() {
-    use minipi_api::events::{BackendEvent, SubscriptionPoll};
+    use octarium_api::events::{BackendEvent, SubscriptionPoll};
     let mut h = harness();
     let first = h.backend.snapshot_subscribe(vec![], None).unwrap();
     let key = h.session_key("bootstrap-retained");
@@ -120,7 +120,7 @@ fn snapshot_projection_saved_reads_are_independent_and_summary_is_retained() {
         let progress = initial.settings.operation.unwrap();
         assert_eq!(
             progress.stage,
-            minipi_api::snapshots::SettingsStage::Loading
+            octarium_api::snapshots::SettingsStage::Loading
         );
         assert!(!progress.state_done && !progress.levels_done && progress.history_done);
         let history = h.jobs.lock().unwrap().remove(1).unwrap();
@@ -220,7 +220,7 @@ fn snapshot_projection_catalog_retry_publishes_loading_error_success_and_explici
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Retry,
+            intent: octarium_api::commands::SettingsIntent::Retry,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -231,7 +231,7 @@ fn snapshot_projection_catalog_retry_publishes_loading_error_success_and_explici
     assert!(loading.settings.catalog_error.is_none());
     assert_eq!(
         loading.settings.operation.unwrap().stage,
-        minipi_api::snapshots::SettingsStage::Loading
+        octarium_api::snapshots::SettingsStage::Loading
     );
     h.run_jobs();
     h.worker.inner.pump();
@@ -245,8 +245,8 @@ fn snapshot_projection_catalog_retry_publishes_loading_error_success_and_explici
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Model(
-                minipi_api::commands::ModelChoice {
+            intent: octarium_api::commands::SettingsIntent::Model(
+                octarium_api::commands::ModelChoice {
                     provider: "p".into(),
                     id: "b".into(),
                 },
@@ -285,7 +285,7 @@ fn snapshot_model_levels_use_exact_capabilities_and_current_runtime_override() {
     h.run_jobs();
     h.worker.pump();
     let snapshot = h.settings_snapshot(&key);
-    let levels = |snapshot: &minipi_api::snapshots::SettingsSnapshot, id: &str| {
+    let levels = |snapshot: &octarium_api::snapshots::SettingsSnapshot, id: &str| {
         snapshot
             .models
             .iter()
@@ -305,7 +305,7 @@ fn snapshot_model_levels_use_exact_capabilities_and_current_runtime_override() {
         .get_mut(&key.session)
         .unwrap()
         .settings;
-    settings.levels = vec![minipi_agent_protocol::ThinkingLevel::Low];
+    settings.levels = vec![octarium_agent_protocol::ThinkingLevel::Low];
     let snapshot = h.settings_snapshot(&key);
     assert_eq!(levels(&snapshot, "a"), ["low"]);
     assert_eq!(levels(&snapshot, "b"), ["off"]);
@@ -332,7 +332,7 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
     let progress = setting.settings.operation.unwrap();
     assert_eq!(
         progress.stage,
-        minipi_api::snapshots::SettingsStage::Setting
+        octarium_api::snapshots::SettingsStage::Setting
     );
     assert!(!progress.state_done && !progress.levels_done && !progress.history_done);
     let deadline = h.worker.state.sessions[&key.session]
@@ -359,7 +359,7 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
     let progress = sync.settings.operation.unwrap();
     assert_eq!(
         progress.stage,
-        minipi_api::snapshots::SettingsStage::Synchronizing
+        octarium_api::snapshots::SettingsStage::Synchronizing
     );
     assert!(!progress.state_done && !progress.levels_done && !progress.history_done);
     let state = h.issued("get_state");
@@ -416,7 +416,7 @@ fn snapshot_projection_settings_stages_partial_flags_and_absent_catalog_metadata
             .all(|model| model.levels.is_empty())
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::process::RuntimeEventKind::Exited { code: Some(0) },
@@ -449,7 +449,7 @@ fn snapshot_projection_prepare_cancel_stale_workers_and_reopen_identity() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Prepared(preparation))) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Prepared(preparation))) =
         prepare.try_poll().unwrap()
     else {
         panic!("prepared");
@@ -502,7 +502,7 @@ fn snapshot_projection_prepare_cancel_stale_workers_and_reopen_identity() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("close prepared");
@@ -559,14 +559,14 @@ fn snapshot_projection_history_error_preserves_held_catalog_and_retry_error_deta
     assert_eq!(error.code, ErrorCode::ReadFailed);
     assert_eq!(
         error.resource,
-        Some(Box::new(minipi_api::identity::ResourceKey::Session(
+        Some(Box::new(octarium_api::identity::ResourceKey::Session(
             key.clone()
         )))
     );
     assert!(failed.settings.catalog_loading && failed.settings.pending);
     assert_eq!(
         failed.settings.operation.unwrap().stage,
-        minipi_api::snapshots::SettingsStage::Loading
+        octarium_api::snapshots::SettingsStage::Loading
     );
     let query = h
         .backend
@@ -589,7 +589,7 @@ fn snapshot_projection_history_error_preserves_held_catalog_and_retry_error_deta
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Retry,
+            intent: octarium_api::commands::SettingsIntent::Retry,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -614,7 +614,7 @@ fn snapshot_projection_history_error_preserves_held_catalog_and_retry_error_deta
         .unwrap();
     h.worker.inner.run_once();
     assert!(
-        matches!(unknown.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected && error.detail == "History cursor is unavailable; request full history" && error.resource == Some(Box::new(minipi_api::identity::ResourceKey::Session(key))))
+        matches!(unknown.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected && error.detail == "History cursor is unavailable; request full history" && error.resource == Some(Box::new(octarium_api::identity::ResourceKey::Session(key))))
     );
     assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(h.trace.lock().unwrap().start_calls, 0);
@@ -644,8 +644,8 @@ fn snapshot_projection_real_subscription_overflow_resync_never_replays_local_cho
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Model(
-                    minipi_api::commands::ModelChoice {
+                intent: octarium_api::commands::SettingsIntent::Model(
+                    octarium_api::commands::ModelChoice {
                         provider: "p".into(),
                         id: "a".into(),
                     },
@@ -658,7 +658,7 @@ fn snapshot_projection_real_subscription_overflow_resync_never_replays_local_cho
             RequestPoll::Ready(Ok(_))
         ));
     }
-    let minipi_api::SubscriptionPoll::ResyncRequired { cursor } =
+    let octarium_api::SubscriptionPoll::ResyncRequired { cursor } =
         slow.subscription.try_poll().unwrap()
     else {
         panic!("overflow requires resync");
@@ -674,7 +674,7 @@ fn snapshot_projection_real_subscription_overflow_resync_never_replays_local_cho
     );
     assert!(matches!(
         fresh.subscription.try_poll().unwrap(),
-        minipi_api::SubscriptionPoll::Empty
+        octarium_api::SubscriptionPoll::Empty
     ));
     assert_eq!(
         h.backend
@@ -734,7 +734,7 @@ fn context_window_projection_preserves_integer_capacity_and_origin() {
 
 #[test]
 fn context_window_local_selection_keeps_its_capacity_across_catalog_refresh_and_overflow() {
-    use minipi_api::commands::{ModelChoice, SettingsIntent};
+    use octarium_api::commands::{ModelChoice, SettingsIntent};
     let mut h = harness();
     let catalog = |capacity| {
         let mut catalog = local_catalog("a");
@@ -851,7 +851,7 @@ fn context_window_local_selection_keeps_its_capacity_across_catalog_refresh_and_
     }
     assert!(matches!(
         slow.subscription.try_poll().unwrap(),
-        minipi_api::SubscriptionPoll::ResyncRequired { .. }
+        octarium_api::SubscriptionPoll::ResyncRequired { .. }
     ));
     let fresh = h.backend.snapshot_subscribe(vec![], None).unwrap();
     assert_eq!(
@@ -915,7 +915,7 @@ fn context_window_confirmed_origin_and_used_tokens_survive_public_observation() 
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Refresh,
+                intent: octarium_api::commands::SettingsIntent::Refresh,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -1016,7 +1016,7 @@ fn context_window_confirmed_origin_and_used_tokens_survive_public_observation() 
         }
         assert!(matches!(
             slow.subscription.try_poll().unwrap(),
-            minipi_api::SubscriptionPoll::ResyncRequired { .. }
+            octarium_api::SubscriptionPoll::ResyncRequired { .. }
         ));
         let fresh = h.backend.snapshot_subscribe(vec![], None).unwrap();
         assert_eq!(

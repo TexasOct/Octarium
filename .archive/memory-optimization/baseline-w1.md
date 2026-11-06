@@ -3,7 +3,7 @@
 Status: **W1 structural baseline measured; P0/P1 incomplete; no production optimization selected.**
 
 This checkpoint belongs to [the memory plan](plan.md). Work is isolated in
-`/Users/texas/Workspace/minipi-ui-memory-optimization`, branch
+`/Users/texas/Workspace/octarium-ui-memory-optimization`, branch
 `perf/memory-optimization`, based on `9b7a7e4502f324aada999b0d51e69a00f43a1947`.
 
 ## 1. Inputs and preservation
@@ -231,7 +231,7 @@ Next steps:
 ## 7. Evidence locations
 
 Raw commands, exit manifests, stdout/stderr, build/source hashes and features are
-under `/tmp/minipi-memory-optimization-20261027/`; these local files may expire.
+under `/tmp/octarium-memory-optimization-20261027/`; these local files may expire.
 `w1-baseline.json` ties final12 output hashes to the measured source and executable.
 No user messages, auth values, memory-object content dump or private paths from
 user histories were captured. Keep this summary and the probe reproducible if

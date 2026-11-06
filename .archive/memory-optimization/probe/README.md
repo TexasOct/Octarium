@@ -4,7 +4,7 @@ This standalone Rust executable supports [P1 attribution](../plan.md), not produ
 It uses the current public Domain and API types. The publisher now mirrors
 shared `Arc<SessionSnapshot>` delivery and Domain copy-on-write payloads; the
 historical baseline remains in `../baseline-w1.md` and must not be relabeled as
-a measurement of this candidate. It does not start MiniPi, Pi,
+a measurement of this candidate. It does not start Octarium, Pi,
 GPUI windows, a model request, a terminal or a filesystem history reader.
 
 ## Run
@@ -13,13 +13,13 @@ Run inside this directory, with its own Cargo.lock and target directory:
 
 ```sh
 cargo build --release --locked --offline
-cargo fmt --package minipi-memory-probe -- --check
+cargo fmt --package octarium-memory-probe -- --check
 cargo clippy --all-targets --locked --offline -- -D warnings
 
-./target/release/minipi-memory-probe immediate 1
-./target/release/minipi-memory-probe backlog 1
-./target/release/minipi-memory-probe immediate 4
-./target/release/minipi-memory-probe backlog 4
+./target/release/octarium-memory-probe immediate 1
+./target/release/octarium-memory-probe backlog 1
+./target/release/octarium-memory-probe immediate 4
+./target/release/octarium-memory-probe backlog 4
 ```
 
 The executable emits one JSON record on stdout and exits nonzero on a failed

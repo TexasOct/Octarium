@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-text` owns retained literal text, immutable document requests and
+`octarium-ui-text` owns retained literal text, immutable document requests and
 Markdown adaptation over the locked public GPUI APIs. It keeps source-byte Copy,
 selection, link routing, reference/literal compensation and document geometry.
 Conversation provenance and file/runtime authorization remain with callers.
@@ -35,7 +35,7 @@ selection/Copy, chunk layout, text containment or Files preview anchors.
 | [preview](src/markdown/preview.rs) | Immutable Files-only prepared diagram capability | [Preview ownership](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
 
 Retained-text SelectAll consumes the shared
-`minipi_component::shortcuts::RETAINED_TEXT_CONTEXT`; key definitions and
+`octarium_component::shortcuts::RETAINED_TEXT_CONTEXT`; key definitions and
 idempotent binding installation live in that registry. Original-source selection
 and Copy behavior remain here.
 
@@ -127,8 +127,8 @@ changing the expected result to the truncated cell would hide the defect.
 The [root README](../../README.md) is command authority:
 
 ```sh
-cargo check -p minipi-ui-text --all-targets --locked --offline
-cargo test -p minipi-ui-text --lib --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-text --all-targets --locked --offline
+cargo test -p octarium-ui-text --lib --locked --offline -- --test-threads=1
 ```
 
 Historical Markdown receipts apply to their recorded source only. Current preview

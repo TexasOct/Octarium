@@ -9,9 +9,9 @@ use gpui_kit::{
     component::{Selectable as _, Sizable as _},
     div, px,
 };
-use minipi_domain::settings::locale::SupportedLocale;
-use minipi_i18n::{I18n, message::MessageId};
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 #[derive(Clone)]
 pub struct FilesSearchCopy {
@@ -193,7 +193,7 @@ impl Render for SearchBar {
                 .rounded(theme::shape::CONTROL)
                 .bg(tokens.surface)
                 .child(
-                    minipi_component::input::input(input)
+                    octarium_component::input::input(input)
                         .appearance(false)
                         .focus_bordered(false)
                         .h(px(28.))
@@ -201,7 +201,7 @@ impl Render for SearchBar {
                 )
         };
         let icon = |id, name, label: String| {
-            minipi_component::controls::icon_action(id, name, label).xsmall()
+            octarium_component::controls::icon_action(id, name, label).xsmall()
         };
         let row = div()
             .flex()
@@ -224,7 +224,7 @@ impl Render for SearchBar {
                 self.copy.find.clone(),
             ))
             .child(
-                minipi_component::controls::quiet_action("file-search-case")
+                octarium_component::controls::quiet_action("file-search-case")
                     .xsmall()
                     .label("Aa")
                     .accessibility_label(self.copy.match_case.clone())
@@ -302,7 +302,7 @@ impl Render for SearchBar {
                         self.copy.replace.clone(),
                     ))
                     .child(
-                        minipi_component::controls::quiet_action("file-search-replace-one")
+                        octarium_component::controls::quiet_action("file-search-replace-one")
                             .label(self.copy.replace.clone())
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -310,7 +310,7 @@ impl Render for SearchBar {
                             })),
                     )
                     .child(
-                        minipi_component::controls::quiet_action("file-search-replace-all")
+                        octarium_component::controls::quiet_action("file-search-replace-all")
                             .label(self.copy.replace_all.clone())
                             .disabled(!has_matches)
                             .on_click(cx.listener(|this, _, window, cx| {

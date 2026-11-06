@@ -7,7 +7,7 @@ use std::sync::{
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, Window, div,
 };
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use crate::{
     client::{

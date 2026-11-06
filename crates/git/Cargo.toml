@@ -1,12 +1,12 @@
 [package]
 edition.workspace = true
-name              = "minipi-git"
+name              = "octarium-git"
 version.workspace = true
 
 [dependencies]
 libc.workspace       = true
-minipi-api.workspace = true
+octarium-api.workspace = true
 tempfile.workspace   = true
 
 [dev-dependencies]
-minipi-domain.workspace = true
+octarium-domain.workspace = true

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use minipi_api::BackendId;
+use octarium_api::BackendId;
 use serde::{Deserialize, Serialize};
 
 pub const ACTIVATION_VERSION: u32 = 1;

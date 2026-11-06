@@ -2,8 +2,8 @@
 
 [UI contracts](README.md) · [Spec index](../README.md)
 
-MiniPi's current style definitions have two shared owners:
-`minipi-ui-theme` defines visual roles and `minipi-component` composes those roles
+Octarium's current style definitions have two shared owners:
+`octarium-ui-theme` defines visual roles and `octarium-component` composes those roles
 into controls. Feature crates compose the controls and own their state and
 commands. Use these existing owners when changing appearance.
 
@@ -98,7 +98,7 @@ Use the existing scales by relationship:
 | `sizing` | `VALUE_CONTROL_HEIGHT`, `PANE_HEADER_HEIGHT`, settings/preview/content roles | Use a shared dimension only for the same product responsibility |
 | `fonts` | Resolved UI, Terminal and File families | Retain inherited preferences and use the existing resolution path |
 
-Icons are not a scale. `minipi-ui-theme::icons` owns one 24-unit outline family
+Icons are not a scale. `octarium-ui-theme::icons` owns one 24-unit outline family
 at a 1.65 stroke with round caps and round joins, and installs it as the
 application asset source so chrome, navigation, transcript, inspector and
 overlays share it. Artwork comes from the two established sources already in
@@ -106,7 +106,7 @@ play, the Quiet preview drawings and the Lucide set the icon catalog ships, so
 containers, margins and internal spacing are never a hand-drawn approximation.
 Kit keeps owning icon names and behavior; the family only replaces artwork,
 including the glyphs Kit composes internally. The Files tree keeps its Atom
-Material file/folder artwork in `minipi-ui-files`; the family never overrides
+Material file/folder artwork in `octarium-ui-files`; the family never overrides
 file-type drawings. A Kit icon a UI crate starts rendering needs a drawing in the
 family, and the UI architecture guard fails when it is missing.
 
@@ -162,7 +162,7 @@ For example, a settings field builds its retained state through the existing
 `Selector::sync` owner and then supplies presentation:
 
 ```rust
-use minipi_component::settings::value_select;
+use octarium_component::settings::value_select;
 
 // `state` is the retained Entity<SelectState<_>> returned by Selector::sync.
 // `label` is the current localized accessible name.
@@ -201,13 +201,13 @@ them globally.
 ## Required common-control entry points
 
 All production features, including Framework and Message, construct common
-controls through `minipi-component`. Kit control types remain valid in public
+controls through `octarium-component`. Kit control types remain valid in public
 signatures and trait implementations; their raw constructors stay in the shared
 component package. Use the app's menu attachment traits, not Kit's traits:
 
 ```rust
-use minipi_component::{controls::button, input::input};
-use minipi_component::menu::DropdownMenu as _;
+use octarium_component::{controls::button, input::input};
+use octarium_component::menu::DropdownMenu as _;
 
 let field = input(&state).aria_label(label);
 let commands = button("commands")
@@ -232,7 +232,7 @@ uses the standard large Input with an inset fill, shared INPUT radius and Kit's
 focus treatment instead of a local frame. Its width and form typography follow
 the interface rem. Single-line inputs use zero vertical frame padding because
 Kit already centers their text; Kit's Medium padding otherwise leaves a clipped
-editor viewport at MiniPi's base rem. Textarea/composer metrics remain unchanged.
+editor viewport at Octarium's base rem. Textarea/composer metrics remain unchanged.
 A chained `Input::h(...)` controls multiline height only in Kit 0.7; use a stock
 size tier for ordinary single-line fields rather than a misleading height call.
 

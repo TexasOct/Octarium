@@ -154,7 +154,7 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
     assert!(h.service.delivered_prompt(&id).is_none());
     h.service.authorize_prompt(&id, first);
     let selection = RecordedSelection {
-        thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
+        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
         ..Default::default()
     };
     assert_eq!(
@@ -198,17 +198,17 @@ fn held_prompt_versions_block_start_attachment_and_flush_until_authorized() {
 fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_requests() {
     let mut harness = Harness::new();
     let id = SessionId::new("selected-retry");
-    let native = minipi_agent_protocol::NativeSessionRef::opaque("memory", "exact/雪/thread:1");
+    let native = octarium_agent_protocol::NativeSessionRef::opaque("memory", "exact/雪/thread:1");
     harness
         .service
         .open_with_native(workspace_key(), summary(&id.0), Some(native.clone()));
     let selection = RecordedSelection {
-        model: Some(minipi_agent_protocol::ModelIdentity {
+        model: Some(octarium_agent_protocol::ModelIdentity {
             provider: "provider with spaces".into(),
             id: "model/one".into(),
         }),
-        thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
-        preceding_model_change: Some(minipi_agent_protocol::ModelIdentity {
+        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
+        preceding_model_change: Some(octarium_agent_protocol::ModelIdentity {
             provider: "virtual-provider".into(),
             id: "registered-route".into(),
         }),
@@ -250,7 +250,7 @@ fn selected_start_retry_keeps_exact_parameters_across_contention_and_duplicate_r
     );
     assert_eq!(
         runtime.launches,
-        [minipi_agent_protocol::AgentLaunchRequest {
+        [octarium_agent_protocol::AgentLaunchRequest {
             session: id.clone(),
             workspace: summary(&id.0).workspace_root,
             storage_root: Some(harness._root.path().to_path_buf()),
@@ -378,11 +378,11 @@ fn stale_start_completion_is_stopped_not_attached() {
     harness.service.apply_start_outcome(StartOutcome {
         session_id: id.clone(),
         token: 99,
-        result: Ok(minipi_agent_protocol::AgentStartResult::new(
+        result: Ok(octarium_agent_protocol::AgentStartResult::new(
             5,
-            minipi_agent_protocol::NativeSessionIdentity::new(
+            octarium_agent_protocol::NativeSessionIdentity::new(
                 id.clone(),
-                minipi_agent_protocol::NativeSessionRef::opaque("fixture", "a"),
+                octarium_agent_protocol::NativeSessionRef::opaque("fixture", "a"),
             ),
         )),
     });

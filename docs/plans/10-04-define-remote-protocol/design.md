@@ -1,7 +1,7 @@
 # Remote application protocol
 
 ```text
-crates/minipi-protocol/
+crates/octarium-protocol/
 ├── Cargo.toml
 ├── proto/
 │   └── v1/                        # if Protobuf is selected
@@ -21,7 +21,7 @@ crates/minipi-protocol/
 
 Proposed frames contain a bounded length, message kind/flags, application channel identity and payload. Requests carry stable operation IDs; events carry backend/resource identity, server epoch and sequence; snapshots carry a replay handoff cursor. Transport stream IDs are not business identity.
 
-Proposed setup is TLS/QUIC handshake with ALPN minipi/1, bounded Hello capability/limit negotiation, authentication and Ready. Execution/file requests before Ready are rejected. Trust validation is not bypassed by switching transport.
+Proposed setup is TLS/QUIC handshake with ALPN octarium/1, bounded Hello capability/limit negotiation, authentication and Ready. Execution/file requests before Ready are rejected. Trust validation is not bypassed by switching transport.
 
 Define request acceptance versus completed side effects, scoped deduplication/outcome retention and recovery after crashes. Publish unknown outcomes when proof is missing. Define snapshot/replay barriers so subscription setup cannot lose intervening events. Bound every subscriber and signal resync on lag.
 

@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use minipi_acp::{
+use octarium_acp::{
     AcpStream, SessionOptions, StreamError, StreamEvent, StreamProjection,
     protocol::{AcpAgentConfig, schema::v1 as acp},
 };
-use minipi_domain::{
+use octarium_domain::{
     ConversationState,
     session::{
         activity::ActivityState,
@@ -177,7 +177,7 @@ fn completed_snapshots_and_failed_receipts_enter_as_real_terminal_tool_events() 
             .iter()
             .filter_map(|event| match event {
                 SessionEvent::EntryAppended { entry } => match &entry.kind {
-                    minipi_domain::session::history::SessionEntryKind::Message(message)
+                    octarium_domain::session::history::SessionEntryKind::Message(message)
                         if message.role == MessageRole::ToolResult =>
                     {
                         Some(message)
@@ -463,7 +463,7 @@ fn official_sdk_notifications_drive_the_domain_reducer_without_a_second_decoder(
                         state.apply(SessionEvent::EntryAppended { entry: *entry })
                     }
                     StreamEvent::Refused(error) => panic!("stream refused: {error}"),
-                    StreamEvent::Source(minipi_acp::Event::PromptFinished {
+                    StreamEvent::Source(octarium_acp::Event::PromptFinished {
                         result: Ok(_),
                         ..
                     }) => finished = true,

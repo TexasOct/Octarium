@@ -4,11 +4,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCatalog, AgentCatalogError, ModelCatalog, NativeSessionIdentity, NativeSessionRef,
     RecordedSelection, SavedHistory, SavedOpening, SavedSession, catalog::ExecutionSource,
 };
-use minipi_domain::{RuntimeState, SessionId, SessionSummary};
+use octarium_domain::{RuntimeState, SessionId, SessionSummary};
 use serde_json::{Value, json};
 
 use crate::{protocol::Projection, runtime::CatalogConnection, storage};
@@ -113,7 +113,7 @@ fn history(
                 .selection
                 .model
                 .as_ref()
-                .map(minipi_agent_protocol::AvailableModel::identity),
+                .map(octarium_agent_protocol::AvailableModel::identity),
             thinking: projection.selection.thinking_level.clone(),
             has_messages: !batch.entries.is_empty(),
             ..Default::default()
@@ -135,7 +135,7 @@ impl AgentCatalog for CodexCatalog {
     }
     fn execution_source(
         &self,
-        request: &minipi_agent_protocol::AgentLaunchRequest,
+        request: &octarium_agent_protocol::AgentLaunchRequest,
     ) -> Result<Option<ExecutionSource>, AgentCatalogError> {
         request
             .resume
@@ -245,8 +245,8 @@ impl AgentCatalog for CodexCatalog {
         _: &SessionId,
         _: &NativeSessionRef,
         _: &[u8],
-    ) -> Result<minipi_agent_protocol::CapturedHistory, AgentCatalogError> {
-        // Opaque native threads have no MiniPi-owned file to capture.
+    ) -> Result<octarium_agent_protocol::CapturedHistory, AgentCatalogError> {
+        // Opaque native threads have no Octarium-owned file to capture.
         Err(AgentCatalogError::Unsupported)
     }
     fn model_catalog(&self, workspace: &Path) -> Result<ModelCatalog, AgentCatalogError> {

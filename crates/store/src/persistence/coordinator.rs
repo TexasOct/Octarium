@@ -47,7 +47,7 @@ enum WorkerCommand {
 
 #[derive(Clone)]
 pub(super) struct WriterEvidence {
-    pub(super) logger: Option<minipi_logging::Logger>,
+    pub(super) logger: Option<octarium_logging::Logger>,
     owner: u64,
     persisted_revision: u64,
 }
@@ -62,16 +62,16 @@ impl Default for WriterEvidence {
     }
 }
 impl WriterEvidence {
-    pub(super) fn context(&self, logger: &minipi_logging::Logger) -> minipi_logging::LogContext {
+    pub(super) fn context(&self, logger: &octarium_logging::Logger) -> octarium_logging::LogContext {
         let reference = logger
             .reference(
-                minipi_logging::IdentityKind::Operation,
+                octarium_logging::IdentityKind::Operation,
                 None,
                 &format!("preference-writer:{}", self.owner),
             )
             .expect("bounded writer");
-        minipi_logging::LogContext::new()
-            .with_reference(minipi_logging::IdentityKind::Operation, reference)
+        octarium_logging::LogContext::new()
+            .with_reference(octarium_logging::IdentityKind::Operation, reference)
     }
 }
 pub struct PersistenceCoordinator {
@@ -99,7 +99,7 @@ pub enum PersistenceFinalizeOutcome {
 }
 
 impl PersistenceCoordinator {
-    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+    pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.logger.lock().unwrap_or_else(|p| p.into_inner()).logger = logger;
     }
     /// Transfer the original writer and any already-issued shutdown to one
@@ -145,7 +145,7 @@ impl PersistenceCoordinator {
         let (command_tx, command_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let worker = thread::Builder::new()
-            .name("minipi-ui-persistence".into())
+            .name("octarium-ui-persistence".into())
             .spawn(move || {
                 drop(worker_logger);
                 persistence_worker(store, debounce, command_rx, event_tx)
@@ -402,11 +402,11 @@ enum ClientPreferenceCommand {
     },
     ScheduleSyntaxTheme {
         revision: u64,
-        patch: minipi_domain::settings::syntax::SyntaxThemePatch,
+        patch: octarium_domain::settings::syntax::SyntaxThemePatch,
     },
     ScheduleFonts {
         revision: u64,
-        fonts: minipi_domain::settings::fonts::FontPreferences,
+        fonts: octarium_domain::settings::fonts::FontPreferences,
     },
     ScheduleFileLanguage {
         revision: u64,
@@ -419,8 +419,8 @@ enum ClientPreferenceCommand {
     ScheduleSnapshot {
         revision: u64,
         snapshot: Box<WorkspaceSnapshot>,
-        owned_sessions: Vec<minipi_domain::SessionId>,
-        authority: Option<minipi_api::commands::CapturedRegistryAuthority>,
+        owned_sessions: Vec<octarium_domain::SessionId>,
+        authority: Option<octarium_api::commands::CapturedRegistryAuthority>,
         registry: Option<crate::workspaces::WorkspaceRegistryAdapter>,
     },
     ScheduleNavigation {
@@ -535,8 +535,8 @@ impl ClientPreferenceCoordinator {
     /// Memory-only admitted/receipt state, not a new persistence request.
     pub fn log_diagnostic_snapshot(
         &self,
-        logger: &minipi_logging::Logger,
-        context: &minipi_logging::LogContext,
+        logger: &octarium_logging::Logger,
+        context: &octarium_logging::LogContext,
     ) {
         let evidence = self
             .logger
@@ -563,7 +563,7 @@ impl ClientPreferenceCoordinator {
         });
     }
 
-    pub fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+    pub fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.logger.lock().unwrap_or_else(|p| p.into_inner()).logger = logger;
     }
     /// FIFO, single execution, separate exact outcome. Never joins the retryable
@@ -663,7 +663,7 @@ impl ClientPreferenceCoordinator {
     /// Independent appearance patch on the existing coalesced client writer.
     pub fn schedule_syntax_theme(
         &mut self,
-        patch: minipi_domain::settings::syntax::SyntaxThemePatch,
+        patch: octarium_domain::settings::syntax::SyntaxThemePatch,
     ) -> Result<u64, String> {
         let revision = self.next_revision;
         self.commands
@@ -701,7 +701,7 @@ impl ClientPreferenceCoordinator {
         let (command_tx, command_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let worker = thread::Builder::new()
-            .name("minipi-client-preference".into())
+            .name("octarium-client-preference".into())
             .spawn(move || {
                 client_preference_worker(store, debounce, command_rx, event_tx, worker_logger)
             })
@@ -734,7 +734,7 @@ impl ClientPreferenceCoordinator {
 
     pub fn schedule_fonts(
         &mut self,
-        fonts: minipi_domain::settings::fonts::FontPreferences,
+        fonts: octarium_domain::settings::fonts::FontPreferences,
     ) -> Result<u64, String> {
         if !fonts.is_valid() {
             return Err("Invalid font preferences".into());
@@ -776,7 +776,7 @@ impl ClientPreferenceCoordinator {
     pub fn schedule_workspace_snapshot(
         &mut self,
         snapshot: WorkspaceSnapshot,
-        owned_sessions: Vec<minipi_domain::SessionId>,
+        owned_sessions: Vec<octarium_domain::SessionId>,
     ) -> Result<u64, String> {
         let authority = self
             .snapshot_registry
@@ -998,10 +998,10 @@ fn client_preference_worker(
                     pending.get_or_insert_with(|| (revision, ClientStateUpdate::default()));
                 *pending_revision = revision;
                 match patch {
-                    minipi_domain::settings::syntax::SyntaxThemePatch::Light(id) => {
+                    octarium_domain::settings::syntax::SyntaxThemePatch::Light(id) => {
                         update.syntax_light = Some(id)
                     }
-                    minipi_domain::settings::syntax::SyntaxThemePatch::Dark(id) => {
+                    octarium_domain::settings::syntax::SyntaxThemePatch::Dark(id) => {
                         update.syntax_dark = Some(id)
                     }
                 }

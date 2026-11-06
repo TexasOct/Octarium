@@ -55,13 +55,13 @@ This ordering agrees with the dependency sequence below. Preview uses the accept
 Run child-specific controls first, then the affected existing suites and the documented workspace gates. Representative existing controls are:
 
 ```sh
-cargo test -p minipi-ui --lib ui::files:: --locked --offline -- --test-threads=1
-cargo test -p minipi-ui --lib ui::sessions::panel::markdown::tests:: --locked --offline -- --test-threads=1
-cargo test -p minipi-ui --lib stream_file_opening_ --locked --offline -- --test-threads=1
-cargo test -p minipi-ui --test native_markdown_width --locked --offline
-cargo test -p minipi-ui --test ui_architecture --locked --offline
-cargo test -p minipi-backend --lib files:: --locked --offline -- --test-threads=1
-cargo test -p minipi-backend --lib workspaces:: --locked --offline -- --test-threads=1
+cargo test -p octarium-ui --lib ui::files:: --locked --offline -- --test-threads=1
+cargo test -p octarium-ui --lib ui::sessions::panel::markdown::tests:: --locked --offline -- --test-threads=1
+cargo test -p octarium-ui --lib stream_file_opening_ --locked --offline -- --test-threads=1
+cargo test -p octarium-ui --test native_markdown_width --locked --offline
+cargo test -p octarium-ui --test ui_architecture --locked --offline
+cargo test -p octarium-backend --lib files:: --locked --offline -- --test-threads=1
+cargo test -p octarium-backend --lib workspaces:: --locked --offline -- --test-threads=1
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked --offline
 cargo clippy --workspace --all-targets --locked --offline -- -D warnings

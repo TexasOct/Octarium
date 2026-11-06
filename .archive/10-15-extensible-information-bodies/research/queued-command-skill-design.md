@@ -68,7 +68,7 @@
 ## 5. 当前源码发现的缺口
 
 1. Completion 已区分 `prompt/skill/extension`，但 public command 元数据还没有可靠的“可排队／延后执行”能力声明；不能根据名称推断。
-2. Pi 能将 skill/template 展开后排队，但 MiniPi 的原始文本与 Pi 队列展开文本比较可能失配。必须让原始 invocation 与实际投递建立源边界 correspondence，保护消费确认、inventory 校验、clear/replay、原文恢复和重复项身份。不使用相似度匹配，不从生成的长正文反推命令。
+2. Pi 能将 skill/template 展开后排队，但 Octarium 的原始文本与 Pi 队列展开文本比较可能失配。必须让原始 invocation 与实际投递建立源边界 correspondence，保护消费确认、inventory 校验、clear/replay、原文恢复和重复项身份。不使用相似度匹配，不从生成的长正文反推命令。
 3. 本地 native command 拦截早于普通队列提交；不能仅解除 busy guard 就实现 `/compact` 的延迟执行。
 4. 手动 compact 期间 `native_pending` 与普通发送 guard 需要配合 Backend 未发送意图调度；不能仅启用按钮或用 UI 重试掩盖拒绝。
 5. 现有 Edit/Delete/Priority 是 correlated clear/replay，不是本地删除一张卡片。扩展 slash 支持不能绕过原有原始收据、lease、库存和未知结果处理。

@@ -21,7 +21,7 @@ impl LivenessBridge {
             .unwrap_or_default()
             .as_nanos();
         let directory = std::env::temp_dir().join(format!(
-            "minipi-liveness-{}-{tick:x}-{sequence:x}",
+            "octarium-liveness-{}-{tick:x}-{sequence:x}",
             std::process::id()
         ));
         let mut builder = DirBuilder::new();

@@ -2,9 +2,9 @@
 pub fn init_sessions_app(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_component::settings::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_component::settings::init(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
 }
 
@@ -12,6 +12,6 @@ pub fn init_sessions_app(cx: &mut gpui_kit::TestAppContext) {
 pub fn init_themed_app(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
 }

@@ -1,6 +1,6 @@
 use base64::Engine as _;
 use gpui_kit::{TestAppContext, VisualTestContext};
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentEvent, SubagentInspectionTarget,
     observation::{ObservationEvent, ObservationTarget},
 };
@@ -17,7 +17,7 @@ use crate::{
 fn simultaneous_typed_readers_keep_independent_completions_and_cancel_only_the_selected_request(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::{Command, CommandResult};
+    use octarium_api::{Command, CommandResult};
 
     use super::super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
@@ -54,9 +54,9 @@ fn simultaneous_typed_readers_keep_independent_completions_and_cancel_only_the_s
     assert!(
         matches!(cancellation.payload, Command::CancelSubagentInspection { ref request_id, .. } if request_id == first.request_id())
     );
-    let minipi_domain::session::subagents::SubagentInspectionRequest::Observation(first_request) =
+    let octarium_domain::session::subagents::SubagentInspectionRequest::Observation(first_request) =
         first;
-    let minipi_domain::session::subagents::SubagentInspectionRequest::Observation(second_request) =
+    let octarium_domain::session::subagents::SubagentInspectionRequest::Observation(second_request) =
         second;
     first_command
         .completion
@@ -99,7 +99,7 @@ fn simultaneous_typed_readers_keep_independent_completions_and_cancel_only_the_s
 fn child_control_and_receipt_query_keep_the_original_id_and_never_use_parent_delivery(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::{Command, CommandResult};
+    use octarium_api::{Command, CommandResult};
 
     use super::super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
@@ -170,7 +170,7 @@ pub(super) fn typed_observed(
 ) -> SubagentInspectionTarget {
     let target = observed_target(id, epoch);
     let SubagentInspectionTarget::Observation(ref observed) = target;
-    let snapshot = serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":epoch,"revision":1,
+    let snapshot = serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":epoch,"revision":1,
         "coverage":{"complete":false,"modes":[],"limitations":[]},"roots":[{"identity":observed.identity,"kind":"agent","label":"worker","state":"running","children":[]}],
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}})).unwrap();
     backend.mutate_session(id, |session| {
@@ -195,8 +195,8 @@ pub(super) fn observed(
     let target = observed_target(id, epoch);
     let SubagentInspectionTarget::Observation(ref observed) = target;
     let identity = observed.identity.clone();
-    let snapshot: minipi_domain::session::subagents::observation::ObservationSnapshot =
-        serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":epoch,"revision":1,
+    let snapshot: octarium_domain::session::subagents::observation::ObservationSnapshot =
+        serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":id.0,"epoch":epoch,"revision":1,
             "coverage":{"complete":false,"modes":[],"limitations":[]},"roots":[{"identity":identity,"kind":"agent","label":"worker","state":"running","children":[]}],
             "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}}))
         .unwrap();
@@ -219,7 +219,7 @@ pub(super) fn observed(
 
 #[gpui_kit::test]
 fn observation_inspection_keeps_logical_parent_separate_from_native_owner(cx: &mut TestAppContext) {
-    use minipi_api::{Command, CommandResult};
+    use octarium_api::{Command, CommandResult};
 
     use super::super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
@@ -240,7 +240,7 @@ fn observation_inspection_keeps_logical_parent_separate_from_native_owner(cx: &m
     }))
     .unwrap();
     let snapshot = serde_json::from_value(json!({
-        "kind":"minipi.subagents.snapshot", "version":1, "ownerSessionUuid":"native-parent-uuid",
+        "kind":"octarium.subagents.snapshot", "version":1, "ownerSessionUuid":"native-parent-uuid",
         "epoch":"epoch-a", "revision":1, "inventoryMode":"independent-companion",
         "coverage":{"complete":false,"modes":[],"limitations":[]},
         "roots":[{"identity":target.identity,"kind":"agent","label":"worker","state":"running","children":[]}],
@@ -319,8 +319,8 @@ fn observation_inspection_keeps_logical_parent_separate_from_native_owner(cx: &m
 fn observation_inspection_uses_typed_backend_completion_without_legacy_runtime_work(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::{Command, CommandResult};
-    use minipi_domain::session::subagents::SubagentInspectionRequest;
+    use octarium_api::{Command, CommandResult};
+    use octarium_domain::session::subagents::SubagentInspectionRequest;
 
     use super::super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
@@ -390,7 +390,7 @@ fn new_inspection_rechecks_epoch_and_extension_command_preserving_drafts(cx: &mu
         &id,
         &rpc,
         true,
-        json!({"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}),
+        json!({"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}),
         cx,
     );
     assert_eq!(prompt_count(&probe), 0);
@@ -440,7 +440,7 @@ fn new_inspection_rechecks_epoch_and_extension_command_preserving_drafts(cx: &mu
         &id,
         &rpc,
         true,
-        json!({"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}),
+        json!({"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}),
         cx,
     );
     assert_eq!(prompt_count(&probe), 1);
@@ -448,7 +448,7 @@ fn new_inspection_rechecks_epoch_and_extension_command_preserving_drafts(cx: &mu
     let encoded = command["message"]
         .as_str()
         .unwrap()
-        .strip_prefix("/minipi-subagents-inspect ")
+        .strip_prefix("/octarium-subagents-inspect ")
         .unwrap();
     let decoded: serde_json::Value = serde_json::from_slice(
         &base64::engine::general_purpose::URL_SAFE_NO_PAD

@@ -2,7 +2,7 @@
 //! MaxContent-measured inline objects. Mixed prose keeps literal source.
 use super::*;
 
-pub(super) const NAME: &str = "minipi-local-image";
+pub(super) const NAME: &str = "octarium-local-image";
 #[derive(Clone)]
 struct ImageBlock {
     target: FileTarget,
@@ -80,7 +80,7 @@ pub(super) fn render(
                 block.alt.clone()
             };
             let tokens = theme::MaterialTokens::current(cx);
-            minipi_component::controls::content_button(id)
+            octarium_component::controls::content_button(id)
                 .accessibility_label(label)
                 .border_1()
                 .border_color(tokens.surface)

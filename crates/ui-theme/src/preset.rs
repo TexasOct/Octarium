@@ -1,5 +1,5 @@
 use gpui_kit::{Hsla, rgb};
-pub use minipi_domain::settings::appearance::ThemePreset;
+pub use octarium_domain::settings::appearance::ThemePreset;
 
 use super::palette::{PRESET_PALETTES, PresetPalette};
 
@@ -31,11 +31,11 @@ impl ThemePresetExt for ThemePreset {
     }
 
     fn light_theme_name(self) -> String {
-        format!("MiniPi Material {} Light", self.label())
+        format!("Octarium Material {} Light", self.label())
     }
 
     fn dark_theme_name(self) -> String {
-        format!("MiniPi Material {} Dark", self.label())
+        format!("Octarium Material {} Dark", self.label())
     }
 }
 

@@ -11,7 +11,7 @@ import { cleanup,probe,recordProcess,holdChild } from "../support/ownership.mjs"
 const macOS = { skip: process.platform !== "darwin" };
 
 test("held synthetic ChildProcess title/cwd transition cooperatively reaps without relaxed signalling",macOS,async()=>{
-  const root=realpathSync(mkdtempSync(join(tmpdir(),"minipi-transition-helper-"))),directory=join(root,"processes"),secret="synthetic-transition";
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"octarium-transition-helper-"))),directory=join(root,"processes"),secret="synthetic-transition";
   mkdirSync(directory);mkdirSync(join(root,"after"));
   const child=spawn(process.execPath,["-e",'console.log("ready");process.stdin.once("data",()=>{process.title="pi";process.chdir("after");console.log("changed");setTimeout(()=>process.exit(0),350);});setTimeout(()=>process.exit(2),2000);'],{cwd:root,stdio:["pipe","pipe","pipe"]});
   await new Promise(resolve=>child.stdout.once("data",resolve));
@@ -29,7 +29,7 @@ test("held synthetic ChildProcess title/cwd transition cooperatively reaps witho
 
 test("guard blocks actual Node network surfaces, allows canonical private sockets and propagates to descendants",macOS,async()=>{
   const guard=fileURLToPath(new URL("../support/network-guard.mjs",import.meta.url));
-  const root=realpathSync(mkdtempSync("/tmp/minipi-network-helper-"));
+  const root=realpathSync(mkdtempSync("/tmp/octarium-network-helper-"));
   const directory=join(root,"processes");mkdirSync(directory);
   const script=`import assert from "node:assert/strict"; import net from "node:net"; import dns from "node:dns";
     import dgram from "node:dgram"; import http from "node:http";import https from "node:https";import tls from "node:tls";
@@ -44,9 +44,9 @@ test("guard blocks actual Node network surfaces, allows canonical private socket
     for(const surface of [dns,dns.promises,new dns.Resolver(),new dns.promises.Resolver()]) for(const name of ["lookup","lookupService","resolve","resolve4","resolve6","resolveAny","resolveCaa","resolveCname","resolveMx","resolveNaptr","resolveNs","resolvePtr","resolveSoa","resolveSrv","resolveTxt","reverse"]) {
       if(typeof surface[name]==="function") assert.throws(()=>surface[name]("network-forbidden.invalid",()=>{}),/forbids network/);
     }
-    symlinkSync("/tmp",process.env.MINIPI_FIXTURE_ROOT+"/escape");
-    assert.throws(()=>net.connect(process.env.MINIPI_FIXTURE_ROOT+"/escape/not-owned.sock"),/forbids network/);
-    const path=process.env.MINIPI_FIXTURE_ROOT+"/private.sock";
+    symlinkSync("/tmp",process.env.OCTARIUM_FIXTURE_ROOT+"/escape");
+    assert.throws(()=>net.connect(process.env.OCTARIUM_FIXTURE_ROOT+"/escape/not-owned.sock"),/forbids network/);
+    const path=process.env.OCTARIUM_FIXTURE_ROOT+"/private.sock";
     const server=net.createServer(socket=>socket.end("private"));
     await new Promise(resolve=>server.listen(path,resolve));
     await new Promise((resolve,reject)=>{const socket=net.connect(path);socket.on("error",reject);socket.on("data",bytes=>assert.equal(bytes.toString(),"private"));socket.on("end",resolve);});
@@ -54,7 +54,7 @@ test("guard blocks actual Node network surfaces, allows canonical private socket
     const child=spawn(process.execPath,["--input-type=module","-e",'import assert from "node:assert/strict"; import dgram from "node:dgram";assert.throws(()=>dgram.createSocket("udp4"),/forbids network/);console.log("descendant guard active");'],{stdio:["ignore","pipe","pipe"]});
     let text="";child.stdout.on("data",bytes=>text+=bytes);await new Promise(resolve=>child.on("exit",code=>{assert.equal(code,0);resolve();}));assert.match(text,/descendant guard active/);`;
   const result=spawnSync(process.execPath,["--input-type=module","-e",script],{encoding:"utf8",cwd:root,timeout:5000,
-    env:{PATH:process.env.PATH,HOME:root,MINIPI_FIXTURE_ROOT:root,MINIPI_OWNERSHIP_DIR:directory,MINIPI_OWNERSHIP_SECRET:"synthetic-test-capability",MINIPI_CAPTURE_DEADLINE:String(Date.now()+10000),NODE_OPTIONS:`--import=${guard}`}});
+    env:{PATH:process.env.PATH,HOME:root,OCTARIUM_FIXTURE_ROOT:root,OCTARIUM_OWNERSHIP_DIR:directory,OCTARIUM_OWNERSHIP_SECRET:"synthetic-test-capability",OCTARIUM_CAPTURE_DEADLINE:String(Date.now()+10000),NODE_OPTIONS:`--import=${guard}`}});
   assert.equal(result.status,0,result.stderr);
   const receipt=await cleanup({directory,secret:"synthetic-test-capability",rootPid:result.pid,deadline:Date.now()+2000});
   assert.deepEqual(receipt.errors,[]);
@@ -69,7 +69,7 @@ test("guard blocks actual Node network surfaces, allows canonical private socket
 
 test("synthetic ownership refuses changed identity and escalates only authenticated detached Node helpers",macOS,async()=>{
   assert.ok(probe(process.pid,Date.now()+2000),"identity backend preflight before allocating child");
-  const root=realpathSync(mkdtempSync(join(tmpdir(),"minipi-cleanup-helper-"))),secret="synthetic-capability";
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"octarium-cleanup-helper-"))),secret="synthetic-capability";
   const wrong=join(root,"wrong"),owned=join(root,"owned");mkdirSync(wrong);mkdirSync(owned);
   const child=spawn(process.execPath,["-e",'process.on("SIGTERM",()=>{});console.log("ready");setInterval(()=>{},1000)'],{cwd:root,stdio:["ignore","pipe","pipe"],detached:true});
   await new Promise(resolve=>child.stdout.once("data",resolve));

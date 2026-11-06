@@ -17,7 +17,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_domain::workspace::WorkspaceTabKey;
+use octarium_domain::workspace::WorkspaceTabKey;
 
 /// Menu associations retain no resources. Entries refer to the exact wrapper
 /// registration, and clicks revalidate both that registration and its host.
@@ -386,8 +386,8 @@ impl PanelView for Presentation {
             .relative()
             .h_flex()
             .flex_auto()
-            .min_w(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
-            .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .min_w(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .h(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
             .items_center()
             .on_hover(move |value, window, cx| {
                 let changed = hovered.update(cx, |hovered, _| {
@@ -410,12 +410,12 @@ impl PanelView for Presentation {
                     })
                     .child(title),
             )
-            .child(minipi_component::pane_tabs::dock_close_overlay(
+            .child(octarium_component::pane_tabs::dock_close_overlay(
                 self.panel.view().entity_id(),
                 title_hovered,
-                minipi_component::pane_tabs::dock_close_button(
+                octarium_component::pane_tabs::dock_close_button(
                     ("workspace-tab-close", self.panel.view().entity_id()),
-                    minipi_component::pane_tabs::dock_hover_group(self.panel.view().entity_id()),
+                    octarium_component::pane_tabs::dock_hover_group(self.panel.view().entity_id()),
                     close_label.clone(),
                     title_hovered,
                 )

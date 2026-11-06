@@ -1,13 +1,13 @@
 //! Persist admission and its eventual native locator, not each stream update.
 use super::*;
 
-impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
     fn scoped_session_observation(
         &self,
         scope: &std::rc::Rc<()>,
-        id: &minipi_domain::SessionId,
+        id: &octarium_domain::SessionId,
         cx: &gpui_kit::App,
-    ) -> Option<minipi_ui_sessions::SessionObservation> {
+    ) -> Option<octarium_ui_sessions::SessionObservation> {
         let features = if self
             .selected_scope
             .as_ref()
@@ -21,7 +21,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 .find(|resident| std::rc::Rc::ptr_eq(&resident.scope, scope))?
                 .features
         };
-        let key = minipi_ui_sessions::session_key(features.dock.registry().scope(), id).ok()?;
+        let key = octarium_ui_sessions::session_key(features.dock.registry().scope(), id).ok()?;
         let registration = features.registrations.get(&key)?;
         if !features.dock.is_mounted(registration, cx) {
             return None;
@@ -32,7 +32,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     pub(super) fn capture_admitted_session(
         &mut self,
         scope: &std::rc::Rc<()>,
-        id: &minipi_domain::SessionId,
+        id: &octarium_domain::SessionId,
         cx: &mut Context<Self>,
     ) {
         let Some(persist) = self.persist_session_scope else {
@@ -45,7 +45,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
     pub(super) fn observe_session_locator(
         &mut self,
         scope: &std::rc::Rc<()>,
-        id: &minipi_domain::SessionId,
+        id: &octarium_domain::SessionId,
         cx: &mut Context<Self>,
     ) {
         if self.persist_session_scope.is_none() {

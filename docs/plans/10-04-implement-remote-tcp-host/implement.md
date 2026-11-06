@@ -11,9 +11,9 @@ Use the parent's [ownership contract](../10-04-workspace-remote-refactor/researc
 | ID | Depends on | Owner and write scope | Gate |
 | --- | --- | --- | --- |
 | T0-C | P3-G | I: common transport connection/channel/limits contracts, server/client public seams, TLS identity/setup and server artifact/readiness contract; manifest/facade registration | Compiling frozen seams and bounded contract-faithful doubles; concrete platform/retention/trust policy; downstream artifact/version/readiness interfaces agreed |
-| T1-T | T0-C | TCP worker: minipi-transport tcp.rs/tcp subtree and transport-only tests | Real TLS/setup/framing/mux and authenticated bulk tickets; bounded queues, control scheduling, trust/auth rejection and parser/slow-peer cases |
-| T1-S | T0-C | Server worker: minipi-server config/identity/connection/dispatcher/subscriptions/shutdown modules and server-only tests | Headless backend dispatch/drain, retained execution and containment/revisions, ready/version/capability replies, bounded shutdown verified using accepted transport doubles |
-| T1-C | T0-C | Client worker: minipi-client backend/requests/events/reconnect modules and client-only tests | RemoteBackend implements API; scoped pending/outcome/replay/resync/cancel/error state and preserved edits verified using accepted transport/peer doubles |
+| T1-T | T0-C | TCP worker: octarium-transport tcp.rs/tcp subtree and transport-only tests | Real TLS/setup/framing/mux and authenticated bulk tickets; bounded queues, control scheduling, trust/auth rejection and parser/slow-peer cases |
+| T1-S | T0-C | Server worker: octarium-server config/identity/connection/dispatcher/subscriptions/shutdown modules and server-only tests | Headless backend dispatch/drain, retained execution and containment/revisions, ready/version/capability replies, bounded shutdown verified using accepted transport doubles |
+| T1-C | T0-C | Client worker: octarium-client backend/requests/events/reconnect modules and client-only tests | RemoteBackend implements API; scoped pending/outcome/replay/resync/cancel/error state and preserved edits verified using accepted transport/peer doubles |
 | T2-I | T1-T, T1-S, T1-C | I: real transport assembly, server/client roots, desktop bootstrap/connection profiles and composed integration harness | Real TCP/TLS Pi and file operations, trust/auth-before-side-effect, reconnect/unknown outcomes, slow subscribers/bulk and shutdown; local desktop still works |
 | T3-G | T2-I | I: full TCP/headless/native acceptance, server release artifact/readiness evidence and downstream contexts | All AC-T1-AC-T6; tested artifact layout/version/identity/readiness prerequisite accepted for Q0-C and S0-C |
 
@@ -26,12 +26,12 @@ A transport/public-seam change pauses all affected consumers. Roll back exact br
 ## Planned checks
 
 ```bash
-cargo check -p minipi-server -p minipi-client -p minipi-transport --all-targets --locked
-cargo test -p minipi-server -p minipi-client -p minipi-transport --all-targets --locked
+cargo check -p octarium-server -p octarium-client -p octarium-transport --all-targets --locked
+cargo test -p octarium-server -p octarium-client -p octarium-transport --all-targets --locked
 cargo test --workspace --all-targets --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo tree -p minipi-server -e normal,build,dev
+cargo tree -p octarium-server -e normal,build,dev
 ```
 
 Use a bounded isolated end-to-end harness and assert application outcomes, not merely connected sockets. Roll back connection/profile/schema edits only within this child's captured baseline. Deployment to a real host remains a separate explicit action with a concrete installation preview.

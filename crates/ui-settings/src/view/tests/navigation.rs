@@ -45,7 +45,7 @@ async fn navigation_search_expansion_and_responsive_content(cx: &mut TestAppCont
         );
     });
     view.update(cx, |view, cx| {
-        view.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx)
+        view.set_locale(octarium_domain::settings::locale::SupportedLocale::ZhCn, cx)
     });
     cx.update(|window, cx| {
         window.render_frame(cx);

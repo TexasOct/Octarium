@@ -2,7 +2,7 @@
 //! on a pane or nested payload surface. Correct only painted foregrounds; never
 //! rewrite the parsed palette, visible bytes, or original-source Copy.
 use gpui_kit::{App, Hsla, Rgba};
-use minipi_ui_theme::MaterialTokens;
+use octarium_ui_theme::MaterialTokens;
 
 // Normal-sized text, including dim metadata, keeps the same readability floor.
 // A small margin covers f32 color conversion and compositing round-off.

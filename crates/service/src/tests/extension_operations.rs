@@ -5,7 +5,7 @@ fn respond_to_extension_requires_a_current_lease() {
     let mut h = harness();
     let key = open_and_attach(&mut h, "ext-1");
     let generation = h.worker.attached_generation(&key).unwrap();
-    let lease = minipi_api::identity::RuntimeLease {
+    let lease = octarium_api::identity::RuntimeLease {
         service: h.backend.identity(),
         session: key.clone(),
         generation,
@@ -18,11 +18,11 @@ fn respond_to_extension_requires_a_current_lease() {
             lease: lease.clone(),
             request: "ext-req-1".into(),
             version,
-            answer: minipi_api::commands::ExtensionAnswer::Confirm(true),
+            answer: octarium_api::commands::ExtensionAnswer::Confirm(true),
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. })) =
         respond.try_poll().unwrap()
     else {
         panic!("expected an extension acknowledgement");
@@ -37,7 +37,7 @@ fn respond_to_extension_requires_a_current_lease() {
             lease: wrong,
             request: "ext-req-1".into(),
             version,
-            answer: minipi_api::commands::ExtensionAnswer::Cancel,
+            answer: octarium_api::commands::ExtensionAnswer::Cancel,
         })
         .unwrap();
     h.worker.run_once();
@@ -49,7 +49,7 @@ fn respond_to_extension_requires_a_current_lease() {
 
 #[test]
 fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() {
-    use minipi_api::{
+    use octarium_api::{
         commands::ExtensionAnswer,
         events::{BackendEvent, SubscriptionPoll},
     };
@@ -115,7 +115,7 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
         h.worker.inner.run_once();
         assert!(matches!(
             respond.try_poll().unwrap(),
-            RequestPoll::Ready(Ok(minipi_api::CommandResult::Applied { .. }))
+            RequestPoll::Ready(Ok(octarium_api::CommandResult::Applied { .. }))
         ));
         let mut expected = payload;
         expected["type"] = "extension_ui_response".into();
@@ -145,7 +145,7 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
             after.revision > before.revision,
             "the resource invalidates mutable source access"
         );
-        let SubscriptionPoll::Event(minipi_api::events::Event {
+        let SubscriptionPoll::Event(octarium_api::events::Event {
             value: BackendEvent::SessionChanged(event),
             ..
         }) = bootstrap.subscription.try_poll().unwrap()
@@ -173,7 +173,7 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
         assert_eq!(h.trace.lock().unwrap().extension_responses.len(), 1);
         assert!(matches!(
             prompt_outcome(&mut h, respond.id()),
-            minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            octarium_api::requests::RetainedOutcome::Command(Ok(_))
         ));
         assert_eq!(h.trace.lock().unwrap().extension_responses.len(), 1);
     }
@@ -181,7 +181,7 @@ fn extension_dialog_methods_use_dedicated_wire_shape_and_coherent_publication() 
 
 #[test]
 fn extension_same_id_replacement_rejects_queued_old_answer_and_preserves_new_deadline() {
-    use minipi_api::commands::ExtensionAnswer;
+    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-replacement");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
@@ -209,7 +209,7 @@ fn extension_same_id_replacement_rejects_queued_old_answer_and_preserves_new_dea
         ),
         (
             "same-id",
-            minipi_api::identity::ExtensionRequestVersion::new(
+            octarium_api::identity::ExtensionRequestVersion::new(
                 std::num::NonZeroU64::new(u64::MAX).unwrap(),
             ),
             ExtensionAnswer::Cancel,
@@ -248,7 +248,7 @@ fn extension_same_id_replacement_rejects_queued_old_answer_and_preserves_new_dea
 
 #[test]
 fn extension_matched_expiry_publishes_running_diagnostic_without_send() {
-    use minipi_api::commands::ExtensionAnswer;
+    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-expiry");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
@@ -283,14 +283,14 @@ fn extension_matched_expiry_publishes_running_diagnostic_without_send() {
     assert!(snapshot.conversation.timeline.iter().any(|item| matches!(item, crate::domain::TimelineItem::Diagnostic { message, .. } if message.contains("expires expired"))));
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        minipi_api::events::SubscriptionPoll::Event(_)
+        octarium_api::events::SubscriptionPoll::Event(_)
     ));
     assert!(h.trace.lock().unwrap().extension_responses.is_empty());
 }
 
 #[test]
 fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() {
-    use minipi_api::commands::ExtensionAnswer;
+    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-refusal");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
@@ -346,7 +346,7 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
     }
     assert!(matches!(
         slow.subscription.try_poll().unwrap(),
-        minipi_api::events::SubscriptionPoll::ResyncRequired { .. }
+        octarium_api::events::SubscriptionPoll::ResyncRequired { .. }
     ));
     let fresh = h.backend.snapshot_subscribe(Vec::new(), None).unwrap();
     assert_eq!(
@@ -373,7 +373,7 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
     for _ in 0..3 {
         assert!(matches!(
             prompt_outcome(&mut h, &request),
-            minipi_api::requests::RetainedOutcome::Command(Ok(_))
+            octarium_api::requests::RetainedOutcome::Command(Ok(_))
         ));
     }
     assert_eq!(h.trace.lock().unwrap().extension_responses.len(), 1);
@@ -386,7 +386,7 @@ fn extension_refusal_retry_cancellation_observer_drop_and_resync_never_replay() 
 
 #[test]
 fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_or_send() {
-    use minipi_api::commands::ExtensionAnswer;
+    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-exhaustion");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
@@ -398,20 +398,20 @@ fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_o
         serde_json::json!(u64::MAX)
     );
     assert_eq!(
-        serde_json::from_value::<minipi_api::identity::ExtensionRequestVersion>(serde_json::json!(
+        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(serde_json::json!(
             u64::MAX
         ))
         .unwrap(),
         last
     );
     assert!(
-        serde_json::from_value::<minipi_api::identity::ExtensionRequestVersion>(serde_json::json!(
+        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(serde_json::json!(
             0
         ))
         .is_err()
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"extension_ui_request","id":"same","method":"confirm","timeout":60_000}))),
     });
@@ -428,7 +428,7 @@ session_id: key.session.clone(), generation: lease.generation,
 
 #[test]
 fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truthful() {
-    use minipi_api::commands::ExtensionAnswer;
+    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-lock");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
@@ -443,7 +443,7 @@ fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truth
     drop(guard);
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        minipi_api::SubscriptionPoll::Empty
+        octarium_api::SubscriptionPoll::Empty
     ));
     assert_eq!(public_snapshot(&mut h, &key).revision, original.revision);
     runtime.lock().unwrap().extension_status_delay = Duration::from_millis(10);
@@ -463,7 +463,7 @@ fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truth
     assert_eq!(after.runtime, crate::domain::RuntimeState::Running);
     assert!(matches!(
         bootstrap.subscription.try_poll().unwrap(),
-        minipi_api::SubscriptionPoll::Event(_)
+        octarium_api::SubscriptionPoll::Event(_)
     ));
     assert!(h.trace.lock().unwrap().extension_responses.is_empty());
     let version = routed_extension(&mut h, &key, "poison", "confirm", None);
@@ -492,7 +492,7 @@ fn extension_actual_lock_deadline_busy_poison_and_generation_admission_are_truth
 
 #[test]
 fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_owner() {
-    use minipi_api::commands::ExtensionAnswer;
+    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-guards");
     let other = open_and_attach(&mut h, "extension-other");
@@ -521,7 +521,7 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
         assert_eq!(extension_error(&refused), expected);
     }
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation + 500,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -551,8 +551,8 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
             panic!("actual preparation");
         };
         let token = match result {
-            minipi_api::CommandResult::SessionClosePrepared { token, .. } => token,
-            minipi_api::CommandResult::Prepared(p) => p.token,
+            octarium_api::CommandResult::SessionClosePrepared { token, .. } => token,
+            octarium_api::CommandResult::Prepared(p) => p.token,
             _ => panic!("preparation token"),
         };
         let refused = extension_submit(
@@ -612,7 +612,7 @@ fn extension_scope_stale_event_preparation_and_queue_guards_preserve_pending_own
 
 #[test]
 fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
-    use minipi_api::commands::ExtensionAnswer;
+    use octarium_api::commands::ExtensionAnswer;
     let mut h = harness();
     let key = open_and_attach(&mut h, "extension-reopen");
     let old_lease = h.worker.state.runtime.lease(&key.session).unwrap();
@@ -624,7 +624,7 @@ fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
         })
         .unwrap();
     h.worker.inner.run_once();
-    let RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionClosePrepared { token, .. })) =
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionClosePrepared { token, .. })) =
         prepare.try_poll().unwrap()
     else {
         panic!("close preparation");
@@ -663,7 +663,7 @@ fn extension_close_reopen_and_runtime_replacement_never_reuse_old_version() {
     runtime
         .lock()
         .unwrap()
-        .start(minipi_agent_protocol::AgentLaunchRequest {
+        .start(octarium_agent_protocol::AgentLaunchRequest {
             session: key.session.clone(),
             workspace: h.project_root.to_path_buf(),
             storage_root: Some(h.worker.state.runtime.session_root().to_path_buf()),

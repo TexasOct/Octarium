@@ -68,7 +68,7 @@ fn large_backend_batch_reaches_the_ui_in_original_order(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn lifecycle_ack_is_serviced_while_poll_batch_is_deferred(cx: &mut TestAppContext) {
-    use minipi_api::Backend as _;
+    use octarium_api::Backend as _;
     let (probe, cx) = probe(cx);
     let id = SessionId::new("session-1");
     open(&probe, cx, "session-1");
@@ -100,10 +100,10 @@ fn lifecycle_ack_is_serviced_while_poll_batch_is_deferred(cx: &mut TestAppContex
     let release = probe
         .owner
         .backend
-        .command(minipi_api::Command::ReleaseSession {
-            lease: minipi_api::identity::RuntimeLease {
+        .command(octarium_api::Command::ReleaseSession {
+            lease: octarium_api::identity::RuntimeLease {
                 service,
-                session: minipi_api::identity::SessionKey {
+                session: octarium_api::identity::SessionKey {
                     workspace,
                     session: id.clone(),
                 },
@@ -115,7 +115,7 @@ fn lifecycle_ack_is_serviced_while_poll_batch_is_deferred(cx: &mut TestAppContex
     // bounded event intake, so both sessions settle while the retained poll
     // batch is still deferred. The former per-batch `processed`/`deferred`
     // accounting moved to
-    // `minipi_sessions::service::RuntimeService::drain`.
+    // `octarium_sessions::service::RuntimeService::drain`.
     for _ in 0..8 {
         drain_all(&probe, cx);
         if resource_entity(&probe, &next).read_with(cx, |r, _| r.has_runtime())
@@ -128,7 +128,7 @@ fn lifecycle_ack_is_serviced_while_poll_batch_is_deferred(cx: &mut TestAppContex
     assert!(!resource_entity(&probe, &id).read_with(cx, |r, _| r.has_runtime()));
     assert!(matches!(
         release.try_poll().unwrap(),
-        minipi_api::RequestPoll::Ready(Ok(_))
+        octarium_api::RequestPoll::Ready(Ok(_))
     ));
     assert!(
         resource_entity(&probe, &id).read_with(cx, |r, _| r.conversation().unwrap().timeline.len())

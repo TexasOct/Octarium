@@ -2,7 +2,7 @@
 //! original completion until the adapter reports the correlated outcome.
 use std::time::{Duration, Instant};
 
-use minipi_api::identity::RuntimeLease;
+use octarium_api::identity::RuntimeLease;
 
 use super::*;
 use crate::sessions::service::{InspectionAttemptError, RuntimeAdapter};
@@ -48,7 +48,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "Stop current work with /abort before compacting",
                 ));
             }
-            let command = minipi_agent_protocol::SessionIntent::Compact { instructions };
+            let command = octarium_agent_protocol::SessionIntent::Compact { instructions };
             self.state
                 .runtime
                 .try_send_inspection_command(&lease, command, deadline)
@@ -90,9 +90,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        event: &minipi_domain::session::event::SessionEvent,
+        event: &octarium_domain::session::event::SessionEvent,
     ) {
-        use minipi_domain::session::event::SessionEvent;
+        use octarium_domain::session::event::SessionEvent;
         let Some(owner) = self.state.sessions.get(id).map(|r| r.retained_owner()) else {
             return;
         };
@@ -125,7 +125,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             | SessionEvent::TurnStart
             | SessionEvent::RetryStart { .. } => pending.owns_work = false,
             SessionEvent::MessageStart { message }
-                if message.role == minipi_domain::session::message::MessageRole::Assistant =>
+                if message.role == octarium_domain::session::message::MessageRole::Assistant =>
             {
                 pending.owns_work = false
             }
@@ -158,7 +158,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         else {
             return;
         };
-        resource.apply_session_event(minipi_domain::session::event::SessionEvent::AgentSettled);
+        resource.apply_session_event(octarium_domain::session::event::SessionEvent::AgentSettled);
         let id = lease.session.session.clone();
         self.note_applied_settlement(&id, lease.generation, true, self.settled_now());
     }
@@ -179,7 +179,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         generation: u64,
         receipt: &str,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) {
         if !self.state.native_commands.get(id).is_some_and(|p| {
             p.lease.generation == generation
@@ -217,7 +217,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             // The matched producer response can end the observed operation even
             // after our request deadline. It never rewrites the original receipt.
             let summary = match &response.payload {
-                minipi_agent_protocol::ResponsePayload::Compaction(summary) => summary.clone(),
+                octarium_agent_protocol::ResponsePayload::Compaction(summary) => summary.clone(),
                 _ => None,
             };
             let resource = self.state.sessions.get_mut(id).expect("validated owner");

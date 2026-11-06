@@ -1,7 +1,7 @@
 //! Saved-history read results for clients that retain presentation state.
 use std::path::PathBuf;
 
-use minipi_domain::session::{history::HistoryBatch, subagents::observation::RetainedObservation};
+use octarium_domain::session::{history::HistoryBatch, subagents::observation::RetainedObservation};
 
 use crate::{
     commands::{ModelChoice, ThinkingChoice},
@@ -38,7 +38,7 @@ pub struct SessionHistoryPreview {
     /// Pure history projection built on the read worker. This carries saved
     /// content and its separate observer provenance; it is not a canonical
     /// session observation or a runtime/settings confirmation.
-    pub conversation: Box<minipi_domain::ConversationSnapshot>,
+    pub conversation: Box<octarium_domain::ConversationSnapshot>,
     pub recorded: RecordedHistorySelection,
     pub observation: Box<RetainedObservation>,
 }

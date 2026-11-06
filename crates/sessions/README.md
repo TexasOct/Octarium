@@ -1,4 +1,4 @@
-# minipi-sessions
+# octarium-sessions
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -10,7 +10,7 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-sessions`; API, domain, protocol, logging and store dependencies |
+| [Cargo.toml](Cargo.toml) | Package `octarium-sessions`; API, domain, protocol, logging and store dependencies |
 | [src/lib.rs](src/lib.rs) | Public module declarations and crate-root exports |
 | [resource](src/resource.rs) | Retained conversation, presentation, generation, close and settings state |
 | [runtime](src/runtime.rs) | Neutral runtime vocabulary and the per-session execution host |
@@ -36,9 +36,9 @@ separate 10-second stop budget is unchanged.
 
 ## Rules
 
-`minipi-sessions` must not depend on `minipi-backend`, `minipi-ui-*` or the
+`octarium-sessions` must not depend on `octarium-backend`, `octarium-ui-*` or the
 apps. The backend aliases the crate internally
-(`pub(crate) use minipi_sessions as sessions;`) and calls the crate paths
+(`pub(crate) use octarium_sessions as sessions;`) and calls the crate paths
 directly; there is no public facade. The backend implements
 `agents::SessionAgentDirectory` and supplies it through
 `RuntimeService::with_agent_directory`, so catalog and binding policy stays in
@@ -61,13 +61,13 @@ never sees them.
 Scoped commands run from the repository root:
 
 ```sh
-cargo ck -p minipi-sessions
-cargo ckt -p minipi-sessions
-cargo nextest run -p minipi-sessions --lib
+cargo ck -p octarium-sessions
+cargo ckt -p octarium-sessions
+cargo nextest run -p octarium-sessions --lib
 ```
 
 Test-support changes also need the feature build:
 
 ```sh
-cargo ck -p minipi-sessions --features test-support
+cargo ck -p octarium-sessions --features test-support
 ```

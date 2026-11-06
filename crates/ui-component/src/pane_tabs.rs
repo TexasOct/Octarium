@@ -10,7 +10,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     rems,
 };
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 /// Shared Dock/drawer control line; inset and separator belong to `pane_band`.
 pub const PANE_CONTROL_HEIGHT: Rems = rems(2.5);

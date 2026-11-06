@@ -1,5 +1,5 @@
 //! Live observation provenance is not prompt-history authority.
-use minipi_domain::session::{
+use octarium_domain::session::{
     event::SessionEvent,
     hook::{HookObservation, HookState},
     message::ExtensionNotificationLevel,
@@ -43,11 +43,11 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
                 let resource = h.worker.state.sessions.get_mut(&key.session).unwrap();
                 let sources = resource.transcript_revision().sources;
                 assert_eq!(
-                    resource.route_runtime_event(minipi_agent_protocol::AgentEnvelope {
-                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                    resource.route_runtime_event(octarium_agent_protocol::AgentEnvelope {
+                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation,
-                        kind: minipi_agent_protocol::AgentEvent::Session(observation(kind)),
+                        kind: octarium_agent_protocol::AgentEvent::Session(observation(kind)),
                     }),
                     crate::sessions::resource::RoutedEvent::Applied
                 );
@@ -62,13 +62,13 @@ fn startup_observations_preserve_prompt_history_in_both_capture_orders() {
                 .runtime
                 .send_command(
                     &key.session,
-                    minipi_agent_protocol::SessionIntent::ReadHistory {
-                        anchor: minipi_agent_protocol::HistoryAnchor::Head,
+                    octarium_agent_protocol::SessionIntent::ReadHistory {
+                        anchor: octarium_agent_protocol::HistoryAnchor::Head,
                     },
                 )
                 .unwrap();
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -127,11 +127,11 @@ fn routed_startup_observations_cannot_hide_history_or_cross_generation() {
                     .lock()
                     .unwrap()
                     .neutral_events
-                    .push(minipi_agent_protocol::AgentEnvelope {
-                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                    .push(octarium_agent_protocol::AgentEnvelope {
+                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation: generation + u64::from(foreign),
-                        kind: minipi_agent_protocol::AgentEvent::Session(observation(kind)),
+                        kind: octarium_agent_protocol::AgentEvent::Session(observation(kind)),
                     });
                 if history_changes {
                     let request = h
@@ -140,13 +140,13 @@ fn routed_startup_observations_cannot_hide_history_or_cross_generation() {
                         .runtime
                         .send_command(
                             &key.session,
-                            minipi_agent_protocol::SessionIntent::ReadHistory {
-                                anchor: minipi_agent_protocol::HistoryAnchor::Head,
+                            octarium_agent_protocol::SessionIntent::ReadHistory {
+                                anchor: octarium_agent_protocol::HistoryAnchor::Head,
                             },
                         )
                         .unwrap();
                     h.trace.lock().unwrap().events.push(RuntimeEvent {
-                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: key.session.clone(), generation,
                         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(
                             serde_json::json!({"type":"response", "id":request, "success":true,

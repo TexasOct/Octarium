@@ -10,7 +10,7 @@ fn rework_full_prepare_refusal_retains_candidate_until_actual_successful_join() 
         .map(|_| {
             handle
                 .command(Command::OpenSession {
-                    session: minipi_api::SessionKey {
+                    session: octarium_api::SessionKey {
                         workspace: f.b.clone(),
                         session: crate::domain::SessionId::new("full-join-foreign"),
                     },
@@ -274,7 +274,7 @@ fn rework_full_prepare_admission_cannot_create_a_second_unjoined_candidate() {
     drop(release);
     let source = f.host.binding();
     let handle = f.host.handle().unwrap();
-    let foreign = minipi_api::SessionKey {
+    let foreign = octarium_api::SessionKey {
         workspace: f.b.clone(),
         session: crate::domain::SessionId::new("wrong-workspace-full-admission"),
     };

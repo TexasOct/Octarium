@@ -6,8 +6,8 @@ and [latest acceptance](daily-output.md#logging-only-acceptance). Broader
 whole-product/release/native/index gates are not certified by that acceptance.
 The user confirmed the human/AI, profile, storage and diagnostics policies in the
 [decision and implementation record](implementation.md).
-The independent owner is [minipi-logging](../../crates/logging/README.md).
-The unconditional `minipi.runtime` output remains retired; the
+The independent owner is [octarium-logging](../../crates/logging/README.md).
+The unconditional `octarium.runtime` output remains retired; the
 [instrumentation catalog](instrumentation.md) retains historical evidence grades
 and limits for its replacement events.
 
@@ -20,7 +20,7 @@ and blanket exclusion of diagnostic controls are no longer the selected policy.
 
 ## 1. Objective and scope
 
-Introduce `minipi-logging`, a headless shared module for application logging that
+Introduce `octarium-logging`, a headless shared module for application logging that
 is useful during ordinary desktop use, not only during a manually captured fault.
 A reader should be able to identify the action, result, affected runtime and next
 investigation step without decoding a JSON envelope or reading application data.
@@ -33,7 +33,7 @@ metadata about its child Pi/PTY processes. It must provide:
 - persistent logs for GUI launches, with rotation and bounded retention;
 - safe correlation across requests, runtime generations and event stages;
 - bounded asynchronous delivery, observable loss and bounded shutdown;
-- a migration path from the current `minipi.runtime` diagnostics.
+- a migration path from the current `octarium.runtime` diagnostics.
 
 Remote transport, telemetry upload, OpenTelemetry, distributed span propagation,
 metrics infrastructure, a log viewer/settings screen, support-bundle export and
@@ -51,7 +51,7 @@ emitter runs in the desktop process, but no remote logging interface is added ye
 | Resource application can be synthetic, and the EOF-tail delivery path does not have the normal receipt diagnostic | [native_commands.rs](../../crates/backend/src/backend/native_commands.rs), supervisor.rs | Allocate observation identity at every actual producer, including synthetic/EOF paths. Do not infer a stdout receipt from an application record. |
 | Existing fields exclude content but include raw session identity and cached launch paths | diagnostics.rs, supervisor.rs | Tighten privacy; a String-backed session ID is not inherently a safe identifier. |
 | Child stderr/malformed records become conversation diagnostics containing child text | routing.rs | Conversation information is a separate product channel, not an application-log sink. Never forward it verbatim. |
-| Other owners print startup, persistence, i18n and paint failures independently | [bootstrap.rs](../../apps/minipi-desktop/src/composition/bootstrap.rs), [coordinator.rs](../../crates/backend/src/persistence/coordinator.rs), [i18n diagnostics](../../crates/i18n/src/diagnostics.rs), [viewport index](../../crates/ui-text/src/retained_text/viewport/index.rs) | Migrate by owner and meaning, not by mechanically replacing every print. |
+| Other owners print startup, persistence, i18n and paint failures independently | [bootstrap.rs](../../apps/octarium-desktop/src/composition/bootstrap.rs), [coordinator.rs](../../crates/backend/src/persistence/coordinator.rs), [i18n diagnostics](../../crates/i18n/src/diagnostics.rs), [viewport index](../../crates/ui-text/src/retained_text/viewport/index.rs) | Migrate by owner and meaning, not by mechanically replacing every print. |
 | Desktop bootstrap does not initialize a shared application logger | bootstrap.rs | Initialize once at the executable entry, before GPUI construction and worker startup. |
 | Logging guidelines are explicitly an unadopted template | [engineering index](../../docs/spec/engineering/README.md#未填模板) | This proposal must not be presented as an existing repository rule. |
 
@@ -62,14 +62,14 @@ text-based deduplication should be introduced to hide that uncertainty.
 
 ## 3. Module ownership and dependency direction
 
-Proposed owner: `crates/logging`, package `minipi-logging`, public Rust path
-`minipi_logging`. It owns initialization, safe record construction, filtering,
+Proposed owner: `crates/logging`, package `octarium-logging`, public Rust path
+`octarium_logging`. It owns initialization, safe record construction, filtering,
 formatting, delivery queues, rotation, retention and logger health. These policies
 are substantial shared behavior, not an empty forwarding facade.
 
 ```text
-minipi-desktop ── initializes/owns shutdown ──> minipi-logging
-minipi-pi / minipi-backend / participating UI and i18n owners ── emit ──> │
+octarium-desktop ── initializes/owns shutdown ──> octarium-logging
+octarium-pi / octarium-backend / participating UI and i18n owners ── emit ──> │
                                                                       v
                                           tracing + subscriber + local writers
 ```
@@ -88,7 +88,7 @@ minipi-pi / minipi-backend / participating UI and i18n owners ── emit ──
   not weaken the shared-layer direction to make logging compile.
 
 Use **`tracing` as the instrumentation/subscriber foundation**, not a new generic
-logging engine. `minipi-logging` adds MiniPi's privacy, record and client-delivery
+logging engine. `octarium-logging` adds Octarium's privacy, record and client-delivery
 policy. Application emission goes through its safe event facade; arbitrary raw
 `tracing` messages are not automatically trusted application records.
 
@@ -107,7 +107,7 @@ accept it only if the delivery, byte/size bounds and shutdown tests below pass.
 | --- | --- | --- | --- |
 | `ERROR` | A requested operation ultimately failed, data is at risk, or a required capability is unavailable | Durable save failed; process cannot start; unexpected process exit fails active work | On |
 | `WARN` | Degraded operation, recovery or an abnormal condition that warrants investigation | Retry scheduled; malformed protocol input; recovered store; deadline exceeded | On |
-| `INFO` | A meaningful operation starts/finishes or a lifecycle state actually changes | App ready; workspace activated; runtime spawned/stopped; request settled | On for MiniPi |
+| `INFO` | A meaningful operation starts/finishes or a lifecycle state actually changes | App ready; workspace activated; runtime spawned/stopped; request settled | On for Octarium |
 | `DEBUG` | Bounded detail explaining decisions or timings | Admission outcome; command write duration; normal stale-generation rejection | Off |
 | `TRACE` | Per-event/poll/routing detail needed for a focused investigation | `stdout_received`, `resource_applied`, state unchanged, stream metadata | Off |
 
@@ -128,9 +128,9 @@ Rules:
 6. Logs do not replace user-facing errors or mutate operation state. Logging
    admission, failure, sampling or shutdown must never change a business result.
 
-Stable target families use `minipi::logging`, `minipi::app`, `minipi::workspace`,
-`minipi::runtime`, `minipi::runtime::wire`, `minipi::persistence`, `minipi::files`,
-`minipi::terminal`, `minipi::ui` and `minipi::i18n`. Add a narrower target only
+Stable target families use `octarium::logging`, `octarium::app`, `octarium::workspace`,
+`octarium::runtime`, `octarium::runtime::wire`, `octarium::persistence`, `octarium::files`,
+`octarium::terminal`, `octarium::ui` and `octarium::i18n`. Add a narrower target only
 when it gives a useful independent filter. Events have stable dotted names such
 as `runtime.process.started` and `runtime.state.changed`, rather than function
 names, localized sentences or a separate `diagnostic` field for every subsystem.
@@ -145,15 +145,15 @@ contain ANSI codes. Escape line breaks/control characters and quote values.
 Illustrative output, **not current behavior or a promised Rust interface**:
 
 ```text
-2026-10-26T10:14:12.358Z INFO  minipi::runtime Session runtime changed event=runtime.state.changed run=r5 service=b1 session=s7 generation=1 running->idle cause=agent_settled
-2026-10-26T10:14:15.100Z WARN  minipi::runtime Retry scheduled event=runtime.retry.scheduled run=r5 service=b1 session=s7 generation=1 attempt=2 max_attempts=3 delay_ms=1000 reason=rate_limited
-2026-10-26T10:14:16.200Z ERROR minipi::persistence Preferences could not be saved event=persistence.save.failed run=r5 operation=o9 reason=permission_denied retryable=false
+2026-10-26T10:14:12.358Z INFO  octarium::runtime Session runtime changed event=runtime.state.changed run=r5 service=b1 session=s7 generation=1 running->idle cause=agent_settled
+2026-10-26T10:14:15.100Z WARN  octarium::runtime Retry scheduled event=runtime.retry.scheduled run=r5 service=b1 session=s7 generation=1 attempt=2 max_attempts=3 delay_ms=1000 reason=rate_limited
+2026-10-26T10:14:16.200Z ERROR octarium::persistence Preferences could not be saved event=persistence.save.failed run=r5 operation=o9 reason=permission_denied retryable=false
 ```
 
 In an explicitly enabled trace capture, the supplied sample instead resembles:
 
 ```text
-2026-10-26T10:14:12.358Z TRACE minipi::runtime::wire Runtime event applied event=runtime.event.applied run=r5 service=b1 session=s7 generation=1 event_seq=184 source=stdout record_seq=842 kind=message_end before=running after=running
+2026-10-26T10:14:12.358Z TRACE octarium::runtime::wire Runtime event applied event=runtime.event.applied run=r5 service=b1 session=s7 generation=1 event_seq=184 source=stdout record_seq=842 kind=message_end before=running after=running
 ```
 
 The full run identifier is stored in every record; short `r5` above is only an
@@ -309,10 +309,10 @@ logging must work before that store opens or recovers.
 
 | Proposed option | Default / behavior |
 | --- | --- |
-| `MINIPI_LOG` | `warn,minipi=info`; target-prefix levels only, including `off`. |
-| `MINIPI_LOG_FORMAT` | `text`; optional `json`, applied consistently to enabled unified sinks. |
-| `MINIPI_LOG_DIR` | Absent: platform-local log directory below. Explicit value must be an absolute path. |
-| `MINIPI_LOG_STDERR` | `on`; optional `off`. Redirection still works; ANSI depends on terminal detection, not delivery. |
+| `OCTARIUM_LOG` | `warn,octarium=info`; target-prefix levels only, including `off`. |
+| `OCTARIUM_LOG_FORMAT` | `text`; optional `json`, applied consistently to enabled unified sinks. |
+| `OCTARIUM_LOG_DIR` | Absent: platform-local log directory below. Explicit value must be an absolute path. |
+| `OCTARIUM_LOG_STDERR` | `on`; optional `off`. Redirection still works; ANSI depends on terminal detection, not delivery. |
 
 Use a target/level filter, not arbitrary regex or payload/span-field expressions.
 Validate the supported grammar, reject unsupported directives and cap input size.
@@ -324,15 +324,15 @@ settings persistence is required initially.
 Examples after implementation:
 
 ```sh
-# Daily use; file + readable stderr, INFO for MiniPi and WARN for dependencies.
-cargo run --locked --bin minipi-ui
+# Daily use; file + readable stderr, INFO for Octarium and WARN for dependencies.
+cargo run --locked --bin octarium-ui
 
 # Focused lifecycle decisions, without every routing stage.
-MINIPI_LOG='warn,minipi=info,minipi::runtime=debug' cargo run --locked --bin minipi-ui
+OCTARIUM_LOG='warn,octarium=info,octarium::runtime=debug' cargo run --locked --bin octarium-ui
 
 # Detailed observation capture; private application payloads remain excluded.
-MINIPI_LOG='warn,minipi=info,minipi::runtime::wire=trace' MINIPI_LOG_FORMAT=json \
-  cargo run --locked --bin minipi-ui 2>minipi-diagnostics.jsonl
+OCTARIUM_LOG='warn,octarium=info,octarium::runtime::wire=trace' OCTARIUM_LOG_FORMAT=json \
+  cargo run --locked --bin octarium-ui 2>octarium-diagnostics.jsonl
 ```
 
 File and stderr use the same effective event filter in v1. Independent filters
@@ -345,16 +345,16 @@ Default proposed directories, resolved once at startup:
 
 | Platform | Log root |
 | --- | --- |
-| macOS | `$HOME/Library/Logs/minipi-ui/` |
-| Linux | `$XDG_STATE_HOME/minipi-ui/logs/`, otherwise `$HOME/.local/state/minipi-ui/logs/` |
-| Windows, when supported by the application | `%LOCALAPPDATA%/minipi-ui/logs/` |
+| macOS | `$HOME/Library/Logs/octarium-ui/` |
+| Linux | `$XDG_STATE_HOME/octarium-ui/logs/`, otherwise `$HOME/.local/state/octarium-ui/logs/` |
+| Windows, when supported by the application | `%LOCALAPPDATA%/octarium-ui/logs/` |
 
 These are new log locations, not established metadata-store locations.
-`MINIPI_UI_DATA_DIR` continues to select application data only; do not silently
+`OCTARIUM_UI_DATA_DIR` continues to select application data only; do not silently
 move logs with a workspace or write them into a repository, bundle or Pi history.
 If no safe user location can be resolved, disable the file sink and report
 degraded health; do not fall back to the working directory or an installation
-folder. `MINIPI_LOG_DIR` is the explicit testing/support override.
+folder. `OCTARIUM_LOG_DIR` is the explicit testing/support override.
 
 Each launch gets a distinct `run-<UTC>-<pid>-<random>/` directory, including a
 run identifier in its startup record. No two processes append to the same file.
@@ -471,7 +471,7 @@ These are implementation gates, not completed milestones. P1 must not be called
 "unified logging complete" while runtime JSON remains an uncontrolled parallel
 sink.
 
-The old `minipi.runtime` envelope is a documented diagnostic format. Migrate its
+The old `octarium.runtime` envelope is a documented diagnostic format. Migrate its
 emitters and capture guidance together: JSONL v1 uses `schema_version`, stable
 `event` and context fields; it does **not** silently retain the old `jq` selector.
 Document a field/stage mapping for support readers. No legacy JSON dual-write is
@@ -538,10 +538,10 @@ After creating the crate, scope the root README gates to affected packages:
 
 ```sh
 cargo fmt --all -- --check
-cargo check -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --locked --offline
-cargo clippy -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-logging -p minipi-pi -p minipi-backend -p minipi-desktop --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-framework --test architecture --test ui_architecture --locked --offline -- --test-threads=1
+cargo check -p octarium-logging -p octarium-pi -p octarium-backend -p octarium-desktop --all-targets --locked --offline
+cargo clippy -p octarium-logging -p octarium-pi -p octarium-backend -p octarium-desktop --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p octarium-logging -p octarium-pi -p octarium-backend -p octarium-desktop --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-framework --test architecture --test ui_architecture --locked --offline -- --test-threads=1
 ```
 
 Add the actual UI/i18n owner checks as P3 changes them; run workspace gates before
@@ -594,6 +594,6 @@ Foundation references consulted:
 - [tracing-subscriber target filtering](https://docs.rs/tracing-subscriber/0.3.23/tracing_subscriber/filter/targets/struct.Targets.html): target-prefix/level filtering rather than dynamic field predicates.
 - [subscriber initialization](https://docs.rs/tracing-subscriber/0.3.23/tracing_subscriber/util/trait.SubscriberInitExt.html): process-global initialization conflicts and optional log bridge behavior.
 
-Those references do not establish MiniPi-specific async I/O, privacy, rotation,
+Those references do not establish Octarium-specific async I/O, privacy, rotation,
 retention or bounded flushing. Those are the logging module's responsibilities
 and must be verified by the acceptance tests above.

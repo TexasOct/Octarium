@@ -18,7 +18,7 @@ pub struct WorkspaceNode {
 
 #[derive(Clone)]
 pub struct WorkspaceService {
-    workspace: minipi_domain::workspace::WorkspaceId,
+    workspace: octarium_domain::workspace::WorkspaceId,
     list: std::sync::Arc<DirectoryList>,
     watch: Option<std::sync::Arc<WatchFactory>>,
     root: Option<PathBuf>,
@@ -54,7 +54,7 @@ type DirectoryList =
     dyn Fn(&std::path::Path) -> Result<Vec<WorkspaceNode>, WorkspaceError> + Send + Sync;
 impl WorkspaceService {
     pub fn new(
-        workspace: minipi_domain::workspace::WorkspaceId,
+        workspace: octarium_domain::workspace::WorkspaceId,
         list: impl Fn(&std::path::Path) -> Result<Vec<WorkspaceNode>, WorkspaceError>
         + Send
         + Sync
@@ -87,7 +87,7 @@ impl WorkspaceService {
     }
     pub fn workspace_id(
         &self,
-    ) -> Result<minipi_domain::workspace::WorkspaceId, minipi_domain::workspace::IdentityError>
+    ) -> Result<octarium_domain::workspace::WorkspaceId, octarium_domain::workspace::IdentityError>
     {
         Ok(self.workspace.clone())
     }

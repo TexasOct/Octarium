@@ -1,5 +1,5 @@
 //! Typed API request production uses the canonical Pi allocator and validation.
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentInspectionRequest, SubagentInspectionTarget,
     observation::{ObservationIdentity, ObservationTarget},
 };

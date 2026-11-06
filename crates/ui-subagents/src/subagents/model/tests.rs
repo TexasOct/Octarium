@@ -9,7 +9,7 @@ fn independent_observer_lists_only_captured_conversations_without_guessing_task_
         "runs":[{"id":"native-run","kind":"subagent","label":"same","state":"running","children":[]}]
     })).unwrap();
     let mut observed: ObservationSnapshot = serde_json::from_value(serde_json::json!({
-        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
         "inventoryMode":"independent-companion", "coverage":{"complete":false,"modes":[],"limitations":[]},
         "activeExecutions":0,"omitted":{"roots":0,"nodes":0,"history":0},
         "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-session-observer","runId":"session","nodeId":"capture"},
@@ -55,7 +55,7 @@ fn full_inventory_keeps_uncaptured_workflow_host_nested_and_only_unions_unique_f
                 {"id":"nested","kind":"workflow","label":"nested","state":"complete","children":[{"id":"uncaptured","kind":"step","label":"worker","state":"complete"}]},
                 {"id":"host","kind":"host-step","label":"CI","state":"complete","hostStep":{"kind":"ci","state":"done"}}]},
             {"id":"historical","kind":"subagent","label":"worker","state":"complete"}]})).unwrap();
-    let mut observed: ObservationSnapshot = serde_json::from_value(json!({"kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,"inventoryMode":"full-tree-companion",
+    let mut observed: ObservationSnapshot = serde_json::from_value(json!({"kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,"inventoryMode":"full-tree-companion",
         "coverage":{"complete":false,"modes":[],"limitations":[]},"activeExecutions":2,"omitted":{"roots":0,"nodes":0,"history":0},
         "roots":[
             {"identity":identity("linked"),"kind":"agent","execution":"foreground","label":"worker","state":"running"},
@@ -130,7 +130,7 @@ fn observation_copy_prefers_messages_and_preserves_literal_fallback() {
         history: None,
         source: "exact widget source".into(),
         reply: serde_json::from_value(serde_json::json!({
-            "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"copy",
+            "kind":"octarium.subagents.inspect-reply", "version":1, "requestId":"copy",
             "target":{"ownerSessionUuid":"owner", "providerId":"provider",
                 "runId":"run", "nodeId":"child", "epoch":"epoch"}, "revision":1,
             "messages":[{"role":"assistant", "kind":"text", "text":"structured 😀"},
@@ -160,7 +160,7 @@ fn explicit_plugin_reply_withholds_its_transcript_and_keeps_status() {
         history: None,
         source: "exact widget source".into(),
         reply: serde_json::from_value(serde_json::json!({
-            "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"plugin",
+            "kind":"octarium.subagents.inspect-reply", "version":1, "requestId":"plugin",
             "producer":"plugin",
             "target":{"ownerSessionUuid":"owner", "providerId":"provider",
                 "runId":"run", "nodeId":"child", "epoch":"epoch"}, "revision":1,
@@ -191,7 +191,7 @@ fn explicit_plugin_reply_withholds_its_transcript_and_keeps_status() {
 #[test]
 fn bounded_copy_without_typed_evidence_preserves_legacy_text_and_literal_fallback() {
     let raw = serde_json::json!({
-        "kind":"minipi.subagents.inspect-reply", "version":1, "requestId":"legacy-copy",
+        "kind":"octarium.subagents.inspect-reply", "version":1, "requestId":"legacy-copy",
         "target":{"ownerSessionUuid":"owner", "providerId":"provider", "runId":"run", "nodeId":"child", "epoch":"epoch"},
         "revision":1, "messages":[], "transcript":"  literal fallback 😀\n",
         "fields":{"task":"absent", "transcript":"available", "output":"absent"},
@@ -301,7 +301,7 @@ fn copy_uses_validated_batch_active_branch_and_original_unknown_records() {
         reply: serde_json::from_value(json!({"kind":"pi-subagents.inspect-reply","version":1,
             "requestId":"copy","asyncId":"run","messages":[]}))
         .unwrap(),
-        history: Some(minipi_pi::history::entry::decode_history_batch(
+        history: Some(octarium_pi::history::entry::decode_history_batch(
             json!({"entries":records,"leafId":"selected"}),
         )),
     };
@@ -323,7 +323,7 @@ fn native_companion_preserves_stock_inventory_even_without_optional_marker() {
         "runs":[{"id":"stock-workflow","kind":"workflow","label":"native","state":"running","children":[{"id":"uncaptured","kind":"step","label":"same","state":"complete"}]}]
     })).unwrap();
     let observed: ObservationSnapshot = serde_json::from_value(serde_json::json!({
-        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
         "inventoryMode":"native-tree-companion","coverage":{"complete":false,"modes":[],"limitations":[]},"activeExecutions":0,
         "omitted":{"roots":0,"nodes":0,"history":0},"roots":[]
     })).unwrap();
@@ -349,7 +349,7 @@ fn reconnect_of_one_capture_keeps_a_single_card() {
         })
     };
     let snapshot: ObservationSnapshot = serde_json::from_value(json!({
-        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":2,
+        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":2,
         "inventoryMode":"independent-companion","coverage":{"complete":false,"modes":[],"limitations":[]},
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0},
         "roots":[capture("stale","disconnected","paused"), capture("live","live","running")]
@@ -382,7 +382,7 @@ fn restored_epoch_still_links_the_same_capture_once() {
     }))
     .unwrap();
     let observed: ObservationSnapshot = serde_json::from_value(json!({
-        "kind":"minipi.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"history:origin","revision":1,
+        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"history:origin","revision":1,
         "inventoryMode":"full-tree-companion","coverage":{"complete":false,"modes":[],"limitations":[]},
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0},
         "roots":[{"identity":identity,"kind":"agent","execution":"foreground","label":"worker","state":"running","freshness":"live"}]

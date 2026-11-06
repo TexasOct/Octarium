@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use minipi_agent_protocol::*;
-use minipi_domain::{
+use octarium_agent_protocol::*;
+use octarium_domain::{
     SessionId,
     session::{event::SessionEvent, message::MessageRole, queue::QueuePauseReason},
 };
@@ -60,7 +60,7 @@ fn users(host: &SessionHost) -> usize {
         .iter()
         .filter(|entry| {
             matches!(
-                &entry.kind, minipi_domain::session::history::SessionEntryKind::Message(message)
+                &entry.kind, octarium_domain::session::history::SessionEntryKind::Message(message)
                     if message.role == MessageRole::User
             )
         })

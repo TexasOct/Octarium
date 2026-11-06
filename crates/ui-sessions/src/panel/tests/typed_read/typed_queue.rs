@@ -1,5 +1,5 @@
 //! Production authority and stock Root controls over the real local Backend.
-use minipi_api::commands::{ModelChoice, PromptMode, ThinkingChoice};
+use octarium_api::commands::{ModelChoice, PromptMode, ThinkingChoice};
 
 use super::*;
 use crate::SessionsHandle;
@@ -14,7 +14,7 @@ impl Fixture {
 
     fn queue_record(&mut self, raw: Value) {
         self.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: self.key.session.clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -204,10 +204,10 @@ fn steering_receipts_keep_the_footer_after_the_user_through_backend_observations
             // Keep these receipts in the producer until the chosen worker
             // boundary, rather than bypassing Backend's observation transport.
             fixture.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: fixture.key.session.clone(),
                 generation: 1,
-                kind: RuntimeEventKind::Record(minipi_pi::protocol::decode_record(record)),
+                kind: RuntimeEventKind::Record(octarium_pi::protocol::decode_record(record)),
             });
             if coalesced && index < 4 {
                 continue;
@@ -504,7 +504,7 @@ fn from_backend_stock_root_queue_actions_preserve_exact_drafts(cx: &mut TestAppC
             let item = stale_generation.item.as_ref().unwrap();
             let mut lease = item.lease().clone();
             lease.generation += 1;
-            stale_generation.item = Some(minipi_api::identity::QueueItemId::new(
+            stale_generation.item = Some(octarium_api::identity::QueueItemId::new(
                 lease,
                 item.sequence(),
             ));

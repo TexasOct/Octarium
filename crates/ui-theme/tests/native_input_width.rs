@@ -19,7 +19,7 @@ mod native {
         div, px, size,
         test::TestWindowExt as _,
     };
-    use minipi_ui_theme::fonts::{self, FontPreferences, FontTarget};
+    use octarium_ui_theme::fonts::{self, FontPreferences, FontTarget};
 
     const SOURCE: &str = "继续添加UI层面的一些新的设置，针对UI面板、terminal、file三个不同的部分，我们需要为其提供统一和各自的默认字体配置，其中各自的优先级最高，然后是统一，最后是系统默认，我们的可配置值都可以是缺省的，请开始完善";
     struct Fixture {

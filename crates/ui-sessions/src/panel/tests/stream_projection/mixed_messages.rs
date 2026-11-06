@@ -90,7 +90,7 @@ fn empty_committed_thinking_keeps_original_blocks_and_only_visible_source_positi
         let raw = json!({"role":"assistant","content":"unchanged","signature":"retained"});
         let mut message =
             NormalizedMessage::new(MessageRole::Assistant, blocks.clone(), raw.clone());
-        minipi_pi::tools::annotate(&mut message);
+        octarium_pi::tools::annotate(&mut message);
         let item = if history {
             TimelineItem::HistoryMessage(message)
         } else {

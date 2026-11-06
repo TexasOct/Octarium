@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use minipi_logging::{
+use octarium_logging::{
     EventSource, EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger,
 };
 
@@ -206,7 +206,7 @@ pub const STATES: &[&str] = &[
     "crashed",
 ];
 pub static EVENT_OBSERVED: EventSpec = EventSpec::new(
-    "minipi::runtime::wire",
+    "octarium::runtime::wire",
     Level::Trace,
     "runtime.event.observed",
     "Runtime observation routed",

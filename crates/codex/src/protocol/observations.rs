@@ -1,5 +1,5 @@
 //! Native non-chat observations with explicit identities and bounded payloads.
-use minipi_domain::session::plan::{PlanStep, PlanStepStatus, SessionPlan};
+use octarium_domain::session::plan::{PlanStep, PlanStepStatus, SessionPlan};
 
 use super::*;
 

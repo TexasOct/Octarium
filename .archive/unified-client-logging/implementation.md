@@ -14,7 +14,7 @@ has passed independent correctness/privacy and coverage recheck; whole-product
 acceptance remains open.** See the [scoped delivery and open gates](delivery.md)
 and [current per-event matrix](instrumentation.md#12-current-r7-branch-reconciliation--review-pending)
 for actual evidence grades, failed product targets and native/index limits.
-Domain/API stay logging-free. Legacy `minipi.runtime` remains retired; child
+Domain/API stay logging-free. Legacy `octarium.runtime` remains retired; child
 conversation diagnostics remain independent.
 
 The original library-first implementation and validation receipts below are
@@ -147,20 +147,20 @@ safe. No global `log` bridge or panic hook is installed by this library.
 
 Executed for this library on the current macOS development host:
 
-- `cargo check -p minipi-logging --all-targets --locked --offline`: passed.
-- `cargo clippy -p minipi-logging --all-targets --all-features --locked --offline -- -D warnings`: passed.
-- `cargo test -p minipi-logging --all-targets --locked --offline -- --test-threads=1`:
+- `cargo check -p octarium-logging --all-targets --locked --offline`: passed.
+- `cargo clippy -p octarium-logging --all-targets --all-features --locked --offline -- -D warnings`: passed.
+- `cargo test -p octarium-logging --all-targets --locked --offline -- --test-threads=1`:
   17 owner-unit tests, five public client tests and one global-installation
   subprocess test passed. Example target compiled.
-- `cargo test -p minipi-logging --doc --locked --offline`: one compiled
+- `cargo test -p octarium-logging --doc --locked --offline`: one compiled
   Rustdoc example passed.
-- `cargo test -p minipi-logging --release --all-targets --locked --offline -- --test-threads=1`:
+- `cargo test -p octarium-logging --release --all-targets --locked --offline -- --test-threads=1`:
   the same 23 tests passed in the optimized build, including temporary TRACE
   and explicit development policy controls.
-- `cargo fmt -p minipi-logging -- --check`: passed.
-- `cargo tree -p minipi-logging -e normal,build,dev --locked --offline`:
+- `cargo fmt -p octarium-logging -- --check`: passed.
+- `cargo tree -p octarium-logging -e normal,build,dev --locked --offline`:
   no GPUI/Domain/API/Backend/Pi/i18n dependency found.
-- Headless example executed with explicit `/tmp/minipi-logging-example` root and
+- Headless example executed with explicit `/tmp/octarium-logging-example` root and
   stderr disabled; a run directory and paired outputs were created.
 - Scoped `git diff --check`: passed. LSP probe found no errors in changed paths;
   inactive Windows branches are not native verification.

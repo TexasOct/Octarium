@@ -43,7 +43,7 @@ fn draw(cx: &mut VisualTestContext) {
 fn payload_original_and_wrap_controls_are_retained_and_do_not_mutate_source(
     cx: &mut TestAppContext,
 ) {
-    minipi_test_support::app::init_themed_app(cx);
+    octarium_test_support::app::init_themed_app(cx);
     cx.update(|cx| {
         cx.bind_keys([gpui_kit::KeyBinding::new(
             "cmd-c",
@@ -179,7 +179,7 @@ fn payload_original_and_wrap_controls_are_retained_and_do_not_mutate_source(
 fn ansi_diagnostic_and_terminal_payloads_share_visible_copy_and_exact_source_copy(
     cx: &mut TestAppContext,
 ) {
-    minipi_test_support::app::init_themed_app(cx);
+    octarium_test_support::app::init_themed_app(cx);
     cx.update(|cx| {
         cx.bind_keys([gpui_kit::KeyBinding::new(
             "cmd-c",

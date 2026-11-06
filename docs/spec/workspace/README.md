@@ -14,9 +14,9 @@
 ## 当前代码入口
 
 - 前台选择：[App navigation](../../../crates/ui-app/src/app/navigation.rs) 与
-  [Desktop retained navigation](../../../apps/minipi-desktop/src/app/startup/navigation.rs)。
+  [Desktop retained navigation](../../../apps/octarium-desktop/src/app/startup/navigation.rs)。
 - 应用关闭与资源协调：[ui-app](../../../crates/ui-app/README.md)；具体 adapter 和 writer：
-  [Desktop](../../../apps/minipi-desktop/README.md)；中立持久化和本地 owner：[Backend](../../../crates/backend/README.md)。
+  [Desktop](../../../apps/octarium-desktop/README.md)；中立持久化和本地 owner：[Backend](../../../crates/backend/README.md)。
 - Dock 中立呈现：[ui-workspace](../../../crates/ui-workspace/README.md)；通用 page identity、restore、close：
   [ui-framework](../../../crates/ui-framework/README.md)。
 

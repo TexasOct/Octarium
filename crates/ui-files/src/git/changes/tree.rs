@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::{SharedString, component::tree::TreeItem};
-use minipi_domain::settings::locale::SupportedLocale;
-use minipi_i18n::{
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };

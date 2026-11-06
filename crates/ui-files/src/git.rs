@@ -17,16 +17,16 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Task,
     TestSupportExt as _, Window, component::StyledExt as _, div, prelude::FluentBuilder as _,
 };
-use minipi_api::{
+use octarium_api::{
     BackendError, ErrorCode,
     git::{GitMutation, GitObservation, GitSnapshot},
 };
-use minipi_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileId};
-use minipi_i18n::{
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileId};
+use octarium_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };
-use minipi_ui_theme::MaterialTokens;
+use octarium_ui_theme::MaterialTokens;
 pub use port::{GitCancel, GitCompletion, GitJob, GitReadJob, GitService};
 
 use crate::navigator::FilesNavigator;
@@ -35,7 +35,7 @@ pub(crate) type OpenFile = Rc<dyn Fn(WorkspaceFileId, &mut Window, &mut App)>;
 pub(crate) type DirtyFile = Rc<dyn Fn(&WorkspaceFileId, &App) -> bool>;
 pub(crate) type DockOpen = Rc<dyn Fn(host::CommitOpenRequest, &mut Window, &mut App)>;
 pub(crate) struct GitScope {
-    pub workspace: minipi_api::WorkspaceKey,
+    pub workspace: octarium_api::WorkspaceKey,
     pub root: std::path::PathBuf,
 }
 
@@ -50,7 +50,7 @@ pub(crate) struct GitPane {
     service: Arc<dyn GitService>,
     navigator: Entity<FilesNavigator>,
     root: std::path::PathBuf,
-    workspace: minipi_api::WorkspaceKey,
+    workspace: octarium_api::WorkspaceKey,
     open: OpenFile,
     dirty: DirtyFile,
     locale: SupportedLocale,
@@ -371,7 +371,7 @@ impl GitPane {
 impl Render for GitPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::component::{Disableable as _, IconName};
-        use minipi_component::controls::{action, icon_action, segmented_choice};
+        use octarium_component::controls::{action, icon_action, segmented_choice};
         let tokens = MaterialTokens::current(cx);
         let count = self
             .observation
@@ -382,7 +382,7 @@ impl Render for GitPane {
                 .status
                 .paths
                 .iter()
-                .filter(|p| p.index != minipi_api::git::GitChange::Unchanged)
+                .filter(|p| p.index != octarium_api::git::GitChange::Unchanged)
                 .count()
         });
         let message = if let Some(notice) = self.notice {
@@ -429,7 +429,7 @@ impl Render for GitPane {
                             .min_w_0()
                             .gap_0p5()
                             .p_0p5()
-                            .rounded(minipi_ui_theme::shape::SEGMENTED_CONTAINER)
+                            .rounded(octarium_ui_theme::shape::SEGMENTED_CONTAINER)
                             .bg(tokens.surface_container)
                             .child(
                                 segmented_choice(
@@ -494,8 +494,8 @@ impl Render for GitPane {
                     (Some(upstream), _, _) => format!(" · {upstream}"),
                     _ => String::new(),
                 };
-                let primary = minipi_ui_theme::typography::INTERFACE_PRIMARY;
-                let secondary = minipi_ui_theme::typography::INTERFACE_SECONDARY;
+                let primary = octarium_ui_theme::typography::INTERFACE_PRIMARY;
+                let secondary = octarium_ui_theme::typography::INTERFACE_SECONDARY;
                 body.child(
                     div()
                         .id("git-head")
@@ -514,7 +514,7 @@ impl Render for GitPane {
                                     gpui_kit::component::Icon::new(
                                         gpui_kit::assets::IconName::GitBranch,
                                     )
-                                    .size(minipi_ui_theme::typography::INTERFACE_ICON)
+                                    .size(octarium_ui_theme::typography::INTERFACE_ICON)
                                     .text_color(tokens.on_surface_variant),
                                 )
                                 .child(
@@ -525,7 +525,7 @@ impl Render for GitPane {
                                         .tooltip({
                                             let name = branch.clone();
                                             move |window, cx| {
-                                                minipi_component::overlay::tooltip(name.clone())
+                                                octarium_component::overlay::tooltip(name.clone())
                                                     .build(window, cx)
                                             }
                                         })
@@ -543,8 +543,8 @@ impl Render for GitPane {
                                         .flex_shrink_0()
                                         .text_size(secondary.size)
                                         .line_height(secondary.line_height)
-                                        .font_family(minipi_ui_theme::fonts::family(
-                                            minipi_ui_theme::fonts::FontTarget::File,
+                                        .font_family(octarium_ui_theme::fonts::family(
+                                            octarium_ui_theme::fonts::FontTarget::File,
                                             cx,
                                         ))
                                         .text_color(tokens.on_surface_variant)

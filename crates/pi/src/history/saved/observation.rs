@@ -1,7 +1,7 @@
 //! Bounded owner-index hydration. Artifact paths are not opened here.
 use std::{collections::HashSet, fs::OpenOptions, io::Read as _, path::Path};
 
-use minipi_domain::session::subagents::observation::{
+use octarium_domain::session::subagents::observation::{
     OBSERVATION_KIND, ObservationCoverage, ObservationFreshness, ObservationIdentity,
     ObservationNode, ObservationOmitted, ObservationSavedDetail, ObservationSnapshot,
     RetainedObservation,

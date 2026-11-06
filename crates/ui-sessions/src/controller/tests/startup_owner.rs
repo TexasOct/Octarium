@@ -1,6 +1,6 @@
 //! B5-37-B successors through the real Backend and typed UI consumer.
 //! Historical ignored bodies remain in startup/deferred until review retires them.
-use minipi_api::{Backend as _, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll};
+use octarium_api::{Backend as _, Command, CommandResult, ErrorCode, RequestHandle, RequestPoll};
 
 use super::{
     CommandFeedback, Duration, Instant, Probe, RuntimeState, SessionId, TestAppContext,
@@ -31,7 +31,7 @@ fn original_prompt(probe: &Probe, id: &SessionId) -> RequestHandle<CommandResult
 fn terminal_error(
     request: &RequestHandle<CommandResult>,
     code: ErrorCode,
-) -> minipi_api::BackendError {
+) -> octarium_api::BackendError {
     let RequestPoll::Ready(Err(error)) = request.try_poll().unwrap() else {
         panic!("original request {:?} did not fail", request.id());
     };
@@ -41,17 +41,17 @@ fn terminal_error(
 
 fn retained_outcome(
     probe: &Probe,
-    request: &minipi_api::RequestId,
-) -> minipi_api::requests::RetainedOutcome {
+    request: &octarium_api::RequestId,
+) -> octarium_api::requests::RetainedOutcome {
     let query = probe
         .owner
         .backend
-        .query(minipi_api::Query::RequestOutcome {
+        .query(octarium_api::Query::RequestOutcome {
             request: request.clone(),
         })
         .unwrap();
     assert_eq!(probe.owner.worker.borrow_mut().run_once(), 1);
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::RequestOutcome(outcome))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::RequestOutcome(outcome))) =
         query.try_poll().unwrap()
     else {
         panic!("original request outcome unavailable");
@@ -72,7 +72,7 @@ fn held_prompt(
         .owner
         .backend
         .command(Command::EnsureSessionRuntime {
-            session: minipi_api::SessionKey {
+            session: octarium_api::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: id.clone(),
             },
@@ -195,7 +195,7 @@ fn owner_start_deadline_keeps_draft_reserves_worker_and_allows_fresh_submit_afte
     let (request, start) = held_prompt(&probe, cx, &id);
     let queued = probe.owner.jobs.lock().unwrap().len();
     // A real owner deadline, no ignored client Instant and no renewed lease.
-    std::thread::sleep(minipi_sessions::service::START_TIMEOUT + Duration::from_millis(20));
+    std::thread::sleep(octarium_sessions::service::START_TIMEOUT + Duration::from_millis(20));
     pulse(&probe, cx);
     let original_error = terminal_error(&request, ErrorCode::DeadlineExceeded);
     let start_error = terminal_error(&start, ErrorCode::WorkerFailed);
@@ -211,7 +211,7 @@ fn owner_start_deadline_keeps_draft_reserves_worker_and_allows_fresh_submit_afte
         .owner
         .backend
         .command(Command::EnsureSessionRuntime {
-            session: minipi_api::identity::SessionKey {
+            session: octarium_api::identity::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: id.clone(),
             },
@@ -286,7 +286,7 @@ fn owner_matching_attachment_survives_original_start_deadline(cx: &mut TestAppCo
         .owner
         .backend
         .command(Command::EnsureSessionRuntime {
-            session: minipi_api::identity::SessionKey {
+            session: octarium_api::identity::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: id.clone(),
             },
@@ -313,7 +313,7 @@ fn owner_matching_attachment_survives_original_start_deadline(cx: &mut TestAppCo
         Some(lease.generation)
     );
     // Waiting a full timeout from attachment also crosses the earlier reservation.
-    std::thread::sleep(minipi_sessions::service::START_TIMEOUT + Duration::from_millis(20));
+    std::thread::sleep(octarium_sessions::service::START_TIMEOUT + Duration::from_millis(20));
     pulse(&probe, cx);
     assert_eq!(generation(&probe, &id), attached);
     assert_eq!(
@@ -413,7 +413,7 @@ fn owner_close_during_busy_admission_requires_withdrawal_and_fresh_approval(
         .owner
         .backend
         .command(Command::EnsureSessionRuntime {
-            session: minipi_api::SessionKey {
+            session: octarium_api::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: id.clone(),
             },
@@ -442,7 +442,7 @@ fn owner_close_during_busy_admission_requires_withdrawal_and_fresh_approval(
         retained_outcome(&probe, prepare.id()),
         // Query visibility currently excludes parked preparation completions;
         // Expired does not cancel the original handle's Pending work.
-        minipi_api::requests::RetainedOutcome::Expired
+        octarium_api::requests::RetainedOutcome::Expired
     ));
     assert!(matches!(
         probe.controller.borrow().backend_close_status(&key),
@@ -452,12 +452,12 @@ fn owner_close_during_busy_admission_requires_withdrawal_and_fresh_approval(
     assert!(probe.owner.runtime.lock().unwrap().commands.is_empty());
     assert!(probe.owner.runtime.lock().unwrap().stop_calls.is_empty());
     std::thread::sleep(
-        minipi_api::requests::PREPARATION_ADMISSION_BUDGET + Duration::from_millis(20),
+        octarium_api::requests::PREPARATION_ADMISSION_BUDGET + Duration::from_millis(20),
     );
     pulse(&probe, cx);
     let expired = terminal_error(&prepare, ErrorCode::DeadlineExceeded);
     assert!(
-        matches!(retained_outcome(&probe, prepare.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error == expired)
+        matches!(retained_outcome(&probe, prepare.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error == expired)
     );
     assert_eq!(
         probe.controller.borrow().backend_close_key(&id),
@@ -483,7 +483,7 @@ fn owner_close_during_busy_admission_requires_withdrawal_and_fresh_approval(
         expired
     );
     assert!(
-        matches!(retained_outcome(&probe, prepare.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error == expired)
+        matches!(retained_outcome(&probe, prepare.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error == expired)
     );
     drop(guard);
     super::settle_backend(&probe, cx);
@@ -559,7 +559,7 @@ fn owner_stopping_generation_refuses_start_without_an_extra_job(cx: &mut TestApp
         .owner
         .backend
         .command(Command::EnsureSessionRuntime {
-            session: minipi_api::identity::SessionKey {
+            session: octarium_api::identity::SessionKey {
                 workspace: probe.owner.workspace.clone(),
                 session: id.clone(),
             },

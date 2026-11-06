@@ -4,11 +4,11 @@
 
 ## 目标与首期范围
 
-在 MiniPi 中启动和操作 agent 的原生终端界面，同时在终端之外准确知道：
+在 Octarium 中启动和操作 agent 的原生终端界面，同时在终端之外准确知道：
 它是否正在工作、是否需要用户输入或授权、本轮是否结束、进程是否退出，
 以及这些判断是否仍有可靠的观察来源。
 
-首期按「MiniPi 显式启动的本地终端 agent」设计：MiniPi 捕获启动配置、
+首期按「Octarium 显式启动的本地终端 agent」设计：Octarium 捕获启动配置、
 拥有 PTY 和进程生命周期，并为这次运行安装只观察状态的集成。
 用户通过原生 TUI 输入、授权、中断及操作命令。建议先验证 Claude Code，
 因为其公开 hooks 可以提供工作开始、工具调用、权限请求及响应结束的候选信号；
@@ -26,7 +26,7 @@
 
 | 现有能力 | 当前入口 | 对本次工作的含义 |
 | --- | --- | --- |
-| 原生 agent 注册与调度 | [agent-protocol](../../../crates/agent-protocol/README.md)、[Desktop 注册](../../../apps/minipi-desktop/src/agents/registration.rs) | Pi、Codex 已有结构化接入；终端接入应显式区分交互模式与能力 |
+| 原生 agent 注册与调度 | [agent-protocol](../../../crates/agent-protocol/README.md)、[Desktop 注册](../../../apps/octarium-desktop/src/agents/registration.rs) | Pi、Codex 已有结构化接入；终端接入应显式区分交互模式与能力 |
 | 终端绘制、输入、工作区保留 | [ui-terminal](../../../crates/ui-terminal/README.md) | 可复用终端体验及迟到启动、关闭 settlement |
 | PTY、登录环境、进程组清理 | [Backend terminal](../../../crates/backend/src/terminal.rs) | 当前启动 login shell；需要增加明确的受管理命令启动路径 |
 | agent 产品状态 | [RuntimeState](../../../crates/domain/src/session/catalog.rs)、[状态投影](../../../crates/backend/src/sessions/resource/routing.rs) | 现有会话能表达 Running、WaitingForInput 等；没有终端运行的语义观察模型 |
@@ -169,7 +169,7 @@ production dependencies 继续排除具体 agent crate。
 Backend run owner 协调其生命周期；具体 adapter 不额外启动第二份 CLI。
 普通终端当前的 login-shell 行为保持独立，受管理 agent 通过明确的 executable、
 argv、cwd、captured environment 启动，不向 shell 拼接用户命令字符串。
-可执行文件只从显式 `MINIPI_*_BIN` 或启动环境的绝对 PATH 项定位，并检查可执行权限；不追加 home-relative、Homebrew 或系统目录兜底。图形应用的 PATH 与交互 shell 不同，应通过启动环境或显式配置解决，不能用本机安装布局冒充通用规则。安装位置与原生存储 authority 分离。
+可执行文件只从显式 `OCTARIUM_*_BIN` 或启动环境的绝对 PATH 项定位，并检查可执行权限；不追加 home-relative、Homebrew 或系统目录兜底。图形应用的 PATH 与交互 shell 不同，应通过启动环境或显式配置解决，不能用本机安装布局冒充通用规则。安装位置与原生存储 authority 分离。
 
 ## 观察通道和一致性
 
@@ -218,10 +218,10 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 ## 实施进度（更新至 2026-11-05）
 
 已落地：
-- `minipi-api` 的中立运行身份、生命周期/工作/覆盖/轮次模型，以及 `Query::TerminalAgents`、`BackendEvent::TerminalAgentsChanged`、`BackendSnapshot.terminal_agents`。
-- `minipi-terminal-agents` 的统一 adapter 接口（`adapter.rs` 共享 trait/context，`adapter/{claude_code,codex,opencode,pi}.rs` 每个产品一个模块；程序解析、版本门禁、观察注入、事件归一化、resume 参数）已实现；`PreparedAgent::prepare_in` / `restore` 已接入受管理 Dock leaf 的精确恢复与 metadata 保存，旧 `prepare_resume` 仅保留为显式低层入口。
-- `minipi-backend` 的有界 ingress、单写者 reducer、按工作区查询、128 条已结算尾部保留；PTY 仍是唯一物理 owner。
-- 新 crate `minipi-terminal-agents`：四个产品的直启、私有 Unix socket、helper、TUI/extension 与中立 codec。只保留实际所用公开 API 的版本下限，不设上限或 minor 相等门禁；下限与来源见 [crate README](../../../crates/terminal-agents/README.md#required-public-apis)。JS 按产品归类为 `assets/opencode/{plugin,tui}.mjs`、`assets/pi/extension.mjs`；Claude Code 与 Codex 没有 JS。增量帧序号缺口标记 Lost，原生完整快照可重新同步；hook 没有统一 request id 时以 `turn_id + tool_name`（或 `tool_name`）作为等待身份。
+- `octarium-api` 的中立运行身份、生命周期/工作/覆盖/轮次模型，以及 `Query::TerminalAgents`、`BackendEvent::TerminalAgentsChanged`、`BackendSnapshot.terminal_agents`。
+- `octarium-terminal-agents` 的统一 adapter 接口（`adapter.rs` 共享 trait/context，`adapter/{claude_code,codex,opencode,pi}.rs` 每个产品一个模块；程序解析、版本门禁、观察注入、事件归一化、resume 参数）已实现；`PreparedAgent::prepare_in` / `restore` 已接入受管理 Dock leaf 的精确恢复与 metadata 保存，旧 `prepare_resume` 仅保留为显式低层入口。
+- `octarium-backend` 的有界 ingress、单写者 reducer、按工作区查询、128 条已结算尾部保留；PTY 仍是唯一物理 owner。
+- 新 crate `octarium-terminal-agents`：四个产品的直启、私有 Unix socket、helper、TUI/extension 与中立 codec。只保留实际所用公开 API 的版本下限，不设上限或 minor 相等门禁；下限与来源见 [crate README](../../../crates/terminal-agents/README.md#required-public-apis)。JS 按产品归类为 `assets/opencode/{plugin,tui}.mjs`、`assets/pi/extension.mjs`；Claude Code 与 Codex 没有 JS。增量帧序号缺口标记 Lost，原生完整快照可重新同步；hook 没有统一 request id 时以 `turn_id + tool_name`（或 `tool_name`）作为等待身份。
 - `ui-terminal` 的 Dock 图标右下角中立状态角标、官方产品标记（Claude/OpenAI/OpenCode/Pi，来源见 `crates/ui-terminal/resources/brand/README.md`）、受管理 agent 退出后保留标签；Dock 创建菜单和标签页都使用对应标记。已删除原状态 footer，完整状态移入悬停提示与可访问名称。桌面工厂注入由其他并行工作承担，本计划不把该部分计为已验证。
 
 真实 CLI 证据（未截取提示词、工具内容或凭据）：
@@ -232,7 +232,7 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 
 此次回归包含：启动空闲不虚构已完成轮次、compact/Stop 不误报 Ready、全量状态在 Lost 后恢复、工作/空闲切换、并行权限与表单、拒绝/允许/取消、根会话切换、cache hydration、传输重试、周期 checkpoint 与 API 下限/无上限。Node 控制执行实际资产和 Unix socket，原生 API 以 double 注入；真实 PTY 目前只复测了 OpenCode/Pi 启动空闲。真实 provider 的权限/并行/中断、隐藏工作区、桌面交互与 p95 延迟仍未验收，不能以 fixture 通过替代。
 
-本轮验证：adapter/API/ui-terminal 共 67 个 nextest 测试通过（adapter 内包含 7 个 Node 场景），Backend 终端状态 7 个测试通过；工作区全目标 `check` 与全 feature `clippy -D warnings` 通过。工作区串行测试中 Backend 971 个通过，随后停在 Desktop 的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`（`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`）；工作区格式检查报告 ACP 文件差异。本轮未修改这两处并行工作，未宣称工作区全绿。
+本轮验证：adapter/API/ui-terminal 共 67 个 nextest 测试通过（adapter 内包含 7 个 Node 场景），Backend 终端状态 7 个测试通过；工作区全目标 `check` 与全 feature `clippy -D warnings` 通过。工作区串行测试中 Backend 971 个通过，随后停在 Desktop 的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`（`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`）；工作区格式检查报告 ACP 文件差异。本轮未修改这两处并行工作，未宣称工作区全绿。
 
 ### 会话名称同步（2026-11-04）
 
@@ -240,7 +240,7 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 
 - OpenCode 读取当前所选根会话的 `title`，跟随空闲重命名与会话路由；子会话标题不覆盖根会话。
 - Pi 在原生 checkpoint 读取 `sessionManager.getSessionName()`；读取不可用与明确清空分开处理。
-- Claude Code 使用原生 hook 标题、hook 指定 transcript 中匹配 session 的 `custom-title`/`ai-title` 及其 title-only sidecar；显式重命名优先。Codex 私有名称源只读取显式指定的 `MINIPI_CODEX_SESSION_INDEX` / `MINIPI_CODEX_STATE_DB` 文件，不从 HOME、CODEX_HOME 或数据库版本号猜路径。两种文件源均为可选，observer 创建时捕获；未知位置保持不可用，不影响原生工作状态捕捉。私有存储格式不冒充公开标题 API。
+- Claude Code 使用原生 hook 标题、hook 指定 transcript 中匹配 session 的 `custom-title`/`ai-title` 及其 title-only sidecar；显式重命名优先。Codex 私有名称源只读取显式指定的 `OCTARIUM_CODEX_SESSION_INDEX` / `OCTARIUM_CODEX_STATE_DB` 文件，不从 HOME、CODEX_HOME 或数据库版本号猜路径。两种文件源均为可选，observer 创建时捕获；未知位置保持不可用，不影响原生工作状态捕捉。私有存储格式不冒充公开标题 API。
 - 私有元数据读者采用非阻塞打开、descriptor regular-file 校验、有界增量读取、完整 JSONL 记录与替换/截断防护；不写原生文件，不转发 transcript 路径、提示词或原始记录。名称去除控制字符并限制为 256 字符。切换会话会清除旧标题，迟到帧和已退役的 observer producer 不能覆盖新标题。
 
 验证：adapter/API/ui-terminal 的 87 个 nextest 测试通过（42/13/32；adapter 内含 9 个实际资产 Node 场景），Backend 终端状态 8 个测试通过。覆盖空闲重命名、显式清空、不可用保持、根/子会话隔离、producer reload、延迟握手、分块/超大记录/文件重写及没有 PTY 输出的真实 GPUI 标签刷新。工作区 fmt、全目标 check、全 feature clippy 均通过。全量串行测试停在 Backend 的 `production_initial_candidate_and_rebound_keep_policy_roots_identities_and_release`（`crates/backend/src/app/backend_host/binding/tests/runtime_dependencies.rs:281`，`backend admission is busy`；976 个通过），该项隔离重跑通过；未宣称全工作区测试通过。名称同步尚未完成四个原生 TUI 的手工端到端验收。
@@ -254,7 +254,7 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 
 隔离真实 CLI 控制使用实际 `PreparedAgent`、helper、Unix receiver 与 codec：Claude Code 2.1.318 在启动时发布 `--name` 名称，之后 `/rename` 更新；Codex 0.166.0 在 index 尚不存在时发布原生数据库默认标题，之后 `/rename` 更新。使用临时 homes、合成输入与本地 fixture，不读取既有用户会话；不把此控制等同于生产 Dock 或 provider/桌面全链路验收。
 
-验证：adapter 56 个 nextest 测试通过（包含 9 个实际资产 Node 场景），覆盖 hook 缺失/清空、名称优先级、checkpoint、路径迁移、独立进程 WAL 提交、原生文件集合/内容不变、数据库锁定/缺失/未知 schema、静态特殊文件/符号链接拒绝。10 个变更路径主动 LSP 检查无诊断；工作区 fmt、全目标 check、全 feature clippy 通过。工作区串行测试中 Backend 995 项通过，仍停在 Desktop 的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`（`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`，27 项通过）；本轮未修改该并行工作，不宣称全工作区测试通过。最终日志 `/tmp/minipi-name-repair-final-{fmt,check,clippy,tests}.log`。
+验证：adapter 56 个 nextest 测试通过（包含 9 个实际资产 Node 场景），覆盖 hook 缺失/清空、名称优先级、checkpoint、路径迁移、独立进程 WAL 提交、原生文件集合/内容不变、数据库锁定/缺失/未知 schema、静态特殊文件/符号链接拒绝。10 个变更路径主动 LSP 检查无诊断；工作区 fmt、全目标 check、全 feature clippy 通过。工作区串行测试中 Backend 995 项通过，仍停在 Desktop 的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`（`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`，27 项通过）；本轮未修改该并行工作，不宣称全工作区测试通过。最终日志 `/tmp/octarium-name-repair-final-{fmt,check,clippy,tests}.log`。
 
 ### 启动预算（2026-11-04）
 
@@ -271,11 +271,11 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 - 密集文本的 30 次重绘，热路径 shaping 调用由 95,040 降为 0；终端锁内累计约 110 ms → 4 ms，整体约 819 ms → 128 ms。时延只作诊断，回归断言行为与有界资源，不设机器速度阈值。
 - 同一原生离屏窗口的新旧 cell 绘制路径 33,792 个像素完全一致，覆盖中文、字体回退、emoji、组合字符、斜体、重叠与边缘裁剪。此项不替代真实 agent 的交互帧率验收。
 
-`ui-terminal` 的 36 个库测试、Backend 真实 PTY 的 9 个测试、adapter 的 44 个测试及原生离屏比较通过；UI 回归包含输出到达后的正常刷新、本地历史上下边界、cache 样式隔离/淘汰/大文本边界。受影响 UI crate 的全目标 clippy 与 10 个变更路径的主动 LSP 检查通过。工作区全目标 check 通过；fmt 报告并行 ACP/Backend history 文件差异，clippy 停在 `crates/acp/src/driver.rs:242` 的 `type_complexity`，全量串行测试停在 ACP 的两项旧 resume/history 断言（`crates/acp/tests/runtime/isolation.rs:172`、`crates/acp/tests/runtime.rs:51`）。本轮未改动这些并行代码，未宣称全工作区通过。最终日志为 `/tmp/minipi-scroll-workspace-{fmt,check,clippy,tests}.log`。真实 PTY 字节传输、离屏像素和虚拟窗口时序分别记录，不包装成四个 agent 的原生端到端性能验收。
+`ui-terminal` 的 36 个库测试、Backend 真实 PTY 的 9 个测试、adapter 的 44 个测试及原生离屏比较通过；UI 回归包含输出到达后的正常刷新、本地历史上下边界、cache 样式隔离/淘汰/大文本边界。受影响 UI crate 的全目标 clippy 与 10 个变更路径的主动 LSP 检查通过。工作区全目标 check 通过；fmt 报告并行 ACP/Backend history 文件差异，clippy 停在 `crates/acp/src/driver.rs:242` 的 `type_complexity`，全量串行测试停在 ACP 的两项旧 resume/history 断言（`crates/acp/tests/runtime/isolation.rs:172`、`crates/acp/tests/runtime.rs:51`）。本轮未改动这些并行代码，未宣称全工作区通过。最终日志为 `/tmp/octarium-scroll-workspace-{fmt,check,clippy,tests}.log`。真实 PTY 字节传输、离屏像素和虚拟窗口时序分别记录，不包装成四个 agent 的原生端到端性能验收。
 
 ### Codex / OpenCode 滚动迟滞原因分析（2026-11-04）
 
-后续实测确认早先固定小网格的虚拟控制不足以代表大视口。完整 panel 的 debug 离屏控制在 1600×1000 下 scene p50 约 141 ms；仅临时绕过逐图元空间排序降至约 23 ms，实验已撤销以保留重叠正确性。公共 PTY 的即时子进程控制 p50/p95 为 16.93/19.82 ms；绕过 MiniPi 的隔离 Codex 控制约 0.44/0.57 ms。另有缺失同步结束标记时超过 500 ms 不提交的已知缺陷，但尚未证明是本次原生滚动触发原因。以上不是发布版或可见窗口端到端时延，也未作为生产修复交付。复现、证据边界和修复优先级见[滚动迟滞诊断](scroll-latency.md)。
+后续实测确认早先固定小网格的虚拟控制不足以代表大视口。完整 panel 的 debug 离屏控制在 1600×1000 下 scene p50 约 141 ms；仅临时绕过逐图元空间排序降至约 23 ms，实验已撤销以保留重叠正确性。公共 PTY 的即时子进程控制 p50/p95 为 16.93/19.82 ms；绕过 Octarium 的隔离 Codex 控制约 0.44/0.57 ms。另有缺失同步结束标记时超过 500 ms 不提交的已知缺陷，但尚未证明是本次原生滚动触发原因。以上不是发布版或可见窗口端到端时延，也未作为生产修复交付。复现、证据边界和修复优先级见[滚动迟滞诊断](scroll-latency.md)。
 
 ### 公共滚动链路修复（2026-11-04）
 
@@ -285,11 +285,11 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 
 ### Dock 状态角标（2026-11-04）
 
-删除 terminal agent 底部状态栏，将状态放在标签产品图标的右下角，不再占用终端高度。与 Session Dock 共享 `minipi_component::activity::dot` 的 7/16 rem 圆点、语义色与 1400 ms 同步呼吸动画；两种 feature 各自解释状态，shared Dock 不接入 agent 协议。启动/工作蓝色呼吸，停止警示色呼吸，等待为静态警示色，失败为静态错误色；正常空闲与干净退出不显示点。未知为低强调点，断线或不支持观测时为警示点。图标/角标的本地化 tooltip 和可访问名称保留生命周期/工作状态、覆盖度、轮次详情，不修改 Backend 状态或 PTY 输入。
+删除 terminal agent 底部状态栏，将状态放在标签产品图标的右下角，不再占用终端高度。与 Session Dock 共享 `octarium_component::activity::dot` 的 7/16 rem 圆点、语义色与 1400 ms 同步呼吸动画；两种 feature 各自解释状态，shared Dock 不接入 agent 协议。启动/工作蓝色呼吸，停止警示色呼吸，等待为静态警示色，失败为静态错误色；正常空闲与干净退出不显示点。未知为低强调点，断线或不支持观测时为警示点。图标/角标的本地化 tooltip 和可访问名称保留生命周期/工作状态、覆盖度、轮次详情，不修改 Backend 状态或 PTY 输入。
 
 回归包含无 PTY 输出的标签刷新、右下角几何关系、终端视口不减高、结束后停动画、四种产品、明暗主题、中英文、窄/宽窗口与 rem 缩放；共享圆点单测覆盖 reduced motion。测试挂载真实 panel title 或共享 helper，不冒充完整生产 Dock 与原生桌面验收。
 
-验证：`ui-terminal` 41 个库测试与 `minipi-component` 24 个库测试全部通过，8 个变更路径主动 LSP 检查无诊断，工作区全目标 check 与全 feature clippy 通过。Session 套件 585/588 通过，仍有 3 项既有 transcript 断言失败；全量串行测试停在 Desktop 的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`（`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`，27 项通过），fmt 报告并行文件 `crates/ui-sessions/src/panel/tests/settings/thinking_layout.rs` 的差异。本轮未改动这些失败路径，受影响文件格式与 `git diff --check` 通过；不宣称全工作区测试通过。最终日志 `/tmp/minipi-tab-status-final-{fmt,check,clippy,tests}.log`，Session 完整日志 `/tmp/minipi-tab-status-session-tests.log`。
+验证：`ui-terminal` 41 个库测试与 `octarium-component` 24 个库测试全部通过，8 个变更路径主动 LSP 检查无诊断，工作区全目标 check 与全 feature clippy 通过。Session 套件 585/588 通过，仍有 3 项既有 transcript 断言失败；全量串行测试停在 Desktop 的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`（`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`，27 项通过），fmt 报告并行文件 `crates/ui-sessions/src/panel/tests/settings/thinking_layout.rs` 的差异。本轮未改动这些失败路径，受影响文件格式与 `git diff --check` 通过；不宣称全工作区测试通过。最终日志 `/tmp/octarium-tab-status-final-{fmt,check,clippy,tests}.log`，Session 完整日志 `/tmp/octarium-tab-status-session-tests.log`。
 
 ### 重启恢复与 locator 冲突（2026-11-05）
 
@@ -304,7 +304,7 @@ terminal-agent 的恢复链路原先确实只到 adapter 参数，Dock 仅保存
 
 隔离真实 CLI → facade/helper/receiver 控制：Pi 1.5.0、OpenCode 2.2.5、Claude Code 2.1.318 重启后观测到同一原生 ID。Codex 0.166.0 的 `/status` 先确认同一 ID，但该版本直到下一次合成本地输入才发布启动 hook，届时 observer 确认同一 ID；刚恢复不能据此宣称监听就绪。使用临时 homes、合成历史/本地 fixture，不读取既有用户会话，不把这些控制当作生产 Desktop 冷重启或真实 provider 验收。
 
-回归覆盖 legacy/managed/future/invalid payload、pending/failed leaf 保留、身份遗漏/切换/迟到帧、loaded-ID mismatch、原生目标缺失、storage authority 改变、无创建 route、metadata ack/去重，以及真实 Dock restore 与关闭准备后的目标变化。验证：Domain/API/adapter/ui-terminal 的 190 个 nextest 测试全部通过，adapter 包含 11 个实际资产 Node 场景；Backend discovery/终端状态 9 项通过，ui-workspace 18 项通过。ui-app 119/120 通过，唯一失败为既有 `production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`（`crates/ui-app/src/app/tests/selected_controls/subagents.rs:115`）；新 Dock restore 与关闭 checkpoint 控制均通过。10 个变更路径主动 LSP 检查没有诊断，其中 8 个确认 clean、2 个未确认。工作区 fmt、全目标 check、全 feature clippy 均通过；串行全量测试停在 ACP 的 `explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation`（`crates/acp/tests/backend_registration.rs:538`）和 `registered_fifo_keeps_queued_occurrences_out_of_history_and_resumes_only_the_paused_head`（`crates/acp/tests/backend_registration/queue.rs:160`），均返回 `BackendError { code: Busy, ... }`，该 integration target 11 项通过、2 项失败、1 项忽略。本轮未修改这些失败路径，不宣称全工作区测试通过。日志为 `/tmp/minipi-resume-final-{fmt,check,clippy,tests}.log`，scoped 日志为同前缀的 `core`、`ui-app`、`backend`、`ui-workspace`。各层证据不互相替代。
+回归覆盖 legacy/managed/future/invalid payload、pending/failed leaf 保留、身份遗漏/切换/迟到帧、loaded-ID mismatch、原生目标缺失、storage authority 改变、无创建 route、metadata ack/去重，以及真实 Dock restore 与关闭准备后的目标变化。验证：Domain/API/adapter/ui-terminal 的 190 个 nextest 测试全部通过，adapter 包含 11 个实际资产 Node 场景；Backend discovery/终端状态 9 项通过，ui-workspace 18 项通过。ui-app 119/120 通过，唯一失败为既有 `production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`（`crates/ui-app/src/app/tests/selected_controls/subagents.rs:115`）；新 Dock restore 与关闭 checkpoint 控制均通过。10 个变更路径主动 LSP 检查没有诊断，其中 8 个确认 clean、2 个未确认。工作区 fmt、全目标 check、全 feature clippy 均通过；串行全量测试停在 ACP 的 `explicit_connection_discovers_settings_without_prompt_and_fences_each_real_mutation`（`crates/acp/tests/backend_registration.rs:538`）和 `registered_fifo_keeps_queued_occurrences_out_of_history_and_resumes_only_the_paused_head`（`crates/acp/tests/backend_registration/queue.rs:160`），均返回 `BackendError { code: Busy, ... }`，该 integration target 11 项通过、2 项失败、1 项忽略。本轮未修改这些失败路径，不宣称全工作区测试通过。日志为 `/tmp/octarium-resume-final-{fmt,check,clippy,tests}.log`，scoped 日志为同前缀的 `core`、`ui-app`、`backend`、`ui-workspace`。各层证据不互相替代。
 
 ### Claude / Codex / Pi 名称来源补齐（2026-11-05）
 
@@ -321,17 +321,17 @@ terminal-agent 的恢复链路原先确实只到 adapter 参数，Dock 仅保存
 
 ui-app **120/121**，唯一失败仍为既有 `production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`（`crates/ui-app/src/app/tests/selected_controls/subagents.rs:115`）。最终工作区 fmt、全目标 check、全 feature clippy 均通过；全量串行测试在 Backend lib 停止，1017 项通过、2 项失败、1 项忽略：`production_initial_candidate_and_rebound_keep_policy_roots_identities_and_release`（`crates/backend/src/app/backend_host/binding/tests/runtime_dependencies.rs:243`，`backend admission is busy`）和 `ordinary_file_replacement_does_not_invalidate_unrelated_expanded_branches`（`crates/backend/src/files/watch/tests.rs:17`，`native structure event not delivered`）。两个失败项随后各自隔离重跑均通过；本轮未改动这些失败路径，不宣称全工作区测试通过。
 
-最终工作区日志为 `/tmp/minipi-name-followup-verified-{fmt,check,clippy,tests}.log`，ui-app 日志为 `/tmp/minipi-name-followup-verified-ui-app.log`；112 项 scoped 与 Backend/Dock 控制日志为 `/tmp/minipi-name-followup-{core,backend,dock,owner}-final3.log`。三种原生 CLI 最终控制见 `/tmp/minipi-name-followup-native-final3.jsonl`，未命名 Claude 补充控制见 `/tmp/minipi-name-followup-native-claude-unnamed-final3.jsonl`。
+最终工作区日志为 `/tmp/octarium-name-followup-verified-{fmt,check,clippy,tests}.log`，ui-app 日志为 `/tmp/octarium-name-followup-verified-ui-app.log`；112 项 scoped 与 Backend/Dock 控制日志为 `/tmp/octarium-name-followup-{core,backend,dock,owner}-final3.log`。三种原生 CLI 最终控制见 `/tmp/octarium-name-followup-native-final3.jsonl`，未命名 Claude 补充控制见 `/tmp/octarium-name-followup-native-claude-unnamed-final3.jsonl`。
 
 ### 安装位置与存储 authority 去假设（2026-11-05）
 
-移除四个 adapter 的 `ProgramSpec.home_dirs` 和 resolver 内置安装目录。只认绝对 `MINIPI_*_BIN` 或启动进程 PATH 中的绝对项，并验证文件可执行；错误的显式配置不再落到另一份安装。图形应用 PATH 不包含 CLI 时，必须配置启动环境或可执行文件，而不是拼接本机的 `.local/bin`、Homebrew 等目录。
+移除四个 adapter 的 `ProgramSpec.home_dirs` 和 resolver 内置安装目录。只认绝对 `OCTARIUM_*_BIN` 或启动进程 PATH 中的绝对项，并验证文件可执行；错误的显式配置不再落到另一份安装。图形应用 PATH 不包含 CLI 时，必须配置启动环境或可执行文件，而不是拼接本机的 `.local/bin`、Homebrew 等目录。
 
-Codex 私有名称 reader 不再推导 `$HOME/.codex`、`session_index.jsonl` 或 `state_5.sqlite`。改用可选的精确文件配置 `MINIPI_CODEX_SESSION_INDEX` / `MINIPI_CODEX_STATE_DB`，创建 observer 时捕获，纳入恢复上下文校验。两个来源互不依赖；未配置或不能确认的来源保持不可用，不影响 CLI 自身的存储规则、启动、工作状态与原生会话身份。Claude/Pi 保留原生给出的 session 文件，OpenCode 保留原生 API 查询；不从可执行文件所在目录推导数据目录。
+Codex 私有名称 reader 不再推导 `$HOME/.codex`、`session_index.jsonl` 或 `state_5.sqlite`。改用可选的精确文件配置 `OCTARIUM_CODEX_SESSION_INDEX` / `OCTARIUM_CODEX_STATE_DB`，创建 observer 时捕获，纳入恢复上下文校验。两个来源互不依赖；未配置或不能确认的来源保持不可用，不影响 CLI 自身的存储规则、启动、工作状态与原生会话身份。Claude/Pi 保留原生给出的 session 文件，OpenCode 保留原生 API 查询；不从可执行文件所在目录推导数据目录。
 
 验证：adapter 的 72 项 nextest 测试通过（含实际资产 Node 场景）。新增纯 resolver 输入控制覆盖任意安装路径、PATH 顺序、显式 override 优先、无隐式回退、不可执行文件与非法 override；metadata 控制覆盖只配置数据库、只配置 index、两者缺失/非法时不可用，以及自定义数据库文件名且不创建猜测路径。实际用户安装、私有配置与历史均未读取；ACP 并行改动不在本轮范围。
 
-最终验证使用仅含本轮暂存内容的独立快照，排除 ACP / 消息分组的并行修改：全 workspace 格式、all-targets check 与 all-features Clippy 通过；adapter 72 项测试通过，7 个修改路径主动 LSP 检查无诊断。全量测试在 Backend 文件监听用例 `ordinary_file_replacement_does_not_invalidate_unrelated_expanded_branches` 失败（`native structure event not delivered`，1018 passed / 1 failed / 1 ignored）；该用例单独复测通过，不能据此宣称全量测试通过。日志见 `/tmp/minipi-portable-index-final-{fmt,check,clippy,tests,adapter,watch-retry}.log`。
+最终验证使用仅含本轮暂存内容的独立快照，排除 ACP / 消息分组的并行修改：全 workspace 格式、all-targets check 与 all-features Clippy 通过；adapter 72 项测试通过，7 个修改路径主动 LSP 检查无诊断。全量测试在 Backend 文件监听用例 `ordinary_file_replacement_does_not_invalidate_unrelated_expanded_branches` 失败（`native structure event not delivered`，1018 passed / 1 failed / 1 ignored）；该用例单独复测通过，不能据此宣称全量测试通过。日志见 `/tmp/octarium-portable-index-final-{fmt,check,clippy,tests,adapter,watch-retry}.log`。
 
 ## 验收清单
 

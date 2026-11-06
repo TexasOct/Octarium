@@ -5,12 +5,12 @@
 
 /// The native identity a launch request resolves to before Pi answers.
 pub(crate) fn native_identity(
-    request: &minipi_agent_protocol::AgentLaunchRequest,
-) -> minipi_agent_protocol::NativeSessionIdentity {
-    minipi_agent_protocol::NativeSessionIdentity::new(
+    request: &octarium_agent_protocol::AgentLaunchRequest,
+) -> octarium_agent_protocol::NativeSessionIdentity {
+    octarium_agent_protocol::NativeSessionIdentity::new(
         request.session.clone(),
         request.resume.clone().unwrap_or_else(|| {
-            minipi_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
+            octarium_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
         }),
     )
 }
@@ -18,7 +18,7 @@ pub(crate) fn native_identity(
 /// Semantic settings fixtures; Pi decoding stays behind the implementation.
 pub(crate) fn decode_agent_selection(
     value: serde_json::Value,
-) -> Result<minipi_agent_protocol::SessionSelection, String> {
+) -> Result<octarium_agent_protocol::SessionSelection, String> {
     crate::pi::protocol::decode_selection(value).map(Into::into)
 }
 
@@ -37,7 +37,7 @@ pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
 impl<A: crate::service::RuntimeAdapter + 'static> crate::service::RuntimeService<A> {
     /// The Pi-backed runtime a session test starts from.
     pub fn with_runtime(
-        service: minipi_api::ServiceId,
+        service: octarium_api::ServiceId,
         runtime: A,
         workers: crate::service::WorkerSpawner,
         root: std::path::PathBuf,
@@ -47,8 +47,8 @@ impl<A: crate::service::RuntimeAdapter + 'static> crate::service::RuntimeService
             runtime,
             workers,
             root,
-            std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
+            std::sync::Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
         )
-        .with_agent_profile(Some(std::sync::Arc::new(minipi_pi::agent::PiAgent)))
+        .with_agent_profile(Some(std::sync::Arc::new(octarium_pi::agent::PiAgent)))
     }
 }

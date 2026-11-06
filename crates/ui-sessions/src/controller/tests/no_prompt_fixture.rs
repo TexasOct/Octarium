@@ -1,5 +1,5 @@
 //! Source-only until the complete owning UI target can compile and execute.
-use minipi_api::{Backend as _, Command, CommandResult, Query, QueryResult, RequestPoll};
+use octarium_api::{Backend as _, Command, CommandResult, Query, QueryResult, RequestPoll};
 
 use super::*;
 
@@ -81,7 +81,7 @@ fn registered_no_prompt_start_adopts_real_completion_without_replacing_view_or_d
         .owner
         .backend
         .query(Query::Session {
-            session: minipi_api::SessionKey {
+            session: octarium_api::SessionKey {
                 workspace: p.owner.workspace.clone(),
                 session: id.clone(),
             },

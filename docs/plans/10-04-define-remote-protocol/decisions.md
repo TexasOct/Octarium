@@ -24,7 +24,7 @@ control messages.
 
 **Consequence.** `crates/protocol` has no `proto/` directory (the
 [design](design.md) sketch left that path conditional). Payload types live beside
-the envelope and are mapped from `minipi-api` values; `minipi-api` types are never
+the envelope and are mapped from `octarium-api` values; `octarium-api` types are never
 serialized directly, because they carry `PathBuf`, `Instant` and `Arc` values and
 would tie the wire to domain refactors. Domain snapshots that must cross the wire
 get an explicit protocol DTO (`ConversationSnapshot`, session and file views).
@@ -32,7 +32,7 @@ get an explicit protocol DTO (`ConversationSnapshot`, session and file views).
 ## D2. Version, compatibility window and ALPN
 
 **Decision.** `PROTOCOL_VERSION = 1`, `MIN_PROTOCOL_VERSION = 1`, ALPN identifier
-`minipi/1`. `Hello` states the sender's version; the server refuses a version
+`octarium/1`. `Hello` states the sender's version; the server refuses a version
 outside `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` with
 `RefusalReason::VersionMismatch`.
 
@@ -170,7 +170,7 @@ stream and does not carry its own credential exchange in v1. Deployment profiles
 | Profile | Identity |
 | --- | --- |
 | Local (unix socket / loopback) | socket permissions `0600` plus a per-user token file read by the client |
-| TCP | TLS 1.3, ALPN `minipi/1`, server certificate pinned by SPKI at enrollment |
+| TCP | TLS 1.3, ALPN `octarium/1`, server certificate pinned by SPKI at enrollment |
 | QUIC | TLS 1.3 with the same pinned identity, no early application data |
 | SSH | system OpenSSH performs host-key verification and forwards a loopback TCP connection; TLS still runs inside it |
 

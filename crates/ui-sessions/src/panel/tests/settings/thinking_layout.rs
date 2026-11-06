@@ -1,4 +1,4 @@
-use minipi_domain::session::settings::SessionOptionChoice;
+use octarium_domain::session::settings::SessionOptionChoice;
 
 use super::*;
 
@@ -42,7 +42,7 @@ fn advertised_thinking_rows_are_single_line_and_descriptions_only_appear_on_hove
             .unwrap();
             let levels = vec![ThinkingLevel::Low, ThinkingLevel::High];
             selection.settings = Some(
-                minipi_agent_protocol::SessionSettingsFacts::discovered(
+                octarium_agent_protocol::SessionSettingsFacts::discovered(
                     7,
                     vec![model("p", "a", "Model A")],
                     true,
@@ -138,8 +138,8 @@ fn advertised_thinking_rows_are_single_line_and_descriptions_only_appear_on_hove
                 );
             });
             assert!(
-                matches!(intents.borrow().last(), Some(minipi_api::commands::SettingsIntent::Fenced {
-                fence, change: minipi_api::commands::SettingsChange::Thinking(minipi_api::commands::ThinkingChoice(value))
+                matches!(intents.borrow().last(), Some(octarium_api::commands::SettingsIntent::Fenced {
+                fence, change: octarium_api::commands::SettingsChange::Thinking(octarium_api::commands::ThinkingChoice(value))
             }) if fence.revision == 7 && value == "low")
             );
         }

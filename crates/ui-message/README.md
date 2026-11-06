@@ -1,4 +1,4 @@
-# minipi-ui-message
+# octarium-ui-message
 
 [Conversation features](../../docs/code-index/conversation/README.md) · [Code index](../../docs/code-index/README.md)
 
@@ -173,8 +173,8 @@ The [root README](../../README.md) is command authority. Its serial locked/offli
 test command can be scoped to this package, then the affected host tests:
 
 ```sh
-cargo test -p minipi-ui-message --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-sessions --lib panel::tests::stream_projection --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-message --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-sessions --lib panel::tests::stream_projection --locked --offline -- --test-threads=1
 ```
 
 Use the [ui-sessions](../ui-sessions/README.md) and [ui-subagents](../ui-subagents/README.md) pages to

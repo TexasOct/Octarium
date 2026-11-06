@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use gpui_kit::{Entity, test::TestWindowExt as _};
-use minipi_api::commands::{ModelChoice, SettingsIntent};
+use octarium_api::commands::{ModelChoice, SettingsIntent};
 
 use super::{
     Rc, RefCell, SessionPanel, SessionResource, TestAppContext, TimelineItem, VisualTestContext,
@@ -356,7 +356,7 @@ fn pending_diagnostic_retry_is_disabled_without_new_errors(cx: &mut TestAppConte
                 .as_ref()
                 .map(|failure| {
                     (
-                        matches!(failure.code, minipi_api::ErrorCode::ReadFailed),
+                        matches!(failure.code, octarium_api::ErrorCode::ReadFailed),
                         failure.detail.clone(),
                     )
                 }),
@@ -364,7 +364,7 @@ fn pending_diagnostic_retry_is_disabled_without_new_errors(cx: &mut TestAppConte
     });
     // The pending operation is untouched and the failure identity is not
     // duplicated into a fresh error or a second diagnostic row.
-    assert_eq!(stage, Some(minipi_api::snapshots::SettingsStage::Loading));
+    assert_eq!(stage, Some(octarium_api::snapshots::SettingsStage::Loading));
     assert_eq!(diagnostics, 1);
     assert_eq!(failure, Some((true, "earlier failure".into())));
 }

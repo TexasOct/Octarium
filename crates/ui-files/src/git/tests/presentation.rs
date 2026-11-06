@@ -1,8 +1,8 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{AppContext as _, TestAppContext, test::TestWindowExt as _};
-use minipi_api::git::{GitBranch, GitCommit, GitMutation};
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_api::git::{GitBranch, GitCommit, GitMutation};
+use octarium_domain::settings::locale::SupportedLocale;
 
 use super::snapshot;
 use crate::{
@@ -34,10 +34,10 @@ fn compact_toolbar_modes_copy_and_metadata_survive_narrow_themes_and_locales(
     cx: &mut TestAppContext,
 ) {
     use gpui_kit::{component::Theme, px, size};
-    use minipi_ui_theme::{AppearancePreference, ThemePreset};
+    use octarium_ui_theme::{AppearancePreference, ThemePreset};
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let mut observation = snapshot();
@@ -107,7 +107,7 @@ fn compact_toolbar_modes_copy_and_metadata_survive_narrow_themes_and_locales(
             for (width, rem) in [(180., 14.), (240., 14.), (360., 18.)] {
                 cx.simulate_resize(size(px(width), px(700.)));
                 cx.update(|window, cx| {
-                    minipi_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
+                    octarium_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
                     Theme::update(cx, |theme| theme.font_size = px(rem));
                     window.set_rem_size(px(rem));
                     pane.update(cx, |pane, cx| pane.set_locale(locale, cx));

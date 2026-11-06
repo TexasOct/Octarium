@@ -1,5 +1,5 @@
-use minipi_domain as domain;
-use minipi_i18n as i18n;
+use octarium_domain as domain;
+use octarium_i18n as i18n;
 pub mod brand;
 mod host;
 mod panel;

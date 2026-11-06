@@ -35,7 +35,7 @@ warns that callback errors, timeouts and malformed responses can fail a hook
 without blocking a tool.
 
 The structurally matched local native session contained six `exec_command`
-function calls and six outputs, while its MiniPi cache contained eight ordinary
+function calls and six outputs, while its Octarium cache contained eight ordinary
 user/assistant/reasoning items and no tool items. Thus tools did execute in that
 sample. That mismatch warrants separate public-history correspondence analysis;
 it is not proof that every missing tool row was caused by a hook. No production

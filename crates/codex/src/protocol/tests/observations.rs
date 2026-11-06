@@ -1,4 +1,4 @@
-use minipi_domain::{
+use octarium_domain::{
     ActivityState, ConversationPhase, ConversationState, HistoryApplyMode, TimelineItem,
     session::plan::PlanStepStatus,
 };

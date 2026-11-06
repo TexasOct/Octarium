@@ -201,7 +201,7 @@ fn sparse_stream_indexes_id_changes_and_batched_settlement_preserve_only_verifie
         ],
         json!({"role":"assistant"}),
     );
-    minipi_pi::tools::annotate(&mut end);
+    octarium_pi::tools::annotate(&mut end);
     let completed_index = r.conversation().timeline.len();
     let expected_end = end.clone();
     apply_pi_event(&mut r, (PiEvent::MessageEnd { message: end }).into());

@@ -58,13 +58,13 @@ struct OwnedSession {
     panel: Entity<SessionPanel>,
     feedback: Option<CommandFeedback>,
     open_token: u64,
-    initial_state: Option<minipi_api::commands::SessionInitialState>,
+    initial_state: Option<octarium_api::commands::SessionInitialState>,
     // Capture once: presentation adoption or catalog refresh cannot change retry intent.
-    opening_source: Result<minipi_api::commands::SessionOpenSource, minipi_api::BackendError>,
+    opening_source: Result<octarium_api::commands::SessionOpenSource, octarium_api::BackendError>,
     opening_workspace_root: std::path::PathBuf,
     history_loading: bool,
     history_loaded: bool,
-    open_log_scope: Option<minipi_logging::LogScope>,
+    open_log_scope: Option<octarium_logging::LogScope>,
 }
 
 pub(crate) struct SessionController {
@@ -106,10 +106,10 @@ pub use typed_client::TypedCatalogOutcome;
 impl SessionController {
     /// Bind real authority before retaining any presentation entities.
     pub(crate) fn from_backend(
-        backend: minipi_api::BackendHandle,
-        workspace: minipi_api::WorkspaceKey,
-        wake: Option<minipi_api::Wake>,
-    ) -> Result<Self, minipi_api::BackendError> {
+        backend: octarium_api::BackendHandle,
+        workspace: octarium_api::WorkspaceKey,
+        wake: Option<octarium_api::Wake>,
+    ) -> Result<Self, octarium_api::BackendError> {
         let mut controller = Self {
             inspections: HashMap::new(),
             typed_client: None,
@@ -128,12 +128,12 @@ impl SessionController {
 
     pub(crate) fn typed_client_scope(
         &self,
-    ) -> Option<(&minipi_api::WorkspaceKey, &minipi_api::ServiceId)> {
+    ) -> Option<(&octarium_api::WorkspaceKey, &octarium_api::ServiceId)> {
         self.typed_client
             .as_ref()
             .map(|client| (client.workspace(), client.service()))
     }
-    pub(crate) fn typed_backend_handle(&self) -> Option<minipi_api::BackendHandle> {
+    pub(crate) fn typed_backend_handle(&self) -> Option<octarium_api::BackendHandle> {
         self.typed_client.as_ref().map(|client| client.backend())
     }
     pub(crate) fn initial_sessions_ready(&self) -> bool {
@@ -145,7 +145,7 @@ impl SessionController {
         &self,
         id: &SessionId,
         cx: &C,
-    ) -> Option<(u64, Option<minipi_api::identity::RuntimeLease>)> {
+    ) -> Option<(u64, Option<octarium_api::identity::RuntimeLease>)> {
         self.resource(id)?.read_with(cx, |resource, _| {
             resource.typed_observation().and_then(|observation| {
                 observation
@@ -192,12 +192,12 @@ impl SessionController {
     pub(crate) fn discover_typed_catalog(
         &mut self,
         generation: u64,
-    ) -> Result<(), minipi_api::BackendError> {
+    ) -> Result<(), octarium_api::BackendError> {
         self.typed_client
             .as_mut()
             .ok_or_else(|| {
-                minipi_api::BackendError::new(
-                    minipi_api::ErrorCode::NotFound,
+                octarium_api::BackendError::new(
+                    octarium_api::ErrorCode::NotFound,
                     "no typed catalog binding",
                 )
             })?
@@ -218,7 +218,7 @@ impl SessionController {
     pub(crate) fn known_settings<C: AppContext>(
         &self,
         cx: &C,
-    ) -> Option<minipi_api::snapshots::SettingsSnapshot> {
+    ) -> Option<octarium_api::snapshots::SettingsSnapshot> {
         let mut fallback = None;
         for (id, owned) in &self.sessions {
             let Some(settings) = owned
@@ -279,7 +279,7 @@ impl SessionController {
     pub(crate) fn open_or_focus_initialized<C: AppContext>(
         &mut self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
         window: &mut Window,
         cx: &mut C,
     ) -> OpenResult {

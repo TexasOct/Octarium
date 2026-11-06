@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-settings` owns preference selection/late-load merging and the retained
+`octarium-ui-settings` owns preference selection/late-load merging and the retained
 Root-hosted settings dialog. It emits typed preference changes through an
 application-provided sink; application composition owns live fan-out and writes.
 
@@ -67,8 +67,8 @@ Scheduling a preference update is not durable-save acknowledgment.
 Use the [root README](../../README.md) as command authority:
 
 ```sh
-cargo check -p minipi-ui-settings --all-targets --locked --offline
-cargo test -p minipi-ui-settings --lib --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-settings --all-targets --locked --offline
+cargo test -p octarium-ui-settings --lib --locked --offline -- --test-threads=1
 ```
 
 These are active implemented seams with bounded virtual-window evidence. The

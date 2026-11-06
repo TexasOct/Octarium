@@ -5,7 +5,7 @@ use gpui_kit::{
     AppContext as _,
     component::dock::{BasePanelView, NodeId},
 };
-use minipi_domain::workspace::WorkspaceTabKey;
+use octarium_domain::workspace::WorkspaceTabKey;
 pub(crate) mod placeholder;
 
 /// Requests are interpreted by the application that owns resource lifetimes.
@@ -49,7 +49,7 @@ impl PanelRegistry {
             return Ok(false);
         }
         use gpui_kit::component::dock::PanelInfo;
-        use minipi_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
+        use octarium_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
         let state = view.dump(cx);
         let PanelInfo::Panel(value) = &state.info else {
             return Err("invalid replacement panel shape".into());
@@ -94,7 +94,7 @@ impl PanelRegistry {
         use gpui_kit::component::dock::{
             DockArea, DockLayout, DockPlacement, PaneNode, PaneRef, PanelInfo,
         };
-        use minipi_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
+        use octarium_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
         fn visit(
             replacement: Option<(&WorkspaceTabKey, &Arc<dyn BasePanelView>)>,
             area: &DockArea,
@@ -178,7 +178,7 @@ impl PanelRegistry {
         cx: &mut gpui_kit::App,
     ) -> Result<gpui_kit::component::dock::DockLayout, String> {
         use gpui_kit::component::dock::{DockLayout, PanelInfo};
-        use minipi_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
+        use octarium_domain::workspace::{DecodedPanelPayload, decode_panel_payload};
         fn visit(
             registry: &PanelRegistry,
             state: &gpui_kit::component::dock::PanelState,

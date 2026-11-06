@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use gpui_kit::{
     AppContext, ParentElement, TestAppContext, component::Root, div, test::TestWindowExt,
 };
-use minipi_ui_shell::{ShellLabels, ShellSlots};
+use octarium_ui_shell::{ShellLabels, ShellSlots};
 
 use super::*;
 
@@ -19,7 +19,7 @@ fn published_owner_and_rejected_owner_retire_exact_resources_once(cx: &mut TestA
     use std::sync::{Arc, Mutex};
     let retired = Arc::new(Mutex::new(Vec::new()));
     let executor = cx.background_executor.clone();
-    let owner = |id| StartupOwner::<_, minipi_ui_terminal::runtime::NoTerminalRuntime> {
+    let owner = |id| StartupOwner::<_, octarium_ui_terminal::runtime::NoTerminalRuntime> {
         terminals: Vec::new(),
         resources: Some((id, retired.clone())),
         executor: executor.clone(),
@@ -44,7 +44,7 @@ impl Render for Pane {
 async fn applied_locale_relabels_retained_shell_and_settings_without_remount(
     cx: &mut TestAppContext,
 ) {
-    use minipi_domain::settings::locale::SupportedLocale;
+    use octarium_domain::settings::locale::SupportedLocale;
     // The Kit locale is process-global. Capture it so this suite's language
     // choice does not reach suites that assert the original copy.
     let initial_locale = gpui_kit::component::locale().to_string();
@@ -111,8 +111,8 @@ async fn applied_locale_relabels_retained_shell_and_settings_without_remount(
 
 #[gpui_kit::test]
 fn preference_locale_uses_explicit_overrides_and_shell_labels_follow_it() {
-    use minipi_domain::settings::locale::SupportedLocale;
-    let preferences = minipi_ui_settings::SettingsPreferences {
+    use octarium_domain::settings::locale::SupportedLocale;
+    let preferences = octarium_ui_settings::SettingsPreferences {
         locale_override: Some("zh-CN".into()),
         ..Default::default()
     };
@@ -134,14 +134,14 @@ fn preference_locale_uses_explicit_overrides_and_shell_labels_follow_it() {
 fn preference_locale_rediscovers_system_after_override_is_cleared() {
     use std::cell::Cell;
 
-    use minipi_domain::settings::locale::SupportedLocale;
+    use octarium_domain::settings::locale::SupportedLocale;
     let current = Cell::new(SupportedLocale::ZhCn);
     let calls = Cell::new(0);
     let system = || {
         calls.set(calls.get() + 1);
         current.get()
     };
-    let mut preferences = minipi_ui_settings::SettingsPreferences::default();
+    let mut preferences = octarium_ui_settings::SettingsPreferences::default();
     assert_eq!(
         crate::hosting::preference_locale(&preferences, system),
         SupportedLocale::ZhCn
@@ -214,7 +214,7 @@ async fn shell_pointer_opens_retained_settings_and_close_fence_reopens(cx: &mut 
             AppView::<()>::new(
                 shell,
                 settings.clone(),
-                || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                || octarium_domain::settings::locale::SupportedLocale::EnUs,
                 window,
                 cx,
             )
@@ -238,7 +238,7 @@ async fn shell_pointer_opens_retained_settings_and_close_fence_reopens(cx: &mut 
         app.adopt_startup_preferences(
             &crate::client::StartupPreferences {
                 preferences: crate::client::Preferences {
-                    appearance: minipi_domain::settings::appearance::AppearancePreference::System,
+                    appearance: octarium_domain::settings::appearance::AppearancePreference::System,
                     theme_preset: Default::default(),
                     locale_override: None,
                 },
@@ -252,7 +252,7 @@ async fn shell_pointer_opens_retained_settings_and_close_fence_reopens(cx: &mut 
     });
     assert_eq!(
         settings.read_with(cx, |settings, _| settings.preferences().appearance),
-        minipi_domain::settings::appearance::AppearancePreference::Dark
+        octarium_domain::settings::appearance::AppearancePreference::Dark
     );
     app.update(cx, |app, cx| app.set_closing(true, cx));
     cx.update(|window, cx| {

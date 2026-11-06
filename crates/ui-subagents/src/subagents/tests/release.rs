@@ -3,7 +3,7 @@
 use super::*;
 
 fn publish(source: &mut SessionSource, cx: &mut VisualTestContext, build: &str) {
-    let mut snapshot: minipi_domain::session::subagents::SubagentSnapshot = serde_json::from_value(
+    let mut snapshot: octarium_domain::session::subagents::SubagentSnapshot = serde_json::from_value(
         json!({
             "kind":"pi-subagents.async-status-snapshot","version":1,"generatedAt":2,
             "caps":{"maxRuns":20,"maxChildrenPerNode":8,"maxDepth":3,"maxStringLength":160,"maxSerializedBytes":32768},

@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_api::{
+use octarium_api::{
     BackendError, Cancellation, CommandResult,
     identity::RequestId,
     requests::{Completion, RequestPhase},
@@ -70,8 +70,8 @@ impl CommandCompletion {
         Self {
             quiet,
             operation: "unknown",
-            restore: minipi_logging::LogScope::capture()
-                .is_some_and(|scope| scope.origin() == minipi_logging::OperationOrigin::Restore),
+            restore: octarium_logging::LogScope::capture()
+                .is_some_and(|scope| scope.origin() == octarium_logging::OperationOrigin::Restore),
             timing: Arc::new(Timing {
                 id: inner.id().clone(),
                 started: admitted.then_some(started),
@@ -171,7 +171,7 @@ impl CommandCompletion {
                 .store(true, std::sync::atomic::Ordering::Release);
         }
         if matches!(result, Ok(false))
-            && matches!(self.inner.handle().try_poll(),Ok(minipi_api::RequestPoll::Ready(Err(error)))if error.code==minipi_api::ErrorCode::Cancelled)
+            && matches!(self.inner.handle().try_poll(),Ok(octarium_api::RequestPoll::Ready(Err(error)))if error.code==octarium_api::ErrorCode::Cancelled)
         {
             self.mark_no_effect();
         }
@@ -193,11 +193,11 @@ mod tests {
     use super::*;
     #[test]
     fn last_owner_drop_clears_abandoned_timing_without_evicting_other_live_requests() {
-        let service = minipi_api::identity::ServiceId {
-            backend: minipi_api::identity::BackendId::parse("timing-test").unwrap(),
+        let service = octarium_api::identity::ServiceId {
+            backend: octarium_api::identity::BackendId::parse("timing-test").unwrap(),
             epoch: 1,
         };
-        let (queue, _receiver) = minipi_api::requests::RequestQueue::<(), CommandResult>::bounded(
+        let (queue, _receiver) = octarium_api::requests::RequestQueue::<(), CommandResult>::bounded(
             service,
             std::num::NonZeroUsize::new(2).unwrap(),
         );

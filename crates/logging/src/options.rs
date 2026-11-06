@@ -184,17 +184,17 @@ impl Filter {
     pub(crate) fn summary(&self) -> Vec<(String, Option<Level>)> {
         const TARGETS: &[&str] = &[
             "",
-            "minipi",
-            "minipi::logging",
-            "minipi::app",
-            "minipi::workspace",
-            "minipi::runtime",
-            "minipi::runtime::wire",
-            "minipi::persistence",
-            "minipi::files",
-            "minipi::terminal",
-            "minipi::ui",
-            "minipi::i18n",
+            "octarium",
+            "octarium::logging",
+            "octarium::app",
+            "octarium::workspace",
+            "octarium::runtime",
+            "octarium::runtime::wire",
+            "octarium::persistence",
+            "octarium::files",
+            "octarium::terminal",
+            "octarium::ui",
+            "octarium::i18n",
         ];
         self.0
             .iter()
@@ -302,7 +302,7 @@ impl LoggingOptions {
 
     pub(crate) fn from_lookup(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let mut options = Self::default();
-        if let Some(value) = get("MINIPI_LOG_PROFILE") {
+        if let Some(value) = get("OCTARIUM_LOG_PROFILE") {
             if let Some(profile) =
                 value
                     .to_str()
@@ -317,7 +317,7 @@ impl LoggingOptions {
                 options.invalid_options += 1;
             }
         }
-        if let Some(value) = get("MINIPI_LOG") {
+        if let Some(value) = get("OCTARIUM_LOG") {
             if let Some(value) = value.to_str().filter(|value| value.len() <= 2048)
                 && let Ok(filter) = Filter::parse(value)
             {
@@ -327,7 +327,7 @@ impl LoggingOptions {
                 options.invalid_options += 1;
             }
         }
-        if let Some(value) = get("MINIPI_LOG_DIR") {
+        if let Some(value) = get("OCTARIUM_LOG_DIR") {
             let directory = PathBuf::from(value);
             if directory.is_absolute() {
                 options.directory = Some(directory);
@@ -335,14 +335,14 @@ impl LoggingOptions {
                 options.invalid_options += 1;
             }
         }
-        if let Some(value) = get("MINIPI_LOG_STDERR") {
+        if let Some(value) = get("OCTARIUM_LOG_STDERR") {
             match value.to_str() {
                 Some("on") => {}
                 Some("off") => options.stderr = false,
                 _ => options.invalid_options += 1,
             }
         }
-        if let Some(value) = get("MINIPI_LOG_DIAGNOSTIC") {
+        if let Some(value) = get("OCTARIUM_LOG_DIAGNOSTIC") {
             let parsed = (|| {
                 let value = value.to_str().filter(|value| value.len() <= 128)?;
                 let mut scopes = Vec::new();
@@ -355,11 +355,11 @@ impl LoggingOptions {
                     );
                 }
                 let mut diagnostic = crate::DiagnosticOptions::new(&scopes).ok()?;
-                if let Some(level) = get("MINIPI_LOG_DIAGNOSTIC_LEVEL") {
+                if let Some(level) = get("OCTARIUM_LOG_DIAGNOSTIC_LEVEL") {
                     let level = level.to_str().filter(|value| value.len() <= 5)?;
                     diagnostic = diagnostic.with_level(Level::parse(level)??).ok()?;
                 }
-                if let Some(seconds) = get("MINIPI_LOG_DIAGNOSTIC_SECONDS") {
+                if let Some(seconds) = get("OCTARIUM_LOG_DIAGNOSTIC_SECONDS") {
                     let text = seconds.to_str().filter(|value| value.len() <= 4)?;
                     diagnostic = diagnostic
                         .with_duration(Duration::from_secs(text.parse().ok()?))
@@ -379,8 +379,8 @@ impl LoggingOptions {
     pub(crate) fn effective_filter(&self) -> Filter {
         self.filter.clone().unwrap_or_else(|| {
             Filter::parse(match self.profile {
-                Profile::Daily => "warn,minipi=info",
-                Profile::Development => "warn,minipi=debug",
+                Profile::Daily => "warn,octarium=info",
+                Profile::Development => "warn,octarium=debug",
             })
             .expect("static filter")
         })
@@ -388,8 +388,8 @@ impl LoggingOptions {
 
     pub(crate) fn effective_filter_text(&self) -> &str {
         self.filter_text.as_deref().unwrap_or(match self.profile {
-            Profile::Daily => "warn,minipi=info",
-            Profile::Development => "warn,minipi=debug",
+            Profile::Daily => "warn,octarium=info",
+            Profile::Development => "warn,octarium=debug",
         })
     }
 }

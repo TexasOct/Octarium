@@ -1,0 +1,10 @@
+[package]
+edition.workspace = true
+name              = "octarium-client"
+version.workspace = true
+
+[dependencies]
+octarium-protocol.workspace  = true
+octarium-transport.workspace = true
+serde.workspace            = true
+serde_json.workspace       = true

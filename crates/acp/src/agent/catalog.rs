@@ -6,8 +6,8 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent_protocol::{catalog::ExecutionSource, *};
-use minipi_domain::{
+use octarium_agent_protocol::{catalog::ExecutionSource, *};
+use octarium_domain::{
     SessionId,
     session::{
         catalog::{RuntimeState, SessionSummary},
@@ -216,7 +216,7 @@ impl AgentCatalog for Catalog {
         true
     }
     fn storage_root(&self, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        Ok(workspace.join(".minipi").join(super::KEY))
+        Ok(workspace.join(".octarium").join(super::KEY))
     }
     fn saved_sessions(
         &self,

@@ -1,8 +1,8 @@
 //! Exercise the real AppView commit event bridge and original Dock close path.
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use minipi_api::git::*;
-use minipi_ui_files::git::{GitCancel, GitCompletion, GitJob, GitReadJob, GitService};
+use octarium_api::git::*;
+use octarium_ui_files::git::{GitCancel, GitCompletion, GitJob, GitReadJob, GitService};
 
 use super::*;
 struct GitFixture {
@@ -99,7 +99,7 @@ async fn painted_log_opens_one_reused_dock_page_and_original_close_retires_it(
         let files = root.selected.as_ref().unwrap().files.clone();
         files
             .rebind_navigator(
-                minipi_ui_files::WorkspaceService::new(key.workspace.clone(), |_| Ok(vec![]))
+                octarium_ui_files::WorkspaceService::new(key.workspace.clone(), |_| Ok(vec![]))
                     .with_root("/selected".into()),
                 "Files".into(),
                 window,
@@ -118,7 +118,7 @@ async fn painted_log_opens_one_reused_dock_page_and_original_close_retires_it(
         files.set_active(true, window, cx);
         root.poll_hosting(window, cx);
         root.shell.update(cx, |shell, cx| {
-            shell.select_drawer(minipi_ui_shell::DrawerPane::Git, cx)
+            shell.select_drawer(octarium_ui_shell::DrawerPane::Git, cx)
         });
     });
     visual.update(|window, cx| {
@@ -148,7 +148,7 @@ async fn painted_log_opens_one_reused_dock_page_and_original_close_retires_it(
             .unwrap()
             .registrations
             .values()
-            .find(|r| r.key().kind().as_str() == minipi_ui_files::git::host::COMMIT_KIND)
+            .find(|r| r.key().kind().as_str() == octarium_ui_files::git::host::COMMIT_KIND)
             .unwrap()
             .clone()
     });

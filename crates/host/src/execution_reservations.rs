@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use minipi_api::{
+use octarium_api::{
     BackendError, ErrorCode, ServiceId, SessionKey, WorkspaceKey, identity::ResourceKey,
 };
 
@@ -61,7 +61,7 @@ impl ExecutionClaim {
 #[derive(Clone)]
 pub struct ExecutionReservations(
     Arc<Mutex<State>>,
-    Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    Arc<dyn octarium_agent_protocol::AgentCatalog>,
 );
 impl std::fmt::Debug for ExecutionReservations {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,7 +116,7 @@ impl Default for ExecutionReservations {
 impl ExecutionReservations {
     pub(crate) fn with_policy(
         mut self,
-        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+        catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ) -> Self {
         self.1 = catalog;
         self
@@ -129,12 +129,12 @@ impl ExecutionReservations {
             Arc::new(crate::pi::agent::catalog::PiCatalog::default()),
         )
     }
-    pub fn with_catalog(catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>) -> Self {
+    pub fn with_catalog(catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>) -> Self {
         Self::new_with_catalog(NonZeroUsize::new(128).unwrap(), catalog)
     }
     pub fn new_with_catalog(
         capacity: NonZeroUsize,
-        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+        catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ) -> Self {
         Self(
             Arc::new(Mutex::new(State {
@@ -384,7 +384,7 @@ impl Plan {
         project: &Path,
         root: &Path,
         file: Option<&Path>,
-        catalog: &dyn minipi_agent_protocol::AgentCatalog,
+        catalog: &dyn octarium_agent_protocol::AgentCatalog,
     ) -> Result<Self, BackendError> {
         if !project.is_absolute() {
             return Err(error(
@@ -423,11 +423,11 @@ impl Plan {
             .map_err(|cause| {
                 error(
                     match cause {
-                        minipi_agent_protocol::AgentCatalogError::Conflict { .. } => {
+                        octarium_agent_protocol::AgentCatalogError::Conflict { .. } => {
                             ErrorCode::Conflict
                         }
-                        minipi_agent_protocol::AgentCatalogError::Io { .. }
-                        | minipi_agent_protocol::AgentCatalogError::Corrupt { .. } => {
+                        octarium_agent_protocol::AgentCatalogError::Io { .. }
+                        | octarium_agent_protocol::AgentCatalogError::Corrupt { .. } => {
                             ErrorCode::ReadFailed
                         }
                         _ => ErrorCode::InvalidInput,
@@ -472,7 +472,7 @@ impl Plan {
 fn read_header(
     path: &Path,
     expected: &SessionId,
-    catalog: &dyn minipi_agent_protocol::AgentCatalog,
+    catalog: &dyn octarium_agent_protocol::AgentCatalog,
 ) -> Result<Header, BackendError> {
     if !fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(error(

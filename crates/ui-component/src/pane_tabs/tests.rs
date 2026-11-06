@@ -31,7 +31,7 @@ impl Render for Probe {
                 super::dock_tab(
                     ix,
                     self.selected == ix,
-                    &minipi_ui_theme::MaterialTokens::current(cx),
+                    &octarium_ui_theme::MaterialTokens::current(cx),
                 )
                 .accessibility_label(name)
             } else {
@@ -111,13 +111,13 @@ fn assert_tab_activation(cx: &mut TestAppContext, dock: bool) {
 
 #[gpui_kit::test]
 fn quiet_tabs_use_nested_shapes_and_neutral_roles(cx: &mut TestAppContext) {
-    use minipi_ui_theme::{MaterialTokens, shape};
+    use octarium_ui_theme::{MaterialTokens, shape};
     crate::test_support::init_themed_app(cx);
     let cx = cx.add_empty_window();
     cx.update(|window, cx| {
-        minipi_ui_theme::apply_theme(
-            minipi_ui_theme::ThemePreset::default(),
-            minipi_ui_theme::AppearancePreference::Light,
+        octarium_ui_theme::apply_theme(
+            octarium_ui_theme::ThemePreset::default(),
+            octarium_ui_theme::AppearancePreference::Light,
             window,
             cx,
         );
@@ -146,7 +146,7 @@ fn quiet_tabs_use_nested_shapes_and_neutral_roles(cx: &mut TestAppContext) {
 fn themed_dock_paints_raised_selection_separate_hover_and_no_disabled_feedback(
     cx: &mut TestAppContext,
 ) {
-    use minipi_ui_theme::{AppearancePreference, MaterialTokens, ThemePreset};
+    use octarium_ui_theme::{AppearancePreference, MaterialTokens, ThemePreset};
     struct ThemedProbe(Rc<Cell<usize>>);
     impl Render for ThemedProbe {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -181,7 +181,7 @@ fn themed_dock_paints_raised_selection_separate_hover_and_no_disabled_feedback(
     cx.simulate_resize(size(px(400.), px(200.)));
     for appearance in [AppearancePreference::Light, AppearancePreference::Dark] {
         cx.update(|window, cx| {
-            minipi_ui_theme::apply_theme(ThemePreset::default(), appearance, window, cx);
+            octarium_ui_theme::apply_theme(ThemePreset::default(), appearance, window, cx);
             window.render_frame(cx);
             let tokens = MaterialTokens::current(cx);
             let raised = MaterialTokens::raised(cx);

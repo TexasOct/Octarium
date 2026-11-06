@@ -1,17 +1,17 @@
 //! Composition tests: durable agent bindings survive owner admission and
 //! shutdown without constructing a runtime. The fakes they compose live with
-//! `minipi-agents` behind its `test-support` feature.
+//! `octarium-agents` behind its `test-support` feature.
 mod discovery_retention;
 
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
-use minipi_agent_protocol::AgentKey;
-use minipi_agents::test_support::{Trace, fixture, registry};
-use minipi_api::{
+use octarium_agent_protocol::AgentKey;
+use octarium_agents::test_support::{Trace, fixture, registry};
+use octarium_api::{
     Command, CommandResult, ErrorCode, Query, QueryResult, RequestPoll, SessionKey,
     commands::{SessionInitialState, SessionOpenSource},
 };
-use minipi_domain::SessionId;
+use octarium_domain::SessionId;
 
 use crate::{LocalBackendOwner, OwnerShutdownPoll, RuntimeDependencies, WorkspaceAcquirePoll};
 

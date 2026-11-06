@@ -155,7 +155,7 @@ provider `linear`，说明来源不被写死为四种服务。
 - 排版预览：安全 DOM 文本；Markdown 原文只读 textarea，可切换查看。
 - 复制 Markdown：await clipboard 写入才反馈成功；拒绝时显示并选中原文，提示手动复制。
 - 下载 .md：与当前 Markdown 原文完全一致，通过 Blob 下载，随后释放 object URL。
-- 导出 JSON：schema 为 `minipi.progress-report`、version 1，含范围、汇总和允许的事项字段；
+- 导出 JSON：schema 为 `octarium.progress-report`、version 1，含范围、汇总和允许的事项字段；
   不是 `QuietImport` bundle，不承诺回导。下载只反馈已请求，不误报磁盘保存完成。
 
 不向飞书/Gmail/GitHub 发送，不触发真实 Agent 或 LLM。导出不含来源账号、外部 ID、
@@ -209,26 +209,26 @@ onUndo 回调读写，不复制第二份事项 store。
 
 本轮证据位于仓库外：
 
-- `/tmp/minipi-calendar-check.cjs`、`/tmp/minipi-calendar-checks.json`：42 项大画布与图标交互检查通过。
+- `/tmp/octarium-calendar-check.cjs`、`/tmp/octarium-calendar-checks.json`：42 项大画布与图标交互检查通过。
   覆盖大尺寸与响应式滚动、图标名称、全天跨日、时域切换、键盘网格、新建返回、
   拖动与时长保持、来源副本、清除恢复、重叠分列、跨午夜、撤销、独立搜索与侧栏草稿。
-- `/tmp/minipi-report-check.cjs`、`/tmp/minipi-report-checks.json`：40 项报告检查本轮重跑通过。
+- `/tmp/octarium-report-check.cjs`、`/tmp/octarium-report-checks.json`：40 项报告检查本轮重跑通过。
   包括筛选／日期／单项范围、折叠组统计、状态与步骤独立计数、详细交接、手动说明、
   实际 Markdown／JSON 下载内容、复制一致性与失败降级、字段排除、安全文本、空态、
   焦点恢复、草稿／撤销不变，以及浅深色宽窄窗口。Clipboard 用测试 sink 验证字节，非系统剪贴板验收。
-- `/tmp/minipi-workspace-link-check.cjs`、`/tmp/minipi-workspace-link-checks.json`：34 项快捷关联／创建检查本轮重跑通过。
+- `/tmp/octarium-workspace-link-check.cjs`、`/tmp/octarium-workspace-link-checks.json`：34 项快捷关联／创建检查本轮重跑通过。
   覆盖立即改关联／取消、创建并关联、不自动切换、创建后两栏草稿、重复名称、
   新建项目、撤销不删除工作区、编辑草稿保留、原 Project 新建路径、浅深色宽窄窗口。
   零项目／零工作区通过注入空适配器覆盖，实际创建仍委托同一 workspace owner。
-- `/tmp/minipi-schedule-check.cjs`、`/tmp/minipi-schedule-checks.json`：35 项排期检查本轮重跑通过。
+- `/tmp/octarium-schedule-check.cjs`、`/tmp/octarium-schedule-checks.json`：35 项排期检查本轮重跑通过。
   包括浏览器处于 Los Angeles 时区时的来源转换、取消／保存／撤销、跨午夜、时长保持、
   独立截止、重复时段提示、新建共用配置及浅深色宽窄窗口。
-- `/tmp/minipi-import-check.cjs`、`/tmp/minipi-import-checks.json`：47 项检查本轮重跑通过；关联断言改为详情内即时选择。
+- `/tmp/octarium-import-check.cjs`、`/tmp/octarium-import-checks.json`：47 项检查本轮重跑通过；关联断言改为详情内即时选择。
 - 覆盖导入选择、重复跳过、批量撤销、无效／超大文件、混合有效行、安全文本与链接、
   来源与本地状态隔离、时区换日、午夜结束、本地排期不改日程、来源筛选与工作区草稿。
 - 浅深色 × 1440 / 1024 / 390 宽度，列表与导入弹窗可操作，无横向溢出；125% 相对字号。
 - 原 Quiet 主检查 87 项、边界回归 16 项属于上一轮通过记录。本轮尝试重跑时，
-  `/tmp/minipi-information-bodies-20261026/check-quiet*.cjs` 已不存在，故未取得新一轮全壳证据。
+  `/tmp/octarium-information-bodies-20261026/check-quiet*.cjs` 已不存在，故未取得新一轮全壳证据。
 - 修改的预览脚本 `node --check`，`git diff --check`；主动 LSP 无新增错误，部分服务器
   未确认空诊断。quiet-workspace.mjs 保留三个既有风格提示。
 

@@ -7,23 +7,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_logging::{EmitOutcome, IdentityKind, LogContext, LogScope, LoggingOptions, start};
+use octarium_logging::{EmitOutcome, IdentityKind, LogContext, LogScope, LoggingOptions, start};
 
 mod consumer {
     // Deliberately no EventSpec/FieldSpec/FieldKind/Level imports.
-    minipi_logging::events! {
+    octarium_logging::events! {
         pub static INVENTORY = {
-            pub COMPLETE: Info, "minipi::app", "macro.complete", "Operation completed", {
+            pub COMPLETE: Info, "octarium::app", "macro.complete", "Operation completed", {
                 "count" => Unsigned, "known" => Boolean,
                 "outcome" => Label(&["completed", "cancelled"]), "object_ref" => Reference
             };
-            pub DETAIL: Trace, "minipi::runtime::wire", "macro.detail", "Observation detail", {};
-            pub NOTICE: Warn, "minipi::app", "macro.notice", "Bounded notice", {} advisory true;
-            pub FAILURE: Error, "minipi::app", "macro.failure", "Safe failure", {};
-            pub DECISION: Debug, "minipi::app", "macro.decision", "Safe decision", {};
+            pub DETAIL: Trace, "octarium::runtime::wire", "macro.detail", "Observation detail", {};
+            pub NOTICE: Warn, "octarium::app", "macro.notice", "Bounded notice", {} advisory true;
+            pub FAILURE: Error, "octarium::app", "macro.failure", "Safe failure", {};
+            pub DECISION: Debug, "octarium::app", "macro.decision", "Safe decision", {};
         }
     }
-    pub fn shadowed_prelude() -> minipi_logging::EmitOutcome {
+    pub fn shadowed_prelude() -> octarium_logging::EmitOutcome {
         #[allow(non_snake_case)]
         fn Some(_: u8) -> u8 {
             0
@@ -31,10 +31,10 @@ mod consumer {
         #[allow(non_upper_case_globals)]
         const None: u8 = 0;
         let _ = (Some(1), None);
-        minipi_logging::info!(&COMPLETE, count = unsigned(2))
+        octarium_logging::info!(&COMPLETE, count = unsigned(2))
     }
-    pub fn emit() -> minipi_logging::EmitOutcome {
-        minipi_logging::info!(
+    pub fn emit() -> octarium_logging::EmitOutcome {
+        octarium_logging::info!(
             &COMPLETE,
             count = unsigned(2),
             known = boolean(true),
@@ -43,7 +43,7 @@ mod consumer {
     }
 }
 
-fn logger() -> (tempfile::TempDir, minipi_logging::LoggingGuard) {
+fn logger() -> (tempfile::TempDir, octarium_logging::LoggingGuard) {
     let root = tempfile::tempdir().unwrap();
     let guard = start(
         LoggingOptions::new()
@@ -59,7 +59,7 @@ fn logger() -> (tempfile::TempDir, minipi_logging::LoggingGuard) {
     }
     (root, guard)
 }
-fn scope(logger: &minipi_logging::Logger, name: &str) -> LogScope {
+fn scope(logger: &octarium_logging::Logger, name: &str) -> LogScope {
     let reference = logger
         .reference(IdentityKind::Operation, None, name)
         .unwrap();
@@ -77,15 +77,15 @@ fn expected(scope: &LogScope) -> serde_json::Value {
 
 #[test]
 fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
-    minipi_logging::validate_inventory(consumer::INVENTORY).unwrap();
-    assert_eq!(consumer::COMPLETE.level(), minipi_logging::Level::Info);
+    octarium_logging::validate_inventory(consumer::INVENTORY).unwrap();
+    assert_eq!(consumer::COMPLETE.level(), octarium_logging::Level::Info);
     let (_root, guard) = logger();
     let logger = guard.logger();
     let context = LogContext::new();
     let fields = Cell::new(0);
     let metadata = Cell::new(0);
     assert_eq!(
-        minipi_logging::event!(
+        octarium_logging::event!(
             &consumer::COMPLETE,
             count = unsigned({
                 fields.set(1);
@@ -97,9 +97,9 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
     assert_eq!(consumer::shadowed_prelude(), EmitOutcome::MissingScope);
     assert_eq!(fields.get(), 0);
     assert_eq!(
-        minipi_logging::event!(&consumer::COMPLETE, {
+        octarium_logging::event!(&consumer::COMPLETE, {
             fields.set(99);
-            |_: &mut minipi_logging::EventFields| {}
+            |_: &mut octarium_logging::EventFields| {}
         }),
         EmitOutcome::MissingScope
     );
@@ -107,7 +107,7 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
     let bound = scope(&logger, "PRIVATE_OPERATION_SENTINEL");
     bound.run(|| {
         assert_eq!(
-            minipi_logging::warn!(
+            octarium_logging::warn!(
                 &consumer::COMPLETE,
                 count = unsigned({
                     fields.set(1);
@@ -117,20 +117,20 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
             EmitOutcome::LevelMismatch
         );
         assert_eq!(
-            minipi_logging::trace!(&consumer::DETAIL, {
+            octarium_logging::trace!(&consumer::DETAIL, {
                 fields.set(99);
-                |_: &mut minipi_logging::EventFields| {}
+                |_: &mut octarium_logging::EventFields| {}
             }),
             EmitOutcome::Filtered
         );
         assert_eq!(fields.get(), 0);
-        let _ = minipi_logging::warn!(&consumer::NOTICE);
-        let _ = minipi_logging::error!(&consumer::FAILURE);
+        let _ = octarium_logging::warn!(&consumer::NOTICE);
+        let _ = octarium_logging::error!(&consumer::FAILURE);
         assert_eq!(
-            minipi_logging::debug!(&consumer::DECISION),
+            octarium_logging::debug!(&consumer::DECISION),
             EmitOutcome::Filtered
         );
-        let _ = minipi_logging::info!(
+        let _ = octarium_logging::info!(
             {
                 metadata.set(metadata.get() + 1);
                 &consumer::COMPLETE
@@ -145,7 +145,7 @@ fn external_inventory_levels_hygiene_and_lazy_single_evaluation() {
     assert_eq!(fields.get(), 1);
     let logger_evals = Cell::new(0);
     let context_evals = Cell::new(0);
-    let _ = minipi_logging::event!(logger: { logger_evals.set(logger_evals.get() + 1); &logger }, context: { context_evals.set(context_evals.get() + 1); &context }; &consumer::COMPLETE, count = unsigned(1));
+    let _ = octarium_logging::event!(logger: { logger_evals.set(logger_evals.get() + 1); &logger }, context: { context_evals.set(context_evals.get() + 1); &context }; &consumer::COMPLETE, count = unsigned(1));
     assert_eq!(logger_evals.get(), 1);
     assert_eq!(context_evals.get(), 1);
     assert_eq!(logger.health().invalid_fields(), 0);
@@ -274,7 +274,7 @@ fn macros_preserve_safe_output_privacy_and_text_json_identity() {
     });
     assert_eq!(logger.health().invalid_fields(), 0);
     bound.run(|| {
-        let _ = minipi_logging::event!(
+        let _ = octarium_logging::event!(
             &consumer::COMPLETE,
             outcome = label("PRIVATE_UNREVIEWED_LABEL_SENTINEL")
         );

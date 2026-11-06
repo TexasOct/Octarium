@@ -1,13 +1,13 @@
 use gpui_kit::{IntoElement, Render, Styled as _, TestAppContext, div};
 
 use super::*;
-struct ColdBackend(minipi_api::ServiceId);
-impl minipi_api::Backend for ColdBackend {
-    fn identity(&self) -> minipi_api::ServiceId {
+struct ColdBackend(octarium_api::ServiceId);
+impl octarium_api::Backend for ColdBackend {
+    fn identity(&self) -> octarium_api::ServiceId {
         self.0.clone()
     }
-    fn capabilities(&self) -> minipi_api::Capabilities {
-        minipi_api::Capabilities {
+    fn capabilities(&self) -> octarium_api::Capabilities {
+        octarium_api::Capabilities {
             sessions: true,
             settings: true,
             extensions: false,
@@ -16,36 +16,36 @@ impl minipi_api::Backend for ColdBackend {
             workspace_registry: false,
             request_capacity: std::num::NonZeroUsize::new(32).unwrap(),
             subscription_capacity: std::num::NonZeroUsize::new(32).unwrap(),
-            lifetime: minipi_api::LocalLifetimePolicy::desktop(),
+            lifetime: octarium_api::LocalLifetimePolicy::desktop(),
         }
     }
     fn command(
         &self,
-        command: minipi_api::Command,
-    ) -> Result<minipi_api::RequestHandle<minipi_api::CommandResult>, minipi_api::BackendError>
+        command: octarium_api::Command,
+    ) -> Result<octarium_api::RequestHandle<octarium_api::CommandResult>, octarium_api::BackendError>
     {
         panic!("workspace callbacks must not dispatch a command: {command:?}")
     }
     fn query(
         &self,
-        _: minipi_api::Query,
-    ) -> Result<minipi_api::RequestHandle<minipi_api::QueryResult>, minipi_api::BackendError> {
+        _: octarium_api::Query,
+    ) -> Result<octarium_api::RequestHandle<octarium_api::QueryResult>, octarium_api::BackendError> {
         unreachable!()
     }
     fn snapshot_subscribe(
         &self,
-        _: Vec<minipi_api::identity::ResourceKey>,
-        _: Option<minipi_api::Wake>,
-    ) -> Result<minipi_api::SnapshotSubscription, minipi_api::BackendError> {
-        Err(minipi_api::BackendError::new(
-            minipi_api::ErrorCode::Busy,
+        _: Vec<octarium_api::identity::ResourceKey>,
+        _: Option<octarium_api::Wake>,
+    ) -> Result<octarium_api::SnapshotSubscription, octarium_api::BackendError> {
+        Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::Busy,
             "cold workspace observer",
         ))
     }
     fn cancel(
         &self,
-        _: &minipi_api::RequestId,
-    ) -> Result<minipi_api::Cancellation, minipi_api::BackendError> {
+        _: &octarium_api::RequestId,
+    ) -> Result<octarium_api::Cancellation, octarium_api::BackendError> {
         unreachable!()
     }
 }
@@ -59,13 +59,13 @@ impl Render for Empty {
 fn browser_sources_use_session_display_titles_and_localized_empty_fallback(
     cx: &mut TestAppContext,
 ) {
-    use minipi_domain::{SessionSummary, settings::locale::SupportedLocale};
-    let workspace = minipi_api::WorkspaceKey {
-        backend: minipi_api::BackendId::parse("browser-titles").unwrap(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+    use octarium_domain::{SessionSummary, settings::locale::SupportedLocale};
+    let workspace = octarium_api::WorkspaceKey {
+        backend: octarium_api::BackendId::parse("browser-titles").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
     };
-    let sessions = minipi_ui_sessions::SessionsHandle::from_backend(
-        Arc::new(ColdBackend(minipi_api::ServiceId {
+    let sessions = octarium_ui_sessions::SessionsHandle::from_backend(
+        Arc::new(ColdBackend(octarium_api::ServiceId {
             backend: workspace.backend.clone(),
             epoch: 1,
         })),
@@ -117,10 +117,10 @@ fn browser_sources_use_session_display_titles_and_localized_empty_fallback(
         assert_eq!(titles["named"], "Readable name");
         assert_eq!(titles["prompt"], "Fix workspace deletion");
         assert_eq!(titles["duplicate"], titles["prompt"]);
-        let mut i18n = minipi_i18n::I18n::new(SupportedLocale::EnUs);
+        let mut i18n = octarium_i18n::I18n::new(SupportedLocale::EnUs);
         assert_eq!(
             titles["empty"],
-            i18n.tr(minipi_i18n::message::MessageId::AppNewSessionName, &[])
+            i18n.tr(octarium_i18n::message::MessageId::AppNewSessionName, &[])
         );
         owner.set_locale(SupportedLocale::ZhCn, window, cx);
         i18n.set_locale(SupportedLocale::ZhCn);
@@ -131,7 +131,7 @@ fn browser_sources_use_session_display_titles_and_localized_empty_fallback(
                 .find(|s| s.id.0 == "empty")
                 .unwrap()
                 .title,
-            i18n.tr(minipi_i18n::message::MessageId::AppNewSessionName, &[])
+            i18n.tr(octarium_i18n::message::MessageId::AppNewSessionName, &[])
         );
     });
 }
@@ -139,16 +139,16 @@ fn browser_sources_use_session_display_titles_and_localized_empty_fallback(
 fn stale_workspace_browser_callbacks_and_jobs_cannot_adopt_same_workspace_replacement(
     cx: &mut TestAppContext,
 ) {
-    let workspace = minipi_api::WorkspaceKey {
-        backend: minipi_api::BackendId::parse("workspace-browser-fence").unwrap(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+    let workspace = octarium_api::WorkspaceKey {
+        backend: octarium_api::BackendId::parse("workspace-browser-fence").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
     };
-    let backend = Arc::new(ColdBackend(minipi_api::ServiceId {
+    let backend = Arc::new(ColdBackend(octarium_api::ServiceId {
         backend: workspace.backend.clone(),
         epoch: 1,
     }));
     let sessions =
-        minipi_ui_sessions::SessionsHandle::from_backend(backend, workspace, None).unwrap();
+        octarium_ui_sessions::SessionsHandle::from_backend(backend, workspace, None).unwrap();
     let (_, cx) = cx.add_window_view(|_, _| Empty);
     cx.update(|window, cx| {
         let original =
@@ -186,16 +186,16 @@ fn stale_workspace_browser_callbacks_and_jobs_cannot_adopt_same_workspace_replac
 }
 #[gpui_kit::test]
 fn suspended_sidebar_cannot_resume_into_same_key_replacement_owner(cx: &mut TestAppContext) {
-    let workspace = minipi_api::WorkspaceKey {
-        backend: minipi_api::BackendId::parse("workspace-presentation-fence").unwrap(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+    let workspace = octarium_api::WorkspaceKey {
+        backend: octarium_api::BackendId::parse("workspace-presentation-fence").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
     };
-    let backend = Arc::new(ColdBackend(minipi_api::ServiceId {
+    let backend = Arc::new(ColdBackend(octarium_api::ServiceId {
         backend: workspace.backend.clone(),
         epoch: 1,
     }));
     let sessions =
-        minipi_ui_sessions::SessionsHandle::from_backend(backend, workspace, None).unwrap();
+        octarium_ui_sessions::SessionsHandle::from_backend(backend, workspace, None).unwrap();
     let (_, cx) = cx.add_window_view(|_, _| Empty);
     cx.update(|window, cx| {
         let mut original =

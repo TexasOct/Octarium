@@ -6,10 +6,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::StyledExt as _, div, prelude::FluentBuilder as _, px,
 };
-use minipi_component::{selector::Choice, settings::value_select};
-use minipi_domain::settings::fonts::FontTarget;
-use minipi_i18n::message::MessageId;
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_component::{selector::Choice, settings::value_select};
+use octarium_domain::settings::fonts::FontTarget;
+use octarium_i18n::message::MessageId;
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 use super::SettingsView;
 use crate::SettingsIntent;

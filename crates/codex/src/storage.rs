@@ -1,12 +1,12 @@
 //! Native authority/thread locators and process-lifetime claims. No transcript
-//! descriptors or snapshots are written by MiniPi.
+//! descriptors or snapshots are written by Octarium.
 use std::{
     fs::{self, OpenOptions},
     path::{Path, PathBuf},
 };
 
-use minipi_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
-use minipi_domain::SessionId;
+use octarium_agent_protocol::{NativeSessionIdentity, NativeSessionRef};
+use octarium_domain::SessionId;
 use sha2::{Digest, Sha256};
 
 pub(crate) const NAMESPACE: &str = "codex-app-server";
@@ -61,7 +61,7 @@ impl Claim {
             fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
             io::AsRawFd,
         };
-        let root = Path::new("/tmp").join(format!("minipi-codex-claims-{}", unsafe {
+        let root = Path::new("/tmp").join(format!("octarium-codex-claims-{}", unsafe {
             libc::geteuid()
         }));
         match std::fs::DirBuilder::new().mode(0o700).create(&root) {

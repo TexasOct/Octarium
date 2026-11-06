@@ -219,7 +219,7 @@ The installed `pi-subagents` 0.77.0 uses a detached runner for async work and
 in-process sessions for foreground work. Its parent shutdown disposes watchers,
 notifications, supervisor/control subscriptions and foreground child sessions.
 Detached async runners can continue after parent shutdown, but their original
-notification and supervisor path can be lost. MiniPi stops the Pi child it owns;
+notification and supervisor path can be lost. Octarium stops the Pi child it owns;
 the inspected supervisor does not establish process-group termination of the
 detached runner. Merely selecting another tab is not the idle-stop trigger.
 

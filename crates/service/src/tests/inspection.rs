@@ -10,7 +10,7 @@ mod typed_observation;
 
 // Existing full-file fixtures seed replies directly; give each its explicit
 // presentation reader rather than granting every cached reply a native watch.
-fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
+fn register_seeded_readers(h: &mut Harness, key: &octarium_api::SessionKey) {
     use crate::domain::session::subagents::{
         SubagentInspectionRequest, observation::ObservationInspectRequest,
     };
@@ -25,13 +25,13 @@ fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
         .conversation_mut();
     for inspection in &mut c.subagent_observation.inspections {
         let event = crate::pi::protocol::decode_record(
-            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"minipi-subagents-inspect", "widgetLines":[format!("MINIPI_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
+            serde_json::json!({"type":"extension_ui_request", "method":"setWidget", "widgetKey":"octarium-subagents-inspect", "widgetLines":[format!("OCTARIUM_SUBAGENTS_INSPECT_JSON:{}", inspection.source)]}),
         );
         let crate::pi::protocol::DecodedRecord::Event(event) = event else {
             panic!("inspection fixture");
         };
         let crate::pi::protocol::PiEvent::Subagents(SubagentEvent::Observation(
-            minipi_domain::session::subagents::observation::ObservationEvent::Inspection(Some(
+            octarium_domain::session::subagents::observation::ObservationEvent::Inspection(Some(
                 decoded,
             )),
         )) = *event
@@ -60,13 +60,13 @@ fn register_seeded_readers(h: &mut Harness, key: &minipi_api::SessionKey) {
 
 fn inspection_request(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
-) -> minipi_domain::session::subagents::observation::ObservationInspectRequest {
+    key: &octarium_api::SessionKey,
+) -> octarium_domain::session::subagents::observation::ObservationInspectRequest {
     let target = seed_observation(h, key, "epoch");
     crate::pi::protocol::subagents::observation::new_inspection_request(target, 100).unwrap()
 }
 
-fn seed(h: &mut Harness, key: &minipi_api::SessionKey) {
+fn seed(h: &mut Harness, key: &octarium_api::SessionKey) {
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let prompt = h.issued("prompt");
     h.reply(key, lease.generation, &prompt, true, None);
@@ -91,10 +91,10 @@ fn seed(h: &mut Harness, key: &minipi_api::SessionKey) {
 
 fn seed_observation(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     epoch: &str,
-) -> minipi_domain::session::subagents::observation::ObservationTarget {
-    use minipi_domain::session::subagents::observation::{
+) -> octarium_domain::session::subagents::observation::ObservationTarget {
+    use octarium_domain::session::subagents::observation::{
         ObservationEvent, ObservationSnapshot, ObservationTarget,
     };
     let target: ObservationTarget = serde_json::from_value(serde_json::json!({
@@ -103,7 +103,7 @@ fn seed_observation(
     }))
     .unwrap();
     let snapshot: ObservationSnapshot = serde_json::from_value(serde_json::json!({
-        "kind":"minipi.subagents.snapshot", "version":1, "ownerSessionUuid":key.session.0,
+        "kind":"octarium.subagents.snapshot", "version":1, "ownerSessionUuid":key.session.0,
         "epoch":epoch, "revision":1, "coverage":{"complete":false,"modes":[],"limitations":[]},
         "roots":[{"identity":target.identity,"kind":"agent","label":"worker","state":"running","children":[]}],
         "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0},
@@ -122,14 +122,14 @@ fn seed_observation(
 
 fn reply_observation_discovery(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     generation: u64,
     receipt: &str,
     command: &str,
 ) {
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":command,"source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -139,8 +139,8 @@ fn reply_observation_discovery(
 
 fn seed_control(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
-) -> minipi_domain::session::subagents::observation::ObservationTarget {
+    key: &octarium_api::SessionKey,
+) -> octarium_domain::session::subagents::observation::ObservationTarget {
     let target = seed_observation(h, key, "control-epoch");
     let node = &mut h
         .worker
@@ -155,8 +155,8 @@ fn seed_control(
         .unwrap()
         .roots[0];
     node.freshness =
-        Some(minipi_domain::session::subagents::observation::ObservationFreshness::Live);
+        Some(octarium_domain::session::subagents::observation::ObservationFreshness::Live);
     node.controls =
-        Some(minipi_domain::session::subagents::observation::ObservationControls { steer: true });
+        Some(octarium_domain::session::subagents::observation::ObservationControls { steer: true });
     target
 }

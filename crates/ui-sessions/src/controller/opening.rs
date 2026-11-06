@@ -16,7 +16,7 @@ impl SessionController {
     pub(crate) fn open_retained_initialized<C: AppContext>(
         &mut self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
         window: &mut Window,
         cx: &mut C,
     ) -> OpenResult {
@@ -26,8 +26,8 @@ impl SessionController {
     pub(crate) fn restore_retained<C: AppContext>(
         &mut self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
-        scope: Option<minipi_logging::LogScope>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
+        scope: Option<octarium_logging::LogScope>,
         window: &mut Window,
         cx: &mut C,
     ) -> OpenResult {
@@ -40,7 +40,7 @@ impl SessionController {
     fn retain_initialized<C: AppContext>(
         &mut self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
         restoring: bool,
         window: &mut Window,
         cx: &mut C,
@@ -63,8 +63,8 @@ impl SessionController {
                         summary
                             .session_file
                             .clone()
-                            .map(minipi_api::commands::SessionOpenSource::SavedFile)
-                            .unwrap_or(minipi_api::commands::SessionOpenSource::Pathless)
+                            .map(octarium_api::commands::SessionOpenSource::SavedFile)
+                            .unwrap_or(octarium_api::commands::SessionOpenSource::Pathless)
                     })
                 });
             let opening_workspace_root = summary.workspace_root.clone();

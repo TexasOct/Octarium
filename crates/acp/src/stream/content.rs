@@ -1,5 +1,5 @@
 use agent_client_protocol::schema::v1 as acp;
-use minipi_domain::session::message::ContentBlock;
+use octarium_domain::session::message::ContentBlock;
 
 use super::StreamError;
 

@@ -1,5 +1,5 @@
 //! B5-37-A: actual settings ownership must retire unsent prompt observers.
-use minipi_api::CommandResult;
+use octarium_api::CommandResult;
 
 use super::*;
 use crate::pi::process::RuntimeEventKind;
@@ -31,7 +31,7 @@ fn real_settings_uncertainty_refuses_new_and_buffered_unsent_prompts_without_del
                 })))
             };
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: record,
@@ -140,7 +140,7 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
                 runtime
                     .lock()
                     .unwrap()
-                    .start(minipi_agent_protocol::AgentLaunchRequest {
+                    .start(octarium_agent_protocol::AgentLaunchRequest {
                         session: key.session.clone(),
                         workspace: h.project_root.to_path_buf(),
                         storage_root: Some(h._dir.path().join("sessions").to_path_buf()),
@@ -165,7 +165,7 @@ fn attached_prompt_terminal_owner_guards_preserve_original_refusals_without_repl
         h.drain_runtime();
         assert_eq!(h.command_count("prompt"), before);
         assert!(
-            matches!(prompt_outcome(&mut h, prompt.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected)
+            matches!(prompt_outcome(&mut h, prompt.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected)
         );
     }
 }
@@ -197,7 +197,7 @@ fn synchronizing_is_not_failure_and_accepted_prompt_cannot_be_revoked_or_replaye
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -254,7 +254,7 @@ fn correlated_foreign_identity_quarantine_cannot_deliver_or_replay_unsent_prompt
     let read = h.issued("get_state");
     let before = h.command_count("prompt");
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
         generation,
         kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
@@ -299,7 +299,7 @@ session_id: key.session.clone(),
     assert_eq!(h.command_count("prompt"), before);
     assert_eq!(h.worker.deferred_prompt_version(&key), None);
     assert!(
-        matches!(prompt_outcome(&mut h, prompt.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
+        matches!(prompt_outcome(&mut h, prompt.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::DeadlineExceeded)
     );
 }
 
@@ -313,7 +313,7 @@ fn preprojection_flush_bypass_is_a_sendable_negative_control_for_the_pump_fence(
         h.reply(&key, lease.generation, &setter, true, None);
         let read = h.issued("get_state");
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
@@ -370,7 +370,7 @@ fn pending_and_failed_explicit_refresh_keep_original_sync_until_confirmed_succes
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Refresh,
+                intent: octarium_api::commands::SettingsIntent::Refresh,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -468,7 +468,7 @@ fn real_changed_history_source_precedes_overlapping_settings_uncertainty() {
         serde_json::json!({"type":"response","id":state,"success":false,"error":"overlapping Sync"}),
     ] {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -501,7 +501,7 @@ fn real_unknown_outcome_survives_pending_and_failed_catalog_recovery() {
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let _setter = h.thinking_setter(&key);
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: RuntimeEventKind::Exited { code: Some(1) },
@@ -521,7 +521,7 @@ fn real_unknown_outcome_survives_pending_and_failed_catalog_recovery() {
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Retry,
+                intent: octarium_api::commands::SettingsIntent::Retry,
             })
             .unwrap();
         h.worker.inner.run_once();

@@ -4,8 +4,8 @@ use std::{
     sync::mpsc,
 };
 
-use minipi_api::identity::RuntimeLease;
-use minipi_domain::session::{
+use octarium_api::identity::RuntimeLease;
+use octarium_domain::session::{
     history::HistoryBatch,
     subagents::{ChildSessionHistory, SubagentInspectionRequest},
 };
@@ -90,7 +90,7 @@ pub(super) struct ChildHistoryState {
 }
 struct RetainedBatch {
     lease: RuntimeLease,
-    target: minipi_domain::session::subagents::SubagentInspectionTarget,
+    target: octarium_domain::session::subagents::SubagentInspectionTarget,
     path: PathBuf,
     session: SessionId,
     execution_leaf: Option<String>,
@@ -206,9 +206,9 @@ impl Candidate {
     }
 }
 fn read_child(
-    catalog: &dyn minipi_agent_protocol::AgentCatalog,
+    catalog: &dyn octarium_agent_protocol::AgentCatalog,
     root: &Path,
-    workspace: &minipi_domain::workspace::WorkspaceId,
+    workspace: &octarium_domain::workspace::WorkspaceId,
     path: &Path,
     session: &SessionId,
     execution_leaf: Option<&str>,
@@ -244,7 +244,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         lease: &RuntimeLease,
         request: &SubagentInspectionRequest,
-    ) -> Result<(), minipi_api::BackendError> {
+    ) -> Result<(), octarium_api::BackendError> {
         if self
             .state
             .child_history
@@ -255,8 +255,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Ok(());
         }
         if self.state.child_history.readers.len() >= 256 {
-            return Err(minipi_api::BackendError::new(
-                minipi_api::ErrorCode::Backpressure,
+            return Err(octarium_api::BackendError::new(
+                octarium_api::ErrorCode::Backpressure,
                 "child readers are full",
             ));
         }
@@ -301,11 +301,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         }
     }
     pub(super) fn admit_child_reply(&mut self, event: &crate::runtime::RuntimeEvent) -> bool {
-        use minipi_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
+        use octarium_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
         let crate::runtime::RuntimeEventKind::Session(pi) = &event.kind else {
             return true;
         };
-        let minipi_domain::session::event::SessionEvent::Subagents(subagent) = pi else {
+        let octarium_domain::session::event::SessionEvent::Subagents(subagent) = pi else {
             return true;
         };
         let matches = |request: &SubagentInspectionRequest| match (request, subagent) {
@@ -375,7 +375,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     continue;
                 };
                 let request =
-                    minipi_domain::session::subagents::observation::ObservationInspectRequest {
+                    octarium_domain::session::subagents::observation::ObservationInspectRequest {
                         request_id: inspection.reply.request_id.clone(),
                         target: inspection.reply.target.clone(),
                         limit: 100,

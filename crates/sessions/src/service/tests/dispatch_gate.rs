@@ -1,10 +1,10 @@
 //! Automatic dispatch authority is independent of UI/prompt admission.
-use minipi_agent_protocol::Receipt;
-use minipi_domain::session::{DraftMode, presentation::ComposerMode};
+use octarium_agent_protocol::Receipt;
+use octarium_domain::session::{DraftMode, presentation::ComposerMode};
 
 use super::*;
 
-fn granted(h: &mut Harness, id: &SessionId) -> (u64, minipi_agent_protocol::QueueDispatchGate) {
+fn granted(h: &mut Harness, id: &SessionId) -> (u64, octarium_agent_protocol::QueueDispatchGate) {
     h.open(&id.0);
     let generation = h.run_start(id);
     let runtime = h.service.test_runtime();
@@ -125,7 +125,7 @@ fn exact_dispatch_receipt_retires_only_its_occurrence_before_ack_and_during_clos
     host.retain_prompt(
         "ordinary".into(),
         "identical".into(),
-        vec![minipi_domain::session::PromptImage {
+        vec![octarium_domain::session::PromptImage {
             mime_type: "image/png".into(),
             data: "YQ==".into(),
             display_name: None,

@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use minipi_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 
 use crate::ports::{WorkspaceError, WorkspaceNode};
 

@@ -1,15 +1,15 @@
-use minipi_api::CommandResult;
+use octarium_api::CommandResult;
 
 use super::*;
 mod daily;
 #[test]
 fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -24,7 +24,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
     let submit = |text: &str| Command::Prompt {
         session: key.clone(),
         text: text.into(),
-        mode: minipi_api::commands::PromptMode::Prompt,
+        mode: octarium_api::commands::PromptMode::Prompt,
     };
     let first = h
         .backend
@@ -55,7 +55,7 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
         .clone();
     h.worker.finish_prompt_observer(
         completion,
-        Err(minipi_api::BackendError::new(
+        Err(octarium_api::BackendError::new(
             ErrorCode::WorkerFailed,
             "PRIVATE_ERROR_SENTINEL",
         )),
@@ -155,11 +155,11 @@ fn original_prompt_supersession_cancel_late_and_cached_polls_emit_once() {
 #[test]
 fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_lease() {
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -221,7 +221,7 @@ fn ensure_runtime_original_outcomes_never_claim_prompt_delivery_and_keep_exact_l
     h.worker.advance_runtime_intents();
     assert!(
         !completion
-            .complete(Err(minipi_api::BackendError::new(
+            .complete(Err(octarium_api::BackendError::new(
                 ErrorCode::WorkerFailed,
                 "PRIVATE_LATE_SENTINEL"
             )))
@@ -302,7 +302,7 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Refresh,
+                intent: octarium_api::commands::SettingsIntent::Refresh,
             })
             .unwrap();
         h.worker.run_once();
@@ -313,8 +313,8 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
         );
     }
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -329,7 +329,7 @@ fn terminal_deferred_command_timings_do_not_exhaust_capacity_or_starve_later_pro
         .command(Command::Prompt {
             session: key,
             text: "PRIVATE_CONTENT_SENTINEL".into(),
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.run_once();
@@ -367,7 +367,7 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     for _ in 0..(super::super::OUTCOME_CAPACITY + 8) {
@@ -375,7 +375,7 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Refresh,
+                intent: octarium_api::commands::SettingsIntent::Refresh,
             })
             .unwrap();
         assert_eq!(
@@ -393,8 +393,8 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
     let key = open_and_attach(&mut h, "PRIVATE_ATTACHED_READ_SENTINEL");
     h.settle_attached_settings(&key);
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -407,7 +407,7 @@ fn timing_custody_cancellation_and_quiet_attached_refresh_are_terminal_not_lru_e
         .backend
         .command(Command::Settings {
             session: key,
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.run_once();
@@ -450,8 +450,8 @@ fn ensure_runtime_actual_start_failure_has_original_operation_not_prompt_failure
         .unwrap()
         .start_error = Some("PRIVATE_NATIVE_ERROR_SENTINEL".into());
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -531,11 +531,11 @@ fn runtime_intent_retirement_releases_timing_without_fabricating_prompt_failure(
 #[test]
 fn original_deferred_attachment_retirement_and_no_effect_refusal_emit_once() {
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -703,11 +703,11 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
                 });
         }
         let logs = tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -716,15 +716,15 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
         let directory = logger.directory().unwrap().to_path_buf();
         logger
             .start_diagnostic(
-                minipi_logging::DiagnosticOptions::new(&[minipi_logging::DiagnosticScope::Wire])
+                octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Wire])
                     .unwrap()
-                    .with_level(minipi_logging::Level::Trace)
+                    .with_level(octarium_logging::Level::Trace)
                     .unwrap(),
             )
             .unwrap();
         h.worker.state.runtime.set_test_logger(logger.clone());
-        let observation = minipi_agent_protocol::observation::ObservationProducer::default()
-            .observe(minipi_agent_protocol::ObservationOrigin::Stdout);
+        let observation = octarium_agent_protocol::observation::ObservationProducer::default()
+            .observe(octarium_agent_protocol::ObservationOrigin::Stdout);
         let context =
             serde_json::to_value(observation.context(&logger, &key.session.0, lease.generation))
                 .unwrap();
@@ -793,11 +793,11 @@ fn deferred_opening_invalidation_and_release_failure_keep_original_once_fields()
             open_and_attach(&mut h, &key.session.0);
         }
         let logs = tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -905,11 +905,11 @@ fn actual_queue_nested_failure_is_not_confirmed_success() {
     let key = open_and_attach(&mut h, "PRIVATE_QUEUE_ERROR");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -966,11 +966,11 @@ fn prompt_failure_records(cancelled: bool) -> Option<Vec<serde_json::Value>> {
     let key = open_and_attach(&mut h, "PRIVATE_PROMPT_FAILURE");
     h.settle_attached_settings(&key);
     let logs = tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -989,7 +989,7 @@ fn prompt_failure_records(cancelled: bool) -> Option<Vec<serde_json::Value>> {
             } else {
                 "".into()
             },
-            mode: minipi_api::commands::PromptMode::Prompt,
+            mode: octarium_api::commands::PromptMode::Prompt,
         })
         .unwrap();
     h.worker.inner.run_once();

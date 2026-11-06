@@ -1,5 +1,5 @@
 //! Native composer actions bypass prompt delivery. Completion only inserts text.
-use minipi_api::{Command, CommandResult, RequestPoll};
+use octarium_api::{Command, CommandResult, RequestPoll};
 
 use super::*;
 
@@ -24,10 +24,10 @@ impl SessionPanel {
     pub(in crate::panel) fn native_send_available(
         &self,
         prompt: &str,
-        images: &[minipi_domain::session::PromptImage],
+        images: &[octarium_domain::session::PromptImage],
         cx: &Context<Self>,
     ) -> Option<bool> {
-        use minipi_domain::session::prompt::{CommandTarget, targeted_command};
+        use octarium_domain::session::prompt::{CommandTarget, targeted_command};
         let target = match targeted_command(prompt) {
             Ok(target) => target,
             Err(_) => return Some(false),
@@ -117,7 +117,7 @@ impl SessionPanel {
             self.native_error("Start the session before compacting", cx);
             return false;
         };
-        let lease = minipi_api::identity::RuntimeLease {
+        let lease = octarium_api::identity::RuntimeLease {
             service: backend.identity(),
             session: session.clone(),
             generation,
@@ -218,11 +218,11 @@ impl SessionPanel {
     pub(super) fn submit_native(
         &mut self,
         prompt: &str,
-        images: &[minipi_domain::session::PromptImage],
+        images: &[octarium_domain::session::PromptImage],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        use minipi_domain::session::prompt::{CommandTarget, targeted_command};
+        use octarium_domain::session::prompt::{CommandTarget, targeted_command};
         let target = match targeted_command(prompt) {
             Ok(target) => target,
             Err(_) => {

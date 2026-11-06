@@ -1,20 +1,20 @@
 [package]
 edition.workspace = true
-name              = "minipi-test-support"
+name              = "octarium-test-support"
 publish           = false
 version.workspace = true
 
 [features]
 default = []
-ui      = ["dep:minipi-ui-theme", "dep:minipi-component", "dep:gpui-kit"]
+ui      = ["dep:octarium-ui-theme", "dep:octarium-component", "dep:gpui-kit"]
 
 [dependencies]
 gpui-kit                = { workspace = true, features = ["test-support"], optional = true }
-minipi-api.workspace    = true
-minipi-service.workspace = true
-minipi-sessions         = { workspace = true, features = ["test-support"] }
-minipi-store.workspace = true
-minipi-component        = { workspace = true, optional = true }
-minipi-domain.workspace = true
-minipi-agent-protocol.workspace  = true
-minipi-ui-theme         = { workspace = true, optional = true }
+octarium-api.workspace    = true
+octarium-service.workspace = true
+octarium-sessions         = { workspace = true, features = ["test-support"] }
+octarium-store.workspace = true
+octarium-component        = { workspace = true, optional = true }
+octarium-domain.workspace = true
+octarium-agent-protocol.workspace  = true
+octarium-ui-theme         = { workspace = true, optional = true }

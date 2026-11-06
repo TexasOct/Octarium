@@ -69,7 +69,7 @@ fn assert_list_highlight(lines: &[Bounds<Pixels>], selected: bool, cx: &mut Visu
 fn unordered_list_text_highlights_when_selected_between_surrounding_paragraphs(
     cx: &mut TestAppContext,
 ) {
-    let source = "before paragraph\n\n- **MiniPi + Pi + CC Switch**: provider tools\n- **MiniPi + Pi + Magpie**: task models\n\nafter paragraph";
+    let source = "before paragraph\n\n- **Octarium + Pi + CC Switch**: provider tools\n- **Octarium + Pi + Magpie**: task models\n\nafter paragraph";
     let (h, cx) = setup(cx, source, 700.);
     production(&h, cx);
     for appearance in [
@@ -112,7 +112,7 @@ fn unordered_list_text_highlights_when_selected_between_surrounding_paragraphs(
 #[gpui_kit::test]
 fn screenshot_wrapped_list_text_highlights_in_chunked_document_select_all(cx: &mut TestAppContext) {
     let source = format!(
-        "也确认了两个管理器注册的 URL scheme。目前只证明已安装、入口存在。\n\n下一步最值得做的是两条独立试验：\n\n- **MiniPi + Pi + CC Switch**：验证 provider 添加、明确选择、工具交互、中断和历史重开。\n- **MiniPi + Pi + Magpie**：验证同样的任务，再补网关中断、路由确认和模型变更。\n\n一次只跑一条，保留回退方案。\n\n{}",
+        "也确认了两个管理器注册的 URL scheme。目前只证明已安装、入口存在。\n\n下一步最值得做的是两条独立试验：\n\n- **Octarium + Pi + CC Switch**：验证 provider 添加、明确选择、工具交互、中断和历史重开。\n- **Octarium + Pi + Magpie**：验证同样的任务，再补网关中断、路由确认和模型变更。\n\n一次只跑一条，保留回退方案。\n\n{}",
         "later paragraph\n\n".repeat(48)
     );
     let (h, cx) = setup(cx, &source, 400.);
@@ -177,7 +177,7 @@ fn inherited_selection_covers_nested_and_inline_code_list_text(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn unordered_list_text_highlights_for_document_select_all(cx: &mut TestAppContext) {
-    let source = "before paragraph\n\n- **MiniPi + Pi + CC Switch**: provider tools\n- **MiniPi + Pi + Magpie**: task models\n\nafter paragraph";
+    let source = "before paragraph\n\n- **Octarium + Pi + CC Switch**: provider tools\n- **Octarium + Pi + Magpie**: task models\n\nafter paragraph";
     let (h, cx) = setup(cx, source, 700.);
     production(&h, cx);
     let rows: Vec<_> = glyphs(cx)

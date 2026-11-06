@@ -15,7 +15,7 @@
 
 - typed API 与本地 worker：[API](../../../crates/api/README.md) → [Backend](../../../crates/backend/README.md)。
 - 协议与中立投影：[Pi](../../../crates/pi/README.md) → [Domain](../../../crates/domain/README.md)。
-- 启动和依赖注入：[Desktop](../../../apps/minipi-desktop/README.md) → [ui-app](../../../crates/ui-app/README.md)。
+- 启动和依赖注入：[Desktop](../../../apps/octarium-desktop/README.md) → [ui-app](../../../crates/ui-app/README.md)。
 
 详细模块与测试在对应 crate README；跨层顺序见[调用链](../../code-index/flows.md)，
 依赖/facade 验证见[验证入口](../../code-index/verification.md)。

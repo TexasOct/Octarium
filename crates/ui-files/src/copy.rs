@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use minipi_i18n::{
+use octarium_i18n::{
     I18n,
     message::{MessageId, UiValue},
 };
@@ -25,13 +25,13 @@ pub enum FilesText {
 pub type FilesCopy = Rc<dyn Fn(FilesText) -> String>;
 pub fn english_copy() -> FilesCopy {
     Rc::new(|text| {
-        let mut i18n = I18n::new(minipi_domain::settings::locale::SupportedLocale::EnUs);
+        let mut i18n = I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
         translate(&mut i18n, text)
     })
 }
 /// Copy bound to one resolved language. Callers replace the retained direction
 /// with [`crate::surface::FilesSurface::set_locale`] instead of rebuilding views.
-pub fn localized_copy(locale: minipi_domain::settings::locale::SupportedLocale) -> FilesCopy {
+pub fn localized_copy(locale: octarium_domain::settings::locale::SupportedLocale) -> FilesCopy {
     Rc::new(move |text| translate(&mut I18n::new(locale), text))
 }
 pub fn translate(i18n: &mut I18n, text: FilesText) -> String {

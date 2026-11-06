@@ -20,7 +20,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
     assert!(matches!(query.try_poll().unwrap(), RequestPoll::Pending));
     h.run_held_job(1); // saved history, after the poll scheduled by pump
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::History(batch))) = query.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::History(batch))) = query.try_poll().unwrap()
     else {
         panic!("retained full history");
     };
@@ -73,7 +73,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
         "high"
     );
     assert_eq!(resource.conversation().hidden_history_entries.len(), 2);
-    let minipi_api::QueryResult::History(incremental) = h
+    let octarium_api::QueryResult::History(incremental) = h
         .worker
         .session_history(key.clone(), Some("user".into()))
         .unwrap()
@@ -100,11 +100,11 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
     );
     assert_eq!(
         error.resource,
-        Some(Box::new(minipi_api::identity::ResourceKey::Session(
+        Some(Box::new(octarium_api::identity::ResourceKey::Session(
             key.clone()
         )))
     );
-    let minipi_api::QueryResult::History(empty) = h
+    let octarium_api::QueryResult::History(empty) = h
         .worker
         .session_history(key.clone(), Some("tail".into()))
         .unwrap()
@@ -134,7 +134,7 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
         .unwrap()
         .conversation_mut()
         .leaf_id = Some("user".into());
-    let minipi_api::QueryResult::History(branch) = h
+    let octarium_api::QueryResult::History(branch) = h
         .worker
         .session_history(key.clone(), Some("future".into()))
         .unwrap()
@@ -202,10 +202,10 @@ fn saved_history_and_catalog_settle_in_either_order_without_default_flash() {
         );
         assert!(settings.confirmed_lease.is_none());
         let mut last_event = None;
-        while let minipi_api::events::SubscriptionPoll::Event(event) =
+        while let octarium_api::events::SubscriptionPoll::Event(event) =
             bootstrap.subscription.try_poll().unwrap()
         {
-            if let minipi_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
+            if let octarium_api::events::BackendEvent::SessionChanged(snapshot) = event.value {
                 last_event = Some(snapshot);
             }
         }
@@ -269,7 +269,7 @@ fn held_discovery_rejects_closed_incarnation_and_saved_tabs_hydrate_independentl
         open_b.try_poll().unwrap(),
         RequestPoll::Ready(Ok(_))
     ));
-    let minipi_api::CommandResult::SessionClosePrepared { token, .. } =
+    let octarium_api::CommandResult::SessionClosePrepared { token, .. } =
         h.worker.prepare_session_close(a.clone()).unwrap()
     else {
         panic!("close");
@@ -388,7 +388,7 @@ fn saved_history_failure_retains_pending_catalog_and_exact_source() {
             .backend
             .command(Command::Settings {
                 session: key.clone(),
-                intent: minipi_api::commands::SettingsIntent::Retry,
+                intent: octarium_api::commands::SettingsIntent::Retry,
             })
             .unwrap();
         h.worker.run_once();
@@ -416,7 +416,7 @@ fn saved_catalog_supersession_and_explicit_choice_reject_old_defaults() {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -433,7 +433,7 @@ fn saved_catalog_supersession_and_explicit_choice_reject_old_defaults() {
         .inner
         .settings(
             key.clone(),
-            minipi_api::commands::SettingsIntent::Model(minipi_api::commands::ModelChoice {
+            octarium_api::commands::SettingsIntent::Model(octarium_api::commands::ModelChoice {
                 provider: "p".into(),
                 id: "b".into(),
             }),
@@ -492,7 +492,7 @@ fn saved_completion_rejects_reopened_identity_and_advanced_history() {
             .unwrap();
         h.worker.inner.run_once();
         if reopen {
-            let minipi_api::CommandResult::SessionClosePrepared { token, .. } =
+            let octarium_api::CommandResult::SessionClosePrepared { token, .. } =
                 h.worker.prepare_session_close(key.clone()).unwrap()
             else {
                 panic!("close preparation");
@@ -763,7 +763,7 @@ fn saved_discovery_and_workspace_transition_never_reopen_a_closed_tab() {
     ));
     h.run_held_job(0);
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(minipi_api::QueryResult::Sessions(records))) =
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Sessions(records))) =
         discovery.try_poll().unwrap()
     else {
         panic!("discovered summary");
@@ -801,7 +801,7 @@ fn saved_discovery_and_workspace_transition_never_reopen_a_closed_tab() {
         .unwrap()
         .cancel_workspace_switch(42)
         .unwrap();
-    let minipi_api::CommandResult::SessionClosePrepared { token, .. } =
+    let octarium_api::CommandResult::SessionClosePrepared { token, .. } =
         h.worker.prepare_session_close(key.clone()).unwrap()
     else {
         panic!("close");
@@ -858,8 +858,8 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                         .inner
                         .settings(
                             key.clone(),
-                            minipi_api::commands::SettingsIntent::Model(
-                                minipi_api::commands::ModelChoice {
+                            octarium_api::commands::SettingsIntent::Model(
+                                octarium_api::commands::ModelChoice {
                                     provider: "p".into(),
                                     id: "a".into(),
                                 },
@@ -870,8 +870,8 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                         .inner
                         .settings(
                             key.clone(),
-                            minipi_api::commands::SettingsIntent::Thinking(
-                                minipi_api::commands::ThinkingChoice("low".into()),
+                            octarium_api::commands::SettingsIntent::Thinking(
+                                octarium_api::commands::ThinkingChoice("low".into()),
                             ),
                         )
                         .unwrap();
@@ -889,7 +889,7 @@ fn saved_retry_waits_for_current_catalog_in_both_orders_and_preserves_explicit_c
                     .backend
                     .command(Command::Settings {
                         session: key.clone(),
-                        intent: minipi_api::commands::SettingsIntent::Retry,
+                        intent: octarium_api::commands::SettingsIntent::Retry,
                     })
                     .unwrap();
                 h.worker.inner.run_once();

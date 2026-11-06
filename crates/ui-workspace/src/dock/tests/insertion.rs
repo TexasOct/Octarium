@@ -11,11 +11,11 @@ fn insertion_mounts_once_and_duplicate_retains_entity(cx: &mut TestAppContext) {
     let (area, cx) = cx.add_window_view(|window, cx| DockArea::new("insert", Some(1), window, cx));
     let mut handle = WorkspaceDockHandle::from_area(area.clone());
     cx.update(|window, cx| {
-        let payload = minipi_domain::workspace::WorkspacePanelPayload::Session(
-            minipi_domain::SessionId::new("new"),
+        let payload = octarium_domain::workspace::WorkspacePanelPayload::Session(
+            octarium_domain::SessionId::new("new"),
         );
         let panel = cx.new(|cx| ResourcePanel {
-            state: minipi_ui_framework::encode_panel_state(&payload),
+            state: octarium_ui_framework::encode_panel_state(&payload),
             focus: cx.focus_handle(),
         });
         let id = panel.entity_id().into();

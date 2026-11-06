@@ -1,10 +1,10 @@
 //! Official terminal-agent marks, kept outside the product outline icon family.
 //!
 //! These are identity marks, not interface glyphs: they keep their own grids and
-//! fills instead of the 24-unit outline contract in `minipi-ui-theme`.
+//! fills instead of the 24-unit outline contract in `octarium-ui-theme`.
 
 use gpui_kit::component::Icon;
-use minipi_api::terminal_agents::TerminalAgentKind;
+use octarium_api::terminal_agents::TerminalAgentKind;
 
 const CLAUDE_CODE: &[u8] = include_bytes!("../resources/brand/claude-code.svg");
 const CODEX: &[u8] = include_bytes!("../resources/brand/codex.svg");

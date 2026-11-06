@@ -2,7 +2,7 @@ use super::*;
 #[gpui_kit::test]
 fn material_rasters_and_density(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::{Theme as UiTheme, ThemeMode, ThemeRegistry};
-    use minipi_ui_theme::{ThemePreset, ThemePresetExt, register_themes};
+    use octarium_ui_theme::{ThemePreset, ThemePresetExt, register_themes};
     cx.update(gpui_kit::init);
     let sources = [
         "flowchart TD\n A[你好，预览] --> B[World]",
@@ -76,7 +76,7 @@ fn material_rasters_and_density(cx: &mut gpui_kit::TestAppContext) {
         let tokens = MaterialTokens::current(cx);
         (
             diagram_theme(tokens, ".SystemUIFont"),
-            diagram_theme(tokens, "MiniPi Missing Font"),
+            diagram_theme(tokens, "Octarium Missing Font"),
         )
     });
     // Exercise the product adapter, including the virtual UI default and
@@ -96,7 +96,7 @@ fn material_rasters_and_density(cx: &mut gpui_kit::TestAppContext) {
         raster_png(sources[0], &themes[3], 1.).unwrap()
             != raster_png(sources[0], &custom, 1.).unwrap()
     );
-    let artifact_dir = std::env::var("MINIPI_MERMAID_ARTIFACTS").ok();
+    let artifact_dir = std::env::var("OCTARIUM_MERMAID_ARTIFACTS").ok();
     if let Some(dir) = &artifact_dir {
         std::fs::create_dir_all(dir).unwrap();
     }

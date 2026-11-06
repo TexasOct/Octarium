@@ -1,10 +1,10 @@
 //! Terminal hosting adapts the original entity; runtime settlement stays local.
 use gpui_kit::{Entity, SharedString};
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     DecodedPanelPayload, TERMINAL_PANEL_NAME, WorkspacePanelPayload, WorkspaceTerminalId,
     decode_panel_payload, encode_panel_payload,
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     HostScope, PanelKey, PanelKind, PanelPresentation, PanelRegistration, PanelRegistry,
 };
 

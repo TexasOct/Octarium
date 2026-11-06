@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_api::terminal_agents::{
+use octarium_api::terminal_agents::{
     TerminalAgentKind, TerminalAgentObservation as O, TerminalAgentRestore,
 };
 use serde::{Deserialize, Serialize};
@@ -20,8 +20,8 @@ const STORAGE_ENV: &[&str] = &[
     "HOME",
     "CODEX_HOME",
     "CODEX_SQLITE_HOME",
-    "MINIPI_CODEX_SESSION_INDEX",
-    "MINIPI_CODEX_STATE_DB",
+    "OCTARIUM_CODEX_SESSION_INDEX",
+    "OCTARIUM_CODEX_STATE_DB",
     "CLAUDE_CONFIG_DIR",
     "PI_CODING_AGENT_DIR",
     "XDG_DATA_HOME",

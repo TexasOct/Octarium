@@ -2,7 +2,7 @@
 use std::time::Instant;
 
 use gpui_kit::{AppContext, Window};
-use minipi_domain::session::subagents::observation::{ObservationSteerRequest, ObservationTarget};
+use octarium_domain::session::subagents::observation::{ObservationSteerRequest, ObservationTarget};
 
 use super::{
     super::{
@@ -23,7 +23,7 @@ impl SessionsHandle {
     pub fn open_retained<C: AppContext>(
         &self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
         window: &mut Window,
         cx: &mut C,
     ) -> Result<OpenResult, CommandFeedback> {
@@ -47,8 +47,8 @@ impl SessionsHandle {
     pub fn restore_retained<C: AppContext>(
         &self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
-        scope: Option<minipi_logging::LogScope>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
+        scope: Option<octarium_logging::LogScope>,
         window: &mut Window,
         cx: &mut C,
     ) -> Result<OpenResult, CommandFeedback> {
@@ -80,7 +80,7 @@ impl SessionsHandle {
     pub fn settings_intent<C: AppContext>(
         &self,
         id: &SessionId,
-        intent: minipi_api::commands::SettingsIntent,
+        intent: octarium_api::commands::SettingsIntent,
         cx: &mut C,
     ) {
         self.controller.borrow_mut().settings_intent(id, intent, cx);
@@ -112,7 +112,7 @@ impl SessionsHandle {
     pub fn known_settings<C: AppContext>(
         &self,
         cx: &C,
-    ) -> Option<minipi_api::snapshots::SettingsSnapshot> {
+    ) -> Option<octarium_api::snapshots::SettingsSnapshot> {
         self.controller.borrow().known_settings(cx)
     }
 
@@ -124,7 +124,7 @@ impl SessionsHandle {
         &self,
         id: &SessionId,
         text: String,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         window: &mut Window,
         cx: &mut C,
     ) -> bool {
@@ -161,7 +161,7 @@ impl SessionsHandle {
     pub fn open_retained_initialized<C: AppContext>(
         &self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
         window: &mut Window,
         cx: &mut C,
     ) -> OpenResult {
@@ -195,7 +195,7 @@ impl SessionsHandle {
     pub fn suspend_backend_observations(&self) {
         self.controller.borrow_mut().suspend_backend_observations();
     }
-    pub fn discover_typed_catalog(&self, generation: u64) -> Result<(), minipi_api::BackendError> {
+    pub fn discover_typed_catalog(&self, generation: u64) -> Result<(), octarium_api::BackendError> {
         self.controller
             .borrow_mut()
             .discover_typed_catalog(generation)
@@ -272,8 +272,8 @@ impl SessionsHandle {
     pub fn commit_prepared_close<C: AppContext>(
         &self,
         key: &CloseIntentKey,
-        token: &minipi_api::identity::PreparationToken,
-        lease: &Option<minipi_api::identity::RuntimeLease>,
+        token: &octarium_api::identity::PreparationToken,
+        lease: &Option<octarium_api::identity::RuntimeLease>,
         now: Instant,
         cx: &mut C,
     ) -> Result<StopDirective, CommandFeedback> {

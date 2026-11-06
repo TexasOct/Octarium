@@ -18,11 +18,11 @@ impl Render for CanonicalTestFrame {
 fn canonical_child_disclosure_and_original_identity_survive_refresh(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let entries = json!([{"type":"message","id":"assistant-original","parentId":null,"message":{"role":"assistant","content":[{"type":"thinking","thinking":"original reasoning"},{"type":"text","text":"**Answer**\n\n```rust\nlet x = 1;\n```"}]}}]);
-    let batch = minipi_pi::history::entry::decode_history_batch(
+    let batch = octarium_pi::history::entry::decode_history_batch(
         json!({"entries":entries,"leafId":"assistant-original"}),
     );
     let initial = batch.clone();
@@ -107,7 +107,7 @@ fn canonical_child_disclosure_and_original_identity_survive_refresh(cx: &mut Tes
 
 #[gpui_kit::test]
 fn canonical_child_uses_parent_presentation_for_all_retained_semantics(cx: &mut TestAppContext) {
-    let batch = minipi_pi::history::entry::decode_history_batch(json!({"leafId":"f","entries":[
+    let batch = octarium_pi::history::entry::decode_history_batch(json!({"leafId":"f","entries":[
         {"type":"message","id":"u","parentId":null,"message":{"role":"user","content":[{"type":"text","text":"**task**"},{"type":"image","mimeType":"image/png","data":"AAAA"}]}},
         {"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"thinking","thinking":"reason"},{"type":"toolCall","id":"call","name":"read","arguments":{"path":"file.rs"}}]}},
         {"type":"message","id":"t","parentId":"a","message":{"role":"toolResult","toolCallId":"call","toolName":"read","details":{"retained":true},"isError":true,"content":[{"type":"text","text":"failure"}]}},
@@ -156,10 +156,10 @@ fn canonical_child_uses_parent_presentation_for_all_retained_semantics(cx: &mut 
 fn canonical_child_paints_the_shared_quiet_question_geometry(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
-    let batch = minipi_pi::history::entry::decode_history_batch(json!({"leafId":"u","entries":[
+    let batch = octarium_pi::history::entry::decode_history_batch(json!({"leafId":"u","entries":[
         {"type":"message","id":"u","parentId":null,"message":{"role":"user","content":"A long child question should retain the same bounded reading surface. ".repeat(16)}}
     ]}));
     let (_, window) = cx.add_window_view(|window, cx| {
@@ -198,7 +198,7 @@ fn canonical_child_paints_the_shared_quiet_question_geometry(cx: &mut TestAppCon
         window.update(|window, _| {
             let column = window.find("session-reading-column-0").bounds();
             let bubble = window.find("session-user-bubble").bounds();
-            let inset = minipi_ui_theme::sizing::STREAM_CONTENT_INSET;
+            let inset = octarium_ui_theme::sizing::STREAM_CONTENT_INSET;
             let reading_width = column.size.width - inset * 2.;
             let ratio = if reading_width <= gpui_kit::px(640.) {
                 0.78
@@ -235,7 +235,7 @@ fn canonical_child_paints_the_shared_quiet_question_geometry(cx: &mut TestAppCon
                 .expect("child uses the shared opaque question surface");
             assert_eq!(
                 painted.corner_radii.top_left.as_f32() / scale,
-                minipi_ui_theme::shape::MESSAGE.as_f32()
+                octarium_ui_theme::shape::MESSAGE.as_f32()
             );
         });
     }
@@ -245,12 +245,12 @@ fn canonical_child_paints_the_shared_quiet_question_geometry(cx: &mut TestAppCon
 fn canonical_child_retains_paused_viewport_after_tail_refresh(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let entries = (0..80).map(|i| json!({"type":"message","id":format!("m{i}"),"parentId":if i == 0 { serde_json::Value::Null } else { json!(format!("m{}",i-1)) },"message":{"role":"user","content":format!("message {i}\n\nretained reading position")}})).collect::<Vec<_>>();
     let batch =
-        minipi_pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"m79"}));
+        octarium_pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"m79"}));
     let mut owner = None;
     let (_, window) = cx.add_window_view(|window, cx| {
         let view = cx.new(ChildTranscript::new);
@@ -301,7 +301,7 @@ fn canonical_child_retains_paused_viewport_after_tail_refresh(cx: &mut TestAppCo
     refreshed.push(
         json!({"type":"message","id":"new","parentId":"m79","message":{"role":"assistant","content":"new tail"}}),
     );
-    let refreshed = minipi_pi::history::entry::decode_history_batch(
+    let refreshed = octarium_pi::history::entry::decode_history_batch(
         json!({"entries":refreshed,"leafId":"new"}),
     );
     owner.update(window, |view, cx| {
@@ -340,8 +340,8 @@ fn direct_child_sync_filters_abandoned_branch_before_display(cx: &mut TestAppCon
         {"type":"message","id":"b","parentId":"u","message":{"role":"toolResult","toolCallId":"wrong","content":"replacement"}}
     ]);
     let physical =
-        minipi_pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"b"}));
-    let selected = minipi_pi::history::entry::decode_history_batch(
+        octarium_pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"b"}));
+    let selected = octarium_pi::history::entry::decode_history_batch(
         json!({"entries":[entries[0],entries[2]],"leafId":"b"}),
     );
     cx.update(|cx| {
@@ -369,7 +369,7 @@ fn complete_child_replay_has_no_wire_tail_limit_and_failed_refresh_retains_rows(
     cx: &mut TestAppContext,
 ) {
     let entries: Vec<_> = (0..300usize).map(|n| json!({"type":"message","id":format!("entry-{n}"),"parentId":n.checked_sub(1).map(|p|format!("entry-{p}")),"message":{"role":"user","content":"x".repeat(2048)}})).collect();
-    let batch = minipi_pi::history::entry::decode_history_batch(
+    let batch = octarium_pi::history::entry::decode_history_batch(
         json!({"entries":entries,"leafId":"entry-299"}),
     );
     cx.update(|cx| {
@@ -406,11 +406,11 @@ fn bounded_tool_evidence_uses_shared_disclosure_and_copies_complete_formatted_ar
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let input = " {\"path\":\"中文.rs\"} ";
-    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
+    let evidence: Vec<octarium_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
         {"role":"assistant","kind":"text","text":"Actual assistant output"},
         {"role":"assistant","kind":"toolCall","name":"read","text":input},
         {"role":"toolResult","kind":"toolResult","name":"read","text":"original result\n".repeat(1000)}
@@ -471,8 +471,8 @@ fn canonical_child_initial_task_disclosure_boundaries_preserve_other_turns(
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
         for (role, length, mixed, disclosed) in [
             ("user", 600, false, false),
             ("user", 601, false, false),
@@ -484,7 +484,7 @@ fn canonical_child_initial_task_disclosure_boundaries_preserve_other_turns(
             if mixed {
                 content.push(json!({"type":"image","mimeType":"image/png","data":"AAAA"}));
             }
-            let batch = minipi_pi::history::entry::decode_history_batch(json!({"leafId":"later-user","entries":[
+            let batch = octarium_pi::history::entry::decode_history_batch(json!({"leafId":"later-user","entries":[
                 {"type":"message","id":"first","parentId":null,"message":{"role":role,"content":content}},
                 {"type":"message","id":"answer","parentId":"first","message":{"role":"assistant","content":"real answer"}},
                 {"type":"message","id":"later-user","parentId":"answer","message":{"role":"user","content":"later user stays"}}
@@ -512,13 +512,13 @@ fn canonical_child_initial_task_disclosure_boundaries_preserve_other_turns(
 fn child_tool_identity_matches_normal_projection(cx: &mut TestAppContext) {
     let call = json!({"type":"toolCall","id":"real-call","name":"bash","arguments":{"command":"printf ok"}});
     let result = json!({"role":"toolResult","toolCallId":"real-call","toolName":"bash","content":[{"type":"text","text":"ok"}],"isError":false});
-    let batch = minipi_pi::history::entry::decode_history_batch(
+    let batch = octarium_pi::history::entry::decode_history_batch(
         json!({"leafId":"result","entries":[
             {"type":"message","id":"call","parentId":null,"message":{"role":"assistant","content":[call.clone()]}},
             {"type":"message","id":"result","parentId":"call","message":result}
         ]}),
     );
-    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
+    let evidence: Vec<octarium_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
         {"role":"assistant","kind":"toolCall","name":"bash","text":"{\"command\":\"printf ok\"}","toolCallId":"real-call","content":[call]},
         {"role":"toolResult","kind":"toolResult","name":"bash","text":"ok","toolCallId":"real-call","content":[{"type":"text","text":"ok"}],"isError":false,"rawMessage":result}
     ])).unwrap();
@@ -561,7 +561,7 @@ fn child_tool_identity_matches_normal_projection(cx: &mut TestAppContext) {
 fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
     cx: &mut TestAppContext,
 ) {
-    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> =
+    let evidence: Vec<octarium_domain::session::subagents::InspectionMessage> =
         decode_evidence(json!([
             {"role":"assistant","kind":"toolCall","name":"bash","text":"{}"},
             {"role":"toolResult","kind":"toolResult","name":"bash","text":"ok"}
@@ -581,10 +581,10 @@ fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
         let view = child.read(cx);
         assert_eq!(view.transcript.presentation.borrow().rows.len(), 2);
         for item in &view.conversation.timeline {
-            if let minipi_domain::session::conversation::TimelineItem::Message(message) = item {
+            if let octarium_domain::session::conversation::TimelineItem::Message(message) = item {
                 assert!(message.tool_call_id.is_none());
                 for block in &message.blocks {
-                    if let minipi_domain::session::message::ContentBlock::ToolCall { id, .. } =
+                    if let octarium_domain::session::message::ContentBlock::ToolCall { id, .. } =
                         block
                     {
                         assert!(id.is_empty());
@@ -606,12 +606,12 @@ fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
 fn child_live_structured_pair_hands_off_to_history_without_duplicate(cx: &mut TestAppContext) {
     let call =
         json!({"type":"toolCall","id":"actual","name":"bash","arguments":{"command":"printf ok"}});
-    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
+    let live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
         {"key":"display-call","role":"assistant","kind":"text","text":"reason","content":[{"type":"thinking","thinking":"reason"}],"phase":"streaming"},
         {"key":"different-display-key","role":"assistant","kind":"toolCall","toolCallId":"actual","text":"{}","name":"bash","content":[call.clone()],"phase":"complete"},
         {"key":"display-result","role":"toolResult","kind":"toolResult","toolCallId":"actual","name":"bash","text":"ok","content":[{"type":"text","text":"ok"}],"phase":"complete"}
     ])).unwrap();
-    let batch = minipi_pi::history::entry::decode_history_batch(
+    let batch = octarium_pi::history::entry::decode_history_batch(
         json!({"leafId":"result","entries":[
             {"type":"message","id":"call","parentId":null,"message":{"role":"assistant","content":[{"type":"thinking","thinking":"reason"},call]}},
             {"type":"message","id":"result","parentId":"call","message":{"role":"toolResult","toolCallId":"actual","toolName":"bash","content":[{"type":"text","text":"ok"}]}}
@@ -623,7 +623,7 @@ fn child_live_structured_pair_hands_off_to_history_without_duplicate(cx: &mut Te
             view.sync_with_live(
                 "exact".into(),
                 "live".into(),
-                &minipi_domain::session::history::HistoryBatch {
+                &octarium_domain::session::history::HistoryBatch {
                     entries: vec![],
                     leaf_id: None,
                     usage: None,
@@ -660,20 +660,20 @@ fn child_live_structured_pair_hands_off_to_history_without_duplicate(cx: &mut Te
 
 #[gpui_kit::test]
 fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut TestAppContext) {
-    use minipi_domain::session::event::SessionEvent;
+    use octarium_domain::session::event::SessionEvent;
     let call = json!({"type":"toolCall","id":"running-real","name":"bash","arguments":{"command":"printf partial"}});
     let partial = json!({"content":[{"type":"text","text":"complete partial output"}]});
-    let evidence: Vec<minipi_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
+    let evidence: Vec<octarium_domain::session::subagents::InspectionMessage> = decode_evidence(json!([
         {"role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"running-real","content":[call.clone()],"phase":"complete"},
         {"role":"toolResult","kind":"toolResult","name":"bash","text":"complete partial output","toolCallId":"running-real","content":partial["content"],"phase":"streaming"}
     ])).unwrap();
-    let live = decode_evidence::<Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>>(json!([
+    let live = decode_evidence::<Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>>(json!([
         {"key":"call","role":"assistant","kind":"toolCall","name":"bash","text":"{}","toolCallId":"running-real","content":[call.clone()],"phase":"complete"},
         {"key":"result","role":"toolResult","kind":"toolResult","name":"bash","text":"complete partial output","toolCallId":"running-real","content":partial["content"],"phase":"streaming"}
     ])).unwrap();
     let mut normal = ConversationState::default();
     normal.apply(SessionEvent::MessageEnd {
-        message: minipi_pi::protocol::normalize_message(
+        message: octarium_pi::protocol::normalize_message(
             json!({"role":"assistant","content":[call]}),
         ),
     });
@@ -690,7 +690,7 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
         },
     ]
     .into_iter()
-    .flat_map(minipi_pi::tools::events)
+    .flat_map(octarium_pi::tools::events)
     {
         normal.apply(event);
     }
@@ -717,8 +717,8 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
             child.update(cx, |view, cx| {
                 if path > 0 {
                     let batch = if path == 2 {
-                        minipi_pi::history::entry::decode_history_batch(json!({"leafId":"committed-call","entries":[{"type":"message","id":"committed-call","parentId":null,"message":{"role":"assistant","content":live[0].content}}]}))
-                    } else { minipi_domain::session::history::HistoryBatch { entries:vec![], leaf_id:None, usage:None, hooks:vec![], hook_retention:None } };
+                        octarium_pi::history::entry::decode_history_batch(json!({"leafId":"committed-call","entries":[{"type":"message","id":"committed-call","parentId":null,"message":{"role":"assistant","content":live[0].content}}]}))
+                    } else { octarium_domain::session::history::HistoryBatch { entries:vec![], leaf_id:None, usage:None, hooks:vec![], hook_retention:None } };
                     view.sync_with_live(
                         "running".into(),
                         "first".into(),
@@ -758,7 +758,7 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
             );
             assert_eq!(
                 actual_info.state,
-                Some(minipi_domain::ActivityState::Running)
+                Some(octarium_domain::ActivityState::Running)
             );
             // Provenance differs: observed live rows are not canonical timeline
             // entries. The shared presentation and payload must still match.
@@ -783,7 +783,7 @@ fn child_running_partial_matches_normal_session_events_in_both_paths(cx: &mut Te
 
 #[gpui_kit::test]
 fn child_token_updates_do_not_replay_or_copy_canonical_history(cx: &mut TestAppContext) {
-    let batch = minipi_pi::history::entry::decode_history_batch(
+    let batch = octarium_pi::history::entry::decode_history_batch(
         json!({"leafId":"original", "entries":[
             {"type":"message","id":"original","parentId":null,"message":{"role":"assistant","content":"large history ".repeat(20000)}}
         ]}),
@@ -794,7 +794,7 @@ fn child_token_updates_do_not_replay_or_copy_canonical_history(cx: &mut TestAppC
         let mut row_key = None;
         for sequence in 0..20 {
             let live: Vec<
-                minipi_domain::session::subagents::observation::ObservationStreamMessage,
+                octarium_domain::session::subagents::observation::ObservationStreamMessage,
             > = decode_evidence(json!([{
                 "key":"actual-message:0","blockOffset":0,"role":"assistant","kind":"text",
                 "text":format!("live {sequence}"),"phase":"streaming"
@@ -833,7 +833,7 @@ fn child_token_updates_do_not_replay_or_copy_canonical_history(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn producer_message_slots_preserve_the_main_conversation_bubble_structure(cx: &mut TestAppContext) {
-    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
+    let live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
         {"key":"user:0","messageKey":"user","blockOffset":0,"role":"user","kind":"text","text":"task","content":[{"type":"text","text":"task"}],"phase":"complete"},
         {"key":"user:1","messageKey":"user","blockOffset":1,"role":"user","kind":"text","text":"image","content":[{"type":"image","mimeType":"image/png","data":"AAAA"}],"phase":"complete"},
         {"key":"assistant:0","messageKey":"assistant","blockOffset":0,"role":"assistant","kind":"text","text":"reason","content":[{"type":"thinking","thinking":"reason"}],"phase":"streaming"},
@@ -875,8 +875,8 @@ fn producer_message_slots_preserve_the_main_conversation_bubble_structure(cx: &m
                 serde_json::to_value(live[1].content.as_ref().unwrap()).unwrap(),
             ),
         ] {
-            normal.apply(minipi_domain::session::event::SessionEvent::MessageEnd {
-                message: minipi_pi::protocol::normalize_message(
+            normal.apply(octarium_domain::session::event::SessionEvent::MessageEnd {
+                message: octarium_pi::protocol::normalize_message(
                     json!({"role":role,"content":content}),
                 ),
             });
@@ -916,13 +916,13 @@ fn producer_message_slots_preserve_the_main_conversation_bubble_structure(cx: &m
 fn committed_hidden_and_context_only_records_never_reappear_as_live_messages(
     cx: &mut TestAppContext,
 ) {
-    let batch = minipi_pi::history::entry::decode_history_batch(json!({
+    let batch = octarium_pi::history::entry::decode_history_batch(json!({
         "leafId":"context","entries":[
             {"type":"custom_message","id":"hidden","parentId":null,"customType":"observer-private","display":false,"content":"private source"},
             {"type":"context_edit","id":"context","parentId":"hidden","targetId":"hidden","replacement":null}
         ]
     }));
-    let live: Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
+    let live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> = decode_evidence(json!([
         {"key":"hidden:0","messageKey":"hidden","blockOffset":0,"role":"assistant","kind":"text","text":"private source","phase":"complete","canonicalId":"hidden"},
         {"key":"context:0","messageKey":"context","blockOffset":0,"role":"assistant","kind":"text","text":"not a transcript message","phase":"complete","canonicalId":"context"}
     ])).unwrap();
@@ -954,7 +954,7 @@ fn committed_hidden_and_context_only_records_never_reappear_as_live_messages(
 fn child_original_tool_envelopes_match_main_session_sections_and_metadata(cx: &mut TestAppContext) {
     let call = json!({"role":"assistant","content":[{"type":"toolCall","id":"actual-tool","name":"read","arguments":{"path":"src/example.rs"}}]});
     let result = json!({"role":"toolResult","toolCallId":"actual-tool","toolName":"read","content":[{"type":"text","text":"original output"}],"details":{"lines":7,"metadata":{"source":"actual"}},"durationMs":1240,"isError":false,"futureMeta":{"keep":true}});
-    let evidence:Vec<minipi_domain::session::subagents::InspectionMessage>=decode_evidence(json!([
+    let evidence:Vec<octarium_domain::session::subagents::InspectionMessage>=decode_evidence(json!([
         {"role":"assistant","kind":"toolCall","toolCallId":"actual-tool","name":"read","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete"},
         {"role":"toolResult","kind":"toolResult","toolCallId":"actual-tool","name":"read","text":"original output","content":result["content"],"isError":false,"rawMessage":result,"phase":"complete"}
     ])).unwrap();
@@ -971,8 +971,8 @@ fn child_original_tool_envelopes_match_main_session_sections_and_metadata(cx: &m
         });
         let mut main = ConversationState::default();
         for raw in [call, result.clone()] {
-            main.apply(minipi_domain::session::event::SessionEvent::MessageEnd {
-                message: minipi_pi::protocol::normalize_message(raw),
+            main.apply(octarium_domain::session::event::SessionEvent::MessageEnd {
+                message: octarium_pi::protocol::normalize_message(raw),
             });
         }
         let mut expected = messages::presentation::Presentation::default();
@@ -1009,10 +1009,10 @@ fn child_original_tool_envelopes_match_main_session_sections_and_metadata(cx: &m
 fn observed_tool_progress_uses_main_event_path_without_an_extra_source_section(
     cx: &mut TestAppContext,
 ) {
-    use minipi_pi::protocol::{DecodedRecord, decode_record};
+    use octarium_pi::protocol::{DecodedRecord, decode_record};
     let call = json!({"role":"assistant","content":[{"type":"toolCall","id":"progress","name":"read","arguments":{"path":"src/file.rs"}}]});
     let update = json!({"type":"tool_execution_update","toolCallId":"progress","toolName":"read","partialResult":{"content":[{"type":"text","text":"partial"}],"details":{"lines":3},"unknown":{"preserve":true}}});
-    let live:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
+    let live:Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
         {"key":"call:0","messageKey":"call","blockOffset":0,"role":"assistant","kind":"toolCall","name":"read","toolCallId":"progress","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete"},
         {"key":"tool-progress","role":"toolResult","kind":"toolResult","name":"read","toolCallId":"progress","text":"partial","content":update["partialResult"]["content"],"toolEvent":update,"phase":"streaming"}
     ])).unwrap();
@@ -1022,7 +1022,7 @@ fn observed_tool_progress_uses_main_event_path_without_an_extra_source_section(
         let mut main=ConversationState::default();
         for raw in [json!({"type":"message_end","message":call}),json!({"type":"tool_execution_start","toolCallId":"progress","toolName":"read","args":{"path":"src/file.rs"}}),update.clone()] {
             let DecodedRecord::Event(event)=decode_record(raw) else {panic!("event")};
-            for event in minipi_pi::tools::events((*event).into()) { main.apply(event); }
+            for event in octarium_pi::tools::events((*event).into()) { main.apply(event); }
         }
         let mut expected=messages::presentation::Presentation::default();
         expected.update_read(TranscriptRead::new(&main.timeline,None,false,&main.phase,&main.activities,TranscriptRevision::Canonical(1),TranscriptRevision::NoStream,None,None,&[],None),|_,_|true);
@@ -1054,7 +1054,7 @@ fn observed_tool_end_and_canonical_commit_preserve_main_payload_and_duration(
     ] {
         final_message[key] = value;
     }
-    let live:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
+    let live:Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
         {"key":"call:0","messageKey":"call","blockOffset":0,"role":"assistant","kind":"toolCall","name":"read","toolCallId":"finish","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete"},
         {"key":"tool-finish","role":"toolResult","kind":"toolResult","name":"read","toolCallId":"finish","text":"final output","content":result["content"],"toolEvent":event,"phase":"complete","isError":true}
     ])).unwrap();
@@ -1063,8 +1063,8 @@ fn observed_tool_end_and_canonical_commit_preserve_main_payload_and_duration(
         child.update(cx,|view,cx|view.sync_with_live("exact".into(),"end".into(),&HistoryBatch { entries: vec![], leaf_id: None, usage: None, hooks: vec![], hook_retention: None },&live,SupportedLocale::EnUs,cx));
         let mut main=ConversationState::default();
         for raw in [json!({"type":"message_end","message":call}),json!({"type":"tool_execution_start","toolCallId":"finish","toolName":"read","args":{"path":"src/file.rs"}}),event,json!({"type":"message_end","message":final_message})] {
-            let minipi_pi::protocol::DecodedRecord::Event(event)=minipi_pi::protocol::decode_record(raw) else {panic!("event")};
-            for event in minipi_pi::tools::events((*event).into()) { main.apply(event); }
+            let octarium_pi::protocol::DecodedRecord::Event(event)=octarium_pi::protocol::decode_record(raw) else {panic!("event")};
+            for event in octarium_pi::tools::events((*event).into()) { main.apply(event); }
         }
         let mut expected=messages::presentation::Presentation::default();
         expected.update_read(TranscriptRead::new(&main.timeline,None,false,&main.phase,&main.activities,TranscriptRevision::Canonical(1),TranscriptRevision::NoStream,None,None,&[],None),|_,_|true);
@@ -1073,11 +1073,11 @@ fn observed_tool_end_and_canonical_commit_preserve_main_payload_and_duration(
             for section in &mut info.sections {for source in &mut section.sources {source.timeline_index=None;}}
         }
         let key={let view=child.read(cx);let presentation=view.transcript.presentation.borrow();assert_eq!(presentation.rows[0].body,expected_body);presentation.rows[0].key};
-        let batch=minipi_pi::history::entry::decode_history_batch(json!({"leafId":"result-record","entries":[
+        let batch=octarium_pi::history::entry::decode_history_batch(json!({"leafId":"result-record","entries":[
             {"type":"message","id":"call-record","parentId":null,"message":call},
             {"type":"message","id":"result-record","parentId":"call-record","message":final_message}
         ]}));
-        let receipts:Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
+        let receipts:Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>=decode_evidence(json!([
             {"key":"call:0","messageKey":"call","blockOffset":0,"role":"assistant","kind":"toolCall","name":"read","toolCallId":"finish","text":"{}","content":call["content"],"rawMessage":call,"phase":"complete","canonicalId":"call-record"},
             {"key":"result:0","messageKey":"result","blockOffset":0,"role":"toolResult","kind":"toolResult","name":"read","toolCallId":"finish","text":"final output","content":final_message["content"],"rawMessage":final_message,"phase":"complete","canonicalId":"result-record","isError":true}
         ])).unwrap();
@@ -1092,7 +1092,7 @@ fn observed_tool_end_and_canonical_commit_preserve_main_payload_and_duration(
 
 #[gpui_kit::test]
 fn exact_delegated_task_stays_visible_with_inherited_and_steering_turns(cx: &mut TestAppContext) {
-    let batch = minipi_pi::history::entry::decode_history_batch(
+    let batch = octarium_pi::history::entry::decode_history_batch(
         json!({"leafId":"steer","entries":[
             {"type":"message","id":"parent","parentId":null,"message":{"role":"user","content":"inherited parent"}},
             {"type":"message","id":"task","parentId":"parent","message":{"role":"user","content":"Task: large delegated wrapper and output instructions"}},
@@ -1126,7 +1126,7 @@ fn exact_delegated_task_stays_visible_with_inherited_and_steering_turns(cx: &mut
             .timeline
             .iter()
             .filter_map(|item| match item {
-                minipi_domain::TimelineItem::HistoryMessage(message) => {
+                octarium_domain::TimelineItem::HistoryMessage(message) => {
                     message.source_entry_id.as_deref()
                 }
                 _ => None,
@@ -1135,7 +1135,7 @@ fn exact_delegated_task_stays_visible_with_inherited_and_steering_turns(cx: &mut
         assert_eq!(ids, vec!["parent", "task", "answer", "steer"]);
         let presentation = view.transcript.presentation.borrow();
         assert!(presentation.rows.iter().any(|row| matches!(&row.body,
-            messages::presentation::DisplayBody::Prose { role: minipi_domain::session::message::MessageRole::User, blocks }
+            messages::presentation::DisplayBody::Prose { role: octarium_domain::session::message::MessageRole::User, blocks }
                 if blocks.iter().any(|block| block.text.as_deref() == Some("Task: large delegated wrapper and output instructions"))
         )), "delegated prompt must render as the same user message as main sessions");
     });
@@ -1144,23 +1144,23 @@ fn exact_delegated_task_stays_visible_with_inherited_and_steering_turns(cx: &mut
 trait EvidenceFixture: serde::de::DeserializeOwned {
     fn normalize(&mut self);
 }
-impl EvidenceFixture for minipi_domain::session::subagents::InspectionMessage {
+impl EvidenceFixture for octarium_domain::session::subagents::InspectionMessage {
     fn normalize(&mut self) {
-        minipi_pi::agent::child::normalize_child_message(self);
+        octarium_pi::agent::child::normalize_child_message(self);
     }
 }
-impl EvidenceFixture for Vec<minipi_domain::session::subagents::InspectionMessage> {
+impl EvidenceFixture for Vec<octarium_domain::session::subagents::InspectionMessage> {
     fn normalize(&mut self) {
         for message in self {
-            minipi_pi::agent::child::normalize_child_message(message);
+            octarium_pi::agent::child::normalize_child_message(message);
         }
     }
 }
 impl EvidenceFixture
-    for Vec<minipi_domain::session::subagents::observation::ObservationStreamMessage>
+    for Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>
 {
     fn normalize(&mut self) {
-        minipi_pi::agent::child::normalize_stream_messages(self);
+        octarium_pi::agent::child::normalize_stream_messages(self);
     }
 }
 fn decode_evidence<T: EvidenceFixture>(value: serde_json::Value) -> serde_json::Result<T> {
@@ -1171,7 +1171,7 @@ fn decode_evidence<T: EvidenceFixture>(value: serde_json::Value) -> serde_json::
 
 #[test]
 fn raw_child_envelopes_do_not_override_normalized_message_or_execution_facts() {
-    let mut evidence: minipi_domain::session::subagents::InspectionMessage = decode_evidence(json!({
+    let mut evidence: octarium_domain::session::subagents::InspectionMessage = decode_evidence(json!({
         "role":"assistant", "kind":"toolCall", "text":"{}", "name":"read", "toolCallId":"real-call",
         "content":[{"type":"text","text":"typed original"},{"type":"toolCall","id":"real-call","name":"read","arguments":{"path":"original.rs"}}]
     })).unwrap();
@@ -1184,7 +1184,7 @@ fn raw_child_envelopes_do_not_override_normalized_message_or_execution_facts() {
     assert!(conversation.activities.contains_key("real-call"));
     assert!(!conversation.activities.contains_key("foreign-call"));
     assert!(
-        matches!(&conversation.timeline[0], minipi_domain::TimelineItem::Message(message) if message.plain_text() == "typed original\nTool: read")
+        matches!(&conversation.timeline[0], octarium_domain::TimelineItem::Message(message) if message.plain_text() == "typed original\nTool: read")
     );
     evidence.normalized = None;
     let mut unnormalized = ConversationState::default();

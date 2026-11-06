@@ -1,4 +1,4 @@
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCatalog, AgentCatalogError, CapturedHistory, ModelCatalog, NativeSessionRef, SavedHistory,
     SavedOpening, SavedSession,
 };
@@ -24,7 +24,7 @@ impl AgentCatalog for MemoryCatalog {
             .unwrap()
             .push(format!("discover:{}", storage.display()));
         Ok(vec![SavedSession {
-            summary: minipi_domain::SessionSummary {
+            summary: octarium_domain::SessionSummary {
                 id: SessionId::new("opaque-saved"),
                 session_file: None,
                 workspace_root: workspace.to_path_buf(),
@@ -32,7 +32,7 @@ impl AgentCatalog for MemoryCatalog {
                 name_display: None,
                 first_message: None,
                 last_activity: 1,
-                runtime_state: minipi_domain::RuntimeState::Dormant,
+                runtime_state: octarium_domain::RuntimeState::Dormant,
                 unread_activity: false,
             },
             native: NativeSessionRef::opaque("memory", "exact/雪/handle"),
@@ -61,19 +61,19 @@ impl AgentCatalog for MemoryCatalog {
             native: native.clone(),
             binding: None,
             history: SavedHistory {
-                batch: minipi_domain::session::history::HistoryBatch {
+                batch: octarium_domain::session::history::HistoryBatch {
                     entries: vec![],
                     leaf_id: Some("independent-leaf".into()),
                     usage: None,
                     hooks: vec![],
                     hook_retention: None,
                 },
-                selection: minipi_agent_protocol::RecordedSelection {
-                    model: Some(minipi_agent_protocol::ModelIdentity::new("p", "a")),
-                    preceding_model_change: Some(minipi_agent_protocol::ModelIdentity::new(
+                selection: octarium_agent_protocol::RecordedSelection {
+                    model: Some(octarium_agent_protocol::ModelIdentity::new("p", "a")),
+                    preceding_model_change: Some(octarium_agent_protocol::ModelIdentity::new(
                         "router", "auto",
                     )),
-                    thinking: Some(minipi_agent_protocol::ThinkingLevel::Unknown(
+                    thinking: Some(octarium_agent_protocol::ThinkingLevel::Unknown(
                         "future".into(),
                     )),
                     has_messages: true,
@@ -122,12 +122,12 @@ fn injected_catalog_opens_opaque_saved_handle_without_pi_files_or_runtime() {
     let recorded = resource.settings.recorded.as_ref().unwrap();
     assert_eq!(
         recorded.preceding_model_change,
-        Some(minipi_agent_protocol::ModelIdentity::new("router", "auto"))
+        Some(octarium_agent_protocol::ModelIdentity::new("router", "auto"))
     );
     assert!(recorded.has_messages);
     assert_eq!(
         recorded.thinking,
-        Some(minipi_agent_protocol::ThinkingLevel::Unknown(
+        Some(octarium_agent_protocol::ThinkingLevel::Unknown(
             "future".into()
         ))
     );

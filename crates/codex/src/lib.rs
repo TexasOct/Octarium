@@ -1,7 +1,7 @@
 //! Native Codex App Server implementation of the neutral agent ports.
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
     AgentRuntimeHost, AgentVersion, Capability,
 };
@@ -29,7 +29,7 @@ pub struct CodexConfig {
 impl Default for CodexConfig {
     fn default() -> Self {
         Self {
-            executable: std::env::var_os("MINIPI_CODEX_PATH")
+            executable: std::env::var_os("OCTARIUM_CODEX_PATH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("codex")),
             startup_timeout: Duration::from_secs(15),

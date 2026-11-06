@@ -1,4 +1,4 @@
-# minipi-test-support
+# octarium-test-support
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -9,7 +9,7 @@ Keep a single-consumer helper with that consumer's test tree.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Unpublished `minipi-test-support`; empty default features, optional `ui` dependencies and Backend `test-support` feature selection |
+| [Cargo.toml](Cargo.toml) | Unpublished `octarium-test-support`; empty default features, optional `ui` dependencies and Backend `test-support` feature selection |
 | [src/lib.rs](src/lib.rs) | backend/performance/pi modules; app is gated by `feature = "ui"` |
 | [Test organization](../../docs/spec/engineering/testing-guidelines.md) | Authority for reuse scope, helper placement and consumer selection |
 | [Dependency ownership](../../docs/spec/architecture/directory-structure.md) | Headless default, optional UI initialization and production graph restrictions |
@@ -45,11 +45,11 @@ consumer assertions as well as compilation. The [root README](../../README.md)
 is command authority; the package-scoped forms are:
 
 ```sh
-cargo check -p minipi-test-support --all-targets --locked --offline
-cargo check -p minipi-test-support --all-targets --all-features --locked --offline
-cargo clippy -p minipi-test-support --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-subagents --lib host::tests --locked --offline -- --test-threads=1
+cargo check -p octarium-test-support --all-targets --locked --offline
+cargo check -p octarium-test-support --all-targets --all-features --locked --offline
+cargo clippy -p octarium-test-support --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p octarium-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-subagents --lib host::tests --locked --offline -- --test-threads=1
 ```
 
 The first check preserves the headless default; the second compiles optional UI

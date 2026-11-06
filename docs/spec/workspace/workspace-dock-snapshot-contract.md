@@ -10,7 +10,7 @@ Workspace and persistence code own data and validation. GPUI Kit adapters belong
 
 ## 2. Signatures
 
-The neutral types are declared in `minipi_backend::workspaces::dock`:
+The neutral types are declared in `octarium_backend::workspaces::dock`:
 
 ```rust
 DockSnapshot
@@ -133,7 +133,7 @@ Pathless and Unknown legacy fallbacks wait for successful scoped discovery;
 a discovered saved summary takes precedence over a stale pathless snapshot.
 Unknown legacy slots prefer retained or discovered summaries. After successful
 scoped discovery, an owned saved slot with the generated three-hex-field
-`minipi-*` identity may restore as dormant pathless. Non-provisional and foreign
+`octarium-*` identity may restore as dormant pathless. Non-provisional and foreign
 legacy identities remain unavailable. A deleted history file with that same
 legacy identity is indistinguishable from an unsent session; retain Unknown
 when capturing that fallback and report this compatibility limit.
@@ -338,7 +338,7 @@ constructors, preserving the barrier and leaving execution authority untouched.
 
 ## Terminal tabs and retained PTYs
 
-Terminal leaves use `MiniPiTerminalPanel` and the payload
+Terminal leaves use `OctariumTerminalPanel` and the payload
 `{"kind":"terminal","id":"<terminal identity>"}`. `WorkspaceTerminalId` is
 nonempty, at most 128 bytes, and contains no whitespace or control characters.
 Ordinary Terminal payloads remain unchanged. A managed leaf adds optional
@@ -363,7 +363,7 @@ output deadlines must flush without another byte, during continuous output and
 before EOF retirement. Close wakes independently of queue capacity; wait errors
 must not busy-spin, and lock contention counts toward shutdown deadlines.
 
-`minipi_backend::terminal::LoginEnvironment` resolves the current Unix account's
+`octarium_backend::terminal::LoginEnvironment` resolves the current Unix account's
 shell, home and user through `getpwuid_r`. Use portable-pty's default-program
 login path and a controlling PTY, inheriting the parent environment and setting
 the account, working-directory and terminal variables. Start in the project's
@@ -468,13 +468,13 @@ locked/offline testing policy.
 
 ## Subagents identity and owner restoration
 
-An Agent payload's `sessionId` routes to its logical MiniPi parent. The nested
+An Agent payload's `sessionId` routes to its logical Octarium parent. The nested
 observed identity's `ownerSessionUuid` retains the native runtime owner, which
 may differ from that logical ID. Restore preserves both rather than rewriting
 one to match the other. Payload decoding grants no read or execution authority;
 Backend admission rechecks native ownership, runtime lease, epoch and exact node.
 
-Subagents leaves use `MiniPiSubagentsPanel` and
+Subagents leaves use `OctariumSubagentsPanel` and
 `{"kind":"subagents","sessionId":"<owning session>"}`. Save the logical
 owner and Dock placement. Runtime trees, disclosure, inspection replies and
 detail selections remain in memory. Missing owners remove their leaves and

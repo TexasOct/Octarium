@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use minipi_api::terminal_agents::TerminalAgentKind;
+use octarium_api::terminal_agents::TerminalAgentKind;
 use serde_json::json;
 
 use super::*;

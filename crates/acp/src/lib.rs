@@ -13,7 +13,7 @@ pub use agent_client_protocol as protocol;
 pub use connection::{
     AcpConnection, ConfigurationError, ConnectionError, Event, EventWake, SessionOptions,
 };
-use minipi_domain::session::activity::ActivityState;
+use octarium_domain::session::activity::ActivityState;
 use protocol::schema::v1::ToolCallStatus;
 pub use stream::{AcpStream, StreamError, StreamEvent, StreamProjection};
 
@@ -32,7 +32,7 @@ pub fn tool_state(status: ToolCallStatus) -> ActivityState {
 /// change the user's Codex configuration during construction.
 pub fn codex_config() -> protocol::AcpAgentConfig {
     protocol::AcpAgentConfig::new(
-        std::env::var_os("MINIPI_CODEX_ACP_PATH")
+        std::env::var_os("OCTARIUM_CODEX_ACP_PATH")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "codex-acp".into()),
     )

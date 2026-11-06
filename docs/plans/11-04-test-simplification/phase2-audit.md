@@ -16,7 +16,7 @@ The audit covers every Rust test attribute under `crates/` and `apps/`.
 
 - **Exact duplicate bodies:** one group of ten `inventory_valid` /
   `event_inventory_is_valid` tests. Each validates a different crate's
-  `INVENTORY` constant through `minipi_logging::validate_inventory`, so they are
+  `INVENTORY` constant through `octarium_logging::validate_inventory`, so they are
   not removable duplicates.
 - **Near-duplicate bodies:** only two pairs at Jaccard ≥ 0.82 in 3,010 tests
   (one `ui-app`, one `ui-syntax`); both still cover distinct scenarios.
@@ -49,8 +49,8 @@ shared scenario body now lives in:
 
 Both original test names and all assertions are preserved. Diff: 59 insertions,
 76 deletions across the two files. Validation:
-`cargo ck -p minipi-ui-text --tests` and
-`cargo nextest run -p minipi-ui-text --lib 'reference_label_ast_boundaries'`
+`cargo ck -p octarium-ui-text --tests` and
+`cargo nextest run -p octarium-ui-text --lib 'reference_label_ast_boundaries'`
 → **8 run, 8 passed**.
 
 ## Decision

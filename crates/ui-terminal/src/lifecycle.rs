@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui_kit::{App, BackgroundExecutor, Entity, Task};
-use minipi_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 
 use crate::{TerminalPanel, runtime::TerminalRuntime};
 
@@ -152,7 +152,7 @@ impl<R: TerminalRuntime> TerminalRegistry<R> {
         cx: &App,
     ) -> bool {
         use gpui_kit::component::dock::{BasePanel as _, DockState, PanelInfo, PanelState};
-        use minipi_domain::workspace::{
+        use octarium_domain::workspace::{
             DecodedPanelPayload, TERMINAL_PANEL_NAME, WorkspacePanelPayload, decode_panel_payload,
         };
         fn visit<R: TerminalRuntime>(

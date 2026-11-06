@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{Disableable as _, Icon, Sizable as _, StyledExt as _},
     prelude::FluentBuilder as _,
 };
-use minipi_component::controls::icon_action;
+use octarium_component::controls::icon_action;
 
 use super::{Context, MaterialTokens, QueueSink, SessionPanel, div, layout, theme};
 use crate::{
@@ -92,7 +92,7 @@ impl SessionPanel {
             || self.queue_sink.is_none()
             || !capabilities.queue_resume
             || self.queue_cards.first().is_none_or(|card| !card.mutable)
-            || !matches!(resource.runtime_state(), minipi_domain::RuntimeState::Idle)
+            || !matches!(resource.runtime_state(), octarium_domain::RuntimeState::Idle)
             || resource.transition_prepared()
             || resource.settings().is_none_or(|settings| {
                 settings.operation.is_some()
@@ -130,7 +130,7 @@ impl SessionPanel {
                         .text_color(tokens.on_surface_variant)
                         .child(div().flex_1().min_w_0().child(self.text(
                             if reason
-                                == minipi_domain::session::queue::QueuePauseReason::SettingsChanged
+                                == octarium_domain::session::queue::QueuePauseReason::SettingsChanged
                             {
                                 MessageId::SessionQueueSettingsChanged
                             } else {
@@ -139,7 +139,7 @@ impl SessionPanel {
                         )))
                         .when_some(resume, |row, target| {
                             row.child(
-                                minipi_component::controls::action("session-queue-resume")
+                                octarium_component::controls::action("session-queue-resume")
                                     .outline()
                                     .compact()
                                     .label(self.text(MessageId::SessionQueueResume))

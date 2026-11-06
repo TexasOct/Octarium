@@ -1,4 +1,4 @@
-use minipi_api::{
+use octarium_api::{
     BackendId, ServiceId, WorkspaceKey,
     terminal_agents::{TerminalAgentKind, TerminalAgentRunId},
 };
@@ -12,12 +12,12 @@ fn snapshot() -> TerminalAgentSnapshot {
     };
     let workspace = WorkspaceKey {
         backend: service.backend.clone(),
-        workspace: minipi_domain::workspace::WorkspaceId::new(),
+        workspace: octarium_domain::workspace::WorkspaceId::new(),
     };
     TerminalAgentSnapshot::starting(
         TerminalAgentRunId::new(
             service,
-            minipi_domain::workspace::WorkspaceTerminalId::new(),
+            octarium_domain::workspace::WorkspaceTerminalId::new(),
             1,
         ),
         workspace,

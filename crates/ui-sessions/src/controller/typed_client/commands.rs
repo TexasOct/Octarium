@@ -1,7 +1,7 @@
 //! Original command handles survive observation resynchronization.
 use std::collections::{HashMap, VecDeque};
 
-use minipi_api::{
+use octarium_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestId,
     RequestPoll, ServiceId, SessionKey, Wake, WorkspaceKey,
     identity::{PreparationToken, RuntimeLease},
@@ -20,11 +20,11 @@ pub(in crate::controller) enum CommandOwner {
     Settings(SessionKey),
     ClearQueue(RuntimeLease),
     StopWork(RuntimeLease),
-    RecoveryAck(minipi_api::commands::QueueRecoveryKey),
+    RecoveryAck(octarium_api::commands::QueueRecoveryKey),
     QueueItem {
         lease: RuntimeLease,
-        item: minipi_api::identity::QueueItemId,
-        action: minipi_api::commands::QueueItemAction,
+        item: octarium_api::identity::QueueItemId,
+        action: octarium_api::commands::QueueItemAction,
     },
     Release(RuntimeLease),
     PrepareClose(SessionKey),
@@ -38,11 +38,11 @@ pub(in crate::controller) enum CommandOwner {
     Permission(RuntimeLease),
     Inspection {
         lease: RuntimeLease,
-        request: minipi_domain::session::subagents::SubagentInspectionRequest,
+        request: octarium_domain::session::subagents::SubagentInspectionRequest,
     },
     Steering {
         lease: RuntimeLease,
-        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
     },
     CancelInspection(RuntimeLease),
     ObservationRefresh(RuntimeLease),
@@ -390,7 +390,7 @@ impl CommandOwner {
             Command::DecidePermission { lease, .. } => Self::Permission(lease.clone()),
             Command::InspectSubagentObservation { lease, request } => Self::Inspection {
                 lease: lease.clone(),
-                request: minipi_domain::session::subagents::SubagentInspectionRequest::Observation(
+                request: octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
                     request.clone(),
                 ),
             },
@@ -522,7 +522,7 @@ impl CommandOwner {
                 Self::Inspection {
                     lease: expected,
                     request:
-                        minipi_domain::session::subagents::SubagentInspectionRequest::Observation(
+                        octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
                             original,
                         ),
                 },
@@ -544,14 +544,14 @@ impl CommandOwner {
                 validate_lease(service, &receipt.lease)?;
             }
             (Self::ClearQueue(expected), CommandResult::QueueControlled(receipt))
-                if receipt.kind == minipi_api::QueueControlKind::ClearQueue
+                if receipt.kind == octarium_api::QueueControlKind::ClearQueue
                     && request == &receipt.request =>
             {
                 expected.validate_current(&receipt.lease)?;
                 validate_request(service, &receipt.operation)?;
             }
             (Self::StopWork(expected), CommandResult::QueueControlled(receipt))
-                if receipt.kind == minipi_api::QueueControlKind::StopWork
+                if receipt.kind == octarium_api::QueueControlKind::StopWork
                     && request == &receipt.request =>
             {
                 expected.validate_current(&receipt.lease)?;

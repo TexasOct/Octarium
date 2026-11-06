@@ -144,7 +144,7 @@ fn output_bounds(key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
 fn rendered_output_document(
     panel: &Entity<SessionPanel>,
     cx: &VisualTestContext,
-) -> minipi_ui_text::TextDocument {
+) -> octarium_ui_text::TextDocument {
     panel.read_with(cx, |panel, _| {
         let projection = panel.transcript.presentation.borrow();
         let (index, _) = projection.source_location(1, 0).unwrap();
@@ -393,7 +393,7 @@ fn retained_markdown_image_uses_session_loader_and_preserves_source(cx: &mut Tes
             opened.lock().unwrap().push(target.original.clone());
             true
         }));
-        panel.set_file_image_loader(Some(minipi_ui_text::image::ImageLoader::new(move |path| {
+        panel.set_file_image_loader(Some(octarium_ui_text::image::ImageLoader::new(move |path| {
             assert_eq!(path, std::path::Path::new("./shot.png"));
             Ok(bytes.clone())
         })));

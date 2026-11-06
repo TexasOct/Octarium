@@ -12,18 +12,18 @@ and test links; this index adds no behavioral requirements.
 
 | Task trigger | Start here | Boundary |
 | --- | --- | --- |
-| Process launch, concrete local Backend adapters, startup stores, native resource construction | [minipi-desktop](../../../apps/minipi-desktop/README.md) | Executable and concrete infrastructure composition |
+| Process launch, concrete local Backend adapters, startup stores, native resource construction | [octarium-desktop](../../../apps/octarium-desktop/README.md) | Executable and concrete infrastructure composition |
 | Startup publication, retained workspace selection, cross-feature callbacks, native close or paired writer retirement | [ui-app](../../../crates/ui-app/README.md) | Application policy and retained feature ownership |
 | Pane chrome, drawer selection, resize behavior, floating notices or native titlebar options | [ui-shell](../../../crates/ui-shell/README.md) | Host-supplied views, labels and emitted actions |
 | Navigator rows, dock insertion/restore, Material tabs or exact mounted close targets | [ui-workspace](../../../crates/ui-workspace/README.md) | Neutral retained layout and navigation presentation |
 
 ## Follow the composition path
 
-1. [Desktop main](../../../apps/minipi-desktop/src/main.rs) enters
-   [bootstrap](../../../apps/minipi-desktop/src/composition/bootstrap.rs), which
+1. [Desktop main](../../../apps/octarium-desktop/src/main.rs) enters
+   [bootstrap](../../../apps/octarium-desktop/src/composition/bootstrap.rs), which
    initializes Kit and themes before opening the window.
-2. [Native composition](../../../apps/minipi-desktop/src/windows/native.rs)
-   captures [agent registration](../../../apps/minipi-desktop/src/agents/registration.rs) and supplies concrete resources to the [application launch seam](../../../crates/ui-app/src/launch.rs).
+2. [Native composition](../../../apps/octarium-desktop/src/windows/native.rs)
+   captures [agent registration](../../../apps/octarium-desktop/src/agents/registration.rs) and supplies concrete resources to the [application launch seam](../../../crates/ui-app/src/launch.rs).
 3. [AppView](../../../crates/ui-app/src/app.rs) retains Shell and Settings, adopts
    startup resources, and coordinates selected and resident workspace features.
 4. [ShellView](../../../crates/ui-shell/src/view.rs) mounts supplied slots;

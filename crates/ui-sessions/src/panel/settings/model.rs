@@ -87,11 +87,11 @@ impl SessionPanel {
             })
             .into();
         let choices: Vec<
-            minipi_component::picker::PickerChoice<PickerValue<minipi_api::commands::ModelChoice>>,
+            octarium_component::picker::PickerChoice<PickerValue<octarium_api::commands::ModelChoice>>,
         > = models
             .iter()
             .map(|model| {
-                let mut choice = minipi_component::picker::PickerChoice::new(
+                let mut choice = octarium_component::picker::PickerChoice::new(
                     format!(
                         "session-model-option-{}-{}-{}",
                         model.identity.provider.len(),
@@ -136,7 +136,7 @@ impl SessionPanel {
         self.model_picker.update(cx, |picker, cx| {
             picker.sync(choices, selected, enabled, empty, window, cx)
         });
-        let status: Option<minipi_component::picker::PickerStatus> = if loading {
+        let status: Option<octarium_component::picker::PickerStatus> = if loading {
             let text = self.text(MessageId::SessionSettingsLoading);
             Some(std::rc::Rc::new(move |_, _| {
                 div()
@@ -156,7 +156,7 @@ impl SessionPanel {
                     .text_color(MaterialTokens::current(cx).error)
                     .child(error.clone())
                     .child(
-                        minipi_component::controls::button("session-model-retry")
+                        octarium_component::controls::button("session-model-retry")
                             .label(retry.clone())
                             .on_click(move |_, _, cx| {
                                 let _ =
@@ -173,7 +173,7 @@ impl SessionPanel {
                 &MaterialTokens::current(cx),
                 label.into(),
                 detail.into(),
-                minipi_ui_composer::composer::setting_value("session-model-value", value),
+                octarium_ui_composer::composer::setting_value("session-model-value", value),
                 false,
                 status,
                 window,

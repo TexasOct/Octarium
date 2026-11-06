@@ -1,7 +1,7 @@
 //! Original UI-controller worker cases at the actual headless scheduling owner.
 use std::time::Instant;
 
-use minipi_agent_protocol::RecordedSelection;
+use octarium_agent_protocol::RecordedSelection;
 
 use super::{Arc, Duration, Harness};
 use crate::{
@@ -237,7 +237,7 @@ fn settings_setter_waits_out_internal_runtime_lock_before_admission() {
         mut service, _root, ..
     } = probe;
     let worker = std::thread::spawn(move || {
-        service.send_settings_setter(&id, minipi_agent_protocol::SessionIntent::ReadSelection)
+        service.send_settings_setter(&id, octarium_agent_protocol::SessionIntent::ReadSelection)
     });
     std::thread::sleep(Duration::from_millis(20));
     assert!(

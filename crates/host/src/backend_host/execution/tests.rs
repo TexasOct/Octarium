@@ -1,5 +1,5 @@
-use minipi_agent_protocol::RecordedSelection;
-use minipi_api::BackendId;
+use octarium_agent_protocol::RecordedSelection;
+use octarium_api::BackendId;
 use serde_json::json;
 
 use super::*;
@@ -21,10 +21,10 @@ impl RuntimeAdapter for Runtime {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
+        request: octarium_agent_protocol::AgentLaunchRequest,
     ) -> std::result::Result<
-        minipi_agent_protocol::AgentStartResult,
-        minipi_agent_protocol::AgentStartError,
+        octarium_agent_protocol::AgentStartResult,
+        octarium_agent_protocol::AgentStartError,
     > {
         let native = crate::test_support::native_identity(&request);
         let root = request
@@ -45,8 +45,8 @@ impl RuntimeAdapter for Runtime {
             }
             Ok(generation)
         })()
-        .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
-        .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
+        .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
+        .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",
             reason: "unknown",
@@ -55,17 +55,17 @@ impl RuntimeAdapter for Runtime {
     fn send(
         &mut self,
         _: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> std::result::Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> std::result::Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         let command = crate::pi::agent::commands::encode_intent(command)?;
 
         self.0.lock().unwrap().commands.push(command);
-        Ok(minipi_agent_protocol::Receipt::new("original-request"))
+        Ok(octarium_agent_protocol::Receipt::new("original-request"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> std::result::Result<(), RuntimeCommandError> {
         panic!("test does not answer extensions")
     }
@@ -134,7 +134,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     let raw = root.parent().unwrap().join("missing/../sessions");
     assert_eq!(
         first
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(raw.to_path_buf()),
@@ -147,7 +147,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     );
     assert!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -164,7 +164,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     );
     assert_eq!(
         first
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -182,7 +182,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     ));
     assert!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -195,7 +195,7 @@ fn unsaved_aliases_reserve_once_and_keep_the_raw_start_directory() {
     first.poll();
     assert_eq!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -231,11 +231,11 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     let (mut first, first_trace) = runtime(&reservations);
     let (mut second, second_trace) = runtime(&reservations);
     first
-        .start(minipi_agent_protocol::AgentLaunchRequest {
+        .start(octarium_agent_protocol::AgentLaunchRequest {
             session: id.clone(),
             workspace: project.to_path_buf(),
             storage_root: Some(root.to_path_buf()),
-            resume: Some(minipi_agent_protocol::NativeSessionRef::file(&file)),
+            resume: Some(octarium_agent_protocol::NativeSessionRef::file(&file)),
             selection: RecordedSelection::default(),
         })
         .unwrap();
@@ -245,11 +245,11 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     ] {
         assert!(
             second
-                .start(minipi_agent_protocol::AgentLaunchRequest {
+                .start(octarium_agent_protocol::AgentLaunchRequest {
                     session: id.clone(),
                     workspace: project.to_path_buf(),
                     storage_root: Some(directory.to_path_buf()),
-                    resume: Some(minipi_agent_protocol::NativeSessionRef::file(&source)),
+                    resume: Some(octarium_agent_protocol::NativeSessionRef::file(&source)),
                     selection: RecordedSelection::default(),
                 })
                 .is_err()
@@ -258,11 +258,11 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     first.stop(&id, Duration::from_millis(1));
     assert!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(other_root.to_path_buf()),
-                resume: Some(minipi_agent_protocol::NativeSessionRef::file(&hardlink)),
+                resume: Some(octarium_agent_protocol::NativeSessionRef::file(&hardlink)),
                 selection: RecordedSelection::default(),
             })
             .is_err()
@@ -272,11 +272,11 @@ fn saved_symlinks_and_hardlinks_stay_reserved_until_physical_io_drains() {
     first.poll();
     assert_eq!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(other_root.to_path_buf()),
-                resume: Some(minipi_agent_protocol::NativeSessionRef::file(&hardlink)),
+                resume: Some(octarium_agent_protocol::NativeSessionRef::file(&hardlink)),
                 selection: RecordedSelection::default(),
             })
             .unwrap()
@@ -306,11 +306,11 @@ fn invalid_or_foreign_saved_headers_refuse_before_process_admission() {
         std::fs::write(&file, &bytes).unwrap();
         assert!(
             runtime
-                .start(minipi_agent_protocol::AgentLaunchRequest {
+                .start(octarium_agent_protocol::AgentLaunchRequest {
                     session: id.clone(),
                     workspace: project.to_path_buf(),
                     storage_root: Some(root.to_path_buf()),
-                    resume: Some(minipi_agent_protocol::NativeSessionRef::file(&file)),
+                    resume: Some(octarium_agent_protocol::NativeSessionRef::file(&file)),
                     selection: RecordedSelection::default(),
                 })
                 .is_err()
@@ -329,7 +329,7 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
     trace.lock().unwrap().fail_start = true;
     assert!(
         runtime
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -361,7 +361,7 @@ fn failed_admission_and_replacement_generation_cannot_receive_or_be_stopped() {
     trace.lock().unwrap().fail_start = false;
     assert_eq!(
         runtime
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(root.to_path_buf()),
@@ -402,7 +402,7 @@ fn exhausted_execution_identity_refuses_without_a_process_or_directory() {
     for _ in 0..2 {
         assert!(
             runtime
-                .start(minipi_agent_protocol::AgentLaunchRequest {
+                .start(octarium_agent_protocol::AgentLaunchRequest {
                     session: id.clone(),
                     workspace: project.to_path_buf(),
                     storage_root: Some(root.to_path_buf()),
@@ -426,7 +426,7 @@ fn relative_directory_uses_process_workspace_and_preserves_raw_arguments() {
     let raw = Path::new("missing/../relative-sessions");
     assert_eq!(
         first
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(raw.to_path_buf()),
@@ -439,7 +439,7 @@ fn relative_directory_uses_process_workspace_and_preserves_raw_arguments() {
     );
     assert!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(project.join("relative-sessions").to_path_buf()),
@@ -467,11 +467,11 @@ fn explicit_saved_source_survives_a_changed_creation_directory_policy() {
     let creation = dir.path().join("new-unsaved-session-store");
     assert_eq!(
         first
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id.clone(),
                 workspace: project.to_path_buf(),
                 storage_root: Some(creation.to_path_buf()),
-                resume: Some(minipi_agent_protocol::NativeSessionRef::file(&file)),
+                resume: Some(octarium_agent_protocol::NativeSessionRef::file(&file)),
                 selection: RecordedSelection::default(),
             })
             .unwrap()
@@ -480,18 +480,18 @@ fn explicit_saved_source_survives_a_changed_creation_directory_policy() {
     );
     assert!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: id,
                 workspace: project.to_path_buf(),
                 storage_root: Some(old.to_path_buf()),
-                resume: Some(minipi_agent_protocol::NativeSessionRef::file(&file)),
+                resume: Some(octarium_agent_protocol::NativeSessionRef::file(&file)),
                 selection: RecordedSelection::default(),
             })
             .is_err()
     );
     assert!(
         second
-            .start(minipi_agent_protocol::AgentLaunchRequest {
+            .start(octarium_agent_protocol::AgentLaunchRequest {
                 session: SessionId::new("original-session"),
                 workspace: project.to_path_buf(),
                 storage_root: Some(old.to_path_buf()),

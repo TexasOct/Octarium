@@ -13,7 +13,7 @@ impl Render for Harness {
         div().child(super::dot(
             "activity",
             "工作中",
-            minipi_ui_theme::MaterialTokens::current(cx).tertiary,
+            octarium_ui_theme::MaterialTokens::current(cx).tertiary,
             self.pulse,
         ))
     }

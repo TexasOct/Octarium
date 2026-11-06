@@ -13,7 +13,7 @@ use gpui_kit::{
     component::{Icon, IconName, Sizable as _, StyledExt as _},
     div, rems,
 };
-use minipi_ui_theme::{MaterialTokens, shape, spacing};
+use octarium_ui_theme::{MaterialTokens, shape, spacing};
 
 /// A tile/open/remove callback owned by the feature.
 pub type AttachmentAction = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -157,7 +157,7 @@ impl AttachmentRail {
                 }
             }
             let remove =
-                minipi_component::controls::overlay_icon_action(item.remove_id, item.remove_label)
+                octarium_component::controls::overlay_icon_action(item.remove_id, item.remove_label)
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
                         (item.on_remove)(window, cx);

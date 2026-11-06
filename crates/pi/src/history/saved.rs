@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use minipi_domain::session::history::{HistoryBatch, SessionEntryKind};
+use octarium_domain::session::history::{HistoryBatch, SessionEntryKind};
 use serde_json::Value;
 
 use super::{HistoryBatchWire, SessionHeaderWire, entry::decode_history_wire};
@@ -29,7 +29,7 @@ pub struct RecordedSelection {
 pub struct SavedHistory {
     pub batch: HistoryBatch,
     pub selection: RecordedSelection,
-    pub observation: Box<minipi_domain::session::subagents::observation::RetainedObservation>,
+    pub observation: Box<octarium_domain::session::subagents::observation::RetainedObservation>,
 }
 
 pub fn read_saved_history(path: &Path, expected: &SessionId) -> Result<SavedHistory> {
@@ -161,7 +161,7 @@ pub(crate) fn hydrate_records(
                 selection.thinking = Some(ThinkingLevel::from(level.clone()));
             }
             SessionEntryKind::Message(message)
-                if message.role == minipi_domain::session::message::MessageRole::Assistant
+                if message.role == octarium_domain::session::message::MessageRole::Assistant
                     && message.raw["api"].as_str() != Some("pi-virtual") =>
             {
                 if let (Some(provider), Some(id)) = (

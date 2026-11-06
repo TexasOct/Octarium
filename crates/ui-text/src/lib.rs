@@ -1,4 +1,4 @@
-pub use minipi_ui_theme as theme;
+pub use octarium_ui_theme as theme;
 pub mod ansi;
 mod document;
 pub use document::TextDocument;
@@ -12,9 +12,9 @@ pub use retained_text::render as render_plain;
 fn init_themed_app(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_component::settings::init(cx);
+        octarium_component::settings::init(cx);
         theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_component::selection::register(cx);
     });
 }
 

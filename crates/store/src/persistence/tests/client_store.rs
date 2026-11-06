@@ -8,8 +8,8 @@
 
 use std::{fs, time::Duration};
 
-use minipi_api::BackendId;
-use minipi_domain::settings::appearance::{AppearancePreference, ThemePreset};
+use octarium_api::BackendId;
+use octarium_domain::settings::appearance::{AppearancePreference, ThemePreset};
 use tempfile::tempdir;
 
 use super::*;
@@ -24,7 +24,7 @@ fn backend_id() -> BackendId {
 
 #[test]
 fn fonts_default_on_old_documents_and_coalesce_without_erasing_other_preferences() {
-    use minipi_domain::settings::fonts::{FontPreferences, FontTarget};
+    use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
 
     use crate::persistence::ClientPreferenceCoordinator;
     let dir = tempdir().unwrap();
@@ -77,7 +77,7 @@ fn fonts_default_on_old_documents_and_coalesce_without_erasing_other_preferences
 
 #[test]
 fn invalid_font_patch_preserves_the_activated_document() {
-    use minipi_domain::settings::fonts::FontPreferences;
+    use octarium_domain::settings::fonts::FontPreferences;
     let dir = tempdir().unwrap();
     let (store, _, client_path, _) = activated(dir.path());
     let before = fs::read(&client_path).unwrap();
@@ -231,7 +231,7 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
             fs::create_dir(&root_b).unwrap();
             let b = add_project(
                 &mut source,
-                minipi_domain::workspace::ProjectMetadata {
+                octarium_domain::workspace::ProjectMetadata {
                     id: ProjectId::from_persisted_path(&root_b.canonicalize().unwrap()).unwrap(),
                     display_name: "B retained".into(),
                     description: None,
@@ -292,7 +292,7 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
                 replacement.name = "Replacement definition".into();
                 replacement
                     .session_ids
-                    .push(minipi_domain::SessionId::new("replacement-owned"));
+                    .push(octarium_domain::SessionId::new("replacement-owned"));
                 registry.update_workspace(replacement).unwrap();
             } else if mutation != 3 {
                 let mut changed = original.clone();
@@ -367,7 +367,7 @@ fn captured_client_removal_original_receipt_refuses_real_mutation_without_replay
 
 #[test]
 fn scoped_removal_flush_prunes_only_affected_refs_before_registry_deletion() {
-    use minipi_domain::workspace::ProjectMetadata;
+    use octarium_domain::workspace::ProjectMetadata;
 
     use crate::persistence::{ClientPreferenceCoordinator, ClientStateV4, ClientWorkspaceRemoval};
     let dir = tempdir().unwrap();
@@ -561,7 +561,7 @@ fn activated(
 /// page produces once its first prompt resolves the workspace name.
 fn add_project(
     state: &mut UiStateV3,
-    project: minipi_domain::workspace::ProjectMetadata,
+    project: octarium_domain::workspace::ProjectMetadata,
     name: &str,
 ) -> WorkspaceId {
     let project_id = project.id.clone();
@@ -569,7 +569,7 @@ fn add_project(
     state.create_workspace(&project_id, name.into()).unwrap()
 }
 fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
-    use minipi_domain::{
+    use octarium_domain::{
         SessionId,
         workspace::{ProjectMetadata, WorkspaceDefinition},
     };
@@ -623,7 +623,7 @@ fn rich_v3(root: &std::path::Path) -> (UiStateV3, WorkspaceId, ProjectId) {
 
 #[test]
 fn old_client_view_decode_defaults_and_additive_roundtrip_preserve_other_owners() {
-    use minipi_domain::settings::syntax::{SyntaxThemePatch, SyntaxThemePreferences};
+    use octarium_domain::settings::syntax::{SyntaxThemePatch, SyntaxThemePreferences};
     let dir = tempdir().unwrap();
     let (store, paths, client_path, legacy) = activated(dir.path());
     let backend_before = fs::read(paths.backend_state_path("gen-one")).unwrap();
@@ -682,7 +682,7 @@ fn old_client_view_decode_defaults_and_additive_roundtrip_preserve_other_owners(
 
 #[test]
 fn syntax_file_navigation_snapshot_and_legacy_preferences_coalesce_in_both_orders() {
-    use minipi_domain::{
+    use octarium_domain::{
         settings::syntax::{SyntaxThemePatch, SyntaxThemePreferences},
         workspace::{ProjectMetadata, WorkspaceFileId},
     };
@@ -848,7 +848,7 @@ fn syntax_file_navigation_snapshot_and_legacy_preferences_coalesce_in_both_order
 
 #[test]
 fn invalid_stored_view_preferences_never_hydrate_or_overwrite_original_bytes() {
-    use minipi_domain::settings::syntax::SyntaxThemePatch;
+    use octarium_domain::settings::syntax::SyntaxThemePatch;
     let dir = tempdir().unwrap();
     let (store, paths, client_path, legacy) = activated(dir.path());
     let valid: serde_json::Value =
@@ -1014,7 +1014,7 @@ fn external_editor_language_patch_roundtrips_in_its_owning_workspace() {
 
 #[test]
 fn view_worker_failure_is_retained_and_can_retry_without_changing_invalid_bytes() {
-    use minipi_domain::settings::syntax::SyntaxThemePatch;
+    use octarium_domain::settings::syntax::SyntaxThemePatch;
 
     use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
     let dir = tempdir().unwrap();
@@ -1069,7 +1069,7 @@ fn view_worker_failure_is_retained_and_can_retry_without_changing_invalid_bytes(
 fn filesystem_view_write_failure_preserves_all_addressed_bytes_and_reports_failure() {
     use std::os::unix::fs::PermissionsExt;
 
-    use minipi_domain::settings::syntax::SyntaxThemePatch;
+    use octarium_domain::settings::syntax::SyntaxThemePatch;
 
     use crate::persistence::{ClientPreferenceCoordinator, PersistenceEvent};
     // A root process bypasses directory write permissions. This control is

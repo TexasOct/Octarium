@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use minipi_api::{
+use octarium_api::{
     Backend, BackendError, BackendHandle, BackendId, BackendSnapshot, Cancellation, Capabilities,
     Command, CommandResult, ErrorCode, LocalLifetimePolicy, Query, QueryResult, RequestHandle,
     RequestId, ServiceId, SessionKey, SnapshotSubscription, Wake, WorkspaceKey,
@@ -40,7 +40,7 @@ fn d_late_empty_caption_occurrences_survive_ack_retry_and_resnapshot(cx: &mut Te
 }
 
 fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
-    use minipi_api::commands::{PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot};
+    use octarium_api::commands::{PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot};
 
     use super::super::typed_client::tests::CommandBackend;
     use crate::domain::session::{DraftMode, PromptImage};
@@ -238,7 +238,7 @@ fn prompt_terminal_receipts_restore_exact_payloads_without_losing_later_edits(
         original.completion.complete(Err(error.clone())).unwrap();
         drain_all(&probe, cx);
         assert!(
-            matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(actual)) if actual.code == error.code && actual.detail == error.detail)
+            matches!(observer.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(actual)) if actual.code == error.code && actual.detail == error.detail)
         );
         resource.read_with(cx, |r, _| {
             assert_eq!(r.drafts().prompt, "later edit\n\nexact draft\n");
@@ -315,7 +315,7 @@ fn replacement_queue_full_keeps_original_observer_and_later_draft(cx: &mut TestA
     original
         .completion
         .complete(Ok(CommandResult::Delivered(
-            minipi_api::commands::DeliveryReceipt {
+            octarium_api::commands::DeliveryReceipt {
                 lease: backend.lease(&id.0, 41),
                 request: original.completion.id().clone(),
                 prompt_version: Some(1),
@@ -325,7 +325,7 @@ fn replacement_queue_full_keeps_original_observer_and_later_draft(cx: &mut TestA
     drain_all(&probe, cx);
     assert!(matches!(
         observer.try_poll().unwrap(),
-        minipi_api::RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
+        octarium_api::RequestPoll::Ready(Ok(CommandResult::Delivered(_)))
     ));
     assert_eq!(
         resource.read_with(cx, |r, _| r.drafts().prompt.clone()),
@@ -403,7 +403,7 @@ fn replacement_closed_keeps_original_receipt_and_later_image_draft(cx: &mut Test
         .unwrap();
     drain_all(&probe, cx);
     assert!(
-        matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
+        matches!(observer.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
     );
     resource.read_with(cx, |r, _| {
         assert_eq!(r.drafts().prompt, "later replacement\n\noriginal");
@@ -506,11 +506,11 @@ fn mixed_slot_overlap_permutations_keep_the_original_slot_until_actual_adoption(
             assert_eq!(original.completion.id(), observer.id());
             assert!(matches!(
                 observer.try_poll().unwrap(),
-                minipi_api::RequestPoll::Pending
+                octarium_api::RequestPoll::Pending
             ));
             assert!(
                 matches!(&original.payload, Command::PromptWithImages { mode, text, images, .. }
-                    if *mode == [minipi_api::commands::PromptMode::Prompt, minipi_api::commands::PromptMode::FollowUp, minipi_api::commands::PromptMode::Steer][original_slot]
+                    if *mode == [octarium_api::commands::PromptMode::Prompt, octarium_api::commands::PromptMode::FollowUp, octarium_api::commands::PromptMode::Steer][original_slot]
                         && text == "original" && images.as_slice() == std::slice::from_ref(&original_image))
             );
             probe
@@ -556,7 +556,7 @@ fn mixed_slot_overlap_permutations_keep_the_original_slot_until_actual_adoption(
             if completion_first {
                 original.completion.complete(Err(refusal.clone())).unwrap();
                 assert!(
-                    matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
+                    matches!(observer.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
                 );
                 // Exercise normal adoption while this exact ready receipt is
                 // held, so the overlap still sees its original UI owner.
@@ -564,7 +564,7 @@ fn mixed_slot_overlap_permutations_keep_the_original_slot_until_actual_adoption(
             } else {
                 assert!(matches!(
                     observer.try_poll().unwrap(),
-                    minipi_api::RequestPoll::Pending
+                    octarium_api::RequestPoll::Pending
                 ));
             }
             resource.read_with(cx, |r, _| {
@@ -640,7 +640,7 @@ fn mixed_slot_overlap_permutations_keep_the_original_slot_until_actual_adoption(
                 });
             }
             assert!(
-                matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
+                matches!(observer.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::SynchronizationFailed)
             );
             assert_eq!(
                 resource.read_with(cx, |r, _| [
@@ -700,7 +700,7 @@ fn identical_prompt_observer_tail_cannot_clear_later_same_caption_image_edit(
     assert_ne!(old.completion.id(), latest.completion.id());
     let receipt = |request| {
         Ok(CommandResult::Delivered(
-            minipi_api::commands::DeliveryReceipt {
+            octarium_api::commands::DeliveryReceipt {
                 lease: backend.lease(&id.0, 41),
                 request,
                 prompt_version: Some(7),
@@ -785,7 +785,7 @@ fn pending_prompt_cannot_supersede_a_different_delivery_slot(cx: &mut TestAppCon
     drain_all(&probe, cx);
     assert!(matches!(
         observer.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     assert_eq!(
         probe
@@ -807,7 +807,7 @@ fn pending_prompt_cannot_supersede_a_different_delivery_slot(cx: &mut TestAppCon
         .unwrap();
     drain_all(&probe, cx);
     assert!(
-        matches!(observer.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+        matches!(observer.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
     );
     resource.read_with(cx, |r, _| {
         assert_eq!(r.drafts().prompt, "original slot");
@@ -883,7 +883,7 @@ fn pending_follow_up_after_settlement_refuses_prompt_overlap_and_recovers_origin
     );
     assert!(matches!(
         observer.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     original
         .completion
@@ -912,7 +912,7 @@ fn pending_follow_up_after_settlement_refuses_prompt_overlap_and_recovers_origin
 fn d_fresh_stop_reports_retained_reconciliation_and_abort_errors_without_new_clear(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::commands::QueueRecoveryKey;
+    use octarium_api::commands::QueueRecoveryKey;
 
     use super::super::typed_client::tests::CommandBackend;
     for failure in [0, 1, 2] {
@@ -984,7 +984,7 @@ fn d_fresh_stop_reports_retained_reconciliation_and_abort_errors_without_new_cle
 fn d_unknown_tail_recovery_is_adopted_once_without_replaying_accepted_prefix(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::{
+    use octarium_api::{
         commands::{
             PromptMode, QueueItemAction, QueueItemDisposition, QueueItemReceipt, QueuePayload,
         },
@@ -1013,7 +1013,7 @@ fn d_unknown_tail_recovery_is_adopted_once_without_replaying_accepted_prefix(
     .unwrap();
     backend.mutate_session(&id, |s| {
         s.runtime = crate::domain::RuntimeState::Running;
-        s.queue = vec![minipi_api::snapshots::QueueItemSnapshot {
+        s.queue = vec![octarium_api::snapshots::QueueItemSnapshot {
             item: item.clone(),
             mode: PromptMode::Steer,
             text: "delete".into(),
@@ -1040,7 +1040,7 @@ fn d_unknown_tail_recovery_is_adopted_once_without_replaying_accepted_prefix(
         matches!(&original.payload, Command::ChangeQueueItem { item: actual, lease: actual_lease, action: QueueItemAction::Delete } if actual == &item && actual_lease == &lease)
     );
     backend.mutate_session(&id, |s| {
-        s.queue = vec![minipi_api::snapshots::QueueItemSnapshot {
+        s.queue = vec![octarium_api::snapshots::QueueItemSnapshot {
             item: flight.clone(),
             mode: PromptMode::FollowUp,
             text: oracle["flight"]["text"].as_str().unwrap().into(),
@@ -1186,7 +1186,7 @@ fn d_unknown_tail_recovery_is_adopted_once_without_replaying_accepted_prefix(
 
 #[gpui_kit::test]
 fn typed_queue_canonical_recovery_survives_both_stop_receipt_orders(cx: &mut TestAppContext) {
-    use minipi_api::{
+    use octarium_api::{
         commands::{
             PromptMode, QueueControlKind, QueueControlReceipt, QueueItemAction,
             QueueItemDisposition, QueueItemReceipt, QueuePayload,
@@ -1223,7 +1223,7 @@ fn typed_queue_canonical_recovery_survives_both_stop_receipt_orders(cx: &mut Tes
                     } else {
                         crate::domain::RuntimeState::Running
                     };
-                    snapshot.queue = vec![minipi_api::snapshots::QueueItemSnapshot {
+                    snapshot.queue = vec![octarium_api::snapshots::QueueItemSnapshot {
                         item: item.clone(),
                         mode: PromptMode::FollowUp,
                         text: " \nsame\n\t".into(),
@@ -1299,7 +1299,7 @@ fn typed_queue_canonical_recovery_survives_both_stop_receipt_orders(cx: &mut Tes
                     clear: if unknown {
                         Err(error)
                     } else {
-                        Ok(minipi_api::QueuedText {
+                        Ok(octarium_api::QueuedText {
                             follow_up: vec![" \nsame\n\t".into(), " \nsame\n\t".into()],
                             follow_up_images: vec![image.clone(), image.clone()],
                             ..Default::default()
@@ -1360,7 +1360,7 @@ fn typed_queue_rejects_another_sessions_target_before_admission(cx: &mut TestApp
     drain_all(&probe, visual);
     let foreign_lease = backend.lease("another-session", 41);
     let target = QueueTarget {
-        item: Some(minipi_api::identity::QueueItemId::new(
+        item: Some(octarium_api::identity::QueueItemId::new(
             foreign_lease,
             std::num::NonZeroU64::new(1).unwrap(),
         )),
@@ -1819,7 +1819,7 @@ fn closed_and_dropped_observation_preserve_original_work_and_late_wakes_are_harm
         .unwrap();
     assert!(matches!(
         handle.try_poll().unwrap(),
-        minipi_api::RequestPoll::Ready(Ok(_))
+        octarium_api::RequestPoll::Ready(Ok(_))
     ));
     assert_eq!(backend.queries.load(Ordering::SeqCst), 1);
 }
@@ -2035,7 +2035,7 @@ fn overflow_atomic_resync_and_zero_budget_leave_retained_client_state_in_place(
 
 #[gpui_kit::test]
 fn typed_close_cancellation_waits_for_the_original_preparation(cx: &mut TestAppContext) {
-    use minipi_api::identity::PreparationToken;
+    use octarium_api::identity::PreparationToken;
 
     use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
@@ -2078,8 +2078,8 @@ fn typed_close_cancellation_waits_for_the_original_preparation(cx: &mut TestAppC
         assert!(!cancellations.is_empty());
         assert!(cancellations.iter().all(|(request, phase, cancellation)| {
             request == preparation.completion.id()
-                && *phase == minipi_api::requests::RequestPhase::Executing
-                && *cancellation == minipi_api::Cancellation::OutcomeUncertain
+                && *phase == octarium_api::requests::RequestPhase::Executing
+                && *cancellation == octarium_api::Cancellation::OutcomeUncertain
         }));
     }
     let token = PreparationToken {
@@ -2126,7 +2126,7 @@ fn typed_close_cancellation_waits_for_the_original_preparation(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn typed_close_commit_survives_on_close_and_removes_only_after_receipt(cx: &mut TestAppContext) {
-    use minipi_api::identity::PreparationToken;
+    use octarium_api::identity::PreparationToken;
 
     use super::super::typed_client::tests::CommandBackend;
     let backend = CommandBackend::new(8);
@@ -2204,7 +2204,7 @@ fn typed_close_commit_survives_on_close_and_removes_only_after_receipt(cx: &mut 
 fn typed_close_preserves_uncertain_effects_and_recovers_only_from_original_refusal(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::identity::PreparationToken;
+    use octarium_api::identity::PreparationToken;
 
     use super::super::typed_client::tests::CommandBackend;
     for original_refusal in [false, true] {
@@ -2325,7 +2325,7 @@ fn typed_close_preserves_uncertain_effects_and_recovers_only_from_original_refus
 
 #[gpui_kit::test]
 fn typed_backend_opening_keeps_explicit_history_provenance(cx: &mut TestAppContext) {
-    use minipi_api::commands::SessionOpenSource;
+    use octarium_api::commands::SessionOpenSource;
 
     use super::super::typed_client::tests::CommandBackend;
     for path in [
@@ -2379,7 +2379,7 @@ fn typed_backend_opening_keeps_explicit_history_provenance(cx: &mut TestAppConte
 fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_jobs(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::commands::DeliveryReceipt;
+    use octarium_api::commands::DeliveryReceipt;
 
     use super::super::{CommandFeedback, typed_client::tests::CommandBackend};
     let backend = CommandBackend::new(8);
@@ -2389,7 +2389,7 @@ fn backend_authority_opens_and_delivers_through_original_handles_without_legacy_
     assert!(!probe.controller.borrow().initial_sessions_ready());
     let opening = backend.next();
     assert!(
-        matches!(opening.payload, Command::OpenSessionAt { ref session, source: minipi_api::commands::SessionOpenSource::Pathless, .. } if session == &backend.session(&id.0))
+        matches!(opening.payload, Command::OpenSessionAt { ref session, source: octarium_api::commands::SessionOpenSource::Pathless, .. } if session == &backend.session(&id.0))
     );
     let resource = resource_entity(&probe, &id);
     let panel = probe.controller.borrow().panel(&id).unwrap().clone();
@@ -2618,7 +2618,7 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
                 feedback: None,
                 open_token,
                 initial_state: None,
-                opening_source: Ok(minipi_api::commands::SessionOpenSource::Pathless),
+                opening_source: Ok(octarium_api::commands::SessionOpenSource::Pathless),
                 opening_workspace_root,
                 history_loading: false,
                 history_loaded: false,
@@ -2717,7 +2717,7 @@ fn observation_refresh_retirement_notifies_the_original_presentation_after_recei
 fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_ownership(
     cx: &mut TestAppContext,
 ) {
-    use minipi_api::commands::{
+    use octarium_api::commands::{
         DeliveryReceipt, ExtensionAnswer, QueueControlKind, QueueControlReceipt, QueuedText,
     };
 
@@ -2776,9 +2776,9 @@ fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_o
         );
     });
     for intent in [
-        minipi_api::commands::SettingsIntent::Refresh,
-        minipi_api::commands::SettingsIntent::Retry,
-        minipi_api::commands::SettingsIntent::Thinking(minipi_api::commands::ThinkingChoice(
+        octarium_api::commands::SettingsIntent::Refresh,
+        octarium_api::commands::SettingsIntent::Retry,
+        octarium_api::commands::SettingsIntent::Thinking(octarium_api::commands::ThinkingChoice(
             "high".into(),
         )),
     ] {
@@ -2837,15 +2837,15 @@ fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_o
     });
     let lease = backend.lease(&id.0, 41);
     backend.mutate_session(&id, |snapshot| {
-        snapshot.editor_text = Some(minipi_api::snapshots::EditorTextObservation {
+        snapshot.editor_text = Some(octarium_api::snapshots::EditorTextObservation {
             lease: lease.clone(),
-            version: minipi_api::identity::EditorTextVersion::new(
+            version: octarium_api::identity::EditorTextVersion::new(
                 std::num::NonZeroU64::new(1).unwrap(),
             ),
             text: "editor 文".into(),
         });
         snapshot.extension_request_version =
-            Some(minipi_api::identity::ExtensionRequestVersion::new(
+            Some(octarium_api::identity::ExtensionRequestVersion::new(
                 std::num::NonZeroU64::new(1).unwrap(),
             ));
         snapshot.conversation.pending_extension_request = Some(super::ExtensionRequest {
@@ -2872,7 +2872,7 @@ fn backend_command_adapters_keep_images_exact_drafts_settings_queue_and_editor_o
         .unwrap();
     let answer = backend.next();
     assert!(
-        matches!(answer.payload, Command::RespondToExtension { ref lease, ref request, ref answer, .. } if lease == &backend.lease(&id.0, 41) && request == "typed-dialog" && answer == &minipi_api::commands::ExtensionAnswer::Text("  exact reply 文  ".into()))
+        matches!(answer.payload, Command::RespondToExtension { ref lease, ref request, ref answer, .. } if lease == &backend.lease(&id.0, 41) && request == "typed-dialog" && answer == &octarium_api::commands::ExtensionAnswer::Text("  exact reply 文  ".into()))
     );
     answer
         .completion
@@ -2987,7 +2987,7 @@ fn discovered_opening_eligibility_requires_exact_current_scoped_success() {
     client.start_catalog(4).unwrap();
     let pending = backend.admitted();
     client
-        .accept_event(minipi_api::events::Event {
+        .accept_event(octarium_api::events::Event {
             cursor: EventCursor {
                 service: backend.service.clone(),
                 revision: 1,

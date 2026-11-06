@@ -6,7 +6,7 @@ use gpui_kit::{
     base::input::{EditorState, InputEvent},
 };
 pub mod batch;
-pub use minipi_ui_text::markdown::{FileOpenHost, FileOpenSink};
+pub use octarium_ui_text::markdown::{FileOpenHost, FileOpenSink};
 mod image;
 mod language;
 mod preview;
@@ -27,16 +27,16 @@ pub struct FilesPanelCopy {
 }
 impl FilesPanelCopy {
     /// Resolve the editor footer copy for one language.
-    pub fn localized(locale: minipi_domain::settings::locale::SupportedLocale) -> Self {
-        use minipi_i18n::message::MessageId;
-        let mut i18n = minipi_i18n::I18n::new(locale);
+    pub fn localized(locale: octarium_domain::settings::locale::SupportedLocale) -> Self {
+        use octarium_i18n::message::MessageId;
+        let mut i18n = octarium_i18n::I18n::new(locale);
         Self {
             save: i18n.tr(MessageId::FileSave, &[]),
             source: i18n.tr(MessageId::FileShowSource, &[]),
             preview: i18n.tr(MessageId::FileShowPreview, &[]),
             search: FilesSearchCopy::localized(locale),
             status: std::rc::Rc::new(move |status| {
-                use minipi_i18n::message::MessageId;
+                use octarium_i18n::message::MessageId;
 
                 use crate::client::EditorStatus;
                 let id = match status {
@@ -49,7 +49,7 @@ impl FilesPanelCopy {
                     EditorStatus::Unsupported { .. } => MessageId::FileStatusUnsupported,
                     EditorStatus::Failed { .. } => MessageId::FileStatusFailed,
                 };
-                minipi_i18n::I18n::new(locale).tr(id, &[])
+                octarium_i18n::I18n::new(locale).tr(id, &[])
             }),
         }
     }
@@ -119,21 +119,21 @@ pub struct RetainedEditor {
     pending_focus: Option<Option<gpui_kit::FocusHandle>>,
     file_label: String,
     panel_copy: FilesPanelCopy,
-    syntax: Option<minipi_ui_syntax::EditorSyntax>,
-    syntax_dispatch: Option<Arc<dyn minipi_ui_syntax::SyntaxDispatch>>,
+    syntax: Option<octarium_ui_syntax::EditorSyntax>,
+    syntax_dispatch: Option<Arc<dyn octarium_ui_syntax::SyntaxDispatch>>,
     syntax_config: Option<(
         std::path::PathBuf,
-        Entity<minipi_ui_syntax::SyntaxResources>,
-        minipi_ui_syntax::SyntaxAppearance,
+        Entity<octarium_ui_syntax::SyntaxResources>,
+        octarium_ui_syntax::SyntaxAppearance,
         Option<String>,
     )>,
 }
 
 pub(crate) struct FileLanguageControl {
-    pub choices: Vec<minipi_component::selector::Choice<Option<String>>>,
+    pub choices: Vec<octarium_component::selector::Choice<Option<String>>>,
     pub selected: Option<String>,
     pub copy: crate::surface::FilesLanguageCopy,
-    pub choose: minipi_component::selector::Choose<Option<String>>,
+    pub choose: octarium_component::selector::Choose<Option<String>>,
 }
 
 impl RetainedEditor {
@@ -255,8 +255,8 @@ impl RetainedEditor {
     pub(crate) fn configure_syntax(
         &mut self,
         owner: std::path::PathBuf,
-        registry: gpui_kit::Entity<minipi_ui_syntax::SyntaxResources>,
-        appearance: minipi_ui_syntax::SyntaxAppearance,
+        registry: gpui_kit::Entity<octarium_ui_syntax::SyntaxResources>,
+        appearance: octarium_ui_syntax::SyntaxAppearance,
         language: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -267,7 +267,7 @@ impl RetainedEditor {
 
     pub(crate) fn initial_syntax_dispatch(
         &mut self,
-        dispatch: Option<Arc<dyn minipi_ui_syntax::SyntaxDispatch>>,
+        dispatch: Option<Arc<dyn octarium_ui_syntax::SyntaxDispatch>>,
     ) {
         if self.syntax.is_none() {
             self.syntax_dispatch = dispatch;
@@ -306,7 +306,7 @@ impl RetainedEditor {
             });
         if self.syntax.is_none() {
             let syntax = if let Some(dispatch) = &self.syntax_dispatch {
-                minipi_ui_syntax::EditorSyntax::with_dispatch(
+                octarium_ui_syntax::EditorSyntax::with_dispatch(
                     registry.clone(),
                     owner.clone(),
                     language.clone(),
@@ -314,7 +314,7 @@ impl RetainedEditor {
                     dispatch.clone(),
                 )
             } else {
-                minipi_ui_syntax::EditorSyntax::new(
+                octarium_ui_syntax::EditorSyntax::new(
                     registry.clone(),
                     owner.clone(),
                     language.clone(),
@@ -577,7 +577,7 @@ impl gpui_kit::Render for RetainedEditor {
             StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
             base::Disableable as _, component::Sizable as _,
         };
-        use minipi_ui_theme::{self as theme, MaterialTokens};
+        use octarium_ui_theme::{self as theme, MaterialTokens};
         self.prepare_diagrams(window, cx);
         let tokens = MaterialTokens::current(cx);
         let read = self.policy.read();
@@ -663,7 +663,7 @@ impl gpui_kit::Render for RetainedEditor {
                     ),
             )
             .children(self.editor.as_ref().map(|_| {
-                minipi_component::controls::icon_action(
+                octarium_component::controls::icon_action(
                     "file-save",
                     gpui_kit::assets::IconName::Save,
                     self.panel_copy.save.clone(),
@@ -694,7 +694,7 @@ impl gpui_kit::Render for RetainedEditor {
         }
         if self.supports_preview() {
             header = header.child(
-                minipi_component::controls::icon_action(
+                octarium_component::controls::icon_action(
                     "file-toggle-preview",
                     if self.preview {
                         gpui_kit::assets::IconName::Code
@@ -777,7 +777,7 @@ impl gpui_kit::Render for RetainedEditor {
                                         .render(&source)
                                         .into_any_element()
                                 } else {
-                                    minipi_ui_text::markdown::render_files_preview_shared(
+                                    octarium_ui_text::markdown::render_files_preview_shared(
                                         format!("file-preview-{}", cx.entity_id()),
                                         source,
                                         &tokens,

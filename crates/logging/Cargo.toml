@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-logging"
+name              = "octarium-logging"
 version.workspace = true
 
 [dependencies]

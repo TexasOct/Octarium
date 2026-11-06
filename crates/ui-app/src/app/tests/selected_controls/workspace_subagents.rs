@@ -8,7 +8,7 @@ fn drawer_subagents_menu_acquires_the_browser_before_any_panel_is_open(cx: &mut 
     assert_empty_browser_sessions(&root, &backend, cx);
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("chrome-title").label(), Some("MiniPi"));
+        assert_eq!(window.find("chrome-title").label(), Some("Octarium"));
         assert!(window.try_find("open-subagents").is_none());
         window.click("toggle-workspace-files", cx);
         window.render_frame(cx);
@@ -72,7 +72,7 @@ fn dock_request_opens_the_subagents_card_beside_the_files_card(cx: &mut TestAppC
     poll_app(&root, cx);
     root.read_with(cx, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let key = minipi_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
+        let key = octarium_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
         let registration = features
             .registrations
             .get(&key)
@@ -116,7 +116,7 @@ fn empty_subagents_backend() -> Arc<ClosingBackend> {
         .hub
         .publish(|state| {
             state.sessions.clear();
-            minipi_api::events::BackendEvent::RegistryChanged(state.registry.clone())
+            octarium_api::events::BackendEvent::RegistryChanged(state.registry.clone())
         })
         .unwrap();
     backend
@@ -150,11 +150,11 @@ fn workspace_subagents_zero_sessions_dock_restore_and_placement_reuse(cx: &mut T
         f.poll_subagents(window, cx).unwrap();
         let browser = f.subagents.browser.as_ref().unwrap().clone();
         assert_eq!(browser.read(cx).scope(), None);
-        let key = minipi_ui_subagents::host::browser_key(f.dock.registry().scope()).unwrap();
+        let key = octarium_ui_subagents::host::browser_key(f.dock.registry().scope()).unwrap();
         assert!(f.dock.is_mounted(&f.registrations[&key], cx));
         assert!(contains_slot(
             &f.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::SubagentsBrowser,
+            &octarium_domain::workspace::WorkspaceTabKey::SubagentsBrowser,
             cx
         ));
         (browser, f.dock.capture(cx))
@@ -176,7 +176,7 @@ fn workspace_subagents_zero_sessions_dock_restore_and_placement_reuse(cx: &mut T
         assert!(report.rejected.is_empty());
         assert!(report.admission_errors.is_empty());
         f.poll_subagents(window, cx).unwrap();
-        let key = minipi_ui_subagents::host::browser_key(f.dock.registry().scope()).unwrap();
+        let key = octarium_ui_subagents::host::browser_key(f.dock.registry().scope()).unwrap();
         assert!(f.dock.is_mounted(&f.registrations[&key], cx));
         assert_eq!(
             f.subagents.browser.as_ref().unwrap().entity_id(),
@@ -215,7 +215,7 @@ fn workspace_subagents_late_discovery_from_empty_workspace_keeps_browser_and_all
         .hub
         .publish(|state| {
             state.sessions.clear();
-            minipi_api::events::BackendEvent::RegistryChanged(state.registry.clone())
+            octarium_api::events::BackendEvent::RegistryChanged(state.registry.clone())
         })
         .unwrap();
     let (root, _, cx) = mounted_app_with_empty(cx, backend.clone(), None, true);
@@ -241,7 +241,7 @@ fn workspace_subagents_late_discovery_from_empty_workspace_keeps_browser_and_all
         .hub
         .publish(|state| {
             state.sessions.push(late.clone());
-            minipi_api::events::BackendEvent::SessionChanged(late)
+            octarium_api::events::BackendEvent::SessionChanged(late)
         })
         .unwrap();
     root.update_in(cx, |root, window, cx| {
@@ -267,7 +267,7 @@ fn workspace_subagents_late_discovery_from_empty_workspace_keeps_browser_and_all
             browser.entity_id()
         );
         assert_eq!(browser.read(cx).scope(), None);
-        let id = minipi_domain::SessionId::new("anchor");
+        let id = octarium_domain::SessionId::new("anchor");
         assert_eq!(
             f.subagents.overviews[&id]
                 .read(cx)
@@ -332,7 +332,7 @@ fn workspace_subagents_browser_survives_retiring_former_anchor(cx: &mut TestAppC
         assert!(
             !f.subagents
                 .overviews
-                .contains_key(&minipi_domain::SessionId::new("anchor"))
+                .contains_key(&octarium_domain::SessionId::new("anchor"))
         );
     });
 }
@@ -340,7 +340,7 @@ fn workspace_subagents_browser_survives_retiring_former_anchor(cx: &mut TestAppC
 #[gpui_kit::test]
 fn workspace_subagents_main_focus_and_placement_keep_chosen_source(cx: &mut TestAppContext) {
     let (root, browser, _, cx) = rework_browser_with_b(cx);
-    let chosen = minipi_domain::SessionId::new("B");
+    let chosen = octarium_domain::SessionId::new("B");
     browser.update(cx, |b, cx| b.select_scope(Some(chosen.clone()), cx));
     cx.run_until_parked();
     poll_app(&root, cx);
@@ -356,7 +356,7 @@ fn workspace_subagents_main_focus_and_placement_keep_chosen_source(cx: &mut Test
         );
         assert_eq!(browser.read(cx).scope(), Some(&chosen));
         f.sessions
-            .focus(&minipi_domain::SessionId::new("anchor"), cx);
+            .focus(&octarium_domain::SessionId::new("anchor"), cx);
         f.request_subagents(cx);
         f.poll_subagents(window, cx).unwrap();
         assert_eq!(
@@ -366,7 +366,7 @@ fn workspace_subagents_main_focus_and_placement_keep_chosen_source(cx: &mut Test
         assert_eq!(browser.read(cx).scope(), Some(&chosen));
         assert_eq!(
             f.sessions.read().focused(),
-            Some(&minipi_domain::SessionId::new("anchor"))
+            Some(&octarium_domain::SessionId::new("anchor"))
         );
     });
 }
@@ -385,7 +385,7 @@ fn workspace_subagents_stale_dormant_hydration_cannot_adopt_replacement_seed(
         root.selected.as_ref().unwrap().sessions.clone()
     });
     let held = sessions.read();
-    let id = minipi_domain::SessionId::new("B");
+    let id = octarium_domain::SessionId::new("B");
     browser.update(cx, |browser, cx| browser.select_scope(Some(id.clone()), cx));
     cx.run_until_parked();
     poll_app(&root, cx);
@@ -431,7 +431,7 @@ fn workspace_subagents_placement_waits_for_original_dock_close_fence(cx: &mut Te
         f.request_subagents(cx);
         f.poll_subagents(window, cx).unwrap();
         let browser = f.subagents.browser.as_ref().unwrap().clone();
-        let key = minipi_ui_subagents::host::browser_key(f.dock.registry().scope()).unwrap();
+        let key = octarium_ui_subagents::host::browser_key(f.dock.registry().scope()).unwrap();
         let registration = f.registrations[&key].clone();
         let original = f.dock.request_close(&registration, cx).unwrap();
         f.request_subagents_sidebar(cx);
@@ -444,7 +444,7 @@ fn workspace_subagents_placement_waits_for_original_dock_close_fence(cx: &mut Te
         assert!(f.dock.is_close_current(&original, cx));
         assert!(f.dock.resolve_close(
             &original,
-            minipi_ui_framework::CloseResolution::Cancelled,
+            octarium_ui_framework::CloseResolution::Cancelled,
             window,
             cx
         ));
@@ -474,14 +474,14 @@ fn workspace_subagents_fresh_owner_restores_browser_without_session_membership(
         f.open_workspace_subagents(window, cx).unwrap();
         let original = f.subagents.browser.as_ref().unwrap().entity_id();
         let saved = f.dock.capture(cx);
-        let sessions = minipi_ui_sessions::SessionsHandle::from_backend(
+        let sessions = octarium_ui_sessions::SessionsHandle::from_backend(
             backend.clone(),
             backend.workspace.clone(),
             None,
         )
         .unwrap();
-        let files = minipi_ui_files::FilesSurface::new(
-            minipi_ui_files::WorkspaceService::new(backend.workspace.workspace.clone(), |_| {
+        let files = octarium_ui_files::FilesSurface::new(
+            octarium_ui_files::WorkspaceService::new(backend.workspace.workspace.clone(), |_| {
                 Ok(vec![])
             }),
             Arc::new(Files),
@@ -495,7 +495,7 @@ fn workspace_subagents_fresh_owner_restores_browser_without_session_membership(
             sessions,
             files,
             f.navigator.clone(),
-            minipi_ui_framework::PanelRegistry::default(),
+            octarium_ui_framework::PanelRegistry::default(),
             MaterialCallbacks(std::rc::Rc::new(|_, _, _| {})),
             window,
             cx,
@@ -515,11 +515,11 @@ fn workspace_subagents_fresh_owner_restores_browser_without_session_membership(
         assert_eq!(restored.read(cx).scope(), None);
         assert!(fresh.sessions.read().open_ids().is_empty());
         assert!(fresh.sessions.read().focused().is_none());
-        let key = minipi_ui_subagents::host::browser_key(fresh.dock.registry().scope()).unwrap();
+        let key = octarium_ui_subagents::host::browser_key(fresh.dock.registry().scope()).unwrap();
         assert!(fresh.dock.is_mounted(&fresh.registrations[&key], cx));
         assert!(contains_slot(
             &fresh.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::SubagentsBrowser,
+            &octarium_domain::workspace::WorkspaceTabKey::SubagentsBrowser,
             cx
         ));
     });

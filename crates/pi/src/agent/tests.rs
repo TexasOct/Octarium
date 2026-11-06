@@ -1,4 +1,4 @@
-use minipi_agent_protocol::{AgentProfile, Capability, ToolCategory};
+use octarium_agent_protocol::{AgentProfile, Capability, ToolCategory};
 
 use super::PiAgent;
 
@@ -64,7 +64,7 @@ fn identity_registration_and_availability_never_initialize_runtime_discovery() {
 
 #[test]
 fn unprobed_missing_and_incompatible_are_distinct_availability_facts() {
-    use minipi_agent_protocol::{AgentAvailability as A, UnavailableReason as R};
+    use octarium_agent_protocol::{AgentAvailability as A, UnavailableReason as R};
 
     use crate::runtime::ResolutionError as E;
     assert_eq!(super::availability_from(None), A::Unknown);

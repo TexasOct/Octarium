@@ -8,9 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_acp::{agent, protocol::AcpAgentConfig};
-use minipi_agent_protocol::*;
-use minipi_domain::{
+use octarium_acp::{agent, protocol::AcpAgentConfig};
+use octarium_agent_protocol::*;
+use octarium_domain::{
     ConversationState, SessionId,
     session::{activity::ActivityState, conversation::ConversationPhase},
 };
@@ -143,7 +143,7 @@ fn registration_bootstrap_prompt_history_and_physical_stop_share_the_runtime_por
         events.iter().any(|e| {
             matches!(
                 e.kind,
-                AgentEvent::Session(minipi_domain::session::event::SessionEvent::AgentSettled)
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
             )
         })
     });
@@ -250,7 +250,7 @@ fn command_discovery_distinguishes_unknown_from_an_observed_empty_replacement() 
                     matches!(
                         event.kind,
                         AgentEvent::Session(
-                            minipi_domain::session::event::SessionEvent::AgentSettled
+                            octarium_domain::session::event::SessionEvent::AgentSettled
                         )
                     )
                 })
@@ -312,7 +312,7 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
         )
         .is_err()
     );
-    let image = minipi_domain::session::PromptImage {
+    let image = octarium_domain::session::PromptImage {
         mime_type: "image/png".into(),
         data: "YQ==".into(),
         display_name: Some("kept.png".into()),
@@ -324,7 +324,7 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
         events.iter().any(|event| {
             matches!(
                 event.kind,
-                AgentEvent::Session(minipi_domain::session::event::SessionEvent::AgentSettled)
+                AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
             )
         })
     });
@@ -332,11 +332,11 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
     let user = events
         .iter()
         .find_map(|event| match &event.kind {
-            AgentEvent::Session(minipi_domain::session::event::SessionEvent::EntryAppended {
+            AgentEvent::Session(octarium_domain::session::event::SessionEvent::EntryAppended {
                 entry,
             }) => match &entry.kind {
-                minipi_domain::session::history::SessionEntryKind::Message(message)
-                    if message.role == minipi_domain::session::message::MessageRole::User =>
+                octarium_domain::session::history::SessionEntryKind::Message(message)
+                    if message.role == octarium_domain::session::message::MessageRole::User =>
                 {
                     Some(message)
                 }
@@ -346,7 +346,7 @@ fn explicit_agent_targets_translate_only_the_wire_and_retire_with_the_inventory(
         })
         .unwrap();
     assert!(
-        matches!(&user.blocks[0], minipi_domain::session::message::ContentBlock::Text(text) if text == original)
+        matches!(&user.blocks[0], octarium_domain::session::message::ContentBlock::Text(text) if text == original)
     );
     assert_eq!(user.blocks.len(), 2);
     assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::CommandsChanged(inventory) if inventory.commands.is_empty())));
@@ -447,7 +447,7 @@ fn discovered_configuration_controls_use_real_receipts_and_opaque_choices() {
 
 #[test]
 fn additional_options_and_legacy_modes_complete_only_the_original_remote_receipt() {
-    use minipi_domain::session::settings::SessionOptionChange;
+    use octarium_domain::session::settings::SessionOptionChange;
     for (mode, changes) in [
         (
             "options",

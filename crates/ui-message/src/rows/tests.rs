@@ -41,7 +41,7 @@ impl Render for QuestionSizing {
 fn quiet_question_recipe_applies_both_width_tiers_without_stretching_short_content(
     cx: &mut TestAppContext,
 ) {
-    minipi_test_support::app::init_sessions_app(cx);
+    octarium_test_support::app::init_sessions_app(cx);
     let retained = Rc::new(RefCell::new(None));
     let capture = retained.clone();
     let (_, cx) = cx.add_window_view(move |window, cx| {

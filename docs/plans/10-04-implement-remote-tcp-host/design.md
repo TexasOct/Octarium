@@ -1,7 +1,7 @@
 # TCP TLS remote host
 
 ```text
-apps/minipi-server/
+apps/octarium-server/
 ├── Cargo.toml
 └── src/
     ├── main.rs
@@ -14,7 +14,7 @@ apps/minipi-server/
     ├── subscriptions.rs
     └── shutdown.rs
 crates/
-├── minipi-transport/
+├── octarium-transport/
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs
@@ -26,7 +26,7 @@ crates/
 │           ├── tls.rs
 │           ├── mux.rs
 │           └── data_connection.rs
-└── minipi-client/
+└── octarium-client/
     ├── Cargo.toml
     └── src/
         ├── lib.rs

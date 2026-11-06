@@ -25,11 +25,11 @@ fn material_constructor_emits_captured_group(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         let mut handle = WorkspaceDockHandle::from_area(area);
         use gpui_kit::AppContext as _;
-        let payload = minipi_domain::workspace::WorkspacePanelPayload::Session(
-            minipi_domain::SessionId::new("material"),
+        let payload = octarium_domain::workspace::WorkspacePanelPayload::Session(
+            octarium_domain::SessionId::new("material"),
         );
         let panel = cx.new(|cx| ResourcePanel {
-            state: minipi_ui_framework::encode_panel_state(&payload),
+            state: octarium_ui_framework::encode_panel_state(&payload),
             focus: cx.focus_handle(),
         });
         handle

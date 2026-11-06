@@ -1,4 +1,4 @@
-use minipi_domain::session::message::{ContentBlock, MessageDelta};
+use octarium_domain::session::message::{ContentBlock, MessageDelta};
 use serde_json::{Value, json};
 
 use super::MessageDeltaWire;

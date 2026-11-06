@@ -10,10 +10,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     AGENT_PANEL_NAME, AgentIdentity, SUBAGENTS_PANEL_NAME, WorkspacePanelPayload,
 };
-use minipi_i18n::message::MessageId;
+use octarium_i18n::message::MessageId;
 
 use crate::{controls::copy, *};
 
@@ -177,7 +177,7 @@ impl BasePanel for SubagentDockPanel {
         false
     }
     fn dump(&self, _: &App) -> PanelState {
-        minipi_ui_framework::encode_panel_state(&self.agent.as_ref().map_or_else(
+        octarium_ui_framework::encode_panel_state(&self.agent.as_ref().map_or_else(
             || WorkspacePanelPayload::Subagents(self.id.clone()),
             |(identity, _)| WorkspacePanelPayload::Agent {
                 session_id: self.id.clone(),
@@ -201,7 +201,7 @@ impl Panel for SubagentDockPanel {
         let bounded = self.surface.read(cx).agent_is_bounded();
         let refreshing = self.surface.read(cx).agent_refreshing();
         let has_source = self.surface.read(cx).agent_source().is_some();
-        let feedback = minipi_component::clipboard::CopyFeedback::new(
+        let feedback = octarium_component::clipboard::CopyFeedback::new(
             ("agent-source-copy", cx.entity_id()),
             window,
             cx,
@@ -302,13 +302,13 @@ impl Focusable for WorkspaceBrowserPanel {
 }
 impl BasePanel for WorkspaceBrowserPanel {
     fn panel_name(&self) -> &'static str {
-        minipi_domain::workspace::SUBAGENTS_BROWSER_PANEL_NAME
+        octarium_domain::workspace::SUBAGENTS_BROWSER_PANEL_NAME
     }
     fn closable(&self, _: &App) -> bool {
         false
     }
     fn dump(&self, _: &App) -> PanelState {
-        minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::SubagentsBrowser)
+        octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::SubagentsBrowser)
     }
 }
 impl Panel for WorkspaceBrowserPanel {

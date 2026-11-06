@@ -13,14 +13,14 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use minipi_component::selector::Selector;
-use minipi_domain::settings::{
+use octarium_component::selector::Selector;
+use octarium_domain::settings::{
     appearance::AppearancePreference,
     locale::{LocalePreference, SupportedLocale},
 };
-use minipi_i18n::{I18n, message::MessageId};
-use minipi_ui_syntax::{EditorSyntax, SyntaxAppearance, SyntaxResources};
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_syntax::{EditorSyntax, SyntaxAppearance, SyntaxResources};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 use crate::{PreferenceChange, SettingsIntent, SettingsState};
 mod appearance;
@@ -165,7 +165,7 @@ impl SettingsView {
             let close = weak.clone();
             let reset = weak.clone();
             let done = weak.clone();
-            minipi_component::dialog::surface(dialog, cx)
+            octarium_component::dialog::surface(dialog, cx)
                 .title(title)
                 .w(theme::sizing::SETTINGS_WIDTH)
                 .h(theme::sizing::SETTINGS_HEIGHT)
@@ -191,7 +191,7 @@ impl SettingsView {
                         .border_t_1()
                         .border_color(MaterialTokens::current(cx).outline_variant)
                         .child(
-                            minipi_component::controls::button("settings-reset")
+                            octarium_component::controls::button("settings-reset")
                                 .ghost()
                                 .label(reset_label)
                                 .on_click(move |_, window, cx| {
@@ -201,7 +201,7 @@ impl SettingsView {
                         )
                         .child(div().flex_1())
                         .child(
-                            minipi_component::controls::button("settings-done")
+                            octarium_component::controls::button("settings-done")
                                 .primary()
                                 .label(done_label)
                                 .on_click(move |_, window, cx| {
@@ -310,7 +310,7 @@ impl SettingsView {
                 );
                 self.select(
                     SettingsIntent::ThemePreset(
-                        minipi_domain::settings::appearance::ThemePreset::default(),
+                        octarium_domain::settings::appearance::ThemePreset::default(),
                     ),
                     window,
                     cx,
@@ -448,7 +448,7 @@ impl Render for SettingsView {
                     .hover(|field| field.bg(tokens.hover))
                     .child(
                         Styled::h(
-                            minipi_component::input::input(&search)
+                            octarium_component::input::input(&search)
                                 .small()
                                 .appearance(false),
                             px(if narrow { 32. } else { 36. }),
@@ -578,7 +578,7 @@ impl Render for SettingsView {
                 .when(narrow, |group| group.flex_1())
                 .child(
                     div().h_flex().items_center().child(category).child(
-                        minipi_component::controls::button(format!("settings-toggle-{index}"))
+                        octarium_component::controls::button(format!("settings-toggle-{index}"))
                             .ghost()
                             .icon(if expanded {
                                 IconName::ChevronDown

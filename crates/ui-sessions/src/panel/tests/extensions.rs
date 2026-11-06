@@ -1,5 +1,5 @@
 use gpui_kit::test::TestWindowExt as _;
-use minipi_api::commands::ExtensionAnswer;
+use octarium_api::commands::ExtensionAnswer;
 
 use super::{
     ActivityItem, ActivityKind, ActivityState, ConversationPhase, ExtensionMethod, ExtensionSink,

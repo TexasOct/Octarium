@@ -122,11 +122,11 @@ fn failed_turn_remains_failed_after_settlement_even_without_an_active_message() 
     assert!(events.iter().any(
         |event| matches!(event, SessionEvent::MessageEnd { message } if message.was_failed())
     ));
-    let mut conversation = minipi_domain::ConversationState::default();
+    let mut conversation = octarium_domain::ConversationState::default();
     for event in events {
         conversation.apply(event);
     }
-    assert_eq!(conversation.phase, minipi_domain::ConversationPhase::Failed);
+    assert_eq!(conversation.phase, octarium_domain::ConversationPhase::Failed);
 }
 
 #[test]

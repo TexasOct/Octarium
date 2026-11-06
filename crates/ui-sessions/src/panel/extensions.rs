@@ -208,7 +208,7 @@ impl SessionPanel {
                     let answer = ExtensionAnswer::Text(option.clone());
                     let reply_id = request_id.clone();
                     controls = controls.child(
-                        minipi_component::controls::button(format!("extension-option-{index}"))
+                        octarium_component::controls::button(format!("extension-option-{index}"))
                             .outline()
                             .compact()
                             .label(option)
@@ -224,7 +224,7 @@ impl SessionPanel {
                 let decline_id = request_id.clone();
                 controls = controls
                     .child(
-                        minipi_component::controls::button("extension-confirm")
+                        octarium_component::controls::button("extension-confirm")
                             .primary()
                             .compact()
                             .label(self.text(MessageId::SessionConfirm))
@@ -238,7 +238,7 @@ impl SessionPanel {
                             })),
                     )
                     .child(
-                        minipi_component::controls::compact_outline("extension-decline")
+                        octarium_component::controls::compact_outline("extension-decline")
                             .label(self.text(MessageId::SessionDecline))
                             .on_click(cx.listener(move |panel, _, _, cx| {
                                 panel.answer_extension(
@@ -254,11 +254,11 @@ impl SessionPanel {
                 let input_id = request_id.clone();
                 controls = controls
                     .child(
-                        minipi_component::input::input(&self.extension_input)
+                        octarium_component::input::input(&self.extension_input)
                             .aria_label(self.text(MessageId::SessionExtensionResponse)),
                     )
                     .child(
-                        minipi_component::controls::button("extension-input-submit")
+                        octarium_component::controls::button("extension-input-submit")
                             .primary()
                             .compact()
                             .label(self.text(MessageId::SessionSubmit))
@@ -273,12 +273,12 @@ impl SessionPanel {
                 let editor_id = request_id.clone();
                 controls = controls
                     .child(
-                        minipi_component::input::textarea(&self.extension_editor)
+                        octarium_component::input::textarea(&self.extension_editor)
                             .h(theme::sizing::TEXTAREA_HEIGHT)
                             .aria_label(self.text(MessageId::SessionExtensionEditorResponse)),
                     )
                     .child(
-                        minipi_component::controls::button("extension-editor-submit")
+                        octarium_component::controls::button("extension-editor-submit")
                             .primary()
                             .compact()
                             .label(self.text(MessageId::SessionSubmit))
@@ -296,7 +296,7 @@ impl SessionPanel {
         }
         let cancel_id = request_id;
         controls = controls.child(
-            minipi_component::controls::button("extension-cancel")
+            octarium_component::controls::button("extension-cancel")
                 .outline()
                 .compact()
                 .label(self.text(MessageId::SessionCancel))

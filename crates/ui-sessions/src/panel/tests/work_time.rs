@@ -181,7 +181,7 @@ fn live_work_footer_stays_below_new_user_before_the_next_assistant_receipt(
 
 #[gpui_kit::test]
 fn native_steering_user_stays_above_work_footer_at_every_receipt(cx: &mut TestAppContext) {
-    use minipi_pi::protocol::{DecodedRecord, decode_record};
+    use octarium_pi::protocol::{DecodedRecord, decode_record};
 
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let assistant = json!({
@@ -342,7 +342,7 @@ fn native_steering_user_stays_above_work_footer_at_every_receipt(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn late_prompt_history_keeps_reply_below_user_on_the_first_frame(cx: &mut TestAppContext) {
-    use minipi_domain::session::{
+    use octarium_domain::session::{
         conversation::HistoryApplyMode,
         history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     };
@@ -378,7 +378,7 @@ fn late_prompt_history_keeps_reply_below_user_on_the_first_frame(cx: &mut TestAp
         );
         source
             .resource
-            .apply_session_event(minipi_domain::session::event::SessionEvent::Unknown {
+            .apply_session_event(octarium_domain::session::event::SessionEvent::Unknown {
                 event_type: Some("session_state".into()),
                 raw: json!({"type":"session_state"}),
             });
@@ -893,7 +893,7 @@ fn stopped_partial_stream_keeps_its_duration_after_the_unfinished_content(cx: &m
 
 #[gpui_kit::test]
 fn tool_row_observed_time_keeps_reserved_trailing_lane(cx: &mut TestAppContext) {
-    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
     let (mut source, resource, panel, cx) = setup_source(cx, 0);
     let start = cx.executor().now();
     let conversation = source.resource.conversation_mut();

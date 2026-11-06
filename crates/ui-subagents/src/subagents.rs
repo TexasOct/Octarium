@@ -18,15 +18,15 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, size,
 };
-use minipi_component::{controls::icon_action, menu::DropdownMenu as _};
-use minipi_domain::{
+use octarium_component::{controls::icon_action, menu::DropdownMenu as _};
+use octarium_domain::{
     session::subagents::{
         SubagentInspection, SubagentInspectionRequest, SubagentInspectionTarget, SubagentSnapshot,
         SubagentState,
     },
     settings::locale::SupportedLocale,
 };
-use minipi_ui_sessions::{
+use octarium_ui_sessions::{
     InspectionDispatchState, SessionObservation, SubagentInspectionSink, WeakSessionsHandle,
 };
 
@@ -45,8 +45,8 @@ mod model;
 mod tests;
 mod tree;
 #[cfg(test)]
-use minipi_domain::session::subagents::observation::ObservationIdentity;
-use minipi_domain::{
+use octarium_domain::session::subagents::observation::ObservationIdentity;
+use octarium_domain::{
     session::subagents::observation::{
         ObservationFreshness, ObservationInspection, ObservationSnapshot,
     },
@@ -115,7 +115,7 @@ pub struct AgentSummary {
 }
 
 pub fn agent_summary(
-    conversation: &minipi_domain::session::projection::ConversationSnapshot,
+    conversation: &octarium_domain::session::projection::ConversationSnapshot,
 ) -> AgentSummary {
     let rows = model::inventory_rows(
         conversation.subagents.as_ref(),
@@ -271,7 +271,7 @@ impl SubagentsSurface {
             let [child] = run.children.as_slice() else {
                 return None;
             };
-            (child.kind == minipi_domain::session::subagents::SubagentNodeKind::Step
+            (child.kind == octarium_domain::session::subagents::SubagentNodeKind::Step
                 && child.label == run.label
                 && child.state == run.state)
                 .then(|| child.id.clone())
@@ -940,7 +940,7 @@ impl Render for SubagentsSurface {
                 )
                 .when(self.origin_title.is_none(), |heading| {
                     heading.child(
-                        minipi_component::controls::quiet_action("sa-full-tree")
+                        octarium_component::controls::quiet_action("sa-full-tree")
                             .icon(IconName::Ellipsis)
                             .tooltip(tree_label.clone())
                             .accessibility_label(tree_label.clone())

@@ -1,12 +1,12 @@
 //! Logging-only batch custody. Open receipts are not history-hydration readiness.
 use std::collections::HashMap;
 
-use minipi_logging::{EventSpec, FieldKind, FieldSpec, Level, LogScope, OperationOrigin};
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogScope, OperationOrigin};
 
 use super::{SessionController, SessionId};
 
 static SUMMARY: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Info,
     "workspace.sessions.restore.summary",
     "Session restoration open summary",
@@ -116,7 +116,7 @@ impl Drop for RestoreBatch {
             return;
         }
         self.scope.run(|| {
-            minipi_logging::info!(
+            octarium_logging::info!(
                 &SUMMARY,
                 total = unsigned(total),
                 opened = unsigned(self.opened),
@@ -148,6 +148,6 @@ pub(super) enum RestoreOutcome {
 mod tests {
     #[test]
     fn event_inventory_is_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }

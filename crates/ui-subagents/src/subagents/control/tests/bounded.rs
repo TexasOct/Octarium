@@ -17,7 +17,7 @@ fn agent_same_wire_history_adopts_full_batches_and_copies_selected_records(
         "message":{"role":"user","content":format!("Original record {n}")}})
         })
         .collect();
-    let reply = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,
+    let reply = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,
         "target":request.target,"revision":1,"task":"task","messages":[],
         "fields":{"task":"available","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":299,"finalOutput":false,"transcript":true},
@@ -35,7 +35,7 @@ fn agent_same_wire_history_adopts_full_batches_and_copies_selected_records(
         } else {
             format!("m{}", count - 1)
         };
-        let inspection = minipi_domain::session::subagents::observation::ObservationInspection {
+        let inspection = octarium_domain::session::subagents::observation::ObservationInspection {
             history: Some(crate::pi::history::entry::decode_history_batch(
                 json!({"entries":selected,"leafId":leaf}),
             )),
@@ -85,7 +85,7 @@ fn bounded_tool_evidence_toolbar_copies_exact_original_transcript_source(cx: &mu
     let answer = "Actual assistant output";
     let input = " {\"path\":\"中文.rs\"} ";
     let result = "original result\n".repeat(1000);
-    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,
+    let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,
         "requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[
             {"role":"assistant","kind":"text","text":answer},
@@ -129,12 +129,12 @@ fn bounded_tool_evidence_toolbar_copies_exact_original_transcript_source(cx: &mu
 
 #[gpui_kit::test]
 fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mut TestAppContext) {
-    use minipi_ui_message::presentation::DisplayBody;
+    use octarium_ui_message::presentation::DisplayBody;
     let ((surface, mut source, _), cx) = setup(cx);
     source.backend.next();
     let SubagentInspectionRequest::Observation(request) =
         surface.read_with(cx, |s, _| s.request.clone().unwrap());
-    let mut raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let mut raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
         "stream":{"attempt":"mounted","sequence":1,"sessionId":"child","taskMessageKey":"delegated-task","messages":[
             {"key":"task","messageKey":"delegated-task","blockOffset":0,"role":"user","kind":"text","text":"long original task ".repeat(60),"phase":"complete"},
@@ -200,14 +200,14 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
             assert!(matches!(
                 &presentation.rows[0].body,
                 DisplayBody::Prose {
-                    role: minipi_domain::session::message::MessageRole::User,
+                    role: octarium_domain::session::message::MessageRole::User,
                     ..
                 }
             ));
             let DisplayBody::Information(info) = &presentation.rows[1].body else {
                 panic!("tool")
             };
-            assert_eq!(info.state, Some(minipi_domain::ActivityState::Running));
+            assert_eq!(info.state, Some(octarium_domain::ActivityState::Running));
         });
     }
     raw["stream"]["sequence"] = json!(3);
@@ -222,7 +222,7 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
         let DisplayBody::Information(info) = &presentation.rows[1].body else {
             panic!("tool")
         };
-        assert_eq!(info.state, Some(minipi_domain::ActivityState::Succeeded));
+        assert_eq!(info.state, Some(octarium_domain::ActivityState::Succeeded));
     });
     raw["stream"]["sequence"] = json!(4);
     raw["stream"]["taskEntryId"] = json!("task-record");
@@ -249,17 +249,17 @@ fn mounted_stream_resource_updates_render_partial_output_without_refresh(cx: &mu
             "canonical handoff must not duplicate live records"
         );
         assert!(matches!(&presentation.rows[0].body,
-            DisplayBody::Prose { role: minipi_domain::session::message::MessageRole::User, blocks }
+            DisplayBody::Prose { role: octarium_domain::session::message::MessageRole::User, blocks }
                 if blocks.iter().any(|block| block.text.as_deref() == Some("long original task ".repeat(60).as_str()))
         ), "marked delegated user remains visible after canonical commit");
         let DisplayBody::Information(info) = &presentation.rows[1].body else {
             panic!("tool")
         };
-        assert_eq!(info.state, Some(minipi_domain::ActivityState::Succeeded));
+        assert_eq!(info.state, Some(octarium_domain::ActivityState::Succeeded));
         let output: Vec<_> = info
             .sections
             .iter()
-            .filter(|section| section.kind == minipi_ui_message::presentation::SectionKind::Output)
+            .filter(|section| section.kind == octarium_ui_message::presentation::SectionKind::Output)
             .flat_map(|section| {
                 section
                     .contents

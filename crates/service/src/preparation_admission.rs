@@ -4,11 +4,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_api::{
+use octarium_api::{
     BackendError, Command, ErrorCode, RequestId, RequestPoll, WorkspaceKey,
     requests::{PREPARATION_ADMISSION_BUDGET, RequestPhase},
 };
-use minipi_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
+use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
 
 use super::{
     CommandCompletion, LocalBackendWorker, REQUEST_CAPACITY, RetainedOutcome,
@@ -53,13 +53,13 @@ enum Draft {
     },
     Workspace {
         captures: Vec<SessionCapture>,
-        leases: Vec<minipi_api::identity::RuntimeLease>,
+        leases: Vec<octarium_api::identity::RuntimeLease>,
     },
 }
 
 enum RegistryWitness {
     Session,
-    Workspace(minipi_api::commands::CapturedRegistryAuthority),
+    Workspace(octarium_api::commands::CapturedRegistryAuthority),
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -108,7 +108,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ids.sort_by(|a, b| a.0.cmp(&b.0));
                 ids.into_iter()
                     .map(|session| {
-                        self.preparation_witness(&minipi_api::SessionKey {
+                        self.preparation_witness(&octarium_api::SessionKey {
                             workspace: workspace.clone(),
                             session,
                         })

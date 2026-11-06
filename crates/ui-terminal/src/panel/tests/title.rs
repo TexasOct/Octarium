@@ -1,5 +1,5 @@
 use gpui_kit::{Entity, Subscription, test::TestWindowExt as _};
-use minipi_api::{
+use octarium_api::{
     BackendId, ServiceId, WorkspaceKey,
     terminal_agents::{
         TerminalAgentCoverage as C, TerminalAgentKind, TerminalAgentLifecycle as L,
@@ -18,7 +18,7 @@ fn starting_snapshot(id: &WorkspaceTerminalId) -> TerminalAgentSnapshot {
     };
     let workspace = WorkspaceKey {
         backend: service.backend.clone(),
-        workspace: minipi_domain::workspace::WorkspaceId::new(),
+        workspace: octarium_domain::workspace::WorkspaceId::new(),
     };
     TerminalAgentSnapshot::starting(
         TerminalAgentRunId::new(service, id.clone(), 1),
@@ -31,7 +31,7 @@ fn starting_snapshot(id: &WorkspaceTerminalId) -> TerminalAgentSnapshot {
 fn agent_status_is_overlaid_on_the_tab_mark_not_the_terminal_body(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let id = WorkspaceTerminalId::new();
     let status_id = SharedString::from(format!("terminal-agent-status-{}", id.as_str()));
@@ -121,7 +121,7 @@ fn agent_status_is_overlaid_on_the_tab_mark_not_the_terminal_body(cx: &mut TestA
 fn agent_status_never_reduces_the_terminal_viewport(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let id = WorkspaceTerminalId::new();
     let mut snapshot = starting_snapshot(&id);
@@ -153,7 +153,7 @@ fn agent_tab_mark_scales_across_appearances_and_locales(cx: &mut TestAppContext)
 
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let original_locale = locale().to_string();
     let id = WorkspaceTerminalId::new();
@@ -241,7 +241,7 @@ impl Render for TitleRoot {
 fn session_name_refreshes_the_rendered_tab_without_terminal_output(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let id = WorkspaceTerminalId::new();
     let title_id = SharedString::from(format!("terminal-agent-name-{}", id.as_str()));

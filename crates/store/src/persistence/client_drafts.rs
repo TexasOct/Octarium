@@ -11,11 +11,11 @@
 
 use std::{fs, path::Path};
 
-use minipi_api::{
+use octarium_api::{
     BackendId,
     identity::{SessionKey, WorkspaceKey},
 };
-use minipi_domain::{
+use octarium_domain::{
     ConversationDrafts,
     workspace::{WorkspaceFileId, WorkspaceId},
 };
@@ -62,7 +62,7 @@ impl DraftScope {
 
     pub fn validate_file_key(
         &self,
-        key: &minipi_api::identity::FileKey,
+        key: &octarium_api::identity::FileKey,
     ) -> Result<(), DraftAdapterError> {
         self.validate_workspace_key(&key.workspace)
     }
@@ -79,18 +79,18 @@ pub trait FilesClientPersistence: Send + Sync {
     /// Load one scoped file draft, if the client namespace has one.
     fn load_file(
         &self,
-        key: &minipi_api::identity::FileKey,
+        key: &octarium_api::identity::FileKey,
     ) -> Result<Option<FileDraft>, DraftAdapterError>;
     /// Store one scoped file draft. Returns the persisted revision.
     fn store_file(
         &self,
-        key: &minipi_api::identity::FileKey,
+        key: &octarium_api::identity::FileKey,
         draft: FileDraft,
     ) -> Result<u64, DraftAdapterError>;
     /// Remove one scoped file draft through a revision bound.
     fn remove_file(
         &self,
-        key: &minipi_api::identity::FileKey,
+        key: &octarium_api::identity::FileKey,
         revision: u64,
     ) -> Result<(), DraftAdapterError>;
 }
@@ -166,7 +166,7 @@ impl GenerationDraftStore {
 impl FilesClientPersistence for GenerationDraftStore {
     fn load_file(
         &self,
-        key: &minipi_api::identity::FileKey,
+        key: &octarium_api::identity::FileKey,
     ) -> Result<Option<FileDraft>, DraftAdapterError> {
         self.scope.validate_file_key(key)?;
         if &key.workspace.workspace != self.scope.workspace() {
@@ -179,7 +179,7 @@ impl FilesClientPersistence for GenerationDraftStore {
 
     fn store_file(
         &self,
-        key: &minipi_api::identity::FileKey,
+        key: &octarium_api::identity::FileKey,
         draft: FileDraft,
     ) -> Result<u64, DraftAdapterError> {
         self.scope.validate_file_key(key)?;
@@ -195,7 +195,7 @@ impl FilesClientPersistence for GenerationDraftStore {
 
     fn remove_file(
         &self,
-        key: &minipi_api::identity::FileKey,
+        key: &octarium_api::identity::FileKey,
         revision: u64,
     ) -> Result<(), DraftAdapterError> {
         self.scope.validate_file_key(key)?;
@@ -255,7 +255,7 @@ impl SessionClientPersistence for MemorySessionDrafts {
     }
 }
 
-fn file_from_key(key: &minipi_api::identity::FileKey) -> WorkspaceFileId {
+fn file_from_key(key: &octarium_api::identity::FileKey) -> WorkspaceFileId {
     key.file.clone()
 }
 

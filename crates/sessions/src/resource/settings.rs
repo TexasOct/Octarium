@@ -1,7 +1,7 @@
 //! Confirmed runtime selection is independent of recorded history markers.
 use std::time::Instant;
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AvailableModel, ModelIdentity, RecordedSelection, SessionSelection as SelectionSnapshot,
     ThinkingLevel,
 };
@@ -47,10 +47,10 @@ pub struct SettingsFailure {
 
 #[derive(Clone, Debug)]
 pub struct DeferredSettingsRead {
-    pub lease: minipi_api::identity::RuntimeLease,
+    pub lease: octarium_api::identity::RuntimeLease,
     pub context: u64,
     pub deadline: Instant,
-    pub command: minipi_agent_protocol::SessionIntent,
+    pub command: octarium_agent_protocol::SessionIntent,
     pub bootstrap: bool,
 }
 
@@ -68,8 +68,8 @@ pub struct SessionSettings {
     pub local: Option<SelectionSnapshot>,
     pub local_explicit: bool,
     pub recorded: Option<RecordedSelection>,
-    pub local_capabilities: Vec<minipi_agent_protocol::ModelCapabilities>,
-    pub local_default: Option<minipi_agent_protocol::ModelDefaults>,
+    pub local_capabilities: Vec<octarium_agent_protocol::ModelCapabilities>,
+    pub local_default: Option<octarium_agent_protocol::ModelDefaults>,
     pub models: Vec<AvailableModel>,
     pub levels: Vec<ThinkingLevel>,
     pub levels_model: Option<ModelIdentity>,
@@ -93,7 +93,7 @@ impl SessionSettings {
     }
 
     pub fn recorded_model(&self) -> Option<&ModelIdentity> {
-        minipi_agent_protocol::ModelCatalog::recorded_identity(
+        octarium_agent_protocol::ModelCatalog::recorded_identity(
             &self.local_capabilities,
             self.recorded.as_ref(),
         )

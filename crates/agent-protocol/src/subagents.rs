@@ -1,6 +1,6 @@
 //! Optional active subagent transport. Passive facts remain ordinary session
 //! events under `SubagentEvents`; absence of this port never suppresses them.
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     session::subagents::{SubagentInspectionRequest, observation::ObservationSteerRequest},
 };

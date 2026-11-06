@@ -1,4 +1,4 @@
-use minipi_domain::{ConversationState, HistoryApplyMode};
+use octarium_domain::{ConversationState, HistoryApplyMode};
 
 use super::*;
 

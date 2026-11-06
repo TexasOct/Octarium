@@ -4,7 +4,7 @@
 
 This document records a historical composition increment. Source ownership has
 since moved: current entry points are [AppView](../../../crates/ui-app/src/app.rs)
-and [desktop startup composition](../../../apps/minipi-desktop/src/app/startup.rs).
+and [desktop startup composition](../../../apps/octarium-desktop/src/app/startup.rs).
 The test inventory and results below describe the original source version.
 
 ## 1. Scope / Trigger
@@ -38,25 +38,25 @@ pub fn from_config_with_runtime_dependencies(
 ) -> Self;
 pub fn open_backend(
     &self,
-    workspace: Option<minipi_api::WorkspaceKey>,
+    workspace: Option<octarium_api::WorkspaceKey>,
 ) -> Result<LocalBackendHost, super::backend_host::HostError>;
 
 // LocalBackendHost
 pub fn open(
     metadata_store: &UiMetadataStore,
     draft_store: &DraftStore,
-    workspace: Option<minipi_api::WorkspaceKey>,
+    workspace: Option<octarium_api::WorkspaceKey>,
 ) -> Result<Self, HostError>;
 pub fn open_with_session_root_override(
     metadata_store: &UiMetadataStore,
     draft_store: &DraftStore,
-    workspace: Option<minipi_api::WorkspaceKey>,
+    workspace: Option<octarium_api::WorkspaceKey>,
     session_root_override: Option<PathBuf>,
 ) -> Result<Self, HostError>;
 pub fn open_with_runtime_dependencies(
     metadata_store: &UiMetadataStore,
     draft_store: &DraftStore,
-    workspace: Option<minipi_api::WorkspaceKey>,
+    workspace: Option<octarium_api::WorkspaceKey>,
     session_root_override: Option<PathBuf>,
     runtime_dependencies: RuntimeDependencies,
 ) -> Result<Self, HostError>;
@@ -105,7 +105,7 @@ private `runtime()` invokes the factory and wraps its fresh adapter; calling
 Existing default APIs continue to select this lazy production policy.
 
 `StartupConfig.session_root_override: Option<PathBuf>` captures the raw
-`MINIPI_SESSION_DIR` policy. `metadata_path: PathBuf` selects the original
+`OCTARIUM_SESSION_DIR` policy. `metadata_path: PathBuf` selects the original
 metadata store. AppServices shares that actual store with its persistence
 coordinator and derives the legacy draft store from the same metadata path.
 `open_backend` forwards both captured dependencies and raw root policy.
@@ -185,7 +185,7 @@ Controls live in [host binding tests](../../../crates/backend/src/app/backend_ho
 and the former `crates/ui/src/ui/app/runtime_dependencies_tests.rs` from the
 retired package.
 Current related controls are in [UI startup controls](../../../crates/ui-app/src/app/tests/startup_controls.rs)
-and [desktop startup tests](../../../apps/minipi-desktop/tests/startup.rs); these
+and [desktop startup tests](../../../apps/octarium-desktop/tests/startup.rs); these
 links do not imply preservation of the two original `stock_root_async_*` tests.
 The sole insertion in `binding/tests.rs::stepped_fixture` is the lazy
 `runtime_dependencies` field. Reversing only that insertion reconstructs the

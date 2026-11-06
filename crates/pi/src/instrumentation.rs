@@ -1,8 +1,8 @@
 //! Pi process instrumentation; observation custody is agent-neutral.
-use minipi_agent_protocol::observation::EVENT_OBSERVED;
-use minipi_logging::{EventSpec, FieldKind, FieldSpec, Level};
+use octarium_agent_protocol::observation::EVENT_OBSERVED;
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level};
 pub static PROCESS_SPAWNED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.process.spawned",
     "Runtime process spawned",
@@ -17,7 +17,7 @@ pub static PROCESS_SPAWNED: EventSpec = EventSpec::new(
     ],
 );
 pub static PROCESS_EXITED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.process.exited",
     "Runtime process exit observed",
@@ -29,7 +29,7 @@ pub static PROCESS_EXITED: EventSpec = EventSpec::new(
     ],
 );
 pub static STOP_REQUESTED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.stop.requested",
     "Runtime stop requested",
@@ -73,35 +73,35 @@ const COMMAND_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("duration_ms", FieldKind::Unsigned),
 ];
 pub static COMMAND_ADMITTED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.command.admitted",
     "Runtime command admitted to transport",
     COMMAND_FIELDS,
 );
 pub static COMMAND_REJECTED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.command.rejected",
     "Runtime transport admission rejected",
     COMMAND_FIELDS,
 );
 pub static COMMAND_WRITTEN: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.command.written",
     "Runtime command written to stdin",
     COMMAND_FIELDS,
 );
 pub static COMMAND_WRITE_FAILED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.command.write_failed",
     "Runtime stdin write failed",
     COMMAND_FIELDS,
 );
 pub static PROTOCOL_INVALID: EventSpec = EventSpec::new(
-    "minipi::runtime::wire",
+    "octarium::runtime::wire",
     Level::Warn,
     "runtime.protocol.invalid",
     "Invalid runtime protocol record",
@@ -117,7 +117,7 @@ pub static PROTOCOL_INVALID: EventSpec = EventSpec::new(
 )
 .with_advisory_limit();
 pub static OUTPUT_TRUNCATED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Warn,
     "runtime.output.truncated",
     "Runtime output delivery truncated",
@@ -159,6 +159,6 @@ pub(crate) fn command_kind(value: &str) -> &'static str {
 mod tests {
     #[test]
     fn inventory_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }

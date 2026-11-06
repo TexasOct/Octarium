@@ -25,8 +25,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, size,
 };
-use minipi_component::menu::{ContextMenuExt as _, DropdownMenu as _};
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_component::menu::{ContextMenuExt as _, DropdownMenu as _};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 type Action = dyn Fn(NodeId, &mut Window, &mut App);
 
@@ -39,7 +39,7 @@ pub struct DockAction {
     icon: IconName,
     icon_data: Option<&'static [u8]>,
     invoke: Rc<Action>,
-    shortcut: Option<minipi_component::shortcuts::Shortcut>,
+    shortcut: Option<octarium_component::shortcuts::Shortcut>,
 }
 impl DockAction {
     pub fn new(
@@ -58,7 +58,7 @@ impl DockAction {
         }
     }
 
-    pub fn with_shortcut(mut self, shortcut: minipi_component::shortcuts::Shortcut) -> Self {
+    pub fn with_shortcut(mut self, shortcut: octarium_component::shortcuts::Shortcut) -> Self {
         self.shortcut = Some(shortcut);
         self
     }
@@ -78,7 +78,7 @@ impl DockAction {
 
     fn menu_item(&self, target: NodeId) -> PopupMenuItem {
         let invoke = self.invoke.clone();
-        minipi_component::menu::command_item_with_icon(
+        octarium_component::menu::command_item_with_icon(
             format!("dock-command-{}", self.id),
             self.label.clone(),
             self.icon_element(),
@@ -139,7 +139,7 @@ impl DockActions {
                     let label = action.label.clone();
                     let icon = action.icon_element();
                     let invoke = action.invoke.clone();
-                    minipi_component::controls::content_button(format!("workspace-empty-{id}"))
+                    octarium_component::controls::content_button(format!("workspace-empty-{id}"))
                         .accessibility_label(label.clone())
                         .w_full()
                         .h(px(48.))
@@ -421,10 +421,10 @@ impl TabBar {
             .map(|(visible_ix, (ix, panel))| {
                 let ix = *ix;
                 let selected = !group.is_collapsed() && Some(panel.panel_id(cx)) == displayed;
-                let tab = minipi_component::pane_tabs::themed_dock_tab(
+                let tab = octarium_component::pane_tabs::themed_dock_tab(
                     visible_ix, selected, false, &tokens, cx,
                 );
-                tab.group(minipi_component::pane_tabs::dock_hover_group(
+                tab.group(octarium_component::pane_tabs::dock_hover_group(
                     panel.view().entity_id(),
                 ))
                 .set_position(visible_ix + 1, visible.len())
@@ -442,7 +442,7 @@ impl TabBar {
                                 drag.set_drag_offset(offset);
                                 drag.set_preview_size(size(
                                     gpui_kit::rems(15.).to_pixels(window.rem_size()),
-                                    minipi_component::pane_tabs::PANE_ITEM_HEIGHT
+                                    octarium_component::pane_tabs::PANE_ITEM_HEIGHT
                                         .to_pixels(window.rem_size()),
                                 ));
                                 cx.new(|_| TabDragPreview {
@@ -510,7 +510,7 @@ impl TabBar {
             .test_support()
             .flex_1()
             .min_w_0()
-            .h(minipi_component::pane_tabs::PANE_CONTROL_HEIGHT)
+            .h(octarium_component::pane_tabs::PANE_CONTROL_HEIGHT)
             .rounded(theme::shape::CONTROL)
             .when(!group.is_collapsed() && group.is_droppable(), |space| {
                 space
@@ -535,7 +535,7 @@ impl TabBar {
                         }
                     })
             });
-        let bar = minipi_component::pane_tabs::dock_tabs("tab-bar")
+        let bar = octarium_component::pane_tabs::dock_tabs("tab-bar")
             .w_full()
             .min_w_0()
             .child(
@@ -564,10 +564,10 @@ impl TabBar {
             // final fitting tab, while the remaining tools own the far edge.
             .child(empty_space);
         let band = match style {
-            TabBarStyle::Pane => minipi_component::pane_tabs::pane_band("framework-tab-band", cx),
+            TabBarStyle::Pane => octarium_component::pane_tabs::pane_band("framework-tab-band", cx),
             // Hosted chrome supplies the outer inset and separator exactly once.
             TabBarStyle::Chrome => {
-                minipi_component::pane_tabs::pane_control_tier("framework-tab-band")
+                octarium_component::pane_tabs::pane_control_tier("framework-tab-band")
             }
         };
         band.test_support()
@@ -610,12 +610,12 @@ fn primary_action(group: &Rc<TabGroupContext>, actions: &DockActions) -> Option<
         (actions.primary.clone()?, actions.menu.clone())
     };
     let target = group.node();
-    let button = minipi_component::controls::chrome_icon_action(
+    let button = octarium_component::controls::chrome_icon_action(
         action.id.clone(),
         action.icon.clone(),
         action.label.clone(),
     )
-    .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+    .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
     .flex_shrink_0();
     if action.id.as_ref() != "new-session" {
         return Some(
@@ -633,7 +633,7 @@ fn primary_action(group: &Rc<TabGroupContext>, actions: &DockActions) -> Option<
     Some(
         button
             .dropdown_menu(move |menu, window, _| {
-                let mut menu = minipi_component::menu::command_menu(menu, window)
+                let mut menu = octarium_component::menu::command_menu(menu, window)
                     .item(action.menu_item(target));
                 for action in &create_actions {
                     menu = menu.item(action.menu_item(target));
@@ -679,7 +679,7 @@ fn toolbar(
         )
     };
     let menu_zoom_label = zoom_label.clone();
-    minipi_component::pane_tabs::pane_control_tier(("framework-tab-group", group.node().as_u64()))
+    octarium_component::pane_tabs::pane_control_tier(("framework-tab-group", group.node().as_u64()))
         .test_support()
         .gap(theme::spacing::XS)
         .occlude()
@@ -693,7 +693,7 @@ fn toolbar(
                 bar.children(buttons.into_iter().map(|button| {
                     button
                         .with_size(gpui_kit::component::Size::Medium)
-                        .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                        .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
                         .ghost()
                         .tab_stop(false)
                 }))
@@ -701,7 +701,7 @@ fn toolbar(
         )
         .when(zoomed || toolbar_zoom, |bar| {
             bar.child(
-                minipi_component::controls::chrome_icon_action(
+                octarium_component::controls::chrome_icon_action(
                     "zoom",
                     if zoomed {
                         IconName::Minimize
@@ -710,7 +710,7 @@ fn toolbar(
                     },
                     zoom_label.clone(),
                 )
-                .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+                .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
                 .tab_stop(false)
                 .selected(zoomed)
                 .on_click({
@@ -720,17 +720,17 @@ fn toolbar(
             )
         })
         .child(
-            minipi_component::controls::chrome_icon_action(
+            octarium_component::controls::chrome_icon_action(
                 "framework-panel-menu",
                 IconName::Ellipsis,
                 options.clone(),
             )
-            .size(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .size(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
             .dropdown_menu_with_anchor(Anchor::TopRight, {
                 let target = group.node();
                 let group = group.clone();
                 move |menu, window, cx| {
-                    let mut menu = minipi_component::menu::command_menu(menu, window);
+                    let mut menu = octarium_component::menu::command_menu(menu, window);
                     for action in primary
                         .iter()
                         .filter(|action| action.id.as_ref() == "new-session")
@@ -745,7 +745,7 @@ fn toolbar(
                     })
                     .separator()
                     .item(
-                        minipi_component::menu::command_item(
+                        octarium_component::menu::command_item(
                             "dock-command-zoom",
                             menu_zoom_label.clone(),
                             if zoomed {
@@ -777,7 +777,7 @@ impl Render for TabDragPreview {
         let tokens = MaterialTokens::current(cx);
         div()
             .w(gpui_kit::rems(15.))
-            .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            .h(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
             .h_flex()
             .items_center()
             .px(theme::spacing::SM)

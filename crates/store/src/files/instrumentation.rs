@@ -1,5 +1,5 @@
 //! Physical save evidence and retained adoption are different facts.
-use minipi_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 
 use super::service::FileOperationError;
 const FIELDS: &[FieldSpec] = &[
@@ -39,35 +39,35 @@ const FIELDS: &[FieldSpec] = &[
     FieldSpec::new("dirty_after_adoption", FieldKind::Boolean),
 ];
 pub(super) static SAVE_WRITTEN: EventSpec = EventSpec::new(
-    "minipi::files",
+    "octarium::files",
     Level::Info,
     "files.save.written",
     "Physical file write completed",
     FIELDS,
 );
 pub(super) static SAVE_FAILED: EventSpec = EventSpec::new(
-    "minipi::files",
+    "octarium::files",
     Level::Error,
     "files.save.failed",
     "Physical file write failed",
     FIELDS,
 );
 pub(super) static SAVE_DISPOSITION: EventSpec = EventSpec::new(
-    "minipi::files",
+    "octarium::files",
     Level::Debug,
     "files.save.disposition",
     "File save disposition observed",
     FIELDS,
 );
 pub(super) static SAVE_ADOPTED: EventSpec = EventSpec::new(
-    "minipi::files",
+    "octarium::files",
     Level::Debug,
     "files.save.adopted",
     "File write result adopted",
     FIELDS,
 );
 pub(super) static SAVE_DISCARDED: EventSpec = EventSpec::new(
-    "minipi::files",
+    "octarium::files",
     Level::Debug,
     "files.save.discarded",
     "Stale file write result discarded",
@@ -99,7 +99,7 @@ pub(super) fn context(
     logger: &Logger,
     workspace: &str,
     file: &std::path::Path,
-) -> (LogContext, Option<minipi_logging::OpaqueRef>) {
+) -> (LogContext, Option<octarium_logging::OpaqueRef>) {
     let parent = logger.reference(IdentityKind::Workspace, None, workspace);
     let file_ref = logger.reference(
         IdentityKind::Operation,
@@ -116,6 +116,6 @@ pub(super) fn context(
 mod tests {
     #[test]
     fn inventory_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }

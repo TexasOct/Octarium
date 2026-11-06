@@ -1,7 +1,7 @@
 # SSH-assisted host bootstrap
 
 ```text
-crates/minipi-ssh/
+crates/octarium-ssh/
 ├── Cargo.toml
 └── src/
     ├── lib.rs
@@ -11,7 +11,7 @@ crates/minipi-ssh/
     ├── credentials.rs
     ├── tunnel.rs
     └── diagnostics.rs
-apps/minipi-desktop/src/connection_profiles.rs
+apps/octarium-desktop/src/connection_profiles.rs
 ```
 
 Use the installed OpenSSH client and its local agent/profile/ProxyJump behavior. Verify known host keys, require an explicit trust decision for first contact, and stop on changed identity. Do not forward the agent or export its private keys.

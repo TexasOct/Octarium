@@ -1,7 +1,7 @@
 //! Original release completions, captured authority and committed progress.
 use std::{collections::HashMap, time::Instant};
 
-use minipi_api::{
+use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode,
     identity::{PreparationToken, RequestId, RuntimeLease, SessionKey},
     requests::RequestPhase,
@@ -164,7 +164,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .map_err(|error| match error {
                 CaptureAttemptError::MutexWouldBlock => CaptureAttemptError::MutexWouldBlock,
                 CaptureAttemptError::Refused(mut error) => {
-                    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                         key.clone(),
                     )));
                     CaptureAttemptError::Refused(error)
@@ -200,7 +200,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     error.code = ErrorCode::Starting;
                     error.detail = "session start owns preparation admission".into();
                 }
-                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                     key.clone(),
                 )));
                 error
@@ -234,7 +234,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime
             .refresh_prepared_release_capture(&key.session, &mut capture.runtime)
             .map_err(|mut error| {
-                error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                     key.clone(),
                 )));
                 error
@@ -691,7 +691,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     lease: lease.clone(),
                 })
                 .map_err(|mut error| {
-                    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Session(
+                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Session(
                         lease.session.clone(),
                     )));
                     error
@@ -800,7 +800,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     Ok(()) => preparation.progress.released.push(lease),
                     Err(mut error) => {
                         error.resource = Some(Box::new(
-                            minipi_api::identity::ResourceKey::Session(lease.session),
+                            octarium_api::identity::ResourceKey::Session(lease.session),
                         ));
                         preparation.progress.failures.push(error);
                     }
@@ -819,7 +819,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         ErrorCode::PartialTeardown,
                         "workspace release has retained resource failures",
                     );
-                    error.resource = Some(Box::new(minipi_api::identity::ResourceKey::Workspace(
+                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
                         preparation.workspace.clone(),
                     )));
                     Err(error)
@@ -835,7 +835,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 if result.is_ok() {
                     let _ = self.inner.hub.publish(|_| {
-                        minipi_api::events::BackendEvent::WorkspaceReleased(workspace)
+                        octarium_api::events::BackendEvent::WorkspaceReleased(workspace)
                     });
                 }
                 for observer in observers {
@@ -851,9 +851,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         result: &Result<CommandResult, BackendError>,
     ) {
         let _ = self.inner.hub.publish(|_| match result {
-            Ok(_) => minipi_api::events::BackendEvent::SessionReleased(lease.clone()),
-            Err(error) => minipi_api::events::BackendEvent::Diagnostic {
-                resource: minipi_api::identity::ResourceKey::Session(lease.session.clone()),
+            Ok(_) => octarium_api::events::BackendEvent::SessionReleased(lease.clone()),
+            Err(error) => octarium_api::events::BackendEvent::Diagnostic {
+                resource: octarium_api::identity::ResourceKey::Session(lease.session.clone()),
                 error: error.clone(),
             },
         });

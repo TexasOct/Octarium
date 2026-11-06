@@ -37,7 +37,7 @@ fn command(
     selected: bool,
     tokens: theme::MaterialTokens,
 ) -> gpui_kit::base::Button {
-    minipi_component::controls::content_button(id)
+    octarium_component::controls::content_button(id)
         .accessibility_label(label.clone())
         .h(crate::information::PAYLOAD_COPY_CONTROL)
         .flex_shrink_0()

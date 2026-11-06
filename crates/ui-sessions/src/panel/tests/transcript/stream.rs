@@ -43,7 +43,7 @@ fn tool_only_stream_replaces_thinking_placeholder_when_action_arrives(cx: &mut T
     apply_pi_event(
         &mut presentation_source.resource,
         (PiEvent::MessageUpdate {
-            delta: minipi_domain::session::message::MessageDelta::ToolStart {
+            delta: octarium_domain::session::message::MessageDelta::ToolStart {
                 index: 7,
                 id: "a".into(),
                 name: "read".into(),
@@ -280,7 +280,7 @@ fn mixed_stream_empty_thinking_transitions_and_waiting_progress_render(cx: &mut 
                 apply_pi_event(
                     &mut presentation_source.resource,
                     (PiEvent::MessageUpdate {
-                        delta: minipi_domain::session::message::MessageDelta::ThinkingEnd {
+                        delta: octarium_domain::session::message::MessageDelta::ThinkingEnd {
                             index: 7,
                             content: text.into(),
                         },
@@ -497,7 +497,7 @@ fn mixed_stream_rows_have_compact_rendered_gaps(cx: &mut TestAppContext) {
             call("a", json!({})),
             TimelineItem::Notification {
                 message: "notice".into(),
-                level: minipi_domain::session::message::ExtensionNotificationLevel::Warning,
+                level: octarium_domain::session::message::ExtensionNotificationLevel::Warning,
             },
             diagnostic("error", DiagnosticOrigin::Unspecified),
         ],
@@ -847,7 +847,7 @@ fn thinking_stream_updates_completion_and_remount_preserve_disclosure(cx: &mut T
     apply_pi_event(
         &mut presentation_source.resource,
         (PiEvent::MessageUpdate {
-            delta: minipi_domain::session::message::MessageDelta::Thinking {
+            delta: octarium_domain::session::message::MessageDelta::Thinking {
                 index: 0,
                 delta: "\n  complete".into(),
             },

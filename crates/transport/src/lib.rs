@@ -1,7 +1,7 @@
-//! Framed lanes between a MiniPi client and a backend process.
+//! Framed lanes between a Octarium client and a backend process.
 //!
 //! A transport moves one complete frame per call. Framing, version and limits
-//! stay in `minipi-protocol`; a TCP or QUIC implementation only adds IO and
+//! stay in `octarium-protocol`; a TCP or QUIC implementation only adds IO and
 //! credential checks. This crate adds the handshake every lane must complete
 //! before an operation frame is legal.
 //!

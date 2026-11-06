@@ -1,17 +1,17 @@
-# minipi-service
+# octarium-service
 
 [Core index](../../docs/code-index/core/README.md)
 
-The local service state machine behind `minipi_api::Backend`: request dispatch,
+The local service state machine behind `octarium_api::Backend`: request dispatch,
 the owned queue, opening and release lifecycles, permission and inspection
 custody, and the capability advertisement the desktop host and daemon publish.
 Nothing here knows about GPUI, the desktop, PTYs, Git or the composition in
-`minipi-backend`.
+`octarium-backend`.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-service`; API, agent-protocol, domain, logging, sessions, store and telemetry dependencies, plus `test-support` |
-| [src/lib.rs](src/lib.rs) | `LocalBackend` handle, `LocalBackendWorker` retained state and request pumping for `minipi_api::Backend` |
+| [Cargo.toml](Cargo.toml) | Package `octarium-service`; API, agent-protocol, domain, logging, sessions, store and telemetry dependencies, plus `test-support` |
+| [src/lib.rs](src/lib.rs) | `LocalBackend` handle, `LocalBackendWorker` retained state and request pumping for `octarium_api::Backend` |
 | [capabilities](src/capabilities.rs) | Capabilities and local lifetime policy one local service advertises |
 | [runtime](src/runtime.rs) | Agent-neutral live-session names the state machine reads at `crate::runtime` |
 | [test_support](src/test_support.rs) | Fake runtime adaptation, event injection and store fixtures for this crate's tests |
@@ -36,11 +36,11 @@ Nothing here knows about GPUI, the desktop, PTYs, Git or the composition in
 
 ## Rules
 
-`minipi-service` must not depend on `minipi-backend`, `minipi-ui-*` or the apps.
-Consumers alias the crate crate-privately (`pub(crate) use minipi_service as
-backend;` inside [`minipi-host`](../host/README.md)) or import
-`minipi_service::…` paths directly; there is no public re-export module. The
-[`minipi-host`](../host/README.md) crate composes the state machine and hands it
+`octarium-service` must not depend on `octarium-backend`, `octarium-ui-*` or the apps.
+Consumers alias the crate crate-privately (`pub(crate) use octarium_service as
+backend;` inside [`octarium-host`](../host/README.md)) or import
+`octarium_service::…` paths directly; there is no public re-export module. The
+[`octarium-host`](../host/README.md) crate composes the state machine and hands it
 its composed services, runtime adapter and host-owned identity.
 
 The capability advertisement lives here, and every consumer calls
@@ -64,13 +64,13 @@ never sees them.
 Scoped commands run from the repository root:
 
 ```sh
-cargo ck -p minipi-service
-cargo ckt -p minipi-service
-cargo nextest run -p minipi-service
+cargo ck -p octarium-service
+cargo ckt -p octarium-service
+cargo nextest run -p octarium-service
 ```
 
 Test-support changes also need the feature build:
 
 ```sh
-cargo ck -p minipi-service --features test-support
+cargo ck -p octarium-service --features test-support
 ```

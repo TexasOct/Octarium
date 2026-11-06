@@ -1,5 +1,5 @@
 use gpui_kit::{AppContext as _, TestAppContext, component::dock::DockArea};
-use minipi_ui_framework::{CloseResolution, DockHost};
+use octarium_ui_framework::{CloseResolution, DockHost};
 
 use super::*;
 
@@ -22,7 +22,7 @@ fn terminal_host_preserves_entity_wire_and_exact_close_request(cx: &mut TestAppC
         let state = registry.encode_key(registration.key()).unwrap();
         assert_eq!(
             state,
-            minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::Terminal(id))
+            octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Terminal(id))
         );
         let mut host = DockHost::from_area(area.clone(), registry);
         assert!(host.open(registration.clone(), window, cx).unwrap());

@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use minipi_api::{
+use octarium_api::{
     BackendError, ErrorCode,
     commands::QueuePayload,
     identity::{QueueItemId, RequestId, RuntimeLease},
@@ -246,7 +246,7 @@ impl ReconciliationLedger {
         &mut self,
         owner: &RecoveryOwner,
         kind: &str,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) -> Result<(), BackendError> {
         let entry = self.entries.get(owner).ok_or_else(|| {
             BackendError::new(ErrorCode::NotFound, "physical queue owner missing")
@@ -260,11 +260,11 @@ impl ReconciliationLedger {
         if matches!(phase, PhysicalPhase::Resume)
             && (matches!(
                 response.payload,
-                minipi_agent_protocol::ResponsePayload::UnknownOutcome
+                octarium_agent_protocol::ResponsePayload::UnknownOutcome
             ) || (response.success
                 && !matches!(
                     response.payload,
-                    minipi_agent_protocol::ResponsePayload::Ack
+                    octarium_agent_protocol::ResponsePayload::Ack
                 )))
         {
             return Err(BackendError::new(
@@ -302,9 +302,9 @@ impl ReconciliationLedger {
     fn resolve_clear(
         &mut self,
         owner: &RecoveryOwner,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) -> Result<(), BackendError> {
-        use minipi_api::commands::PromptMode;
+        use octarium_api::commands::PromptMode;
         let decoded = response.cleared();
         let entry = self.entries.get_mut(owner).expect("physical clear owner");
         let mut late = Vec::new();
@@ -382,7 +382,7 @@ impl ReconciliationLedger {
     pub fn flight_projection(
         &self,
         lease: &RuntimeLease,
-    ) -> Vec<minipi_api::snapshots::QueueItemSnapshot> {
+    ) -> Vec<octarium_api::snapshots::QueueItemSnapshot> {
         self.entries
             .iter()
             .filter(|(owner, _)| &owner.lease == lease)
@@ -391,7 +391,7 @@ impl ReconciliationLedger {
                     return None;
                 };
                 let source = entry.sources.iter().find(|s| &s.id == id)?;
-                Some(minipi_api::snapshots::QueueItemSnapshot {
+                Some(octarium_api::snapshots::QueueItemSnapshot {
                     item: id.clone(),
                     text: source.payload.text.clone(),
                     mode: source.payload.mode,
@@ -476,14 +476,14 @@ impl ReconciliationLedger {
         self.entries.get(owner)?.late.as_deref()
     }
 
-    pub fn snapshots(&self) -> Vec<minipi_api::commands::QueueRecoverySnapshot> {
+    pub fn snapshots(&self) -> Vec<octarium_api::commands::QueueRecoverySnapshot> {
         let mut snapshots: Vec<_> = self
             .entries
             .iter()
             .filter_map(|(owner, entry)| {
                 let payloads = entry.late.as_ref().filter(|p| !p.is_empty())?;
-                Some(minipi_api::commands::QueueRecoverySnapshot {
-                    key: minipi_api::commands::QueueRecoveryKey {
+                Some(octarium_api::commands::QueueRecoverySnapshot {
+                    key: octarium_api::commands::QueueRecoveryKey {
                         operation: owner.operation.clone(),
                         lease: owner.lease.clone(),
                     },

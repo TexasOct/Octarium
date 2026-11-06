@@ -10,12 +10,12 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
     let launcher = root.path().join("codex-local-tools");
     let provider =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
-    let native = std::env::var("MINIPI_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     std::fs::write(
         &launcher,
         format!(
-            "#!/bin/sh\nexport MINIPI_CODEX_FIXTURE_TOOLS=1\nexec python3 {} {} {} {} \"$@\"\n",
+            "#!/bin/sh\nexport OCTARIUM_CODEX_FIXTURE_TOOLS=1\nexec python3 {} {} {} {} \"$@\"\n",
             quote(provider.to_str().unwrap()),
             quote(&native),
             quote(home.to_str().unwrap()),
@@ -38,7 +38,7 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
         host.send(&session, prompt()).unwrap();
         let events = super::installed::native_wait(&mut host, &wake, settled);
         assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::ToolStart { tool_name, .. }) if tool_name=="shell")), "native command start missing: {events:?}");
-        assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::ToolEnd { result, is_error:false, .. }) if result["content"][0]["text"].as_str().is_some_and(|text|text.contains("minipi_native_tool")))), "native command completion missing: {events:?}");
+        assert!(events.iter().any(|event| matches!(&event.kind, AgentEvent::Session(SessionEvent::ToolEnd { result, is_error:false, .. }) if result["content"][0]["text"].as_str().is_some_and(|text|text.contains("octarium_native_tool")))), "native command completion missing: {events:?}");
         assert!(
             !events.iter().any(|event| matches!(
                 &event.kind,
@@ -47,18 +47,18 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
             "untranslated native tool notification: {events:?}"
         );
         assert_eq!(
-            std::fs::read_to_string(root.path().join("minipi-native-write.txt")).unwrap(),
-            "minipi_native_tool",
+            std::fs::read_to_string(root.path().join("octarium-native-write.txt")).unwrap(),
+            "octarium_native_tool",
             "the default policy must permit an actual workspace write"
         );
-        let mut conversation = minipi_domain::ConversationState::default();
+        let mut conversation = octarium_domain::ConversationState::default();
         for event in &events {
             if let AgentEvent::Session(event) = &event.kind {
                 conversation.apply(event.clone());
             }
         }
-        assert_eq!(conversation.timeline.iter().filter(|row| matches!(row,minipi_domain::TimelineItem::HistoryMessage(message) if message.role==minipi_domain::session::message::MessageRole::ToolResult && message.plain_text().contains("minipi_native_tool"))).count(),1);
-        assert!(!root.path().join(".minipi").exists());
+        assert_eq!(conversation.timeline.iter().filter(|row| matches!(row,octarium_domain::TimelineItem::HistoryMessage(message) if message.role==octarium_domain::session::message::MessageRole::ToolResult && message.plain_text().contains("octarium_native_tool"))).count(),1);
+        assert!(!root.path().join(".octarium").exists());
         assert!(host.stop(&session, Duration::from_secs(3)).is_terminal());
         host.start(
             AgentLaunchRequest::new(session.clone(), root.path()).resuming(started.native.locator),
@@ -85,7 +85,7 @@ fn installed_codex_default_workspace_write_executes_and_restores_a_real_command(
                 _ => None,
             })
             .unwrap();
-        assert_eq!(batch.entries.iter().filter(|entry|matches!(&entry.kind, SessionEntryKind::Message(message) if message.role==minipi_domain::session::message::MessageRole::ToolResult && message.plain_text().contains("minipi_native_tool"))).count(),1,"native public history must retain the exact tool result: {batch:?}");
+        assert_eq!(batch.entries.iter().filter(|entry|matches!(&entry.kind, SessionEntryKind::Message(message) if message.role==octarium_domain::session::message::MessageRole::ToolResult && message.plain_text().contains("octarium_native_tool"))).count(),1,"native public history must retain the exact tool result: {batch:?}");
         assert_eq!(
             std::fs::read_to_string(evidence).unwrap().lines().count(),
             2,
@@ -105,10 +105,10 @@ fn installed_codex_internal_hook_does_not_escape_and_late_command_receipts_stay_
     let launcher = root.path().join("codex-local-background");
     let provider =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/local-provider.py");
-    let native = std::env::var("MINIPI_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+    let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     std::fs::write(&launcher, format!(
-        "#!/bin/sh\nexport MINIPI_CODEX_FIXTURE_TOOLS=background\nexport MINIPI_CODEX_FIXTURE_HOOKS=1\nexec python3 {} {} {} {} \"$@\"\n",
+        "#!/bin/sh\nexport OCTARIUM_CODEX_FIXTURE_TOOLS=background\nexport OCTARIUM_CODEX_FIXTURE_HOOKS=1\nexec python3 {} {} {} {} \"$@\"\n",
         quote(provider.to_str().unwrap()), quote(&native),
         quote(root.path().join("home").to_str().unwrap()),
         quote(root.path().join("requests.jsonl").to_str().unwrap()),
@@ -180,7 +180,7 @@ fn installed_codex_internal_hook_does_not_escape_and_late_command_receipts_stay_
             &event.kind,
             AgentEvent::Session(SessionEvent::AgentStart | SessionEvent::TurnStart)
         )));
-        let mut state = minipi_domain::ConversationState::default();
+        let mut state = octarium_domain::ConversationState::default();
         for event in &events {
             if let AgentEvent::Session(event) = &event.kind {
                 assert!(
@@ -193,21 +193,21 @@ fn installed_codex_internal_hook_does_not_escape_and_late_command_receipts_stay_
                 state.apply(event.clone());
             }
         }
-        assert_eq!(state.phase, minipi_domain::ConversationPhase::Settled);
+        assert_eq!(state.phase, octarium_domain::ConversationPhase::Settled);
         assert_eq!(state.activities.len(), 1);
         assert!(
             state
                 .activities
                 .values()
-                .all(|activity| activity.state == minipi_domain::ActivityState::Succeeded)
+                .all(|activity| activity.state == octarium_domain::ActivityState::Succeeded)
         );
         assert!(!state.timeline.iter().any(|row| matches!(
             row,
-            minipi_domain::TimelineItem::Hook(_) | minipi_domain::TimelineItem::HookRetention(_)
+            octarium_domain::TimelineItem::Hook(_) | octarium_domain::TimelineItem::HookRetention(_)
         )));
         assert_eq!(
-            std::fs::read_to_string(root.path().join("minipi-native-write.txt")).unwrap(),
-            "minipi_native_tool"
+            std::fs::read_to_string(root.path().join("octarium-native-write.txt")).unwrap(),
+            "octarium_native_tool"
         );
         assert!(!events.iter().any(|event| matches!(
             &event.kind,

@@ -3,7 +3,7 @@ import subagents from "./subagents_bridge.mjs";
 import observe from "./observer-parent.mjs";
 import registerChildren from "./subagents-registration.mjs";
 
-// MiniPi passes this file explicitly to Pi; no ambient extension discovery.
+// Octarium passes this file explicitly to Pi; no ambient extension discovery.
 export default function appBridge(pi) {
   liveness(pi);
   subagents(pi, observe(pi, registerChildren));

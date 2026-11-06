@@ -2,9 +2,9 @@
 use std::time::Instant;
 
 use gpui_kit::{Context, Window};
-use minipi_ui_framework::CloseResolution;
-use minipi_ui_sessions::{CloseDecisionStatus, CloseIntentKey};
-use minipi_ui_terminal::runtime::TerminalRuntime;
+use octarium_ui_framework::CloseResolution;
+use octarium_ui_sessions::{CloseDecisionStatus, CloseIntentKey};
+use octarium_ui_terminal::runtime::TerminalRuntime;
 
 use crate::{app::AppView, hosting::SessionClose};
 
@@ -58,7 +58,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
         );
         for (_, reason) in std::mem::take(&mut features.restore_report.admission_errors) {
             self.shell.update(cx, |shell, cx| {
-                shell.show_notice(minipi_ui_shell::NoticeKind::Error, reason, cx)
+                shell.show_notice(octarium_ui_shell::NoticeKind::Error, reason, cx)
             });
         }
         if !self.closing {
@@ -66,7 +66,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                 Ok(true) => cx.notify(),
                 Ok(false) => {}
                 Err(error) => self.shell.update(cx, |shell, cx| {
-                    shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
                 }),
             }
         }
@@ -107,7 +107,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
             };
             match key.kind().as_str() {
                 "file" => features.request_file_close(request, registration, window, cx),
-                minipi_ui_files::git::host::COMMIT_KIND => {
+                octarium_ui_files::git::host::COMMIT_KIND => {
                     if features.dock.is_mounted(&registration, cx)
                         && features.dock.resolve_close(
                             &request,
@@ -125,7 +125,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                     }
                 }
                 "session" => {
-                    let id = minipi_domain::SessionId::new(key.id());
+                    let id = octarium_domain::SessionId::new(key.id());
                     let result = features.sessions.request_close(&id, Instant::now(), cx);
                     let intent = features.sessions.read().backend_close_key(&id);
                     if let (Some(result), Some(intent)) = (result, intent) {
@@ -133,8 +133,8 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                             request,
                             intent,
                             registration,
-                            decision: result == minipi_ui_sessions::CloseRequest::AwaitDecision,
-                            dismiss: result != minipi_ui_sessions::CloseRequest::AwaitDecision,
+                            decision: result == octarium_ui_sessions::CloseRequest::AwaitDecision,
+                            dismiss: result != octarium_ui_sessions::CloseRequest::AwaitDecision,
                             completed: false,
                         });
                     } else {
@@ -150,7 +150,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                             .resolve_close(&request, CloseResolution::Refused, window, cx);
                         continue;
                     };
-                    let Ok(id) = minipi_domain::workspace::WorkspaceTerminalId::parse(key.id())
+                    let Ok(id) = octarium_domain::workspace::WorkspaceTerminalId::parse(key.id())
                     else {
                         continue;
                     };
@@ -256,7 +256,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                     }
                     if close.dismiss && !completed {
                         features.background_closes.insert(
-                            minipi_domain::SessionId::new(close.registration.key().id()),
+                            octarium_domain::SessionId::new(close.registration.key().id()),
                             close.intent.clone(),
                         );
                     }
@@ -284,7 +284,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
         if let Some(workspace) = &self.terminal_active {
             for registration in detached {
                 let Ok(id) =
-                    minipi_domain::workspace::WorkspaceTerminalId::parse(registration.key().id())
+                    octarium_domain::workspace::WorkspaceTerminalId::parse(registration.key().id())
                 else {
                     continue;
                 };
@@ -353,7 +353,7 @@ impl<R: Send + 'static, T: TerminalRuntime> AppView<R, T> {
                             })
                     })
                 })
-                .unwrap_or_else(|| (None, "MiniPi".to_owned()))
+                .unwrap_or_else(|| (None, "Octarium".to_owned()))
         });
         let launcher = self
             .selected

@@ -1,5 +1,5 @@
 //! Retained inspection presentation over Backend-owned admission and discovery.
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentInspectionRequest, SubagentInspectionTarget,
     observation::{ObservationNode, ObservationTarget},
 };

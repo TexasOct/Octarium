@@ -11,7 +11,7 @@ use super::super::{
 
 #[test]
 fn syntax_scheduling_rejects_missing_and_disconnected_workers() {
-    use minipi_domain::settings::syntax::SyntaxThemePatch;
+    use octarium_domain::settings::syntax::SyntaxThemePatch;
     for disconnected in [false, true] {
         let (sender, receiver) = mpsc::channel();
         drop(receiver);

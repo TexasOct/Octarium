@@ -1,8 +1,8 @@
-use minipi_api::{
+use octarium_api::{
     git::*,
     identity::{BackendId, ServiceId, WorkspaceKey},
 };
-use minipi_domain::workspace::WorkspaceId;
+use octarium_domain::workspace::WorkspaceId;
 
 use super::model;
 mod context;
@@ -69,7 +69,7 @@ fn overlap_retains_two_layers_but_unique_file_count_and_parent_aggregation() {
     let decorations = model::decorations(&observation);
     assert_eq!(
         decorations
-            .get(&minipi_domain::workspace::WorkspaceFileId::new("src").unwrap())
+            .get(&octarium_domain::workspace::WorkspaceFileId::new("src").unwrap())
             .unwrap()
             .marker
             .as_ref(),
@@ -93,14 +93,14 @@ fn filename_tones_follow_git_dimensions_and_conflicts_without_changing_markers()
     let mut observation = snapshot();
     observation.value.status.paths = vec![entry(b"file", GitChange::Added, GitChange::Modified)];
     let decorations = model::decorations(&observation);
-    let file = minipi_domain::workspace::WorkspaceFileId::new("file").unwrap();
+    let file = octarium_domain::workspace::WorkspaceFileId::new("file").unwrap();
     assert_eq!(decorations[&file].tone, Some(GitTone::Modified));
     assert_eq!(decorations[&file].marker.as_ref(), "AM");
 }
 
 #[test]
 fn directory_tones_follow_unique_descendant_majorities_at_every_depth() {
-    use minipi_domain::workspace::WorkspaceFileId;
+    use octarium_domain::workspace::WorkspaceFileId;
     use model::GitTone;
 
     let mut observation = snapshot();
@@ -142,7 +142,7 @@ fn directory_tones_follow_unique_descendant_majorities_at_every_depth() {
 
 #[test]
 fn directory_tones_count_operations_separately_with_stable_severity_ties() {
-    use minipi_domain::workspace::WorkspaceFileId;
+    use octarium_domain::workspace::WorkspaceFileId;
     use model::GitTone;
 
     let mut observation = snapshot();
@@ -178,7 +178,7 @@ fn directory_tones_count_operations_separately_with_stable_severity_ties() {
 
 #[test]
 fn directory_conflicts_use_file_counts_and_never_escape_workspace_scope() {
-    use minipi_domain::workspace::WorkspaceFileId;
+    use octarium_domain::workspace::WorkspaceFileId;
     use model::GitTone;
 
     let mut observation = snapshot();

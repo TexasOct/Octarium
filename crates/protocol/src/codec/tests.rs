@@ -10,7 +10,7 @@ fn hello() -> Hello {
     Hello {
         version: crate::PROTOCOL_VERSION,
         client: ClientIdentity {
-            name: "minipi-desktop".to_owned(),
+            name: "octarium-desktop".to_owned(),
             version: "0.1.0".to_owned(),
         },
         limits: Limits::default(),

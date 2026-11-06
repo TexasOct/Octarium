@@ -22,7 +22,7 @@ mod native {
         div, px, rgb, size,
         test::TestWindowExt as _,
     };
-    use minipi_ui_theme::typography;
+    use octarium_ui_theme::typography;
 
     const TEXT_MARKER: u32 = 0x20f0b0;
     const CODE_MARKER: u32 = 0xf020b0;

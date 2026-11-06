@@ -7,18 +7,18 @@
 
 ## 启动与依赖注入
 
-[Desktop main](../../apps/minipi-desktop/src/main.rs) →
-[bootstrap](../../apps/minipi-desktop/src/composition/bootstrap.rs) →
-[native composition](../../apps/minipi-desktop/src/windows/native.rs) →
+[Desktop main](../../apps/octarium-desktop/src/main.rs) →
+[bootstrap](../../apps/octarium-desktop/src/composition/bootstrap.rs) →
+[native composition](../../apps/octarium-desktop/src/windows/native.rs) →
 [ui-app launch](../../crates/ui-app/src/launch.rs) →
 [AppView](../../crates/ui-app/src/app.rs)。后台 store/resource 建立从
-[Desktop startup](../../apps/minipi-desktop/src/app/startup.rs) 进入
+[Desktop startup](../../apps/octarium-desktop/src/app/startup.rs) 进入
 [Backend construction](../../crates/backend/README.md#construction-and-host-ownership)，
 通过 app ports 发布到保留的 feature owners；Shell 只挂载 supplied slots。
 
 规范：[runtime composition](../spec/architecture/runtime-dependency-composition-contract.md)、
 [activated preferences](../spec/workspace/client-preference-persistence-contract.md)。
-验证：[Desktop tests](../../apps/minipi-desktop/README.md#tests-and-checks)、
+验证：[Desktop tests](../../apps/octarium-desktop/README.md#tests-and-checks)、
 [App tests](../../crates/ui-app/README.md#tests-and-checks)。
 
 ## 会话发送与观察
@@ -69,7 +69,7 @@ saved opening 走 [Backend opening](../../crates/service/src/opening.rs) 和
 
 普通选择：[workspace navigation intents](../../crates/ui-workspace/src/navigation.rs) →
 [App residents/foreground mounting](../../crates/ui-app/src/app/navigation.rs) ↔
-[Desktop retained navigation](../../apps/minipi-desktop/src/app/startup/navigation.rs) →
+[Desktop retained navigation](../../apps/octarium-desktop/src/app/startup/navigation.rs) →
 [Backend workspace owners](../../crates/backend/src/app/backend_host/owner.rs)。
 当前普通选择保留 resident owners，不调用旧 stop-before-mount 路线替代前台选择。
 
@@ -78,13 +78,13 @@ saved opening 走 [Backend opening](../../crates/service/src/opening.rs) 和
 [Sessions exact close](../../crates/ui-sessions/src/controller/authority/close.rs) →
 [Backend release](../../crates/service/src/release.rs)。原生窗口关闭由
 [App native close](../../crates/ui-app/src/app/native.rs) 另行协调 feature 与 writer，
-具体 adapter 在 [Desktop persistence](../../apps/minipi-desktop/src/app/persistence.rs)。
+具体 adapter 在 [Desktop persistence](../../apps/octarium-desktop/src/app/persistence.rs)。
 这些路线共享资源身份约束，但普通选择、tab close、window close、headless rebind 不是同一个动作。
 
 规范：[workspace 索引](../spec/workspace/README.md)、[retained owner](../spec/sessions/retained-runtime-owner-contract.md)。
 状态：[当前 B3](../plans/current-status.md#后端当前完成到哪里)。
 验证：[App navigation controls](../../crates/ui-app/src/app/tests/selected_controls/navigation_controls.rs)、
-[Desktop navigation controls](../../apps/minipi-desktop/src/app/startup/navigation/tests/native_menu_controls.rs)、
+[Desktop navigation controls](../../apps/octarium-desktop/src/app/startup/navigation/tests/native_menu_controls.rs)、
 [Backend host tests](../../crates/backend/src/app/backend_host/tests.rs)。
 
 ## Dock 页面接入与恢复
@@ -94,7 +94,7 @@ saved opening 走 [Backend opening](../../crates/service/src/opening.rs) 和
 [App feature hosting](../../crates/ui-app/src/hosting.rs) → 各 feature 的 host/codec。
 持久化由 [Backend neutral dock](../../crates/backend/src/workspaces/dock.rs) 定义数据，
 [Framework snapshot](../../crates/ui-framework/src/snapshot.rs) 负责 UI 转换，
-[Desktop capture](../../apps/minipi-desktop/src/loader/capture.rs) 连接实际保存/恢复。
+[Desktop capture](../../apps/octarium-desktop/src/loader/capture.rs) 连接实际保存/恢复。
 host key 不是 Backend 操作权限。
 
 规范：[Dock snapshot](../spec/workspace/workspace-dock-snapshot-contract.md)；
@@ -106,7 +106,7 @@ host key 不是 Backend 操作权限。
 
 [App file host](../../crates/ui-app/src/app/host_files.rs) →
 [Files surface/editor](../../crates/ui-files/README.md#module-groups) → injected policy/job ports →
-[Desktop file adapter](../../apps/minipi-desktop/src/files.rs) →
+[Desktop file adapter](../../apps/octarium-desktop/src/files.rs) →
 [Backend file service](../../crates/backend/src/files/service.rs)。
 保存、draft delivery 和 close 保留原请求与 canonical buffer 的身份。
 设置变更由 [App syntax binding](../../crates/ui-app/src/app/syntax.rs) 连接
@@ -118,5 +118,5 @@ host key 不是 Backend 操作权限。
 [Markdown/file links](../spec/ui/markdown-rendering-contract.md)、
 [file admission](../spec/architecture/pi-rpc-gui-contract.md)。
 验证：[Files controls](../../crates/ui-files/README.md#tests-and-scoped-checks)、
-[Desktop file integration](../../apps/minipi-desktop/tests/files_surface.rs)、
+[Desktop file integration](../../apps/octarium-desktop/tests/files_surface.rs)、
 [App file controls](../../crates/ui-app/src/app/tests/selected_controls/file_controls.rs)。

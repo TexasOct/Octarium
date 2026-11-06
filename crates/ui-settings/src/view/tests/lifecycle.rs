@@ -13,7 +13,7 @@ use crate::{SettingsIntent, SettingsPage, SettingsView};
 
 #[gpui_kit::test]
 async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut TestAppContext) {
-    use minipi_domain::settings::{
+    use octarium_domain::settings::{
         appearance::{AppearancePreference, ThemePreset},
         fonts::FontPreferences,
         locale::LocalePreference,
@@ -219,7 +219,7 @@ async fn painted_dialog_retains_live_pages_selectors_and_scoped_reset(cx: &mut T
 
 #[gpui_kit::test]
 async fn closing_refuses_real_choice_and_cancel_restores_admission(cx: &mut TestAppContext) {
-    use minipi_domain::settings::appearance::AppearancePreference;
+    use octarium_domain::settings::appearance::AppearancePreference;
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -301,7 +301,7 @@ async fn owned_dialog_opens_and_closes_without_replacing_entity(cx: &mut TestApp
     view.read_with(cx, |view, _| {
         assert_eq!(
             view.preferences().appearance,
-            minipi_domain::settings::appearance::AppearancePreference::Dark,
+            octarium_domain::settings::appearance::AppearancePreference::Dark,
             "the real Dark control must apply before any later navigation/reset"
         );
     });
@@ -325,7 +325,7 @@ async fn owned_dialog_opens_and_closes_without_replacing_entity(cx: &mut TestApp
     view.update(cx, |view, cx| {
         let preferences = view.preferences().clone();
         view.adopt_preferences(preferences, cx);
-        view.set_locale(minipi_domain::settings::locale::SupportedLocale::ZhCn, cx);
+        view.set_locale(octarium_domain::settings::locale::SupportedLocale::ZhCn, cx);
     });
     view.read_with(cx, |view, _| {
         assert_eq!(
@@ -342,7 +342,7 @@ async fn owned_dialog_opens_and_closes_without_replacing_entity(cx: &mut TestApp
         assert_eq!(view.preferences().locale_override.as_deref(), Some("zh-CN"));
         assert_eq!(
             view.preferences().appearance,
-            minipi_domain::settings::appearance::AppearancePreference::Dark
+            octarium_domain::settings::appearance::AppearancePreference::Dark
         );
     });
     cx.update(|window, cx| {
@@ -353,7 +353,7 @@ async fn owned_dialog_opens_and_closes_without_replacing_entity(cx: &mut TestApp
         assert_eq!(view.preferences().locale_override, None);
         assert_eq!(
             view.preferences().appearance,
-            minipi_domain::settings::appearance::AppearancePreference::Dark,
+            octarium_domain::settings::appearance::AppearancePreference::Dark,
             "page reset must preserve unrelated appearance"
         );
     });

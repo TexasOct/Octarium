@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use agent_client_protocol::schema::v1 as acp;
-use minipi_domain::session::{
+use octarium_domain::session::{
     event::SessionEvent,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},

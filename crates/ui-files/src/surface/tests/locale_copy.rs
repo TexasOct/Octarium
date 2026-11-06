@@ -1,4 +1,4 @@
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 
 use crate::{editor::FilesPanelCopy, surface::FilesLanguageCopy};
 

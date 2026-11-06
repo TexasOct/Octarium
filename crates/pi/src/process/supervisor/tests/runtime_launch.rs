@@ -128,11 +128,11 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
             )
             .unwrap();
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let guard = minipi_logging::start(
-                minipi_logging::LoggingOptions::new()
+            let guard = octarium_logging::start(
+                octarium_logging::LoggingOptions::new()
                     .with_directory(logs.path())
                     .unwrap()
-                    .with_filter("minipi=debug")
+                    .with_filter("octarium=debug")
                     .unwrap()
                     .with_stderr(false),
             )
@@ -213,7 +213,7 @@ fn raw_frames_fresh_suite(attempt: usize) -> bool {
                 }
             }
             let artifacts = std::path::Path::new(
-                "/tmp/minipi-logging-instrumentation-dispatch/rework-r5-B/wire-attempts",
+                "/tmp/octarium-logging-instrumentation-dispatch/rework-r5-B/wire-attempts",
             );
             let artifact_run = artifacts.join(logger.run_id());
             let artifacts = artifact_run.as_path();

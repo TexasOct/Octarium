@@ -1,6 +1,6 @@
 use std::{borrow::Cow, fs};
 
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     RestorePathError, RestoredPathStatus, WorkspaceFileId, WorkspaceId, WorkspaceRestoreResolver,
 };
 use tempfile::tempdir;
@@ -360,15 +360,15 @@ fn workspace_identity_resolves_a_symlinked_root() {
 
     let alias = directory.path().join("alias");
     let expected =
-        minipi_domain::workspace::ProjectId::from_canonical_root(&directory.path().join("actual"))
+        octarium_domain::workspace::ProjectId::from_canonical_root(&directory.path().join("actual"))
             .unwrap();
     assert_eq!(
-        minipi_domain::workspace::ProjectId::from_canonical_root(&alias).unwrap(),
+        octarium_domain::workspace::ProjectId::from_canonical_root(&alias).unwrap(),
         expected
     );
     let encoded_alias = serde_json::to_string(alias.to_str().unwrap()).unwrap();
     assert_eq!(
-        serde_json::from_str::<minipi_domain::workspace::ProjectId>(&encoded_alias)
+        serde_json::from_str::<octarium_domain::workspace::ProjectId>(&encoded_alias)
             .unwrap()
             .as_path(),
         alias.as_path()

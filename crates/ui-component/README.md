@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-The Cargo package is **`minipi-component`**, despite its `ui-component` directory.
+The Cargo package is **`octarium-component`**, despite its `ui-component` directory.
 It provides shared presentation and interaction recipes; features supply retained
 state, authoritative values, localized labels and command callbacks.
 
@@ -24,7 +24,7 @@ locale-selection interaction must change consistently across consumers.
 | [controls.rs](src/controls.rs) | Base buttons, default/quiet toolbar actions, title-bar context triggers, selection tiles, compact outline and accessible icon actions | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [search.rs](src/search.rs) | Retained inset popup search field shared by workspace search and model selection; forwards input actions to stock results | [Search composition](../../docs/spec/ui/ui-style-system.md#component-recipes) |
 | [picker.rs](src/picker.rs) | Retained searchable/plain picker with grouped choices, separate inline detail and hover-only tooltips, checked/disabled rows, trigger focus wrapper, loading/error footer slot and open/confirm callbacks; blank supporting text is omitted, and catalog/command admission stay with the feature | [Style system](../../docs/spec/ui/ui-style-system.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
-| [input.rs](src/input.rs) | Compatibility facade over the shared `minipi-ui-composer` recipes; callers keep their own state | [Style system](../../docs/spec/ui/ui-style-system.md) |
+| [input.rs](src/input.rs) | Compatibility facade over the shared `octarium-ui-composer` recipes; callers keep their own state | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [overlay.rs](src/overlay.rs) | Tooltip, HoverCard and Popover surface entry points | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [menu.rs](src/menu.rs) | Bounded menu defaults and stateless dropdown/context adapters | [Style system](../../docs/spec/ui/ui-style-system.md) |
 | [pane_tabs.rs](src/pane_tabs.rs) | Adopted Dock tab/strip presentation; sidebar recipes remain registered without production consumers | [Inventory](../../docs/spec/ui/ui-component-inventory.md) |
@@ -55,8 +55,8 @@ feature command; pane recipes do not become Dock layout owners.
 
 ## Shortcut management
 
-`shortcuts::init(cx)` installs all MiniPi-owned bindings once per App. Native
-bootstrap calls it through `minipi_ui_app::init` before windows/native menus;
+`shortcuts::init(cx)` installs all Octarium-owned bindings once per App. Native
+bootstrap calls it through `octarium_ui_app::init` before windows/native menus;
 embedded feature hosts may call it safely too. Edit `shortcuts.rs::DEFINITIONS`
 for keys/platform variants/contexts and use `Shortcut::hint()` for UI hints.
 Actions are declared in `shortcuts/actions.rs`; their former Settings, Workspace
@@ -155,11 +155,11 @@ commands and dismissal; no global key bindings are added.
 Use the [root README](../../README.md) for check policy. Scoped examples:
 
 ```sh
-cargo check -p minipi-component --all-targets --locked --offline
-cargo test -p minipi-component --lib --locked --offline -- --test-threads=1
+cargo check -p octarium-component --all-targets --locked --offline
+cargo test -p octarium-component --lib --locked --offline -- --test-threads=1
 # Native CoreText check, macOS only; main-thread setup, no desktop window:
-cargo test -p minipi-component --test native_single_line_input --locked --offline
-cargo test -p minipi-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
+cargo test -p octarium-component --test native_single_line_input --locked --offline
+cargo test -p octarium-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
 ```
 
 The active foundations contract separates foundation fixtures, confirmed

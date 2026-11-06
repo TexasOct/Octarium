@@ -54,7 +54,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
             .send_queue_phase(&lease, true, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Rejected
+        octarium_api::ErrorCode::Rejected
     );
     assert!(
         !h.service
@@ -83,7 +83,7 @@ fn queue_control_transport_owns_exact_receipts_deadline_and_idle_protection() {
             .send_queue_phase(&lease, true, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Rejected
+        octarium_api::ErrorCode::Rejected
     );
     assert_eq!(h.service.correlate(&id, &abort).unwrap().kind, "abort");
     h.service.finish_queue_control(&lease, deadline);
@@ -119,7 +119,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Backpressure
+        octarium_api::ErrorCode::Backpressure
     );
     assert!(!h.service.queue_control_pending(&id));
     assert!(h.service.sessions[&id].host.pending.is_empty());
@@ -131,7 +131,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
     let replacement = runtime
         .lock()
         .unwrap()
-        .start(minipi_agent_protocol::AgentLaunchRequest {
+        .start(octarium_agent_protocol::AgentLaunchRequest {
             session: id.clone(),
             workspace: h._root.path().to_path_buf(),
             storage_root: Some(h._root.path().to_path_buf()),
@@ -146,7 +146,7 @@ fn queue_control_transport_rechecks_actual_generation_and_refusal_inserts_no_rec
             .send_queue_phase(&lease, false, deadline)
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::StaleGeneration
+        octarium_api::ErrorCode::StaleGeneration
     );
     assert!(!h.service.queue_control_pending(&id));
     assert!(h.service.sessions[&id].host.pending.is_empty());

@@ -1,10 +1,10 @@
 //! Public Backend composition for the shared UI fixture, without UI execution.
 use std::collections::VecDeque;
 
-use minipi_api::{BackendId, CommandResult, WorkspaceKey};
-use minipi_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
-use minipi_sessions::service::{RuntimeAdapter, WorkerJob, WorkerSpawner};
-use minipi_store::{
+use octarium_api::{BackendId, CommandResult, WorkspaceKey};
+use octarium_service::{LocalBackend, LocalBackendConfig, LocalBackendWorker};
+use octarium_sessions::service::{RuntimeAdapter, WorkerJob, WorkerSpawner};
+use octarium_store::{
     persistence::{DraftStore, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
@@ -21,7 +21,7 @@ pub(super) type StartDispatch = (
 );
 pub(super) struct Runtime(Arc<Mutex<FakeRuntime>>, Arc<Mutex<Option<StartPause>>>);
 
-impl minipi_agent_protocol::QueueCustody for Runtime {
+impl octarium_agent_protocol::QueueCustody for Runtime {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // The shared FakeRuntime owns poll_batches independently of running;
         // its stop leaves those original frames available to poll unchanged.
@@ -34,80 +34,80 @@ impl minipi_agent_protocol::QueueCustody for Runtime {
 }
 
 // Deliberate Pi transport fixture: exercise the actual optional-port encoder.
-impl minipi_agent_protocol::SubagentObserver for Runtime {
+impl octarium_agent_protocol::SubagentObserver for Runtime {
     fn validate(
         &mut self,
         _: &SessionId,
-        action: &minipi_agent_protocol::SubagentAction,
-    ) -> Result<(), minipi_agent_protocol::AgentCommandError> {
-        minipi_pi::agent::subagents::encode_action(action).map(|_| ())
+        action: &octarium_agent_protocol::SubagentAction,
+    ) -> Result<(), octarium_agent_protocol::AgentCommandError> {
+        octarium_pi::agent::subagents::encode_action(action).map(|_| ())
     }
     fn discover(
         &mut self,
         id: &SessionId,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
-        self.send(id, minipi_agent_protocol::SessionIntent::DiscoverCommands)
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
+        self.send(id, octarium_agent_protocol::SessionIntent::DiscoverCommands)
     }
     fn inspect(
         &mut self,
         id: &SessionId,
-        request: minipi_domain::session::subagents::SubagentInspectionRequest,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
-        self.child_action(id, minipi_agent_protocol::SubagentAction::Inspect(request))
+        request: octarium_domain::session::subagents::SubagentInspectionRequest,
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
+        self.child_action(id, octarium_agent_protocol::SubagentAction::Inspect(request))
     }
     fn refresh(
         &mut self,
         id: &SessionId,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
-        self.child_action(id, minipi_agent_protocol::SubagentAction::Refresh)
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
+        self.child_action(id, octarium_agent_protocol::SubagentAction::Refresh)
     }
     fn steer(
         &mut self,
         id: &SessionId,
-        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
-        self.child_action(id, minipi_agent_protocol::SubagentAction::Steer(request))
+        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
+        self.child_action(id, octarium_agent_protocol::SubagentAction::Steer(request))
     }
 }
 impl Runtime {
     fn child_action(
         &mut self,
         id: &SessionId,
-        action: minipi_agent_protocol::SubagentAction,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
+        action: octarium_agent_protocol::SubagentAction,
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
         self.0
             .lock()
             .unwrap()
-            .send_command(id, minipi_pi::agent::subagents::encode_action(&action)?)
-            .map(minipi_agent_protocol::Receipt)
+            .send_command(id, octarium_pi::agent::subagents::encode_action(&action)?)
+            .map(octarium_agent_protocol::Receipt)
             .map_err(Into::into)
     }
 }
 impl RuntimeAdapter for Runtime {
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
         Some(self)
     }
 
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
     }
-    fn set_event_ready_wake(&mut self, wake: Option<minipi_agent_protocol::AgentWake>) {
+    fn set_event_ready_wake(&mut self, wake: Option<octarium_agent_protocol::AgentWake>) {
         self.0.lock().unwrap().set_event_ready_wake(wake);
     }
 
-    fn status(&self, id: &SessionId) -> minipi_agent_protocol::AgentStatus {
+    fn status(&self, id: &SessionId) -> octarium_agent_protocol::AgentStatus {
         self.0.lock().unwrap().status(id).into()
     }
 
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
-        let native = minipi_agent_protocol::NativeSessionIdentity::new(
+        let native = octarium_agent_protocol::NativeSessionIdentity::new(
             request.session.clone(),
             request.resume.clone().unwrap_or_else(|| {
-                minipi_agent_protocol::NativeSessionRef::file(
+                octarium_agent_protocol::NativeSessionRef::file(
                     request
                         .storage_root
                         .as_ref()
@@ -125,7 +125,7 @@ impl RuntimeAdapter for Runtime {
         let source = request
             .resume
             .as_ref()
-            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
+            .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
         let selection = &request.selection;
         if let Some((entered, release)) = self.1.lock().unwrap().take() {
             // Receiver disposal is normal cancellation during assertion unwind.
@@ -142,8 +142,8 @@ impl RuntimeAdapter for Runtime {
             .lock()
             .unwrap()
             .start_selected(id, workspace, root, source, selection)
-            .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
-            .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
+            .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
+            .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
                 detail: error.to_string(),
                 phase: "unknown",
                 reason: "unknown",
@@ -153,21 +153,21 @@ impl RuntimeAdapter for Runtime {
     fn send(
         &mut self,
         id: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, minipi_agent_protocol::AgentCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
         self.0
             .lock()
             .unwrap()
-            .send_command(id, minipi_pi::agent::commands::encode_intent(command)?)
+            .send_command(id, octarium_pi::agent::commands::encode_intent(command)?)
             .map_err(Into::into)
-            .map(minipi_agent_protocol::Receipt)
+            .map(octarium_agent_protocol::Receipt)
     }
 
     fn extension_response_typed(
         &mut self,
         id: &SessionId,
-        response: minipi_agent_protocol::ExtensionReply,
-    ) -> Result<(), minipi_agent_protocol::AgentCommandError> {
+        response: octarium_agent_protocol::ExtensionReply,
+    ) -> Result<(), octarium_agent_protocol::AgentCommandError> {
         let response: crate::pi::protocol::ExtensionUiResponse = response.into();
         let mut runtime = self.0.lock().unwrap();
         if let Some(error) = runtime.send_error.clone() {
@@ -189,19 +189,19 @@ impl RuntimeAdapter for Runtime {
         &mut self,
         id: &SessionId,
         timeout: Duration,
-    ) -> minipi_agent_protocol::AgentStopOutcome {
+    ) -> octarium_agent_protocol::AgentStopOutcome {
         self.0.lock().unwrap().stop(id, timeout).into()
     }
 
-    fn poll(&mut self) -> Vec<minipi_agent_protocol::AgentEnvelope> {
+    fn poll(&mut self) -> Vec<octarium_agent_protocol::AgentEnvelope> {
         let mut runtime = self.0.lock().unwrap();
         runtime
             .poll()
             .into_iter()
             .map(|event| {
                 let accepted = match &event.kind {
-                    minipi_pi::process::RuntimeEventKind::Record(
-                        minipi_pi::protocol::DecodedRecord::Response(response),
+                    octarium_pi::process::RuntimeEventKind::Record(
+                        octarium_pi::protocol::DecodedRecord::Response(response),
                     ) => runtime
                         .commands
                         .iter()
@@ -209,7 +209,7 @@ impl RuntimeAdapter for Runtime {
                         .and_then(|command| command["type"].as_str()),
                     _ => None,
                 };
-                minipi_pi::agent::runtime::normalize_event(event, accepted)
+                octarium_pi::agent::runtime::normalize_event(event, accepted)
             })
             .collect()
     }
@@ -251,19 +251,19 @@ impl FixtureOwner {
     /// Fixture whose offline catalog comes from the caller, so a test can
     /// express delayed, per-open and virtual-model discovery without a control
     /// surface on the controller.
-    pub(super) fn with_lifetime(root: &Path, lifetime: minipi_api::LocalLifetimePolicy) -> Self {
+    pub(super) fn with_lifetime(root: &Path, lifetime: octarium_api::LocalLifetimePolicy) -> Self {
         Self::build_with(root, None, None, lifetime)
     }
 
     pub(super) fn with_reader(
         root: &Path,
-        reader: minipi_agent_protocol::ModelCatalogReader,
+        reader: octarium_agent_protocol::ModelCatalogReader,
     ) -> Self {
         Self::build_with(
             root,
             None,
             Some(reader),
-            minipi_api::LocalLifetimePolicy::desktop(),
+            octarium_api::LocalLifetimePolicy::desktop(),
         )
     }
 
@@ -284,7 +284,7 @@ impl FixtureOwner {
         initial: Option<crate::domain::SessionSummary>,
         catalog: Option<serde_json::Value>,
     ) -> Self {
-        let default_reader: minipi_agent_protocol::ModelCatalogReader = Arc::new(move |_| {
+        let default_reader: octarium_agent_protocol::ModelCatalogReader = Arc::new(move |_| {
             if let Some(catalog) = &catalog {
                 return serde_json::from_value(catalog.clone()).map_err(|error| error.to_string());
             }
@@ -298,7 +298,7 @@ impl FixtureOwner {
             root,
             initial,
             Some(default_reader),
-            minipi_api::LocalLifetimePolicy::desktop(),
+            octarium_api::LocalLifetimePolicy::desktop(),
         )
     }
 
@@ -307,8 +307,8 @@ impl FixtureOwner {
     pub(super) fn build_with(
         root: &Path,
         initial: Option<crate::domain::SessionSummary>,
-        offline_reader: Option<minipi_agent_protocol::ModelCatalogReader>,
-        lifetime: minipi_api::LocalLifetimePolicy,
+        offline_reader: Option<octarium_agent_protocol::ModelCatalogReader>,
+        lifetime: octarium_api::LocalLifetimePolicy,
     ) -> Self {
         Self::build_with_session_root(root, root, initial, offline_reader, lifetime)
     }
@@ -321,7 +321,7 @@ impl FixtureOwner {
             session_root,
             None,
             None,
-            minipi_api::LocalLifetimePolicy::desktop(),
+            octarium_api::LocalLifetimePolicy::desktop(),
         )
     }
 
@@ -329,8 +329,8 @@ impl FixtureOwner {
         root: &Path,
         session_root: &Path,
         initial: Option<crate::domain::SessionSummary>,
-        offline_reader: Option<minipi_agent_protocol::ModelCatalogReader>,
-        lifetime: minipi_api::LocalLifetimePolicy,
+        offline_reader: Option<octarium_agent_protocol::ModelCatalogReader>,
+        lifetime: octarium_api::LocalLifetimePolicy,
     ) -> Self {
         use crate::domain::workspace::{WorkspaceDefinition, WorkspaceId};
         let metadata = UiMetadataStore::new(root.join("metadata.json"));
@@ -365,7 +365,7 @@ impl FixtureOwner {
         let config = LocalBackendConfig {
             backend_id,
             workspace: workspace.clone(),
-            capabilities: minipi_api::Capabilities {
+            capabilities: octarium_api::Capabilities {
                 sessions: true,
                 settings: true,
                 extensions: true,
@@ -421,7 +421,7 @@ impl FixtureOwner {
                 session_root.to_path_buf(),
                 &project.id,
                 registry,
-                minipi_pi::agent::registration(),
+                octarium_pi::agent::registration(),
                 initial,
             );
         Self {

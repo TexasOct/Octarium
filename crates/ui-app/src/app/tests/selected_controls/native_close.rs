@@ -10,7 +10,7 @@ fn root_precommit_refusal(cx: &mut TestAppContext, active: bool, preferences: bo
         state.preferences.clear();
         state.workspace_captures.clear();
     }
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let sessions = root.read_with(&visual, |root, _| {
         root.selected.as_ref().unwrap().sessions.clone()
     });
@@ -19,7 +19,7 @@ fn root_precommit_refusal(cx: &mut TestAppContext, active: bool, preferences: bo
         sessions
             .set_draft(
                 &id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 "root original draft".into(),
                 cx,
             )
@@ -87,16 +87,16 @@ fn native_close_checkpoints_managed_selection_after_preparation_and_before_shutd
 ) {
     use std::sync::atomic::Ordering::SeqCst;
 
-    use minipi_api::terminal_agents::{
+    use octarium_api::terminal_agents::{
         TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot,
     };
     fn target(node: &gpui_kit::component::dock::PanelState) -> Option<String> {
         if let gpui_kit::component::dock::PanelInfo::Panel(value) = &node.info
-            && let Ok(minipi_domain::workspace::DecodedPanelPayload::Known(
-                minipi_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
+            && let Ok(octarium_domain::workspace::DecodedPanelPayload::Known(
+                octarium_domain::workspace::WorkspacePanelPayload::ManagedTerminal {
                     restore, ..
                 },
-            )) = minipi_domain::workspace::decode_panel_payload(value)
+            )) = octarium_domain::workspace::decode_panel_payload(value)
         {
             return restore.locator().map(str::to_owned);
         }
@@ -104,7 +104,7 @@ fn native_close_checkpoints_managed_selection_after_preparation_and_before_shutd
     }
     let runtime = terminal_runtime();
     let backend = ClosingBackend::new(false);
-    let id = minipi_domain::workspace::WorkspaceTerminalId::new();
+    let id = octarium_domain::workspace::WorkspaceTerminalId::new();
     let mut state = TerminalAgentSnapshot::starting(
         TerminalAgentRunId::new(backend.service.clone(), id.clone(), 1),
         backend.workspace.clone(),
@@ -209,7 +209,7 @@ fn rework_root_terminal_physically_settles_before_native_bundle_retirement(
     let (root, host, spy, mut visual) = mounted_native_app(cx, backend, Some(runtime.clone()));
     mount_test_terminal(
         &root,
-        &minipi_domain::workspace::WorkspaceTerminalId::new(),
+        &octarium_domain::workspace::WorkspaceTerminalId::new(),
         &mut visual,
     );
     // This root has no Session presentations; the terminal still has its admitted start guard.

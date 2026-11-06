@@ -12,12 +12,12 @@ fn canonical_toolbar_copy_uses_original_records_without_querying(cx: &mut TestAp
         {"type":"message","id":"original","parentId":null,"message":{"role":"assistant","content":[{"type":"thinking","thinking":"literal **reason**"},{"type":"toolCall","id":"call","name":"read","arguments":{"path":"x"}}]}},
         {"type":"future","id":"opaque","parentId":"original","data":{"keep":true}}
     ]);
-    let reply = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let reply = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "task":"different task", "messages":[],"transcript":"different summary",
         "fields":{"task":"available","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
         "history":{"version":1,"sessionId":"child","leafId":"opaque","entries":entries,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
-    let inspection = minipi_domain::session::subagents::observation::ObservationInspection {
+    let inspection = octarium_domain::session::subagents::observation::ObservationInspection {
         history: Some(crate::pi::history::entry::decode_history_batch(
             json!({"entries":entries,"leafId":"opaque"}),
         )),
@@ -67,14 +67,14 @@ fn child_dock_reader_has_shared_body_without_fixed_chrome_or_input(cx: &mut Test
     let Command::InspectSubagentObservation { request, .. } = command.payload else {
         panic!("inspection")
     };
-    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,
+    let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,
         "requestId":request.request_id,"target":request.target,"revision":1,
         "task":"inspection task is not a user message", "messages":[
           {"role":"user","kind":"text","text":"Actual user question"},
           {"role":"assistant","kind":"text","text":"Actual child answer"}],
         "fields":{"task":"available","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}});
-    let inspection = minipi_domain::session::subagents::observation::ObservationInspection {
+    let inspection = octarium_domain::session::subagents::observation::ObservationInspection {
         history: None,
         source: raw.to_string(),
         reply: normalized_reply(raw),

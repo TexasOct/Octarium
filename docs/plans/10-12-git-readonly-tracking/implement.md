@@ -12,11 +12,11 @@ Dependency: backend read/parsing can be developed independently. Complete shared
 8. Execute G1–G7 and parent AC17 controls, then complete full-scope review and required gates.
 
 ```sh
-cargo test -p minipi-backend --lib workspaces:: --locked --offline -- --test-threads=1
-cargo test -p minipi-backend --lib files:: --locked --offline -- --test-threads=1
-cargo test -p minipi-ui --lib ui::workspace:: --locked --offline -- --test-threads=1
-cargo test -p minipi-ui --lib ui::files:: --locked --offline -- --test-threads=1
-cargo test -p minipi-ui --test ui_architecture --locked --offline
+cargo test -p octarium-backend --lib workspaces:: --locked --offline -- --test-threads=1
+cargo test -p octarium-backend --lib files:: --locked --offline -- --test-threads=1
+cargo test -p octarium-ui --lib ui::workspace:: --locked --offline -- --test-threads=1
+cargo test -p octarium-ui --lib ui::files:: --locked --offline -- --test-threads=1
+cargo test -p octarium-ui --test ui_architecture --locked --offline
 ```
 
 Add actual Git fixture/parser/panel test filters after module creation and apply parent fmt/check/clippy/test gates. Retain raw command errors, true stale-result rejection and source-bound index/ref observations. No fake snapshots as substitutes for real Git acceptance.

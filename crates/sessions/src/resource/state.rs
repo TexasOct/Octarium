@@ -60,12 +60,12 @@ impl SessionResource {
         self
     }
 
-    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
         self.logger = logger;
         self
     }
 
-    pub fn with_session_identity(mut self, context: &minipi_logging::LogContext) -> Self {
+    pub fn with_session_identity(mut self, context: &octarium_logging::LogContext) -> Self {
         self.observation_producer = self.observation_producer.with_session_identity(context);
         self
     }
@@ -259,7 +259,7 @@ impl SessionResource {
         Ok(RuntimeLease { generation })
     }
 
-    pub fn permissions(&self) -> &[minipi_domain::session::permission::PermissionRequest] {
+    pub fn permissions(&self) -> &[octarium_domain::session::permission::PermissionRequest] {
         &self.permissions
     }
 
@@ -325,20 +325,20 @@ impl SessionResource {
 
     pub fn draft_images(
         &self,
-        mode: minipi_domain::session::DraftMode,
-    ) -> &[minipi_domain::session::PromptImage] {
+        mode: octarium_domain::session::DraftMode,
+    ) -> &[octarium_domain::session::PromptImage] {
         self.drafts().draft_images(mode)
     }
 
     pub fn set_draft_images(
         &mut self,
-        mode: minipi_domain::session::DraftMode,
-        images: Vec<minipi_domain::session::PromptImage>,
+        mode: octarium_domain::session::DraftMode,
+        images: Vec<octarium_domain::session::PromptImage>,
     ) {
         self.drafts_mut().set_draft_images(mode, images);
     }
 
-    pub fn set_draft(&mut self, mode: minipi_domain::session::DraftMode, text: String) {
+    pub fn set_draft(&mut self, mode: octarium_domain::session::DraftMode, text: String) {
         self.drafts_mut().set_draft(mode, text);
     }
 

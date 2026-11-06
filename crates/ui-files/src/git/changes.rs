@@ -23,10 +23,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     rems,
 };
-use minipi_api::git::{GitChange, GitPath};
-use minipi_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileId};
-use minipi_i18n::{I18n, message::MessageId};
-use minipi_ui_theme::{MaterialTokens, typography};
+use octarium_api::git::{GitChange, GitPath};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceFileId};
+use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_theme::{MaterialTokens, typography};
 
 use super::{GitPane, model};
 
@@ -67,7 +67,7 @@ pub(super) struct ChangeTree {
 }
 impl ChangeTree {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        minipi_component::shortcuts::init(cx);
+        octarium_component::shortcuts::init(cx);
         let tree = cx.new(|cx| TreeState::new(cx));
         let subscription = cx.subscribe(&tree, |view, _, event, _| match event {
             TreeEvent::Expanded(id) => {
@@ -216,7 +216,7 @@ impl RowPresentation {
             .h(typography::INTERFACE_CONTROL_HEIGHT)
             .accessibility_label(accessible.clone())
             .tooltip(move |window, cx| {
-                minipi_component::overlay::tooltip(accessible.clone()).build(window, cx)
+                octarium_component::overlay::tooltip(accessible.clone()).build(window, cx)
             });
         let mut content = div()
             .h_flex()
@@ -317,7 +317,7 @@ impl RowPresentation {
                         .child(model::symbol(row.change)),
                 )
                 .child(
-                    minipi_component::controls::icon_action(
+                    octarium_component::controls::icon_action(
                         format!("open-{id}"),
                         IconName::File,
                         text(if row.file.is_some() {
@@ -337,7 +337,7 @@ impl RowPresentation {
                     }),
                 )
                 .child(
-                    minipi_component::controls::icon_action(
+                    octarium_component::controls::icon_action(
                         format!("mutate-{id}"),
                         if row.staged {
                             IconName::Minus

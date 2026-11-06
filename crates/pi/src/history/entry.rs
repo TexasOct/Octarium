@@ -1,4 +1,4 @@
-use minipi_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
+use octarium_domain::session::history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind};
 use serde_json::Value;
 
 use super::wire::{EntryFieldsWire, HistoryBatchWire, HistoryEntryWire, KnownHistoryEntryWire};

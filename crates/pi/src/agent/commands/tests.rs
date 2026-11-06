@@ -1,5 +1,5 @@
-use minipi_agent_protocol::{ModelIdentity, ThinkingLevel};
-use minipi_domain::session::PromptImage;
+use octarium_agent_protocol::{ModelIdentity, ThinkingLevel};
+use octarium_domain::session::PromptImage;
 use serde_json::json;
 
 use super::*;

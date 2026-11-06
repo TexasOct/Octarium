@@ -63,7 +63,7 @@ fn live_titles_follow_sdk_fixtures_and_metadata_preserves_provenance() {
             assert!(matches!(
                 r.route_runtime_event(
                     (RuntimeEvent {
-                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: r.session_id().clone(),
                         generation: 1,
                         kind: RuntimeEventKind::Record(record)
@@ -97,7 +97,7 @@ fn stale_and_foreign_name_events_cannot_mutate_metadata() {
         assert!(matches!(
             r.route_runtime_event(
                 (RuntimeEvent {
-                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                    observation: octarium_agent_protocol::AgentObservation::synthetic(),
                     session_id,
                     generation,
                     kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -178,7 +178,7 @@ fn producer_identity_survives_slot_switches_but_never_crosses_messages() {
         message
     };
     let start = |r: &mut SessionResource, id| {
-        r.apply_session_event(minipi_domain::session::event::SessionEvent::MessageStart {
+        r.apply_session_event(octarium_domain::session::event::SessionEvent::MessageStart {
             message: identified(id),
         })
     };
@@ -189,7 +189,7 @@ fn producer_identity_survives_slot_switches_but_never_crosses_messages() {
     assert_ne!(a, b);
     start(&mut r, "a");
     assert_eq!(r.transcript_revision().active.as_ref().unwrap().epoch, a);
-    r.apply_session_event(minipi_domain::session::event::SessionEvent::MessageEnd {
+    r.apply_session_event(octarium_domain::session::event::SessionEvent::MessageEnd {
         message: identified("b"),
     });
     assert!(
@@ -202,7 +202,7 @@ fn producer_identity_survives_slot_switches_but_never_crosses_messages() {
         "an unrelated completion cannot consume the active identity"
     );
     start(&mut r, "a");
-    r.apply_session_event(minipi_domain::session::event::SessionEvent::MessageEnd {
+    r.apply_session_event(octarium_domain::session::event::SessionEvent::MessageEnd {
         message: identified("a"),
     });
     assert_eq!(r.transcript_revision().completed.len(), 1);
@@ -433,7 +433,7 @@ fn rejection_and_runtime_generation_do_not_steal_retained_partial_stream() {
         assert_eq!(
             r.route_runtime_event(
                 (RuntimeEvent {
-                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                    observation: octarium_agent_protocol::AgentObservation::synthetic(),
                     session_id: session,
                     generation,
                     kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(

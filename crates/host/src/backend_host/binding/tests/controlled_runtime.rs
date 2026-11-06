@@ -5,7 +5,7 @@ fn controlled_attachment_settings_initialization_requires_runtime_availability()
     for hold_runtime in [true, false] {
         let (mut f, step, runtime, trace, release) = stepped_fixture();
         drop(release);
-        let key = minipi_api::SessionKey {
+        let key = octarium_api::SessionKey {
             workspace: f.a.clone(),
             session: crate::domain::SessionId::new("attachment-coordination"),
         };
@@ -182,7 +182,7 @@ fn controlled_real_poll_exposes_unsequenced_validation_assumption() {
         .clone();
     assert!(
         matches!(validation.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-        if error.code == minipi_api::ErrorCode::Busy)
+        if error.code == octarium_api::ErrorCode::Busy)
     );
     assert_eq!(trace.lock().unwrap().stops, 0);
     assert!(!f.host.transition.as_ref().unwrap().committed);
@@ -250,7 +250,7 @@ fn controlled_real_poll_commit_refusal_keeps_original_failure_and_zero_effects()
     stepped_failed_commit(&mut f, &step, &token);
     assert!(
         matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-        if error.code == minipi_api::ErrorCode::Busy)
+        if error.code == octarium_api::ErrorCode::Busy)
     );
     let failure = format!("{:?}", f.host.poll_rebind(&token).unwrap());
     let proof = match &f.host.transition.as_ref().unwrap().cancellation_proof {
@@ -262,7 +262,7 @@ fn controlled_real_poll_commit_refusal_keeps_original_failure_and_zero_effects()
     f.host.poll_rebind(&token).unwrap();
     assert!(
         matches!(proof.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-        if error.code == minipi_api::ErrorCode::Busy)
+        if error.code == octarium_api::ErrorCode::Busy)
     );
     drop(release);
     poll.join().unwrap();
@@ -294,7 +294,7 @@ fn controlled_real_poll_commit_refusal_keeps_original_failure_and_zero_effects()
     assert_eq!(trace.lock().unwrap().starts, 1);
     assert!(
         matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-        if error.code == minipi_api::ErrorCode::Busy)
+        if error.code == octarium_api::ErrorCode::Busy)
     );
     f.host.shutdown(Duration::from_secs(2)).unwrap();
 }
@@ -364,18 +364,18 @@ fn controlled_exact_stop_timed_out_once_and_queued_expiry_never_dispatches_or_re
         assert_eq!(progress.failures.len(), 1);
         assert_eq!(
             progress.failures[0].code,
-            minipi_api::ErrorCode::DeadlineExceeded
+            octarium_api::ErrorCode::DeadlineExceeded
         );
         assert_eq!(
             progress.failures[0].resource.as_deref(),
-            Some(&minipi_api::identity::ResourceKey::Session(
+            Some(&octarium_api::identity::ResourceKey::Session(
                 preparation.leases[0].session.clone()
             ))
         );
         assert_eq!(trace.lock().unwrap().stops, usize::from(!queued_expiry));
         assert!(
             matches!(commit.try_poll().unwrap(), RequestPoll::Ready(Err(error))
-            if error.code == minipi_api::ErrorCode::PartialTeardown)
+            if error.code == octarium_api::ErrorCode::PartialTeardown)
         );
         eprintln!(
             "queued_expiry={queued_expiry}, original={:?}, progress={progress:?}",

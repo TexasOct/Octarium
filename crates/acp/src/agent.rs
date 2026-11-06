@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use catalog::Catalog;
 pub use host::AcpHost;
-use minipi_agent_protocol::*;
+use octarium_agent_protocol::*;
 
 use crate::protocol::AcpAgentConfig;
 

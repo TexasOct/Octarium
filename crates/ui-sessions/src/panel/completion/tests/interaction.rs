@@ -290,7 +290,7 @@ fn file_and_command_completion_share_composer_frame_at_wide_and_narrow_widths(
 #[gpui_kit::test]
 fn slash_completion_multiline_metadata_stays_inside_single_line_rows(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    use minipi_api::queries::SessionCommand;
+    use octarium_api::queries::SessionCommand;
 
     use crate::theme;
 

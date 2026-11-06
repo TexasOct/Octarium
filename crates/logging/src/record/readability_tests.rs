@@ -2,7 +2,7 @@ use super::*;
 use crate::{FieldKind, FieldSpec, IdentityKind, Level};
 
 static OPENED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.operation.completed",
     "Session opened",
@@ -62,7 +62,7 @@ fn text_disambiguates_action_and_operation_without_repeating_request_or_success_
 #[test]
 fn action_and_operation_fields_never_collapse_to_duplicate_text_keys() {
     static BOTH: EventSpec = EventSpec::new(
-        "minipi::test",
+        "octarium::test",
         Level::Info,
         "test.actions",
         "Actions",
@@ -97,7 +97,7 @@ fn independent_request_and_failure_evidence_remain_visible() {
         .with_reference(IdentityKind::Operation, operation.clone())
         .with_reference(IdentityKind::Request, request.clone());
     static FAILED: EventSpec = EventSpec::new(
-        "minipi::runtime",
+        "octarium::runtime",
         Level::Error,
         "runtime.operation.failed",
         "Open failed",

@@ -53,7 +53,7 @@ fn quiet_fields_use_input_shape_without_changing_appearance_override(cx: &mut Te
     cx.update(|window, cx| {
         let name = cx.new(|cx| InputState::new(window, cx));
         let notes = cx.new(|cx| TextareaState::new(window, cx));
-        let radius = Some(minipi_ui_theme::shape::INPUT.into());
+        let radius = Some(octarium_ui_theme::shape::INPUT.into());
         assert_eq!(input(&name).style().corner_radii.top_left, radius);
         assert_eq!(textarea(&notes).style().corner_radii.top_left, radius);
         assert_eq!(

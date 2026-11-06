@@ -2,9 +2,9 @@
 //! response. Pending permission facts live in SessionResource, not this ledger.
 use std::time::{Duration, Instant};
 
-use minipi_agent_protocol::{AgentResponse, ResponsePayload, SessionIntent};
-use minipi_api::{identity::RuntimeLease, requests::RequestPhase};
-use minipi_domain::session::permission::PermissionDecision;
+use octarium_agent_protocol::{AgentResponse, ResponsePayload, SessionIntent};
+use octarium_api::{identity::RuntimeLease, requests::RequestPhase};
+use octarium_domain::session::permission::PermissionDecision;
 
 use super::*;
 use crate::sessions::service::InspectionAttemptError;
@@ -304,7 +304,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
     pub(super) fn pending_permission_outcome(
         &self,
-        request: &minipi_api::RequestId,
+        request: &octarium_api::RequestId,
     ) -> Option<RetainedOutcome> {
         self.state
             .permission_decisions

@@ -14,7 +14,7 @@ use gpui_kit::{
     div,
     test::TestWindowExt as _,
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     CloseRequest, CloseResolution, DockAction, DockActions, DockHost, PanelKey, PanelKind,
     PanelPresentation, PanelRegistration, PanelRegistry,
 };
@@ -47,7 +47,7 @@ impl gpui_kit::component::dock::BasePanel for Page {
             panel_name: "Sample".into(),
             children: Vec::new(),
             info: gpui_kit::component::dock::PanelInfo::Panel(serde_json::json!({
-                "kind": "minipi.sample.v1", "id": "ordinary-page"
+                "kind": "octarium.sample.v1", "id": "ordinary-page"
             })),
         }
     }
@@ -126,7 +126,7 @@ impl Owner {
             )],
         );
         let mut registry = PanelRegistry::default();
-        let kind = PanelKind::new("minipi.sample.v1").unwrap();
+        let kind = PanelKind::new("octarium.sample.v1").unwrap();
         registry
             .register_kind(
                 kind.clone(),
@@ -134,11 +134,11 @@ impl Owner {
                 |scope, value| {
                     PanelKey::new(
                         scope,
-                        PanelKind::new("minipi.sample.v1")?,
+                        PanelKind::new("octarium.sample.v1")?,
                         value["id"].as_str().ok_or("id")?,
                     )
                 },
-                |key| Ok(serde_json::json!({"kind":"minipi.sample.v1","id":key.id()})),
+                |key| Ok(serde_json::json!({"kind":"octarium.sample.v1","id":key.id()})),
             )
             .unwrap();
         let key = PanelKey::new(registry.scope(), kind, "ordinary-page").unwrap();

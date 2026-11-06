@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     workspace::{WorkspaceId, WorkspaceRestoreResolver},
 };
@@ -41,7 +41,7 @@ impl<R: WorkspaceRestoreResolver> WorkspaceMount<R> {
     pub fn from_validated(
         resolver: R,
         tabs: Vec<RestoredTabDescriptor>,
-    ) -> Result<Self, minipi_domain::workspace::IdentityError> {
+    ) -> Result<Self, octarium_domain::workspace::IdentityError> {
         let workspace_id = resolver.workspace_identity()?;
         let canonical_root = resolver.workspace_root().to_path_buf();
         Ok(Self {

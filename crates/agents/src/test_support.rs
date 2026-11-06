@@ -10,13 +10,13 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::{CommandResult, WorkspaceKey};
-use minipi_domain::{
+use octarium_api::{CommandResult, WorkspaceKey};
+use octarium_domain::{
     SessionSummary,
     session::history::HistoryBatch,
     workspace::{WorkspaceDefinition, WorkspaceId},
 };
-use minipi_store::{
+use octarium_store::{
     persistence::{DraftStore, SplitStorePaths, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
@@ -65,11 +65,11 @@ impl AgentCatalog for Fake {
     fn source_identity(
         &self,
         prefix: &[u8],
-    ) -> Result<minipi_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
         if prefix != self.key.as_bytes() {
             return Err(AgentCatalogError::Unsupported);
         }
-        Ok(minipi_agent_protocol::catalog::SavedSourceIdentity {
+        Ok(octarium_agent_protocol::catalog::SavedSourceIdentity {
             session: SessionId::new("prefix"),
             workspace: PathBuf::from("/captured"),
             format_version: Some(1),
@@ -79,7 +79,7 @@ impl AgentCatalog for Fake {
         &self,
         expected: &SessionId,
         prefix: &[u8],
-    ) -> Result<minipi_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::catalog::SavedSourceIdentity, AgentCatalogError> {
         let mut decoded = self.source_identity(prefix)?;
         decoded.session = expected.clone();
         Ok(decoded)
@@ -170,7 +170,7 @@ impl AgentRuntimeHost for Host {
     fn start(
         &mut self,
         request: AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, AgentStartError> {
+    ) -> Result<octarium_agent_protocol::AgentStartResult, AgentStartError> {
         let native = self
             .trace
             .native
@@ -187,7 +187,7 @@ impl AgentRuntimeHost for Host {
             .lock()
             .unwrap()
             .push((self.key.into(), request));
-        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
+        Ok(octarium_agent_protocol::AgentStartResult::new(1, native))
     }
     fn send(&mut self, _: &SessionId, _: SessionIntent) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
@@ -231,14 +231,14 @@ impl SubagentObserver for Host {
     fn inspect(
         &mut self,
         _: &SessionId,
-        _: minipi_domain::session::subagents::SubagentInspectionRequest,
+        _: octarium_domain::session::subagents::SubagentInspectionRequest,
     ) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
     }
     fn steer(
         &mut self,
         _: &SessionId,
-        _: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        _: octarium_domain::session::subagents::observation::ObservationSteerRequest,
     ) -> Result<Receipt, AgentCommandError> {
         Ok(Receipt::new(self.key))
     }
@@ -281,12 +281,12 @@ pub struct Fixture {
     pub drafts: DraftStore,
 }
 fn native_identity(
-    request: &minipi_agent_protocol::AgentLaunchRequest,
-) -> minipi_agent_protocol::NativeSessionIdentity {
-    minipi_agent_protocol::NativeSessionIdentity::new(
+    request: &octarium_agent_protocol::AgentLaunchRequest,
+) -> octarium_agent_protocol::NativeSessionIdentity {
+    octarium_agent_protocol::NativeSessionIdentity::new(
         request.session.clone(),
         request.resume.clone().unwrap_or_else(|| {
-            minipi_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
+            octarium_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
         }),
     )
 }
@@ -297,7 +297,7 @@ pub fn fixture() -> Fixture {
     std::fs::create_dir(&root).unwrap();
     let store = UiMetadataStore::new(dir.path().join("metadata.json"));
     let drafts = DraftStore::for_metadata_path(store.path());
-    let id = minipi_api::BackendId::parse("multi-agent").unwrap();
+    let id = octarium_api::BackendId::parse("multi-agent").unwrap();
     let registry =
         WorkspaceRegistryAdapter::migrate_and_open(&store, &drafts, "agents", id.clone()).unwrap();
     let CommandResult::ProjectRegistered(project) = registry

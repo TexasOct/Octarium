@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::{SharedString, component::tree::TreeItem};
-use minipi_api::git::GitCommitFile;
+use octarium_api::git::GitCommitFile;
 #[derive(Default)]
 struct Node {
     children: BTreeMap<Vec<u8>, Node>,

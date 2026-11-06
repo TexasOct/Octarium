@@ -1,5 +1,5 @@
 //! Original UI inventory assertions now exercise the canonical matcher.
-use minipi_domain::session::{DraftMode, PromptImage};
+use octarium_domain::session::{DraftMode, PromptImage};
 
 use crate::sessions::AcceptedPrompt;
 

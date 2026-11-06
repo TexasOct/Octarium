@@ -1,5 +1,5 @@
 //! Genuine accepted-response lifecycle and public projection regressions.
-use minipi_api::{SessionKey, SubscriptionPoll};
+use octarium_api::{SessionKey, SubscriptionPoll};
 
 use super::*;
 
@@ -9,7 +9,7 @@ fn refresh(h: &mut Harness, key: &SessionKey) -> u64 {
         .backend
         .command(Command::Settings {
             session: key.clone(),
-            intent: minipi_api::commands::SettingsIntent::Refresh,
+            intent: octarium_api::commands::SettingsIntent::Refresh,
         })
         .unwrap();
     h.worker.inner.run_once();
@@ -453,7 +453,7 @@ fn foreign_stale_and_quarantined_replies_never_complete_another_owned_activity()
         quarantined.runtime,
         crate::domain::RuntimeState::Crashed { .. }
     ));
-    let identity_diagnostics = |snapshot: &minipi_api::snapshots::SessionSnapshot| {
+    let identity_diagnostics = |snapshot: &octarium_api::snapshots::SessionSnapshot| {
         snapshot
             .conversation
             .timeline
@@ -565,8 +565,8 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
     let (mut h, key, generation) = started_for_projection();
     h.settle_attached_settings(&key);
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -576,9 +576,9 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
     let directory = logger.directory().unwrap().to_path_buf();
     logger
         .start_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[minipi_logging::DiagnosticScope::Wire])
+            octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Wire])
                 .unwrap()
-                .with_level(minipi_logging::Level::Trace)
+                .with_level(octarium_logging::Level::Trace)
                 .unwrap(),
         )
         .unwrap();
@@ -603,7 +603,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         .unwrap();
     refresh(&mut h, &key);
     let before = public_snapshot(&mut h, &key);
-    let producer = minipi_agent_protocol::observation::ObservationProducer::default();
+    let producer = octarium_agent_protocol::observation::ObservationProducer::default();
     let mut event = response(
         &key,
         generation,
@@ -613,7 +613,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         Some(json!({"sessionId":key.session.0,"sessionName":"PRIVATE_STALE_SENTINEL"})),
         None,
     );
-    event.observation = producer.observe(minipi_agent_protocol::ObservationOrigin::Stdout);
+    event.observation = producer.observe(octarium_agent_protocol::ObservationOrigin::Stdout);
     let expected = serde_json::to_value(event.observation.context(
         &logger,
         &key.session.0,
@@ -645,7 +645,7 @@ fn stale_settings_response_logs_one_rejection_with_original_producer_and_keeps_h
         )),
         None,
     );
-    allowed.observation = producer.observe(minipi_agent_protocol::ObservationOrigin::Stdout);
+    allowed.observation = producer.observe(octarium_agent_protocol::ObservationOrigin::Stdout);
     let history_context = serde_json::to_value(allowed.observation.context(
         &logger,
         &key.session.0,

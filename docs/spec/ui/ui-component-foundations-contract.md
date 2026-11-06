@@ -38,7 +38,7 @@ retained session-panel helper paths are relative to `crates/ui-sessions/src/pane
 | `sessions/panel/extension_binding.rs` | `ExtensionBinding::sync(Option<&ExtensionRequest>, input: &str, editor: &str) -> Option<DialogValues>`, `answer_eligible(request_id, pending) -> bool`, `answer_result(request_id, accepted)` |
 | `sessions/panel/draft_binding.rs` | `DraftBinding::new(DraftSlot, String)`, `save(&str, &mut ConversationDrafts) -> bool`, `rebind(DraftSlot, &str, &mut ConversationDrafts) -> Option<String>`, `resource_changed(DraftSlot, &str, &mut ConversationDrafts, synchronize: bool) -> ResourceChange`, `refused(DraftSlot, String) -> String`, `accepted(DraftSlot, &str, &str) -> Option<String>` |
 
-Shared controls are public modules in `minipi-component`; feature crates depend
+Shared controls are public modules in `octarium-component`; feature crates depend
 on that shared boundary directly. The Session modules and their interfaces stay
 private to the panel hierarchy. This introduces no backend/protocol change.
 
@@ -183,18 +183,18 @@ Run serial locked/offline Cargo checks with one target owner:
 
 ```sh
 cargo +stable check --workspace --all-targets --locked --offline
-cargo +stable test -p minipi-component --lib --locked --offline -- --test-threads=1
-cargo +stable test -p minipi-component --lib controls --locked --offline -- --test-threads=1
-cargo +stable test -p minipi-component --lib pane_tabs --locked --offline -- --test-threads=1
-cargo +stable test -p minipi-ui-sessions --lib panel::tests --locked --offline -- --test-threads=1
-cargo +stable test -p minipi-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
+cargo +stable test -p octarium-component --lib --locked --offline -- --test-threads=1
+cargo +stable test -p octarium-component --lib controls --locked --offline -- --test-threads=1
+cargo +stable test -p octarium-component --lib pane_tabs --locked --offline -- --test-threads=1
+cargo +stable test -p octarium-ui-sessions --lib panel::tests --locked --offline -- --test-threads=1
+cargo +stable test -p octarium-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
 cargo +stable clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
 ```
 
 For value selector changes, also run each adopter's serial `--lib` tests:
-`minipi-ui-app` (`app::tests`), `minipi-ui-settings` (`view::tests`),
-`minipi-ui-sessions` (`panel::tests`), `minipi-ui-files` and
-`minipi-ui-subagents`.
+`octarium-ui-app` (`app::tests`), `octarium-ui-settings` (`view::tests`),
+`octarium-ui-sessions` (`panel::tests`), `octarium-ui-files` and
+`octarium-ui-subagents`.
 Assert rendered option IDs, actual pointer/search/keyboard actions, exact drafts,
 originating command effects, dynamic filtering, retained entities and focus.
 

@@ -21,7 +21,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 .archive/10-15-extensible-information-bodies/r
 PYTHONDONTWRITEBYTECODE=1 python3 .archive/10-15-extensible-information-bodies/research/statistics-20261026/analyze.py analyze
 ```
 
-Six tests passed, including independent raw-prefix count reconciliation and all 104 included SHA-256 checks. Recomputed `statistics.json`, `deduplication.json` and `supplementary-structures.json` matched retained values structurally. A deliberately incorrect manifest hash was also rejected under optimized `python3 -O`, proving the integrity gate is not disabled with asserts. Frozen inputs are not overwritten; the recorded replay used `IB_STATS_OUTPUT=/tmp/minipi-information-bodies-recompute`. Default output is now a securely created private temporary directory; the CLI prints its location. Missing private inputs must fail the full replay, not be silently replaced. This does not certify producer schemas or a main-session distribution.
+Six tests passed, including independent raw-prefix count reconciliation and all 104 included SHA-256 checks. Recomputed `statistics.json`, `deduplication.json` and `supplementary-structures.json` matched retained values structurally. A deliberately incorrect manifest hash was also rejected under optimized `python3 -O`, proving the integrity gate is not disabled with asserts. Frozen inputs are not overwritten; the recorded replay used `IB_STATS_OUTPUT=/tmp/octarium-information-bodies-recompute`. Default output is now a securely created private temporary directory; the CLI prints its location. Missing private inputs must fail the full replay, not be silently replaced. This does not certify producer schemas or a main-session distribution.
 
 ## Syntax, documents and static findings
 
@@ -37,12 +37,12 @@ Used installed Playwright **1.64.1** and local Chromium headless shell **1248**,
 
 Following the preview's policy, test scripts/logs/screenshots remain outside the repository:
 
-- `/tmp/minipi-information-bodies-20261026/check-preview.cjs`
-- `/tmp/minipi-information-bodies-20261026/check-review-states.cjs`
-- `/tmp/minipi-information-bodies-20261026/browser-checks.json`
-- `/tmp/minipi-information-bodies-20261026/review-state-checks.json`
-- `/tmp/minipi-information-bodies-20261026/results-{light,dark}-{1920,1280,1024}.png`
-- `/tmp/minipi-information-bodies-20261026/review-dark.png`
+- `/tmp/octarium-information-bodies-20261026/check-preview.cjs`
+- `/tmp/octarium-information-bodies-20261026/check-review-states.cjs`
+- `/tmp/octarium-information-bodies-20261026/browser-checks.json`
+- `/tmp/octarium-information-bodies-20261026/review-state-checks.json`
+- `/tmp/octarium-information-bodies-20261026/results-{light,dark}-{1920,1280,1024}.png`
+- `/tmp/octarium-information-bodies-20261026/review-dark.png`
 
 These are local receipts, not durable external-host guarantees. The assertions and covered behaviors are retained here; a future environment must rerun equivalent checks with its own browser installation rather than rely on a surviving `/tmp` path.
 

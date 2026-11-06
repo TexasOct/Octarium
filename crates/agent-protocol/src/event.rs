@@ -1,10 +1,10 @@
 //! Everything an implementation may report upward.
 //!
-//! The payload of a normal event is a [`minipi_domain::session::event::SessionEvent`]
+//! The payload of a normal event is a [`octarium_domain::session::event::SessionEvent`]
 //! plus correlated typed results. Decoding stays below this type; malformed
 //! source text is retained only for the existing transcript diagnostic surface.
 
-use minipi_domain::{SessionId, session::event::SessionEvent};
+use octarium_domain::{SessionId, session::event::SessionEvent};
 
 use crate::Generation;
 
@@ -26,20 +26,20 @@ pub enum AgentEvent {
     /// A source-owned replacement of an already retained visible message.
     /// Exact entry/message identity and parent are unchanged; no cursor advance
     /// or permission to create an entry. Delivered before terminal exit evidence.
-    HistoryEntryUpdated(Box<minipi_domain::session::history::SessionEntry>),
+    HistoryEntryUpdated(Box<octarium_domain::session::history::SessionEntry>),
     /// A continuation of a message imported by this attachment, observed before
     /// its first accepted history snapshot or input. Only the producer's load
     /// continuation path may emit this; an ordinary edit is never bootstrap
     /// authority. Exact replacement identity/parent constraints still apply.
-    HistoryBootstrapEntryUpdated(Box<minipi_domain::session::history::SessionEntry>),
+    HistoryBootstrapEntryUpdated(Box<octarium_domain::session::history::SessionEntry>),
     /// An accepted, known-unsent prompt crossed its actual dispatch boundary.
     /// The original adapter receipt identifies one occurrence, not its caption.
     PromptDispatched {
         receipt: crate::Receipt,
     },
     /// Complete generation-local automatic-dispatch state; no transcript entry.
-    QueueStateChanged(minipi_domain::session::queue::QueueState),
-    PermissionRequested(minipi_domain::session::permission::PermissionRequest),
+    QueueStateChanged(octarium_domain::session::queue::QueueState),
+    PermissionRequested(octarium_domain::session::permission::PermissionRequest),
     /// Exact terminal permission evidence. Expiry is distinct from an explicit
     /// rejection/cancel so clients can give localized timeout feedback.
     PermissionSettled {

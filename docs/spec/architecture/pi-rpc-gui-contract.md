@@ -12,7 +12,7 @@ The contract keeps these owners separate:
 - `crates/pi/src/` owns subprocess I/O and raw protocol decoding.
 - `crates/domain/src/session/` owns replayable GUI projections and state transitions.
 - `crates/backend/src/files/` owns containment, the tree model, file resource policy and background I/O. The retained GPUI editor lives in `crates/ui-files/src/editor.rs`.
-- Feature crates render typed state and dispatch commands: `crates/ui-app/src/` composes the application (`app`, `launch`, `hosting`), while `crates/ui-shell/src/`, `crates/ui-workspace/src/` and `crates/ui-sessions/src/` own their views. Desktop uses `minipi_ui_app::launch::open_app`, the application-owned window seam.
+- Feature crates render typed state and dispatch commands: `crates/ui-app/src/` composes the application (`app`, `launch`, `hosting`), while `crates/ui-shell/src/`, `crates/ui-workspace/src/` and `crates/ui-sessions/src/` own their views. Desktop uses `octarium_ui_app::launch::open_app`, the application-owned window seam.
 
 ## 2. Signatures
 
@@ -292,7 +292,7 @@ The independently checked typed discovery adapter uses Query::DiscoverSessions
 and the actual catalog consumer without opening Backend sessions or duplicating
 legacy runtime/resource authority. Original request identity survives overflow/
 Busy; typed errors after admission never start legacy discovery. Raw captured
-MINIPI_SESSION_DIR reaches configured host opening: Some is the exact directory,
+OCTARIUM_SESSION_DIR reaches configured host opening: Some is the exact directory,
 None retains per-target defaults through candidates/publication/recovery. No
 transition rereads environment or persists a resolved default. See
 [the observer/discovery contract](../../../.archive/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md)
@@ -355,8 +355,8 @@ typed controller, composer, close/switch callback or native Pi/provider flow.
 
 | Key | Meaning |
 |---|---|
-| `MINIPI_SESSION_DIR` | Optional Pi session root override |
-| `MINIPI_UI_DATA_DIR` | Optional GUI metadata directory override |
+| `OCTARIUM_SESSION_DIR` | Optional Pi session root override |
+| `OCTARIUM_UI_DATA_DIR` | Optional GUI metadata directory override |
 
 ## 4. Validation & Error Matrix
 

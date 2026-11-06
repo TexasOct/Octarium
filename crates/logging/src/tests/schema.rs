@@ -7,7 +7,7 @@ use crate::{
 #[test]
 fn schema_rejects_ambiguous_fields_controls_and_error_suppression() {
     static DUPLICATES: EventSpec = EventSpec::new(
-        "minipi::app",
+        "octarium::app",
         Level::Info,
         "app.ready",
         "Application ready",
@@ -18,7 +18,7 @@ fn schema_rejects_ambiguous_fields_controls_and_error_suppression() {
     );
     assert!(DUPLICATES.validate().is_err());
     let injection = EventSpec::new(
-        "minipi::app",
+        "octarium::app",
         Level::Info,
         "app.ready",
         "Application\nSECRET",
@@ -26,7 +26,7 @@ fn schema_rejects_ambiguous_fields_controls_and_error_suppression() {
     );
     assert!(injection.validate().is_err());
     let error = EventSpec::new(
-        "minipi::app",
+        "octarium::app",
         Level::Error,
         "app.failed",
         "Application failed",
@@ -35,7 +35,7 @@ fn schema_rejects_ambiguous_fields_controls_and_error_suppression() {
     .with_advisory_limit();
     assert!(error.validate().is_err());
     let event = EventSpec::new(
-        "minipi::app",
+        "octarium::app",
         Level::Info,
         "app.ready",
         "Application ready",

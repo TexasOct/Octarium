@@ -1,4 +1,4 @@
-use minipi_domain::session::subagents::observation::{
+use octarium_domain::session::subagents::observation::{
     ObservationEvent, ObservationFreshness, RetainedObservation,
 };
 use serde_json::json;

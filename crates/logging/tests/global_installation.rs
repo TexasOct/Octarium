@@ -1,10 +1,10 @@
 use std::{process::Command, time::Duration};
 
-use minipi_logging::{InitError, LoggingOptions, init_client};
+use octarium_logging::{InitError, LoggingOptions, init_client};
 
 #[test]
 fn global_subscriber_installation_conflict_is_explicit_and_does_not_replace_owner() {
-    const CHILD: &str = "MINIPI_LOGGING_GLOBAL_INSTALLATION_TEST";
+    const CHILD: &str = "OCTARIUM_LOGGING_GLOBAL_INSTALLATION_TEST";
     if std::env::var_os(CHILD).is_some() {
         let options = || LoggingOptions::new().with_files(false).with_stderr(false);
         let guard = init_client(options()).unwrap();

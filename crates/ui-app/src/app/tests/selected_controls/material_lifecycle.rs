@@ -10,7 +10,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
     let spy = Arc::new(Mutex::new(Spy::default()));
     let key = WorkspaceKey {
         backend: BackendId::parse("root-controlled").unwrap(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("selected").unwrap(),
+        workspace: octarium_domain::workspace::WorkspaceId::parse("selected").unwrap(),
     };
     let resources = Resources {
         restored: None,
@@ -43,12 +43,12 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         let settings = cx.new(|_| SettingsView::new(|_, _, _| {}));
         let shell = cx.new(|cx| {
             ShellView::new(
-                minipi_ui_shell::ShellSlots {
+                octarium_ui_shell::ShellSlots {
                     navigator: pane.clone().into(),
                     center: pane.into(),
                     workspace: None,
                 },
-                minipi_ui_shell::ShellLabels {
+                octarium_ui_shell::ShellLabels {
                     sessions: "Sessions".into(),
                     files: "Files".into(),
                     settings: "Settings".into(),
@@ -63,7 +63,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
             AppView::<Resources, TerminalFixture>::new(
                 shell,
                 settings,
-                || minipi_domain::settings::locale::SupportedLocale::EnUs,
+                || octarium_domain::settings::locale::SupportedLocale::EnUs,
                 window,
                 cx,
             )
@@ -80,7 +80,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         assert!(
             root.catalog
                 .sessions
-                .contains_key(&minipi_domain::SessionId::new("closed"))
+                .contains_key(&octarium_domain::SessionId::new("closed"))
         );
         assert!(
             root.selected
@@ -88,14 +88,14 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
                 .unwrap()
                 .sessions
                 .read()
-                .resource(&minipi_domain::SessionId::new("closed"))
+                .resource(&octarium_domain::SessionId::new("closed"))
                 .is_none()
         );
     });
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(1000.)));
     root.update_in(cx, |root, window, cx| {
         root.apply_locale(
-            minipi_domain::settings::locale::SupportedLocale::ZhCn,
+            octarium_domain::settings::locale::SupportedLocale::ZhCn,
             window,
             cx,
         );
@@ -107,11 +107,11 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
     cx.run_until_parked();
     assert_eq!(
         spy.lock().unwrap().inputs,
-        vec![(key, vec![minipi_domain::SessionId::new("closed")])]
+        vec![(key, vec![octarium_domain::SessionId::new("closed")])]
     );
     let before = root.read_with(cx, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let id = minipi_domain::SessionId::new("created");
+        let id = octarium_domain::SessionId::new("created");
         assert!(features.sessions.read().resource(&id).is_some());
         assert!(features.sessions.read().panel(&id).is_some());
         let panel = features.sessions.read().panel(&id).unwrap().clone();
@@ -189,15 +189,15 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
             "original admission error reaches actual Shell feedback"
         );
     });
-    let edited_id = minipi_domain::SessionId::new("created");
-    let late_id = minipi_domain::SessionId::new("late");
+    let edited_id = octarium_domain::SessionId::new("created");
+    let late_id = octarium_domain::SessionId::new("late");
     let original = root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         features
             .sessions
             .set_draft(
                 &edited_id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 "user edit".into(),
                 cx,
             )
@@ -217,8 +217,8 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
             .focus_handle(cx);
         window.focus(&focus, cx);
         let mut saved = features.dock.capture(cx);
-        let leaf = minipi_ui_framework::encode_panel_state(
-            &minipi_domain::workspace::WorkspacePanelPayload::Session(late_id.clone()),
+        let leaf = octarium_ui_framework::encode_panel_state(
+            &octarium_domain::workspace::WorkspacePanelPayload::Session(late_id.clone()),
         );
         fn append(
             state: &mut gpui_kit::component::dock::PanelState,
@@ -240,11 +240,11 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         }
         assert!(append(&mut saved.center, leaf));
         let current_without_removed = saved.clone();
-        let removed_id = minipi_domain::SessionId::new("removed");
+        let removed_id = octarium_domain::SessionId::new("removed");
         assert!(append(
             &mut saved.center,
-            minipi_ui_framework::encode_panel_state(
-                &minipi_domain::workspace::WorkspacePanelPayload::Session(removed_id.clone())
+            octarium_ui_framework::encode_panel_state(
+                &octarium_domain::workspace::WorkspacePanelPayload::Session(removed_id.clone())
             )
         ));
         let report = features
@@ -255,7 +255,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         assert!(report.admission_errors.is_empty());
         assert!(contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(removed_id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::session(removed_id.clone()),
             cx
         ));
         let report = features
@@ -266,12 +266,12 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         assert!(report.admission_errors.is_empty());
         assert!(!contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(removed_id),
+            &octarium_domain::workspace::WorkspaceTabKey::session(removed_id),
             cx
         ));
         assert!(contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(late_id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::session(late_id.clone()),
             cx
         ));
         let placement = format!("{:?}", features.dock.capture(cx));
@@ -279,7 +279,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         (identity, focus, placement)
     });
     let seed = |id: &str, prompt: &str| SessionCapture {
-        id: minipi_domain::SessionId::new(id),
+        id: octarium_domain::SessionId::new(id),
         summary: summary(id),
         prompt: prompt.into(),
         displayed: None,
@@ -337,7 +337,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
             "restored draft"
         );
         assert!(
-            read.resource(&minipi_domain::SessionId::new("removed"))
+            read.resource(&octarium_domain::SessionId::new("removed"))
                 .is_none(),
             "removed saved slot is never reopened"
         );
@@ -410,7 +410,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
         writes: Default::default(),
         term: Mutex::new(alacritty_terminal::Term::new(
             alacritty_terminal::term::Config::default(),
-            &minipi_ui_terminal::runtime::TerminalSize::default(),
+            &octarium_ui_terminal::runtime::TerminalSize::default(),
             super::super::startup_controls::Events,
         )),
         requests: Default::default(),
@@ -466,7 +466,7 @@ fn selected_material_uses_closed_catalog_and_admission_error_is_inert(cx: &mut T
 fn visible_stream_stays_mounted_through_input_delivery_and_resync(cx: &mut TestAppContext) {
     let backend = ClosingBackend::new(false);
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let (panel, resource) = root.read_with(cx, |root, _| {
         let sessions = &root.selected.as_ref().unwrap().sessions;
         (
@@ -496,8 +496,8 @@ fn visible_stream_stays_mounted_through_input_delivery_and_resync(cx: &mut TestA
     assert_eq!(session.session, id);
     assert_eq!(text, "keep streaming after input\n");
     assert_mounted(cx);
-    let receipt = minipi_api::commands::DeliveryReceipt {
-        lease: minipi_api::identity::RuntimeLease {
+    let receipt = octarium_api::commands::DeliveryReceipt {
+        lease: octarium_api::identity::RuntimeLease {
             service: backend.service.clone(),
             session: session.clone(),
             generation: 1,
@@ -515,7 +515,7 @@ fn visible_stream_stays_mounted_through_input_delivery_and_resync(cx: &mut TestA
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
         .unwrap()
         .snapshot;
-    Arc::make_mut(&mut snapshot.sessions[0]).runtime = minipi_domain::RuntimeState::Running;
+    Arc::make_mut(&mut snapshot.sessions[0]).runtime = octarium_domain::RuntimeState::Running;
     Arc::make_mut(&mut snapshot.sessions[0]).generation = Some(1);
     backend
         .hub
@@ -529,7 +529,7 @@ fn visible_stream_stays_mounted_through_input_delivery_and_resync(cx: &mut TestA
         assert_eq!(r.runtime_generation(), Some(1));
         assert_eq!(
             r.summary().runtime_state,
-            minipi_domain::RuntimeState::Running
+            octarium_domain::RuntimeState::Running
         );
     });
 }
@@ -537,14 +537,14 @@ fn visible_stream_stays_mounted_through_input_delivery_and_resync(cx: &mut TestA
 #[gpui_kit::test]
 fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestAppContext) {
     use gpui_kit::component::dock::{DockArea, DockPlacement, InsertTarget};
-    use minipi_domain::session::{
+    use octarium_domain::session::{
         conversation::TimelineItem,
         message::{ContentBlock, MessageRole, NormalizedMessage},
     };
 
     let backend = ClosingBackend::new(true);
-    let a = minipi_domain::SessionId::new("anchor");
-    let b = minipi_domain::SessionId::new("B");
+    let a = octarium_domain::SessionId::new("anchor");
+    let b = octarium_domain::SessionId::new("B");
     let mut snapshot = backend
         .hub
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
@@ -553,7 +553,7 @@ fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestApp
     let mut second = snapshot.sessions[0].clone();
     Arc::make_mut(&mut second).key.session = b.clone();
     Arc::make_mut(&mut second).summary = summary("B");
-    Arc::make_mut(&mut second).runtime = minipi_domain::RuntimeState::Idle;
+    Arc::make_mut(&mut second).runtime = octarium_domain::RuntimeState::Idle;
     snapshot.sessions.push(second);
     backend
         .hub
@@ -571,7 +571,7 @@ fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestApp
         f.open_session(&b, None, window, cx).unwrap();
         let area = f.dock.mount().downcast::<DockArea>().ok().unwrap();
         let panel_id = |id| {
-            let key = minipi_ui_sessions::session_key(f.dock.registry().scope(), id).unwrap();
+            let key = octarium_ui_sessions::session_key(f.dock.registry().scope(), id).unwrap();
             f.dock.registry().get(&key).unwrap().panel_id(cx)
         };
         let aid = panel_id(&a);
@@ -649,7 +649,7 @@ fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestApp
                         vec![ContentBlock::Text("live update".into())],
                         Default::default(),
                     )));
-                minipi_api::events::BackendEvent::SessionChanged(session.clone())
+                octarium_api::events::BackendEvent::SessionChanged(session.clone())
             })
             .unwrap();
     }
@@ -661,7 +661,7 @@ fn opening_split_stream_preserves_running_peer_and_live_updates(cx: &mut TestApp
                 matches!(item, TimelineItem::Message(message) if message.plain_text() == "live update")
             }));
             if *id == a {
-                assert_eq!(r.summary().runtime_state, minipi_domain::RuntimeState::Running);
+                assert_eq!(r.summary().runtime_state, octarium_domain::RuntimeState::Running);
             }
         });
         root.read_with(cx, |root, _| {

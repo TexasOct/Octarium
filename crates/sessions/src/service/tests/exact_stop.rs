@@ -52,7 +52,7 @@ fn exact_stop_waits_up_to_ten_seconds_without_renewing_the_deadline() {
     );
     h.service.tick_releases(deadline);
     assert!(
-        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == octarium_api::ErrorCode::DeadlineExceeded)
     );
     assert_eq!(h.service.generation(&id), Some(generation));
 }
@@ -71,7 +71,7 @@ fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
     h.run_jobs();
     h.service.drain(Duration::from_millis(20));
     assert!(
-        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == octarium_api::ErrorCode::DeadlineExceeded)
     );
     let count = h.service.test_runtime().lock().unwrap().stop_calls.len();
     h.service.stop_generation(id.clone(), generation);
@@ -86,7 +86,7 @@ fn exact_stop_timeout_is_terminal_without_retry_or_late_success() {
         code: None
     }));
     assert!(
-        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == minipi_api::ErrorCode::DeadlineExceeded)
+        matches!(h.service.release_result(&id, generation), Some(Err(error)) if error.code == octarium_api::ErrorCode::DeadlineExceeded)
     );
     assert_eq!(h.service.generation(&id), Some(generation));
 }

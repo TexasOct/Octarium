@@ -1,4 +1,4 @@
-use minipi_domain::session::activity::ActivityTiming;
+use octarium_domain::session::activity::ActivityTiming;
 
 use super::*;
 
@@ -196,7 +196,7 @@ fn tool_timing_omits_unfinished_on_exact_interruption_exit_and_matching_stop_onl
     let now = Instant::now();
     session.apply_session_event_at(start("a").into(), now);
     session.apply_session_event_at(
-        minipi_domain::session::event::SessionEvent::ToolStateUpdated {
+        octarium_domain::session::event::SessionEvent::ToolStateUpdated {
             tool_call_id: "a".into(),
             tool_name: "bash".into(),
             state: crate::domain::ActivityState::Interrupted,

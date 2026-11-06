@@ -1,13 +1,13 @@
 //! Backend-owned discovery and hidden inspection transport. Replies remain snapshots.
 use std::time::{Duration, Instant};
 
-use minipi_agent_protocol::{AgentResponse as RpcResponse, SessionIntent};
-use minipi_api::{
+use octarium_agent_protocol::{AgentResponse as RpcResponse, SessionIntent};
+use octarium_api::{
     BackendError, CommandResult, ErrorCode,
     identity::RuntimeLease,
     requests::{RequestPhase, RetainedOutcome},
 };
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentInspectionRequest,
     observation::{
         ObservationNode, ObservationNodeKind, ObservationSteerRequest, ObservationTarget,
@@ -40,14 +40,14 @@ enum HiddenSubagentRequest {
     Steering(ObservationSteerRequest),
 }
 impl HiddenSubagentRequest {
-    fn action(&self) -> minipi_agent_protocol::SubagentAction {
+    fn action(&self) -> octarium_agent_protocol::SubagentAction {
         match self {
-            Self::Rediscovery(_) => minipi_agent_protocol::SubagentAction::Refresh,
+            Self::Rediscovery(_) => octarium_agent_protocol::SubagentAction::Refresh,
             Self::Inspection(request) => {
-                minipi_agent_protocol::SubagentAction::Inspect(request.clone())
+                octarium_agent_protocol::SubagentAction::Inspect(request.clone())
             }
             Self::Steering(request) => {
-                minipi_agent_protocol::SubagentAction::Steer(request.clone())
+                octarium_agent_protocol::SubagentAction::Steer(request.clone())
             }
         }
     }
@@ -174,8 +174,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         && (request.receipt_only || find(&snapshot.roots, &request.target).is_some_and(|node| {
                             node.kind == ObservationNodeKind::Agent
                                 && node.controls.as_ref().is_some_and(|controls| controls.steer)
-                                && matches!(node.state, minipi_domain::session::subagents::SubagentState::Running | minipi_domain::session::subagents::SubagentState::Queued)
-                                && node.freshness == Some(minipi_domain::session::subagents::observation::ObservationFreshness::Live)
+                                && matches!(node.state, octarium_domain::session::subagents::SubagentState::Running | octarium_domain::session::subagents::SubagentState::Queued)
+                                && node.freshness == Some(octarium_domain::session::subagents::observation::ObservationFreshness::Live)
                         }))
                 });
             return if available {
@@ -365,7 +365,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     return Err(BackendError::new(ErrorCode::DeadlineExceeded, "inspection discovery expired"));
                 }
                 if !response.success || response.command.as_deref() != Some("get_commands")
-                    || !matches!(&response.payload, minipi_agent_protocol::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
+                    || !matches!(&response.payload, octarium_agent_protocol::ResponsePayload::Commands(Ok(inventory)) if inventory.subagents.supports(&pending.request.action()))
                 {
                     return Err(BackendError::new(ErrorCode::Unsupported, "inspection extension command unavailable"));
                 }
@@ -405,10 +405,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        event: &minipi_domain::session::event::SessionEvent,
+        event: &octarium_domain::session::event::SessionEvent,
     ) {
-        use minipi_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
-        let minipi_domain::session::event::SessionEvent::Subagents(SubagentEvent::Observation(
+        use octarium_domain::session::subagents::{SubagentEvent, observation::ObservationEvent};
+        let octarium_domain::session::event::SessionEvent::Subagents(SubagentEvent::Observation(
             ObservationEvent::Snapshot(snapshot),
         )) = event
         else {
@@ -524,7 +524,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(super) fn pending_inspection_outcome(
         &self,
-        request: &minipi_api::RequestId,
+        request: &octarium_api::RequestId,
     ) -> Option<RetainedOutcome> {
         self.state
             .inspections
@@ -547,7 +547,7 @@ pub(super) struct PendingCommandDiscovery {
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn admit_command_discovery(
         &mut self,
-        key: minipi_api::SessionKey,
+        key: octarium_api::SessionKey,
         catalog: bool,
         completion: super::QueryCompletion,
     ) {
@@ -668,7 +668,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         // A successful catalog is also this session's prompt-template inventory;
         // only those commands persist a user message that can carry a label.
         let inventory = match &response.payload {
-            minipi_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
+            octarium_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
             _ => None,
         };
         let result = self
@@ -721,10 +721,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .commands
                     .clone();
                 if pending.catalog {
-                    Ok(minipi_api::QueryResult::SessionCommandCatalog(
+                    Ok(octarium_api::QueryResult::SessionCommandCatalog(
                         commands
                             .into_iter()
-                            .map(|command| minipi_api::queries::SessionCommand {
+                            .map(|command| octarium_api::queries::SessionCommand {
                                 name: command.name,
                                 description: command.description,
                                 input_hint: command.input_hint,
@@ -733,7 +733,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .collect(),
                     ))
                 } else {
-                    Ok(minipi_api::QueryResult::SessionCommands(
+                    Ok(octarium_api::QueryResult::SessionCommands(
                         commands.into_iter().map(|command| command.name).collect(),
                     ))
                 }

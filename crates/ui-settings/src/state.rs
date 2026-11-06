@@ -1,4 +1,4 @@
-use minipi_domain::settings::{
+use octarium_domain::settings::{
     appearance::{AppearancePreference, ThemePreset},
     fonts::{FontPreferences, FontTarget},
     locale::LocalePreference,

@@ -1,5 +1,5 @@
 use gpui_kit::{AppContext as _, TestAppContext, component::Root, px, test::TestWindowExt as _};
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 use serde_json::json;
 
 use super::{super::ChildTranscript, CanonicalTestFrame};
@@ -8,8 +8,8 @@ use super::{super::ChildTranscript, CanonicalTestFrame};
 fn child_visible_pending_pair_converges_and_wheel_rearms_pairing(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
-        minipi_component::selection::register(cx);
+        octarium_ui_theme::register_themes(cx);
+        octarium_component::selection::register(cx);
     });
     let mut entries = (0..80)
         .map(|index| {
@@ -24,7 +24,7 @@ fn child_visible_pending_pair_converges_and_wheel_rearms_pairing(cx: &mut TestAp
         "type":"toolCall", "id":"child-pair", "name":"read", "arguments":{"path":"file"}
     }]});
     let batch = |entries: &Vec<serde_json::Value>| {
-        minipi_pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"m79"}))
+        octarium_pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"m79"}))
     };
     let initial = batch(&entries);
     let mut owner = None;

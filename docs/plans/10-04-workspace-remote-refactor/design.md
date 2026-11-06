@@ -28,7 +28,7 @@ This staging keeps crate moves separate from process-lifetime and remote-policy 
 Unexpanded directories retain their current cohesive children and tests. Module entry files replace owned `mod.rs` files recursively; no vendor or generated source is renamed.
 
 ```text
-minipi-ui/
+octarium-ui/
 ├── Cargo.toml                       # virtual workspace, shared dependencies
 ├── Cargo.lock
 ├── AGENTS.md
@@ -36,8 +36,8 @@ minipi-ui/
 ├── vendor/
 │   └── gpui-base/                  # retain if present in accepted baseline
 ├── apps/
-│   └── minipi-desktop/
-│       ├── Cargo.toml              # package minipi-desktop, binary minipi-ui
+│   └── octarium-desktop/
+│       ├── Cargo.toml              # package octarium-desktop, binary octarium-ui
 │       ├── examples/
 │       │   └── markdown-native-fixture.rs
 │       └── src/
@@ -160,13 +160,13 @@ Extract appearance and theme-preset serialized identities into domain settings. 
 Create these packages only when their child phase begins. This tree defines future responsibilities, not existing implementations.
 
 ```text
-minipi-ui/
+octarium-ui/
 ├── Cargo.toml
 ├── Cargo.lock
 ├── vendor/
 │   └── gpui-base/                  # follows accepted dependency baseline
 ├── apps/
-│   ├── minipi-desktop/
+│   ├── octarium-desktop/
 │   │   └── src/
 │   │       ├── main.rs
 │   │       ├── bootstrap.rs
@@ -176,7 +176,7 @@ minipi-ui/
 │   │       ├── settings/
 │   │       ├── connection_profiles.rs
 │   │       └── client_state.rs
-│   └── minipi-server/
+│   └── octarium-server/
 │       └── src/
 │           ├── main.rs
 │           ├── config.rs
@@ -213,7 +213,7 @@ minipi-ui/
     │       ├── snapshots.rs
     │       ├── capabilities.rs
     │       └── error.rs
-    ├── minipi-protocol/
+    ├── octarium-protocol/
     │   ├── proto/
     │   │   └── v1/                  # if the proposed Protobuf encoding is adopted
     │   └── src/
@@ -222,7 +222,7 @@ minipi-ui/
     │       ├── codec.rs
     │       ├── version.rs
     │       └── mapping.rs
-    ├── minipi-transport/
+    ├── octarium-transport/
     │   └── src/
     │       ├── lib.rs
     │       ├── connection.rs
@@ -235,14 +235,14 @@ minipi-ui/
     │       │   └── data_connection.rs
     │       ├── quic.rs
     │       └── quic/
-    ├── minipi-client/
+    ├── octarium-client/
     │   └── src/
     │       ├── lib.rs
     │       ├── backend.rs
     │       ├── requests.rs
     │       ├── events.rs
     │       └── reconnect.rs
-    ├── minipi-ssh/
+    ├── octarium-ssh/
     │   └── src/
     │       ├── lib.rs
     │       ├── profile.rs
@@ -290,7 +290,7 @@ Every future package owns its own `Cargo.toml` and tests; manifests are omitted 
 
 ## Later boundaries and compatibility
 
-UI features consume `minipi-api`, not concrete transport or Pi wire messages. Desktop composes LocalBackend or RemoteBackend. Backend owns execution and contained files; network adapters own connections/subscriptions. Server restart epochs and durable BackendId distinguish remote state from endpoint addresses.
+UI features consume `octarium-api`, not concrete transport or Pi wire messages. Desktop composes LocalBackend or RemoteBackend. Backend owns execution and contained files; network adapters own connections/subscriptions. Server restart epochs and durable BackendId distinguish remote state from endpoint addresses.
 
 Move client appearance, locale, dock, tabs, scroll, endpoint profiles, and unsubmitted editor drafts out of shared server records through a versioned metadata migration. Phase A preserves `UiStateV3`; Phase B owns its deliberate split.
 

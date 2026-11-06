@@ -9,8 +9,8 @@ fn logging_final_close_waits_off_frame_after_business_cleanup_and_callback_runs_
     let (root, host, spy, mut visual) = mounted_native_app(cx, backend, None);
     let retained = root.update(&mut visual, |root, _| root.selected.take());
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -160,8 +160,8 @@ fn logging_diagnostic_control_emits_safe_current_snapshot_with_unknown_measureme
     let backend = ClosingBackend::new(false);
     let (root, _, _, mut visual) = mounted_native_app(cx, backend, None);
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -172,10 +172,10 @@ fn logging_diagnostic_control_emits_safe_current_snapshot_with_unknown_measureme
     root.update(&mut visual, |root, cx| {
         root.set_logger(Some(logger.clone()));
         root.start_logging_diagnostic_with_snapshot(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::UiPerformance,
-                minipi_logging::DiagnosticScope::Sessions,
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::UiPerformance,
+                octarium_logging::DiagnosticScope::Sessions,
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
             cx,
@@ -264,27 +264,27 @@ fn logging_environment_startup_and_ordinary_control_capture_owner_ready_and_runn
 }
 fn environment_diagnosis_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
     let logs = tempfile::tempdir().unwrap();
-    let options = minipi_logging::LoggingOptions::new()
+    let options = octarium_logging::LoggingOptions::new()
         .with_directory(logs.path())
         .unwrap()
         .with_stderr(false)
         .with_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::Startup,
-                minipi_logging::DiagnosticScope::Sessions,
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::Startup,
+                octarium_logging::DiagnosticScope::Sessions,
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
         );
-    let guard = minipi_logging::start(options).unwrap();
+    let guard = octarium_logging::start(options).unwrap();
     let logger = guard.logger();
     let health_before = serde_json::to_value(logger.health()).unwrap();
     let directory = logger.directory().unwrap().to_path_buf();
-    let operation = minipi_logging::LogContext::new().with_reference(
-        minipi_logging::IdentityKind::Operation,
+    let operation = octarium_logging::LogContext::new().with_reference(
+        octarium_logging::IdentityKind::Operation,
         logger
             .reference(
-                minipi_logging::IdentityKind::Operation,
+                octarium_logging::IdentityKind::Operation,
                 None,
                 "PRIVATE_STARTUP_ORIGINAL",
             )
@@ -293,7 +293,7 @@ fn environment_diagnosis_fresh_route(cx: &mut TestAppContext, attempt: usize) ->
     let initial_diagnostic = logger.diagnostic_observation();
     let runtime = terminal_runtime();
     let (root, _host, _spy, mut visual) =
-        minipi_logging::LogScope::new(logger.clone(), operation.clone()).run(|| {
+        octarium_logging::LogScope::new(logger.clone(), operation.clone()).run(|| {
             mounted_native_app_logged(
                 cx,
                 ClosingBackend::new(false),
@@ -305,14 +305,14 @@ fn environment_diagnosis_fresh_route(cx: &mut TestAppContext, attempt: usize) ->
         });
     mount_test_terminal(
         &root,
-        &minipi_domain::workspace::WorkspaceTerminalId::new(),
+        &octarium_domain::workspace::WorkspaceTerminalId::new(),
         &mut visual,
     );
     logger.end_diagnostic();
     root.update(&mut visual, |root, _| {
         root.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
         )
@@ -328,8 +328,8 @@ fn environment_diagnosis_fresh_route(cx: &mut TestAppContext, attempt: usize) ->
     let active = logger.diagnostic_observation();
     root.update(&mut visual, |root, _| {
         root.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
         )
@@ -439,7 +439,7 @@ fn environment_diagnosis_fresh_route(cx: &mut TestAppContext, attempt: usize) ->
     });
     let service_ref = logger
         .reference(
-            minipi_logging::IdentityKind::Service,
+            octarium_logging::IdentityKind::Service,
             None,
             &format!(
                 "{}:{}:{}",
@@ -459,7 +459,7 @@ fn environment_diagnosis_fresh_route(cx: &mut TestAppContext, attempt: usize) ->
             record["fields"]["selected_owner_ref"],
             logger
                 .reference(
-                    minipi_logging::IdentityKind::Workspace,
+                    octarium_logging::IdentityKind::Workspace,
                     Some(&service_ref),
                     workspace.workspace.as_str()
                 )
@@ -518,12 +518,12 @@ fn logging_selected_root_cleanup_and_final_record_precede_shutdown_callback(
         mounted_native_app(cx, backend.clone(), Some(runtime.clone()));
     mount_test_terminal(
         &root,
-        &minipi_domain::workspace::WorkspaceTerminalId::new(),
+        &octarium_domain::workspace::WorkspaceTerminalId::new(),
         &mut visual,
     );
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -669,11 +669,11 @@ fn logging_close_decline_refusal_and_postcommit_failure_metadata_preserve_origin
         let backend = ClosingBackend::new(mode == "decline");
         let (root, host, spy, mut visual) = mounted_native_app(cx, backend.clone(), None);
         let logs = tempfile::tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )

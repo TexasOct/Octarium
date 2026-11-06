@@ -1,6 +1,6 @@
 //! Window navigation keeps foreground selection separate from retained resources.
 use gpui_kit::AppContext as _;
-use minipi_ui_workspace::navigation::{NavigationIntent, Navigator, ProjectRow, WorkspaceRow};
+use octarium_ui_workspace::navigation::{NavigationIntent, Navigator, ProjectRow, WorkspaceRow};
 
 use super::*;
 use crate::client::{
@@ -10,16 +10,16 @@ use crate::client::{
 pub(super) struct Resident {
     pub(super) features: crate::client::SelectedFeatures,
     pub(super) scope: std::rc::Rc<()>,
-    catalog: minipi_domain::SessionCatalog,
-    unowned: Vec<minipi_domain::SessionSummary>,
-    pub(super) panels: minipi_ui_shell::ShellPanelPreferences,
+    catalog: octarium_domain::SessionCatalog,
+    unowned: Vec<octarium_domain::SessionSummary>,
+    pub(super) panels: octarium_ui_shell::ShellPanelPreferences,
     eligible: Vec<crate::client::SessionCapture>,
     focus: Option<gpui_kit::FocusHandle>,
-    drawer: minipi_ui_shell::DrawerPane,
+    drawer: octarium_ui_shell::DrawerPane,
     presentations: Option<crate::hosting::SuspendedPresentations>,
 }
 
-impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
+impl<R: RootStartupResources, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
     pub(super) fn hydrate_navigator(&self, cx: &mut Context<Self>) {
         let Some(resources) = self
             .startup
@@ -83,7 +83,7 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> A
         self.shell.update(cx, |shell, cx| {
             shell.set_workspace_context_visible(true, cx);
             shell.hydrate_slots(
-                minipi_ui_shell::ShellSlots {
+                octarium_ui_shell::ShellSlots {
                     navigator: nav.into(),
                     center: center.into(),
                     workspace: None,
@@ -114,7 +114,7 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> A
     }
     pub(super) fn capture_features(
         features: &crate::client::SelectedFeatures,
-        panels: minipi_ui_shell::ShellPanelPreferences,
+        panels: octarium_ui_shell::ShellPanelPreferences,
         cx: &gpui_kit::App,
     ) -> WorkspaceCapture {
         let read = features.sessions.read();
@@ -152,10 +152,10 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> A
     }
 }
 
-impl<R: NativeWindowResources, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T>
+impl<R: NativeWindowResources, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T>
 where
     <R::Binding as crate::client::SelectedBinding<R>>::TerminalFactory:
-        minipi_ui_terminal::runtime::TerminalFactory<Runtime = T>,
+        octarium_ui_terminal::runtime::TerminalFactory<Runtime = T>,
 {
     pub(super) fn request_navigation(
         &mut self,
@@ -276,7 +276,7 @@ where
     /// session is created until the page's first prompt is submitted.
     fn begin_workspace_creation(
         &mut self,
-        project: minipi_domain::workspace::ProjectId,
+        project: octarium_domain::workspace::ProjectId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -531,7 +531,7 @@ where
         self.hydrate_center(page.into(), None, cx);
         self.hydrate_navigator(cx);
     }
-    fn selected_workspace_id(&self) -> Option<minipi_domain::workspace::WorkspaceId> {
+    fn selected_workspace_id(&self) -> Option<octarium_domain::workspace::WorkspaceId> {
         self.selected.as_ref().and_then(|features| {
             features
                 .sessions
@@ -552,7 +552,7 @@ where
         self.shell.update(cx, |shell, cx| {
             shell.set_workspace_context_visible(self.pending_creation.is_none(), cx);
             shell.hydrate_slots(
-                minipi_ui_shell::ShellSlots {
+                octarium_ui_shell::ShellSlots {
                     navigator: navigator.clone().into(),
                     center,
                     workspace,
@@ -575,7 +575,7 @@ where
     }
     fn navigation_project_name(
         &self,
-        project: &minipi_domain::workspace::ProjectId,
+        project: &octarium_domain::workspace::ProjectId,
     ) -> Option<gpui_kit::SharedString> {
         self.startup
             .as_ref()
@@ -592,7 +592,7 @@ where
     }
     fn project_workspace_names(
         &self,
-        project: &minipi_domain::workspace::ProjectId,
+        project: &octarium_domain::workspace::ProjectId,
     ) -> Vec<String> {
         self.startup
             .as_ref()
@@ -619,7 +619,7 @@ where
     }
     fn navigation_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.shell.update(cx, |shell, cx| {
-            shell.show_notice(minipi_ui_shell::NoticeKind::Error, error, cx)
+            shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
         });
     }
     fn run_navigation(
@@ -670,7 +670,7 @@ where
             _ => None,
         };
         let requested_scope = requested_workspace.as_ref().and_then(|id| {
-            from_scope.as_ref().map(|from| minipi_api::WorkspaceKey {
+            from_scope.as_ref().map(|from| octarium_api::WorkspaceKey {
                 backend: from.backend.clone(),
                 workspace: id.clone(),
             })
@@ -707,7 +707,7 @@ where
             .evidence
             .logger
             .as_ref()
-            .map(|logger| minipi_logging::LogScope::new(logger.clone(), context.clone()));
+            .map(|logger| octarium_logging::LogScope::new(logger.clone(), context.clone()));
         let job = cx.background_executor().spawn(async move {
             let resources = bundle.resources.as_mut().unwrap();
             let result = (|| {
@@ -774,7 +774,7 @@ where
                             .as_ref()
                             .filter(|target| Some(*target) != previous.as_ref())
                             .and_then(|id| {
-                                from_scope.as_ref().map(|from| minipi_api::WorkspaceKey {
+                                from_scope.as_ref().map(|from| octarium_api::WorkspaceKey {
                                     backend: from.backend.clone(),
                                     workspace: id.clone(),
                                 })
@@ -812,12 +812,12 @@ where
                             );
                             if let Some(reference) = from_scope.as_ref().and_then(|key| {
                                 let backend = logger.reference(
-                                    minipi_logging::IdentityKind::Service,
+                                    octarium_logging::IdentityKind::Service,
                                     None,
                                     key.backend.as_str(),
                                 );
                                 logger.reference(
-                                    minipi_logging::IdentityKind::Workspace,
+                                    octarium_logging::IdentityKind::Workspace,
                                     backend.as_ref(),
                                     key.workspace.as_str(),
                                 )
@@ -826,12 +826,12 @@ where
                             }
                             if let Some(reference) = to_scope.as_ref().and_then(|key| {
                                 let backend = logger.reference(
-                                    minipi_logging::IdentityKind::Service,
+                                    octarium_logging::IdentityKind::Service,
                                     None,
                                     key.backend.as_str(),
                                 );
                                 logger.reference(
-                                    minipi_logging::IdentityKind::Workspace,
+                                    octarium_logging::IdentityKind::Workspace,
                                     backend.as_ref(),
                                     key.workspace.as_str(),
                                 )
@@ -979,7 +979,7 @@ where
                 features.navigator = nav.clone().into();
             }
             let panels = saved
-                .map(|s| minipi_ui_shell::ShellPanelPreferences {
+                .map(|s| octarium_ui_shell::ShellPanelPreferences {
                     session_width: s.layout.session_width,
                     session_visible: s.layout.session_visible,
                     workspace_width: s.layout.files_width,
@@ -994,7 +994,7 @@ where
                 panels,
                 eligible: saved.map(|s| s.sessions.clone()).unwrap_or_default(),
                 focus: None,
-                drawer: minipi_ui_shell::DrawerPane::Files,
+                drawer: octarium_ui_shell::DrawerPane::Files,
                 presentations: None,
             }
         };
@@ -1006,7 +1006,7 @@ where
                 .resume_presentations(presentations, cx);
         }
         let drawer = resident.features.subagents_drawer();
-        let slots = minipi_ui_shell::ShellSlots {
+        let slots = octarium_ui_shell::ShellSlots {
             navigator: self
                 .navigator
                 .as_ref()
@@ -1101,11 +1101,11 @@ where
 }
 pub(super) struct EmptyWorkspace<
     R: RootStartupResources,
-    T: minipi_ui_terminal::runtime::TerminalRuntime,
+    T: octarium_ui_terminal::runtime::TerminalRuntime,
 > {
     root: gpui_kit::WeakEntity<AppView<R, T>>,
 }
-impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime>
+impl<R: RootStartupResources, T: octarium_ui_terminal::runtime::TerminalRuntime>
     EmptyWorkspace<R, T>
 {
     pub(super) fn new(cx: &mut Context<AppView<R, T>>) -> gpui_kit::Entity<Self> {
@@ -1113,7 +1113,7 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime>
         cx.new(|_| Self { root })
     }
 }
-impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> Render
+impl<R: RootStartupResources, T: octarium_ui_terminal::runtime::TerminalRuntime> Render
     for EmptyWorkspace<R, T>
 {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1129,14 +1129,14 @@ impl<R: RootStartupResources, T: minipi_ui_terminal::runtime::TerminalRuntime> R
                 )
             })
             .unwrap_or_default();
-        let mut i18n = minipi_i18n::I18n::new(locale);
+        let mut i18n = octarium_i18n::I18n::new(locale);
         let root = self.root.clone();
-        minipi_ui_framework::center_placeholder_card(
-            i18n.tr(minipi_i18n::message::MessageId::NavigatorEmptyProjects, &[]),
+        octarium_ui_framework::center_placeholder_card(
+            i18n.tr(octarium_i18n::message::MessageId::NavigatorEmptyProjects, &[]),
             gpui_kit::div().w_full().child(
-                minipi_component::controls::button("workspace-empty-add-project")
+                octarium_component::controls::button("workspace-empty-add-project")
                     .primary()
-                    .label(i18n.tr(minipi_i18n::message::MessageId::NavigatorAddProject, &[]))
+                    .label(i18n.tr(octarium_i18n::message::MessageId::NavigatorAddProject, &[]))
                     .on_click(move |_, window, cx| {
                         let _ = root.update(cx, |root, cx| {
                             if let Some(request) = root.navigation_request {

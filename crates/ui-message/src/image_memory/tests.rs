@@ -57,7 +57,7 @@ impl Render for MountedImage {
 
 #[gpui_kit::test]
 async fn unmount_releases_pixels_and_atlas_without_global_asset_retention(cx: &mut TestAppContext) {
-    minipi_test_support::app::init_sessions_app(cx);
+    octarium_test_support::app::init_sessions_app(cx);
     let source = Arc::new(Image::from_bytes(
         gpui_kit::ImageFormat::Png,
         png(1024, 256),

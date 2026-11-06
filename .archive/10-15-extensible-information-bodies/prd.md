@@ -8,12 +8,12 @@ Pre-archive status: **native implementation in progress**, explicitly authorized
 
 Make existing information bodies easy to redesign and new information kinds easy to add. A change that fits an existing semantic family should not require editing the common renderer, lifecycle reducer, or protocol discriminator tables in several packages.
 
-Concrete Pi protocol parsing and adaptation remain confined to `minipi-pi`. MiniPi neutral facts, not Pi JSON, are the canonical in-memory seam. Future Agent adapters translate their own protocols into those facts without inventing Pi roles, state, identities or capabilities. No other Agent driver is implemented in this delivery.
+Concrete Pi protocol parsing and adaptation remain confined to `octarium-pi`. Octarium neutral facts, not Pi JSON, are the canonical in-memory seam. Future Agent adapters translate their own protocols into those facts without inventing Pi roles, state, identities or capabilities. No other Agent driver is implemented in this delivery.
 
 ## Background and evidence
 
 - The original preview cataloged 11 entry types and 11 observed custom types, with source inspection, presentation choices and simulated lifecycle states. The maintained [design reference](../../docs/previews/README.md) now uses fictional samples for that same design coverage; original research counts and browser receipts are not current protocol acceptance.
-- The original eight-member/workspace-ui inventory is historical. Current shared Stream ownership is `minipi-ui-message`; main and child hosts are `minipi-ui-sessions` and `minipi-ui-subagents`. API snapshots already carry domain conversation/provenance; use current crate READMEs for live paths.
+- The original eight-member/workspace-ui inventory is historical. Current shared Stream ownership is `octarium-ui-message`; main and child hosts are `octarium-ui-sessions` and `octarium-ui-subagents`. API snapshots already carry domain conversation/provenance; use current crate READMEs for live paths.
 - Pi already owns history decoding and live adaptation: `crates/pi/src/history/entry.rs:30`, `crates/pi/src/protocol/event.rs:142`. However, some downstream code still interprets source fields and protocol-specific strings. The bounded inventory is in `research/source-audit.md`.
 - Backend/API extraction has since moved owners; the [current code index](../../docs/code-index/README.md) and crate READMEs replace predecessor `.trellis` paths. This task must not introduce competing session authority.
 - [Recent structural evidence](research/recent-session-statistics.md) covers 62 top-level project session files and 42 crew child files separately. Main-session identity, live streaming and actual producer-schema compatibility are not established by those counts.
@@ -22,7 +22,7 @@ Concrete Pi protocol parsing and adaptation remain confined to `minipi-pi`. Mini
 
 ### R1. Exclusive Pi adaptation ownership
 
-Pi event/entry discriminators, `customType` dispatch, tool-specific wire aliases, malformed-field coercion, protocol outcome interpretation and schema-dependent payload decomposition belong to `minipi-pi`. Domain, backend/API and UI consume typed neutral facts. They may retain, compare, serialize and display original payloads generically, but must not recover semantics by interpreting Pi JSON fields.
+Pi event/entry discriminators, `customType` dispatch, tool-specific wire aliases, malformed-field coercion, protocol outcome interpretation and schema-dependent payload decomposition belong to `octarium-pi`. Domain, backend/API and UI consume typed neutral facts. They may retain, compare, serialize and display original payloads generically, but must not recover semantics by interpreting Pi JSON fields.
 
 ### R2. Local changes for ordinary additions
 
@@ -60,7 +60,7 @@ Native execution is now authorized, but compatibility-stage visibility and runti
 
 ## Acceptance Criteria
 
-- [ ] AC1 (R1): Every item in the in-scope protocol-leakage inventory has moved to `minipi-pi` or is demonstrated to be generic source handling. Domain/API dependency graphs remain independent of Pi and GPUI.
+- [ ] AC1 (R1): Every item in the in-scope protocol-leakage inventory has moved to `octarium-pi` or is demonstrated to be generic source handling. Domain/API dependency graphs remain independent of Pi and GPUI.
 - [ ] AC2 (R2, R8): An additional fixture-only custom namespace uses an existing neutral family through Pi registration; common UI rendering and the domain lifecycle reducer are unchanged. A presentation change has one owning semantic definition.
 - [ ] AC3 (R3): Existing visibility, complete model/level text, message-error, title, tool pairing, image and plain/Markdown behavior pass their retained functional controls.
 - [ ] AC4 (R4): The 11-entry/11-custom matrix records real versus constructed inputs, partial/invalid fields and unknown-schema fallback. Missing/null/wrong-type inputs retain their deliberate compatibility rules.

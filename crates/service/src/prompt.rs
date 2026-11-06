@@ -1,7 +1,7 @@
 //! Original API observers for the runtime host's single unsent prompt slot.
 use std::time::{Duration, Instant};
 
-use minipi_api::{
+use octarium_api::{
     BackendError, CommandResult, ErrorCode,
     commands::{DeliveryReceipt, PromptMode},
     identity::SessionKey,
@@ -63,9 +63,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         id: &SessionId,
         context: u64,
         request: &str,
-        command: &minipi_agent_protocol::SessionIntent,
+        command: &octarium_agent_protocol::SessionIntent,
     ) {
-        let minipi_agent_protocol::SessionIntent::ReadHistory { anchor } = command else {
+        let octarium_agent_protocol::SessionIntent::ReadHistory { anchor } = command else {
             return;
         };
         let Some(slot) = self.state.prompts.get_mut(id) else {
@@ -77,7 +77,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         {
             bootstrap.history = Some((
                 request.into(),
-                matches!(anchor, minipi_agent_protocol::HistoryAnchor::After(_)),
+                matches!(anchor, octarium_agent_protocol::HistoryAnchor::After(_)),
             ));
         }
     }
@@ -156,7 +156,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let Some(resource) = self.state.sessions.get_mut(id) else {
             return;
         };
-        resource.apply_session_event(minipi_domain::session::event::SessionEvent::Diagnostic {
+        resource.apply_session_event(octarium_domain::session::event::SessionEvent::Diagnostic {
             message,
             origin: crate::domain::DiagnosticOrigin::Unspecified,
         });
@@ -168,7 +168,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(super) fn pending_prompt_outcome(
         &self,
-        request: &minipi_api::identity::RequestId,
+        request: &octarium_api::identity::RequestId,
     ) -> Option<RetainedOutcome> {
         self.state
             .prompts
@@ -192,7 +192,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         key: SessionKey,
         text: String,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         mode: PromptMode,
         completion: CommandCompletion,
     ) {
@@ -238,15 +238,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ))
             } else {
                 let delivery = match mode {
-                    PromptMode::Prompt => minipi_agent_protocol::PromptDelivery::Now,
-                    PromptMode::Steer => minipi_agent_protocol::PromptDelivery::Steer,
-                    PromptMode::FollowUp => minipi_agent_protocol::PromptDelivery::FollowUp,
+                    PromptMode::Prompt => octarium_agent_protocol::PromptDelivery::Now,
+                    PromptMode::Steer => octarium_agent_protocol::PromptDelivery::Steer,
+                    PromptMode::FollowUp => octarium_agent_protocol::PromptDelivery::FollowUp,
                 };
                 self.state
                     .runtime
                     .validate_intent(
                         &key.session,
-                        &minipi_agent_protocol::SessionIntent::Prompt {
+                        &octarium_agent_protocol::SessionIntent::Prompt {
                             text: text.clone(),
                             images: Vec::new(),
                             delivery,
@@ -494,7 +494,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .session_profile(&id)
                     .is_some_and(|profile| {
                         profile.settings_discovery()
-                            == minipi_agent_protocol::SettingsDiscovery::Session
+                            == octarium_agent_protocol::SettingsDiscovery::Session
                     });
             let slot = self.state.prompts.get_mut(&id).expect("pending prompt");
             slot.source = Some(source);
@@ -577,7 +577,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 if diagnose {
                     if let Some(resource) = self.state.sessions.get_mut(&id) {
                         resource.apply_session_event(
-                            minipi_domain::session::event::SessionEvent::Diagnostic {
+                            octarium_domain::session::event::SessionEvent::Diagnostic {
                                 message: error.detail.clone(),
                                 origin: crate::domain::DiagnosticOrigin::Unspecified,
                             },

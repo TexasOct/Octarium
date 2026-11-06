@@ -1,5 +1,5 @@
 //! Backend-owned evidence tests: they drive real sessions, resources, workers
-//! and writers, so the seam they exercise lives in `minipi-telemetry` while the
+//! and writers, so the seam they exercise lives in `octarium-telemetry` while the
 //! cases stay beside the code that emits them.
 mod capture_verifier;
 use std::{
@@ -8,13 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_domain::{RuntimeState, SessionId, SessionSummary};
-use minipi_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
-use minipi_pi::{
+use octarium_domain::{RuntimeState, SessionId, SessionSummary};
+use octarium_logging::{DiagnosticOptions, DiagnosticScope, Level, LoggingOptions};
+use octarium_pi::{
     process::{RuntimeEvent, RuntimeEventKind, RuntimeSupervisor},
     protocol::{DecodedRecord, PiEvent},
 };
-use minipi_sessions::{
+use octarium_sessions::{
     resource::SessionResource,
     service::{RoutedExecutionEvent, RuntimeService, WorkerSpawner},
 };
@@ -52,7 +52,7 @@ fn records(directory: &std::path::Path) -> (String, Vec<serde_json::Value>) {
 #[test]
 fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
     let root = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -65,10 +65,10 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         SessionResource::new(summary("PRIVATE_ID_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
     resource.apply_session_event((PiEvent::AgentStart).into());
-    let producer = minipi_agent_protocol::observation::ObservationProducer::default();
+    let producer = octarium_agent_protocol::observation::ObservationProducer::default();
     for _ in 0..10_000 {
         let event = RuntimeEvent {
-            observation: producer.observe(minipi_agent_protocol::ObservationOrigin::Stdout),
+            observation: producer.observe(octarium_agent_protocol::ObservationOrigin::Stdout),
             session_id: resource.session_id().clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(PiEvent::AgentEnd {
@@ -77,7 +77,7 @@ fn quiet_info_ten_thousand_unchanged_events_and_duplicate_settlement() {
         };
         assert!(matches!(
             resource.route_runtime_event((event).into()),
-            minipi_sessions::resource::RoutedEvent::Applied
+            octarium_sessions::resource::RoutedEvent::Applied
         ));
     }
     resource.apply_session_event((PiEvent::AgentSettled).into());
@@ -121,11 +121,11 @@ fn composed_capture_attempt(attempt: usize) -> bool {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("warn,minipi=debug")
+            .with_filter("warn,octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -156,13 +156,13 @@ sys.stdout.flush()
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut supervisor = RuntimeSupervisor::new(script);
     supervisor.set_logger(Some(logger.clone()));
-    let service_id = minipi_api::ServiceId {
-        backend: minipi_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap(),
+    let service_id = octarium_api::ServiceId {
+        backend: octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap(),
         epoch: 12,
     };
-    let workspace = minipi_api::WorkspaceKey {
+    let workspace = octarium_api::WorkspaceKey {
         backend: service_id.backend.clone(),
-        workspace: minipi_domain::workspace::WorkspaceId::parse("PRIVATE_WORKSPACE_SENTINEL")
+        workspace: octarium_domain::workspace::WorkspaceId::parse("PRIVATE_WORKSPACE_SENTINEL")
             .unwrap(),
     };
     let jobs = Arc::new(Mutex::new(VecDeque::new()));
@@ -214,17 +214,17 @@ sys.stdout.flush()
                         "unknown",
                         "unknown",
                     ));
-                    let before = minipi_telemetry::state(resource.runtime_state());
+                    let before = octarium_telemetry::state(resource.runtime_state());
                     assert!(matches!(
                         resource.route_runtime_event(*event),
-                        minipi_sessions::resource::RoutedEvent::Applied
+                        octarium_sessions::resource::RoutedEvent::Applied
                     ));
                     expected.push((
                         context,
                         "resource",
                         "applied",
                         before,
-                        minipi_telemetry::state(resource.runtime_state()),
+                        octarium_telemetry::state(resource.runtime_state()),
                     ));
                     applied += 1;
                 }
@@ -234,7 +234,7 @@ sys.stdout.flush()
                     let context =
                         serde_json::to_value(observation.context(&logger, &input.id.0, generation))
                             .unwrap();
-                    let before = minipi_telemetry::state(resource.runtime_state());
+                    let before = octarium_telemetry::state(resource.runtime_state());
                     resource.note_observed_exit(code, &observation);
                     expected.push((context.clone(), "created", "received", "unknown", "unknown"));
                     expected.push((
@@ -242,7 +242,7 @@ sys.stdout.flush()
                         "resource",
                         "applied",
                         before,
-                        minipi_telemetry::state(resource.runtime_state()),
+                        octarium_telemetry::state(resource.runtime_state()),
                     ));
                     exited = true;
                 }
@@ -253,9 +253,9 @@ sys.stdout.flush()
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(applied, 3);
-    assert!(resource.conversation().timeline.iter().any(|d| matches!(d, minipi_domain::session::conversation::TimelineItem::Diagnostic { message, .. } if message.contains("PRIVATE_CONTENT_SENTINEL"))));
+    assert!(resource.conversation().timeline.iter().any(|d| matches!(d, octarium_domain::session::conversation::TimelineItem::Diagnostic { message, .. } if message.contains("PRIVATE_CONTENT_SENTINEL"))));
     // Native foreign owner validation runs in the adapter before neutral routing.
-    let direct = minipi_agent_protocol::AgentObservation::synthetic();
+    let direct = octarium_agent_protocol::AgentObservation::synthetic();
     resource.route_runtime_event(
         RuntimeEvent {
             observation: direct.clone(),
@@ -264,7 +264,7 @@ sys.stdout.flush()
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
                 PiEvent::SessionLiveness {
                     session_id: "PRIVATE_FOREIGN_SENTINEL".into(),
-                    value: minipi_domain::session::subagents::SessionLiveness {
+                    value: octarium_domain::session::subagents::SessionLiveness {
                         active: true,
                         subagents_registered: false,
                     },
@@ -277,7 +277,7 @@ sys.stdout.flush()
     let direct_context =
         serde_json::to_value(direct.context(&logger, &input.id.0, generation)).unwrap();
     // Explicit stale service and resource guards carry the producer token unchanged.
-    let observation = minipi_agent_protocol::AgentObservation::synthetic();
+    let observation = octarium_agent_protocol::AgentObservation::synthetic();
     let stale = RuntimeEvent {
         observation: observation.clone(),
         session_id: input.id.clone(),
@@ -290,7 +290,7 @@ sys.stdout.flush()
     ));
     assert!(matches!(
         resource.route_runtime_event((stale).into()),
-        minipi_sessions::resource::RoutedEvent::Rejected(_)
+        octarium_sessions::resource::RoutedEvent::Rejected(_)
     ));
     assert_eq!(logger.health().invalid_fields(), 0);
     let active = logger.diagnostic_observation();
@@ -361,7 +361,7 @@ sys.stdout.flush()
         ));
     }
     let artifacts = std::path::Path::new(
-        "/tmp/minipi-logging-instrumentation-dispatch/rework-r6-final/backend-captures",
+        "/tmp/octarium-logging-instrumentation-dispatch/rework-r6-final/backend-captures",
     )
     .join(logger.run_id());
     std::fs::create_dir_all(&artifacts).unwrap();
@@ -413,11 +413,11 @@ sys.stdout.flush()
 fn unknown_exit_code_does_not_invent_unexpected_cause() {
     for code in [None, Some(0), Some(-1), Some(127)] {
         let root = tempfile::tempdir().unwrap();
-        let guard = minipi_logging::start(
+        let guard = octarium_logging::start(
             LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -447,7 +447,7 @@ fn unknown_exit_code_does_not_invent_unexpected_cause() {
 #[test]
 fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
     let root = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -455,44 +455,44 @@ fn scoped_identity_separates_equal_counters_and_filtered_fields_stay_lazy() {
     )
     .unwrap();
     let logger = guard.logger();
-    let id = minipi_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
-    let a = minipi_api::RequestId {
-        service: minipi_api::ServiceId {
+    let id = octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+    let a = octarium_api::RequestId {
+        service: octarium_api::ServiceId {
             backend: id.clone(),
             epoch: 1,
         },
         sequence: 1,
     };
-    let b = minipi_api::RequestId {
-        service: minipi_api::ServiceId {
+    let b = octarium_api::RequestId {
+        service: octarium_api::ServiceId {
             backend: id,
             epoch: 2,
         },
         sequence: 1,
     };
-    let a = serde_json::to_value(minipi_telemetry::request_context(&logger, &a)).unwrap();
-    let b = serde_json::to_value(minipi_telemetry::request_context(&logger, &b)).unwrap();
+    let a = serde_json::to_value(octarium_telemetry::request_context(&logger, &a)).unwrap();
+    let b = serde_json::to_value(octarium_telemetry::request_context(&logger, &b)).unwrap();
     assert_ne!(a["request_ref"], b["request_ref"]);
-    let first = minipi_agent_protocol::observation::ObservationProducer::default();
-    let second = minipi_agent_protocol::observation::ObservationProducer::default();
+    let first = octarium_agent_protocol::observation::ObservationProducer::default();
+    let second = octarium_agent_protocol::observation::ObservationProducer::default();
     let a = serde_json::to_value(first.context(&logger, "PRIVATE_SESSION_SENTINEL", 1)).unwrap();
     let b = serde_json::to_value(second.context(&logger, "PRIVATE_SESSION_SENTINEL", 1)).unwrap();
     assert_ne!(a["runtime_owner_ref"], b["runtime_owner_ref"]);
     assert_ne!(a["session_ref"], b["session_ref"]);
     assert_eq!(
         logger.emit(
-            &minipi_agent_protocol::observation::EVENT_OBSERVED,
+            &octarium_agent_protocol::observation::EVENT_OBSERVED,
             &Default::default(),
             |_| panic!("filtered field construction")
         ),
-        minipi_logging::EmitOutcome::Filtered
+        octarium_logging::EmitOutcome::Filtered
     );
     assert!(guard.shutdown(Duration::from_millis(500)).is_completed());
 }
 #[test]
 fn bounded_capture_saturation_does_not_change_resource_settlement() {
     let root = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
@@ -529,9 +529,9 @@ fn bounded_capture_saturation_does_not_change_resource_settlement() {
 
 #[test]
 fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
-    use minipi_domain::session::{conversation::TimelineItem, subagents::SessionLiveness};
+    use octarium_domain::session::{conversation::TimelineItem, subagents::SessionLiveness};
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -553,27 +553,27 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
     resource.apply_session_event(
         (PiEvent::Diagnostic {
             message: "PRIVATE_DETACHED_SENTINEL".into(),
-            origin: minipi_domain::DiagnosticOrigin::Unspecified,
+            origin: octarium_domain::DiagnosticOrigin::Unspecified,
         })
         .into(),
     );
     resource.attach_runtime(1).unwrap();
     if matches!(
         resource.request_close(Instant::now()),
-        minipi_sessions::resource::CloseRequest::AwaitDecision
+        octarium_sessions::resource::CloseRequest::AwaitDecision
     ) {
         resource.confirm_stop_and_close(Instant::now()).unwrap();
     }
     resource.apply_session_event(
         (PiEvent::Diagnostic {
             message: "PRIVATE_CLOSING_SENTINEL".into(),
-            origin: minipi_domain::DiagnosticOrigin::Unspecified,
+            origin: octarium_domain::DiagnosticOrigin::Unspecified,
         })
         .into(),
     );
     resource.route_runtime_event(
         RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: resource.session_id().clone(),
             generation: 1,
             kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(
@@ -590,14 +590,14 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
         .into(),
     );
     let event = RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: resource.session_id().clone(),
         generation: 1,
         kind: RuntimeEventKind::Stderr("PRIVATE_TRANSPORT_SENTINEL".into()),
     };
     assert!(matches!(
         resource.route_runtime_event((event).into()),
-        minipi_sessions::resource::RoutedEvent::Rejected(_)
+        octarium_sessions::resource::RoutedEvent::Rejected(_)
     ));
     let messages: Vec<_> = resource
         .conversation()
@@ -647,11 +647,11 @@ fn direct_synthetic_application_keeps_local_detached_and_closing_semantics() {
 #[test]
 fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -661,8 +661,8 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
     let mut resource =
         SessionResource::new(summary("PRIVATE_SESSION_SENTINEL")).with_logger(Some(logger.clone()));
     resource.attach_runtime(1).unwrap();
-    resource.apply_session_event(minipi_domain::session::event::SessionEvent::RetryStart {
-        retry: minipi_domain::session::event::RetryInfo {
+    resource.apply_session_event(octarium_domain::session::event::SessionEvent::RetryStart {
+        retry: octarium_domain::session::event::RetryInfo {
             attempt: Some(2), max_attempts: Some(4), delay_ms: Some(75),
         },
         // Contradictory native-looking evidence must not select log facts.
@@ -702,7 +702,7 @@ fn retry_numeric_and_compaction_flags_are_safe_and_do_not_imply_settlement() {
 #[test]
 fn diagnosis_snapshots_are_per_owner_coalesced_and_expired_changes_are_not_replayed() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
@@ -711,11 +711,11 @@ fn diagnosis_snapshots_are_per_owner_coalesced_and_expired_changes_are_not_repla
     .unwrap();
     let logger = guard.logger();
     let directory = logger.directory().unwrap().to_path_buf();
-    let backend = minipi_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+    let backend = octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
     let root = tempfile::tempdir().unwrap();
     let make = |epoch| {
         RuntimeService::with_runtime(
-            minipi_api::ServiceId {
+            octarium_api::ServiceId {
                 backend: backend.clone(),
                 epoch,
             },
@@ -786,24 +786,24 @@ fn diagnosis_snapshots_are_per_owner_coalesced_and_expired_changes_are_not_repla
 fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_success() {
     let root = tempfile::tempdir().unwrap();
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
     .unwrap();
     let logger = guard.logger();
     let directory = logger.directory().unwrap().to_path_buf();
-    let backend = minipi_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
+    let backend = octarium_api::BackendId::parse("PRIVATE_BACKEND_SENTINEL").unwrap();
     let mut supervisor =
         RuntimeSupervisor::new(root.path().join("PRIVATE_MISSING_EXECUTABLE_SENTINEL"));
     supervisor.set_logger(Some(logger.clone()));
     let jobs = Arc::new(Mutex::new(VecDeque::new()));
     let mut service = RuntimeService::with_runtime(
-        minipi_api::ServiceId {
+        octarium_api::ServiceId {
             backend: backend.clone(),
             epoch: 1,
         },
@@ -816,9 +816,9 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
     input.workspace_root = root.path().into();
     service
         .open(
-            minipi_api::WorkspaceKey {
+            octarium_api::WorkspaceKey {
                 backend,
-                workspace: minipi_domain::workspace::WorkspaceId::new(),
+                workspace: octarium_domain::workspace::WorkspaceId::new(),
             },
             input.clone(),
         )
@@ -852,11 +852,11 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
 #[test]
 fn actual_retry_recovered_and_compaction_started_have_positive_original_observation() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
+    let guard = octarium_logging::start(
         LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )

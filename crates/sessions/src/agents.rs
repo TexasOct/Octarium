@@ -10,15 +10,15 @@ use std::{
     sync::Arc,
 };
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCatalog, AgentCatalogError, AgentKey, AgentProfile, ModelCatalog,
 };
-use minipi_api::{
+use octarium_api::{
     BackendError,
     snapshots::{AgentOption, ProjectAgentSettings},
 };
-use minipi_domain::{SessionId, workspace::ProjectId};
-use minipi_store::workspaces::WorkspaceRegistryAdapter;
+use octarium_domain::{SessionId, workspace::ProjectId};
+use octarium_store::workspaces::WorkspaceRegistryAdapter;
 
 /// Agent answers the session runtime and its host need for one session.
 pub trait SessionAgentDirectory: Send + Sync {
@@ -74,17 +74,17 @@ pub trait SessionAgentDirectory: Send + Sync {
     ) -> Result<(), BackendError>;
 }
 
-impl SessionAgentDirectory for minipi_agents::AgentDirectory {
+impl SessionAgentDirectory for octarium_agents::AgentDirectory {
     fn profile(&self, id: &SessionId) -> Option<Arc<dyn AgentProfile>> {
-        minipi_agents::AgentDirectory::profile(self, id)
+        octarium_agents::AgentDirectory::profile(self, id)
     }
 
     fn session_root(&self, id: &SessionId, workspace: &Path) -> Result<PathBuf, AgentCatalogError> {
-        minipi_agents::AgentDirectory::session_root(self, id, workspace)
+        octarium_agents::AgentDirectory::session_root(self, id, workspace)
     }
 
     fn bound_catalog(&self, id: &SessionId) -> Result<Arc<dyn AgentCatalog>, AgentCatalogError> {
-        minipi_agents::AgentDirectory::bound_catalog(self, id)
+        octarium_agents::AgentDirectory::bound_catalog(self, id)
     }
 
     fn candidate_key(
@@ -92,7 +92,7 @@ impl SessionAgentDirectory for minipi_agents::AgentDirectory {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError> {
-        minipi_agents::AgentDirectory::candidate_key(self, id, requested)
+        octarium_agents::AgentDirectory::candidate_key(self, id, requested)
     }
 
     fn candidate_catalog(
@@ -100,7 +100,7 @@ impl SessionAgentDirectory for minipi_agents::AgentDirectory {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<Arc<dyn AgentCatalog>, BackendError> {
-        minipi_agents::AgentDirectory::candidate_catalog(self, id, requested)
+        octarium_agents::AgentDirectory::candidate_catalog(self, id, requested)
     }
 
     fn bind_selected(
@@ -108,19 +108,19 @@ impl SessionAgentDirectory for minipi_agents::AgentDirectory {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError> {
-        minipi_agents::AgentDirectory::bind_selected(self, id, requested)
+        octarium_agents::AgentDirectory::bind_selected(self, id, requested)
     }
 
     fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
-        minipi_agents::AgentDirectory::key(self, id)
+        octarium_agents::AgentDirectory::key(self, id)
     }
 
     fn descriptors(&self) -> Vec<AgentOption> {
-        minipi_agents::AgentDirectory::descriptors(self)
+        octarium_agents::AgentDirectory::descriptors(self)
     }
 
     fn default_key(&self) -> AgentKey {
-        minipi_agents::AgentDirectory::default_key(self)
+        octarium_agents::AgentDirectory::default_key(self)
     }
 
     fn project_catalog(
@@ -128,7 +128,7 @@ impl SessionAgentDirectory for minipi_agents::AgentDirectory {
         registry: &WorkspaceRegistryAdapter,
         project: &ProjectId,
     ) -> Result<ModelCatalog, String> {
-        minipi_agents::AgentDirectory::project_catalog(self, registry, project)
+        octarium_agents::AgentDirectory::project_catalog(self, registry, project)
     }
 
     fn project_settings(
@@ -137,7 +137,7 @@ impl SessionAgentDirectory for minipi_agents::AgentDirectory {
         project: &ProjectId,
         agent: Option<&str>,
     ) -> Result<ProjectAgentSettings, String> {
-        minipi_agents::AgentDirectory::project_settings(self, registry, project, agent)
+        octarium_agents::AgentDirectory::project_settings(self, registry, project, agent)
     }
 
     fn choose_project(
@@ -146,6 +146,6 @@ impl SessionAgentDirectory for minipi_agents::AgentDirectory {
         project: &ProjectId,
         key: &str,
     ) -> Result<(), BackendError> {
-        minipi_agents::AgentDirectory::choose_project(self, registry, project, key)
+        octarium_agents::AgentDirectory::choose_project(self, registry, project, key)
     }
 }

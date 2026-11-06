@@ -1,7 +1,7 @@
 //! End-to-end port proof through the real Owner and its shared ReservedRuntime.
 //! No native codec, JSON frame, provider or process is used by this fake.
-use minipi_agent_protocol::*;
-use minipi_domain::session::history::HistoryBatch;
+use octarium_agent_protocol::*;
+use octarium_domain::session::history::HistoryBatch;
 
 use super::*;
 
@@ -10,11 +10,11 @@ impl AgentCatalog for MemoryCatalog {
     fn execution_source(
         &self,
         request: &AgentLaunchRequest,
-    ) -> Result<Option<minipi_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
+    ) -> Result<Option<octarium_agent_protocol::catalog::ExecutionSource>, AgentCatalogError> {
         match &request.resume {
             Some(native) if native == &NativeSessionRef::opaque("memory", "one-shared-record") => {
                 Ok(Some(
-                    minipi_agent_protocol::catalog::ExecutionSource::Opaque {
+                    octarium_agent_protocol::catalog::ExecutionSource::Opaque {
                         namespace: "memory".into(),
                         key: "one-shared-record".into(),
                     },
@@ -144,11 +144,11 @@ impl AgentRuntimeHost for MemoryHost {
     fn start(
         &mut self,
         request: AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, AgentStartError> {
+    ) -> Result<octarium_agent_protocol::AgentStartResult, AgentStartError> {
         let native = crate::test_support::native_identity(&request);
         self.running = Some((request.session.clone(), 1));
         self.trace.lock().unwrap().starts.push(request);
-        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
+        Ok(octarium_agent_protocol::AgentStartResult::new(1, native))
     }
     fn send(
         &mut self,
@@ -167,7 +167,7 @@ impl AgentRuntimeHost for MemoryHost {
                 ..Default::default()
             })),
             SessionIntent::ReadHistory { .. } => {
-                use minipi_domain::session::{
+                use octarium_domain::session::{
                     history::{EntryMeta, SessionEntry, SessionEntryKind},
                     message::{ContentBlock, MessageRole, NormalizedMessage},
                 };
@@ -216,7 +216,7 @@ impl AgentRuntimeHost for MemoryHost {
         });
         if prompt {
             self.replied = true;
-            use minipi_domain::session::{
+            use octarium_domain::session::{
                 event::SessionEvent,
                 message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage},
             };
@@ -278,7 +278,7 @@ impl AgentRuntimeHost for MemoryHost {
     }
 }
 
-fn wait<T: Clone>(request: minipi_api::RequestHandle<T>) -> Result<T, minipi_api::BackendError> {
+fn wait<T: Clone>(request: octarium_api::RequestHandle<T>) -> Result<T, octarium_api::BackendError> {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
         match request.try_poll().unwrap() {
@@ -355,7 +355,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         };
         let token = owner.acquire_workspace(key.clone()).unwrap();
         let (_, handle) = ready(&mut owner, &token);
-        let session = minipi_api::SessionKey {
+        let session = octarium_api::SessionKey {
             workspace: key,
             session: SessionId::new("record"),
         };
@@ -373,22 +373,22 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
     assert_eq!(
         handles[0]
             .new_subagent_inspection(
-                minipi_domain::session::subagents::SubagentInspectionTarget::Observation(serde_json::from_value(serde_json::json!({"ownerSessionUuid":"record","providerId":"memory","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap()),
+                octarium_domain::session::subagents::SubagentInspectionTarget::Observation(serde_json::from_value(serde_json::json!({"ownerSessionUuid":"record","providerId":"memory","runId":"run","nodeId":"child","epoch":"epoch"})).unwrap()),
                 10
             )
             .unwrap_err()
             .code,
-        minipi_api::ErrorCode::Unsupported
+        octarium_api::ErrorCode::Unsupported
     );
     // Explicit SavedFile cannot be adapted by this catalog and must not create a fresh record.
     let unsupported = wait(
         handles[0]
             .command(Command::OpenSessionAt {
-                session: minipi_api::SessionKey {
+                session: octarium_api::SessionKey {
                     session: SessionId::new("explicit-file"),
                     ..keys[0].clone()
                 },
-                source: minipi_api::commands::SessionOpenSource::SavedFile(
+                source: octarium_api::commands::SessionOpenSource::SavedFile(
                     dir.path().join("not-supported"),
                 ),
                 workspace_root: dir.path().join("memory-a"),
@@ -396,13 +396,13 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
             .unwrap(),
     )
     .unwrap_err();
-    assert_eq!(unsupported.code, minipi_api::ErrorCode::Unsupported);
+    assert_eq!(unsupported.code, octarium_api::ErrorCode::Unsupported);
     assert!(unsupported.detail.contains("unsupported"));
     assert!(trace.lock().unwrap().starts.is_empty());
     let prompt = |index: usize| Command::Prompt {
         session: keys[index].clone(),
         text: format!("prompt-{index}"),
-        mode: minipi_api::commands::PromptMode::Prompt,
+        mode: octarium_api::commands::PromptMode::Prompt,
     };
     assert!(matches!(
         wait(handles[0].command(prompt(0)).unwrap()).unwrap(),
@@ -422,7 +422,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
             .unwrap()
             .snapshot;
         if snapshot.sessions.iter().any(|session| session.conversation.timeline.iter().any(|item| matches!(item,
-            minipi_domain::session::conversation::TimelineItem::Message(message) | minipi_domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply"))) { break snapshot; }
+            octarium_domain::session::conversation::TimelineItem::Message(message) | octarium_domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply"))) { break snapshot; }
         assert!(
             Instant::now() < until,
             "typed streamed reply never reached the public conversation snapshot"
@@ -434,8 +434,8 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         .iter()
         .find(|session| session.summary.id == keys[0].session)
         .unwrap();
-    assert!(session.conversation.timeline.iter().any(|item| matches!(item, minipi_domain::session::conversation::TimelineItem::Message(message) | minipi_domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply")), "typed streamed reply must reach the public conversation snapshot: {:?}", session.conversation.timeline);
-    let lease = minipi_api::identity::RuntimeLease {
+    assert!(session.conversation.timeline.iter().any(|item| matches!(item, octarium_domain::session::conversation::TimelineItem::Message(message) | octarium_domain::session::conversation::TimelineItem::HistoryMessage(message) if message.plain_text() == "neutral reply")), "typed streamed reply must reach the public conversation snapshot: {:?}", session.conversation.timeline);
+    let lease = octarium_api::identity::RuntimeLease {
         service: handles[0].identity(),
         session: keys[0].clone(),
         generation: session.generation.unwrap(),
@@ -460,7 +460,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         );
     }
     assert_eq!(trace.lock().unwrap().prompts, ["prompt-0", "prompt-1"]);
-    let fresh = minipi_api::SessionKey {
+    let fresh = octarium_api::SessionKey {
         session: SessionId::new("explicit-file"),
         ..keys[0].clone()
     };
@@ -468,7 +468,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
         handles[0]
             .command(Command::OpenSessionAt {
                 session: fresh.clone(),
-                source: minipi_api::commands::SessionOpenSource::Pathless,
+                source: octarium_api::commands::SessionOpenSource::Pathless,
                 workspace_root: dir.path().join("memory-a"),
             })
             .unwrap(),
@@ -479,7 +479,7 @@ fn registered_non_pi_opaque_owner_flow_preserves_conflicts_and_releases_after_st
             .command(Command::Prompt {
                 session: fresh,
                 text: "explicit-fresh".into(),
-                mode: minipi_api::commands::PromptMode::Prompt,
+                mode: octarium_api::commands::PromptMode::Prompt,
             })
             .unwrap(),
     )

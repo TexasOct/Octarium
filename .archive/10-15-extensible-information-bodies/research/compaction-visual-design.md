@@ -75,7 +75,7 @@ Pi start/end 本身没有 operation ID。若一个自定义 producer 省略所�
 
 ## 6. 验证与证据
 
-日志目录：`/tmp/minipi-compaction-stream/`。测试是独立构造 fixture，不复制真实会话正文，不运行 provider、不启动真实 Pi 对话。
+日志目录：`/tmp/octarium-compaction-stream/`。测试是独立构造 fixture，不复制真实会话正文，不运行 provider、不启动真实 Pi 对话。
 
 - `pi/tests/domain_projection/compaction_stream.rs`：开始/结束同项、父 phase 不被摘要结算、saved 同文不同 ID、append-before-end、真实取消/失败/retry、迟到旧结果、新旧历史、snapshot ID。
 - `pi/tests/domain_projection/{diagnostics,message_assembly,history_replay}.rs`：继续核对原错误与摘要文本；期望值迁移至 operation item，不弱化失败原因、原文或游标断言。

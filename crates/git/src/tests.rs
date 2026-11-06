@@ -1,4 +1,4 @@
-use minipi_api::error::ErrorCode;
+use octarium_api::error::ErrorCode;
 
 use super::parse;
 

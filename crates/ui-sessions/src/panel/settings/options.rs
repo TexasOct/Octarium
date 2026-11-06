@@ -1,6 +1,6 @@
 //! Retained picker for the live session's additional advertised settings.
 use gpui_kit::{Context, Entity, IntoElement as _, Window, div};
-use minipi_domain::session::settings::{SessionOptionChange, SessionOptionKind};
+use octarium_domain::session::settings::{SessionOptionChange, SessionOptionKind};
 
 use super::{super::SessionPanel, PickerValue};
 use crate::{i18n::message::MessageId, panel::locale::SessionLocale, theme::MaterialTokens};
@@ -11,11 +11,11 @@ pub(in crate::panel) fn create_options_picker(
     locale: &SessionLocale,
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<minipi_component::picker::Picker<Value>> {
+) -> Entity<octarium_component::picker::Picker<Value>> {
     let weak = cx.weak_entity();
     let open_weak = weak.clone();
-    minipi_component::picker::Picker::new(
-        minipi_component::picker::PickerOptions {
+    octarium_component::picker::Picker::new(
+        octarium_component::picker::PickerOptions {
             popup_id: "session-options-popover".into(),
             content_id: "session-options-menu".into(),
             focus_id: "session-options-trigger-focus".into(),
@@ -30,7 +30,7 @@ pub(in crate::panel) fn create_options_picker(
         std::rc::Rc::new(move |value: Value, window, cx| {
             let _ = weak.update(cx, |panel, cx| {
                 panel.request_option_confirmation(
-                    value.intent(minipi_api::commands::SettingsChange::Option),
+                    value.intent(octarium_api::commands::SettingsChange::Option),
                     window,
                     cx,
                 )
@@ -99,7 +99,7 @@ impl SessionPanel {
                     } else {
                         candidate.label.clone()
                     };
-                    let mut row = minipi_component::picker::PickerChoice::new(
+                    let mut row = octarium_component::picker::PickerChoice::new(
                         format!(
                             "session-option-{}-{}-{}",
                             option.id.len(),
@@ -138,7 +138,7 @@ impl SessionPanel {
                 &MaterialTokens::current(cx),
                 label.clone().into(),
                 label.clone().into(),
-                minipi_ui_composer::composer::setting_value("session-options-value", label),
+                octarium_ui_composer::composer::setting_value("session-options-value", label),
                 false,
                 None,
                 window,

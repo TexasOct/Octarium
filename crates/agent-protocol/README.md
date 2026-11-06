@@ -1,8 +1,8 @@
-# minipi-agent-protocol
+# octarium-agent-protocol
 
 [Core index](../../docs/code-index/core/README.md)
 
-Agent-neutral port contract: what MiniPi needs from an agent, and nothing about
+Agent-neutral port contract: what Octarium needs from an agent, and nothing about
 how a particular agent provides it. Implementations (Pi, native Codex and ACP) sit
 below this crate and own their wire format, process model, storage layout and
 version gates. The Backend live-session host depends on this vocabulary. Saved opening, captured history and dormant settings also use the neutral catalog.
@@ -12,7 +12,7 @@ facts remain ordinary session events. Desktop injects registrations; Backend's
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | `minipi-agent-protocol`; headless domain/logging and semantic serde values |
+| [Cargo.toml](Cargo.toml) | `octarium-agent-protocol`; headless domain/logging and semantic serde values |
 | [src/lib.rs](src/lib.rs) | Module declarations, re-exports and the boundary rules |
 
 ## Module routes
@@ -169,7 +169,7 @@ integration evidence is not real-provider or native Desktop acceptance.
   supplies the shared operation identity; `name()` delegates to its stable
   compatibility label. Those labels are not native verbs: each adapter must
   encode its commands and retain native response correlation separately.
-- Product values come from `minipi-domain`; this crate adds transport vocabulary
+- Product values come from `octarium-domain`; this crate adds transport vocabulary
   around them only.
 - Declaring a capability is a promise. Absence must be refused with
   `AgentCommandError::Unsupported`, never silently ignored. Backend checks the
@@ -194,7 +194,7 @@ integration evidence is not real-provider or native Desktop acceptance.
 ## Scoped checks
 
 ```sh
-cargo ck -p minipi-agent-protocol
-cargo ckt -p minipi-agent-protocol
-cargo nextest run -p minipi-agent-protocol --lib
+cargo ck -p octarium-agent-protocol
+cargo ckt -p octarium-agent-protocol
+cargo nextest run -p octarium-agent-protocol --lib
 ```

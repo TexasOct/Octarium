@@ -1,4 +1,4 @@
-# minipi-ui-subagents
+# octarium-ui-subagents
 
 [Conversation features](../../docs/code-index/conversation/README.md) · [Code index](../../docs/code-index/README.md)
 
@@ -106,9 +106,9 @@ main-session owner and [domain](../domain/README.md) for neutral agent/tab ident
 Scope the [root README](../../README.md) commands to the changed branch:
 
 ```sh
-cargo check -p minipi-ui-subagents --all-targets --locked --offline
-cargo test -p minipi-ui-subagents --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-ui-subagents --test subagent_stream --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-subagents --all-targets --locked --offline
+cargo test -p octarium-ui-subagents --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-ui-subagents --test subagent_stream --locked --offline -- --test-threads=1
 ```
 
 Application integration, backend admission and producer fixtures need their own

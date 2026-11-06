@@ -94,7 +94,7 @@ fn search_filters_by_name_and_context_and_escape_restores_trigger(cx: &mut TestA
 fn keyboard_search_selects_resident_tab_without_recreating_its_session(cx: &mut TestAppContext) {
     let (root, _, visual) = navigation_app(cx, true);
     settle(&root, visual);
-    let session = minipi_domain::SessionId::new("anchor");
+    let session = octarium_domain::SessionId::new("anchor");
     let (resource, panel) = root.update_in(visual, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
         features.open_session(&session, None, window, cx).unwrap();
@@ -102,7 +102,7 @@ fn keyboard_search_selects_resident_tab_without_recreating_its_session(cx: &mut 
             .sessions
             .set_draft(
                 &session,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 "Keep my draft".into(),
                 cx,
             )

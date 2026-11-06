@@ -51,7 +51,7 @@ failure still identifies the scenario in nextest output. All cases are:
 Validation:
 
 ```text
-cargo ck --tests -p minipi-ui-app -p minipi-ui-sessions -p minipi-component
+cargo ck --tests -p octarium-ui-app -p octarium-ui-sessions -p octarium-component
 rustfmt --edition 2024 --check <changed files>
 nextest: navigator_removal + native_close          3 run / 3 passed
 nextest: async_retains_parent_cases                1 run / 1 passed
@@ -120,7 +120,7 @@ label and the original helper assertions.
 Validation:
 
 ```text
-cargo ck --tests -p minipi-ui-sessions -p minipi-ui-subagents -p minipi-ui-text
+cargo ck --tests -p octarium-ui-sessions -p octarium-ui-subagents -p octarium-ui-text
 rustfmt --edition 2024 --check <changed files>
 nextest selection/scrollbar                    2 run / 2 passed
 nextest monitoring/refresh                     2 run / 2 passed

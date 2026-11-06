@@ -553,7 +553,7 @@ fn expanded_tool_controls_sit_above_payload_and_thinking_reserves_copy_slot(
 /// tests already use.
 #[gpui_kit::test]
 fn payload_copy_and_disclosure_controls_use_the_production_fixture(cx: &mut TestAppContext) {
-    const SENTINEL: &str = "minipi-row-layout-sentinel";
+    const SENTINEL: &str = "octarium-row-layout-sentinel";
     let (mut presentation_source, r, p, cx) = setup_source(cx, 0);
     activate(&p, true, cx);
     let input = json!({"path":"/repo/src/main.rs","offset":12,"content":"完整 payload\n  line"});

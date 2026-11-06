@@ -121,8 +121,8 @@ fn acknowledged_success_cannot_hide_original_thread_join_failure() {
 #[test]
 fn first_finalization_outcome_including_constructor_failure_is_logged_once() {
     let root = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(root.path())
             .unwrap()
             .with_stderr(false),
@@ -182,8 +182,8 @@ fn first_finalization_outcome_including_constructor_failure_is_logged_once() {
 #[test]
 fn transferred_writer_identity_remains_original_on_timeout_and_late_join() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),

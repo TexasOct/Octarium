@@ -1,7 +1,7 @@
 //! Adapter-owned retained-entry codec. Source JSON stays on the message; the
 //! metadata envelope preserves normalized ACP facts for detached history reads.
-use minipi_agent_protocol::AgentCatalogError;
-use minipi_domain::session::{
+use octarium_agent_protocol::AgentCatalogError;
+use octarium_domain::session::{
     activity::ActivityState,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -123,7 +123,7 @@ pub(crate) fn encode(message: &NormalizedMessage) -> Value {
         .iter()
         .map(|(id, value)| (id.clone(), presentation(value)))
         .collect();
-    json!({"minipiAcpEntry":1,"role":match message.role {
+    json!({"octariumAcpEntry":1,"role":match message.role {
         MessageRole::User => "user", MessageRole::Assistant => "assistant",
         MessageRole::ToolResult => "tool_result", _ => "unsupported",
     },"blocks":blocks,"source":message.raw,"producer":message.producer_message_id,
@@ -155,7 +155,7 @@ pub(crate) fn retained(
         .iter()
         .map(|meta| {
             let value = &meta.raw;
-            if value["minipiAcpEntry"] != 1 {
+            if value["octariumAcpEntry"] != 1 {
                 return Err(corrupt());
             }
             let role = match value["role"].as_str() {

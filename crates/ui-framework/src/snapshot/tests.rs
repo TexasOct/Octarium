@@ -1,5 +1,5 @@
 use gpui_kit::component::dock::DockAreaState;
-use minipi_store::workspaces::dock::{
+use octarium_store::workspaces::dock::{
     DockSnapshot, PanelSnapshotInfo, WorkspaceRestoreError, WorkspaceSnapshot,
     WorkspaceSnapshotAdapter, empty_dock_state,
 };
@@ -118,7 +118,7 @@ fn workspace(dock: DockSnapshot) -> WorkspaceSnapshot {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let mut snapshot =
-        WorkspaceSnapshot::for_workspace(minipi_domain::workspace::WorkspaceId::new(), &root);
+        WorkspaceSnapshot::for_workspace(octarium_domain::workspace::WorkspaceId::new(), &root);
     snapshot.dock = dock;
     snapshot
 }
@@ -148,8 +148,8 @@ fn nested_order_indexes_fractional_sizes_and_arbitrary_payloads_are_preserved() 
     raw["center"]["children"][0]["info"]["stack"]["sizes"] = json!([50, 150.875]);
     let tabs = &mut raw["center"]["children"][0]["children"][0];
     tabs["children"] = json!([
-        {"panel_name":"MiniPiSessionPanel","children":[],"info":{"panel":{"kind":"session","sessionId":"saved"}}},
-        {"panel_name":"MiniPiFilePanel","children":[],"info":{"panel":{"kind":"file","path":"src/main.rs"}}},
+        {"panel_name":"OctariumSessionPanel","children":[],"info":{"panel":{"kind":"session","sessionId":"saved"}}},
+        {"panel_name":"OctariumFilePanel","children":[],"info":{"panel":{"kind":"file","path":"src/main.rs"}}},
         {"panel_name":"FuturePanel","children":[],"info":{"panel":{"kind":"future_resource","id":"42","opaque":[null,true,false,7,1.25,{"nested":["value",{}]}]}}}
     ]);
     tabs["info"]["tabs"]["active_index"] = json!(2);
@@ -181,12 +181,12 @@ fn nested_order_indexes_fractional_sizes_and_arbitrary_payloads_are_preserved() 
 #[test]
 fn accepted_nested_workspace_keeps_known_and_future_restore_descriptors() {
     let directory = tempfile::tempdir().unwrap();
-    let service = minipi_store::files::WorkspaceService::new(directory.path()).unwrap();
+    let service = octarium_store::files::WorkspaceService::new(directory.path()).unwrap();
     let mut raw: Value = serde_json::from_str(NESTED).unwrap();
     let tabs = &mut raw["center"]["children"][0]["children"][0];
     tabs["children"] = json!([
-        {"panel_name":"MiniPiSessionPanel","children":[],"info":{"panel":{"kind":"session","sessionId":"saved"}}},
-        {"panel_name":"MiniPiFilePanel","children":[],"info":{"panel":{"kind":"file","path":"src/main.rs"}}},
+        {"panel_name":"OctariumSessionPanel","children":[],"info":{"panel":{"kind":"session","sessionId":"saved"}}},
+        {"panel_name":"OctariumFilePanel","children":[],"info":{"panel":{"kind":"file","path":"src/main.rs"}}},
         {"panel_name":"FuturePanel","children":[],"info":{"panel":{"kind":"future_resource","id":"42"}}}
     ]);
     tabs["info"]["tabs"]["active_index"] = json!(2);
@@ -206,9 +206,9 @@ fn accepted_nested_workspace_keeps_known_and_future_restore_descriptors() {
     assert_eq!(validated.tabs().len(), 5);
     assert!(matches!(
         validated.tabs()[0],
-        minipi_store::workspaces::dock::RestoredTabDescriptor::Available(_)
+        octarium_store::workspaces::dock::RestoredTabDescriptor::Available(_)
     ));
-    let minipi_store::workspaces::dock::RestoredTabDescriptor::Unavailable(descriptor) =
+    let octarium_store::workspaces::dock::RestoredTabDescriptor::Unavailable(descriptor) =
         &validated.tabs()[2]
     else {
         panic!("future panel must remain unavailable");
@@ -402,12 +402,12 @@ fn invalid_geometry_survives_conversion_and_keeps_validation_errors() {
 
 #[test]
 fn shared_panel_codec_preserves_every_existing_leaf_and_exact_wire_bytes() {
-    use minipi_domain::{
+    use octarium_domain::{
         SessionId,
         session::subagents::observation::ObservationIdentity,
         workspace::{WorkspaceFileId, WorkspacePanelPayload, WorkspaceTerminalId},
     };
-    use minipi_store::workspaces::dock::encode_panel_snapshot;
+    use octarium_store::workspaces::dock::encode_panel_snapshot;
 
     let session = SessionId::new("saved-会話");
     for payload in [

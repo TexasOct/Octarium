@@ -1,6 +1,6 @@
 //! App-owned font preferences shared by retained UI surfaces.
 use gpui_kit::{App, Global, SharedString, component::Theme};
-pub use minipi_domain::settings::fonts::{FontPreferences, FontTarget};
+pub use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
 
 struct Fonts {
     preferences: FontPreferences,

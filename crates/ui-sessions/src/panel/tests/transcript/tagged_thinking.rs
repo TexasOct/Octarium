@@ -13,7 +13,7 @@ fn tagged_thinking_disclosure_and_copy_use_existing_controls(cx: &mut TestAppCon
         vec![ContentBlock::Text(text.clone())],
         json!({"content":text}),
     );
-    minipi_pi::tools::annotate(&mut message);
+    octarium_pi::tools::annotate(&mut message);
     install_source(
         &mut source,
         &resource,

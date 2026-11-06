@@ -5,5 +5,5 @@
 [alias]
 ck   = "check --message-format=short"
 ckt  = "check --message-format=short --tests"
-rel  = "build --release --locked --bin minipi-ui"
-ship = "build --profile dist --locked --bin minipi-ui"
+rel  = "build --release --locked --bin octarium-ui"
+ship = "build --profile dist --locked --bin octarium-ui"

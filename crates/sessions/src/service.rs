@@ -29,8 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::{HistoryAnchor, PromptDelivery, RecordedSelection, SessionIntent};
-use minipi_api::{
+use octarium_agent_protocol::{HistoryAnchor, PromptDelivery, RecordedSelection, SessionIntent};
+use octarium_api::{
     BackendError, ErrorCode,
     identity::{RuntimeLease, ServiceId, SessionKey, WorkspaceKey},
 };
@@ -56,7 +56,7 @@ pub use adapter::{RuntimeAdapter, WorkerJob, WorkerSpawner};
 
 /// Captured-byte decoder policy. Construction never invokes this callback.
 pub type HistoryPreviewReader = Arc<
-    dyn Fn(&Path, &SessionId, &[u8]) -> Result<minipi_agent_protocol::SavedHistory, String>
+    dyn Fn(&Path, &SessionId, &[u8]) -> Result<octarium_agent_protocol::SavedHistory, String>
         + Send
         + Sync,
 >;
@@ -70,7 +70,7 @@ pub struct HistoryPreviewPolicy {
 impl Default for HistoryPreviewPolicy {
     fn default() -> Self {
         Self {
-            max_bytes: minipi_store::files::DEFAULT_HISTORY_PREVIEW_BYTES,
+            max_bytes: octarium_store::files::DEFAULT_HISTORY_PREVIEW_BYTES,
             reader: None,
         }
     }
@@ -125,7 +125,7 @@ pub enum ExecutionFeedback {
     Disconnected,
     /// The captured implementation does not support this operation.
     Unsupported {
-        capability: minipi_agent_protocol::Capability,
+        capability: octarium_agent_protocol::Capability,
     },
     /// The process could not be started.
     StartFailed(String),
@@ -158,7 +158,7 @@ pub enum ExecutionReady {
 #[derive(Clone, Debug)]
 pub enum PromptFailure {
     Feedback(ExecutionFeedback),
-    Input(minipi_domain::session::prompt::PromptInputError),
+    Input(octarium_domain::session::prompt::PromptInputError),
     StaleGeneration,
     DeadlineExceeded,
 }
@@ -169,7 +169,7 @@ pub struct StartOutcome {
     pub session_id: SessionId,
     pub token: u64,
     /// The supervisor generation, or the reason the start failed.
-    pub result: Result<minipi_agent_protocol::AgentStartResult, String>,
+    pub result: Result<octarium_agent_protocol::AgentStartResult, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,7 +235,7 @@ pub enum RoutedExecutionEvent {
     Delivered(Box<RuntimeEvent>),
     /// The runtime exited; ownership for this generation is released.
     Released {
-        observation: minipi_agent_protocol::AgentObservation,
+        observation: octarium_agent_protocol::AgentObservation,
         code: Option<i32>,
         session_id: SessionId,
         generation: u64,
@@ -250,10 +250,10 @@ struct OwnedSession {
     start_attempt: Option<StartAttemptObservation>,
     prompt_ready: Option<u64>,
     /// Derived admission fact, never a second settings/configuration owner.
-    prompt_input: Option<(u64, minipi_domain::session::prompt::PromptInputPolicy)>,
+    prompt_input: Option<(u64, octarium_domain::session::prompt::PromptInputPolicy)>,
     prompt_settings_ready: Option<u64>,
     /// Shared generation-local denial works even while a poll owns the runtime.
-    queue_dispatch_gate: Option<(u64, minipi_agent_protocol::QueueDispatchGate)>,
+    queue_dispatch_gate: Option<(u64, octarium_agent_protocol::QueueDispatchGate)>,
     startup_selection: Option<RecordedSelection>,
     delivered_prompt_lease: Option<RuntimeLease>,
     prompt_failure: Option<(u64, PromptFailure)>,
@@ -264,8 +264,8 @@ struct OwnedSession {
     /// Workspace root captured at open time for the start argv.
     workspace_root: PathBuf,
     /// Captured implementation handle, forwarded unchanged at launch.
-    native: Option<minipi_agent_protocol::NativeSessionRef>,
-    native_identity: Option<minipi_agent_protocol::NativeSessionIdentity>,
+    native: Option<octarium_agent_protocol::NativeSessionRef>,
+    native_identity: Option<octarium_agent_protocol::NativeSessionIdentity>,
     /// Whether the conversation reducer currently reports active work.
     has_active_work: bool,
     /// False once a close decision or release removed the tab.
@@ -393,7 +393,7 @@ fn producer_lock_error<T>(error: TryLockError<T>) -> BackendError {
 ///
 /// `A` is the captured agent host; the service does not select an implementation.
 struct DetachedQueueReceipts {
-    operation: minipi_api::RequestId,
+    operation: octarium_api::RequestId,
     lease: RuntimeLease,
     pending: HashMap<String, PendingCommand>,
     /// Canonical typed evidence only: status, queued disposition and ordered
@@ -402,24 +402,24 @@ struct DetachedQueueReceipts {
 }
 
 pub struct RuntimeService<A> {
-    logger: Option<minipi_logging::Logger>,
+    logger: Option<octarium_logging::Logger>,
     last_diagnostic_generation: u64,
     service: ServiceId,
-    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+    permission_consumer: octarium_domain::session::permission::PermissionConsumer,
     prompt_delivery_paused: bool,
     sessions: HashMap<SessionId, OwnedSession>,
     /// Exact receipts detached from expired observers. This is the sole receipt-ID
     /// table for these receipts and survives ordinary host/epoch cleanup.
     queue_physical: Vec<DetachedQueueReceipts>,
-    queue_owners: Vec<(minipi_api::RequestId, RuntimeLease, Instant)>,
+    queue_owners: Vec<(octarium_api::RequestId, RuntimeLease, Instant)>,
     queue_custody_releases: Vec<RuntimeLease>,
-    queue_pinned_owners: Vec<(minipi_api::RequestId, RuntimeLease)>,
+    queue_pinned_owners: Vec<(octarium_api::RequestId, RuntimeLease)>,
     /// Original transaction authority, retained across detached late receipts.
     /// The owned token never borrows the supervisor or a replacement generation.
     queue_dispatch_holds: Vec<(
-        minipi_api::RequestId,
+        octarium_api::RequestId,
         RuntimeLease,
-        minipi_agent_protocol::QueueDispatchHold,
+        octarium_agent_protocol::QueueDispatchHold,
     )>,
     runtime: Arc<Mutex<A>>,
     session_root: PathBuf,
@@ -458,8 +458,8 @@ pub struct RuntimeService<A> {
     workers: WorkerSpawner,
     opening_executor: WorkerSpawner,
     history_preview_policy: HistoryPreviewPolicy,
-    agent_catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
-    agent_profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
+    agent_catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
+    agent_profile: Option<Arc<dyn octarium_agent_protocol::AgentProfile>>,
     agents: Option<Arc<dyn SessionAgentDirectory>>,
     discovery_executor: Option<WorkerSpawner>,
     worker_wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -473,29 +473,29 @@ pub struct RuntimeService<A> {
 pub enum InspectionTransport {
     Session(SessionIntent),
     DiscoverSubagents,
-    Subagent(minipi_agent_protocol::SubagentAction),
+    Subagent(octarium_agent_protocol::SubagentAction),
 }
 impl From<SessionIntent> for InspectionTransport {
     fn from(intent: SessionIntent) -> Self {
         Self::Session(intent)
     }
 }
-impl From<minipi_agent_protocol::SubagentAction> for InspectionTransport {
-    fn from(action: minipi_agent_protocol::SubagentAction) -> Self {
+impl From<octarium_agent_protocol::SubagentAction> for InspectionTransport {
+    fn from(action: octarium_agent_protocol::SubagentAction) -> Self {
         Self::Subagent(action)
     }
 }
 impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
-    pub fn with_logger(mut self, logger: Option<minipi_logging::Logger>) -> Self {
+    pub fn with_logger(mut self, logger: Option<octarium_logging::Logger>) -> Self {
         self.logger = logger;
         self
     }
     #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_test_logger(&mut self, logger: minipi_logging::Logger) {
+    pub fn set_test_logger(&mut self, logger: octarium_logging::Logger) {
         self.logger = Some(logger);
     }
-    pub fn logger(&self) -> Option<&minipi_logging::Logger> {
+    pub fn logger(&self) -> Option<&octarium_logging::Logger> {
         self.logger.as_ref()
     }
     fn log_diagnostic_snapshot(&mut self) {
@@ -509,7 +509,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         if observation.generation() == self.last_diagnostic_generation
             || !status
                 .scopes()
-                .contains(&minipi_logging::DiagnosticScope::Sessions)
+                .contains(&octarium_logging::DiagnosticScope::Sessions)
         {
             return;
         }
@@ -562,7 +562,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 )),
                 |f| {
                     if let Some(reference) =
-                        logger.reference(minipi_logging::IdentityKind::Session, None, &id.0)
+                        logger.reference(octarium_logging::IdentityKind::Session, None, &id.0)
                     {
                         f.reference("session_ref", &reference);
                     }
@@ -794,13 +794,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         runtime: A,
         workers: WorkerSpawner,
         session_root: PathBuf,
-        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+        catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ) -> Self {
         let (poll_tx, poll_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
         let (start_tx, start_rx) = mpsc::channel();
         let (setup_tx, setup_rx) = mpsc::channel();
-        let permission_consumer = minipi_domain::session::permission::PermissionConsumer::default();
+        let permission_consumer = octarium_domain::session::permission::PermissionConsumer::default();
         let mut runtime = runtime;
         runtime.set_permission_consumer(permission_consumer.clone());
         Self {
@@ -860,17 +860,17 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         }
     }
 
-    pub fn permission_consumer(&self) -> minipi_domain::session::permission::PermissionConsumer {
+    pub fn permission_consumer(&self) -> octarium_domain::session::permission::PermissionConsumer {
         self.permission_consumer.clone()
     }
     pub fn with_agent_profile(
         mut self,
-        profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
+        profile: Option<Arc<dyn octarium_agent_protocol::AgentProfile>>,
     ) -> Self {
         self.agent_profile = profile;
         self
     }
-    pub fn agent_profile(&self) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
+    pub fn agent_profile(&self) -> Option<Arc<dyn octarium_agent_protocol::AgentProfile>> {
         self.agent_profile.clone()
     }
     pub fn with_agent_directory(mut self, agents: Option<Arc<dyn SessionAgentDirectory>>) -> Self {
@@ -883,7 +883,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn session_profile(
         &self,
         id: &SessionId,
-    ) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
+    ) -> Option<Arc<dyn octarium_agent_protocol::AgentProfile>> {
         match &self.agents {
             Some(agents) => agents.profile(id),
             None => self.agent_profile.clone(),
@@ -893,7 +893,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
         workspace: &Path,
-    ) -> Result<PathBuf, minipi_agent_protocol::AgentCatalogError> {
+    ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
         match &self.agents {
             Some(agents) => agents.session_root(id, workspace),
             None => Ok(self.session_root.clone()),
@@ -903,8 +903,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
     ) -> Result<
-        Arc<dyn minipi_agent_protocol::AgentCatalog>,
-        minipi_agent_protocol::AgentCatalogError,
+        Arc<dyn octarium_agent_protocol::AgentCatalog>,
+        octarium_agent_protocol::AgentCatalogError,
     > {
         match &self.agents {
             Some(agents) => agents.bound_catalog(id),
@@ -915,7 +915,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
         agent: Option<&str>,
-    ) -> Result<(Option<String>, Arc<dyn minipi_agent_protocol::AgentCatalog>), BackendError> {
+    ) -> Result<(Option<String>, Arc<dyn octarium_agent_protocol::AgentCatalog>), BackendError> {
         if let Some(agents) = &self.agents {
             let key = agents.candidate_key(id, agent)?;
             Ok((
@@ -1062,7 +1062,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         workspace: WorkspaceKey,
         summary: SessionSummary,
-        native: Option<minipi_agent_protocol::NativeSessionRef>,
+        native: Option<octarium_agent_protocol::NativeSessionRef>,
     ) {
         let id = summary.id.clone();
         if self
@@ -1159,12 +1159,12 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn with_agent_catalog(
         mut self,
-        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+        catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ) -> Self {
         self.agent_catalog = catalog;
         self
     }
-    pub fn agent_catalog(&self) -> Arc<dyn minipi_agent_protocol::AgentCatalog> {
+    pub fn agent_catalog(&self) -> Arc<dyn octarium_agent_protocol::AgentCatalog> {
         self.agent_catalog.clone()
     }
 
@@ -1221,10 +1221,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     /// Revalidates a caller-supplied lease against the owned generation. A stale
     /// service epoch, workspace or generation cannot satisfy a release receipt.
-    pub fn validate_lease(&self, lease: &RuntimeLease) -> Result<(), minipi_api::BackendError> {
+    pub fn validate_lease(&self, lease: &RuntimeLease) -> Result<(), octarium_api::BackendError> {
         let current = self.lease(&lease.session.session).ok_or_else(|| {
-            minipi_api::BackendError::new(
-                minipi_api::ErrorCode::NotRunning,
+            octarium_api::BackendError::new(
+                octarium_api::ErrorCode::NotRunning,
                 "no generation is attached for this session",
             )
         })?;
@@ -1479,7 +1479,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
         request: &str,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) -> bool {
         self.sessions
             .get(id)
@@ -1489,14 +1489,14 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             })
     }
 
-    fn resume_response_is_conclusive(response: &minipi_agent_protocol::AgentResponse) -> bool {
+    fn resume_response_is_conclusive(response: &octarium_agent_protocol::AgentResponse) -> bool {
         !matches!(
             response.payload,
-            minipi_agent_protocol::ResponsePayload::UnknownOutcome
+            octarium_agent_protocol::ResponsePayload::UnknownOutcome
         ) && (!response.success
             || matches!(
                 response.payload,
-                minipi_agent_protocol::ResponsePayload::Ack
+                octarium_agent_protocol::ResponsePayload::Ack
             ))
     }
 
@@ -1570,7 +1570,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     ) -> Result<(), RuntimeCommandError> {
         intent.validate_command_target(
             self.session_profile(id)
-                .map_or_else(minipi_agent_protocol::AgentCapabilities::none, |profile| {
+                .map_or_else(octarium_agent_protocol::AgentCapabilities::none, |profile| {
                     profile.capabilities()
                 }),
         )?;
@@ -1583,7 +1583,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     fn validate_capability(
         &self,
         id: &SessionId,
-        capability: minipi_agent_protocol::Capability,
+        capability: octarium_agent_protocol::Capability,
     ) -> Result<(), RuntimeCommandError> {
         if let Some(profile) = self.session_profile(id)
             && !profile.capabilities().supports(capability)
@@ -1735,7 +1735,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn validate_subagent_action(
         &self,
         id: &SessionId,
-        action: &minipi_agent_protocol::SubagentAction,
+        action: &octarium_agent_protocol::SubagentAction,
     ) -> Result<(), BackendError> {
         let mut runtime = self.runtime.try_lock().map_err(|_| {
             BackendError::new(ErrorCode::Busy, "inspection runtime lock unavailable")
@@ -1905,11 +1905,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 ))
                             })?;
                             match action {
-                                minipi_agent_protocol::SubagentAction::Refresh => port.refresh(id),
-                                minipi_agent_protocol::SubagentAction::Inspect(request) => {
+                                octarium_agent_protocol::SubagentAction::Refresh => port.refresh(id),
+                                octarium_agent_protocol::SubagentAction::Inspect(request) => {
                                     port.inspect(id, request)
                                 }
-                                minipi_agent_protocol::SubagentAction::Steer(request) => {
+                                octarium_agent_protocol::SubagentAction::Steer(request) => {
                                     port.steer(id, request)
                                 }
                             }
@@ -1961,7 +1961,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn deliver_extension_response(
         &mut self,
         lease: &RuntimeLease,
-        response: minipi_agent_protocol::ExtensionReply,
+        response: octarium_agent_protocol::ExtensionReply,
         deadline: Option<Instant>,
     ) -> Result<(), BackendError> {
         self.validate_lease(lease)?;
@@ -2027,7 +2027,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 ));
             }
         }
-        self.validate_capability(id, minipi_agent_protocol::Capability::ExtensionUi)
+        self.validate_capability(id, octarium_agent_protocol::Capability::ExtensionUi)
             .map_err(|error| BackendError::new(ErrorCode::Unsupported, error.to_string()))?;
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(BackendError::new(
@@ -2082,7 +2082,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Only an explicitly non-queuing agent may skip clear and queue custody.
     /// An absent profile keeps the legacy adapter-owned admission policy.
     pub fn stop_requires_queue_clear(&self, id: &SessionId) -> bool {
-        use minipi_agent_protocol::Capability;
+        use octarium_agent_protocol::Capability;
         self.session_profile(id).is_none_or(|profile| {
             [
                 Capability::QueueControl,
@@ -2242,7 +2242,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     )
                 })?;
                 if custody.dispatch_policy(id, lease.generation)
-                    == minipi_agent_protocol::QueueDispatchPolicy::HostManaged
+                    == octarium_agent_protocol::QueueDispatchPolicy::HostManaged
                 {
                     Some(custody.hold_dispatch(id, lease.generation).ok_or_else(|| {
                         BackendError::new(
@@ -2390,7 +2390,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn detach_queue_receipts(
         &mut self,
         lease: &RuntimeLease,
-        operation: minipi_api::RequestId,
+        operation: octarium_api::RequestId,
         deadline: Instant,
     ) -> bool {
         if self
@@ -2441,7 +2441,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn own_queue_control(
         &mut self,
-        operation: minipi_api::RequestId,
+        operation: octarium_api::RequestId,
         lease: RuntimeLease,
         deadline: Instant,
     ) {
@@ -2453,7 +2453,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// The successor has its own original deadline, but no send authority yet.
     pub fn protect_queue_successor(
         &mut self,
-        operation: minipi_api::RequestId,
+        operation: octarium_api::RequestId,
         lease: &RuntimeLease,
         deadline: Instant,
     ) -> Result<(), BackendError> {
@@ -2483,7 +2483,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 )
             })?;
             if custody.dispatch_policy(id, lease.generation)
-                == minipi_agent_protocol::QueueDispatchPolicy::HostManaged
+                == octarium_agent_protocol::QueueDispatchPolicy::HostManaged
             {
                 Some(custody.hold_dispatch(id, lease.generation).ok_or_else(|| {
                     BackendError::new(
@@ -2581,7 +2581,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Some(producers)
     }
 
-    pub fn completed_queue_drains(&self) -> Vec<(minipi_api::RequestId, RuntimeLease)> {
+    pub fn completed_queue_drains(&self) -> Vec<(octarium_api::RequestId, RuntimeLease)> {
         let Some(_producers) = self.queue_drain_accounting_guard() else {
             return Vec::new();
         };
@@ -2601,7 +2601,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .collect()
     }
 
-    pub fn finish_queue_drain(&mut self, operation: &minipi_api::RequestId, lease: &RuntimeLease) {
+    pub fn finish_queue_drain(&mut self, operation: &octarium_api::RequestId, lease: &RuntimeLease) {
         let Some(index) = self
             .queue_physical
             .iter()
@@ -2620,8 +2620,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        response: &minipi_agent_protocol::AgentResponse,
-    ) -> Option<(minipi_api::RequestId, RuntimeLease, PendingCommand)> {
+        response: &octarium_agent_protocol::AgentResponse,
+    ) -> Option<(octarium_api::RequestId, RuntimeLease, PendingCommand)> {
         let request = response.id.as_deref()?;
         let index = self.queue_physical.iter().position(|p| {
             &p.lease.session.session == id
@@ -2655,10 +2655,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     /// Transfer that already-consumed receipt and proof before terminal cleanup.
     pub fn retain_correlated_queue_response(
         &mut self,
-        operation: minipi_api::RequestId,
+        operation: octarium_api::RequestId,
         lease: RuntimeLease,
         receipt: PendingCommand,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) {
         let request = response.id.clone().expect("actually correlated response");
         self.queue_physical.push(DetachedQueueReceipts {
@@ -2671,7 +2671,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     fn captured_queue_proof(
         kind: &str,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) -> Box<[u8]> {
         let clear = if kind == "clear_queue" && response.success {
             let decoded = response.cleared();
@@ -2687,9 +2687,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn finish_detached_queue_response(
         &mut self,
-        operation: &minipi_api::RequestId,
+        operation: &octarium_api::RequestId,
         lease: &RuntimeLease,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) {
         let Some(request) = response.id.as_deref() else {
             return;
@@ -2734,9 +2734,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
 
     pub fn queue_projection(
         &self,
-        key: &minipi_api::identity::SessionKey,
+        key: &octarium_api::identity::SessionKey,
         busy: bool,
-    ) -> Vec<minipi_api::snapshots::QueueItemSnapshot> {
+    ) -> Vec<octarium_api::snapshots::QueueItemSnapshot> {
         let Some(lease) = self.lease(&key.session) else {
             return Vec::new();
         };
@@ -2749,16 +2749,16 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .iter()
             .filter(|p| p.queued)
             .filter_map(|p| {
-                Some(minipi_api::snapshots::QueueItemSnapshot {
-                    item: minipi_api::identity::QueueItemId::new(
+                Some(octarium_api::snapshots::QueueItemSnapshot {
+                    item: octarium_api::identity::QueueItemId::new(
                         lease.clone(),
                         *owned.host.queue_ids.get(&p.request_id)?,
                     ),
                     mode: match p.slot {
-                        minipi_domain::session::DraftMode::Steer => {
-                            minipi_api::commands::PromptMode::Steer
+                        octarium_domain::session::DraftMode::Steer => {
+                            octarium_api::commands::PromptMode::Steer
                         }
-                        _ => minipi_api::commands::PromptMode::FollowUp,
+                        _ => octarium_api::commands::PromptMode::FollowUp,
                     },
                     text: p.text.clone(),
                     image_count: p.images.len(),
@@ -2778,7 +2778,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         lease: &RuntimeLease,
     ) -> Vec<(
-        minipi_api::identity::QueueItemId,
+        octarium_api::identity::QueueItemId,
         super::runtime::host::AcceptedPrompt,
     )> {
         let Some(owned) = self.sessions.get(&lease.session.session) else {
@@ -2791,7 +2791,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .filter(|p| p.queued)
             .filter_map(|p| {
                 Some((
-                    minipi_api::identity::QueueItemId::new(
+                    octarium_api::identity::QueueItemId::new(
                         lease.clone(),
                         *owned.host.queue_ids.get(&p.request_id)?,
                     ),
@@ -2807,7 +2807,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         lease: &RuntimeLease,
         payload: &super::runtime::host::AcceptedPrompt,
-        item_id: &minipi_api::identity::QueueItemId,
+        item_id: &octarium_api::identity::QueueItemId,
         deadline: Instant,
     ) -> Result<(), BackendError> {
         self.validate_queue_lifecycle(lease)?;
@@ -2827,7 +2827,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let command = SessionIntent::Prompt {
             text: payload.text.trim().to_owned(),
             images: payload.images.clone(),
-            delivery: if payload.slot == minipi_domain::session::DraftMode::Steer {
+            delivery: if payload.slot == octarium_domain::session::DraftMode::Steer {
                 PromptDelivery::Steer
             } else {
                 PromptDelivery::FollowUp
@@ -2874,7 +2874,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 )
             })?;
             let host_managed = custody.dispatch_policy(id, lease.generation)
-                == minipi_agent_protocol::QueueDispatchPolicy::HostManaged;
+                == octarium_agent_protocol::QueueDispatchPolicy::HostManaged;
             if host_managed
                 && !self
                     .queue_dispatch_holds
@@ -2890,7 +2890,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                 custody.replay(
                     id,
                     lease.generation,
-                    &minipi_agent_protocol::Receipt::new(&payload.request_id),
+                    &octarium_agent_protocol::Receipt::new(&payload.request_id),
                     command,
                 )
             } else {
@@ -2918,7 +2918,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             payload.text.clone(),
             payload.images.clone(),
             true,
-            if payload.slot == minipi_domain::session::DraftMode::Steer {
+            if payload.slot == octarium_domain::session::DraftMode::Steer {
                 ComposerMode::Steer
             } else {
                 ComposerMode::FollowUp
@@ -2958,7 +2958,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         text: String,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         queue: bool,
         mode: ComposerMode,
     ) {
@@ -2984,7 +2984,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         text: String,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         queue: bool,
         mode: ComposerMode,
     ) {
@@ -3018,7 +3018,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: Option<u64>,
-        input: Option<minipi_domain::session::prompt::PromptInputPolicy>,
+        input: Option<octarium_domain::session::prompt::PromptInputPolicy>,
         settings_ready: bool,
     ) {
         if let Some(owned) = self.sessions.get_mut(id) {
@@ -3057,7 +3057,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             && runtime.status(id).generation() == Some(generation)
             && let Some(port) = runtime.queue_custody()
             && port.dispatch_policy(id, generation)
-                == minipi_agent_protocol::QueueDispatchPolicy::HostManaged
+                == octarium_agent_protocol::QueueDispatchPolicy::HostManaged
             && let Some(gate) = port.dispatch_gate(id, generation)
         {
             owned.queue_dispatch_gate = Some((generation, gate));
@@ -3347,7 +3347,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                             if let Some(context) = log_identity {
                                 runtime.bind_session_identity(&start_session_id, context);
                             }
-                            runtime.start(minipi_agent_protocol::AgentLaunchRequest {
+                            runtime.start(octarium_agent_protocol::AgentLaunchRequest {
                                 session: start_session_id.clone(),
                                 workspace: workspace_root.clone(),
                                 storage_root: Some(session_root.clone()),
@@ -3357,7 +3357,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                         }
                         .map_err(|error| {
                             match &error {
-                                minipi_agent_protocol::AgentStartError::Transport {
+                                octarium_agent_protocol::AgentStartError::Transport {
                                     phase: actual_phase,
                                     reason: actual_reason,
                                     ..
@@ -3365,11 +3365,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                     phase = actual_phase;
                                     reason = actual_reason;
                                 }
-                                minipi_agent_protocol::AgentStartError::Stopping { .. } => {
+                                octarium_agent_protocol::AgentStartError::Stopping { .. } => {
                                     phase = "adoption";
                                     reason = "stopping";
                                 }
-                                minipi_agent_protocol::AgentStartError::Capacity { .. } => {
+                                octarium_agent_protocol::AgentStartError::Capacity { .. } => {
                                     phase = "adoption";
                                     reason = "capacity";
                                 }
@@ -3499,7 +3499,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .filter(|(generation, _)| Some(*generation) == owned.generation)
             .map(|(_, input)| input);
         let session_discovery = self.session_profile(id).is_some_and(|profile| {
-            profile.settings_discovery() == minipi_agent_protocol::SettingsDiscovery::Session
+            profile.settings_discovery() == octarium_agent_protocol::SettingsDiscovery::Session
         });
         if session_discovery && (input.is_none() || owned.prompt_settings_ready != owned.generation)
         {
@@ -3636,7 +3636,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
     ) -> Option<(
         String,
-        Vec<minipi_domain::session::PromptImage>,
+        Vec<octarium_domain::session::PromptImage>,
         bool,
         ComposerMode,
     )> {
@@ -3653,7 +3653,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn matching_prompt_images(
         &self,
         id: &SessionId,
-        message: &minipi_domain::session::message::NormalizedMessage,
+        message: &octarium_domain::session::message::NormalizedMessage,
     ) -> Option<String> {
         self.sessions.get(id)?.host.matching_prompt_request(message)
     }
@@ -3668,7 +3668,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &mut self,
         id: &SessionId,
         generation: u64,
-        receipt: &minipi_agent_protocol::Receipt,
+        receipt: &octarium_agent_protocol::Receipt,
     ) -> bool {
         // Settlement of an already committed dispatch is not fresh admission.
         // Closing/quarantine may follow commitment, and the queue acknowledgement
@@ -3683,7 +3683,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         };
         let queued = owned.host.accepted_prompts.iter().any(|prompt| {
             prompt.request_id == receipt.0
-                && prompt.slot != minipi_domain::session::DraftMode::Prompt
+                && prompt.slot != octarium_domain::session::DraftMode::Prompt
         });
         if queued {
             owned.host.consume_prompt_request(&receipt.0);
@@ -3694,7 +3694,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     pub fn prompt_image_response(
         &mut self,
         id: &SessionId,
-        response: &minipi_agent_protocol::AgentResponse,
+        response: &octarium_agent_protocol::AgentResponse,
     ) -> Option<super::runtime::host::AcceptedPrompt> {
         if let Some(owned) = self.sessions.get_mut(id) {
             let queued = response.queued();
@@ -3712,7 +3712,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         steering: Vec<String>,
         follow_up: Vec<String>,
-    ) -> minipi_api::QueuedText {
+    ) -> octarium_api::QueuedText {
         self.sessions
             .get_mut(id)
             .map(|o| o.host.cleared_payload(steering, follow_up))

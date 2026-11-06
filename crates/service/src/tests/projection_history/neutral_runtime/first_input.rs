@@ -1,7 +1,7 @@
 //! A first input may adopt only its own one-shot attachment history.
-use minipi_agent_protocol::{SessionIntent, SessionOperation};
-use minipi_api::{CommandResult, commands::PromptMode};
-use minipi_domain::session::{
+use octarium_agent_protocol::{SessionIntent, SessionOperation};
+use octarium_api::{CommandResult, commands::PromptMode};
+use octarium_domain::session::{
     conversation::HistoryApplyMode,
     history::{EntryMeta, HistoryBatch, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
@@ -9,7 +9,7 @@ use minipi_domain::session::{
 
 use super::*;
 
-type Input = minipi_api::RequestHandle<CommandResult>;
+type Input = octarium_api::RequestHandle<CommandResult>;
 
 fn entry(text: &str) -> SessionEntry {
     let mut message = NormalizedMessage::new(
@@ -35,7 +35,7 @@ fn batch(text: &str) -> HistoryBatch {
     }
 }
 
-fn submit(h: &mut Harness, key: &minipi_api::SessionKey, text: &str) -> Input {
+fn submit(h: &mut Harness, key: &octarium_api::SessionKey, text: &str) -> Input {
     let input = h
         .backend
         .command(Command::Prompt {
@@ -49,7 +49,7 @@ fn submit(h: &mut Harness, key: &minipi_api::SessionKey, text: &str) -> Input {
 }
 
 /// Keep a real first-input operation pending at its accepted history read.
-fn begin(seed: bool) -> (Harness, minipi_api::SessionKey, u64, Input, String) {
+fn begin(seed: bool) -> (Harness, octarium_api::SessionKey, u64, Input, String) {
     let mut h =
         harness_with_agent_policy(None, None, None, None, Arc::new(SessionDiscoveredProfile));
     let key = h.session_key("first-input-source-authority");
@@ -73,8 +73,8 @@ fn begin(seed: bool) -> (Harness, minipi_api::SessionKey, u64, Input, String) {
         is_streaming: Some(false),
         is_compacting: Some(false),
         settings: Some(
-            minipi_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
-                .with_input(minipi_domain::session::prompt::PromptInputPolicy::new(
+            octarium_agent_protocol::SessionSettingsFacts::discovered(1, vec![], false, false)
+                .with_input(octarium_domain::session::prompt::PromptInputPolicy::new(
                     false, None,
                 )),
         ),
@@ -103,7 +103,7 @@ fn begin(seed: bool) -> (Harness, minipi_api::SessionKey, u64, Input, String) {
 
 fn finish(
     h: &mut Harness,
-    key: &minipi_api::SessionKey,
+    key: &octarium_api::SessionKey,
     generation: u64,
     request: String,
     history: HistoryBatch,
@@ -273,7 +273,7 @@ fn an_unrelated_history_receipt_cannot_rebase_first_input() {
         .send_command(
             &key.session,
             SessionIntent::ReadHistory {
-                anchor: minipi_agent_protocol::HistoryAnchor::Head,
+                anchor: octarium_agent_protocol::HistoryAnchor::Head,
             },
         )
         .unwrap();

@@ -60,7 +60,7 @@ receipts were retained; the successful final run includes those tests.
 
 ## Evidence and limits
 
-Local detailed reports and logs reside under `/tmp/minipi-agent-refactor/`:
+Local detailed reports and logs reside under `/tmp/octarium-agent-refactor/`:
 `attempt-stream-workspace-validation-v2.md`, `attempt-final-v2-*.log`,
 `attempt-stream-copy-final-review.md`, and `attempt-stream-review-final-node.log`.
 The hashes and results above persist the acceptance summary when local artifacts

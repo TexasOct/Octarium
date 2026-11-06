@@ -3,14 +3,14 @@
 //! The crate owns the session lifecycle half of the local backend: the retained
 //! [`SessionResource`] projection, the [`runtime::host::SessionRuntimeHost`]
 //! execution seam, the [`service::RuntimeService`] scheduling authority, and the
-//! session logging inventory in `minipi-telemetry`.
+//! session logging inventory in `octarium-telemetry`.
 
-use minipi_domain as domain;
+use octarium_domain as domain;
 #[cfg_attr(not(test), allow(dead_code))]
 #[cfg(any(test, feature = "test-support"))]
-use minipi_pi as pi;
+use octarium_pi as pi;
 #[cfg(test)]
-use minipi_store::workspaces;
+use octarium_store::workspaces;
 
 /// The crate's own root, so test modules written for `crate::sessions::…`
 /// resolve unchanged now that the cluster is its own crate.
@@ -18,7 +18,7 @@ use minipi_store::workspaces;
 pub(crate) use crate as sessions;
 
 pub mod agents;
-pub(crate) use minipi_telemetry as instrumentation;
+pub(crate) use octarium_telemetry as instrumentation;
 pub mod resource;
 pub mod runtime;
 pub mod service;

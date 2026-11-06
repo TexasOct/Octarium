@@ -3,8 +3,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{Context, Hsla, Rgba, Window};
 use mermaid_rs_renderer::{LayoutConfig, Theme};
-use minipi_ui_text::markdown::preview::{DiagramResult, PreparedPreview};
-use minipi_ui_theme::{
+use octarium_ui_text::markdown::preview::{DiagramResult, PreparedPreview};
+use octarium_ui_theme::{
     MaterialTokens,
     fonts::{self, FontTarget},
 };

@@ -111,7 +111,7 @@ export const QuietImport = (() => {
       fileLabel.append(file); body.append(fileLabel); fileLabel.hidden = true;
       const format = el("details", "import-format");
       format.append(el("summary", "", "JSON 格式与时间规则"));
-      format.append(el("p", "", "这是 MiniPi 的标准化格式，不是服务商原始导出。其他应用可使用独立 provider 标识（如 linear）。适配器需保留账号、容器和外部 ID；重复日程实例需独立 ID。日期支持 2000–2099；时间戳必须带偏移。全天日程结束日包含在范围中。"));
+      format.append(el("p", "", "这是 Octarium 的标准化格式，不是服务商原始导出。其他应用可使用独立 provider 标识（如 linear）。适配器需保留账号、容器和外部 ID；重复日程实例需独立 ID。日期支持 2000–2099；时间戳必须带偏移。全天日程结束日包含在范围中。"));
       format.append(el("pre", "", JSON.stringify({ version: 1, items: [sampleBundle().items[1]] }, null, 2)));
       body.append(format);
       const message = el("p", "import-message"); message.setAttribute("role", "status");

@@ -1,13 +1,13 @@
 //! Local composition of the transport-independent service contract.
 //!
-//! [`LocalBackend`] is the single local owner behind [`minipi_api::Backend`]. It
+//! [`LocalBackend`] is the single local owner behind [`octarium_api::Backend`]. It
 //! composes the headless session execution service ([`RuntimeService`], B1-E),
 //! the contained file adapter ([`FileServiceAdapter`], B1-M) and the durable
 //! workspace registry adapter ([`WorkspaceRegistryAdapter`], B1-M), and it
 //! publishes change notifications through one [`EventHub`].
 //!
 //! `command`/`query` only admit a bounded request and return a typed
-//! [`minipi_api::RequestHandle`]; a dedicated worker owns the mutable
+//! [`octarium_api::RequestHandle`]; a dedicated worker owns the mutable
 //! authoritative state and performs the real work, so no UI frame ever holds a
 //! service lock.
 //!
@@ -27,7 +27,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
 };
 
-use minipi_api::{
+use octarium_api::{
     Backend, BackendError, BackendHandle, BackendSnapshot, Capabilities, Command, CommandResult,
     ErrorCode, Query, QueryResult, SnapshotSubscription,
     events::{BackendEvent, EventHub},
@@ -41,15 +41,15 @@ use minipi_api::{
     },
     snapshots::SessionSnapshot,
 };
-pub(crate) use minipi_domain as domain;
-use minipi_domain::session::catalog::SessionCatalog;
+pub(crate) use octarium_domain as domain;
+use octarium_domain::session::catalog::SessionCatalog;
 #[cfg(test)]
-use minipi_pi as pi;
-pub(crate) use minipi_sessions as sessions;
+use octarium_pi as pi;
+pub(crate) use octarium_sessions as sessions;
 #[cfg(test)]
-pub(crate) use minipi_store::persistence;
-pub(crate) use minipi_store::{files, workspaces};
-pub(crate) use minipi_telemetry as instrumentation;
+pub(crate) use octarium_store::persistence;
+pub(crate) use octarium_store::{files, workspaces};
+pub(crate) use octarium_telemetry as instrumentation;
 
 use crate::{
     domain::SessionId,
@@ -96,7 +96,7 @@ struct ServiceIdentity {
 
 /// Mutable authoritative state, owned exclusively by the worker thread.
 struct BackendState<A: RuntimeAdapter + 'static> {
-    terminal_agents: HashMap<minipi_api::terminal_agents::TerminalAgentRunId, terminal_agents::Run>,
+    terminal_agents: HashMap<octarium_api::terminal_agents::TerminalAgentRunId, terminal_agents::Run>,
     sessions: HashMap<SessionId, SessionResource>,
     workspace: WorkspaceKey,
     runtime: RuntimeService<A>,
@@ -119,7 +119,7 @@ struct BackendState<A: RuntimeAdapter + 'static> {
     /// Backend-owned session catalog: active/archived ordering and timestamps.
     catalog: SessionCatalog,
     /// Offline model/thinking catalog reader used by the Refresh/Retry intents.
-    offline_reader: minipi_agent_protocol::ModelCatalogReader,
+    offline_reader: octarium_agent_protocol::ModelCatalogReader,
     history_refresh: std::collections::HashSet<SessionId>,
     history_recovery: std::collections::HashSet<SessionId>,
     opening: opening::OpeningState,
@@ -157,12 +157,12 @@ impl<A: RuntimeAdapter + 'static> BackendState<A> {
 /// Shared handle state: bounded queues, the event hub, and the completion
 /// registry used by `cancel` and `RequestOutcome` lookups.
 struct Inner {
-    permission_consumer: minipi_domain::session::permission::PermissionConsumer,
+    permission_consumer: octarium_domain::session::permission::PermissionConsumer,
     terminal_ingress: terminal_agents::Sender,
     terminal_sequence: AtomicU64,
-    agents: Option<Arc<dyn minipi_sessions::agents::SessionAgentDirectory>>,
+    agents: Option<Arc<dyn octarium_sessions::agents::SessionAgentDirectory>>,
     workspace: WorkspaceKey,
-    profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
+    profile: Option<Arc<dyn octarium_agent_protocol::AgentProfile>>,
     command_started: Arc<Mutex<HashMap<RequestId, std::time::Instant>>>,
     identity: ServiceIdentity,
     requests: RequestQueue<Command, CommandResult>,
@@ -198,10 +198,10 @@ pub struct LocalBackendConfig {
     pub workspace: WorkspaceKey,
     pub capabilities: Capabilities,
     /// Reads the workspace's offline model/thinking catalog without starting Pi.
-    /// Production captures [`minipi_agent_protocol::AgentCatalog::model_catalog`]; tests
+    /// Production captures [`octarium_agent_protocol::AgentCatalog::model_catalog`]; tests
     /// inject a deterministic semantic reader. It never consults a developer SDK store
     /// unless the caller supplies it.
-    pub offline_reader: minipi_agent_protocol::ModelCatalogReader,
+    pub offline_reader: octarium_agent_protocol::ModelCatalogReader,
 }
 
 impl LocalBackend {
@@ -353,9 +353,9 @@ impl Backend for LocalBackend {
     fn new_subagent_inspection_for(
         &self,
         owner: &SessionKey,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
         if owner.workspace != self.inner.workspace {
             return Err(BackendError::new(
                 ErrorCode::WrongBackend,
@@ -370,7 +370,7 @@ impl Backend for LocalBackend {
             .filter(|profile| {
                 profile
                     .capabilities()
-                    .supports(minipi_agent_protocol::Capability::SubagentControl)
+                    .supports(octarium_agent_protocol::Capability::SubagentControl)
             })
             .ok_or_else(|| {
                 BackendError::new(
@@ -384,9 +384,9 @@ impl Backend for LocalBackend {
     fn new_subagent_steering_for(
         &self,
         owner: &SessionKey,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
         if owner.workspace != self.inner.workspace {
             return Err(BackendError::new(
@@ -402,7 +402,7 @@ impl Backend for LocalBackend {
             .filter(|profile| {
                 profile
                     .capabilities()
-                    .supports(minipi_agent_protocol::Capability::SubagentControl)
+                    .supports(octarium_agent_protocol::Capability::SubagentControl)
             })
             .ok_or_else(|| {
                 BackendError::new(
@@ -415,16 +415,16 @@ impl Backend for LocalBackend {
     }
     fn new_subagent_inspection(
         &self,
-        target: minipi_domain::session::subagents::SubagentInspectionTarget,
+        target: octarium_domain::session::subagents::SubagentInspectionTarget,
         lines: usize,
-    ) -> Result<minipi_domain::session::subagents::SubagentInspectionRequest, BackendError> {
+    ) -> Result<octarium_domain::session::subagents::SubagentInspectionRequest, BackendError> {
         self.inner
             .profile
             .as_ref()
             .filter(|profile| {
                 profile
                     .capabilities()
-                    .supports(minipi_agent_protocol::Capability::SubagentControl)
+                    .supports(octarium_agent_protocol::Capability::SubagentControl)
             })
             .ok_or_else(|| {
                 BackendError::new(
@@ -438,9 +438,9 @@ impl Backend for LocalBackend {
 
     fn new_subagent_steering(
         &self,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<minipi_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
+    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
     {
         self.inner
             .profile
@@ -448,7 +448,7 @@ impl Backend for LocalBackend {
             .filter(|profile| {
                 profile
                     .capabilities()
-                    .supports(minipi_agent_protocol::Capability::SubagentControl)
+                    .supports(octarium_agent_protocol::Capability::SubagentControl)
             })
             .ok_or_else(|| {
                 BackendError::new(
@@ -463,7 +463,7 @@ impl Backend for LocalBackend {
     fn permission_consumer(
         &self,
         workspace: &WorkspaceKey,
-    ) -> Result<minipi_domain::session::permission::PermissionConsumerGuard, BackendError> {
+    ) -> Result<octarium_domain::session::permission::PermissionConsumerGuard, BackendError> {
         if workspace != &self.inner.workspace {
             return Err(BackendError::new(
                 ErrorCode::Rejected,
@@ -501,8 +501,8 @@ impl Backend for LocalBackend {
         let quiet = matches!(
             &command,
             Command::Settings {
-                intent: minipi_api::commands::SettingsIntent::Refresh
-                    | minipi_api::commands::SettingsIntent::Retry,
+                intent: octarium_api::commands::SettingsIntent::Refresh
+                    | octarium_api::commands::SettingsIntent::Retry,
                 ..
             } | Command::RefreshSubagentObservation { .. }
         );
@@ -539,7 +539,7 @@ impl Backend for LocalBackend {
     fn snapshot_subscribe(
         &self,
         _resources: Vec<ResourceKey>,
-        wake: Option<minipi_api::events::Wake>,
+        wake: Option<octarium_api::events::Wake>,
     ) -> Result<SnapshotSubscription, BackendError> {
         let admission = self
             .inner
@@ -561,7 +561,7 @@ impl Backend for LocalBackend {
         })
     }
 
-    fn cancel(&self, request: &RequestId) -> Result<minipi_api::Cancellation, BackendError> {
+    fn cancel(&self, request: &RequestId) -> Result<octarium_api::Cancellation, BackendError> {
         self.inner.identity.service.validate_request(request)?;
         if let Some(completion) = self.lock_command_completions().get(request).cloned() {
             return completion.cancel();
@@ -601,7 +601,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             completion
                 .as_ref()
                 .and_then(|completion| match completion.handle().try_poll() {
-                    Ok(minipi_api::RequestPoll::Ready(result)) => Some(result),
+                    Ok(octarium_api::RequestPoll::Ready(result)) => Some(result),
                     _ => None,
                 })
         } else {
@@ -664,8 +664,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .get(request)
             .map(CommandCompletion::operation)
             .unwrap_or("unknown");
-        minipi_logging::LogScope::new(logger.clone(), context).run(|| {
-            minipi_logging::event!(spec, |f: &mut minipi_logging::EventFields| {
+        octarium_logging::LogScope::new(logger.clone(), context).run(|| {
+            octarium_logging::event!(spec, |f: &mut octarium_logging::EventFields| {
                 if let Some(duration) = duration {
                     f.unsigned(
                         "duration_ms",
@@ -827,21 +827,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         }
                         let extension_arrived = matches!(&event.kind,
                             crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if matches!(pi_event, minipi_domain::session::event::SessionEvent::ExtensionRequest(_)));
+                                if matches!(pi_event, octarium_domain::session::event::SessionEvent::ExtensionRequest(_)));
                         let selection_feedback = matches!(&event.kind,
                             crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if matches!(pi_event, minipi_domain::session::event::SessionEvent::ThinkingLevelChanged { .. }))
+                                if matches!(pi_event, octarium_domain::session::event::SessionEvent::ThinkingLevelChanged { .. }))
                             && resource.settings.operation.as_ref().is_some_and(|op| {
                                 op.stage == crate::sessions::SettingsStage::Synchronizing
                                     && op.state_done
                             });
                         let settled = matches!(&event.kind,
                             crate::runtime::RuntimeEventKind::Session(pi_event)
-                                if (matches!(pi_event, minipi_domain::session::event::SessionEvent::AgentSettled)
-                                    || matches!(pi_event, minipi_domain::session::event::SessionEvent::SessionLiveness(value) if !value.active && value.subagents_registered)));
+                                if (matches!(pi_event, octarium_domain::session::event::SessionEvent::AgentSettled)
+                                    || matches!(pi_event, octarium_domain::session::event::SessionEvent::SessionLiveness(value) if !value.active && value.subagents_registered)));
                         let editor_text = match &event.kind {
                             crate::runtime::RuntimeEventKind::Session(
-                                minipi_domain::session::event::SessionEvent::ExtensionEditorText {
+                                octarium_domain::session::event::SessionEvent::ExtensionEditorText {
                                     text,
                                     ..
                                 },
@@ -850,7 +850,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         };
                         let consumed_request = match &event.kind {
                             crate::runtime::RuntimeEventKind::Session(
-                                minipi_domain::session::event::SessionEvent::MessageStart {
+                                octarium_domain::session::event::SessionEvent::MessageStart {
                                     message,
                                 },
                             ) => self.state.runtime.matching_prompt_images(&id, message),
@@ -1172,7 +1172,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Command::InspectSubagentObservation { lease, request } = payload {
             self.admit_inspection(
                 lease,
-                minipi_domain::session::subagents::SubagentInspectionRequest::Observation(request),
+                octarium_domain::session::subagents::SubagentInspectionRequest::Observation(request),
                 completion,
             );
             return;
@@ -1482,11 +1482,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// result echoes the file, its new generation and the on-disk fingerprint.
     fn save_file(
         &mut self,
-        file: minipi_api::identity::FileKey,
+        file: octarium_api::identity::FileKey,
         generation: u64,
         text: &str,
         target: &SaveTarget,
-        _line_ending: minipi_api::files::LineEnding,
+        _line_ending: octarium_api::files::LineEnding,
     ) -> Result<CommandResult, BackendError> {
         self.validate_workspace(&file.workspace)?;
         let fingerprint = self.state.files.save(&file, generation, text, target)?;
@@ -1625,11 +1625,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(crate) fn input_capabilities(
         &self,
         id: &SessionId,
-    ) -> Option<minipi_api::snapshots::InputCapabilities> {
-        use minipi_agent_protocol::Capability;
+    ) -> Option<octarium_api::snapshots::InputCapabilities> {
+        use octarium_agent_protocol::Capability;
         self.state.runtime.session_profile(id).map(|profile| {
             let capabilities = profile.capabilities();
-            minipi_api::snapshots::InputCapabilities::new(
+            octarium_api::snapshots::InputCapabilities::new(
                 capabilities.supports(Capability::QueueSteering),
                 capabilities.supports(Capability::QueueFollowUp),
                 capabilities.supports(Capability::Compaction),
@@ -1646,7 +1646,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(crate) fn decorate_agent_settings(
         &self,
         id: &SessionId,
-        settings: &mut minipi_api::snapshots::SettingsSnapshot,
+        settings: &mut octarium_api::snapshots::SettingsSnapshot,
     ) {
         settings.session_settings_required =
             self.state
@@ -1654,7 +1654,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .session_profile(id)
                 .is_some_and(|profile| {
                     profile.settings_discovery()
-                        == minipi_agent_protocol::SettingsDiscovery::Session
+                        == octarium_agent_protocol::SettingsDiscovery::Session
                 });
         if let Some(directory) = self.state.runtime.agent_directory() {
             settings.agent = directory.key(id).ok().map(|key| key.as_str().to_owned());
@@ -1690,7 +1690,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_observe_stop(
         &self,
-        lease: &minipi_api::identity::RuntimeLease,
+        lease: &octarium_api::identity::RuntimeLease,
     ) -> Option<crate::sessions::service::TestStopObservation> {
         self.validate_session(&lease.session).ok()?;
         self.state.runtime.test_observe_stop(lease)
@@ -1699,7 +1699,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_capture_next_stop(
         &mut self,
-        lease: minipi_api::identity::RuntimeLease,
+        lease: octarium_api::identity::RuntimeLease,
         sender: std::sync::mpsc::SyncSender<crate::sessions::service::WorkerJob>,
     ) {
         self.validate_session(&lease.session)
@@ -1741,7 +1741,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Test seam: replace the offline catalog reader so a failing read path can
     /// be driven deterministically.
     #[cfg(test)]
-    pub(crate) fn set_offline_reader(&mut self, reader: minipi_agent_protocol::ModelCatalogReader) {
+    pub(crate) fn set_offline_reader(&mut self, reader: octarium_agent_protocol::ModelCatalogReader) {
         self.state.offline_reader = reader;
     }
 }
@@ -1757,9 +1757,9 @@ pub fn session_snapshot(
     resource: &SessionResource,
     key: &SessionKey,
     service: &ServiceId,
-    opening: Option<minipi_api::snapshots::OpeningSnapshot>,
-    extension_request_version: Option<minipi_api::identity::ExtensionRequestVersion>,
-    editor_text: Option<minipi_api::snapshots::EditorTextObservation>,
+    opening: Option<octarium_api::snapshots::OpeningSnapshot>,
+    extension_request_version: Option<octarium_api::identity::ExtensionRequestVersion>,
+    editor_text: Option<octarium_api::snapshots::EditorTextObservation>,
     transition_prepared: bool,
 ) -> SessionSnapshot {
     SessionSnapshot {
@@ -1771,12 +1771,12 @@ pub fn session_snapshot(
         permissions: resource.permissions().to_vec(),
         permission_timeout: resource.permission_timeout().cloned(),
         commands: resource.command_inventory().map(|inventory| {
-            minipi_api::snapshots::SessionCommandInventory::new(
+            octarium_api::snapshots::SessionCommandInventory::new(
                 resource.command_inventory_version(),
                 inventory
                     .commands
                     .iter()
-                    .map(|command| minipi_api::queries::SessionCommand {
+                    .map(|command| octarium_api::queries::SessionCommand {
                         name: command.name.clone(),
                         description: command.description.clone(),
                         input_hint: command.input_hint.clone(),
@@ -1802,9 +1802,9 @@ fn settings_snapshot(
     resource: &SessionResource,
     key: &SessionKey,
     service: &ServiceId,
-) -> minipi_api::snapshots::SettingsSnapshot {
+) -> octarium_api::snapshots::SettingsSnapshot {
     let settings = &resource.settings;
-    minipi_api::snapshots::SettingsSnapshot {
+    octarium_api::snapshots::SettingsSnapshot {
         agent: None,
         project_agent: None,
         project: None,
@@ -1814,13 +1814,13 @@ fn settings_snapshot(
         recorded: settings
             .recorded
             .as_ref()
-            .map(|recorded| minipi_api::snapshots::Selection {
+            .map(|recorded| octarium_api::snapshots::Selection {
                 model: recorded.model.as_ref().map(model_choice),
                 selected_model: None,
                 thinking: recorded
                     .thinking
                     .as_ref()
-                    .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned())),
+                    .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned())),
             }),
         confirmed: settings
             .runtime_confirmed
@@ -1831,7 +1831,7 @@ fn settings_snapshot(
             .runtime_confirmed
             .then(|| resource.runtime_generation())
             .flatten()
-            .map(|generation| minipi_api::identity::RuntimeLease {
+            .map(|generation| octarium_api::identity::RuntimeLease {
                 service: service.clone(),
                 session: key.clone(),
                 generation,
@@ -1844,7 +1844,7 @@ fn settings_snapshot(
             .flatten()
             .and_then(|selection| selection.settings.as_ref())
             .map(|facts| {
-                minipi_api::snapshots::SessionSettingsAvailability::new(
+                octarium_api::snapshots::SessionSettingsAvailability::new(
                     facts.revision,
                     facts.model_available,
                     facts.thinking_available,
@@ -1872,7 +1872,7 @@ fn settings_snapshot(
                 option.levels = levels
                     .into_iter()
                     .flatten()
-                    .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned()))
+                    .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned()))
                     .collect();
                 option
             })
@@ -1881,11 +1881,11 @@ fn settings_snapshot(
         levels: settings
             .levels
             .iter()
-            .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned()))
+            .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned()))
             .collect(),
         pending: settings.operation.is_some(),
         operation: settings.operation.as_ref().map(|operation| {
-            use minipi_api::snapshots::{SettingsProgress, SettingsStage};
+            use octarium_api::snapshots::{SettingsProgress, SettingsStage};
             SettingsProgress {
                 stage: match operation.stage {
                     crate::sessions::SettingsStage::Loading => SettingsStage::Loading,
@@ -1918,12 +1918,12 @@ fn settings_snapshot(
 }
 
 fn selection_from_snapshot(
-    selection: &minipi_agent_protocol::SessionSelection,
-) -> minipi_api::snapshots::Selection {
-    minipi_api::snapshots::Selection {
+    selection: &octarium_agent_protocol::SessionSelection,
+) -> octarium_api::snapshots::Selection {
+    octarium_api::snapshots::Selection {
         model: selection.model.as_ref().map(model_choice_from_available),
         selected_model: selection.model.as_ref().map(|model| {
-            minipi_api::snapshots::SelectedModel {
+            octarium_api::snapshots::SelectedModel {
                 identity: model_choice_from_available(model),
                 name: model.name.clone(),
                 reasoning: model.reasoning,
@@ -1933,30 +1933,30 @@ fn selection_from_snapshot(
         thinking: selection
             .thinking_level
             .as_ref()
-            .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().to_owned())),
+            .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().to_owned())),
     }
 }
 
-fn model_choice(model: &minipi_agent_protocol::ModelIdentity) -> minipi_api::commands::ModelChoice {
-    minipi_api::commands::ModelChoice {
+fn model_choice(model: &octarium_agent_protocol::ModelIdentity) -> octarium_api::commands::ModelChoice {
+    octarium_api::commands::ModelChoice {
         provider: model.provider.clone(),
         id: model.id.clone(),
     }
 }
 
 fn model_choice_from_available(
-    model: &minipi_agent_protocol::AvailableModel,
-) -> minipi_api::commands::ModelChoice {
-    minipi_api::commands::ModelChoice {
+    model: &octarium_agent_protocol::AvailableModel,
+) -> octarium_api::commands::ModelChoice {
+    octarium_api::commands::ModelChoice {
         provider: model.provider.clone(),
         id: model.id.clone(),
     }
 }
 
 fn model_option(
-    model: &minipi_agent_protocol::AvailableModel,
-) -> minipi_api::snapshots::ModelOption {
-    minipi_api::snapshots::ModelOption {
+    model: &octarium_agent_protocol::AvailableModel,
+) -> octarium_api::snapshots::ModelOption {
+    octarium_api::snapshots::ModelOption {
         identity: model_choice_from_available(model),
         name: model.name.clone(),
         reasoning: model.reasoning,
@@ -1967,7 +1967,7 @@ fn model_option(
     }
 }
 
-fn model_context_window(model: &minipi_agent_protocol::AvailableModel) -> Option<u64> {
+fn model_context_window(model: &octarium_agent_protocol::AvailableModel) -> Option<u64> {
     model
         .metadata
         .get("contextWindow")
@@ -1975,15 +1975,15 @@ fn model_context_window(model: &minipi_agent_protocol::AvailableModel) -> Option
 }
 
 /// Allocates a fresh service identity for one backend lifetime; see
-/// [`minipi_api::identity::allocate_service_id`].
+/// [`octarium_api::identity::allocate_service_id`].
 pub fn allocate_service_id(backend_id: BackendId) -> ServiceId {
-    minipi_api::identity::allocate_service_id_or_panic(backend_id)
+    octarium_api::identity::allocate_service_id_or_panic(backend_id)
 }
 
 /// Fallible form used by the backend host, the git controller and desktop
 /// startup, which must surface a structured error instead of panicking.
 pub fn try_allocate_service_id(backend_id: BackendId) -> Result<ServiceId, BackendError> {
-    minipi_api::identity::allocate_service_id(backend_id)
+    octarium_api::identity::allocate_service_id(backend_id)
 }
 
 #[cfg(test)]
@@ -2015,21 +2015,21 @@ pub(crate) struct SessionClosePreparation {
     pub(crate) session: SessionKey,
     pub(crate) generation: Option<u64>,
     capture: release::SessionCapture,
-    token: minipi_api::identity::PreparationToken,
+    token: octarium_api::identity::PreparationToken,
 }
 
 /// One live workspace-release preparation. Captures the exact generation each
 /// captured session owned when the release began.
 pub(crate) struct WorkspaceReleasePreparation {
     pub(crate) workspace: WorkspaceKey,
-    pub(crate) leases: Vec<minipi_api::identity::RuntimeLease>,
+    pub(crate) leases: Vec<octarium_api::identity::RuntimeLease>,
     captures: Vec<release::SessionCapture>,
-    openings: Vec<minipi_api::commands::PreparedOpening>,
-    registry: minipi_api::commands::CapturedRegistryAuthority,
-    token: minipi_api::identity::PreparationToken,
+    openings: Vec<octarium_api::commands::PreparedOpening>,
+    registry: octarium_api::commands::CapturedRegistryAuthority,
+    token: octarium_api::identity::PreparationToken,
     approved: bool,
     committed: bool,
     terminal: Option<Result<CommandResult, BackendError>>,
     observers: Vec<CommandCompletion>,
-    progress: minipi_api::snapshots::ReleaseProgress,
+    progress: octarium_api::snapshots::ReleaseProgress,
 }

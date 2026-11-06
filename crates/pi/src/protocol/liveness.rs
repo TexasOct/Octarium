@@ -1,10 +1,10 @@
-use minipi_domain::session::subagents::SessionLiveness;
+use octarium_domain::session::subagents::SessionLiveness;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::PiEvent;
 
-pub(super) const STATUS_KEY: &str = "minipi-session-liveness";
+pub(super) const STATUS_KEY: &str = "octarium-session-liveness";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,7 +21,7 @@ pub(super) fn decode_status(text: Option<&str>, raw: Value) -> PiEvent {
         serde_json::from_str::<LivenessWire>(text)
             .ok()
             .filter(|wire| {
-                wire.kind == "minipi.session-liveness"
+                wire.kind == "octarium.session-liveness"
                     && wire.version == 1
                     && !wire.session_id.is_empty()
                     && wire.session_id.len() <= 512

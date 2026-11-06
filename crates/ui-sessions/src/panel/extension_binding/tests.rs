@@ -1,4 +1,4 @@
-use minipi_domain::session::message::{ExtensionMethod, ExtensionRequest};
+use octarium_domain::session::message::{ExtensionMethod, ExtensionRequest};
 
 use super::{DialogValues, ExtensionBinding};
 

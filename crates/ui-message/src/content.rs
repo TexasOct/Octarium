@@ -121,7 +121,7 @@ impl Content {
         self.document.rendered_style()
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn prepared_document(&self) -> Option<minipi_ui_text::TextDocument> {
+    pub fn prepared_document(&self) -> Option<octarium_ui_text::TextDocument> {
         self.document.prepared()
     }
     pub(crate) fn render_rich(
@@ -129,7 +129,7 @@ impl Content {
         id: String,
         tokens: &crate::theme::MaterialTokens,
         mono: SharedString,
-        host: Option<minipi_ui_text::markdown::FileOpenHost>,
+        host: Option<octarium_ui_text::markdown::FileOpenHost>,
         typography: crate::theme::TypeToken,
     ) -> impl IntoElement {
         self.document.render_markdown(
@@ -142,7 +142,7 @@ impl Content {
     }
     fn new(kind: ContentKind, text: SharedString) -> Self {
         let markdown =
-            kind == ContentKind::Text && minipi_ui_text::markdown::has_markdown_structure(&text);
+            kind == ContentKind::Text && octarium_ui_text::markdown::has_markdown_structure(&text);
         let formatted = (kind == ContentKind::Json)
             .then(|| json::formatted(&text))
             .flatten()

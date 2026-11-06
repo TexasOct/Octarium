@@ -12,7 +12,7 @@ fn applied_stderr_preserves_unsent_prompt_and_duplicate_diagnostics_without_repl
         let before = h.command_count("prompt");
         for _ in 0..copies {
             h.trace.lock().unwrap().events.push(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: if owner {
                     key.session.clone()
                 } else {
@@ -65,14 +65,14 @@ fn stderr_cannot_launder_an_earlier_real_history_change() {
             .runtime
             .send_command(
                 &key.session,
-                minipi_agent_protocol::SessionIntent::ReadHistory {
-                    anchor: minipi_agent_protocol::HistoryAnchor::Head,
+                octarium_agent_protocol::SessionIntent::ReadHistory {
+                    anchor: octarium_agent_protocol::HistoryAnchor::Head,
                 },
             )
             .unwrap();
         h.trace.lock().unwrap().events.extend([
             RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation,
                 kind: RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({
@@ -81,7 +81,7 @@ fn stderr_cannot_launder_an_earlier_real_history_change() {
                 }))),
             },
             RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: key.session.clone(),
                 generation: generation.saturating_sub(u64::from(stale_stderr)),
                 kind: RuntimeEventKind::Stderr("later stderr must not hide history".into()),

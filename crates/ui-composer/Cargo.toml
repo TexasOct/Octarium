@@ -1,9 +1,9 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-composer"
+name              = "octarium-ui-composer"
 version.workspace = true
 
 [dependencies]
 gpui-kit.workspace         = true
-minipi-component.workspace = true
-minipi-ui-theme.workspace  = true
+octarium-component.workspace = true
+octarium-ui-theme.workspace  = true

@@ -7,12 +7,12 @@
 //! ```no_run
 //! use std::time::Duration;
 //!
-//! use minipi_logging::{
+//! use octarium_logging::{
 //!     EventSpec, FieldKind, FieldSpec, Level, LogContext, LoggingOptions, start,
 //! };
 //!
 //! static SAVED: EventSpec = EventSpec::new(
-//!     "minipi::files",
+//!     "octarium::files",
 //!     Level::Info,
 //!     "files.save.completed",
 //!     "File save completed",
@@ -24,7 +24,7 @@
 //! });
 //! let report = guard.shutdown(Duration::from_millis(500));
 //! assert!(report.is_completed());
-//! # Ok::<(), minipi_logging::InitError>(())
+//! # Ok::<(), octarium_logging::InitError>(())
 //! ```
 mod advisory;
 mod color;

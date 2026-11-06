@@ -1,0 +1,24 @@
+[package]
+edition.workspace = true
+name              = "octarium-daemon"
+version.workspace = true
+
+[[bin]]
+name = "octarium-daemon"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace                = true
+libc.workspace                  = true
+octarium-api.workspace            = true
+octarium-builtin-agents.workspace = true
+octarium-host.workspace           = true
+octarium-protocol.workspace       = true
+octarium-service.workspace        = true
+octarium-store.workspace          = true
+octarium-transport.workspace      = true
+serde_json.workspace            = true
+
+[dev-dependencies]
+octarium-client      = { path = "../octarium-client" }
+tempfile.workspace = true

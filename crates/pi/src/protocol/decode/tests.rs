@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn title_eligibility_excludes_native_summary_fallback_and_preserves_original_source() {
-    use minipi_domain::session::catalog::first_user_text;
+    use octarium_domain::session::catalog::first_user_text;
     for content in [
         None,
         Some(Value::Null),
@@ -70,7 +70,7 @@ fn context_usage_prefers_positive_prompt_split_and_keeps_tolerant_total_fallback
 
 #[test]
 fn retry_facts_are_decoded_at_pi_boundary_with_exact_unsigned_semantics() {
-    use minipi_domain::session::event::{RetryInfo, SessionEvent};
+    use octarium_domain::session::event::{RetryInfo, SessionEvent};
     for kind in [
         "auto_retry_start",
         "summarization_retry_scheduled",
@@ -117,7 +117,7 @@ fn retry_facts_are_decoded_at_pi_boundary_with_exact_unsigned_semantics() {
 
 #[test]
 fn fallback_event_facts_are_adapted_without_discarding_native_evidence() {
-    use minipi_domain::session::event::SessionEvent;
+    use octarium_domain::session::event::SessionEvent;
     for (raw, expected) in [
         (
             json!({"type":"future_kind","keep":[1]}),

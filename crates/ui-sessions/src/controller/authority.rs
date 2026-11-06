@@ -1,7 +1,7 @@
 //! Backend execution authority with retained GPUI presentation entities.
 use std::collections::{HashMap, VecDeque};
 
-use minipi_api::{
+use octarium_api::{
     BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestId, SessionKey, Wake,
     WorkspaceKey, commands::ExtensionAnswer,
 };
@@ -18,17 +18,17 @@ pub use close::{CloseDecisionStatus, CloseIntentKey};
 pub(super) struct BackendAuthority {
     requests: HashMap<RequestId, Pending>,
     unadmitted_openings: VecDeque<SessionId>,
-    leases: HashMap<SessionId, minipi_api::identity::RuntimeLease>,
+    leases: HashMap<SessionId, octarium_api::identity::RuntimeLease>,
     closes: close::CloseIntents,
-    withdrawals: VecDeque<(SessionId, minipi_api::identity::RuntimeLease, String)>,
+    withdrawals: VecDeque<(SessionId, octarium_api::identity::RuntimeLease, String)>,
     child_controls: HashMap<String, (SessionId, super::inspection::InspectionDispatchState)>,
-    item_operations: Vec<(RequestId, minipi_api::identity::RuntimeLease)>,
-    recovered: Vec<(RequestId, minipi_api::identity::RuntimeLease)>,
+    item_operations: Vec<(RequestId, octarium_api::identity::RuntimeLease)>,
+    recovered: Vec<(RequestId, octarium_api::identity::RuntimeLease)>,
     // Immutable late batches have an owner independent of the original
     // observer's unsent-tail receipt. Keep adoption through ack retries.
-    late_adopted: Vec<minipi_api::commands::QueueRecoveryKey>,
-    recovery_acks: Vec<minipi_api::commands::QueueRecoveryKey>,
-    late_pending: Vec<minipi_api::commands::QueueRecoverySnapshot>,
+    late_adopted: Vec<octarium_api::commands::QueueRecoveryKey>,
+    recovery_acks: Vec<octarium_api::commands::QueueRecoveryKey>,
+    late_pending: Vec<octarium_api::commands::QueueRecoverySnapshot>,
 }
 
 struct Pending {
@@ -39,7 +39,7 @@ struct Pending {
 }
 
 enum Purpose {
-    RecoveryAck(minipi_api::commands::QueueRecoveryKey),
+    RecoveryAck(octarium_api::commands::QueueRecoveryKey),
     Open,
     Prompt {
         text: String,
@@ -48,7 +48,7 @@ enum Purpose {
     },
     Mutation,
     ObservationRefresh {
-        lease: minipi_api::identity::RuntimeLease,
+        lease: octarium_api::identity::RuntimeLease,
         outcome: std::rc::Rc<std::cell::RefCell<Option<Result<(), BackendError>>>>,
     },
     QueueItem,
@@ -56,8 +56,8 @@ enum Purpose {
         stop: bool,
     },
     Extension,
-    Inspection(minipi_domain::session::subagents::SubagentInspectionRequest),
-    Steering(minipi_domain::session::subagents::observation::ObservationSteerRequest),
+    Inspection(octarium_domain::session::subagents::SubagentInspectionRequest),
+    Steering(octarium_domain::session::subagents::observation::ObservationSteerRequest),
     Close {
         key: CloseIntentKey,
         step: close::CloseStep,
@@ -84,7 +84,7 @@ impl SessionController {
         target: super::QueueTarget,
         action: super::QueueAction,
     ) -> Result<(), CommandFeedback> {
-        use minipi_api::commands::QueueItemAction;
+        use octarium_api::commands::QueueItemAction;
         let item = target.item.ok_or(CommandFeedback::InvalidCommand)?;
         let lease = item.lease().clone();
         if lease.session != self.backend_key(id)? {
@@ -122,10 +122,10 @@ impl SessionController {
     pub(crate) fn begin_child_steering(
         &mut self,
         id: &SessionId,
-        target: minipi_domain::session::subagents::observation::ObservationTarget,
+        target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
     ) -> Result<
-        minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        octarium_domain::session::subagents::observation::ObservationSteerRequest,
         CommandFeedback,
     > {
         let request = self
@@ -140,7 +140,7 @@ impl SessionController {
     pub(crate) fn refresh_child_control_receipt(
         &mut self,
         id: &SessionId,
-        request: &minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        request: &octarium_domain::session::subagents::observation::ObservationSteerRequest,
     ) -> Result<(), CommandFeedback> {
         let mut request = request.clone();
         request.receipt_only = true;
@@ -163,7 +163,7 @@ impl SessionController {
     fn dispatch_child_control(
         &mut self,
         id: &SessionId,
-        request: minipi_domain::session::subagents::observation::ObservationSteerRequest,
+        request: octarium_domain::session::subagents::observation::ObservationSteerRequest,
     ) -> Result<(), CommandFeedback> {
         let authority = self
             .backend_authority
@@ -303,7 +303,7 @@ impl SessionController {
     pub(super) fn dispatch_backend_inspection(
         &mut self,
         id: &SessionId,
-        request: minipi_domain::session::subagents::SubagentInspectionRequest,
+        request: octarium_domain::session::subagents::SubagentInspectionRequest,
     ) -> Result<String, CommandFeedback> {
         if !self
             .backend_authority
@@ -321,7 +321,7 @@ impl SessionController {
             .cloned()
             .ok_or(CommandFeedback::NotRunning)?;
         let command = match &request {
-            minipi_domain::session::subagents::SubagentInspectionRequest::Observation(request) => {
+            octarium_domain::session::subagents::SubagentInspectionRequest::Observation(request) => {
                 Command::InspectSubagentObservation {
                     lease,
                     request: request.clone(),
@@ -553,7 +553,7 @@ impl SessionController {
     pub(super) fn backend_settings<C: AppContext>(
         &mut self,
         id: &SessionId,
-        intent: minipi_api::commands::SettingsIntent,
+        intent: octarium_api::commands::SettingsIntent,
         cx: &mut C,
     ) {
         let result = self.backend_key(id).and_then(|session| {
@@ -741,10 +741,10 @@ impl SessionController {
             }
             ClientObservation::Event(event) => {
                 match event.value {
-                    minipi_api::events::BackendEvent::SessionChanged(session) => {
+                    octarium_api::events::BackendEvent::SessionChanged(session) => {
                         self.adopt_backend_session(event.cursor, session, cx)
                     }
-                    minipi_api::events::BackendEvent::QueueRecoveriesChanged => {
+                    octarium_api::events::BackendEvent::QueueRecoveriesChanged => {
                         self.typed_client.as_mut().unwrap().refresh_observations()
                     }
                     _ => {}
@@ -758,15 +758,15 @@ impl SessionController {
 
     fn adopt_backend_session<C: AppContext>(
         &mut self,
-        cursor: minipi_api::identity::EventCursor,
-        snapshot: std::sync::Arc<minipi_api::snapshots::SessionSnapshot>,
+        cursor: octarium_api::identity::EventCursor,
+        snapshot: std::sync::Arc<octarium_api::snapshots::SessionSnapshot>,
         cx: &mut C,
     ) {
         let id = snapshot.key.session.clone();
         let generation = snapshot.generation;
         let lease = snapshot
             .generation
-            .map(|generation| minipi_api::identity::RuntimeLease {
+            .map(|generation| octarium_api::identity::RuntimeLease {
                 service: cursor.service.clone(),
                 session: snapshot.key.clone(),
                 generation,
@@ -848,7 +848,7 @@ impl SessionController {
                     .panel
                     .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
                 self.resource(&id).unwrap().update(cx, |resource, cx| {
-                    use minipi_api::commands::PromptMode;
+                    use octarium_api::commands::PromptMode;
 
                     use crate::domain::session::DraftMode;
                     let idle = !resource.uses_queue_drafts();
@@ -1143,7 +1143,7 @@ impl SessionController {
                             .panel
                             .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
                         resource.update(cx, |resource, cx| {
-                            use minipi_api::commands::{
+                            use octarium_api::commands::{
                                 PromptMode, QueueItemAction, QueueItemDisposition,
                             };
 

@@ -336,10 +336,10 @@ fn hold_actual_candidates(f: &mut Fixture) -> HeldCandidates {
                 )
             },
             Arc::new(|_| {
-                Ok(minipi_agent_protocol::ModelCatalog {
+                Ok(octarium_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent_protocol::ModelDefaults {
+                    default: octarium_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -611,7 +611,7 @@ fn prepare_approved_until(
                     let state = host.transition.as_ref().unwrap();
                     assert!(!state.committed && !state.released);
                     assert!(
-                        matches!(state.command.as_ref().unwrap().try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy)
+                        matches!(state.command.as_ref().unwrap().try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
                     );
                     assert_eq!(host.binding(), source);
                     cancel_busy(host, &token, deadline);
@@ -642,14 +642,14 @@ fn cancel_busy(host: &mut LocalBackendHost, token: &HostTransition, deadline: In
                 .as_ref()
                 .expect("original refused validation");
             assert!(
-                matches!(query.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Busy)
+                matches!(query.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Busy)
             );
             format!("validation {:?}", query.id())
         }
         HostRebindPhase::Preparing | HostRebindPhase::Approving | HostRebindPhase::Releasing => {
             let command = state.command.as_ref().expect("original refused command");
             assert!(
-                matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == minipi_api::ErrorCode::Busy)
+                matches!(command.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == octarium_api::ErrorCode::Busy)
             );
             format!("command {:?}", command.id())
         }
@@ -768,7 +768,7 @@ struct ControlledRuntime {
     trace: Arc<std::sync::Mutex<RuntimeTrace>>,
     stop_gate: Arc<std::sync::Mutex<Option<mpsc::Receiver<()>>>>,
 }
-impl minipi_agent_protocol::QueueCustody for ControlledRuntime {
+impl octarium_agent_protocol::QueueCustody for ControlledRuntime {
     fn reserve(&mut self, id: &crate::domain::SessionId, generation: u64) -> bool {
         // responses remains owned across removal from generations; poll takes
         // its original frames. No native join/drain proof is simulated here.
@@ -781,7 +781,7 @@ impl minipi_agent_protocol::QueueCustody for ControlledRuntime {
 }
 
 impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
     }
     fn status(&self, id: &crate::domain::SessionId) -> crate::runtime::RuntimeStatus {
@@ -794,8 +794,8 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let native = crate::test_support::native_identity(&request);
         let id = request.session;
@@ -803,15 +803,15 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
         trace.starts += 1;
         let generation = trace.starts as u64;
         trace.generations.insert(id, generation);
-        Ok(minipi_agent_protocol::AgentStartResult::new(
+        Ok(octarium_agent_protocol::AgentStartResult::new(
             generation, native,
         ))
     }
     fn send(
         &mut self,
         session: &crate::domain::SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, crate::runtime::RuntimeCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, crate::runtime::RuntimeCommandError> {
         let command = crate::pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.trace.lock().unwrap();
@@ -832,7 +832,7 @@ impl crate::sessions::service::RuntimeAdapter for ControlledRuntime {
         if let Some(data) = data {
             let generation = trace.generations[session];
             trace.responses.push(crate::pi::process::RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: session.clone(),
                 generation,
                 kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -843,12 +843,12 @@ session_id: session.clone(),
         trace
             .commands
             .push((session.clone(), request.clone(), command));
-        Ok(minipi_agent_protocol::Receipt::new(request))
+        Ok(octarium_agent_protocol::Receipt::new(request))
     }
     fn extension_response_typed(
         &mut self,
         _: &crate::domain::SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), crate::runtime::RuntimeCommandError> {
         unreachable!("no extension injection");
     }
@@ -943,10 +943,10 @@ fn inject_with_executor(
                         trace.panic_catalog
                     };
                     assert!(!panic, "actual owned catalog producer panic");
-                    Ok(minipi_agent_protocol::ModelCatalog {
+                    Ok(octarium_agent_protocol::ModelCatalog {
                         models: vec![],
                         capabilities: vec![],
-                        default: minipi_agent_protocol::ModelDefaults {
+                        default: octarium_agent_protocol::ModelDefaults {
                             model: None,
                             thinking: None,
                         },
@@ -963,12 +963,12 @@ fn inject_with_executor(
 /// Admission is non-blocking by design: a concurrent owner observes `Busy`
 /// instead of waiting. Fixtures retry like a real client so CPU contention does
 /// not read as an admission failure.
-fn issue_admitted<T>(mut issue: impl FnMut() -> Result<T, minipi_api::BackendError>) -> T {
+fn issue_admitted<T>(mut issue: impl FnMut() -> Result<T, octarium_api::BackendError>) -> T {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         match issue() {
             Ok(value) => return value,
-            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
                 assert!(Instant::now() < deadline, "command admission stayed busy");
                 thread::yield_now();
             }
@@ -980,8 +980,8 @@ fn attach(
     host: &mut LocalBackendHost,
     workspace: &WorkspaceKey,
     name: &str,
-) -> minipi_api::SessionKey {
-    let key = minipi_api::SessionKey {
+) -> octarium_api::SessionKey {
+    let key = octarium_api::SessionKey {
         workspace: workspace.clone(),
         session: crate::domain::SessionId::new(name),
     };
@@ -1010,7 +1010,7 @@ fn attach(
             session: key.clone(),
         }) {
             Ok(query) => query,
-            Err(error) if error.code == minipi_api::ErrorCode::Busy => {
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {
                 assert!(
                     Instant::now() < deadline,
                     "session query admission stayed busy"
@@ -1026,7 +1026,7 @@ fn attach(
             && !snapshot.settings.pending
         {
             if snapshot.settings.failure.as_ref().is_some_and(|error| {
-                error.code == minipi_api::ErrorCode::Busy
+                error.code == octarium_api::ErrorCode::Busy
                     && error.detail == "Could not read agent settings: Busy"
             }) {
                 // A real threaded poll may hold the adapter during attachment.
@@ -1035,12 +1035,12 @@ fn attach(
                 let retry = handle
                     .command(Command::Settings {
                         session: key.clone(),
-                        intent: minipi_api::commands::SettingsIntent::Retry,
+                        intent: octarium_api::commands::SettingsIntent::Retry,
                     })
                     .unwrap();
                 match retry.wait_timeout(Duration::from_secs(2)).unwrap() {
                     RequestPoll::Ready(Ok(_)) => {}
-                    RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy => {
+                    RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy => {
                     }
                     outcome => panic!("actual startup read-only recovery: {outcome:?}"),
                 }
@@ -1136,12 +1136,12 @@ fn stepped_fixture() -> SteppedFixture {
         LocalBackendConfig {
             backend_id: f.host.backend_id.clone(),
             workspace: f.a.clone(),
-            capabilities: minipi_service::capabilities::desktop(),
+            capabilities: octarium_service::capabilities::desktop(),
             offline_reader: Arc::new(|_| {
-                Ok(minipi_agent_protocol::ModelCatalog {
+                Ok(octarium_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent_protocol::ModelDefaults {
+                    default: octarium_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -1166,7 +1166,7 @@ fn stepped_fixture() -> SteppedFixture {
                 match worker.finish_retirement() {
                     Ok(true) => break,
                     Ok(false) => {}
-                    Err(error) if error.code == minipi_api::ErrorCode::Busy => {}
+                    Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
                     Err(error) => panic!("actual stepped worker retirement failed: {error}"),
                 }
             }
@@ -1237,7 +1237,7 @@ fn stepped_approved(f: &mut Fixture, step: &Stepper) -> HostTransition {
 }
 
 fn stepped_attach(f: &mut Fixture, step: &Stepper) {
-    let key = minipi_api::SessionKey {
+    let key = octarium_api::SessionKey {
         workspace: f.a.clone(),
         session: crate::domain::SessionId::new("stepped"),
     };
@@ -1699,10 +1699,10 @@ fn controlled_host_fixture() -> SteppedFixture {
                 )
             },
             Arc::new(|_| {
-                Ok(minipi_agent_protocol::ModelCatalog {
+                Ok(octarium_agent_protocol::ModelCatalog {
                     models: vec![],
                     capabilities: vec![],
-                    default: minipi_agent_protocol::ModelDefaults {
+                    default: octarium_agent_protocol::ModelDefaults {
                         model: None,
                         thinking: None,
                     },
@@ -1714,7 +1714,7 @@ fn controlled_host_fixture() -> SteppedFixture {
 }
 
 fn controlled_attach(f: &mut Fixture, step: &Stepper, name: &str) {
-    let key = minipi_api::SessionKey {
+    let key = octarium_api::SessionKey {
         workspace: f.a.clone(),
         session: crate::domain::SessionId::new(name),
     };

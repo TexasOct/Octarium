@@ -132,7 +132,7 @@ fn actual_native_append_atomic_replace_partial_tail_final_commit_and_cleanup() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("child.jsonl");
     let session = SessionId("child".into());
-    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let workspace = octarium_domain::workspace::WorkspaceId::new();
     let header = format!(
         "{}\n",
         serde_json::json!({"type":"session","version":3,"id":"child","cwd":dir.path()})

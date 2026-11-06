@@ -1,4 +1,4 @@
-use minipi_protocol::RefusalReason;
+use octarium_protocol::RefusalReason;
 
 use super::*;
 use crate::duplex;
@@ -6,8 +6,8 @@ use crate::duplex;
 fn hello() -> Hello {
     Hello {
         version: PROTOCOL_VERSION,
-        client: minipi_protocol::ClientIdentity {
-            name: "minipi-desktop".to_owned(),
+        client: octarium_protocol::ClientIdentity {
+            name: "octarium-desktop".to_owned(),
             version: "0.1.0".to_owned(),
         },
         limits: Limits::default(),
@@ -17,7 +17,7 @@ fn hello() -> Hello {
 fn server() -> ServerIdentity {
     ServerIdentity {
         backend_id: "local".to_owned(),
-        epoch: minipi_protocol::Epoch(1),
+        epoch: octarium_protocol::Epoch(1),
     }
 }
 
@@ -122,7 +122,7 @@ fn the_first_frame_must_be_a_hello() {
 #[test]
 fn an_oversized_declared_frame_is_refused_before_its_payload() {
     let (mut client_lane, server_lane) = duplex(4);
-    let header = minipi_protocol::FrameHeader::new(
+    let header = octarium_protocol::FrameHeader::new(
         FrameKind::Hello,
         ChannelId::CONTROL,
         Limits::default().max_control_frame + 1,

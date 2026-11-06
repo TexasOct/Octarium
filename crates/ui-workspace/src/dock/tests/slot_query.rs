@@ -17,11 +17,11 @@ fn slot_query_tracks_live_moved_placeholder_not_registry(cx: &mut TestAppContext
     let (area, cx) = cx.add_window_view(|window, cx| DockArea::new("slots", Some(1), window, cx));
     let mut dock = WorkspaceDockHandle::from_area(area.clone());
     cx.update(|window, cx| {
-        let payload = minipi_domain::workspace::WorkspacePanelPayload::Session(
-            minipi_domain::SessionId::new("saved"),
+        let payload = octarium_domain::workspace::WorkspacePanelPayload::Session(
+            octarium_domain::SessionId::new("saved"),
         );
         let key = payload.key();
-        let state = minipi_ui_framework::encode_panel_state(&payload);
+        let state = octarium_ui_framework::encode_panel_state(&payload);
         let resource = cx.new(|cx| ResourcePanel {
             state: state.clone(),
             focus: cx.focus_handle(),

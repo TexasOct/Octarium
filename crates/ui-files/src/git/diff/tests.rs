@@ -1,4 +1,4 @@
-use minipi_api::git::*;
+use octarium_api::git::*;
 mod switching;
 
 #[test]

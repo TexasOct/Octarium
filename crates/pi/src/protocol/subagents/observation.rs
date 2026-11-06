@@ -1,16 +1,16 @@
 use std::collections::HashSet;
 
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     MAX_INSPECTION_BYTES, MAX_INSPECTION_MESSAGES, SubagentEvent, observation::*,
 };
 use serde_json::Value;
 
-pub const OBSERVATION_WIDGET_KEY: &str = "minipi-subagents";
-pub const OBSERVATION_WIDGET_PREFIX: &str = "MINIPI_SUBAGENTS_JSON:";
-pub const OBSERVATION_INSPECT_WIDGET_KEY: &str = "minipi-subagents-inspect";
-pub const OBSERVATION_INSPECT_WIDGET_PREFIX: &str = "MINIPI_SUBAGENTS_INSPECT_JSON:";
-pub const OBSERVATION_CONTROL_WIDGET_KEY: &str = "minipi-subagents-control";
-pub const OBSERVATION_CONTROL_WIDGET_PREFIX: &str = "MINIPI_SUBAGENTS_CONTROL_JSON:";
+pub const OBSERVATION_WIDGET_KEY: &str = "octarium-subagents";
+pub const OBSERVATION_WIDGET_PREFIX: &str = "OCTARIUM_SUBAGENTS_JSON:";
+pub const OBSERVATION_INSPECT_WIDGET_KEY: &str = "octarium-subagents-inspect";
+pub const OBSERVATION_INSPECT_WIDGET_PREFIX: &str = "OCTARIUM_SUBAGENTS_INSPECT_JSON:";
+pub const OBSERVATION_CONTROL_WIDGET_KEY: &str = "octarium-subagents-control";
+pub const OBSERVATION_CONTROL_WIDGET_PREFIX: &str = "OCTARIUM_SUBAGENTS_CONTROL_JSON:";
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
 const MAX_CONTENT_BYTES: usize = 128 * 1024;
 const MAX_DETAIL_BYTES: usize = 1024 * 1024;
@@ -180,7 +180,7 @@ pub(super) fn original_evidence(
     event: Option<&Value>,
     role: &str,
     tool_id: Option<&str>,
-    kind: minipi_domain::session::subagents::InspectionMessageKind,
+    kind: octarium_domain::session::subagents::InspectionMessageKind,
     phase: Option<ObservationStreamPhase>,
 ) -> Result<(), String> {
     if raw.is_some() && event.is_some() {
@@ -204,7 +204,7 @@ pub(super) fn original_evidence(
             event["type"].as_str(),
             Some("tool_execution_update" | "tool_execution_end")
         ) || role != "toolResult"
-            || kind != minipi_domain::session::subagents::InspectionMessageKind::ToolResult
+            || kind != octarium_domain::session::subagents::InspectionMessageKind::ToolResult
             || tool_id.is_none()
             || event["toolCallId"].as_str() != tool_id
             || phase
@@ -542,12 +542,12 @@ pub fn inspection_command(request: &ObservationInspectRequest) -> Result<Value, 
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(source);
     Ok(
-        serde_json::json!({"type":"prompt", "message":format!("/minipi-subagents-inspect {encoded}")}),
+        serde_json::json!({"type":"prompt", "message":format!("/octarium-subagents-inspect {encoded}")}),
     )
 }
 
 pub fn has_inspection_command(data: &Value) -> Result<bool, String> {
-    super::has_extension_command(data, "minipi-subagents-inspect")
+    super::has_extension_command(data, "octarium-subagents-inspect")
 }
 
 pub fn new_inspection_request(
@@ -587,11 +587,11 @@ pub fn steer_command(request: &ObservationSteerRequest) -> Result<Value, String>
     }
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(source);
-    Ok(serde_json::json!({"type":"prompt", "message":format!("/minipi-subagents-steer {encoded}")}))
+    Ok(serde_json::json!({"type":"prompt", "message":format!("/octarium-subagents-steer {encoded}")}))
 }
 
 pub fn has_steer_command(data: &Value) -> Result<bool, String> {
-    super::has_extension_command(data, "minipi-subagents-steer")
+    super::has_extension_command(data, "octarium-subagents-steer")
 }
 
 pub fn new_steer_request(

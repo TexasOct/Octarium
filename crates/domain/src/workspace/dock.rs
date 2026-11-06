@@ -15,12 +15,12 @@ pub const MAX_LAYOUT_NODES: usize = 2048;
 pub const MAX_OPEN_TABS: usize = 256;
 pub const MAX_EXPANDED_PATHS: usize = 4096;
 pub const MAX_PANEL_PAYLOAD_BYTES: usize = 16 * 1024;
-pub const SESSION_PANEL_NAME: &str = "MiniPiSessionPanel";
-pub const SUBAGENTS_BROWSER_PANEL_NAME: &str = "MiniPiSubagentsBrowserPanel";
-pub const SUBAGENTS_PANEL_NAME: &str = "MiniPiSubagentsPanel";
-pub const AGENT_PANEL_NAME: &str = "MiniPiAgentPanel";
-pub const FILE_PANEL_NAME: &str = "MiniPiFilePanel";
-pub const TERMINAL_PANEL_NAME: &str = "MiniPiTerminalPanel";
+pub const SESSION_PANEL_NAME: &str = "OctariumSessionPanel";
+pub const SUBAGENTS_BROWSER_PANEL_NAME: &str = "OctariumSubagentsBrowserPanel";
+pub const SUBAGENTS_PANEL_NAME: &str = "OctariumSubagentsPanel";
+pub const AGENT_PANEL_NAME: &str = "OctariumAgentPanel";
+pub const FILE_PANEL_NAME: &str = "OctariumFilePanel";
+pub const TERMINAL_PANEL_NAME: &str = "OctariumTerminalPanel";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkspacePanelPayload {

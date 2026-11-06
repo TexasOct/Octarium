@@ -4,11 +4,11 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _, rems,
 };
-use minipi_api::terminal_agents::{
+use octarium_api::terminal_agents::{
     TerminalAgentCoverage as C, TerminalAgentLifecycle as L, TerminalAgentSnapshot,
     TerminalAgentTurn as T, TerminalAgentWork as W,
 };
-use minipi_ui_theme::MaterialTokens;
+use octarium_ui_theme::MaterialTokens;
 
 use super::{TerminalPanel, TerminalRuntime, brand, copy};
 use crate::i18n::message::{MessageId, UiValue};
@@ -35,7 +35,7 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
             .aria_label(label.clone())
             .test_support()
             .tooltip(move |window, cx| {
-                minipi_component::overlay::tooltip(label.clone()).build(window, cx)
+                octarium_component::overlay::tooltip(label.clone()).build(window, cx)
             })
             .child(brand::icon(agent.kind).size(rems(brand::SIZE / 16.)))
             .when_some(indicator(agent), |icon, (tone, pulse)| {
@@ -46,7 +46,7 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
                     Tone::Muted => tokens.on_surface_variant,
                 };
                 icon.child(div().absolute().right_0().bottom_0().child(
-                    minipi_component::activity::dot(
+                    octarium_component::activity::dot(
                         SharedString::from(format!("terminal-agent-status-{}", self.id.as_str())),
                         status_label(agent),
                         color,

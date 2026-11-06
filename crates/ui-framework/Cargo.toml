@@ -1,16 +1,16 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-framework"
+name              = "octarium-ui-framework"
 version.workspace = true
 
 [dependencies]
 gpui-kit.workspace         = true
-minipi-component.workspace = true
-minipi-domain.workspace    = true
-minipi-ui-theme.workspace  = true
+octarium-component.workspace = true
+octarium-domain.workspace    = true
+octarium-ui-theme.workspace  = true
 serde_json.workspace       = true
 
 [dev-dependencies]
 gpui-kit           = { workspace = true, features = ["test-support"] }
-minipi-store.workspace = true
+octarium-store.workspace = true
 tempfile.workspace = true

@@ -1,7 +1,7 @@
 //! Borrowed stream inputs and retained revision identity, independent of the host.
 use std::{collections::BTreeMap, sync::Arc};
 
-use minipi_api::{
+use octarium_api::{
     RequestId,
     history_preview::{SessionHistoryPreview, SessionHistoryPreviewSource},
 };
@@ -140,7 +140,7 @@ pub struct TranscriptRead<'a> {
     pub phase: &'a ConversationPhase,
     pub activities: &'a BTreeMap<String, ActivityItem>,
     pub tool_timings:
-        Option<&'a BTreeMap<String, minipi_domain::session::activity::ObservedToolTiming>>,
+        Option<&'a BTreeMap<String, octarium_domain::session::activity::ObservedToolTiming>>,
     pub sources: TranscriptRevision<'a>,
     pub stream: TranscriptRevision<'a>,
     pub active: Option<&'a StreamEpoch>,
@@ -150,7 +150,7 @@ pub struct TranscriptRead<'a> {
 }
 
 impl<'a> TranscriptRead<'a> {
-    pub fn from_snapshot(snapshot: &'a minipi_api::snapshots::SessionSnapshot) -> Self {
+    pub fn from_snapshot(snapshot: &'a octarium_api::snapshots::SessionSnapshot) -> Self {
         let conversation = &snapshot.conversation;
         let revision = &snapshot.transcript;
         Self {

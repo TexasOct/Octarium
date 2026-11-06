@@ -1,4 +1,4 @@
-# minipi-ui-workspace
+# octarium-ui-workspace
 
 [Desktop composition](../../docs/code-index/desktop/README.md) · [Code index](../../docs/code-index/README.md)
 
@@ -37,7 +37,7 @@ adapter implementation. Persisted data validation remains with domain/Backend.
 The navigator emits requests rather than acquiring workspaces or writing stores.
 Its inset search trigger emits `OpenSearch`; the application owns the search
 palette and resource-aware destination. `navigation::init` is a compatibility
-forwarder to the shared `minipi_component::shortcuts` registry; search keys and
+forwarder to the shared `octarium_component::shortcuts` registry; search keys and
 platform hints are defined there, not in the navigator.
 Project headings have no selected fill/count. Workspace rows share the search
 edges, use smaller navigation typography/branch glyphs and retain accent
@@ -60,12 +60,12 @@ its neighbours. Disclosure survives hydration.
 The [root README](../../README.md) is command authority. Scoped examples:
 
 ```sh
-cargo check -p minipi-ui-workspace --all-targets --locked --offline
-cargo test -p minipi-ui-workspace --all-targets --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-workspace --all-targets --locked --offline
+cargo test -p octarium-ui-workspace --all-targets --locked --offline -- --test-threads=1
 ```
 
 For actual lifecycle effects use the [application control tests](../ui-app/src/app/tests/selected_controls.rs)
-and [Desktop capture tests](../../apps/minipi-desktop/tests/capture.rs). Generic
+and [Desktop capture tests](../../apps/octarium-desktop/tests/capture.rs). Generic
 snapshot wire behavior and architecture checks continue in
 [Framework](../ui-framework/README.md). Virtual mounted identity/geometry tests
 do not prove native dragging, compositor output or process cleanup.

@@ -39,7 +39,7 @@ impl SubagentsSurface {
                 })),
             )
             .child(
-                minipi_component::clipboard::CopyButton::new(
+                octarium_component::clipboard::CopyButton::new(
                     "sa-copy",
                     source.clone().map(Into::into),
                     copy,
@@ -62,7 +62,7 @@ impl SubagentsSurface {
                 )
             });
         let open_control = can_open.then(|| {
-            minipi_component::controls::button("sa-open-agent")
+            octarium_component::controls::button("sa-open-agent")
                 .small()
                 .outline()
                 .child(

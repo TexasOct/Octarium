@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_api::error::{BackendError, ErrorCode};
+use octarium_api::error::{BackendError, ErrorCode};
 
 #[derive(Clone, Debug)]
 pub struct GitOptions {

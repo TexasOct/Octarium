@@ -20,15 +20,15 @@ Codex 的助手消息不是执行日志。要呈现实际工作，需要同时�
 ### 2.1 本次直接核对
 
 - 本机 `/Users/texas/.local/bin/codex`：`codex-cli 0.165.0`。
-- 本机生成默认 schema：`codex app-server generate-json-schema --out /tmp/minipi-codex-stream-schema-0.165.0`。
-- 本机生成实验 schema：`codex app-server generate-json-schema --experimental --out /tmp/minipi-codex-stream-schema-0.165.0-experimental`。
+- 本机生成默认 schema：`codex app-server generate-json-schema --out /tmp/octarium-codex-stream-schema-0.165.0`。
+- 本机生成实验 schema：`codex app-server generate-json-schema --experimental --out /tmp/octarium-codex-stream-schema-0.165.0-experimental`。
 - 上游源码固定到 [`rust-v0.165.0`](https://github.com/openai/codex/tree/rust-v0.165.0)，而不是随时变化的 main。
-- 当前 MiniPi transport → Codex Projection → Domain → Backend → transcript presentation 源码和现有测试。
+- 当前 Octarium transport → Codex Projection → Domain → Backend → transcript presentation 源码和现有测试。
 - 隔离 `CODEX_HOME`、本地 scripted Responses provider 的 installed-native hook/后台命令测试；没有发送真实付费 prompt，也没有执行用户 home 下的 hook 配置。
 
 默认 schema 有 **19 种 ThreadItem、85 种 server notification、10 种 server request**。这不表示有 19 或 85 种工具。实验 schema 的 notification 仍是 85，server request 为 11，新增 `currentTime/read`；后台 terminal 管理属于实验性 **client→server request**，不在这两个计数里。
 
-部分带 experimental 标记的 notification 仍出现在默认导出中；因此不能仅凭导出文件存在就宣称所有服务端能力已协商可用。MiniPi 当前启动会声明 experimental API capability，但没有实现后台 terminal 查询/管理。
+部分带 experimental 标记的 notification 仍出现在默认导出中；因此不能仅凭导出文件存在就宣称所有服务端能力已协商可用。Octarium 当前启动会声明 experimental API capability，但没有实现后台 terminal 查询/管理。
 
 ### 2.2 一手入口
 
@@ -56,7 +56,7 @@ Codex 的助手消息不是执行日志。要呈现实际工作，需要同时�
 | | `fileChange` | 同一编辑活动；执行日志追加，patch 快照替换，终态以完成 item 为准 |
 | | `mcpToolCall` | 按 server + tool 展示；progress 不等于结果，结果/错误在完成 item |
 | | `dynamicToolCall` | 按 namespace + tool 展示；观察活动不等于客户端已实现动态工具执行 |
-| | `collabAgentToolCall` | 子代理操作/接收方状态；不伪造成 MiniPi 自己启动的 subagent |
+| | `collabAgentToolCall` | 子代理操作/接收方状态；不伪造成 Octarium 自己启动的 subagent |
 | | `webSearch` | 搜索活动；不得仅靠 assistant 文本判定搜索开始/完成 |
 | | `imageView` | 看图活动；原生路径不是授权客户端任意读取文件 |
 | | `sleep` | 等待活动；只有 id/durationMs，没有 status，不能虚构剩余时间或完成结果 |
@@ -96,7 +96,7 @@ MCP、动态工具、插件、模型工具配置和 feature flags 都能改变�
 - hook Running：只能说正在执行钩子，不能说命令进程已经 Running。
 - hook Failed：显示钩子失败及诊断；不能顺带把工具/turn 判失败。
 - hook Blocked：阻止的是其原生策略所控制的调用；没有公开 tool join 时不把某个相邻工具强行结算为 blocked。
-- `hook timed out after 10s` 是原生 hook 错误，不是 MiniPi 的请求超时。用户这个 10s 的具体配置来源尚未调查，不应改 MiniPi RPC timeout 冒充修复。
+- `hook timed out after 10s` 是原生 hook 错误，不是 Octarium 的请求超时。用户这个 10s 的具体配置来源尚未调查，不应改 Octarium RPC timeout 冒充修复。
 
 公开 `HookRunSummary` 有 run id、eventName、状态、来源、displayOrder、时间、entries，但没有 itemId/toolCallId/toolName。固定版本内部运行 ID 会包含 tool-use 字符串，并不构成稳定的公开关联契约。
 
@@ -184,7 +184,7 @@ turn B completed
 - `thread/read(includeTurns)` / `thread/turns/list` / `thread/items/list` 返回持久化历史；`itemsView: summary/notLoaded` 不能当完整 item 列表。
 - 原生 `turn/completed` 可以只带最后一条 assistant message，itemsView 为 summary；不能拿它替换此前收集的全部 turn items。源码：`app-server/src/bespoke_event_handling.rs:1378-1405`。
 - full 也只指可用的 persisted items，不是 notification log。notification-only hook 运行、进展、瞬时状态不一定能恢复。
-- 当前 MiniPi 明确拒绝 active-turn live rejoin；不能宣传无缝恢复正在执行的 turn。
+- 当前 Octarium 明确拒绝 active-turn live rejoin；不能宣传无缝恢复正在执行的 turn。
 - 实验 `thread/backgroundTerminals/list` 的行有 itemId/processId/command/cwd 和可选 OS 资源指标，但**没有 turnId、stdout、exitCode 或完成状态**。可用于明确匹配后的存活快照；不存在于列表不等于成功，也不能补造丢失回执。clean/terminate 是有副作用操作，不能作为普通自动探测。
 
 ## 7. 当前实现：已有能力与具体缺口
@@ -224,7 +224,7 @@ Canonical live entries 当前按完成/commit 顺序 append，不是 start 顺�
 
 默认 schema 的 10 种 server→client request：
 
-| 类型 | 方法 | 当前 MiniPi 行为 |
+| 类型 | 方法 | 当前 Octarium 行为 |
 | --- | --- | --- |
 | 审批 | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` | workspace-write 下的窄 Confirm；单 pending dialog，第二个不排队而取消；没有完整 itemId/process 关联/丰富审批能力 |
 | 权限 | `item/permissions/requestApproval` | 返回空 permissions，不授予额外权限 |
@@ -280,14 +280,14 @@ Canonical live entries 当前按完成/commit 顺序 append，不是 start 顺�
 由主调研会话直接运行：
 
 ```sh
-cargo nextest run -p minipi-codex --lib --locked --offline
+cargo nextest run -p octarium-codex --lib --locked --offline
 # 58 passed, 0 skipped
 
-cargo nextest run -p minipi-codex --test app_server --test backend_registration --locked --offline
+cargo nextest run -p octarium-codex --test app_server --test backend_registration --locked --offline
 # 29 passed, 5 skipped（默认忽略的 installed controls）
 
-MINIPI_CODEX_PATH=/Users/texas/.local/bin/codex \
-  cargo nextest run -p minipi-codex --test app_server --locked --offline \
+OCTARIUM_CODEX_PATH=/Users/texas/.local/bin/codex \
+  cargo nextest run -p octarium-codex --test app_server --locked --offline \
   --run-ignored only \
   -E 'test(=installed_tools::installed_codex_hook_updates_and_late_command_receipts_reach_the_same_activity)'
 # 1 passed, 31 skipped（本次 filter 没选中的测试）
@@ -346,7 +346,7 @@ git diff --check
 **全工作区没有全绿：**
 
 - README 的串行 `cargo test --workspace --all-targets --locked --offline --no-fail-fast -- --test-threads=1` 尝试在 120 秒预算后停止，最后停在 `backend::tests::preparation_admission::distant_deadline_is_clamped_to_new_backend_budget_and_probe_is_not_tight_spin`；更早一次 300 秒工具超时未形成完整报告。不能宣称所有 target 已执行完成。
-- 全 workspace nextest 无法枚举 `minipi-component::native_single_line_input` 的自定义 harness：其输出不符合 nextest 的 `: test` / `: benchmark` 列表格式。改用 `--lib` 后开始了 2667 个测试，但 140 秒预算后仍未完成；期间失败的是 `consuming_finalize_persists_a_write_near_the_deadline`、`navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`、`production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`。这些 owner 不在本批修复范围，没有据此修改无关业务。
+- 全 workspace nextest 无法枚举 `octarium-component::native_single_line_input` 的自定义 harness：其输出不符合 nextest 的 `: test` / `: benchmark` 列表格式。改用 `--lib` 后开始了 2667 个测试，但 140 秒预算后仍未完成；期间失败的是 `consuming_finalize_persists_a_write_near_the_deadline`、`navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush`、`production_agent_keys_keep_provider_run_node_namespaces_and_reject_foreign_owner`。这些 owner 不在本批修复范围，没有据此修改无关业务。
 - Pi `architecture::process_and_command_owners_have_no_compatibility_forwarders` 失败于 `assertion failed: !root.join("src/runtime.rs").exists()`；Pi `domain_projection` 的 54 项全部通过。没有删除现有 runtime 文件去迎合该架构断言。
 - 两个 UI consumer crate 的全库尝试也超出 70 秒预算；改为受影响的 stream 相关 55 项并通过。不把未完成运行计入 passed。
 
@@ -400,7 +400,7 @@ git diff --check
 
 README 全工作区串行测试另行尝试，在 120 秒预算到达后终止，最后位于 Backend `first_prompt_actual_prepare_cancel_retires_held_reads_and_started_workers`；此前没有断言失败，但没有完整通过结论。输出位于本地 `/tmp/codex-internal-hook-workspace-tests.log`。
 
-新的可执行文件为 `target/debug/minipi-ui`；没有替换安装的 `.app`，没有杀掉用户正在运行的实例，也没有完成现场窗口验收。旧进程已经发布的 hook 行不会由源码修改追溯删除，需要使用新 binary 重启后重新观察。
+新的可执行文件为 `target/debug/octarium-ui`；没有替换安装的 `.app`，没有杀掉用户正在运行的实例，也没有完成现场窗口验收。旧进程已经发布的 hook 行不会由源码修改追溯删除，需要使用新 binary 重启后重新观察。
 
 ## 14. 内部 hook 扩展、跨 turn 命令回执与通用 ANSI 显示
 
@@ -418,7 +418,7 @@ README 全工作区串行测试另行尝试，在 120 秒预算到达后终止�
 
 现在先在已接收的 active/canonical command 中按 exact item/process 找唯一 owner，再更新原活动。没有已绑定 process 时，才允许 exact incoming owner 建立首个 handle；多个候选一律拒绝且不改变状态或预算。stdin 不变成新调用、不追加为命令输出，不改原始 invocation args，也不结算当前轮询 turn。
 
-完成可早于最后一次输入通知。若 native completion 不含 processId，adapter 将已承认的原 process binding 保留为私有 record sibling `minipiObservedCommandProcess`，不改写 native item；它受原有 8 MiB/4,096-entry history 预算约束，拒绝容量时保留原 active owner。public history hydration 删除该私有证据，不能伪造绑定。已完成命令的合法晚到交互是 no-op，不重开 Running；active 与 committed 的重复 item/process 同样参与歧义拒绝。
+完成可早于最后一次输入通知。若 native completion 不含 processId，adapter 将已承认的原 process binding 保留为私有 record sibling `octariumObservedCommandProcess`，不改写 native item；它受原有 8 MiB/4,096-entry history 预算约束，拒绝容量时保留原 active owner。public history hydration 删除该私有证据，不能伪造绑定。已完成命令的合法晚到交互是 no-op，不重开 Running；active 与 committed 的重复 item/process 同样参与歧义拒绝。
 
 回归覆盖 completed→Succeeded、failed/非零 exit→Failed、declined→Cancelled，live 和 saved history 一致；还覆盖无 process 完成先于首次跨 turn stdin、exact incoming key 不能绕过歧义、容量原子性与伪造历史剥离。没有从 stderr、hook 超时或 turn 完成推断命令终态。截图里未取得 native completion 的命令，仍不能宣称已经结束。
 
@@ -435,9 +435,9 @@ README 全工作区串行测试另行尝试，在 120 秒预算到达后终止�
 - 三个包组合 nextest：**385 run，384 passed，1 failed，5 skipped**。Codex 单包最终 **107 passed、5 skipped**；另选原生隔离 hook/后台 command control **1 passed**，没有访问真实 provider 或改用户 hook。
 - 唯一组合失败仍是已记录的 `markdown::tests::table_copy::table_range_copy_is_only_selected_text_but_select_all_keeps_source`：`crates/ui-text/src/markdown/tests/table_copy.rs:94`，left `"ther"`，right `"ther\\nalp"`。原 assertion/file 未改，没有弱化验收，也没有在本任务修表格选择。
 - `cargo ck/ckt` 受影响包、全工作区 fmt/check、全 features Clippy `-D warnings` 通过；主会话修了两处纯 lint 写法并重跑 Codex 全包。主动 LSP 没有报告 changed-path errors。
-- README 全工作区串行测试在 150 秒预算到达后终止，最后在 Backend `logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_or_query`，此前没有断言失败；**不能视为完整工作区通过**。日志：本地 `/tmp/minipi-main-workspace-tests.log`。
+- README 全工作区串行测试在 150 秒预算到达后终止，最后在 Backend `logged_original_compaction_error_timeout_and_retirement_are_once_not_prompt_or_query`，此前没有断言失败；**不能视为完整工作区通过**。日志：本地 `/tmp/octarium-main-workspace-tests.log`。
 
-组合与静态检查日志在本地 `/tmp/minipi-main-{combined-tests,workspace-check,workspace-clippy}.log`。Desktop debug 构建通过，新 binary 为 `target/debug/minipi-ui`（本地构建时间 2026-11-02 00:02）；没有替换安装 `.app` 或终止运行实例。实际 compositor/系统剪贴板、用户截图对应事件 trace 和安装 `.app` 现场验收仍未完成；已发布到旧进程的 Raw/hook 行不会被本次修改追溯删除。
+组合与静态检查日志在本地 `/tmp/octarium-main-{combined-tests,workspace-check,workspace-clippy}.log`。Desktop debug 构建通过，新 binary 为 `target/debug/octarium-ui`（本地构建时间 2026-11-02 00:02）；没有替换安装 `.app` 或终止运行实例。实际 compositor/系统剪贴板、用户截图对应事件 trace 和安装 `.app` 现场验收仍未完成；已发布到旧进程的 Raw/hook 行不会被本次修改追溯删除。
 
 ## 15. ANSI 明暗主题可读性
 
@@ -447,9 +447,9 @@ README 全工作区串行测试另行尝试，在 120 秒预算到达后终止�
 - cache 的颜色键同时包含 inherited foreground 和六种表面；只切换主题或背景会重算颜色，不重新解析 source，不改变 visible UTF-8、selection geometry 或 Source Copy。布局复用时同时更新 indexed 与 selection-fallback 的 colored payload。
 - 自定义主题如果包含互相冲突、没有共同可读前景的明暗表面，选择较好的黑/白端点，不承诺该自定义组合达到统一下限。
 
-验证：13 项 ANSI 相关测试通过。包含全部 256 色、dim/default/RGB、8 个产品主题预设 × 2 种 appearance × 6 种表面的独立对比度计算，以及同一个 mounted leaf 从暗色切到亮色的真实绘制路径、拖选和 Source Copy。`minipi-ui-text` 全包 **180 run、179 passed、1 failed**，唯一失败仍是未改动的表格跨行 Copy 断言（`table_copy.rs:94`，left `"ther"`，right `"ther\\nalp"`）。
+验证：13 项 ANSI 相关测试通过。包含全部 256 色、dim/default/RGB、8 个产品主题预设 × 2 种 appearance × 6 种表面的独立对比度计算，以及同一个 mounted leaf 从暗色切到亮色的真实绘制路径、拖选和 Source Copy。`octarium-ui-text` 全包 **180 run、179 passed、1 failed**，唯一失败仍是未改动的表格跨行 Copy 断言（`table_copy.rs:94`，left `"ther"`，right `"ther\\nalp"`）。
 
-本轮 scoped check/Clippy 与 workspace check 通过，Desktop debug 重新构建通过。共享工作区另有并行计时修改：组合回归曾出现 3 个 Running/Frozen timer 断言失败；workspace fmt 检查在未由本任务修改的 `crates/ui-message/src/tool_time.rs` 报告差异，workspace Clippy 在 `crates/ui-message/src/presentation/tests/source_duration.rs:159` 报告 `unused_mut`。未回退或代改这些修改，也不据此宣称完整工作区通过。README 串行 workspace test 在 120 秒预算后终止于 Backend idle test，不能视为通过。日志为本地 `/tmp/minipi-ansi-contrast-*.log`。
+本轮 scoped check/Clippy 与 workspace check 通过，Desktop debug 重新构建通过。共享工作区另有并行计时修改：组合回归曾出现 3 个 Running/Frozen timer 断言失败；workspace fmt 检查在未由本任务修改的 `crates/ui-message/src/tool_time.rs` 报告差异，workspace Clippy 在 `crates/ui-message/src/presentation/tests/source_duration.rs:159` 报告 `unused_mut`。未回退或代改这些修改，也不据此宣称完整工作区通过。README 串行 workspace test 在 120 秒预算后终止于 Backend idle test，不能视为通过。日志为本地 `/tmp/octarium-ansi-contrast-*.log`。
 
 自动化绘制/对比度检查不等于用户设备的 native compositor 截图验收；没有替换安装 `.app` 或结束用户进程。
 

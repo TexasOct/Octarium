@@ -1,4 +1,4 @@
-# MiniPi
+# Octarium
 
 Project documentation starts at [docs/README.md](docs/README.md).
 For work scoped to a crate, start with that crate's `README.md` beside its
@@ -52,4 +52,4 @@ For GPUI UI work, read the repository's [GPUI Kit skill](.agents/skills/gpui-kit
 For layout, styling, interaction states, or UI review, also read the
 [design guides skill](.agents/skills/gpui-kit-design-guides/SKILL.md).
 See [skill provenance and project usage](.agents/skills/README.md) for versioning
-and how these upstream guides relate to MiniPi contracts.
+and how these upstream guides relate to Octarium contracts.

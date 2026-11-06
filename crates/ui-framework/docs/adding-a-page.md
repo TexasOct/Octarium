@@ -21,7 +21,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Window, div,
 };
 use gpui_kit::component::button::Button;
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     CloseResolution, DockActions, DockHost, PanelKey, PanelKind,
     PanelPresentation, PanelRegistration, PanelRegistry, RestoreOutcome,
 };

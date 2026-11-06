@@ -9,11 +9,11 @@ use gpui_kit::{
     },
     div,
 };
-use minipi_component::search::{PopupSearch, PopupSearchEvent};
-use minipi_domain::workspace::WorkspaceId;
-use minipi_i18n::message::MessageId;
-use minipi_ui_framework::{DockHost, PanelKey};
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_component::search::{PopupSearch, PopupSearchEvent};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_i18n::message::MessageId;
+use octarium_ui_framework::{DockHost, PanelKey};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 use super::*;
 
@@ -162,7 +162,7 @@ impl Render for WorkspaceSearch {
     }
 }
 
-impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppView<R, T> {
     pub(super) fn open_workspace_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing
             || self.switching
@@ -204,7 +204,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                         let label = if panel.kind().as_str() == "session" {
                             features
                                 .sessions
-                                .summary(&minipi_domain::SessionId::new(panel.id()), cx)
+                                .summary(&octarium_domain::SessionId::new(panel.id()), cx)
                                 .map(|summary| summary.display_name_or(&fallback).to_owned())
                                 .unwrap_or(fallback)
                         } else {
@@ -226,7 +226,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
             self.settings.read(cx).preferences(),
             self.system_locale.as_ref(),
         );
-        let mut i18n = minipi_i18n::I18n::new(locale);
+        let mut i18n = octarium_i18n::I18n::new(locale);
         let title = i18n.tr(MessageId::NavigatorSearch, &[]);
         let search = cx.new(|cx| {
             let command = cx.new(|cx| CommandState::new(window, cx));
@@ -270,7 +270,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
                 if let Some(request) = root.navigation_request {
                     request(
                         root,
-                        minipi_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
+                        octarium_ui_workspace::navigation::NavigationIntent::SelectWorkspace(
                             target.workspace.clone(),
                         ),
                         window,
@@ -287,7 +287,7 @@ impl<R: Send + 'static, T: minipi_ui_terminal::runtime::TerminalRuntime> AppView
         let close = cx.weak_entity();
         let content = search.clone();
         window.open_dialog(cx, move |dialog, window, cx| {
-            minipi_component::dialog::surface(dialog, cx)
+            octarium_component::dialog::surface(dialog, cx)
                 .title(title.clone())
                 .w(window.rem_size() * 36.)
                 .overlay_closable(true)

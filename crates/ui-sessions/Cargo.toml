@@ -1,11 +1,11 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-sessions"
+name              = "octarium-ui-sessions"
 version.workspace = true
 
 [features]
 # Exposes retained-view test probes to dependent feature crates under `cfg(test)`.
-test-support = ["minipi-ui-message/test-support"]
+test-support = ["octarium-ui-message/test-support"]
 
 [dependencies]
 base64.workspace = true
@@ -18,27 +18,27 @@ image = { version = "=0.25.10", default-features = false, features = [
     "bmp",
     "tiff",
 ] }
-minipi-api.workspace = true
-minipi-component.workspace = true
-minipi-domain.workspace = true
-minipi-i18n.workspace = true
-minipi-logging.workspace = true
-minipi-ui-composer.workspace = true
-minipi-ui-framework.workspace = true
-minipi-ui-message.workspace = true
-minipi-ui-text.workspace = true
-minipi-ui-theme.workspace = true
+octarium-api.workspace = true
+octarium-component.workspace = true
+octarium-domain.workspace = true
+octarium-i18n.workspace = true
+octarium-logging.workspace = true
+octarium-ui-composer.workspace = true
+octarium-ui-framework.workspace = true
+octarium-ui-message.workspace = true
+octarium-ui-text.workspace = true
+octarium-ui-theme.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-minipi-agent-protocol.workspace = true
+octarium-agent-protocol.workspace = true
 anyhow.workspace    = true
 gpui-kit            = { workspace = true, features = ["test-support"] }
-minipi-host         = { workspace = true }
-minipi-service      = { workspace = true, features = ["test-support"] }
-minipi-sessions     = { workspace = true, features = ["test-support"] }
-minipi-store.workspace = true
-minipi-pi.workspace = true
-minipi-test-support = { workspace = true, features = ["ui"] }
-minipi-ui-message   = { workspace = true, features = ["test-support"] }
+octarium-host         = { workspace = true }
+octarium-service      = { workspace = true, features = ["test-support"] }
+octarium-sessions     = { workspace = true, features = ["test-support"] }
+octarium-store.workspace = true
+octarium-pi.workspace = true
+octarium-test-support = { workspace = true, features = ["ui"] }
+octarium-ui-message   = { workspace = true, features = ["test-support"] }
 tempfile.workspace  = true

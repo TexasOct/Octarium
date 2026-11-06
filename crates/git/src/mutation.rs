@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use minipi_api::{
+use octarium_api::{
     error::{BackendError, ErrorCode},
     git::{GitChange, GitMutation, GitPath, GitWorktree, GitWorktreeCheckout},
 };

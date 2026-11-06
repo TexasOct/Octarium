@@ -5,8 +5,8 @@ use super::*;
 #[test]
 fn logging_exact_stop_outcome_is_retained_once_across_repeated_and_late_observation() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -90,8 +90,8 @@ fn logging_owner_queue_attempt() -> bool {
         )
         .unwrap();
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -102,7 +102,7 @@ fn logging_owner_queue_attempt() -> bool {
     h.service.set_test_logger(logger.clone());
     logger
         .start_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[minipi_logging::DiagnosticScope::Sessions])
+            octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Sessions])
                 .unwrap(),
         )
         .unwrap();
@@ -167,19 +167,19 @@ fn logging_stop_deadline_worker_failure_and_absence_keep_original_terminal_field
     for (case, code, outcome) in [
         (
             "deadline",
-            minipi_api::ErrorCode::DeadlineExceeded,
+            octarium_api::ErrorCode::DeadlineExceeded,
             "unknown",
         ),
-        ("worker", minipi_api::ErrorCode::WorkerFailed, "unknown"),
-        ("absent", minipi_api::ErrorCode::NotRunning, "not_running"),
+        ("worker", octarium_api::ErrorCode::WorkerFailed, "unknown"),
+        ("absent", octarium_api::ErrorCode::NotRunning, "not_running"),
     ] {
         let mut h = Harness::new();
         h.open("PRIVATE_STOP_SENTINEL");
         let id = SessionId::new("PRIVATE_STOP_SENTINEL");
         let generation = h.run_start(&id);
         let logs = tempfile::tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
                 .with_stderr(false),
@@ -197,7 +197,7 @@ fn logging_stop_deadline_worker_failure_and_absence_keep_original_terminal_field
             h.service.receive_stop_delivery(super::super::StopDelivery {
                 id: id.clone(),
                 generation,
-                result: Err(minipi_api::BackendError::new(
+                result: Err(octarium_api::BackendError::new(
                     code,
                     "PRIVATE_ERROR_SENTINEL",
                 )),
@@ -254,11 +254,11 @@ fn logging_stop_deadline_worker_failure_and_absence_keep_original_terminal_field
 #[test]
 fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra_start() {
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
-            .with_filter("minipi=debug")
+            .with_filter("octarium=debug")
             .unwrap()
             .with_stderr(false),
     )
@@ -270,11 +270,11 @@ fn logged_start_attempt_fields_come_from_actual_original_selection_without_extra
     h.open("PRIVATE_START_FLAGS");
     let id = SessionId::new("PRIVATE_START_FLAGS");
     let selection = RecordedSelection {
-        model: Some(minipi_agent_protocol::ModelIdentity {
+        model: Some(octarium_agent_protocol::ModelIdentity {
             provider: "PRIVATE_PROVIDER".into(),
             id: "PRIVATE_MODEL".into(),
         }),
-        thinking: Some(minipi_agent_protocol::ThinkingLevel::High),
+        thinking: Some(octarium_agent_protocol::ThinkingLevel::High),
         ..Default::default()
     };
     h.service.ensure_runtime(&id, selection.clone()).unwrap();
@@ -320,11 +320,11 @@ fn original_start_completed_and_retired_disposition_log_actual_attempt_context()
         h.open("PRIVATE_START_TERMINAL");
         let id = SessionId::new("PRIVATE_START_TERMINAL");
         let logs = tempfile::tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )

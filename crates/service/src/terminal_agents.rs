@@ -8,8 +8,8 @@ use std::{
     },
 };
 
-use minipi_api::{BackendError, ErrorCode, events::BackendEvent, terminal_agents::*};
-use minipi_domain::workspace::WorkspaceTerminalId;
+use octarium_api::{BackendError, ErrorCode, events::BackendEvent, terminal_agents::*};
+use octarium_domain::workspace::WorkspaceTerminalId;
 
 use super::{LocalBackend, LocalBackendWorker};
 use crate::sessions::service::RuntimeAdapter;
@@ -214,7 +214,7 @@ impl Run {
     pub(super) fn snapshot(&self) -> Arc<TerminalAgentSnapshot> {
         Arc::new(self.state.clone())
     }
-    pub(super) fn in_workspace(&self, workspace: &minipi_api::WorkspaceKey) -> bool {
+    pub(super) fn in_workspace(&self, workspace: &octarium_api::WorkspaceKey) -> bool {
         &self.state.workspace == workspace
     }
 
@@ -401,13 +401,13 @@ impl Run {
 mod tests {
     use std::sync::atomic::AtomicBool;
 
-    use minipi_api::{BackendId, WorkspaceKey};
-    use minipi_domain::workspace::WorkspaceId;
+    use octarium_api::{BackendId, WorkspaceKey};
+    use octarium_domain::workspace::WorkspaceId;
 
     use super::*;
 
     fn run() -> Run {
-        let service = minipi_api::ServiceId {
+        let service = octarium_api::ServiceId {
             backend: BackendId::parse("backend").unwrap(),
             epoch: 1,
         };

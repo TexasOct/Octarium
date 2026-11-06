@@ -46,7 +46,7 @@ impl gpui_kit::Focusable for ResourcePanel {
 }
 impl gpui_kit::component::dock::BasePanel for ResourcePanel {
     fn panel_name(&self) -> &'static str {
-        "MiniPiSessionPanel"
+        "OctariumSessionPanel"
     }
     fn dump(&self, _: &gpui_kit::App) -> PanelState {
         self.state.clone()

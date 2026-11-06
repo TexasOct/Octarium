@@ -1,10 +1,10 @@
-# MiniPi 移动端与 gpui-mobile 可行性分析
+# Octarium 移动端与 gpui-mobile 可行性分析
 
 本文是源码可行性研究，不是实施授权、排期承诺或验收记录。不改变现有本地后端与远程规划的状态。
 
 ## 结论
 
-**可以沿用 Rust / GPUI Kit 技术栈开发 MiniPi 手机客户端，值得做有退出条件的验证原型；不能把当前桌面程序直接换一个平台依赖后发布。**
+**可以沿用 Rust / GPUI Kit 技术栈开发 Octarium 手机客户端，值得做有退出条件的验证原型；不能把当前桌面程序直接换一个平台依赖后发布。**
 
 推荐产品形态是：**移动端保留会话阅读、输入和控制，Node/Pi、项目文件及 PTY 在电脑或服务器上的远程 host 执行。**
 
@@ -12,16 +12,16 @@
 
 | 目标 | 判断 | 尚缺的证据或工作 |
 | --- | --- | --- |
-| 在手机上渲染 MiniPi 的 GPUI 内容 | 有实际技术基础 | GPUI 版本对齐、实际依赖闭包交叉编译、原生宿主和真机验证 |
+| 在手机上渲染 Octarium 的 GPUI 内容 | 有实际技术基础 | GPUI 版本对齐、实际依赖闭包交叉编译、原生宿主和真机验证 |
 | 做可用的会话型移动客户端 | 可行，但不是简单布局适配 | 手机导航、输入/手势/安全区、会话客户端边界、远程传输与恢复 |
 | 完整桌面工作区及本地 Node/Pi/PTY 原样运行 | 不建议作为第一阶段目标 | 桌面可执行环境、任意目录、PTY 和窗口生命周期均不是移动后端提供的能力 |
 
 ## 证据范围
 
-- MiniPi：本次读取的**当前工作树**；调查时 HEAD 为 `9b7a7e4502f324aada999b0d51e69a00f43a1947`，存在大量已暂存/未提交改动，所以结论不代表该 commit 的独立快照。
+- Octarium：本次读取的**当前工作树**；调查时 HEAD 为 `9b7a7e4502f324aada999b0d51e69a00f43a1947`，存在大量已暂存/未提交改动，所以结论不代表该 commit 的独立快照。
 - 上游：`itsbalamurali/gpui-mobile` 的 `main` 在调查时解析为 [`5fd54f4554263ae06753e90472c7f2e2ff5d7495`](https://github.com/itsbalamurali/gpui-mobile/tree/5fd54f4554263ae06753e90472c7f2e2ff5d7495)。
 - GPUI Kit / core：本机 Cargo registry 的 `gpui-kit/base/component 0.7.0`、`gpui-pre 0.3.7` 源码与 manifest，以及当前项目 Cargo.lock。
-- 仅静态读取源码、文档和上游 CI 元数据。**没有执行 MiniPi 移动目标编译、模拟器、真机、provider 或 UI 验收。**
+- 仅静态读取源码、文档和上游 CI 元数据。**没有执行 Octarium 移动目标编译、模拟器、真机、provider 或 UI 验收。**
 
 ## 1. 上游不是另一套 UI 框架
 
@@ -52,11 +52,11 @@
 - Android 除交叉检查外，实际构建共享库并由 Gradle 生成 debug APK。
 - 没有配置移动设备 UI、IME、可访问性、后台恢复或性能验收。
 
-因此可以说有构建基础，不能说 MiniPi 或所有组件已经适合生产移动端。
+因此可以说有构建基础，不能说 Octarium 或所有组件已经适合生产移动端。
 
 ## 2. 第一道门槛是 GPUI snapshot 对齐
 
-当前 MiniPi [根 Cargo.toml](../../../../Cargo.toml) 使用 `gpui-kit = "0.7.0"`；[Cargo.lock](../../../../Cargo.lock) 实际解析到 Kit/Base/Component 0.7.0、GPUI core 0.3.7。
+当前 Octarium [根 Cargo.toml](../../../../Cargo.toml) 使用 `gpui-kit = "0.7.0"`；[Cargo.lock](../../../../Cargo.lock) 实际解析到 Kit/Base/Component 0.7.0、GPUI core 0.3.7。
 
 安装源码的关键约束如下：
 
@@ -68,7 +68,7 @@
 
 `=0.3.6` 与 `=0.3.7` 没有共同版本；不能当成普通 caret patch 自动升级。更换 source 产生两套 GPUI 类型，也不能解决 `Platform` / `Application` 的类型一致性。
 
-**优先验证：将受控的 gpui-mobile 分支及其 core/renderer 依赖迁至 MiniPi 的 0.3.7 snapshot，核对 API 后交叉编译。** 这不是已经确认只改版本号就能完成，也不建议为了接入示例先降级整个桌面客户端。
+**优先验证：将受控的 gpui-mobile 分支及其 core/renderer 依赖迁至 Octarium 的 0.3.7 snapshot，核对 API 后交叉编译。** 这不是已经确认只改版本号就能完成，也不建议为了接入示例先降级整个桌面客户端。
 
 有利条件是 Kit 0.7.0 已明确提供移动接入：
 
@@ -80,7 +80,7 @@
 
 这些表明不是从零搭桥。但它们**不会自动增大所有按钮、为所有页面加安全区或使所有桌面视图变成手机视图**。
 
-## 3. MiniPi 已经具备的复用边界
+## 3. Octarium 已经具备的复用边界
 
 当前 [crate 索引](../../../code-index/README.md) 和 [API README](../../../../crates/api/README.md) 明确区分 Domain、API、Backend、UI 和 Desktop composition。
 
@@ -140,7 +140,7 @@
 
 当前 Desktop composition 明确注入本地能力：
 
-- [`native.rs:122`](../../../../apps/minipi-desktop/src/native.rs:122) 给 Sessions 传入 BackendHandle；同一组合还独立注入文件与终端适配器。
+- [`native.rs:122`](../../../../apps/octarium-desktop/src/native.rs:122) 给 Sessions 传入 BackendHandle；同一组合还独立注入文件与终端适配器。
 - [`runtime_resolution.rs`](../../../../crates/pi/src/runtime_resolution.rs) 发现外部 Node/Pi 可执行文件和 SDK。
 - [`backend/src/terminal.rs`](../../../../crates/backend/src/terminal.rs) 使用 portable-pty、shell、文件描述符和信号。
 - [`terminal/environment.rs`](../../../../crates/backend/src/terminal/environment.rs) 读取桌面式用户账户、home 和登录 shell。
@@ -151,13 +151,13 @@
 推荐架构：
 
 ```text
-MiniPi 手机 App
+Octarium 手机 App
   手机 root / 导航 / 输入
   共享消息展示、Domain、typed client 语义
   RemoteBackend + 本地偏好/草稿/安全凭证
              │ 认证、加密、请求与订阅恢复
              ▼
-电脑 / 服务器上的 MiniPi host
+电脑 / 服务器上的 Octarium host
   LocalBackend / Pi / Node
   项目文件、持久化、PTY、子代理
 ```
@@ -172,14 +172,14 @@ MiniPi 手机 App
 
 ## 6. 优先风险与上游缺口
 
-1. **输入法和编辑。** 上游 Android 有 composing/commit/delete 到 GPUI input handler 的桥接；iOS 使用原生 UITextView composition buffer。方向正确，但 MiniPi 的多行 Textarea、中文候选确认与发送键、emoji、选区替换、粘贴均没有本次运行证据。
+1. **输入法和编辑。** 上游 Android 有 composing/commit/delete 到 GPUI input handler 的桥接；iOS 使用原生 UITextView composition buffer。方向正确，但 Octarium 的多行 Textarea、中文候选确认与发送键、emoji、选区替换、粘贴均没有本次运行证据。
 2. **滚动与流式布局。** 长会话、Markdown、代码块、展开内容、触摸选区和新消息跟随要共同测试；基础聊天 demo 不证明这些场景。
 3. **键盘/安全区。** core 与 mobile 都有相关接口；mobile 的通用 `safe_area_insets()` 在 Android 不返回实际值，必须使用正确的平台/窗口几何路径，不能机械照抄示例。
-4. **原生生命周期。** 现有 MiniPi 以 native window close 为资源收尾入口。手机后台/恢复不能套用同一含义；需要验证原生宿主回调与重连。
+4. **原生生命周期。** 现有 Octarium 以 native window close 为资源收尾入口。手机后台/恢复不能套用同一含义；需要验证原生宿主回调与重连。
 5. **安全存储。** 上游 iOS Platform 的 GPUI credential 方法明确返回 Keychain 未实现；另有插件 API 不代表该路径自动可用。远程令牌必须选定并验证安全存储适配。
 6. **可访问性。** 上游 [`TODO.md`](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f4554263ae06753e90472c7f2e2ff5d7495/TODO.md) 仍列出 screen reader / voice control 支持。若是公开发行要求，需要作为独立门槛。
 7. **文件和分享。** 上游已有 picker 接入，但 iOS Platform 保存对话框等路径仍有限制。远端项目文件不应复用手机本地路径语义。
-8. **网络安全。** 示例 HTTP client 设置了 `danger_accept_invalid_certs(true)`。这是 demo 的做法，**不得带入 MiniPi 的远程连接实现**。
+8. **网络安全。** 示例 HTTP client 设置了 `danger_accept_invalid_certs(true)`。这是 demo 的做法，**不得带入 Octarium 的远程连接实现**。
 
 源码依据：[Android text_input](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f4554263ae06753e90472c7f2e2ff5d7495/src/android/text_input.rs)、[iOS text_input](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f4554263ae06753e90472c7f2e2ff5d7495/src/ios/text_input.rs)、[iOS Platform](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f4554263ae06753e90472c7f2e2ff5d7495/src/ios/platform.rs)、[lib.rs](https://github.com/itsbalamurali/gpui-mobile/blob/5fd54f4554263ae06753e90472c7f2e2ff5d7495/src/lib.rs)。
 
@@ -189,8 +189,8 @@ MiniPi 手机 App
 
 ### Gate A：实际技术栈可编译
 
-- 固定 MiniPi、Kit/core 与 mobile backend revision。
-- 对齐 core/renderer snapshot，编译真实 MiniPi 依赖子图，不只编译上游 demo。
+- 固定 Octarium、Kit/core 与 mobile backend revision。
+- 对齐 core/renderer snapshot，编译真实 Octarium 依赖子图，不只编译上游 demo。
 - 新增独立的移动 app composition；不修改桌面启动默认目标。
 - 目标若包括两平台，分别验证 iOS 和 Android；单平台成功不能代替另一平台。
 
@@ -198,7 +198,7 @@ MiniPi 手机 App
 
 ### Gate B：不依赖远程实现的真机 UI 原型
 
-先用内存/测试 Backend 和固定数据，实际承载 MiniPi 消息与输入控件。可以先复用 Standalone SessionPanel，再按问题决定是否抽取 client/composer。
+先用内存/测试 Backend 和固定数据，实际承载 Octarium 消息与输入控件。可以先复用 Standalone SessionPanel，再按问题决定是否抽取 client/composer。
 
 必须完成：
 
@@ -227,4 +227,4 @@ MiniPi 手机 App
 
 **值得验证 gpui-mobile，但把它定位为渲染与平台接入方案，而不是整个移动化方案。**
 
-最有价值的下一步是小范围、真机、实际 MiniPi 内容的兼容性原型。验证通过后，以远程会话客户端为交付主线；手机壳层单独设计，共享消息、主题和业务语义，保留桌面工作区的现有体验与回归。
+最有价值的下一步是小范围、真机、实际 Octarium 内容的兼容性原型。验证通过后，以远程会话客户端为交付主线；手机壳层单独设计，共享消息、主题和业务语义，保留桌面工作区的现有体验与回归。

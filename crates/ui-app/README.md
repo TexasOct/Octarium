@@ -1,4 +1,4 @@
-# minipi-ui-app
+# octarium-ui-app
 
 [Desktop composition](../../docs/code-index/desktop/README.md) · [Code index](../../docs/code-index/README.md)
 
@@ -12,13 +12,13 @@ requests through decisions and cleanup.
 
 - [Cargo manifest](Cargo.toml): typed API/domain plus UI dependencies; concrete Backend is composed by Desktop.
 - [Library facade](src/lib.rs): `AppView`, `RootStartupResources`, application shortcut `init`, public port/client modules, locale and shell-label helpers.
-- [AppView](src/app.rs): retained window root and startup adoption; `init` delegates all application key registration to `minipi_component::shortcuts`.
+- [AppView](src/app.rs): retained window root and startup adoption; `init` delegates all application key registration to `octarium_component::shortcuts`.
 - [launch.rs](src/launch.rs): `open_app` delegates normal Root/window hosting to the framework.
 - [ports.rs](src/ports.rs) and [client.rs](src/client.rs): resource/writer/selected-binding contracts implemented by native composition.
 
 The crate coordinates existing feature owners through typed interfaces. Concrete
 filesystem, metadata generation and Backend owner adaptation belong in
-[minipi-desktop](../../apps/minipi-desktop/README.md), not in a new application service facade.
+[octarium-desktop](../../apps/octarium-desktop/README.md), not in a new application service facade.
 
 ## Module groups
 
@@ -117,12 +117,12 @@ boundary.
 The [root README](../../README.md) is command authority. Scoped examples:
 
 ```sh
-cargo check -p minipi-ui-app --all-targets --locked --offline
-cargo test -p minipi-ui-app --all-targets --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-app --all-targets --locked --offline
+cargo test -p octarium-ui-app --all-targets --locked --offline -- --test-threads=1
 ```
 
 Concrete writer/store/PTY adaptation also needs the relevant
-[Desktop tests](../../apps/minipi-desktop/README.md). For dependency/facade changes consult the
+[Desktop tests](../../apps/octarium-desktop/README.md). For dependency/facade changes consult the
 [architecture tests](../ui-framework/tests/ui_architecture.rs).
 Virtual controls establish their exercised GPUI paths; native compositor,
 system input and installed-provider behavior need separate evidence.

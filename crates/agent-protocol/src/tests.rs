@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use minipi_domain::SessionId;
+use octarium_domain::SessionId;
 
 use crate::*;
 

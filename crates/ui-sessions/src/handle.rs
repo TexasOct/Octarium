@@ -58,13 +58,13 @@ pub struct SessionsHandle {
 /// There is no terminal registry: the caller and the bounded command queue own it.
 #[derive(Clone)]
 pub struct ObservationRefreshReceipt {
-    pub(crate) request: minipi_api::RequestId,
-    pub(crate) lease: minipi_api::identity::RuntimeLease,
-    pub(crate) outcome: Rc<RefCell<Option<Result<(), minipi_api::BackendError>>>>,
+    pub(crate) request: octarium_api::RequestId,
+    pub(crate) lease: octarium_api::identity::RuntimeLease,
+    pub(crate) outcome: Rc<RefCell<Option<Result<(), octarium_api::BackendError>>>>,
 }
 
 impl ObservationRefreshReceipt {
-    pub fn request_id(&self) -> &minipi_api::RequestId {
+    pub fn request_id(&self) -> &octarium_api::RequestId {
         &self.request
     }
 
@@ -72,7 +72,7 @@ impl ObservationRefreshReceipt {
         self.lease.generation
     }
 
-    pub fn outcome(&self) -> Option<Result<(), minipi_api::BackendError>> {
+    pub fn outcome(&self) -> Option<Result<(), octarium_api::BackendError>> {
         self.outcome.borrow().clone()
     }
 }
@@ -91,7 +91,7 @@ impl SessionsHandle {
     pub fn set_draft<C: AppContext>(
         &self,
         id: &SessionId,
-        mode: minipi_domain::session::DraftMode,
+        mode: octarium_domain::session::DraftMode,
         text: String,
         cx: &mut C,
     ) -> Result<(), CommandFeedback> {
@@ -111,10 +111,10 @@ impl SessionsHandle {
     }
 
     pub fn from_backend(
-        backend: minipi_api::BackendHandle,
-        workspace: minipi_api::WorkspaceKey,
-        wake: Option<minipi_api::Wake>,
-    ) -> Result<Self, minipi_api::BackendError> {
+        backend: octarium_api::BackendHandle,
+        workspace: octarium_api::WorkspaceKey,
+        wake: Option<octarium_api::Wake>,
+    ) -> Result<Self, octarium_api::BackendError> {
         SessionController::from_backend(backend, workspace, wake).map(|controller| Self {
             controller: Rc::new(RefCell::new(controller)),
         })
@@ -150,7 +150,7 @@ impl SessionsHandle {
     pub fn open<C: AppContext>(
         &self,
         summary: SessionSummary,
-        initial: Option<minipi_api::commands::SessionInitialState>,
+        initial: Option<octarium_api::commands::SessionInitialState>,
         mount: SessionMount,
         window: &mut Window,
         cx: &mut C,

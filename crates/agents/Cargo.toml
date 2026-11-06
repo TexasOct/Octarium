@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-agents"
+name              = "octarium-agents"
 version.workspace = true
 
 [features]
@@ -8,15 +8,15 @@ test-support = ["dep:tempfile"]
 
 [dependencies]
 libc.workspace                  = true
-minipi-agent-protocol.workspace = true
-minipi-api.workspace            = true
-minipi-domain.workspace         = true
-minipi-logging.workspace        = true
-minipi-store.workspace          = true
+octarium-agent-protocol.workspace = true
+octarium-api.workspace            = true
+octarium-domain.workspace         = true
+octarium-logging.workspace        = true
+octarium-store.workspace          = true
 serde_json.workspace            = true
 tempfile                        = { workspace = true, optional = true }
 
 [dev-dependencies]
-minipi-pi          = { workspace = true }
-minipi-store       = { workspace = true, features = ["test-support"] }
+octarium-pi          = { workspace = true }
+octarium-store       = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

@@ -6,7 +6,7 @@ The current accepted checkout uses registry GPUI Base 0.7.0. Cargo.toml SHA-256 
 
 ## Initial observation and refreshed baseline
 
-The checkout remains a single `minipi-ui` Cargo package on `main`, with `src/lib.rs` and `src/main.rs`. No `apps/` members exist; `crates/` is empty. The previous root workspace plan was not found during task creation. Reconstructing these task artifacts does not authorize restoring deleted historical files.
+The checkout remains a single `octarium-ui` Cargo package on `main`, with `src/lib.rs` and `src/main.rs`. No `apps/` members exist; `crates/` is empty. The previous root workspace plan was not found during task creation. Reconstructing these task artifacts does not authorize restoring deleted historical files.
 
 The initial read observed no vendor directory or Cargo patch and registry resolution for GPUI Base. Independent review and a fresh read subsequently observed `vendor/gpui-base/Cargo.toml`, the root `[patch.crates-io] gpui-base = { path = "vendor/gpui-base" }`, and Base 0.7.0 without a registry source in the lockfile. This is concurrent baseline drift, not an edit made by this planning task.
 
@@ -45,7 +45,7 @@ A0 must refresh and accept manifest, lockfile and vendor contents again before m
 3. Domain session tests consume Pi decoding. Move integration assertions to Pi without a reverse domain dev-dependency or loss of private-state unit assertions.
 4. `pub(in crate::ui)` and `Context<AppView>` couple UI modules. Preserve the subtree initially instead of widening every field or splitting all UI crates at once.
 5. `DeferredIntent::Rename` in `src/sessions/runtime/host.rs` is test-only, and controller compatibility tests consume it. A dependency does not inherit the caller's `cfg(test)`. Move compatibility-only rename/queue/retry support to UI test ownership, preserve production bookkeeping and existing assertions, and check normal plus UI test builds without hidden features.
-6. `src/pi/offline.rs` launches Node at `/src/pi/offline-settings.test.mjs`. After moving scripts to the Pi member's `src/`, change the suffix to `/src/offline-settings.test.mjs`. Keep the production and test `.mjs` scripts adjacent, and require Node or `MINIPI_NODE_PATH` for the retained regression test.
+6. `src/pi/offline.rs` launches Node at `/src/pi/offline-settings.test.mjs`. After moving scripts to the Pi member's `src/`, change the suffix to `/src/offline-settings.test.mjs`. Keep the production and test `.mjs` scripts adjacent, and require Node or `OCTARIUM_NODE_PATH` for the retained regression test.
 7. The native fixture has an absolute `#[path]` to `src/ui/sessions/panel/markdown.rs`. Rehome it under desktop examples and declare a relative path module at file root before importing it inside `native`.
 8. Virtual workspace roots do not own integration tests/examples. Reattach every target and preserve the only permitted performance-fixture test include.
 9. Regular and dev GPUI version declarations differ. Share the regular dependency, but keep the exact dev declaration where needed rather than silently loosening it through inheritance.

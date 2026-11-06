@@ -1,23 +1,23 @@
 //! Resume uses the original item transaction, not an unowned runtime send.
 use std::sync::atomic::Ordering;
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentEnvelope, AgentEvent, AgentObservation, AgentProfile, AgentResponse, ResponsePayload,
     SessionOperation,
 };
-use minipi_domain::session::queue::{QueuePauseReason, QueueState};
+use octarium_domain::session::queue::{QueuePauseReason, QueueState};
 
 use super::*;
 
 struct ResumeProfile;
 impl AgentProfile for ResumeProfile {
-    fn identity(&self) -> minipi_agent_protocol::AgentIdentity {
-        minipi_pi::agent::PiAgent.identity()
+    fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
+        octarium_pi::agent::PiAgent.identity()
     }
-    fn capabilities(&self) -> minipi_agent_protocol::AgentCapabilities {
-        minipi_pi::agent::PiAgent
+    fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
+        octarium_pi::agent::PiAgent
             .capabilities()
-            .with(minipi_agent_protocol::Capability::QueueResume)
+            .with(octarium_agent_protocol::Capability::QueueResume)
     }
 }
 fn emit(h: &mut Harness, lease: &RuntimeLease, kind: AgentEvent) {
@@ -55,7 +55,7 @@ fn rebuilt(
     key: &SessionKey,
     lease: &RuntimeLease,
     ids: &[QueueItemId],
-) -> minipi_api::RequestHandle<CommandResult> {
+) -> octarium_api::RequestHandle<CommandResult> {
     let command = begin(h, lease, &ids[0], QueueItemAction::Resume);
     clear(h, key, lease);
     for index in 0..3 {

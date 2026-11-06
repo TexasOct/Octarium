@@ -5,10 +5,10 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent_protocol as agent;
-use minipi_service::{LocalBackend, LocalBackendConfig};
-use minipi_sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner};
-use minipi_store::{
+use octarium_agent_protocol as agent;
+use octarium_service::{LocalBackend, LocalBackendConfig};
+use octarium_sessions::service::{RuntimeAdapter, RuntimeService, WorkerJob, WorkerSpawner};
+use octarium_store::{
     files::{
         FileIoExecutor, FileIoOutcome, FileIoRequest, FileResource, FileResourceCommand,
         FileResourceState, WorkspaceService,
@@ -19,19 +19,19 @@ use minipi_store::{
     },
     workspaces::WorkspaceRegistryAdapter,
 };
-use minipi_ui_files::client::{Wake, *};
+use octarium_ui_files::client::{Wake, *};
 
 use super::*;
 mod verifier;
 
 #[derive(Default)]
 struct DiagnosticRuntime {
-    running: HashMap<minipi_domain::SessionId, u64>,
+    running: HashMap<octarium_domain::SessionId, u64>,
     next: u64,
     admitted_commands: Arc<std::sync::atomic::AtomicU64>,
 }
 impl RuntimeAdapter for DiagnosticRuntime {
-    fn status(&self, id: &minipi_domain::SessionId) -> agent::AgentStatus {
+    fn status(&self, id: &octarium_domain::SessionId) -> agent::AgentStatus {
         self.running
             .get(id)
             .map(|generation| agent::AgentStatus::Running {
@@ -41,12 +41,12 @@ impl RuntimeAdapter for DiagnosticRuntime {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, agent::AgentStartError> {
-        let native = minipi_agent_protocol::NativeSessionIdentity::new(
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, agent::AgentStartError> {
+        let native = octarium_agent_protocol::NativeSessionIdentity::new(
             request.session.clone(),
             request.resume.unwrap_or_else(|| {
-                minipi_agent_protocol::NativeSessionRef::opaque(
+                octarium_agent_protocol::NativeSessionRef::opaque(
                     "fixture",
                     request.session.0.clone(),
                 )
@@ -54,29 +54,29 @@ impl RuntimeAdapter for DiagnosticRuntime {
         );
         let id = request.session;
         self.running.insert(id, 1);
-        Ok(minipi_agent_protocol::AgentStartResult::new(1, native))
+        Ok(octarium_agent_protocol::AgentStartResult::new(1, native))
     }
     fn send(
         &mut self,
-        _: &minipi_domain::SessionId,
+        _: &octarium_domain::SessionId,
         _: agent::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, agent::AgentCommandError> {
+    ) -> Result<octarium_agent_protocol::Receipt, agent::AgentCommandError> {
         self.next += 1;
         self.admitted_commands
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(minipi_agent_protocol::Receipt::new(format!(
+        Ok(octarium_agent_protocol::Receipt::new(format!(
             "fixture-{}",
             self.next
         )))
     }
     fn extension_response_typed(
         &mut self,
-        _: &minipi_domain::SessionId,
+        _: &octarium_domain::SessionId,
         _: agent::ExtensionReply,
     ) -> Result<(), agent::AgentCommandError> {
         Ok(())
     }
-    fn stop(&mut self, id: &minipi_domain::SessionId, _: Duration) -> agent::AgentStopOutcome {
+    fn stop(&mut self, id: &octarium_domain::SessionId, _: Duration) -> agent::AgentStopOutcome {
         self.running.remove(id);
         agent::AgentStopOutcome::Stopped {
             session_id: id.clone(),
@@ -90,24 +90,24 @@ impl RuntimeAdapter for DiagnosticRuntime {
 }
 
 struct BackendFileFactory(WorkspaceService);
-struct ResolveBackendFile(minipi_domain::workspace::WorkspaceFileId);
+struct ResolveBackendFile(octarium_domain::workspace::WorkspaceFileId);
 impl ResolveFileJob for ResolveBackendFile {
-    fn run(self: Box<Self>) -> Result<minipi_domain::workspace::WorkspaceFileId, String> {
+    fn run(self: Box<Self>) -> Result<octarium_domain::workspace::WorkspaceFileId, String> {
         Ok(self.0)
     }
 }
 impl FilePolicyFactory for BackendFileFactory {
     fn resolve(
         &self,
-        _: &minipi_domain::workspace::WorkspaceId,
-        file: &minipi_domain::workspace::WorkspaceFileId,
+        _: &octarium_domain::workspace::WorkspaceId,
+        file: &octarium_domain::workspace::WorkspaceFileId,
     ) -> Result<Box<dyn ResolveFileJob>, String> {
         Ok(Box::new(ResolveBackendFile(file.clone())))
     }
     fn bind(
         &self,
-        workspace: &minipi_domain::workspace::WorkspaceId,
-        file: &minipi_domain::workspace::WorkspaceFileId,
+        workspace: &octarium_domain::workspace::WorkspaceId,
+        file: &octarium_domain::workspace::WorkspaceFileId,
     ) -> Result<Box<dyn FilePolicy>, String> {
         let (send, receive) = std::sync::mpsc::channel();
         Ok(Box::new(BackendFilePolicy {
@@ -244,9 +244,9 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     else {
         unreachable!()
     };
-    let workspace_id = minipi_domain::workspace::WorkspaceId::new();
+    let workspace_id = octarium_domain::workspace::WorkspaceId::new();
     registry
-        .register_workspace(minipi_domain::workspace::WorkspaceDefinition {
+        .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
             id: workspace_id.clone(),
             project_id: project.id.clone(),
             name: "Default".into(),
@@ -259,8 +259,8 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     };
     let jobs = Arc::new(Mutex::new(VecDeque::<WorkerJob>::new()));
     let queued = jobs.clone();
-    let logger_guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let logger_guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -282,18 +282,18 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         },
         WorkerSpawner::new(move |job| queued.lock().unwrap().push_back(job)),
         root_dir.path().join("sessions"),
-        std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
+        std::sync::Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
     )
     .with_logger(Some(logger.clone()));
     let config = LocalBackendConfig {
         backend_id: workspace.backend.clone(),
         workspace: workspace.clone(),
-        capabilities: minipi_service::capabilities::desktop(),
+        capabilities: octarium_service::capabilities::desktop(),
         offline_reader: Arc::new(|_| {
-            Ok(minipi_agent_protocol::ModelCatalog {
+            Ok(octarium_agent_protocol::ModelCatalog {
                 models: vec![],
                 capabilities: vec![],
-                default: minipi_agent_protocol::ModelDefaults {
+                default: octarium_agent_protocol::ModelDefaults {
                     model: None,
                     thinking: None,
                 },
@@ -305,12 +305,12 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     let (api, mut worker) = LocalBackend::new(
         config,
         runtime,
-        minipi_store::files::FileServiceAdapter::new(file_service.clone(), workspace.clone()),
+        octarium_store::files::FileServiceAdapter::new(file_service.clone(), workspace.clone()),
         registry,
     );
     let session = SessionKey {
         workspace: workspace.clone(),
-        session: minipi_domain::SessionId::new("anchor"),
+        session: octarium_domain::SessionId::new("anchor"),
     };
     let open = api
         .handle()
@@ -354,7 +354,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     ));
     let writer = Arc::new(Mutex::new(ClientPreferenceCoordinator::with_debounce(
         ClientPreferenceStore::new(
-            minipi_store::persistence::paths_for_metadata_store(&metadata),
+            octarium_store::persistence::paths_for_metadata_store(&metadata),
             "composed",
         ),
         Duration::from_secs(30),
@@ -389,7 +389,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     );
     root.update_in(&mut visual, |root, window, cx| {
         root.selected.as_ref().unwrap().files.open(
-            minipi_domain::workspace::WorkspaceFileId::new("PRIVATE_FILE_SENTINEL.txt").unwrap(),
+            octarium_domain::workspace::WorkspaceFileId::new("PRIVATE_FILE_SENTINEL.txt").unwrap(),
             window,
             cx,
         )
@@ -397,7 +397,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     visual.run_until_parked();
     mount_test_terminal(
         &root,
-        &minipi_domain::workspace::WorkspaceTerminalId::new(),
+        &octarium_domain::workspace::WorkspaceTerminalId::new(),
         &mut visual,
     );
     let admitted_second = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -412,7 +412,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         },
         WorkerSpawner::new(|job| job()),
         root_dir.path().join("other-sessions"),
-        std::sync::Arc::new(minipi_pi::agent::catalog::PiCatalog::default()),
+        std::sync::Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
     )
     .with_logger(Some(logger.clone()));
     let original = api
@@ -460,10 +460,10 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     });
     root.update(&mut visual, |root, _| {
         root.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::Workspace,
-                minipi_logging::DiagnosticScope::Sessions,
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::Workspace,
+                octarium_logging::DiagnosticScope::Sessions,
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
         )
@@ -475,10 +475,10 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     let observed = logger.diagnostic_observation();
     root.update(&mut visual, |root, _| {
         root.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::Workspace,
-                minipi_logging::DiagnosticScope::Sessions,
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::Workspace,
+                octarium_logging::DiagnosticScope::Sessions,
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
         )
@@ -503,8 +503,8 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     logger.end_diagnostic();
     root.update(&mut visual, |root, _| {
         root.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap(),
         )
@@ -524,8 +524,8 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     logger.end_diagnostic();
     root.update(&mut visual, |root, _| {
         root.start_logging_diagnostic(
-            minipi_logging::DiagnosticOptions::new(&[
-                minipi_logging::DiagnosticScope::FilesAndTerminal,
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::FilesAndTerminal,
             ])
             .unwrap()
             .with_duration(Duration::from_secs(1))
@@ -592,7 +592,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     let operation = serde_json::to_value(observed.context()).unwrap()["operation_id"].clone();
     let expected_service = logger
         .reference(
-            minipi_logging::IdentityKind::Service,
+            octarium_logging::IdentityKind::Service,
             None,
             &format!(
                 "{}:{}:{}",
@@ -603,11 +603,11 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         )
         .unwrap();
     let second_service = logger
-        .reference(minipi_logging::IdentityKind::Service, None, "8:composed:18")
+        .reference(octarium_logging::IdentityKind::Service, None, "8:composed:18")
         .unwrap();
     let expected_owner = logger
         .reference(
-            minipi_logging::IdentityKind::Workspace,
+            octarium_logging::IdentityKind::Workspace,
             Some(&expected_service),
             workspace.workspace.as_str(),
         )
@@ -628,20 +628,20 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     ] {
         add(
             "diagnostic.features.snapshot",
-            "minipi::files",
+            "octarium::files",
             serde_json::json!({"operation_id":op}),
             serde_json::json!({"file_count":1,"files_known":true,"terminals_known":true,"admitted_io_known":true,"admitted_io_count":0,"terminal_count":1,"terminal_running_count":running,"terminal_closing_count":closing,"terminal_cleanup_pending_count":cleanup}),
         );
     }
     add(
         "diagnostic.writer.snapshot",
-        "minipi::persistence",
+        "octarium::persistence",
         serde_json::to_value(observed.context()).unwrap(),
         serde_json::json!({"admitted_revision":revision,"persisted_revision":revision,"pending":false,"retirement_phase":"active"}),
     );
     let ui_session_ref = logger
         .reference(
-            minipi_logging::IdentityKind::Session,
+            octarium_logging::IdentityKind::Session,
             Some(&expected_owner),
             &session.session.0,
         )
@@ -649,20 +649,20 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     let mut session_context = observed
         .context()
         .with_reference(
-            minipi_logging::IdentityKind::Service,
+            octarium_logging::IdentityKind::Service,
             expected_service.clone(),
         )
         .with_reference(
-            minipi_logging::IdentityKind::Workspace,
+            octarium_logging::IdentityKind::Workspace,
             expected_owner.clone(),
         )
-        .with_reference(minipi_logging::IdentityKind::Session, ui_session_ref);
+        .with_reference(octarium_logging::IdentityKind::Session, ui_session_ref);
     if let Some(generation) = session_generation {
         session_context = session_context.with_generation(generation);
     }
     add(
         "diagnostic.session.snapshot",
-        "minipi::runtime",
+        "octarium::runtime",
         serde_json::to_value(session_context).unwrap(),
         serde_json::json!({"state":session_state,"generation_known":session_generation.is_some(),"backend_pending_known":false}),
     );
@@ -674,27 +674,27 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
             serde_json::json!({"operation_id":operation,"service_ref":service_ref.as_str()});
         add(
             "diagnostic.runtime_owner.snapshot",
-            "minipi::runtime",
+            "octarium::runtime",
             context.clone(),
             serde_json::json!({"session_count":1,"pending_start_count":0,"pending_stop_count":0,"pending_command_count":pending,"capture_boundary":"next_owner_pump_before_routing"}),
         );
         let session_ref = logger
             .reference(
-                minipi_logging::IdentityKind::Session,
+                octarium_logging::IdentityKind::Session,
                 None,
                 &session.session.0,
             )
             .unwrap();
         add(
             "diagnostic.runtime_queue.snapshot",
-            "minipi::runtime",
+            "octarium::runtime",
             context,
             serde_json::json!({"session_ref":session_ref.as_str(),"generation":1,"pending_command_count":pending,"queue_phase":"idle"}),
         );
     }
     add(
         "diagnostic.workspace.snapshot",
-        "minipi::workspace",
+        "octarium::workspace",
         serde_json::to_value(observed.context()).unwrap(),
         serde_json::json!({"scope":"workspace","selected_present":true,"selected_owner_ref":expected_owner.as_str(),"startup_phase":ui_state.1,"dependencies_known":ui_state.0,"owner_resources_known":true,"closing":false,"switching":false,"counts_known":true,"resident_count":ui_state.2,"session_count":ui_state.3}),
     );
@@ -747,7 +747,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     assert_eq!(receipt["fields"]["pending"], false);
     let expected_service = logger
         .reference(
-            minipi_logging::IdentityKind::Service,
+            octarium_logging::IdentityKind::Service,
             None,
             &format!(
                 "{}:{}:{}",
@@ -793,7 +793,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     );
     let expected_service = logger
         .reference(
-            minipi_logging::IdentityKind::Service,
+            octarium_logging::IdentityKind::Service,
             None,
             &format!(
                 "{}:{}:{}",
@@ -806,7 +806,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
     assert_eq!(owner["context"]["service_ref"], expected_service.as_str());
     let expected_owner = logger
         .reference(
-            minipi_logging::IdentityKind::Workspace,
+            octarium_logging::IdentityKind::Workspace,
             Some(&expected_service),
             workspace.workspace.as_str(),
         )
@@ -816,7 +816,7 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         expected_owner.as_str()
     );
     let other = logger
-        .reference(minipi_logging::IdentityKind::Service, None, "8:composed:18")
+        .reference(octarium_logging::IdentityKind::Service, None, "8:composed:18")
         .unwrap();
     assert_ne!(owner["context"]["service_ref"], other.as_str());
     let allowners: Vec<_> = records

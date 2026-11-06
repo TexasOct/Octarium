@@ -124,7 +124,7 @@ struct Job {
 fn worker() -> Option<mpsc::Sender<Job>> {
     let (sender, receiver) = mpsc::channel::<Job>();
     std::thread::Builder::new()
-        .name("minipi-readonly-syntax".into())
+        .name("octarium-readonly-syntax".into())
         .spawn(move || {
             let mut previous = None;
             let mut syntaxes = None;

@@ -28,8 +28,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use minipi_domain::SessionId;
-use minipi_logging::{LogContext, Logger};
+use octarium_domain::SessionId;
+use octarium_logging::{LogContext, Logger};
 
 use crate::{
     AgentEnvelope, AgentLaunchRequest, AgentStartError, AgentStopOutcome, Generation, Receipt,
@@ -99,7 +99,7 @@ pub trait AgentRuntimeHost: Send {
     /// the last guard cancels old requests rather than reviving them on reconnect.
     fn set_permission_consumer(
         &mut self,
-        _consumer: minipi_domain::session::permission::PermissionConsumer,
+        _consumer: octarium_domain::session::permission::PermissionConsumer,
     ) {
     }
 

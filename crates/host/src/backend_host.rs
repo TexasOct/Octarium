@@ -26,7 +26,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::{Backend as _, BackendId};
+use octarium_api::{Backend as _, BackendId};
 
 use crate::{
     backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
@@ -150,7 +150,7 @@ pub struct LocalBackendHost {
     backend_id: BackendId,
     session_drafts: std::sync::Arc<MemorySessionDrafts>,
     file_drafts: Option<GenerationDraftStore>,
-    workspace: Option<minipi_api::WorkspaceKey>,
+    workspace: Option<octarium_api::WorkspaceKey>,
     session_root_override: Option<PathBuf>,
     runtime_dependencies: RuntimeDependencies,
     shared_registry: Option<WorkspaceRegistryAdapter>,
@@ -181,7 +181,7 @@ impl LocalBackendHost {
     pub fn open(
         metadata_store: &UiMetadataStore,
         draft_store: &DraftStore,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
@@ -193,7 +193,7 @@ impl LocalBackendHost {
     pub fn open_with_session_root_override(
         metadata_store: &UiMetadataStore,
         draft_store: &DraftStore,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
@@ -212,7 +212,7 @@ impl LocalBackendHost {
     pub fn open_with_runtime_dependencies(
         metadata_store: &UiMetadataStore,
         draft_store: &DraftStore,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
@@ -231,7 +231,7 @@ impl LocalBackendHost {
     /// manifest's identity must match, and the pair is validated before use.
     pub fn open_published(
         metadata_store: &UiMetadataStore,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
         Self::open_published_with_session_root_override(
@@ -245,7 +245,7 @@ impl LocalBackendHost {
     /// Reopen the published pair with the same captured directory policy.
     pub fn open_published_with_session_root_override(
         metadata_store: &UiMetadataStore,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
@@ -271,7 +271,7 @@ impl LocalBackendHost {
     fn compose(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
         Self::compose_configured(paths, adopted, workspace, None, runtime_dependencies)
@@ -280,7 +280,7 @@ impl LocalBackendHost {
     fn compose_configured(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
@@ -297,7 +297,7 @@ impl LocalBackendHost {
     pub(super) fn compose_configured_shared(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
-        workspace: Option<minipi_api::WorkspaceKey>,
+        workspace: Option<octarium_api::WorkspaceKey>,
         session_root_override: Option<PathBuf>,
         runtime_dependencies: RuntimeDependencies,
         registry: Option<WorkspaceRegistryAdapter>,
@@ -345,7 +345,7 @@ impl LocalBackendHost {
                     .with_agent_profile(runtime_policy.profile())
                     .with_agent_directory(runtime_policy.agent_directory().map(|directory| {
                         Arc::new(directory)
-                            as Arc<dyn minipi_sessions::agents::SessionAgentDirectory>
+                            as Arc<dyn octarium_sessions::agents::SessionAgentDirectory>
                     }));
                 let runtime =
                     runtime.with_history_preview_policy(runtime_policy.history_preview_policy());
@@ -371,9 +371,9 @@ impl LocalBackendHost {
     fn compose_with<A: crate::sessions::service::RuntimeAdapter + 'static>(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
-        workspace: Option<minipi_api::WorkspaceKey>,
-        runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> RuntimeService<A>,
-        offline_reader: minipi_agent_protocol::ModelCatalogReader,
+        workspace: Option<octarium_api::WorkspaceKey>,
+        runtime: impl FnOnce(octarium_api::ServiceId, &Path) -> RuntimeService<A>,
+        offline_reader: octarium_agent_protocol::ModelCatalogReader,
     ) -> Result<Self, HostError> {
         Self::compose_with_registry(
             paths,
@@ -389,9 +389,9 @@ impl LocalBackendHost {
     fn compose_with_registry<A: crate::sessions::service::RuntimeAdapter + 'static>(
         paths: SplitStorePaths,
         adopted: AdoptedSplit,
-        workspace: Option<minipi_api::WorkspaceKey>,
-        runtime: impl FnOnce(minipi_api::ServiceId, &Path) -> Result<RuntimeService<A>, HostError>,
-        offline_reader: minipi_agent_protocol::ModelCatalogReader,
+        workspace: Option<octarium_api::WorkspaceKey>,
+        runtime: impl FnOnce(octarium_api::ServiceId, &Path) -> Result<RuntimeService<A>, HostError>,
+        offline_reader: octarium_agent_protocol::ModelCatalogReader,
         registry: Option<WorkspaceRegistryAdapter>,
         runtime_dependencies: RuntimeDependencies,
     ) -> Result<Self, HostError> {
@@ -513,7 +513,7 @@ impl LocalBackendHost {
         let config = LocalBackendConfig {
             backend_id: adopted.backend_id.clone(),
             workspace: workspace.clone(),
-            capabilities: minipi_service::capabilities::desktop(),
+            capabilities: octarium_service::capabilities::desktop(),
             offline_reader,
         };
         let (backend, mut worker) = LocalBackend::new(config, runtime, files, registry);
@@ -526,7 +526,7 @@ impl LocalBackendHost {
         let finished_at = std::sync::Arc::new(std::sync::Mutex::new(None));
         let worker_finished_at = std::sync::Arc::clone(&finished_at);
         let worker_handle = thread::Builder::new()
-            .name("minipi-local-backend".to_owned())
+            .name("octarium-local-backend".to_owned())
             .spawn(move || {
                 loop {
                     if worker_stop.load(Ordering::Acquire) {
@@ -542,7 +542,7 @@ impl LocalBackendHost {
                         match worker.finish_retirement() {
                             Ok(true) => break,
                             Ok(false) => {}
-                            Err(error) if error.code == minipi_api::ErrorCode::Busy => {}
+                            Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
                             Err(error) => panic!("backend retirement failed: {error}"),
                         }
                     }
@@ -616,7 +616,7 @@ impl LocalBackendHost {
     }
 
     /// Shared backend handle for UI capabilities, if a workspace is restored.
-    pub fn handle(&self) -> Option<minipi_api::BackendHandle> {
+    pub fn handle(&self) -> Option<octarium_api::BackendHandle> {
         self.backend.as_ref().map(LocalBackend::handle)
     }
 
@@ -628,7 +628,7 @@ impl LocalBackendHost {
 
     /// The backend's service identity (backend id plus this lifetime's epoch),
     /// if a workspace is restored.
-    pub fn service_id(&self) -> Option<minipi_api::ServiceId> {
+    pub fn service_id(&self) -> Option<octarium_api::ServiceId> {
         self.backend.as_ref().map(LocalBackend::identity)
     }
 
@@ -644,7 +644,7 @@ impl LocalBackendHost {
         &self.generation
     }
 
-    pub fn workspace(&self) -> Option<&minipi_api::WorkspaceKey> {
+    pub fn workspace(&self) -> Option<&octarium_api::WorkspaceKey> {
         self.workspace.as_ref()
     }
 
@@ -737,7 +737,7 @@ impl LocalBackendHost {
         if let Some(backend) = &self.backend {
             match backend.begin_retirement() {
                 Ok(()) => {}
-                Err(error) if error.code == minipi_api::ErrorCode::Busy => return Ok(()),
+                Err(error) if error.code == octarium_api::ErrorCode::Busy => return Ok(()),
                 Err(error) => return Err(HostError::Backend(error.to_string())),
             }
         }
@@ -817,7 +817,7 @@ pub fn activate_with_logger(
     paths: &SplitStorePaths,
     metadata_store: &UiMetadataStore,
     draft_store: &DraftStore,
-    logger: Option<&minipi_logging::Logger>,
+    logger: Option<&octarium_logging::Logger>,
 ) -> Result<AdoptedSplit, HostError> {
     let mut mode = "adopted";
     let result = (|| match load_activation(paths)? {
@@ -863,7 +863,7 @@ pub fn activate_with_logger(
             } else {
                 &crate::instrumentation::ACTIVATION_FAILED
             },
-            &minipi_logging::LogScope::capture()
+            &octarium_logging::LogScope::capture()
                 .map(|scope| scope.context().clone())
                 .unwrap_or_default(),
             |f| {

@@ -1,4 +1,4 @@
-use minipi_domain::session::{activity::ActivityState, message::ContentBlock};
+use octarium_domain::session::{activity::ActivityState, message::ContentBlock};
 use serde_json::{Value, json};
 
 use super::*;

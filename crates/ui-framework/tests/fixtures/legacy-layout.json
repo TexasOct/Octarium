@@ -5,8 +5,8 @@
     "children": [{
       "panel_name": "TabPanel",
       "children": [
-        {"panel_name":"MiniPiSessionPanel","children":[],"info":{"panel":{"kind":"session","sessionId":"legacy-session"}}},
-        {"panel_name":"MiniPiFilePanel","children":[],"info":{"panel":{"kind":"file","path":"src/main.rs"}}}
+        {"panel_name":"OctariumSessionPanel","children":[],"info":{"panel":{"kind":"session","sessionId":"legacy-session"}}},
+        {"panel_name":"OctariumFilePanel","children":[],"info":{"panel":{"kind":"file","path":"src/main.rs"}}}
       ],
       "info": {"tabs":{"active_index":0}}
     }],

@@ -21,7 +21,7 @@ impl TerminalFactory for FailedFactory {
 fn original_launch_error_is_physically_finished_but_remains_error(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let (panel, cx) = cx.add_window_view(|window, cx| {
         TerminalPanel::new(
@@ -70,7 +70,7 @@ fn withheld_physical_launch_survives_dead_entity_and_dropped_ui_task(cx: &mut Te
     };
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let calls = Arc::new(AtomicUsize::new(0));
@@ -146,7 +146,7 @@ fn normal_start_preserves_runtime_and_close_before_delivery_does_not_adopt(
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();
@@ -181,7 +181,7 @@ fn normal_start_preserves_runtime_and_close_before_delivery_does_not_adopt(
 fn dropping_ui_start_handle_cannot_cancel_factory_result(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();
@@ -209,7 +209,7 @@ fn dropping_ui_start_handle_cannot_cancel_factory_result(cx: &mut TestAppContext
 fn dropped_entity_failed_weak_update_retains_physical_settlement(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();
@@ -245,7 +245,7 @@ fn dropped_entity_failed_weak_update_retains_physical_settlement(cx: &mut TestAp
 fn ready_registry_remount_preserves_entity_and_original_runtime(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();
@@ -259,7 +259,7 @@ fn ready_registry_remount_preserves_entity_and_original_runtime(cx: &mut TestApp
         assert!(Arc::ptr_eq(panel.runtime().unwrap(), &runtime))
     });
     let mut registry = crate::lifecycle::TerminalRegistry::default();
-    let workspace = minipi_domain::workspace::WorkspaceId::new();
+    let workspace = octarium_domain::workspace::WorkspaceId::new();
     let first = registry.get_or_insert_with(workspace.clone(), key.clone(), || panel.clone());
     let second =
         registry.get_or_insert_with(workspace, key, || panic!("must not relaunch on remount"));
@@ -272,10 +272,10 @@ fn focused_terminal_keeps_root_focus_keys_and_leaves_its_commands_to_the_keymap(
 ) {
     use std::sync::Mutex;
 
-    use minipi_component::shortcuts::{Platform, Shortcut};
+    use octarium_component::shortcuts::{Platform, Shortcut};
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();
@@ -333,7 +333,7 @@ fn focused_terminal_keeps_root_focus_keys_and_leaves_its_commands_to_the_keymap(
     cx.update(|window, cx| {
         for shortcut in Shortcut::ALL.iter().filter(|shortcut| {
             shortcut.context().is_none()
-                || shortcut.context() == Some(minipi_component::shortcuts::TERMINAL_CONTEXT)
+                || shortcut.context() == Some(octarium_component::shortcuts::TERMINAL_CONTEXT)
         }) {
             for keystroke in shortcut.declared(Platform::current()) {
                 assert!(

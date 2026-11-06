@@ -13,7 +13,7 @@ fn host_adapter_file_codec_preserves_relative_and_absolute_wire() {
         let saved = registry.encode_key(&key).unwrap();
         assert_eq!(
             saved,
-            minipi_ui_framework::encode_panel_state(&WorkspacePanelPayload::File(file))
+            octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::File(file))
         );
         assert_eq!(registry.decode_key(&saved).unwrap(), Some(key));
     }

@@ -12,7 +12,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
 };
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 #[derive(Default)]
 struct SelectTriggers(Vec<(gpui_kit::WindowId, gpui_kit::WeakFocusHandle, CloseSelector)>);

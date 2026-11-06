@@ -5,7 +5,7 @@
 
 ## Scope
 
-`minipi_git::GitController` implements the local logic requested after
+`octarium_git::GitController` implements the local logic requested after
 the read-only preview design. It reuses installed Git rather than introducing a
 second repository engine. Commit patch inspection additionally uses the existing
 workspace `tempfile` dependency for private, automatically removed blob snapshots.
@@ -72,12 +72,12 @@ controller return `Busy` rather than queueing. Different controllers/processes
 can change the same repository, so revisions are not an external lock.
 
 ```rust,no_run
-use minipi_api::{git::{GitMutation, GitPath}, identity::WorkspaceKey};
-use minipi_git::{GitCancellation, GitController, GitOptions};
+use octarium_api::{git::{GitMutation, GitPath}, identity::WorkspaceKey};
+use octarium_git::{GitCancellation, GitController, GitOptions};
 use std::path::Path;
 
 fn example(workspace: WorkspaceKey, registered_root: &Path)
-    -> Result<(), minipi_api::BackendError>
+    -> Result<(), octarium_api::BackendError>
 {
     let cancel = GitCancellation::default();
     let git = GitController::open(
@@ -108,7 +108,7 @@ loading/error state. The controller itself executes at most one child at a time.
 
 Every result carries the existing `WorkspaceKey`, canonical common Git directory,
 per-worktree Git directory/root, selected workspace root and revision. Each open
-allocates a fresh `ServiceId` through the shared `minipi_api::identity` epoch
+allocates a fresh `ServiceId` through the shared `octarium_api::identity` epoch
 allocator, including a reopen within the same backend lifetime. Compare the service and
 workspace binding before revisions; an old controller's revision is never a new
 controller's version. Revisions advance before effects and are checked against
@@ -185,8 +185,8 @@ Public behavior uses isolated real repositories under
 in [`src/tests.rs`](../src/tests.rs). Run from the workspace root:
 
 ```sh
-cargo nextest run -p minipi-git
-cargo test -p minipi-git --doc
+cargo nextest run -p octarium-git
+cargo test -p octarium-git --doc
 ```
 
 Coverage includes staged/unstaged overlap, initial and detached HEAD, unusual

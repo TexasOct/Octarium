@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use minipi_domain::settings::locale::SupportedLocale;
+use octarium_domain::settings::locale::SupportedLocale;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiagnosticKind {
@@ -21,15 +21,15 @@ pub struct Diagnostic {
 }
 
 pub struct Diagnostics {
-    logger: Option<minipi_logging::Logger>,
+    logger: Option<octarium_logging::Logger>,
     seen: HashSet<Diagnostic>,
     entries: Vec<Diagnostic>,
 }
 
-static LOGGER: std::sync::Mutex<Option<minipi_logging::Logger>> = std::sync::Mutex::new(None);
+static LOGGER: std::sync::Mutex<Option<octarium_logging::Logger>> = std::sync::Mutex::new(None);
 /// Replace the clone-only handle for subsequently constructed catalogs.
 /// Existing instances retain their handle. None disables future capture; no initialization occurs.
-pub fn install_logger(logger: Option<minipi_logging::Logger>) {
+pub fn install_logger(logger: Option<octarium_logging::Logger>) {
     *LOGGER.lock().unwrap_or_else(|p| p.into_inner()) = logger;
 }
 impl Default for Diagnostics {
@@ -37,19 +37,19 @@ impl Default for Diagnostics {
         Self::with_logger(LOGGER.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
 }
-pub static DIAGNOSTIC: minipi_logging::EventSpec = minipi_logging::EventSpec::new(
-    "minipi::ui::i18n",
-    minipi_logging::Level::Warn,
+pub static DIAGNOSTIC: octarium_logging::EventSpec = octarium_logging::EventSpec::new(
+    "octarium::ui::i18n",
+    octarium_logging::Level::Warn,
     "i18n.diagnostic",
     "Localization fallback diagnostic",
     &[
-        minipi_logging::FieldSpec::new(
+        octarium_logging::FieldSpec::new(
             "locale",
-            minipi_logging::FieldKind::Label(&["en_us", "zh_cn"]),
+            octarium_logging::FieldKind::Label(&["en_us", "zh_cn"]),
         ),
-        minipi_logging::FieldSpec::new(
+        octarium_logging::FieldSpec::new(
             "kind",
-            minipi_logging::FieldKind::Label(&[
+            octarium_logging::FieldKind::Label(&[
                 "parse",
                 "add_resource",
                 "missing_key",
@@ -57,13 +57,13 @@ pub static DIAGNOSTIC: minipi_logging::EventSpec = minipi_logging::EventSpec::ne
                 "time_zone",
             ]),
         ),
-        minipi_logging::FieldSpec::new("key_ref", minipi_logging::FieldKind::Reference),
+        octarium_logging::FieldSpec::new("key_ref", octarium_logging::FieldKind::Reference),
     ],
 )
 .with_advisory_limit();
-pub static INVENTORY: &[&minipi_logging::EventSpec] = &[&DIAGNOSTIC];
+pub static INVENTORY: &[&octarium_logging::EventSpec] = &[&DIAGNOSTIC];
 impl Diagnostics {
-    pub fn with_logger(logger: Option<minipi_logging::Logger>) -> Self {
+    pub fn with_logger(logger: Option<octarium_logging::Logger>) -> Self {
         Self {
             logger,
             seen: HashSet::new(),
@@ -74,7 +74,7 @@ impl Diagnostics {
         let entry = Diagnostic { locale, key, kind };
         if self.seen.insert(entry.clone()) {
             if let Some(logger) = &self.logger {
-                logger.emit(&DIAGNOSTIC, &minipi_logging::LogContext::new(), |f| {
+                logger.emit(&DIAGNOSTIC, &octarium_logging::LogContext::new(), |f| {
                     f.label(
                         "locale",
                         match locale {
@@ -93,7 +93,7 @@ impl Diagnostics {
                         },
                     );
                     if let Some(reference) =
-                        logger.reference(minipi_logging::IdentityKind::Operation, None, key)
+                        logger.reference(octarium_logging::IdentityKind::Operation, None, key)
                     {
                         f.reference("key_ref", &reference);
                     }
@@ -123,13 +123,13 @@ mod tests {
         }
         assert_eq!(d.entries().len(), 1);
         assert!(d.logger.is_none());
-        minipi_logging::validate_inventory(INVENTORY).unwrap();
+        octarium_logging::validate_inventory(INVENTORY).unwrap();
     }
     #[test]
     fn injected_diagnostic_dedup_and_privacy() {
         let root = tempfile::tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(root.path())
                 .unwrap()
                 .with_stderr(false),

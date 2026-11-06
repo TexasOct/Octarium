@@ -5,7 +5,7 @@ fn long_navigation_labels_keep_icon_and_action_lanes_at_narrow_zoom(cx: &mut Tes
     use gpui_kit::{component::Theme, px, size, test::TestWindowExt as _};
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let project =
         ProjectId::from_persisted_path(std::path::Path::new("/tmp/long-project")).unwrap();
@@ -65,7 +65,7 @@ fn long_navigation_labels_keep_icon_and_action_lanes_at_narrow_zoom(cx: &mut Tes
     }
 }
 use gpui_kit::{AppContext as _, TestAppContext};
-use minipi_domain::workspace::{ProjectId, WorkspaceId};
+use octarium_domain::workspace::{ProjectId, WorkspaceId};
 
 use crate::navigation::{
     NavigationIntent, NavigationLabels, NavigationRenameTarget, Navigator, ProjectRow, WorkspaceRow,

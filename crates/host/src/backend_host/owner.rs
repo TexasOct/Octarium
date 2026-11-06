@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, num::NonZeroUsize, time::Instant};
 
-use minipi_api::{BackendError, BackendHandle, ErrorCode, WorkspaceKey};
+use octarium_api::{BackendError, BackendHandle, ErrorCode, WorkspaceKey};
 
 use super::*;
 
@@ -118,7 +118,7 @@ impl LocalBackendOwner {
     /// Captures the configured session-free reader, restricted to registered
     /// project roots. Invoke off the foreground thread; no workspace slot,
     /// runtime, session or persistent registration is created by this read.
-    pub fn project_settings_reader(&self) -> minipi_agent_protocol::ModelCatalogReader {
+    pub fn project_settings_reader(&self) -> octarium_agent_protocol::ModelCatalogReader {
         let registry = self.registry.clone();
         let reader = self.runtime_dependencies.offline_reader();
         let directory = self.runtime_dependencies.agent_directory();
@@ -132,7 +132,7 @@ impl LocalBackendOwner {
                 return Err("Project is no longer registered".into());
             }
             if let Some(directory) = &directory {
-                let project = minipi_domain::workspace::ProjectId::from_persisted_path(root)
+                let project = octarium_domain::workspace::ProjectId::from_persisted_path(root)
                     .map_err(|error| error.to_string())?;
                 directory.project_catalog(&registry, &project)
             } else {
@@ -147,7 +147,7 @@ impl LocalBackendOwner {
     pub fn project_agent_selection(
         &self,
     ) -> std::sync::Arc<
-        dyn Fn(minipi_domain::workspace::ProjectId, String) -> Result<(), String> + Send + Sync,
+        dyn Fn(octarium_domain::workspace::ProjectId, String) -> Result<(), String> + Send + Sync,
     > {
         let registry = self.registry.clone();
         let directory = self.runtime_dependencies.agent_directory();
@@ -165,9 +165,9 @@ impl LocalBackendOwner {
         &self,
     ) -> std::sync::Arc<
         dyn Fn(
-                minipi_domain::workspace::ProjectId,
+                octarium_domain::workspace::ProjectId,
                 Option<String>,
-            ) -> Result<minipi_api::snapshots::ProjectAgentSettings, String>
+            ) -> Result<octarium_api::snapshots::ProjectAgentSettings, String>
             + Send
             + Sync,
     > {
@@ -187,10 +187,10 @@ impl LocalBackendOwner {
                 if agent.as_ref().is_some_and(|agent| agent != &selected) {
                     return Err("Agent is not registered".into());
                 }
-                Ok(minipi_api::snapshots::ProjectAgentSettings::new(
+                Ok(octarium_api::snapshots::ProjectAgentSettings::new(
                     identity
                         .map(|identity| {
-                            vec![minipi_api::snapshots::AgentOption::new(
+                            vec![octarium_api::snapshots::AgentOption::new(
                                 selected.clone(),
                                 identity.display_name,
                                 true,
@@ -209,7 +209,7 @@ impl LocalBackendOwner {
     pub fn session_storage_root(
         &self,
         workspace: &Path,
-    ) -> Result<PathBuf, minipi_agent_protocol::AgentCatalogError> {
+    ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
         self.session_root_override
             .clone()
             .map(Ok)
@@ -233,7 +233,7 @@ impl LocalBackendOwner {
             self.runtime_dependencies.profile().is_some_and(|profile| {
                 !matches!(
                     profile.availability(),
-                    minipi_agent_protocol::AgentAvailability::Unknown
+                    octarium_agent_protocol::AgentAvailability::Unknown
                 )
             })
         }
@@ -414,7 +414,7 @@ impl LocalBackendOwner {
             .with_reservations(self.reservations.clone());
         let target = workspace.clone();
         let job = thread::Builder::new()
-            .name("minipi-workspace-acquire".into())
+            .name("octarium-workspace-acquire".into())
             .spawn(move || {
                 let snapshot = registry.snapshot();
                 adopted.published.backend_state.projects = snapshot

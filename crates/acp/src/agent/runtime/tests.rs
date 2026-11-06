@@ -1,4 +1,4 @@
-use minipi_domain::session::{
+use octarium_domain::session::{
     history::{EntryMeta, SessionEntry, SessionEntryKind},
     message::{ContentBlock, MessageRole, NormalizedMessage},
 };
@@ -8,14 +8,14 @@ mod usage;
 
 #[test]
 fn abort_uses_reserved_completion_even_when_the_runtime_output_queue_is_full() {
-    use minipi_agent_protocol::*;
+    use octarium_agent_protocol::*;
     let directory = tempfile::tempdir().unwrap();
     let config = crate::protocol::AcpAgentConfig::new("python3").args([
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "cancel".into(),
     ]);
     let mut host = super::SessionHost::new(config);
-    let session = minipi_domain::SessionId::new("saturated-runtime");
+    let session = octarium_domain::SessionId::new("saturated-runtime");
     host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
         .unwrap();
     host.send(
@@ -42,7 +42,7 @@ fn abort_uses_reserved_completion_even_when_the_runtime_output_queue_is_full() {
     let already_settled = events.iter().any(|event| {
         matches!(
             &event.kind,
-            AgentEvent::Session(minipi_domain::session::event::SessionEvent::AgentSettled)
+            AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
         )
     });
     if !already_settled {
@@ -50,7 +50,7 @@ fn abort_uses_reserved_completion_even_when_the_runtime_output_queue_is_full() {
             if host.poll().iter().any(|event| {
                 matches!(
                     &event.kind,
-                    AgentEvent::Session(minipi_domain::session::event::SessionEvent::AgentSettled)
+                    AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
                 )
             }) {
                 break;
@@ -66,14 +66,14 @@ fn abort_uses_reserved_completion_even_when_the_runtime_output_queue_is_full() {
 fn stopped_leaf_reclaims_heavy_state_only_after_terminal_drain_custody_and_holds() {
     use std::time::{Duration, Instant};
 
-    use minipi_agent_protocol::*;
+    use octarium_agent_protocol::*;
     let directory = tempfile::tempdir().unwrap();
     let config = crate::protocol::AcpAgentConfig::new("python3").args([
         format!("{}/tests/support/agent.py", env!("CARGO_MANIFEST_DIR")),
         "complete".into(),
     ]);
     let mut host = super::SessionHost::new(config);
-    let session = minipi_domain::SessionId::new("retired-leaf");
+    let session = octarium_domain::SessionId::new("retired-leaf");
     host.start(AgentLaunchRequest::new(session.clone(), directory.path()))
         .unwrap();
     let hold = host.hold_dispatch(&session, 1).unwrap();
@@ -93,7 +93,7 @@ fn stopped_leaf_reclaims_heavy_state_only_after_terminal_drain_custody_and_holds
         host.run.is_some(),
         "response custody retains the joined leaf"
     );
-    host.release(&minipi_domain::SessionId::new("foreign"), 1);
+    host.release(&octarium_domain::SessionId::new("foreign"), 1);
     host.release(&session, 2);
     assert!(
         host.run.is_some(),

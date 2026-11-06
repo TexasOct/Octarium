@@ -33,7 +33,7 @@ jobs:
       - name: Runtime regression tests (fixture SDK; no user installation)
         run: |
           node --test crates/pi/tests/node/*.test.mjs
-          cargo test -p minipi-pi --all-targets --locked -- --test-threads=1
+          cargo test -p octarium-pi --all-targets --locked -- --test-threads=1
       - name: Packaging tests
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Native build and package (no release publication)
@@ -41,23 +41,23 @@ jobs:
       - name: Linux extracted installation layout smoke
         if: runner.os == 'Linux'
         run: |
-          stage="$PWD/target/distribution/minipi-only/linux-x64"
-          dpkg-deb --extract "$stage"/MiniPi-*-linux-x86_64.deb "$stage/deb-smoke"
+          stage="$PWD/target/distribution/octarium-only/linux-x64"
+          dpkg-deb --extract "$stage"/Octarium-*-linux-x86_64.deb "$stage/deb-smoke"
           python3 packaging/distribute.py --verify "$stage/deb-smoke"
-          desktop-file-validate "$stage/deb-smoke/usr/share/applications/minipi.desktop"
+          desktop-file-validate "$stage/deb-smoke/usr/share/applications/octarium.desktop"
           mkdir "$stage/appimage-smoke"
           cd "$stage/appimage-smoke"
-          "$stage"/MiniPi-*-linux-x86_64.AppImage --appimage-extract
+          "$stage"/Octarium-*-linux-x86_64.AppImage --appimage-extract
           python3 "$GITHUB_WORKSPACE/packaging/distribute.py" --verify squashfs-root
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: MiniPi-internal-${{ matrix.native }}
+          name: Octarium-internal-${{ matrix.native }}
           path: |
-            target/distribution/minipi-only/${{ matrix.native }}/*.dmg
-            target/distribution/minipi-only/${{ matrix.native }}/*.deb
-            target/distribution/minipi-only/${{ matrix.native }}/*.AppImage
-            target/distribution/minipi-only/${{ matrix.native }}/*SHA256SUMS
-            target/distribution/minipi-only/${{ matrix.native }}/build-provenance.json
-            target/distribution/minipi-only/${{ matrix.native }}/ldd.txt
+            target/distribution/octarium-only/${{ matrix.native }}/*.dmg
+            target/distribution/octarium-only/${{ matrix.native }}/*.deb
+            target/distribution/octarium-only/${{ matrix.native }}/*.AppImage
+            target/distribution/octarium-only/${{ matrix.native }}/*SHA256SUMS
+            target/distribution/octarium-only/${{ matrix.native }}/build-provenance.json
+            target/distribution/octarium-only/${{ matrix.native }}/ldd.txt
           if-no-files-found: warn

@@ -59,7 +59,7 @@ fn setup(
     cx: &mut TestAppContext,
     interactive: bool,
 ) -> (Arc<Image>, Opened, &mut VisualTestContext) {
-    minipi_test_support::app::init_sessions_app(cx);
+    octarium_test_support::app::init_sessions_app(cx);
     // Declared PNG with corrupt bytes exercises GPUI's actual error fallback.
     let image = Arc::new(Image::from_bytes(ImageFormat::Png, vec![0, 1, 2]));
     let opened = Rc::new(RefCell::new(Vec::new()));

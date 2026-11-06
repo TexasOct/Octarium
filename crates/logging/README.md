@@ -1,4 +1,4 @@
-# minipi-logging
+# octarium-logging
 
 Standalone, headless client logging, now explicitly injected by Desktop into
 Pi/Backend/UI owners. The owned logging scope has passed independent correctness/
@@ -7,7 +7,7 @@ gates remain open**. The task is [archived at the user's request](../../.archive
 with the agreed [logging-only test acceptance](../../.archive/unified-client-logging/daily-output.md#logging-only-acceptance) passed.
 See the historical [delivery and limitations](../../.archive/unified-client-logging/delivery.md)
 and per-event [coverage matrix](../../.archive/unified-client-logging/instrumentation.md#12-current-r7-branch-reconciliation--review-pending).
-The legacy `minipi.runtime` emitter stays retired; child transcript diagnostics
+The legacy `octarium.runtime` emitter stays retired; child transcript diagnostics
 remain separate and unchanged.
 No network, telemetry, automatic AI analysis, GPUI or Domain dependency.
 Rust 1.89+ is required for standard-library file locks.
@@ -34,11 +34,11 @@ Design history: [archived unified logging plan](../../.archive/unified-client-lo
 
 ```rust
 use std::time::Duration;
-use minipi_logging::{start, EventSpec, FieldSpec, FieldKind, Level,
+use octarium_logging::{start, EventSpec, FieldSpec, FieldKind, Level,
     LoggingOptions, LogContext};
 
 static SAVED: EventSpec = EventSpec::new(
-    "minipi::files", Level::Info, "files.save.completed", "File save completed",
+    "octarium::files", Level::Info, "files.save.completed", "File save completed",
     &[FieldSpec::new("duration_ms", FieldKind::Unsigned)],
 );
 
@@ -48,7 +48,7 @@ logger.emit(&SAVED, &LogContext::new(), |fields| {
     fields.unsigned("duration_ms", 12);
 });
 let report = guard.shutdown(Duration::from_millis(500));
-# Ok::<(), minipi_logging::InitError>(())
+# Ok::<(), octarium_logging::InitError>(())
 ```
 
 `start` owns one independent logger and does not touch global tracing state.
@@ -144,8 +144,8 @@ stops that rendering without deliberately stopping the other.
 
 | Profile | Default base level | Maximum age | Root cleanup target | Run rolling content |
 | --- | --- | --- | --- | --- |
-| Daily (all builds by default) | `warn,minipi=info` | 7 days | 200 MiB | 40 MiB |
-| Development (explicit) | `warn,minipi=debug` | 3 days | 300 MiB | 100 MiB |
+| Daily (all builds by default) | `warn,octarium=info` | 7 days | 200 MiB | 40 MiB |
+| Development (explicit) | `warn,octarium=debug` | 3 days | 300 MiB | 100 MiB |
 
 Budgets combine text, JSONL and the reserved manifest space. Segment groups use
 10 MiB combined by default. Oldest groups are deleted before reserving room for
@@ -159,11 +159,11 @@ oversized or unreadable inventories are skipped/reported, so cleanup is best eff
 
 Default roots:
 
-- macOS: `$HOME/Library/Logs/minipi-ui`.
-- Linux: `$XDG_STATE_HOME/minipi-ui/logs`, otherwise `$HOME/.local/state/minipi-ui/logs`.
-- Windows policy: `%LOCALAPPDATA%/minipi-ui/logs` (not native-verified here).
+- macOS: `$HOME/Library/Logs/octarium-ui`.
+- Linux: `$XDG_STATE_HOME/octarium-ui/logs`, otherwise `$HOME/.local/state/octarium-ui/logs`.
+- Windows policy: `%LOCALAPPDATA%/octarium-ui/logs` (not native-verified here).
 
-No cwd/install-directory fallback and no coupling to `MINIPI_UI_DATA_DIR`.
+No cwd/install-directory fallback and no coupling to `OCTARIUM_UI_DATA_DIR`.
 Unix owned directories/files use 0700/0600. Windows relies on per-user inherited
 permissions and rejects encountered reparse-point candidates. Logs are not
 encrypted or automatically safe to publish. The selected parent root is trusted;
@@ -177,13 +177,13 @@ explicitly use `from_environment()`; fallible builders return safe error enums.
 
 | Variable | Values |
 | --- | --- |
-| `MINIPI_LOG_PROFILE` | `daily` (default), `development` |
-| `MINIPI_LOG` | At most 32 comma-separated target-prefix/level directives, up to 2048 bytes; `off,error,warn,info,debug` |
-| `MINIPI_LOG_DIR` | Absolute root override, before profile subdirectory |
-| `MINIPI_LOG_STDERR` | `on` (default), `off` |
-| `MINIPI_LOG_DIAGNOSTIC` | Comma-separated `startup,sessions,wire,workspace,files_terminal,ui_performance` |
-| `MINIPI_LOG_DIAGNOSTIC_LEVEL` | `debug` (default), `trace`; requires scopes |
-| `MINIPI_LOG_DIAGNOSTIC_SECONDS` | `1..3600`, default 900; requires scopes |
+| `OCTARIUM_LOG_PROFILE` | `daily` (default), `development` |
+| `OCTARIUM_LOG` | At most 32 comma-separated target-prefix/level directives, up to 2048 bytes; `off,error,warn,info,debug` |
+| `OCTARIUM_LOG_DIR` | Absolute root override, before profile subdirectory |
+| `OCTARIUM_LOG_STDERR` | `on` (default), `off` |
+| `OCTARIUM_LOG_DIAGNOSTIC` | Comma-separated `startup,sessions,wire,workspace,files_terminal,ui_performance` |
+| `OCTARIUM_LOG_DIAGNOSTIC_LEVEL` | `debug` (default), `trace`; requires scopes |
+| `OCTARIUM_LOG_DIAGNOSTIC_SECONDS` | `1..3600`, default 900; requires scopes |
 
 No `RUST_LOG`, regex/field expressions, persisted preference, format switch or
 hidden indefinite TRACE. Invalid env values fall back without echoing their raw
@@ -234,14 +234,14 @@ Periodic file flushing/manifest updates target one second, not crash durability.
 From the workspace root (see the [root gates](../../README.md)):
 
 ```sh
-cargo fmt -p minipi-logging -- --check
-cargo check -p minipi-logging --all-targets --locked --offline
-cargo clippy -p minipi-logging --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-logging --all-targets --locked --offline -- --test-threads=1
-cargo test -p minipi-logging --doc --locked --offline
-cargo test -p minipi-logging --release --all-targets --locked --offline -- --test-threads=1
-cargo tree -p minipi-logging -e normal,build,dev --locked --offline
-cargo run -p minipi-logging --example client --locked --offline
+cargo fmt -p octarium-logging -- --check
+cargo check -p octarium-logging --all-targets --locked --offline
+cargo clippy -p octarium-logging --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p octarium-logging --all-targets --locked --offline -- --test-threads=1
+cargo test -p octarium-logging --doc --locked --offline
+cargo test -p octarium-logging --release --all-targets --locked --offline -- --test-threads=1
+cargo tree -p octarium-logging -e normal,build,dev --locked --offline
+cargo run -p octarium-logging --example client --locked --offline
 ```
 
 [Client tests](tests/client_logging.rs) cover public safe output, privacy,
@@ -281,15 +281,15 @@ Macros are convenience over **the same direct safe facade**, not raw tracing
 formatting. Owner-local declarations generate definitions and inventory together:
 
 ```rust
-minipi_logging::events! {
+octarium_logging::events! {
     pub static INVENTORY = {
-        pub DONE: Info, "minipi::app", "app.example.done", "Operation completed", {
+        pub DONE: Info, "octarium::app", "app.example.done", "Operation completed", {
             "duration_ms" => Unsigned,
             "outcome" => Label(&["completed", "cancelled"])
         };
     }
 }
-minipi_logging::validate_inventory(INVENTORY).unwrap();
+octarium_logging::validate_inventory(INVENTORY).unwrap();
 ```
 
 A shared reviewed field slice can be used as `[RESULT_FIELDS]`; recurrent WARN
@@ -298,21 +298,21 @@ required. Stable event names, fixed levels, finite labels and all privacy bounds
 are unchanged. Severity convenience never overrides a schema's severity.
 
 ```rust,no_run
-# use minipi_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, LogScope, LoggingOptions};
-# static DONE: EventSpec = EventSpec::new("minipi::app", Level::Info, "app.example.done", "Operation completed", &[FieldSpec::new("duration_ms", FieldKind::Unsigned), FieldSpec::new("outcome", FieldKind::Label(&["completed", "cancelled"]))]);
-let guard = minipi_logging::start(LoggingOptions::new())?;
+# use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogContext, LogScope, LoggingOptions};
+# static DONE: EventSpec = EventSpec::new("octarium::app", Level::Info, "app.example.done", "Operation completed", &[FieldSpec::new("duration_ms", FieldKind::Unsigned), FieldSpec::new("outcome", FieldKind::Label(&["completed", "cancelled"]))]);
+let guard = octarium_logging::start(LoggingOptions::new())?;
 let scope = LogScope::new(guard.logger(), LogContext::new());
 scope.run(|| {
-    minipi_logging::info!(&DONE,
+    octarium_logging::info!(&DONE,
         duration_ms = unsigned(12), outcome = label("completed"));
 });
 // Explicit capture at a task, callback or channel boundary, never automatic inheritance.
 let captured = scope.run(LogScope::capture).expect("inside explicit scope");
 let future = captured.instrument(async {
-    minipi_logging::event!(&DONE, duration_ms = unsigned(15));
+    octarium_logging::event!(&DONE, duration_ms = unsigned(15));
 });
 # drop(future);
-# Ok::<(), minipi_logging::InitError>(())
+# Ok::<(), octarium_logging::InitError>(())
 ```
 
 `LogScope::run` restores its caller on return/unwind without a TLS borrow around

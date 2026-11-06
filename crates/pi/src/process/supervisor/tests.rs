@@ -72,7 +72,7 @@ fn response_record(id: &str) -> RuntimeEventKind {
 
 fn stderr_event(session: &SessionId, generation: u64, line: &str) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: session.clone(),
         generation,
         kind: RuntimeEventKind::Stderr(line.to_owned()),
@@ -356,7 +356,7 @@ fn stop_completes_with_an_undrained_full_event_queue() {
         supervisor
             .event_tx
             .try_send(RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: session.clone(),
                 generation: 1,
                 kind: RuntimeEventKind::Stderr(format!("preexisting-{index}")),
@@ -464,8 +464,8 @@ fn stdout_exit_events(
     let script =
         fake_process::queued_stdout_script(directory.path(), trailing_newline, incomplete_tail);
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),

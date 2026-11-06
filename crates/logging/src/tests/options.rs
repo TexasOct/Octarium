@@ -7,33 +7,33 @@ use crate::{
 #[test]
 fn profile_is_explicit_and_invalid_environment_is_not_echoed() {
     let env: HashMap<_, _> = [
-        ("MINIPI_LOG_PROFILE", "development"),
-        ("MINIPI_LOG", "SECRET=[raw]"),
-        ("MINIPI_LOG_DIR", "relative/SECRET"),
-        ("MINIPI_LOG_STDERR", "SECRET"),
+        ("OCTARIUM_LOG_PROFILE", "development"),
+        ("OCTARIUM_LOG", "SECRET=[raw]"),
+        ("OCTARIUM_LOG_DIR", "relative/SECRET"),
+        ("OCTARIUM_LOG_STDERR", "SECRET"),
     ]
     .into_iter()
     .collect();
     let options = LoggingOptions::from_lookup(|key| env.get(key).map(OsString::from));
     assert_eq!(options.profile, Profile::Development);
     assert_eq!(options.invalid_options, 3);
-    assert_eq!(options.effective_filter_text(), "warn,minipi=debug");
+    assert_eq!(options.effective_filter_text(), "warn,octarium=debug");
     assert!(options.directory.is_none());
 }
 
 #[test]
 fn filters_are_bounded_target_levels_not_field_or_regex_expressions() {
     let filter =
-        Filter::parse("off,minipi=info,minipi::runtime=debug,minipi::runtime::wire=off").unwrap();
-    assert!(filter.enabled("minipi::runtime", Level::Debug));
-    assert!(!filter.enabled("minipi::runtime::wire", Level::Error));
+        Filter::parse("off,octarium=info,octarium::runtime=debug,octarium::runtime::wire=off").unwrap();
+    assert!(filter.enabled("octarium::runtime", Level::Debug));
+    assert!(!filter.enabled("octarium::runtime::wire", Level::Error));
     assert!(!filter.enabled("third_party", Level::Error));
     for value in [
         "",
         "info,[span{key=value}]=trace",
-        "minipi=verbose",
+        "octarium=verbose",
         "a==info",
-        "minipi=trace",
+        "octarium=trace",
     ] {
         assert!(Filter::parse(value).is_err());
     }
@@ -43,9 +43,9 @@ fn filters_are_bounded_target_levels_not_field_or_regex_expressions() {
 #[test]
 fn environment_trace_is_timed_and_scope_values_are_finite() {
     let env: HashMap<_, _> = [
-        ("MINIPI_LOG_DIAGNOSTIC", "wire"),
-        ("MINIPI_LOG_DIAGNOSTIC_LEVEL", "trace"),
-        ("MINIPI_LOG_DIAGNOSTIC_SECONDS", "120"),
+        ("OCTARIUM_LOG_DIAGNOSTIC", "wire"),
+        ("OCTARIUM_LOG_DIAGNOSTIC_LEVEL", "trace"),
+        ("OCTARIUM_LOG_DIAGNOSTIC_SECONDS", "120"),
     ]
     .into_iter()
     .collect();
@@ -76,7 +76,7 @@ fn serde_enum_parsing_keeps_existing_json_and_environment_spellings() {
     ];
     for (input, scope, json) in scopes {
         let options = LoggingOptions::from_lookup(|key| {
-            (key == "MINIPI_LOG_DIAGNOSTIC").then(|| OsString::from(input))
+            (key == "OCTARIUM_LOG_DIAGNOSTIC").then(|| OsString::from(input))
         });
         assert_eq!(options.diagnostic.unwrap().scopes, vec![scope]);
         assert_eq!(serde_json::to_value(scope).unwrap(), json);
@@ -98,7 +98,7 @@ fn serde_enum_parsing_keeps_existing_json_and_environment_spellings() {
     assert_eq!(Level::parse("INFO"), None);
     for invalid in ["SECRET", "files_and_terminal", "wire\ntrace"] {
         let options = LoggingOptions::from_lookup(|key| {
-            (key == "MINIPI_LOG_DIAGNOSTIC").then(|| OsString::from(invalid))
+            (key == "OCTARIUM_LOG_DIAGNOSTIC").then(|| OsString::from(invalid))
         });
         assert!(options.diagnostic.is_none());
         assert_eq!(options.invalid_options, 1);

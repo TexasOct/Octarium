@@ -1,11 +1,11 @@
 use std::{path::Path, process::Command};
 
-use minipi_api::{
+use octarium_api::{
     git::{GitMutation, GitPath},
     identity::{BackendId, WorkspaceKey},
 };
-use minipi_domain::workspace::WorkspaceId;
-use minipi_git::{GitCancellation, GitController, GitOptions};
+use octarium_domain::workspace::WorkspaceId;
+use octarium_git::{GitCancellation, GitController, GitOptions};
 use tempfile::TempDir;
 
 pub(super) struct Repository {

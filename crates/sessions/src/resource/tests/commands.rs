@@ -197,7 +197,7 @@ fn replayed_history_restores_paired_labels_without_consuming_new_submissions() {
 
 #[test]
 fn live_command_inventory_replaces_atomically_and_cannot_cross_a_generation() {
-    use minipi_agent_protocol::{
+    use octarium_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentObservation,
         response::{AgentCommand, CommandInventory},
     };

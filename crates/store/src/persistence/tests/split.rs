@@ -2,8 +2,8 @@
 
 use std::{fs, path::Path};
 
-use minipi_api::BackendId;
-use minipi_domain::{
+use octarium_api::BackendId;
+use octarium_domain::{
     SessionId,
     settings::appearance::{AppearancePreference, ThemePreset},
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
@@ -108,7 +108,7 @@ fn rich_v3(root: &Path) -> (UiStateV3, WorkspaceId, ProjectId) {
 
 #[test]
 fn native_bindings_are_unique_immutable_owned_and_deleted_atomically() {
-    use minipi_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
+    use octarium_agent_protocol::{AgentKey, NativeSessionIdentity, NativeSessionRef};
 
     use crate::persistence::{BackendStateError, SessionBinding};
     let dir = tempdir().unwrap();
@@ -406,7 +406,7 @@ fn drafts_are_copied_into_the_generation_without_touching_rollback_input() {
     let paths = paths_for_metadata_store(&store);
     let drafts = DraftStore::new(dir.path().join("drafts-v1"));
 
-    let file = minipi_domain::workspace::WorkspaceFileId::new("src/main.rs").unwrap();
+    let file = octarium_domain::workspace::WorkspaceFileId::new("src/main.rs").unwrap();
     let draft = FileDraft {
         workspace_id: workspace.clone(),
         file_id: file.clone(),
@@ -442,8 +442,8 @@ fn drafts_are_copied_into_the_generation_without_touching_rollback_input() {
     let adapter = GenerationDraftStore::new(paths.clone(), "gen-one", scope);
     let loaded = crate::persistence::FilesClientPersistence::load_file(
         &adapter,
-        &minipi_api::FileKey {
-            workspace: minipi_api::WorkspaceKey {
+        &octarium_api::FileKey {
+            workspace: octarium_api::WorkspaceKey {
                 backend: backend_id(),
                 workspace: workspace.clone(),
             },
@@ -490,7 +490,7 @@ fn client_validation_rejects_order_and_snapshot_reference_errors() {
 
     // An unknown active workspace is rejected.
     let mut broken = published.client_state.clone();
-    broken.active_workspace = Some(minipi_api::WorkspaceKey {
+    broken.active_workspace = Some(octarium_api::WorkspaceKey {
         backend: backend_id(),
         workspace: WorkspaceId::parse("missing").unwrap(),
     });
@@ -550,11 +550,11 @@ fn session_and_file_draft_adapters_enforce_scoped_keys() {
     let workspace = WorkspaceId::parse("ws-one").unwrap();
     let scope = DraftScope::new(backend_id(), workspace.clone());
     let adapter = GenerationDraftStore::new(paths, "gen-one", scope.clone());
-    let file = minipi_domain::workspace::WorkspaceFileId::new("a.txt").unwrap();
+    let file = octarium_domain::workspace::WorkspaceFileId::new("a.txt").unwrap();
 
     // A key for another backend is refused without touching storage.
-    let foreign = minipi_api::FileKey {
-        workspace: minipi_api::WorkspaceKey {
+    let foreign = octarium_api::FileKey {
+        workspace: octarium_api::WorkspaceKey {
             backend: BackendId::parse("other").unwrap(),
             workspace: workspace.clone(),
         },
@@ -566,8 +566,8 @@ fn session_and_file_draft_adapters_enforce_scoped_keys() {
     ));
 
     // The scoped key round-trips a real draft.
-    let key = minipi_api::FileKey {
-        workspace: minipi_api::WorkspaceKey {
+    let key = octarium_api::FileKey {
+        workspace: octarium_api::WorkspaceKey {
             backend: backend_id(),
             workspace: workspace.clone(),
         },
@@ -606,8 +606,8 @@ fn the_client_view_inverts_the_split_owner_assignment() {
     let metadata = UiMetadataStore::new(&metadata_path);
     let drafts = DraftStore::for_metadata_path(&metadata_path);
     let source = UiStateV3 {
-        appearance: minipi_domain::settings::appearance::AppearancePreference::Dark,
-        theme_preset: minipi_domain::settings::appearance::ThemePreset::Amber,
+        appearance: octarium_domain::settings::appearance::AppearancePreference::Dark,
+        theme_preset: octarium_domain::settings::appearance::ThemePreset::Amber,
         locale_override: Some("de-DE".to_owned()),
         ..UiStateV3::default()
     };
@@ -619,7 +619,7 @@ fn the_client_view_inverts_the_split_owner_assignment() {
         draft_store: &drafts,
         paths: paths.clone(),
         generation: "gen-view".to_owned(),
-        backend_id: minipi_api::BackendId::parse("local-view").unwrap(),
+        backend_id: octarium_api::BackendId::parse("local-view").unwrap(),
     })
     .unwrap();
     let published = match outcome {

@@ -17,7 +17,7 @@
 //! hands to the stream/composer region *before* the region applies [`GUTTER`].
 
 use gpui_kit::{Pixels, px};
-pub use minipi_ui_composer::composer::{
+pub use octarium_ui_composer::composer::{
     COMPOSER_BORDER, COMPOSER_MAX_HEIGHT, COMPOSER_MAX_ROWS, COMPOSER_SIZE, COMPOSER_WRAP_RESERVE,
     GUTTER, MAX_COLUMN_WIDTH, TEXT_INSET, column, composer_input_padding, composer_toolbar_padding,
 };

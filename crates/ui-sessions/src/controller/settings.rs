@@ -5,7 +5,7 @@ impl SessionController {
     pub(crate) fn settings_intent<C: AppContext>(
         &mut self,
         id: &SessionId,
-        intent: minipi_api::commands::SettingsIntent,
+        intent: octarium_api::commands::SettingsIntent,
         cx: &mut C,
     ) {
         self.backend_settings(id, intent, cx);

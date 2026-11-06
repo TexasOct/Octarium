@@ -10,7 +10,7 @@
 
 ## 原报告持久化
 
-以下完整收录归档时存在的 `/tmp/minipi-mermaid-implementation-report.md` 与 `/tmp/minipi-mermaid-style-report.md`，保留命令、结果、来源与局限，避免关键证据只存在于临时报告。原报告中的源码位置是当轮路径/行号（部分 controls 后来迁入 tests），临时日志、PNG/SVG 与探针路径仅作历史出处，未复制产物，不保证未来仍存在；不把它们作为可定位的归档附件。
+以下完整收录归档时存在的 `/tmp/octarium-mermaid-implementation-report.md` 与 `/tmp/octarium-mermaid-style-report.md`，保留命令、结果、来源与局限，避免关键证据只存在于临时报告。原报告中的源码位置是当轮路径/行号（部分 controls 后来迁入 tests），临时日志、PNG/SVG 与探针路径仅作历史出处，未复制产物，不保证未来仍存在；不把它们作为可定位的归档附件。
 
 ---
 
@@ -48,11 +48,11 @@ Used the current checkout. No branch, commit, reset or stash. Preserved existing
 ## Critical Context
 Final validation against the working checkout:
 
-1. `cargo test -p minipi-files-ui -p minipi-text-ui -p minipi-i18n --lib --no-fail-fast --locked --offline -j1 -- --test-threads=1`: exit 0. Files 47 passed, i18n 17 passed, Text 139 passed; total 203. Authoritative clean log `/tmp/mermaid-verification.log`, exit `/tmp/mermaid-verification.exit`.
-2. `cargo check -p minipi-files-ui -p minipi-text-ui -p minipi-i18n --all-targets --locked --offline -j1`: exit 0; `/tmp/mermaid-check-final.log`. Clippy below also compiled final owner-key/test changes.
-3. `cargo clippy -p minipi-files-ui -p minipi-text-ui -p minipi-i18n --all-targets --all-features --locked --offline -j1 -- -D warnings`: exit 0; `/tmp/mermaid-clippy-final.log`. Initial unused-import warning was fixed before this run.
+1. `cargo test -p octarium-files-ui -p octarium-text-ui -p octarium-i18n --lib --no-fail-fast --locked --offline -j1 -- --test-threads=1`: exit 0. Files 47 passed, i18n 17 passed, Text 139 passed; total 203. Authoritative clean log `/tmp/mermaid-verification.log`, exit `/tmp/mermaid-verification.exit`.
+2. `cargo check -p octarium-files-ui -p octarium-text-ui -p octarium-i18n --all-targets --locked --offline -j1`: exit 0; `/tmp/mermaid-check-final.log`. Clippy below also compiled final owner-key/test changes.
+3. `cargo clippy -p octarium-files-ui -p octarium-text-ui -p octarium-i18n --all-targets --all-features --locked --offline -j1 -- -D warnings`: exit 0; `/tmp/mermaid-clippy-final.log`. Initial unused-import warning was fixed before this run.
 4. `cargo fmt --all -- --check`: exit 0; `/tmp/mermaid-fmt-final.log`.
-5. `cargo test -p minipi-ui --test native_markdown_width --test ui_architecture --locked --offline -j1 -- --test-threads=1`: exit 0; `/tmp/mermaid-regression.log`. Native CoreText width fixture completed, architecture 14 passed.
+5. `cargo test -p octarium-ui --test native_markdown_width --test ui_architecture --locked --offline -j1 -- --test-threads=1`: exit 0; `/tmp/mermaid-regression.log`. Native CoreText width fixture completed, architecture 14 passed.
 6. `git diff --check`: exit 0.
 
 Checks were scoped per README; no claim of full workspace test/clippy validation. Shared build/package locks caused waiting but did not block final execution. Dependencies emit existing future-incompatibility notices for `block` and `nix`; no current check failures.
@@ -98,17 +98,17 @@ DONE — 修复 Files Mermaid 的默认虚拟 UI 字体导致拉丁文字误用�
 
 ## Critical Context
 ### Verification
-- `MINIPI_MERMAID_ARTIFACTS=/tmp/minipi-mermaid-sans-images cargo test -p minipi-files-ui --all-targets --locked --offline -j1 -- --test-threads=1 --nocapture`：**48 passed; 0 failed**，`/tmp/minipi-mermaid-sans-tests.log`。包含 5 类 × 4 主题 × scale1/1.25/2 的实际 PNG 和字体/外观/旧请求回归。
-- 最终 `cargo fmt -p minipi-files-ui -- --check`、`cargo check -p minipi-files-ui --all-targets --locked --offline -j1`、`cargo clippy -p minipi-files-ui --all-targets --all-features --locked --offline -j1 -- -D warnings` 均 passed。日志 `/tmp/minipi-mermaid-sans-{fmt,check,clippy}.log`。依赖 block/nix future incompatibility 提示仍存在，不是当前失败。
-- 临时只读解析探针：`cargo run --manifest-path /tmp/minipi-mermaid-font-probe/Cargo.toml --offline`，通过与 renderer 相同 usvg0.47/fontdb 的默认 resolver 包装记录实际选字体，未更改其返回值。源与 SVG 位于 `/tmp/minipi-mermaid-font-probe/`；完整匹配日志 `/tmp/minipi-mermaid-font-probe.log`。
-- 原解码脚本仅将 root 指向新产物执行：20 张 PNG 解压/unfilter 后四角像素全部匹配实际 Material surface，日志 `/tmp/minipi-mermaid-sans-pixels.log`。
+- `OCTARIUM_MERMAID_ARTIFACTS=/tmp/octarium-mermaid-sans-images cargo test -p octarium-files-ui --all-targets --locked --offline -j1 -- --test-threads=1 --nocapture`：**48 passed; 0 failed**，`/tmp/octarium-mermaid-sans-tests.log`。包含 5 类 × 4 主题 × scale1/1.25/2 的实际 PNG 和字体/外观/旧请求回归。
+- 最终 `cargo fmt -p octarium-files-ui -- --check`、`cargo check -p octarium-files-ui --all-targets --locked --offline -j1`、`cargo clippy -p octarium-files-ui --all-targets --all-features --locked --offline -j1 -- -D warnings` 均 passed。日志 `/tmp/octarium-mermaid-sans-{fmt,check,clippy}.log`。依赖 block/nix future incompatibility 提示仍存在，不是当前失败。
+- 临时只读解析探针：`cargo run --manifest-path /tmp/octarium-mermaid-font-probe/Cargo.toml --offline`，通过与 renderer 相同 usvg0.47/fontdb 的默认 resolver 包装记录实际选字体，未更改其返回值。源与 SVG 位于 `/tmp/octarium-mermaid-font-probe/`；完整匹配日志 `/tmp/octarium-mermaid-font-probe.log`。
+- 原解码脚本仅将 root 指向新产物执行：20 张 PNG 解压/unfilter 后四角像素全部匹配实际 Material surface，日志 `/tmp/octarium-mermaid-sans-pixels.log`。
 - 已目视旧 `after-1-1.png` 和新 Light/Dark 时序、流程，英文无衬线，中文 sans；note/消息/actor 完整、连线和背景正常。旧/新时序均394×276，流程均126×127（scale1），几何未改变。
 ### Artifacts
-- 旧 serif 时序 `/tmp/minipi-mermaid-style-images/after-1-1.png`。
-- 新 sans 时序 `/tmp/minipi-mermaid-sans-images/after-1-1.png`（Dark）、`after-1-0.png`（Light）。
-- 新 sans 流程 `/tmp/minipi-mermaid-sans-images/after-0-1.png`（Dark）、`after-0-0.png`（Light）。
+- 旧 serif 时序 `/tmp/octarium-mermaid-style-images/after-1-1.png`。
+- 新 sans 时序 `/tmp/octarium-mermaid-sans-images/after-1-1.png`（Dark）、`after-1-0.png`（Light）。
+- 新 sans 流程 `/tmp/octarium-mermaid-sans-images/after-0-1.png`（Dark）、`after-0-0.png`（Light）。
 - 同目录包含全部5类×4主题 after PNG及SVG、before PNG与surface快照。原先产物目录保持不变。
-- 本轮开始源码备份 `/tmp/minipi-mermaid-preview-font-before.rs`；前轮报告 `/tmp/minipi-mermaid-style-report-before-font-fix.md`，其“字体fallback取决平台”结论由本报告实证修正。
+- 本轮开始源码备份 `/tmp/octarium-mermaid-preview-font-before.rs`；前轮报告 `/tmp/octarium-mermaid-style-report-before-font-fix.md`，其“字体fallback取决平台”结论由本报告实证修正。
 ### Changed/read files
 Changed: `crates/files-ui/src/editor/preview.rs` only (plus requested /tmp report/artifacts).
 Read: inherited AGENTS.md、README.md、GPUI Kit/design/coding guides相关章节、preview.rs、ui/theme/fonts.rs、renderer0.3.1 theme/render、usvg0.47 resolver、fontdb源码。没有其他 worker 冲突或范围外修复。

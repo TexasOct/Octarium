@@ -1,5 +1,5 @@
 //! Exact command interactions are observations, never output or new calls.
-use minipi_domain::session::tool::ToolPresentation;
+use octarium_domain::session::tool::ToolPresentation;
 
 use super::*;
 
@@ -127,9 +127,9 @@ impl Projection {
         }
         let mut presentation = crate::tools::presentation(item);
         presentation.state = Some(if self.returned_commands.contains(&key) {
-            minipi_domain::ActivityState::Succeeded
+            octarium_domain::ActivityState::Succeeded
         } else {
-            minipi_domain::ActivityState::Running
+            octarium_domain::ActivityState::Running
         });
         Self::enrich_terminal(&mut presentation, params);
         let tool_call_id = crate::tools::key(&self.thread, &key.0, &key.1);

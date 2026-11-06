@@ -1,6 +1,6 @@
 //! Canonical routing half of the original AppView split-stream case.
 //! UI observation waits separately exercise composition; they do not prove Applied.
-use minipi_domain::session::message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage};
+use octarium_domain::session::message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage};
 
 use super::{DecodedRecord, PiEvent, RoutedEvent, resource};
 use crate::{
@@ -36,7 +36,7 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
             assert!(matches!(
                 resource.route_runtime_event(
                     (RuntimeEvent {
-                        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                        observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: ids[index].clone(),
                         generation: 1,
                         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(event))),
@@ -51,7 +51,7 @@ fn original_split_stream_sequence_requires_each_canonical_applied_disposition() 
         assert!(matches!(
             resource.route_runtime_event(
                 (RuntimeEvent {
-                    observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                    observation: octarium_agent_protocol::AgentObservation::synthetic(),
                     session_id: ids[index].clone(),
                     generation: 1,
                     kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(

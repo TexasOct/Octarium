@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static test inventory for the MiniPi workspace.
+"""Static test inventory for the Octarium workspace.
 
 Counts test attributes and test-only files without compiling. Use it as a
 baseline for test simplification; `cargo nextest list` remains the authority

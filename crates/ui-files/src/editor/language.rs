@@ -12,8 +12,8 @@ use gpui_kit::{
     },
     div, px,
 };
-use minipi_component::selector::Choice;
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_component::selector::Choice;
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 use super::FileLanguageControl;
 

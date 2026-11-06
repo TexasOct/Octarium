@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     component::StyledExt as _, div, prelude::FluentBuilder as _,
 };
-use minipi_api::commands::{SettingsChange, SettingsIntent};
+use octarium_api::commands::{SettingsChange, SettingsIntent};
 
 use super::super::SessionPanel;
 use crate::{
@@ -62,7 +62,7 @@ impl SessionPanel {
         else {
             return;
         };
-        let value = if option.kind == minipi_domain::session::settings::SessionOptionKind::Boolean {
+        let value = if option.kind == octarium_domain::session::settings::SessionOptionKind::Boolean {
             self.text(if choice.value == "true" {
                 MessageId::SessionSettingsOn
             } else {
@@ -196,7 +196,7 @@ impl SessionPanel {
                         .flex_wrap()
                         .gap(theme::spacing::XS)
                         .child(
-                            minipi_component::controls::action("session-settings-cancel")
+                            octarium_component::controls::action("session-settings-cancel")
                                 .outline()
                                 .compact()
                                 .label(self.text(MessageId::SessionCancel))
@@ -204,7 +204,7 @@ impl SessionPanel {
                                 .on_click(cx.listener(Self::cancel_settings_click)),
                         )
                         .child(
-                            minipi_component::controls::action("session-settings-apply")
+                            octarium_component::controls::action("session-settings-apply")
                                 .outline()
                                 .compact()
                                 .label(self.text(MessageId::SessionSettingsApply))

@@ -168,7 +168,7 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
             h.backend
                 .command(Command::OpenSessionAt {
                     session: key.clone(),
-                    source: minipi_api::commands::SessionOpenSource::SavedFile(path.clone()),
+                    source: octarium_api::commands::SessionOpenSource::SavedFile(path.clone()),
                     workspace_root: h.project_root.clone(),
                 })
                 .unwrap(),
@@ -220,7 +220,7 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        use minipi_domain::session::conversation::{
+        use octarium_domain::session::conversation::{
             MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
         };
         let expected = vec![
@@ -303,8 +303,8 @@ fn discovery_executor_two_saved_sessions_own_four_opening_jobs_without_effects()
 
 fn opening_producer_outcome(
     h: &mut Harness,
-    request: &minipi_api::RequestId,
-) -> minipi_api::requests::RetainedOutcome {
+    request: &octarium_api::RequestId,
+) -> octarium_api::requests::RetainedOutcome {
     let lookup = h
         .backend
         .query(Query::RequestOutcome {
@@ -347,13 +347,13 @@ fn opening_producer_discover_busy_completes_original_and_retires_directly() {
     assert!(h.worker.state.opening.retirement_ready().unwrap());
     for _ in 0..2 {
         assert!(
-            matches!(opening_producer_outcome(&mut h, request.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+            matches!(opening_producer_outcome(&mut h, request.id()), octarium_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
         );
         h.worker.inner.pump();
     }
     opening_producer_retire(&mut h);
     assert!(
-        matches!(opening_producer_outcome(&mut h, request.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+        matches!(opening_producer_outcome(&mut h, request.id()), octarium_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
     );
 }
 
@@ -379,7 +379,7 @@ fn opening_producer_open_busy_completes_original_and_retires_directly() {
     assert!(h.worker.state.opening.retirement_ready().unwrap());
     for _ in 0..2 {
         assert!(
-            matches!(opening_producer_outcome(&mut h, request.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+            matches!(opening_producer_outcome(&mut h, request.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
         );
         h.worker.inner.pump();
     }
@@ -404,7 +404,7 @@ fn opening_producer_saved_refusal_retains_identity_and_truthful_history_error() 
     h.worker.inner.test_hold_next_saved_opening_registration();
     h.worker.inner.pump();
     assert!(
-        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(minipi_api::CommandResult::SessionOpened(opened))) if opened == key)
+        matches!(request.try_poll().unwrap(), RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionOpened(opened))) if opened == key)
     );
     assert_eq!(
         h.worker.state.sessions[&key.session]
@@ -419,7 +419,7 @@ fn opening_producer_saved_refusal_retains_identity_and_truthful_history_error() 
     assert_eq!(error.code, ErrorCode::Busy);
     assert_eq!(
         error.resource,
-        Some(Box::new(minipi_api::identity::ResourceKey::Session(
+        Some(Box::new(octarium_api::identity::ResourceKey::Session(
             key.clone()
         )))
     );
@@ -446,7 +446,7 @@ fn opening_producer_saved_refusal_retains_identity_and_truthful_history_error() 
     for _ in 0..2 {
         h.worker.inner.pump();
         assert!(
-            matches!(opening_producer_outcome(&mut h, history.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+            matches!(opening_producer_outcome(&mut h, history.id()), octarium_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
         );
     }
     assert!(h.worker.state.opening.retirement_ready().unwrap());
@@ -459,8 +459,8 @@ fn opening_producer_saved_refusal_retains_identity_and_truthful_history_error() 
 #[test]
 fn opening_producer_failed_history_refresh_retry_refusals_keep_registered_catalog() {
     for intent in [
-        minipi_api::commands::SettingsIntent::Refresh,
-        minipi_api::commands::SettingsIntent::Retry,
+        octarium_api::commands::SettingsIntent::Refresh,
+        octarium_api::commands::SettingsIntent::Retry,
     ] {
         for catalog_first in [false, true] {
             let mut h = harness();
@@ -529,13 +529,13 @@ fn opening_producer_failed_history_refresh_retry_refusals_keep_registered_catalo
                 matches!(history.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
             );
             assert!(
-                matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+                matches!(opening_producer_outcome(&mut h, refused.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
             );
             let retry = h
                 .backend
                 .command(Command::Settings {
                     session: key.clone(),
-                    intent: minipi_api::commands::SettingsIntent::Retry,
+                    intent: octarium_api::commands::SettingsIntent::Retry,
                 })
                 .unwrap();
             h.worker.inner.run_once();
@@ -558,7 +558,7 @@ fn opening_producer_failed_history_refresh_retry_refusals_keep_registered_catalo
             ));
             assert!(h.worker.inner.session_history(key.clone(), None).is_ok());
             assert!(
-                matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+                matches!(opening_producer_outcome(&mut h, refused.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
             );
             assert_eq!(fs::read(path).unwrap(), bytes);
             opening_producer_retire(&mut h);
@@ -605,7 +605,7 @@ fn opening_producer_refused_catalog_replacement_preserves_original_observers_and
             .backend
             .command(Command::Settings {
                 session: a.clone(),
-                intent: minipi_api::commands::SettingsIntent::Refresh,
+                intent: octarium_api::commands::SettingsIntent::Refresh,
             })
             .unwrap();
         h.worker.inner.run_once();
@@ -630,7 +630,7 @@ fn opening_producer_refused_catalog_replacement_preserves_original_observers_and
             .backend
             .command(Command::Settings {
                 session: a.clone(),
-                intent: minipi_api::commands::SettingsIntent::Retry,
+                intent: octarium_api::commands::SettingsIntent::Retry,
             })
             .unwrap();
         h.worker
@@ -687,10 +687,10 @@ fn opening_producer_refused_catalog_replacement_preserves_original_observers_and
         for _ in 0..2 {
             assert!(matches!(
                 opening_producer_outcome(&mut h, refresh.id()),
-                minipi_api::requests::RetainedOutcome::Command(Ok(_))
+                octarium_api::requests::RetainedOutcome::Command(Ok(_))
             ));
             assert!(
-                matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
+                matches!(opening_producer_outcome(&mut h, refused.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == ErrorCode::Busy)
             );
         }
         assert_eq!(fs::read(path_a).unwrap(), bytes_a);
@@ -732,10 +732,10 @@ fn opening_producer_refused_discovery_does_not_supersede_registered_discovery() 
     );
     assert!(matches!(
         opening_producer_outcome(&mut h, first.id()),
-        minipi_api::requests::RetainedOutcome::Query(Ok(_))
+        octarium_api::requests::RetainedOutcome::Query(Ok(_))
     ));
     assert!(
-        matches!(opening_producer_outcome(&mut h, refused.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
+        matches!(opening_producer_outcome(&mut h, refused.id()), octarium_api::requests::RetainedOutcome::Query(Err(error)) if error.code == ErrorCode::Busy)
     );
     opening_producer_retire(&mut h);
 }
@@ -784,10 +784,10 @@ fn opening_producer_poison_and_exhaustion_keep_distinct_terminal_errors() {
             ErrorCode::WorkerFailed
         );
         assert!(
-            matches!(opening_producer_outcome(&mut h, discover.id()), minipi_api::requests::RetainedOutcome::Query(Err(error)) if error.code == expected)
+            matches!(opening_producer_outcome(&mut h, discover.id()), octarium_api::requests::RetainedOutcome::Query(Err(error)) if error.code == expected)
         );
         assert!(
-            matches!(opening_producer_outcome(&mut h, open.id()), minipi_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected)
+            matches!(opening_producer_outcome(&mut h, open.id()), octarium_api::requests::RetainedOutcome::Command(Err(error)) if error.code == expected)
         );
         h.backend.begin_retirement().unwrap();
         h.worker.inner.begin_retirement();

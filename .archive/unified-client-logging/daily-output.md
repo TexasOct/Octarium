@@ -36,7 +36,7 @@ and UI text, terminal and i18n logging. Deduplicated passing tests in these comm
 The 333 passing tests include broad Logging/Pi targets; they are not a claim of
 333 distinct logging-only scenarios. Every chosen command ran at least one test;
 none had a failing test. Exact commands, exits and test summaries are retained in
-`/tmp/minipi-log-only-acceptance/results-core-ui.json`, `results-desktop.json` and
+`/tmp/octarium-log-only-acceptance/results-core-ui.json`, `results-desktop.json` and
 `results-pi-backend.json`, with per-command logs beside them and
 `logging-rustdoc.log` for the Rustdoc target. This is local/virtual/subprocess
 acceptance, not installed-provider or native cross-platform acceptance. No new
@@ -141,18 +141,18 @@ at execution, not a clean-baseline or whole-product no-regression proof.
 
 | Check | Result / receipt |
 | --- | --- |
-| Workspace all-target `cargo check` | Passed; `/tmp/minipi-daily-workspace-check-final.log` |
-| Five affected packages, all-target/all-feature Clippy with `-D warnings` | Passed after shared-context size repair; `/tmp/minipi-daily-clippy-receipt-final.log` |
-| Logging all targets | 44 passed; `/tmp/minipi-daily-full-minipi-logging.log` |
-| Pi all targets | 207 passed, 3 existing ignored; `/tmp/minipi-daily-full-minipi-pi.log` |
-| Backend all targets | 888 passed; `/tmp/minipi-daily-full-minipi-backend.log` |
-| Sessions controller scope | 199 passed, 28 existing ignored; `/tmp/minipi-daily-sessions-controller-final.log` |
-| Sessions public `retained_sessions`, `test-support` | 3 passed; `/tmp/minipi-daily-sessions-public-final.log` |
-| Latest restoration controls after uncorrelated-receipt repair | 4 passed; `/tmp/minipi-daily-restore-final.log` |
-| Actual App/Dock restoration control after that repair | 1 passed; `/tmp/minipi-daily-app-restore-final.log` |
-| App all targets | Failed: 100 passed, 3 failed in the library target; `/tmp/minipi-daily-full-ui-app.log` |
-| Sessions all targets | Incomplete: enclosing five-package command timed out at 600 seconds; no terminal result; `/tmp/minipi-daily-full-minipi-ui-sessions.log` |
-| Workspace format | Failed on concurrent non-logging source; `/tmp/minipi-daily-format-final.log`; owned logging paths were formatted separately |
+| Workspace all-target `cargo check` | Passed; `/tmp/octarium-daily-workspace-check-final.log` |
+| Five affected packages, all-target/all-feature Clippy with `-D warnings` | Passed after shared-context size repair; `/tmp/octarium-daily-clippy-receipt-final.log` |
+| Logging all targets | 44 passed; `/tmp/octarium-daily-full-octarium-logging.log` |
+| Pi all targets | 207 passed, 3 existing ignored; `/tmp/octarium-daily-full-octarium-pi.log` |
+| Backend all targets | 888 passed; `/tmp/octarium-daily-full-octarium-backend.log` |
+| Sessions controller scope | 199 passed, 28 existing ignored; `/tmp/octarium-daily-sessions-controller-final.log` |
+| Sessions public `retained_sessions`, `test-support` | 3 passed; `/tmp/octarium-daily-sessions-public-final.log` |
+| Latest restoration controls after uncorrelated-receipt repair | 4 passed; `/tmp/octarium-daily-restore-final.log` |
+| Actual App/Dock restoration control after that repair | 1 passed; `/tmp/octarium-daily-app-restore-final.log` |
+| App all targets | Failed: 100 passed, 3 failed in the library target; `/tmp/octarium-daily-full-ui-app.log` |
+| Sessions all targets | Incomplete: enclosing five-package command timed out at 600 seconds; no terminal result; `/tmp/octarium-daily-full-octarium-ui-sessions.log` |
+| Workspace format | Failed on concurrent non-logging source; `/tmp/octarium-daily-format-final.log`; owned logging paths were formatted separately |
 | Unstaged whitespace check | `git diff --check` passed |
 
 The five-package test command completed Logging, Pi and Backend before the shared

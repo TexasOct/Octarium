@@ -1,8 +1,8 @@
-# MiniPi · Quiet 工作区预览
+# Octarium · Quiet 工作区预览
 
 **正式 Quiet 入口：[index.html](index.html)。** 这是从 Quiet 重新制作的独立工作区，不加载旧 M3 外壳，也没有 Graphite／Paper／Studio 或方案切换控制台。被替代的旧预览已直接删除，不提供跳转页或归档。
 
-**Rex 方向的新版材质提案：[modern.html](modern.html)。** 保留 MiniPi 的导航、双会话、输入与辅助面板，采用紧凑标题栏与合并内容容器：会话分栏和辅助面板共用一块阅读底色，内部仅用单条细线分隔，无分栏间隙；窗口不画外框，只用阴影界定边界，外框与圆角只属于窗口，面板头不铺底色、标签浮在阅读面上。默认深色「背景模糊」。右上角叠层按钮打开窗口材质面板，可选择「不透明／透明／背景模糊」；设置 → 外观提供相同控制。外壳不透明度可调 50–95%（默认 72%），不改变文字或模糊强度。[不透明对照](modern.html?material=opaque) · [透明对照](modern.html?material=transparent) · [浅色背景模糊](modern.html?theme=light&material=blurred)。旧 `?material=glass` 链接兼容为 `blurred`。
+**Rex 方向的新版材质提案：[modern.html](modern.html)。** 保留 Octarium 的导航、双会话、输入与辅助面板，采用紧凑标题栏与合并内容容器：会话分栏和辅助面板共用一块阅读底色，内部仅用单条细线分隔，无分栏间隙；窗口不画外框，只用阴影界定边界，外框与圆角只属于窗口，面板头不铺底色、标签浮在阅读面上。默认深色「背景模糊」。右上角叠层按钮打开窗口材质面板，可选择「不透明／透明／背景模糊」；设置 → 外观提供相同控制。外壳不透明度可调 50–95%（默认 72%），不改变文字或模糊强度。[不透明对照](modern.html?material=opaque) · [透明对照](modern.html?material=transparent) · [浅色背景模糊](modern.html?theme=light&material=blurred)。旧 `?material=glass` 链接兼容为 `blurred`。
 
 背景是本地绘制的静态山景 SVG，不读取桌面壁纸。依照 [GPUI 材质能力调研](../plans/10-30-modern-ui-adoption/gpui-material-feasibility.md)，只模拟整窗背景：透明模式保留背景细节，背景模糊模式只在窗口容器使用 `backdrop-filter`；不提供逐面板模糊、模糊半径或 Liquid Glass 折射。会话与右侧辅助内容共用工作区的高不透明度底色，不再单独铺设辅助面板背景；面板头、输入和弹层使用实底，窄窗口覆盖式辅助面板也使用实底，避免内容穿透。「减少透明效果」在本页模拟不透明降级并保留所选材质，不读取系统设置；浏览器不支持模糊时同样降级为不透明。
 
@@ -16,7 +16,7 @@
 python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 ```
 
-访问 <http://127.0.0.1:4186/>。`?theme=light|dark|system` 可指定初始外观。默认浅色；右上角可立即切换明暗。设置只保存浏览器偏好，不修改 MiniPi 的原生设置。
+访问 <http://127.0.0.1:4186/>。`?theme=light|dark|system` 可指定初始外观。默认浅色；右上角可立即切换明暗。设置只保存浏览器偏好，不修改 Octarium 的原生设置。
 
 ## 左侧规划与导入预览
 
@@ -89,7 +89,7 @@ python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 先预览／勾选，再确认导入。重复项和无效项逐行说明，不混入待导入计数。
 可使用 [示例文件](planner-import.example.json) 测试本地读取；支持独立 provider 标识扩展到其他应用。
 
-**不是实际服务连接。** 四个来源使用虚构快照；本地 JSON 是 MiniPi 的标准化格式，
+**不是实际服务连接。** 四个来源使用虚构快照；本地 JSON 是 Octarium 的标准化格式，
 不是直接读取服务商原生导出。没有 OAuth、远程 API、后台同步或写回。
 JSON 文件仅在当前页面读取，最多 256 KB／100 项；刷新清除内容。
 
@@ -198,8 +198,8 @@ for file in docs/previews/*.mjs; do node --check "$file" || exit; done
 ESM 迁移后已通过本地 HTTP + Chromium 的 43 项定向断言：9 个模块实际加载，
 浅／深色 × 1440／390px 的规划、导入、报告、日历、排期与草稿保留，信息归组、
 JSON 数字词法保留和模块无全局发布。浏览器无异常、无外部请求。
-脚本、日志和截图位于 `/tmp/minipi-esm-preview.mjs`、`/tmp/minipi-esm-preview.log`
-和 `/tmp/minipi-esm-*.png`；这些检查不代替完整旧版回归或原生验收。
+脚本、日志和截图位于 `/tmp/octarium-esm-preview.mjs`、`/tmp/octarium-esm-preview.log`
+和 `/tmp/octarium-esm-*.png`；这些检查不代替完整旧版回归或原生验收。
 
 以下为此前版本的验证记录，不自动作为 ESM 迁移后的新验收。
 

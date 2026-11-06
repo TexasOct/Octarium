@@ -18,10 +18,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use minipi_component::{selector::Choice, settings::value_select};
-use minipi_i18n::message::MessageId;
-use minipi_ui_syntax::{EditorSyntax, SyntaxAppearance};
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_component::{selector::Choice, settings::value_select};
+use octarium_i18n::message::MessageId;
+use octarium_ui_syntax::{EditorSyntax, SyntaxAppearance};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 use super::SettingsView;
 use crate::SettingsIntent;
@@ -29,7 +29,7 @@ use crate::SettingsIntent;
 /// The retained preview's file identity and caption name.
 const PREVIEW_FILE: &str = "hello.rs";
 /// Five complete lines, with no trailing empty line or editor chrome.
-const SAMPLE_CODE: &str = "// A small beginning\nfn main() {\n    let message = \"Hello, MiniPi\";\n    println!(\"{}\", message);\n}";
+const SAMPLE_CODE: &str = "// A small beginning\nfn main() {\n    let message = \"Hello, Octarium\";\n    println!(\"{}\", message);\n}";
 
 // Syntect supplies resolved styles; no semantic-name lookup is needed.
 struct PreviewStyleResolver;
@@ -231,7 +231,7 @@ pub(super) fn page(
     // The caption names the palette the retained editor actually paints with:
     // the resolved display mode and the theme the registry resolved for it.
     let dark =
-        minipi_ui_theme::effective_mode(view.state.preferences().appearance, window.appearance())
+        octarium_ui_theme::effective_mode(view.state.preferences().appearance, window.appearance())
             .is_dark();
     let effective = if dark {
         selected.dark.clone()
@@ -427,7 +427,7 @@ pub(super) fn page(
                 .gap(theme::spacing::SM)
                 .pt(theme::spacing::MD)
                 .child(
-                    minipi_component::controls::action("syntax-import")
+                    octarium_component::controls::action("syntax-import")
                         .icon(IconName::Import)
                         .label(import.clone())
                         .accessibility_label(import)
@@ -463,7 +463,7 @@ pub(super) fn page(
                         }),
                 )
                 .child(
-                    minipi_component::controls::action("syntax-reload")
+                    octarium_component::controls::action("syntax-reload")
                         .icon(IconName::RefreshCw)
                         .label(reload.clone())
                         .accessibility_label(reload)

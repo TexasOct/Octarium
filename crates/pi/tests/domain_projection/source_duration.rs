@@ -1,8 +1,8 @@
 //! Producer durations are typed facts, never inferred from message adjacency.
 use std::time::Duration;
 
-use minipi_domain::{ConversationState, HistoryApplyMode, TimelineItem};
-use minipi_pi::{
+use octarium_domain::{ConversationState, HistoryApplyMode, TimelineItem};
+use octarium_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, decode_record, normalize_message},
 };
@@ -17,7 +17,7 @@ fn apply(state: &mut ConversationState, raw: Value) {
 
 #[test]
 fn source_duration_normalizes_tool_and_response_scopes_and_preserves_original() {
-    use minipi_domain::session::message::MessageDuration;
+    use octarium_domain::session::message::MessageDuration;
     for (role, expected) in [
         (
             "assistant",
@@ -64,7 +64,7 @@ fn source_duration_normalizes_tool_and_response_scopes_and_preserves_original() 
 
 #[test]
 fn source_duration_saved_append_and_live_message_paths_agree() {
-    use minipi_domain::session::message::MessageDuration;
+    use octarium_domain::session::message::MessageDuration;
     let raw = json!({"role":"toolResult","toolCallId":"call","toolName":"read","content":"exact\n  output","durationMs":17});
     let entry = json!({"type":"message","id":"result","message":raw});
     for mode in ["history", "append", "message"] {

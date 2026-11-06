@@ -20,7 +20,7 @@ fn actual_host_two_workspaces_and_none_keep_split_and_drafts_and_retire_admissio
         .join("preserved-client-draft");
     std::fs::create_dir_all(client_draft.parent().unwrap()).unwrap();
     std::fs::write(&client_draft, b"independent client draft bytes").unwrap();
-    let session = minipi_api::SessionKey {
+    let session = octarium_api::SessionKey {
         workspace: f.a.clone(),
         session: crate::domain::SessionId::new("client-only-draft"),
     };
@@ -68,14 +68,14 @@ fn actual_host_two_workspaces_and_none_keep_split_and_drafts_and_retire_admissio
     assert!(matches!(
         outcome.try_poll().unwrap(),
         RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Query(Ok(_))
+            octarium_api::requests::RetainedOutcome::Query(Ok(_))
         )))
     ));
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
         if matches!(
             subscription.try_poll().unwrap(),
-            minipi_api::SubscriptionPoll::Closed
+            octarium_api::SubscriptionPoll::Closed
         ) {
             break;
         }

@@ -4,7 +4,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, component::StyledExt as _,
     div, rems,
 };
-use minipi_domain::session::plan::PlanStepStatus;
+use octarium_domain::session::plan::PlanStepStatus;
 
 use super::SessionPanel;
 use crate::{

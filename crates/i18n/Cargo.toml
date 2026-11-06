@@ -1,13 +1,13 @@
 [package]
 edition.workspace = true
-name              = "minipi-i18n"
+name              = "octarium-i18n"
 version.workspace = true
 
 [dependencies]
 fluent-bundle.workspace  = true
 jiff.workspace           = true
-minipi-domain.workspace  = true
-minipi-logging.workspace = true
+octarium-domain.workspace  = true
+octarium-logging.workspace = true
 unic-langid.workspace    = true
 
 [dev-dependencies]

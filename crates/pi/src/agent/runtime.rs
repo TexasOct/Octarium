@@ -2,12 +2,12 @@
 //! in `commands`; physical stop/drain custody stays in the process owner.
 use std::time::Duration;
 
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AgentCommandError, AgentEnvelope, AgentEvent, AgentResponse, AgentRuntimeHost, AgentStartError,
     AgentStatus, AgentStopOutcome, ExtensionReply, ResponsePayload, SessionIntent,
     intent::ExtensionAnswer,
 };
-use minipi_domain::SessionId;
+use octarium_domain::SessionId;
 
 use super::commands::{encode_intent, operation_from_wire};
 use crate::{
@@ -112,7 +112,7 @@ pub fn normalize_response(
     let data = response.data.clone().unwrap_or(serde_json::Value::Null);
     let operation = accepted.or(response.command.as_deref());
     let selection_metadata = (operation == Some("get_state")).then(|| {
-        minipi_agent_protocol::response::SelectionMetadata {
+        octarium_agent_protocol::response::SelectionMetadata {
             session_id: data
                 .get("sessionId")
                 .and_then(serde_json::Value::as_str)
@@ -133,7 +133,7 @@ pub fn normalize_response(
             blocks: data["output"]
                 .as_str()
                 .map(|text| {
-                    vec![minipi_domain::session::message::ContentBlock::Text(
+                    vec![octarium_domain::session::message::ContentBlock::Text(
                         text.into(),
                     )]
                 })
@@ -160,7 +160,7 @@ pub fn normalize_response(
         ),
         Some("clear_queue") => {
             let clear = protocol::decode_cleared_queue(data);
-            ResponsePayload::ClearedQueue(minipi_agent_protocol::ClearedQueue {
+            ResponsePayload::ClearedQueue(octarium_agent_protocol::ClearedQueue {
                 steering: clear.steering,
                 follow_up: clear.follow_up,
             })
@@ -238,13 +238,13 @@ impl From<RuntimeEvent> for AgentEnvelope {
 }
 
 impl AgentRuntimeHost for RuntimeSupervisor {
-    fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+    fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         RuntimeSupervisor::set_logger(self, logger);
     }
-    fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
+    fn bind_session_identity(&mut self, id: &SessionId, context: octarium_logging::LogContext) {
         RuntimeSupervisor::bind_session_identity(self, id, context);
     }
-    fn set_event_ready_wake(&mut self, wake: Option<minipi_agent_protocol::AgentWake>) {
+    fn set_event_ready_wake(&mut self, wake: Option<octarium_agent_protocol::AgentWake>) {
         RuntimeSupervisor::set_event_ready_wake(self, wake);
     }
     fn status(&self, id: &SessionId) -> AgentStatus {
@@ -252,12 +252,12 @@ impl AgentRuntimeHost for RuntimeSupervisor {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, AgentStartError> {
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, AgentStartError> {
         let file = request
             .resume
             .as_ref()
-            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
+            .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
         let invalid = if request.resume.is_some() && file.is_none() {
             Some(AgentStartError::InvalidResume {
                 detail: "Pi requires a file-backed resume reference".into(),
@@ -317,7 +317,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         self.agent_pending
             .retain(|(session, live, _), _| session != &id || *live == generation);
         match self.confirm_native_start(&id, generation, file) {
-            Ok(native) => Ok(minipi_agent_protocol::AgentStartResult::new(
+            Ok(native) => Ok(octarium_agent_protocol::AgentStartResult::new(
                 generation, native,
             )),
             Err(error) => {
@@ -332,7 +332,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
         &mut self,
         id: &SessionId,
         intent: SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, AgentCommandError> {
+    ) -> Result<octarium_agent_protocol::Receipt, AgentCommandError> {
         let command = encode_intent(intent)?;
         let kind = command["type"]
             .as_str()
@@ -344,7 +344,7 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             self.agent_pending
                 .insert((id.clone(), generation, request.clone()), kind);
         }
-        Ok(minipi_agent_protocol::Receipt(request))
+        Ok(octarium_agent_protocol::Receipt(request))
     }
     fn extension_response_typed(
         &mut self,
@@ -431,10 +431,10 @@ impl AgentRuntimeHost for RuntimeSupervisor {
             })
             .collect()
     }
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
         Some(self)
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
     }
 }

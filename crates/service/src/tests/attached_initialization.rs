@@ -1,4 +1,4 @@
-use minipi_api::{
+use octarium_api::{
     CommandResult, Query, QueryResult,
     commands::{PromptMode, SettingsIntent, ThinkingChoice},
 };
@@ -6,7 +6,7 @@ use minipi_api::{
 use super::{Backend, Command, RequestPoll, effective_state, harness};
 
 fn install_reasoning_catalog(h: &mut super::Harness) {
-    let catalog = serde_json::from_value::<minipi_agent_protocol::ModelCatalog>(serde_json::json!({
+    let catalog = serde_json::from_value::<octarium_agent_protocol::ModelCatalog>(serde_json::json!({
         "models":[{"provider":"p","id":"m","name":"Model","reasoning":true}],
         "capabilities":[{"model":{"provider":"p","modelId":"m"},"levels":["low","high"],"defaultThinking":"high","continuationThinking":"low","isVirtual":false}],
         "default":{"model":{"provider":"p","modelId":"m"},"thinking":"high"}
@@ -86,7 +86,7 @@ fn first_prompt_automatically_confirms_attached_model_bound_thinking() {
     );
     assert_eq!(
         attaching.operation.unwrap().stage,
-        minipi_api::snapshots::SettingsStage::Synchronizing
+        octarium_api::snapshots::SettingsStage::Synchronizing
     );
     assert_eq!(h.command_count("get_state"), 1);
     let state = h.issued("get_state");
@@ -179,7 +179,7 @@ fn first_prompt_automatically_confirms_attached_model_bound_thinking() {
         .unwrap();
     h.worker.run_once();
     let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-        minipi_api::requests::RetainedOutcome::Command(Ok(result)),
+        octarium_api::requests::RetainedOutcome::Command(Ok(result)),
     ))) = outcome.try_poll().unwrap()
     else {
         panic!("original prompt outcome must remain delivered");
@@ -223,7 +223,7 @@ fn automatic_initialization_timeout_rejects_stale_levels_and_coalesces_retry_his
         .unwrap();
     h.worker.run_once();
     assert!(
-        matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Busy)
+        matches!(duplicate.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy)
     );
     assert_eq!(h.command_count("get_state"), 1);
     assert_eq!(
@@ -253,7 +253,7 @@ fn automatic_initialization_timeout_rejects_stale_levels_and_coalesces_retry_his
     h.worker.pump();
     assert_eq!(
         h.settings_snapshot(&key).failure.unwrap().code,
-        minipi_api::ErrorCode::SynchronizationFailed
+        octarium_api::ErrorCode::SynchronizationFailed
     );
     assert!(h.worker.state.runtime.history_pending(&key.session));
     h.worker

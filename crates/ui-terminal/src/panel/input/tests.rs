@@ -33,12 +33,12 @@ fn central_clipboard_commands_respect_terminal_scope_control_bytes_and_ime(
     use std::sync::Arc;
 
     use gpui_kit::{AppContext as _, ClipboardItem, test::TestWindowExt as _};
-    use minipi_component::shortcuts::{Platform, Shortcut};
+    use octarium_component::shortcuts::{Platform, Shortcut};
 
     use crate::{panel::TerminalPanel, test_support::Fixture};
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let runtime = Arc::new(Fixture::new());
     let supplied = runtime.clone();

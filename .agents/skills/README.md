@@ -1,7 +1,7 @@
-# GPUI Kit skills for MiniPi
+# GPUI Kit skills for Octarium
 
 This repository vendors the two official [GPUI Kit skills](https://github.com/longbridge/gpui-kit/tree/v0.7.0/skills)
-from Longbridge, matching MiniPi's locked `gpui-kit` version:
+from Longbridge, matching Octarium's locked `gpui-kit` version:
 
 | Skill | Use when |
 | --- | --- |
@@ -25,7 +25,7 @@ from Longbridge, matching MiniPi's locked `gpui-kit` version:
 
 When updating GPUI Kit, review and update both skill directories from the same
 upstream revision, preserve the license notices, and record the new tag and commit
-here. Verify examples against the resolved dependency source and current MiniPi
+here. Verify examples against the resolved dependency source and current Octarium
 code before applying them.
 
 ## Project usage
@@ -40,13 +40,13 @@ In Pi, run `/reload` after adding the skills, or start a new session. To request
 skill explicitly, use `/skill:gpui-kit` or `/skill:gpui-kit-design-guides`.
 
 Use the official skills for toolkit behavior and desktop design guidance. Use
-MiniPi's [documentation entry point](../../docs/README.md) for the relevant
+Octarium's [documentation entry point](../../docs/README.md) for the relevant
 application contract, and inspect current source for component ownership and
-lifecycle behavior. Existing MiniPi boundaries and user requirements govern
+lifecycle behavior. Existing Octarium boundaries and user requirements govern
 application changes; importing these guides does not request an architecture
 migration or a visual redesign.
 
-Reuse MiniPi's shared controls and retained state patterns before adding another
+Reuse Octarium's shared controls and retained state patterns before adding another
 implementation. Follow the relevant package checks in the [README](../../README.md).
 Headless UI integration tests provide state, focus, and layout evidence; native
 window interactions still need native verification when affected.

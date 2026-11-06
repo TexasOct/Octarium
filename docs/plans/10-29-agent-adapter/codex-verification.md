@@ -46,11 +46,11 @@ Current scoped validation:
 
 | Batch | Result | Evidence |
 | --- | --- | --- |
-| Domain, agent-protocol, Pi, Codex, UI-message, UI-sessions, UI-subagents and i18n combined suites | 1191 passed; 4 default installed controls skipped in this batch | `/tmp/minipi-hooks-owned-combined-final.log` |
-| Explicit installed Codex 0.165.0 controls, before subsequent independent catalog API edit | 4 passed; 24 unrelated tests filtered | `/tmp/minipi-hook-final-installed2.log` |
-| Related-package all-target/all-feature strict Clippy | Passed | `/tmp/minipi-hooks-owned-clippy-final.log` |
-| Full conventional workspace suite, earlier snapshot | 2804 passed, 11 failed, 4 default ignored; not a green workspace | `/tmp/minipi-hooks-final-workspace-tests.log` |
-| Follow-up for eight of those failures | 8 passed: source-state expectations, observation projection fixtures and corrected native-owner/logging fixtures | `/tmp/minipi-hook-ui-final-fixtures2.log` |
+| Domain, agent-protocol, Pi, Codex, UI-message, UI-sessions, UI-subagents and i18n combined suites | 1191 passed; 4 default installed controls skipped in this batch | `/tmp/octarium-hooks-owned-combined-final.log` |
+| Explicit installed Codex 0.165.0 controls, before subsequent independent catalog API edit | 4 passed; 24 unrelated tests filtered | `/tmp/octarium-hook-final-installed2.log` |
+| Related-package all-target/all-feature strict Clippy | Passed | `/tmp/octarium-hooks-owned-clippy-final.log` |
+| Full conventional workspace suite, earlier snapshot | 2804 passed, 11 failed, 4 default ignored; not a green workspace | `/tmp/octarium-hooks-final-workspace-tests.log` |
+| Follow-up for eight of those failures | 8 passed: source-state expectations, observation projection fixtures and corrected native-owner/logging fixtures | `/tmp/octarium-hook-ui-final-fixtures2.log` |
 | Focused read-only hook/state/settings/policy review | No concrete introduced bug found in bounded scope | Source review, not runtime acceptance |
 
 The four installed controls check returned read-only/default-write policy, live
@@ -72,11 +72,11 @@ Validation is snapshot-scoped: the 1191-test batch and related-package Clippy
 completed before the next independent catalog API change. The subsequent installed
 rerun, remaining-failure probe and workspace doctests stopped at
 `crates/codex/src/catalog.rs:128`: `error[E0063]: missing field binding in initializer
-of SavedOpening`. See `/tmp/minipi-hook-owned-installed-final.log`,
-`/tmp/minipi-hook-current-other-blockers.log` and
-`/tmp/minipi-hook-owned-doctests-final.log`. Those attempts executed no tests and do
+of SavedOpening`. See `/tmp/octarium-hook-owned-installed-final.log`,
+`/tmp/octarium-hook-current-other-blockers.log` and
+`/tmp/octarium-hook-owned-doctests-final.log`. Those attempts executed no tests and do
 not supersede or extend the earlier installed pass. A later readiness check
-(`/tmp/minipi-hooks-handoff-readiness.log`) then stopped at
+(`/tmp/octarium-hooks-handoff-readiness.log`) then stopped at
 `crates/backend/src/agents.rs:753:31`: `error[E0422]: cannot find struct, variant or
 union type SavedSessionBinding in this scope`. The moving migration was still not
 buildable at that check; neither error was bypassed or assigned a fabricated binding.
@@ -155,7 +155,7 @@ support. No capability is certified merely because its path or declaration exist
   create and resume. Resume now launches with the captured descriptor home and
   retains native initialization identity checks. The original wrong-home failure
   was reproduced before the fix; no PID-only cleanup or identity bypass was used.
-- `minipi-domain::session::tool` owns neutral presentation facts. Pi/Codex own tool
+- `octarium-domain::session::tool` owns neutral presentation facts. Pi/Codex own tool
   vocabulary, argument extraction, command facts and typed output. Generic
   `ui-message` owns category-to-layout mapping, not concrete tool lists or native
   JSON codecs. History, live partials and child streams use the same facts.
@@ -170,7 +170,7 @@ support. No capability is certified merely because its path or declaration exist
   embedded images and distinct nested metadata. Output-only function results do
   not invent a start or join key. File output chunks accumulate independently of
   patch snapshots. Successful completion retains execution output plus the final
-  diff; bounded MiniPi sidecars reattach on public hydration only to one unchanged
+  diff; bounded Octarium sidecars reattach on public hydration only to one unchanged
   native thread/turn/item record. Capacity refusal preserves active evidence for
   exact retry. Offline reopening and two public resumes preserve both channels.
 - All Pi/Codex token counts in the shared usage UI use lowercase `k`/`m` (including
@@ -187,10 +187,10 @@ support. No capability is certified merely because its path or declaration exist
   Component/theme libraries passed separately (**40 tests**); all three native
   targets and all four workspace doctests passed. External Cargo.lock entries and both
   staged/unstaged whitespace checks remain unchanged/clean.
-- Latest logs: `/tmp/minipi-agent-tool-final-{codex2,fmt2,workspace-check2,clippy2,workspace-tests2,excluded2,native-input2,native-markdown2,native-width2,doctests2}.log`.
-  Deterministic red/green logs include `/tmp/minipi-codex-home-{red,green}.log`,
-  `/tmp/minipi-codex-file-complete-{red,green}.log` and
-  `/tmp/minipi-codex-observed-budget-red.log`. They are ephemeral evidence, not
+- Latest logs: `/tmp/octarium-agent-tool-final-{codex2,fmt2,workspace-check2,clippy2,workspace-tests2,excluded2,native-input2,native-markdown2,native-width2,doctests2}.log`.
+  Deterministic red/green logs include `/tmp/octarium-codex-home-{red,green}.log`,
+  `/tmp/octarium-codex-file-complete-{red,green}.log` and
+  `/tmp/octarium-codex-observed-budget-red.log`. They are ephemeral evidence, not
   persisted user conversation data. No native Desktop/external-provider parity
   claim follows from these bounded controls.
 
@@ -255,9 +255,9 @@ support. No capability is certified merely because its path or declaration exist
   targets exited successfully, including 384 CoreText single-line checks;
   workspace doctests passed. Those targets are separate because nextest cannot
   enumerate their `harness=false` entrypoints.
-- Logs: `/tmp/minipi-codex-usage-final-{codex,fmt,workspace-check,clippy,workspace-tests,excluded-libs,native-input,native-markdown,native-width,doctests}.log`,
-  `/tmp/minipi-codex-usage-final-menu-repeat-{1,2}.log` and
-  `/tmp/minipi-codex-usage-i18n-binding.log`. Counts describe these batches, not a
+- Logs: `/tmp/octarium-codex-usage-final-{codex,fmt,workspace-check,clippy,workspace-tests,excluded-libs,native-input,native-markdown,native-width,doctests}.log`,
+  `/tmp/octarium-codex-usage-final-menu-repeat-{1,2}.log` and
+  `/tmp/octarium-codex-usage-i18n-binding.log`. Counts describe these batches, not a
   completely green workspace.
 
 ### Sources for usage and common observations
@@ -270,7 +270,7 @@ support. No capability is certified merely because its path or declaration exist
   `TokenUsage::tokens_in_context_window` returns `total_tokens` of the latest
   usage; `TokenUsageInfo` keeps that latest observation separate from cumulative
   consumption. Its CLI-specific percentage baseline is not copied into generic
-  MiniPi UI policy. These sources do not authorize invented monetary costs.
+  Octarium UI policy. These sources do not authorize invented monetary costs.
 
 ### Prior agent-boundary and observer validation
 
@@ -303,14 +303,14 @@ support. No capability is certified merely because its path or declaration exist
   deleted rather than counted as passing current capabilities.
 - Format, workspace all-target compilation, all-feature strict Clippy and both
   staged/unstaged whitespace checks passed. External lockfile records remained
-  unchanged. Logs: `/tmp/minipi-pi-facades-final-*.log` and
-  `/tmp/minipi-pi-facades-node-all-installed.log`.
+  unchanged. Logs: `/tmp/octarium-pi-facades-final-*.log` and
+  `/tmp/octarium-pi-facades-node-all-installed.log`.
 
 ### Prior failure-repair validation (historical batch)
 
 - Final conventional-harness run: **2708 passed, 1 failed, 4 default ignored** in
   212.5 seconds. The sole failure is table cross-cell drag selection, described
-  below. `minipi-component`/`minipi-ui-theme` are excluded from this nextest command
+  below. `octarium-component`/`octarium-ui-theme` are excluded from this nextest command
   because their `harness=false` native targets cannot be listed by nextest; their
   libraries ran separately: **40 passed**. All three native targets ran through
   Cargo and exited successfully, including 384 CoreText single-line checks.
@@ -346,10 +346,10 @@ support. No capability is certified merely because its path or declaration exist
   Clippy passed. External Cargo.lock records remain unchanged. Temporary debug
   instrumentation was removed.
 
-Repair logs: `/tmp/minipi-repair-final-{workspace-tests,codex-final,fmt,workspace-check,clippy}.log`,
-`/tmp/minipi-repair-{excluded-libs,native-controls,docs,added-coverage,public-observer-installed}.log`,
-`/tmp/minipi-repair-pi-evidence-required.log` and four
-`/tmp/minipi-repair-repeat-*.log` controls. Counts identify individual batches,
+Repair logs: `/tmp/octarium-repair-final-{workspace-tests,codex-final,fmt,workspace-check,clippy}.log`,
+`/tmp/octarium-repair-{excluded-libs,native-controls,docs,added-coverage,public-observer-installed}.log`,
+`/tmp/octarium-repair-pi-evidence-required.log` and four
+`/tmp/octarium-repair-repeat-*.log` controls. Counts identify individual batches,
 not an invented combined complete-workspace pass.
 
 ### Multi-agent architecture validation (prior milestone)
@@ -371,17 +371,17 @@ corrected without removing the captured-Dock-group assertion. That test and the
 two Backend failures passed isolated; concurrent-run failures remain recorded,
 not converted into a complete-suite pass.
 
-Local logs: `/tmp/minipi-multiagent-handoff-{fmt,workspace-check,clippy,contracts}.log`,
-`/tmp/minipi-multiagent-final-{ui-tests,backend-targets,affected-tests,workspace-tests}.log`,
-`/tmp/minipi-multiagent-isolated-failures.log` and
-`/tmp/minipi-multiagent-codex-regression.log`. Logs are ephemeral; named
+Local logs: `/tmp/octarium-multiagent-handoff-{fmt,workspace-check,clippy,contracts}.log`,
+`/tmp/octarium-multiagent-final-{ui-tests,backend-targets,affected-tests,workspace-tests}.log`,
+`/tmp/octarium-multiagent-isolated-failures.log` and
+`/tmp/octarium-multiagent-codex-regression.log`. Logs are ephemeral; named
 source/test boundaries and the bounded results above are the durable evidence.
 
 ## Initial-slice evidence (historical)
 
 ### Implemented scope
 
-[`minipi-codex`](../../../crates/codex/README.md) implements the neutral
+[`octarium-codex`](../../../crates/codex/README.md) implements the neutral
 profile/catalog/factory/runtime ports without a Pi or GPUI dependency. Desktop
 composition is unchanged and still selects Pi only. This is not completion of
 Codex product integration.
@@ -416,7 +416,7 @@ capability or drain proof is advertised.
 
 - Installed executable: `codex-cli 0.165.0`.
 - Exact installed schema generated using
-  `codex app-server generate-json-schema --out /tmp/minipi-codex-schema-0.165.0`.
+  `codex app-server generate-json-schema --out /tmp/octarium-codex-schema-0.165.0`.
 - Official protocol: https://developers.openai.com/codex/app-server/ .
 - Public reference: https://github.com/openai/codex/tree/main/codex-rs/app-server .
 
@@ -427,12 +427,12 @@ ACP mapping, protocol version equality gate or private Codex source hook is used
 ### Initial automated evidence (historical)
 
 ```sh
-cargo ckt -p minipi-codex --offline
-cargo nextest run -p minipi-codex --no-fail-fast --locked --offline
-cargo nextest run -p minipi-codex --test app_server --run-ignored only \
+cargo ckt -p octarium-codex --offline
+cargo nextest run -p octarium-codex --no-fail-fast --locked --offline
+cargo nextest run -p octarium-codex --test app_server --run-ignored only \
   -E 'test(installed_codex_initializes_a_read_only_ephemeral_thread)' --locked --offline
-cargo nextest run -p minipi-agent-protocol --test architecture --locked --offline
-cargo test -p minipi-codex --doc --locked --offline
+cargo nextest run -p octarium-agent-protocol --test architecture --locked --offline
+cargo test -p octarium-codex --doc --locked --offline
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked --offline
 cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
@@ -457,7 +457,7 @@ malformed frames, receipt settlement, normal tail/exit, forced stop, unsafe
 policy refusal, startup timeout, unresolved-turn Abort and pre-admission input
 bounds.
 
-Local logs: `/tmp/minipi-codex-slice1-{check,tests,installed,architecture,fmt,workspace-check,clippy,docs}.log`.
+Local logs: `/tmp/octarium-codex-slice1-{check,tests,installed,architecture,fmt,workspace-check,clippy,docs}.log`.
 These paths are convenience artifacts; source/tests and the bounded results above
 are the durable record. Existing whole-workspace UI/native/Backend test failures
 were previously diagnosed and deferred by the user. Those are not repaired or

@@ -1,7 +1,7 @@
 //! Retained presentation identity. No command or runtime authority lives here.
 use std::collections::HashSet;
 
-use minipi_domain::session::subagents::{
+use octarium_domain::session::subagents::{
     SubagentActivity, SubagentHostStep, SubagentInspection, SubagentNode, SubagentNodeKind,
     SubagentSnapshot, SubagentState,
     observation::{
@@ -211,7 +211,7 @@ pub(super) fn inventory_rows_with_tree(
         .map(|target| target.identity)
         .collect();
     if let Some(snapshot) = observed {
-        use minipi_domain::session::subagents::observation::ObservationExecution;
+        use octarium_domain::session::subagents::observation::ObservationExecution;
         for root in &snapshot.roots {
             // Async, workflow, host and uncaptured inventory stay in the full tree.
             if root.execution != Some(ObservationExecution::Foreground) {
@@ -365,7 +365,7 @@ fn presented_captures(roots: &[ObservationNode]) -> Vec<&ObservationNode> {
 }
 
 pub(super) fn adapt_inspection(inspection: &ObservationInspection) -> SubagentInspection {
-    use minipi_domain::session::subagents::{InspectionTruncated, SubagentInspectReply};
+    use octarium_domain::session::subagents::{InspectionTruncated, SubagentInspectReply};
     let reply = &inspection.reply;
     SubagentInspection {
         history: inspection.history.clone(),
@@ -396,10 +396,10 @@ pub(super) fn adapt_inspection(inspection: &ObservationInspection) -> SubagentIn
 }
 
 pub(super) fn saved_inspection(
-    detail: &minipi_domain::session::subagents::observation::ObservationSavedDetail,
+    detail: &octarium_domain::session::subagents::observation::ObservationSavedDetail,
     target: ObservationTarget,
 ) -> ObservationInspection {
-    use minipi_domain::session::subagents::observation::{
+    use octarium_domain::session::subagents::observation::{
         ObservationField, ObservationFields, ObservationInspectReply, ObservationTruncated,
     };
     ObservationInspection {
@@ -408,10 +408,10 @@ pub(super) fn saved_inspection(
         reply: ObservationInspectReply {
             stream: None,
             history: None,
-            // Saved details are MiniPi's own retained evidence, not plugin previews.
+            // Saved details are Octarium's own retained evidence, not plugin previews.
             producer: Some(InspectProducer::Capture),
             execution_error: None,
-            kind: "minipi.subagents.saved-detail".into(),
+            kind: "octarium.subagents.saved-detail".into(),
             version: 1,
             request_id: "saved-detail".into(),
             target,
@@ -577,7 +577,7 @@ pub(super) struct ChildObservables {
 }
 
 pub(super) fn child_observables(inspection: &SubagentInspection) -> ChildObservables {
-    use minipi_domain::{
+    use octarium_domain::{
         HistoryApplyMode,
         session::{history::SessionEntryKind, message::MessageRole, projection::ConversationState},
     };
@@ -624,7 +624,7 @@ pub(super) fn child_observables(inspection: &SubagentInspection) -> ChildObserva
 pub(super) fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<String> {
     match tab {
         DetailTab::Task => inspection.reply.task.clone().or_else(|| {
-            use minipi_domain::session::{history::SessionEntryKind, message::MessageRole};
+            use octarium_domain::session::{history::SessionEntryKind, message::MessageRole};
             let batch = inspection.history.as_ref()?.child_ancestry().ok()?;
             batch.entries.iter().find_map(|entry| match &entry.kind {
                 SessionEntryKind::Message(message) if message.role == MessageRole::User => {

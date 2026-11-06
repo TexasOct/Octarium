@@ -1,10 +1,10 @@
 //! Canonical session configuration. ACP IDs and category interpretation never
 //! escape this module; all projections are derived from one full snapshot.
-use minipi_agent_protocol::{
+use octarium_agent_protocol::{
     AvailableModel, ModelIdentity, SessionSettingsFacts, ThinkingLevel,
     response::{AgentCommand, CommandInventory},
 };
-use minipi_domain::session::settings::{SessionOption, SessionOptionChange, SessionOptionChoice};
+use octarium_domain::session::settings::{SessionOption, SessionOptionChange, SessionOptionChoice};
 
 use crate::protocol::schema::v1 as acp;
 

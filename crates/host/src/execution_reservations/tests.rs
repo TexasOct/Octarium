@@ -3,8 +3,8 @@ use std::{
     time::Duration,
 };
 
-use minipi_agent_protocol::RecordedSelection;
-use minipi_api::BackendId;
+use octarium_agent_protocol::RecordedSelection;
+use octarium_api::BackendId;
 
 use super::*;
 use crate::{
@@ -80,8 +80,8 @@ impl RuntimeAdapter for Adapter {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let native = crate::test_support::native_identity(&request);
         let id = request.session;
@@ -93,7 +93,7 @@ impl RuntimeAdapter for Adapter {
         let file = request
             .resume
             .as_ref()
-            .and_then(minipi_agent_protocol::NativeSessionRef::as_file);
+            .and_then(octarium_agent_protocol::NativeSessionRef::as_file);
         (|| -> anyhow::Result<u64> {
             if let Some(file) = file {
                 let raw: serde_json::Value =
@@ -112,8 +112,8 @@ impl RuntimeAdapter for Adapter {
             ));
             Ok(73)
         })()
-        .map(|generation| minipi_agent_protocol::AgentStartResult::new(generation, native))
-        .map_err(|error| minipi_agent_protocol::AgentStartError::Transport {
+        .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
+        .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
             detail: error.to_string(),
             phase: "unknown",
             reason: "unknown",
@@ -122,17 +122,17 @@ impl RuntimeAdapter for Adapter {
     fn send(
         &mut self,
         _: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         let command = crate::pi::agent::commands::encode_intent(command)?;
 
         self.trace.lock().unwrap().commands.push(command);
-        Ok(minipi_agent_protocol::Receipt::new("actual-owned-receipt"))
+        Ok(octarium_agent_protocol::Receipt::new("actual-owned-receipt"))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }

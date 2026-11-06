@@ -243,7 +243,7 @@ fn explicit_read_only_start_resume_and_unexpected_approval_remain_restricted() {
         std::fs::read(root.path().join("native-fixture-history.json")).unwrap(),
         saved
     );
-    assert!(!root.path().join(".minipi").exists());
+    assert!(!root.path().join(".octarium").exists());
 }
 
 #[test]
@@ -306,7 +306,7 @@ fn effective_write_policy_mismatches_are_refused_on_start_and_resume() {
         serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":null}}),
         serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["relative-root"]}}),
         serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["/"]}}),
-        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["/nonexistent-minipi-policy-root"]}}),
+        serde_json::json!({"sandbox":{"type":"workspaceWrite","writableRoots":["/nonexistent-octarium-policy-root"]}}),
         serde_json::json!({"approvalPolicy":"on-request"}),
         serde_json::json!({"approvalsReviewer":"auto_review"}),
         serde_json::json!({"approvalsReviewer":null}),
@@ -352,7 +352,7 @@ fn effective_write_policy_mismatches_are_refused_on_start_and_resume() {
                 saved.or_else(|| Some(br#"{"history":[],"turnCount":0}"#.to_vec())),
                 "native fixture history is unchanged on policy refusal"
             );
-            assert!(!root.path().join(".minipi").exists());
+            assert!(!root.path().join(".octarium").exists());
         }
     }
 }
@@ -369,7 +369,7 @@ fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy(
         let config_text = "approvals_reviewer = \"auto_review\"\n[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = [\"/\"]\n[analytics]\nenabled = false\n[feedback]\nenabled = false\n";
         std::fs::write(home.join("config.toml"), config_text).unwrap();
         let launcher = root.path().join("codex-isolated");
-        let native = std::env::var("MINIPI_CODEX_PATH").unwrap_or_else(|_| "codex".into());
+        let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
         let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
         std::fs::write(&launcher, format!("#!/bin/sh\nexport CODEX_HOME={}\nunset OPENAI_API_KEY CODEX_API_KEY CODEX_THREAD_ID\nexec {} \"$@\"\n", quote(home.to_str().unwrap()), quote(&native))).unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -392,7 +392,7 @@ fn installed_codex_initializes_both_explicit_read_only_and_default_write_policy(
             started.native.locator,
             NativeSessionRef::Opaque { .. }
         ));
-        assert!(!root.path().join(".minipi").exists());
+        assert!(!root.path().join(".octarium").exists());
         assert!(host.stop(&session, Duration::from_secs(2)).is_terminal());
         // Never submit a model turn. New threads need not expose resumable items.
         assert!(!started.native.session_id.0.is_empty());

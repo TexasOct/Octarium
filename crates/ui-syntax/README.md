@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`minipi-ui-syntax` owns validated syntax/theme resources, worker-local Syntect
+`octarium-ui-syntax` owns validated syntax/theme resources, worker-local Syntect
 parsing, the retained editor highlight adapter and its application resource
 service. Domain stores neutral IDs; backend admits and persists preferences.
 
@@ -66,8 +66,8 @@ See the provenance README for stable filename-based theme IDs and format limits.
 The [root README](../../README.md) owns verification commands and prerequisites:
 
 ```sh
-cargo check -p minipi-ui-syntax --all-targets --locked --offline
-cargo test -p minipi-ui-syntax --lib --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-syntax --all-targets --locked --offline
+cargo test -p octarium-ui-syntax --lib --locked --offline -- --test-threads=1
 ```
 
 ## Readonly code cache

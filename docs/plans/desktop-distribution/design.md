@@ -1,6 +1,6 @@
 # Desktop packaging and distribution proposal
 
-Status: macOS/Linux MiniPi-only packaging and runtime integration implemented;
+Status: macOS/Linux Octarium-only packaging and runtime integration implemented;
 scoped regression checks and a rebuilt macOS app/DMG passed. Native GUI/provider,
 Linux installation and credentialed signing acceptance remain pending. See the
 [implementation and validation record](implementation.md) for current evidence.
@@ -8,7 +8,7 @@ Formal macOS arm64 packaging and protected draft-only release CI are implemented
 for review; credentialed execution and native acceptance remain pending. See the
 [formal release runbook](macos-release.md).
 The proposal below is historical, superseded for this seam.
-The user subsequently selected MiniPi-only packages: no bundled Node, Pi CLI/SDK
+The user subsequently selected Octarium-only packages: no bundled Node, Pi CLI/SDK
 or plugins; use a user-managed compatible Node and Pi strictly newer than 1.2.0.
 Windows is excluded from this implementation. See the current
 [packaging runbook](packaging.md) for commands, artifacts and acceptance limits.
@@ -18,7 +18,7 @@ not establish that the current application builds or runs on all three platforms
 
 ## Objective and recommended decisions
 
-Deliver MiniPi as an installable native desktop application for macOS, Windows,
+Deliver Octarium as an installable native desktop application for macOS, Windows,
 and Linux. Keep the Rust/GPUI architecture. Use a common runtime payload contract
 and native build jobs, with different installers per platform.
 
@@ -48,9 +48,9 @@ These are recommendations, not already implemented product guarantees.
 | Finding | Evidence | Consequence |
 | --- | --- | --- |
 | Native Rust workspace, edition 2024, version 0.1.0, GPUI Kit 0.7.0 | [workspace manifest](../../../Cargo.toml) | Package a native binary, not a web frontend. Preserve Cargo.lock. |
-| Binary is `minipi-ui`; desktop crate owns startup | [desktop manifest](../../../apps/minipi-desktop/Cargo.toml), [bootstrap](../../../apps/minipi-desktop/src/composition/bootstrap.rs) | Put platform entry points and bundle lookup at desktop composition. |
+| Binary is `octarium-ui`; desktop crate owns startup | [desktop manifest](../../../apps/octarium-desktop/Cargo.toml), [bootstrap](../../../apps/octarium-desktop/src/composition/bootstrap.rs) | Put platform entry points and bundle lookup at desktop composition. |
 | No checked-in `.github` workflows or installer/updater configuration found in the inspection | [README](../../../README.md), desktop manifest | Release automation must be introduced; external infrastructure remains unknown. |
-| Pi defaults to `pi` or `MINIPI_PI_PATH` and starts with argv | [supervisor](../../../crates/pi/src/process/supervisor.rs), [RPC contract](../../spec/architecture/pi-rpc-gui-contract.md) | GUI launch cannot rely on an interactive shell PATH; retain argv-based execution. |
+| Pi defaults to `pi` or `OCTARIUM_PI_PATH` and starts with argv | [supervisor](../../../crates/pi/src/process/supervisor.rs), [RPC contract](../../spec/architecture/pi-rpc-gui-contract.md) | GUI launch cannot rely on an interactive shell PATH; retain argv-based execution. |
 | Offline catalog and history launch external Node and import SDK internal files | [offline.rs](../../../crates/pi/src/offline.rs), [offline-settings.mjs](../../../crates/pi/assets/offline-settings.mjs) | A CLI executable alone does not establish SDK availability; bundle the package tree and dependencies. |
 | SDK name is `@earendil-works/pi-coding-agent`; imports include `dist/core/*` and `pi-ai` | offline-settings.mjs | Pin and validate the entire dependency graph. Treat SDK upgrades as application compatibility changes. |
 | Non-Unix terminal environment returns an explicit unsupported error | [terminal environment](../../../crates/backend/src/terminal/environment.rs) | Windows feature parity requires real implementation and acceptance. |
@@ -86,9 +86,9 @@ oldest supported userspace and test additional named distributions before listin
 them as supported. Test both X11 and Wayland where the locked renderer supports
 them, including a normal GPU session rather than only a headless runner.
 
-Use names such as `MiniPi-<version>-macos-arm64.dmg`,
-`MiniPi-<version>-windows-x86_64-setup.exe`, and
-`MiniPi-<version>-linux-x86_64.{deb,AppImage}`. Keep the binary name `minipi-ui`;
+Use names such as `Octarium-<version>-macos-arm64.dmg`,
+`Octarium-<version>-windows-x86_64-setup.exe`, and
+`Octarium-<version>-linux-x86_64.{deb,AppImage}`. Keep the binary name `octarium-ui`;
 confirm the public app name, bundle identifier, icon set and publisher identity
 before freezing installer identities.
 
@@ -112,9 +112,9 @@ Proposed installed layouts:
 
 | Platform | Application and private runtime | Mutable state |
 | --- | --- | --- |
-| macOS | `MiniPi.app/Contents/MacOS/minipi-ui`; private runtime in conventional bundle code/resource locations, validated by signing spike | Existing `~/Library/Application Support/minipi-ui` UI data |
-| Windows | `%LOCALAPPDATA%/Programs/MiniPi/`, with private `runtime/` payload | Existing UI LOCALAPPDATA/APPDATA policy |
-| Linux DEB | `/usr/bin/minipi-ui` entry, private payload under `/usr/lib/minipi-ui/`, desktop entry/icons under standard share directories | Existing XDG data policy |
+| macOS | `Octarium.app/Contents/MacOS/octarium-ui`; private runtime in conventional bundle code/resource locations, validated by signing spike | Existing `~/Library/Application Support/octarium-ui` UI data |
+| Windows | `%LOCALAPPDATA%/Programs/Octarium/`, with private `runtime/` payload | Existing UI LOCALAPPDATA/APPDATA policy |
+| Linux DEB | `/usr/bin/octarium-ui` entry, private payload under `/usr/lib/octarium-ui/`, desktop entry/icons under standard share directories | Existing XDG data policy |
 | Linux AppImage | Relocatable AppDir with the same logical private runtime | Same XDG data policy; never write into mounted AppImage |
 
 Resolve payloads relative to the executable/bundle, never cwd. Supply absolute

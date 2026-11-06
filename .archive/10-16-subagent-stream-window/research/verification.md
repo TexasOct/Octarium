@@ -13,11 +13,11 @@ All Cargo invocations use `--locked --offline`; test invocations use `--test-thr
 
 | Command / coverage | Result | Log |
 | --- | --- | --- |
-| `cargo check -p minipi-workspace-ui --lib` | PASS; includes Sessions library | `validation/check-final.log` |
-| `cargo clippy -p minipi-workspace-ui --lib -- -D warnings` | PASS after final source edits | `validation/clippy-final.log` |
-| `cargo clippy -p minipi-sessions-ui --test subagent_stream -- -D warnings` | PASS | `validation/test-clippy.log` |
-| `cargo test -p minipi-sessions-ui --test retained_sessions --test subagent_stream` | 3 passed: two new Stream tests and one existing public composition/lifetime test | `validation/public-tests-final.log` |
-| `cargo test -p minipi-i18n --lib` | 17 passed | `validation/i18n.log` |
+| `cargo check -p octarium-workspace-ui --lib` | PASS; includes Sessions library | `validation/check-final.log` |
+| `cargo clippy -p octarium-workspace-ui --lib -- -D warnings` | PASS after final source edits | `validation/clippy-final.log` |
+| `cargo clippy -p octarium-sessions-ui --test subagent_stream -- -D warnings` | PASS | `validation/test-clippy.log` |
+| `cargo test -p octarium-sessions-ui --test retained_sessions --test subagent_stream` | 3 passed: two new Stream tests and one existing public composition/lifetime test | `validation/public-tests-final.log` |
+| `cargo test -p octarium-i18n --lib` | 17 passed | `validation/i18n.log` |
 | Explicit 12-file `rustfmt --check --edition 2024 --config skip_children=true` | PASS | `validation/fmt.log` |
 | Scoped tracked `git diff --check` | PASS | `validation/whitespace.log` |
 | Active LSP probe of new renderer/test and workspace surface/control | Four paths clean | Session tool receipt |
@@ -31,7 +31,7 @@ desktop rendering or live child delivery.
 
 ## Blocked and retained failures
 
-`cargo test -p minipi-workspace-ui --lib subagents` could not compile the extracted
+`cargo test -p octarium-workspace-ui --lib subagents` could not compile the extracted
 workspace library test target: 397 errors, including unresolved legacy
 `crate::ui::sessions::controller` / `resource` paths, private panel fields and
 old Rc/RefCell assumptions after migration to SessionsHandle. Full original

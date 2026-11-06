@@ -1,7 +1,7 @@
 //! Desktop injects blocking work; admission and cancellation stay memory-only.
 use std::sync::Arc;
 
-use minipi_api::{
+use octarium_api::{
     BackendError,
     git::{GitMutation, GitMutationReceipt, GitObservation, GitSnapshot},
 };
@@ -31,13 +31,13 @@ pub trait GitJob: Send + 'static {
 
 pub trait GitReadJob<T>: Send + 'static {
     fn cancellation(&self) -> GitCancel;
-    fn run(self: Box<Self>) -> Result<minipi_api::git::GitObservation<T>, BackendError>;
+    fn run(self: Box<Self>) -> Result<octarium_api::git::GitObservation<T>, BackendError>;
     fn into_future(
         self: Box<Self>,
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<
-                    Output = Result<minipi_api::git::GitObservation<T>, BackendError>,
+                    Output = Result<octarium_api::git::GitObservation<T>, BackendError>,
                 > + Send,
         >,
     > {
@@ -50,20 +50,20 @@ pub trait GitService: Send + Sync {
     fn prepare(&self, mutation: Option<GitMutation>) -> Box<dyn GitJob>;
     fn prepare_commit_files(
         &self,
-        _target: minipi_api::git::GitCommitTarget,
-    ) -> Result<Box<dyn GitReadJob<minipi_api::git::GitCommitChanges>>, BackendError> {
+        _target: octarium_api::git::GitCommitTarget,
+    ) -> Result<Box<dyn GitReadJob<octarium_api::git::GitCommitChanges>>, BackendError> {
         Err(BackendError::new(
-            minipi_api::ErrorCode::Unsupported,
+            octarium_api::ErrorCode::Unsupported,
             "commit inspection is unavailable",
         ))
     }
     fn prepare_commit_diff(
         &self,
-        _target: minipi_api::git::GitCommitTarget,
-        _file: minipi_api::git::GitCommitFile,
-    ) -> Result<Box<dyn GitReadJob<minipi_api::git::GitCommitDiff>>, BackendError> {
+        _target: octarium_api::git::GitCommitTarget,
+        _file: octarium_api::git::GitCommitFile,
+    ) -> Result<Box<dyn GitReadJob<octarium_api::git::GitCommitDiff>>, BackendError> {
         Err(BackendError::new(
-            minipi_api::ErrorCode::Unsupported,
+            octarium_api::ErrorCode::Unsupported,
             "commit diff is unavailable",
         ))
     }

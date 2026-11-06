@@ -1,4 +1,4 @@
-# minipi-api
+# octarium-api
 
 [Core index](../../docs/code-index/core/README.md)
 
@@ -9,7 +9,7 @@ this API.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-api`; domain and serde dependencies |
+| [Cargo.toml](Cargo.toml) | Package `octarium-api`; domain and serde dependencies |
 | [src/lib.rs](src/lib.rs) | Public module declarations and selected facade exports |
 | [Backend trait](src/backend.rs) | Shared handle, command/query admission, snapshot subscription, cancellation and typed inspection/steering producers |
 
@@ -67,13 +67,13 @@ Use the [root README](../../README.md) for command authority. Run from the
 workspace root; package-scoped checks retain the locked/offline flags:
 
 ```sh
-cargo check -p minipi-api --all-targets --locked --offline
-cargo clippy -p minipi-api --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p minipi-api --all-targets --locked --offline -- --test-threads=1
+cargo check -p octarium-api --all-targets --locked --offline
+cargo clippy -p octarium-api --all-targets --all-features --locked --offline -- -D warnings
+cargo test -p octarium-api --all-targets --locked --offline -- --test-threads=1
 ```
 
 For a public-semantics edit, the focused route is
-`cargo test -p minipi-api --test service_semantics --locked --offline -- --test-threads=1`.
+`cargo test -p octarium-api --test service_semantics --locked --offline -- --test-threads=1`.
 Formatting and combined workspace checks remain in the root README.
 
 ## Boundaries and related owners

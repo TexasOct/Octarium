@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, TestSupportExt as _, Window,
     component::StyledExt as _,
 };
-use minipi_ui_text::image::PreparedImage;
+use octarium_ui_text::image::PreparedImage;
 
 use super::RetainedEditor;
 
@@ -19,7 +19,7 @@ impl ImageState {
     pub fn render(
         &self,
         label: &str,
-        tokens: &minipi_ui_theme::MaterialTokens,
+        tokens: &octarium_ui_theme::MaterialTokens,
     ) -> gpui_kit::AnyElement {
         let content = gpui_kit::div()
             .id("file-image-preview")
@@ -102,7 +102,7 @@ impl RetainedEditor {
         let generation = self.image_generation;
         let decode = cx
             .background_executor()
-            .spawn(async move { minipi_ui_text::image::decode(&bytes) });
+            .spawn(async move { octarium_ui_text::image::decode(&bytes) });
         self.image_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = decode.await;
             let _ = this.update_in(cx, |this, _, cx| {

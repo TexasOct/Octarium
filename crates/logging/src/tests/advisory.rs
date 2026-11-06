@@ -5,7 +5,7 @@ use crate::{
 };
 
 static WARN: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Warn,
     "runtime.input.invalid",
     "Invalid input ignored",

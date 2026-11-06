@@ -7,7 +7,7 @@
 use std::{borrow::Cow, ops::Range};
 
 use gpui_kit::{App, HighlightStyle, SharedString, Window, rgb};
-use minipi_ui_syntax::ForegroundHighlights;
+use octarium_ui_syntax::ForegroundHighlights;
 
 mod contrast;
 use contrast::Appearance;

@@ -8,7 +8,7 @@ performance acceptance.**
 
 The user requested main-folder integration after the pending batch. Task-owned
 changes from `perf/memory-optimization` were applied to
-`/Users/texas/Workspace/minipi-ui` on `main`, whose HEAD remained
+`/Users/texas/Workspace/octarium-ui` on `main`, whose HEAD remained
 `9b7a7e4502f324aada999b0d51e69a00f43a1947` at this checkpoint.
 
 Scope: timer reconciliation/linear retain, batched remeasure, scoped partial-output
@@ -46,7 +46,7 @@ application and again after Cargo verification:
 
 Subsequent documentation-only updates mark integration complete and add this
 record; they do not change the tested production source. Backups and the complete
-integration patch/manifests are in `/tmp/minipi-memory-integration-20261027/`.
+integration patch/manifests are in `/tmp/octarium-memory-integration-20261027/`.
 Do not restore a whole index/worktree from these artifacts over later work.
 
 ## Main-folder checks actually executed

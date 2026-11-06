@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::WorkspaceKey;
+use octarium_api::WorkspaceKey;
 
 use crate::{
     domain::{
@@ -31,12 +31,12 @@ use crate::{
 };
 
 pub(crate) fn native_identity(
-    request: &minipi_agent_protocol::AgentLaunchRequest,
-) -> minipi_agent_protocol::NativeSessionIdentity {
-    minipi_agent_protocol::NativeSessionIdentity::new(
+    request: &octarium_agent_protocol::AgentLaunchRequest,
+) -> octarium_agent_protocol::NativeSessionIdentity {
+    octarium_agent_protocol::NativeSessionIdentity::new(
         request.session.clone(),
         request.resume.clone().unwrap_or_else(|| {
-            minipi_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
+            octarium_agent_protocol::NativeSessionRef::opaque("fixture", &request.session.0)
         }),
     )
 }
@@ -65,7 +65,7 @@ pub(crate) struct Runtime {
     pub(crate) stop_gate: Option<mpsc::Receiver<()>>,
 }
 
-impl minipi_agent_protocol::QueueCustody for Runtime {
+impl octarium_agent_protocol::QueueCustody for Runtime {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // events/held_history are owned queues, not projections of running;
         // stop does not erase them and poll drains original frames unchanged.
@@ -78,7 +78,7 @@ impl minipi_agent_protocol::QueueCustody for Runtime {
 }
 
 impl RuntimeAdapter for Runtime {
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         Some(self)
     }
     fn status(&self, id: &SessionId) -> RuntimeStatus {
@@ -102,12 +102,12 @@ impl RuntimeAdapter for Runtime {
     }
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let mut native = native_identity(&request);
         if let Some(path) = &self.trace.lock().unwrap().native_file {
-            native.locator = minipi_agent_protocol::NativeSessionRef::file(path);
+            native.locator = octarium_agent_protocol::NativeSessionRef::file(path);
         }
         let id = request.session;
         let root = request.workspace.as_path();
@@ -121,15 +121,15 @@ impl RuntimeAdapter for Runtime {
             .push((id.clone(), root.to_owned(), sessions.to_owned()));
         let generation = trace.next_generation.take().unwrap_or(41);
         trace.running.insert(id, generation);
-        Ok(minipi_agent_protocol::AgentStartResult::new(
+        Ok(octarium_agent_protocol::AgentStartResult::new(
             generation, native,
         ))
     }
     fn send(
         &mut self,
         id: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         let command = crate::pi::agent::commands::encode_intent(command)?;
 
         let mut trace = self.trace.lock().unwrap();
@@ -152,7 +152,7 @@ impl RuntimeAdapter for Runtime {
             let generation = trace.running[id];
             let raw = serde_json::json!({"type":"response","id":request,"command":kind,"success":true,"data":data});
             let response = RuntimeEvent {
-                observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                observation: octarium_agent_protocol::AgentObservation::synthetic(),
                 session_id: id.clone(),
                 generation,
                 kind: RuntimeEventKind::Record(DecodedRecord::Response(RpcResponse {
@@ -175,12 +175,12 @@ impl RuntimeAdapter for Runtime {
                     .push_back(event(id, generation, PiEvent::AgentStart));
             }
         }
-        Ok(minipi_agent_protocol::Receipt::new(request))
+        Ok(octarium_agent_protocol::Receipt::new(request))
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         Ok(())
     }
@@ -228,14 +228,14 @@ impl RuntimeAdapter for Runtime {
 
 pub(crate) fn event(id: &SessionId, generation: u64, kind: PiEvent) -> RuntimeEvent {
     RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: id.clone(),
         generation,
         kind: RuntimeEventKind::Record(DecodedRecord::Event(Box::new(kind))),
     }
 }
 
-pub(crate) fn reader() -> minipi_agent_protocol::ModelCatalogReader {
+pub(crate) fn reader() -> octarium_agent_protocol::ModelCatalogReader {
     Arc::new(|_| {
         serde_json::from_value(serde_json::json!({"models":[{"provider":"isolated","id":"model","name":"Injected","reasoning":false}],"capabilities":[],"default":{"model":{"provider":"isolated","modelId":"model"},"thinking":"off"}})).map_err(|error| error.to_string())
     })
@@ -285,7 +285,7 @@ pub(crate) fn stores() -> Stores {
     let rollback = std::fs::read(store.path()).unwrap();
     let drafts = DraftStore::for_metadata_path(store.path());
     // The activation manifest is this fixture's only store handshake; the host
-    // activation path in `minipi-host` adds logging and adoption on top.
+    // activation path in `octarium-host` adds logging and adoption on top.
     let backend_id = allocate_backend_id();
     let outcome = migrate(MigrationRequest {
         metadata_store: &store,
@@ -317,10 +317,10 @@ fn allocate_generation() -> String {
 }
 
 /// A stable local backend identity for first activation.
-fn allocate_backend_id() -> minipi_api::identity::BackendId {
+fn allocate_backend_id() -> octarium_api::identity::BackendId {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tick = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    minipi_api::identity::BackendId::parse(format!("local-fixture-{tick:x}"))
+    octarium_api::identity::BackendId::parse(format!("local-fixture-{tick:x}"))
         .expect("generated backend identity")
 }
 
@@ -339,11 +339,11 @@ pub(crate) fn log_sink_dropped(health: &serde_json::Value) -> u64 {
 /// Semantic settings fixtures; Pi decoding stays behind the implementation.
 pub(crate) fn decode_agent_model(
     value: serde_json::Value,
-) -> Result<minipi_agent_protocol::AvailableModel, String> {
+) -> Result<octarium_agent_protocol::AvailableModel, String> {
     crate::pi::protocol::decode_model(value).map(Into::into)
 }
 pub(crate) fn decode_agent_selection(
     value: serde_json::Value,
-) -> Result<minipi_agent_protocol::SessionSelection, String> {
+) -> Result<octarium_agent_protocol::SessionSelection, String> {
     crate::pi::protocol::decode_selection(value).map(Into::into)
 }

@@ -1,15 +1,15 @@
-# minipi-agents
+# octarium-agents
 
 [Core index](../../docs/code-index/core/README.md)
 
 Agent directory: which agents exist, which agent owns a durable session, and
 which project/session settings a read may use. Desktop registers the
-implementations through `minipi-agent-protocol`, so nothing here launches a
+implementations through `octarium-agent-protocol`, so nothing here launches a
 runtime, owns a PTY, writes a log record or knows about GPUI.
 
 | Entry | Purpose |
 | --- | --- |
-| [Cargo.toml](Cargo.toml) | Package `minipi-agents`; protocol, API, domain, store, logging and `serde_json` dependencies, `test-support` feature |
+| [Cargo.toml](Cargo.toml) | Package `octarium-agents`; protocol, API, domain, store, logging and `serde_json` dependencies, `test-support` feature |
 | [src/lib.rs](src/lib.rs) | `AgentDirectory` construction, workspace scoping, durable bindings, project/session catalogs and the composite host/catalog |
 | [src/test_support.rs](src/test_support.rs) | Deterministic registry fakes, fixture and trace, compiled for tests or behind `test-support` |
 | [src/tests.rs](src/tests.rs) | Directory-level admission, binding and dispatch contracts |
@@ -26,15 +26,15 @@ runtime, owns a PTY, writes a log record or knows about GPUI.
 
 ## Rules
 
-`minipi-agents` must not depend on `minipi-backend`, `minipi-store` consumers or
-any client/UI crate: the backend aliases it (`pub(crate) use minipi_agents as
+`octarium-agents` must not depend on `octarium-backend`, `octarium-store` consumers or
+any client/UI crate: the backend aliases it (`pub(crate) use octarium_agents as
 agents;`) and keeps the `crate::agents` spelling, while other consumers import
-`minipi_agents` paths directly. Bindings are durable and go through the
+`octarium_agents` paths directly. Bindings are durable and go through the
 workspace registry adapter passed in by the caller; this crate never opens a
 workspace, never persists state itself and never constructs a runtime.
 
 The fakes live behind `test-support` because the owner test that composes them
-through `LocalBackendOwner` sits one layer up in `minipi-backend`; that
+through `LocalBackendOwner` sits one layer up in `octarium-backend`; that
 dependency disappears once the owner moves to its own crate.
 
 ## Tests
@@ -50,8 +50,8 @@ dependency disappears once the owner moves to its own crate.
 Scoped commands run from the repository root:
 
 ```sh
-cargo ck -p minipi-agents
-cargo ckt -p minipi-agents
-cargo nextest run -p minipi-agents
-cargo clippy -p minipi-agents --all-targets --all-features --locked --offline -- -D warnings
+cargo ck -p octarium-agents
+cargo ckt -p octarium-agents
+cargo nextest run -p octarium-agents
+cargo clippy -p octarium-agents --all-targets --all-features --locked --offline -- -D warnings
 ```

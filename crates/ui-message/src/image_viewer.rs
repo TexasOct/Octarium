@@ -136,7 +136,7 @@ pub fn render(
                         ),
                 )
                 .child(
-                    minipi_component::controls::button("session-image-viewer-close")
+                    octarium_component::controls::button("session-image-viewer-close")
                         .outline()
                         .compact()
                         .icon(IconName::Close)

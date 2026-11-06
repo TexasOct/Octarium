@@ -305,7 +305,7 @@ pub(super) const PRESET_PALETTES: [PresetPalette; 8] = [
 ];
 
 pub(super) fn theme_set_value() -> Value {
-    serde_json::to_value(theme_set_wire()).expect("MiniPi themes serialize")
+    serde_json::to_value(theme_set_wire()).expect("Octarium themes serialize")
 }
 
 /// Build the embedded presets in their stable light-then-dark order.
@@ -320,8 +320,8 @@ pub fn theme_set_wire() -> ThemeSetWire {
         })
         .collect();
     ThemeSetWire {
-        name: "MiniPi Material 3",
-        author: "MiniPi",
+        name: "Octarium Material 3",
+        author: "Octarium",
         themes,
     }
 }

@@ -4,10 +4,10 @@
 
 Open P1 bug, reported on 2026-10-17 local time (2026-10-16 UTC). The operator reports that another main session is blocked and newly sent messages become visible only after Cancel. Bug registration and read-only diagnosis are complete. Runtime reproduction, root-cause confirmation, and repair remain open.
 
-The exact affected Pi session is `minipi-106e0fbd0-18dea262563dc6e0-1`, with saved file:
+The exact affected Pi session is `octarium-106e0fbd0-18dea262563dc6e0-1`, with saved file:
 
 ```text
-/Users/texas/.pi/agent/sessions/--Users-texas-Workspace-minipi-ui--/2026-10-15T07-11-27-798Z_minipi-106e0fbd0-18dea262563dc6e0-1.jsonl
+/Users/texas/.pi/agent/sessions/--Users-texas-Workspace-octarium-ui--/2026-10-15T07-11-27-798Z_octarium-106e0fbd0-18dea262563dc6e0-1.jsonl
 ```
 
 It is the parent of B5 continuation28, run `ad9edff6-4e32-4e73-9c6c-92fc86d83413`. The retained child session continues to append tool activity while requests for parent decisions time out. A live child and an unhealthy parent can coexist.

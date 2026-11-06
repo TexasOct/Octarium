@@ -5,8 +5,8 @@ pub(super) fn verify_wire_capture(
     records: &[Value],
     emissions: &[(
         &'static str,
-        minipi_logging::LogContext,
-        minipi_logging::EmitOutcome,
+        octarium_logging::LogContext,
+        octarium_logging::EmitOutcome,
     )],
     versions: Option<(&str, &str)>,
     oversized: bool,
@@ -36,10 +36,10 @@ pub(super) fn verify_wire_capture(
             check_fields(record, versions, oversized);
         }
         match outcome {
-            minipi_logging::EmitOutcome::Submitted => {
+            octarium_logging::EmitOutcome::Submitted => {
                 assert_eq!(present.len(), 1, "submitted missing")
             }
-            minipi_logging::EmitOutcome::NotAccepted | minipi_logging::EmitOutcome::Contended => {
+            octarium_logging::EmitOutcome::NotAccepted | octarium_logging::EmitOutcome::Contended => {
                 assert!(present.is_empty());
                 lost = true;
             }
@@ -61,9 +61,9 @@ fn check_fields(record: &Value, versions: Option<(&str, &str)>, oversized: bool)
     assert_eq!(
         record["target"],
         if record["event"] == "runtime.process.spawned" {
-            "minipi::runtime"
+            "octarium::runtime"
         } else {
-            "minipi::runtime::wire"
+            "octarium::runtime::wire"
         }
     );
     assert!(fields.is_object());
@@ -94,7 +94,7 @@ fn check_fields(record: &Value, versions: Option<(&str, &str)>, oversized: bool)
                 ("node_version", versions.map(|v| v.0)),
                 ("pi_version", versions.map(|v| v.1)),
             ] {
-                if let Some(value) = value.filter(|v| minipi_logging::is_valid_version(v)) {
+                if let Some(value) = value.filter(|v| octarium_logging::is_valid_version(v)) {
                     assert_eq!(fields[name], value);
                 } else {
                     assert!(fields.get(name).is_none());
@@ -146,18 +146,18 @@ pub(super) fn check_health(health: &Value) {
 #[test]
 fn exact_capture_verifier_validates_present_before_loss_and_rejects_nonadmission() {
     let healthy = serde_json::json!({"closed":true,"invalid_fields":0,"invalid_events":0,"oversized_records":0,"manifest_failed":false,"file_start_failed":false,"files_text":{"status":"closed","failure":"none","accepted":1,"written":1,"write_failed":0,"write_indeterminate":0,"abandoned":0,"pending":0,"in_flight":0},"files_json":{"status":"closed","failure":"none","accepted":1,"written":1,"write_failed":0,"write_indeterminate":0,"abandoned":0,"pending":0,"in_flight":0}});
-    let context = minipi_logging::LogContext::new();
-    let record = serde_json::json!({"schema_version":1,"level":"WARN","target":"minipi::runtime::wire","event":"runtime.protocol.invalid","context":context,"fields":{"count":1,"kind":"malformed","size_bytes":b"\xffPRIVATE_FRAME".len()}});
+    let context = octarium_logging::LogContext::new();
+    let record = serde_json::json!({"schema_version":1,"level":"WARN","target":"octarium::runtime::wire","event":"runtime.protocol.invalid","context":context,"fields":{"count":1,"kind":"malformed","size_bytes":b"\xffPRIVATE_FRAME".len()}});
     let emissions = vec![
         (
             "runtime.protocol.invalid",
             context.clone(),
-            minipi_logging::EmitOutcome::Submitted,
+            octarium_logging::EmitOutcome::Submitted,
         ),
         (
             "runtime.process.spawned",
             context.clone(),
-            minipi_logging::EmitOutcome::NotAccepted,
+            octarium_logging::EmitOutcome::NotAccepted,
         ),
     ];
     assert!(!verify_wire_capture(
@@ -196,12 +196,12 @@ fn exact_capture_verifier_validates_present_before_loss_and_rejects_nonadmission
             .is_err()
     );
     for outcome in [
-        minipi_logging::EmitOutcome::Filtered,
-        minipi_logging::EmitOutcome::Suppressed,
-        minipi_logging::EmitOutcome::InvalidSchema,
-        minipi_logging::EmitOutcome::Oversized,
-        minipi_logging::EmitOutcome::Closed,
-        minipi_logging::EmitOutcome::MissingScope,
+        octarium_logging::EmitOutcome::Filtered,
+        octarium_logging::EmitOutcome::Suppressed,
+        octarium_logging::EmitOutcome::InvalidSchema,
+        octarium_logging::EmitOutcome::Oversized,
+        octarium_logging::EmitOutcome::Closed,
+        octarium_logging::EmitOutcome::MissingScope,
     ] {
         let invalid = vec![("runtime.process.spawned", context.clone(), outcome)];
         assert!(

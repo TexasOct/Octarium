@@ -2,8 +2,8 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use minipi_agent_protocol::{ModelCatalogReader as OfflineReader, RecordedSelection};
-use minipi_api::{BackendError, ErrorCode};
+use octarium_agent_protocol::{ModelCatalogReader as OfflineReader, RecordedSelection};
+use octarium_api::{BackendError, ErrorCode};
 
 use super::execution::{ExecutionReservations as ScopedExecutionReservations, ReservedRuntime};
 use crate::{
@@ -18,11 +18,11 @@ use crate::{
 /// Lazy runtime construction policy retained across Host lifetimes.
 #[derive(Clone)]
 pub struct RuntimeDependencies {
-    logger: Option<minipi_logging::Logger>,
-    profile: Option<Arc<dyn minipi_agent_protocol::AgentProfile>>,
+    logger: Option<octarium_logging::Logger>,
+    profile: Option<Arc<dyn octarium_agent_protocol::AgentProfile>>,
     agents: Option<crate::agents::AgentDirectory>,
     runtime_factory: Arc<dyn Fn() -> Box<dyn RuntimeAdapter> + Send + Sync>,
-    catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
     execution_reservations: ExecutionReservations,
     reservations: Option<ScopedExecutionReservations>,
     opening_executor: Option<crate::sessions::WorkerSpawner>,
@@ -33,9 +33,9 @@ pub struct RuntimeDependencies {
 impl RuntimeDependencies {
     /// Desktop supplies all implementations; Backend owns lookup and dispatch.
     pub fn from_registry(
-        registry: minipi_agent_protocol::AgentRegistry,
-        legacy: minipi_agent_protocol::AgentKey,
-    ) -> Result<Self, minipi_agent_protocol::RegistryError> {
+        registry: octarium_agent_protocol::AgentRegistry,
+        legacy: octarium_agent_protocol::AgentKey,
+    ) -> Result<Self, octarium_agent_protocol::RegistryError> {
         let directory = crate::agents::AgentDirectory::new(registry, legacy)?;
         let factory = directory.clone();
         let mut dependencies =
@@ -49,7 +49,7 @@ impl RuntimeDependencies {
     pub(super) fn scope_agents(
         mut self,
         registry: crate::workspaces::WorkspaceRegistryAdapter,
-        workspace: minipi_api::WorkspaceKey,
+        workspace: octarium_api::WorkspaceKey,
         storage_override: Option<std::path::PathBuf>,
     ) -> Self {
         if let Some(directory) = &self.agents {
@@ -65,27 +65,27 @@ impl RuntimeDependencies {
     }
     /// Capture the three matching parts of one registered implementation.
     pub fn from_registration(
-        registration: minipi_agent_protocol::AgentRegistration,
-    ) -> Result<Self, minipi_agent_protocol::RegistryError> {
+        registration: octarium_agent_protocol::AgentRegistration,
+    ) -> Result<Self, octarium_agent_protocol::RegistryError> {
         let catalog = registration.catalog.ok_or_else(|| {
-            minipi_agent_protocol::RegistryError::NoCatalog(registration.profile.identity().key)
+            octarium_agent_protocol::RegistryError::NoCatalog(registration.profile.identity().key)
         })?;
         let factory = registration.factory;
         Ok(Self::from_catalog(move || factory.host(), catalog).with_profile(registration.profile))
     }
 
-    pub fn with_profile(mut self, profile: Arc<dyn minipi_agent_protocol::AgentProfile>) -> Self {
+    pub fn with_profile(mut self, profile: Arc<dyn octarium_agent_protocol::AgentProfile>) -> Self {
         self.profile = Some(profile);
         self
     }
-    pub fn profile(&self) -> Option<Arc<dyn minipi_agent_protocol::AgentProfile>> {
+    pub fn profile(&self) -> Option<Arc<dyn octarium_agent_protocol::AgentProfile>> {
         self.profile.clone()
     }
 
     /// Canonical composition: one catalog owns saved sources, storage and models.
     pub fn from_catalog<F>(
         runtime_factory: F,
-        catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+        catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ) -> Self
     where
         F: Fn() -> Box<dyn RuntimeAdapter> + Send + Sync + 'static,
@@ -104,7 +104,7 @@ impl RuntimeDependencies {
         }
     }
 
-    pub fn with_catalog(mut self, catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>) -> Self {
+    pub fn with_catalog(mut self, catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>) -> Self {
         self.execution_reservations = self.execution_reservations.with_policy(catalog.clone());
         self.reservations = self
             .reservations
@@ -112,21 +112,21 @@ impl RuntimeDependencies {
         self.catalog = catalog;
         self
     }
-    pub fn catalog(&self) -> Arc<dyn minipi_agent_protocol::AgentCatalog> {
+    pub fn catalog(&self) -> Arc<dyn octarium_agent_protocol::AgentCatalog> {
         self.catalog.clone()
     }
     pub fn storage_root(
         &self,
         workspace: &Path,
-    ) -> Result<std::path::PathBuf, minipi_agent_protocol::AgentCatalogError> {
+    ) -> Result<std::path::PathBuf, octarium_agent_protocol::AgentCatalogError> {
         self.catalog.storage_root(workspace)
     }
 
-    pub fn with_logger(mut self, logger: minipi_logging::Logger) -> Self {
+    pub fn with_logger(mut self, logger: octarium_logging::Logger) -> Self {
         self.logger = Some(logger);
         self
     }
-    pub fn logger(&self) -> Option<&minipi_logging::Logger> {
+    pub fn logger(&self) -> Option<&octarium_logging::Logger> {
         self.logger.as_ref()
     }
     fn make_runtime(&self) -> Box<dyn RuntimeAdapter> {
@@ -202,11 +202,11 @@ impl RuntimeDependencies {
                     }
                     let mut runtime = self.make_runtime();
                     let generation = runtime
-                        .start(minipi_agent_protocol::AgentLaunchRequest {
+                        .start(octarium_agent_protocol::AgentLaunchRequest {
                             session: owner.session().clone(),
                             workspace: project.to_path_buf(),
                             storage_root: Some(root.to_path_buf()),
-                            resume: file.map(minipi_agent_protocol::NativeSessionRef::file),
+                            resume: file.map(octarium_agent_protocol::NativeSessionRef::file),
                             selection: selection.clone(),
                         })
                         .map_err(|error| {
@@ -248,12 +248,12 @@ impl RuntimeDependencies {
                     ));
                 }
                 runtime
-                    .start(minipi_agent_protocol::AgentLaunchRequest {
+                    .start(octarium_agent_protocol::AgentLaunchRequest {
                         session: owner.session().clone(),
                         workspace: project.to_path_buf(),
                         storage_root: Some(root.to_path_buf()),
                         resume: file.map(|file| {
-                            minipi_agent_protocol::NativeSessionRef::file(file.to_path_buf())
+                            octarium_agent_protocol::NativeSessionRef::file(file.to_path_buf())
                         }),
                         selection: selection.clone(),
                     })
@@ -271,7 +271,7 @@ impl RuntimeDependencies {
         self
     }
 
-    pub(super) fn scoped_runtime(&self, service: minipi_api::ServiceId) -> BoxedRuntimeAdapter {
+    pub(super) fn scoped_runtime(&self, service: octarium_api::ServiceId) -> BoxedRuntimeAdapter {
         match &self.reservations {
             Some(reservations) => BoxedRuntimeAdapter(Box::new(ReservedRuntime::new(
                 self.make_runtime(),
@@ -300,20 +300,20 @@ mod tests;
 impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn set_permission_consumer(
         &mut self,
-        consumer: minipi_domain::session::permission::PermissionConsumer,
+        consumer: octarium_domain::session::permission::PermissionConsumer,
     ) {
         self.0.set_permission_consumer(consumer);
     }
-    fn set_logger(&mut self, logger: Option<minipi_logging::Logger>) {
+    fn set_logger(&mut self, logger: Option<octarium_logging::Logger>) {
         self.0.set_logger(logger);
     }
-    fn bind_session_identity(&mut self, id: &SessionId, context: minipi_logging::LogContext) {
+    fn bind_session_identity(&mut self, id: &SessionId, context: octarium_logging::LogContext) {
         self.0.bind_session_identity(id, context);
     }
-    fn subagents(&mut self) -> Option<&mut dyn minipi_agent_protocol::SubagentObserver> {
+    fn subagents(&mut self) -> Option<&mut dyn octarium_agent_protocol::SubagentObserver> {
         self.0.subagents()
     }
-    fn queue_custody(&mut self) -> Option<&mut dyn minipi_agent_protocol::QueueCustody> {
+    fn queue_custody(&mut self) -> Option<&mut dyn octarium_agent_protocol::QueueCustody> {
         self.0.queue_custody()
     }
 
@@ -327,8 +327,8 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
 
     fn start(
         &mut self,
-        request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         self.0.start(request)
     }
@@ -336,15 +336,15 @@ impl RuntimeAdapter for BoxedRuntimeAdapter {
     fn send(
         &mut self,
         session_id: &SessionId,
-        command: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        command: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         self.0.send(session_id, command)
     }
 
     fn extension_response_typed(
         &mut self,
         session_id: &SessionId,
-        response: minipi_agent_protocol::ExtensionReply,
+        response: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         self.0.extension_response_typed(session_id, response)
     }

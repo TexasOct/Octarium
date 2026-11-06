@@ -18,7 +18,7 @@ fn returned_result_enters_the_stream_completed_with_its_actual_content() {
             output
         };
         assert!(events.iter().any(|event| matches!(event,
-            SessionEvent::ToolEnd { state: minipi_domain::ActivityState::Succeeded, result, execution_duration: None, .. }
+            SessionEvent::ToolEnd { state: octarium_domain::ActivityState::Succeeded, result, execution_duration: None, .. }
                 if result["content"] == expected
         )), "the returned result must carry its own content and completion state: {events:?}");
         assert!(
@@ -34,7 +34,7 @@ fn returned_result_enters_the_stream_completed_with_its_actual_content() {
 #[test]
 fn returned_command_invocation_finishes_before_its_background_process() {
     let mut p = projection();
-    let mut state = minipi_domain::ConversationState::default();
+    let mut state = octarium_domain::ConversationState::default();
     let start = json!({"threadId":"thread","turnId":"turn","item":{"id":"call","type":"commandExecution","command":"sleep 12; printf done","status":"inProgress","processId":"42"}});
     for event in p.notification("item/started", &start).unwrap() {
         state.apply(event);
@@ -47,7 +47,7 @@ fn returned_command_invocation_finishes_before_its_background_process() {
         events.iter().any(|event| matches!(
             event,
             SessionEvent::ToolEnd {
-                state: minipi_domain::ActivityState::Succeeded,
+                state: octarium_domain::ActivityState::Succeeded,
                 execution_duration: None,
                 ..
             }
@@ -59,7 +59,7 @@ fn returned_command_invocation_finishes_before_its_background_process() {
     }
     assert_eq!(
         state.activities.values().next().unwrap().state,
-        minipi_domain::ActivityState::Succeeded
+        octarium_domain::ActivityState::Succeeded
     );
     assert_eq!(p.items.len(), 1, "retain the background process owner");
     assert!(
@@ -81,10 +81,10 @@ fn returned_command_invocation_finishes_before_its_background_process() {
         state.apply(event);
     }
     let activity = state.activities.values().next().unwrap();
-    assert_eq!(activity.state, minipi_domain::ActivityState::Succeeded);
+    assert_eq!(activity.state, octarium_domain::ActivityState::Succeeded);
     assert_eq!(
         activity.presentation.as_ref().unwrap().state,
-        Some(minipi_domain::ActivityState::Succeeded)
+        Some(octarium_domain::ActivityState::Succeeded)
     );
     for event in p
         .notification(
@@ -113,7 +113,7 @@ fn returned_command_invocation_finishes_before_its_background_process() {
     assert_eq!(state.activities.len(), 1);
     assert_eq!(
         state.activities.values().next().unwrap().state,
-        minipi_domain::ActivityState::Failed
+        octarium_domain::ActivityState::Failed
     );
     assert!(p.items.is_empty());
     assert_eq!(p.active_bytes, 0);
@@ -157,7 +157,7 @@ fn raw_output_receipts_require_the_exact_observed_command_owner() {
 #[test]
 fn terminal_interactions_update_the_original_command_without_changing_input_or_output() {
     let mut p = projection();
-    let mut state = minipi_domain::ConversationState::default();
+    let mut state = octarium_domain::ConversationState::default();
     let start = json!({"threadId":"thread","turnId":"turn","item":{"id":"command","type":"commandExecution","command":"original","cwd":"/fixture","source":"unifiedExecStartup","processId":"42","status":"inProgress"}});
     for event in p.notification("item/started", &start).unwrap() {
         state.apply(event);
@@ -200,7 +200,7 @@ fn terminal_interactions_update_the_original_command_without_changing_input_or_o
             activity.output.as_ref().unwrap(),
             &[ContentBlock::Text("actual output".into())]
         );
-        assert_eq!(activity.state, minipi_domain::ActivityState::Running);
+        assert_eq!(activity.state, octarium_domain::ActivityState::Running);
         let facts = activity.presentation.as_ref().unwrap();
         assert_eq!(facts.command.as_deref(), Some("original"));
         assert_eq!(
@@ -231,7 +231,7 @@ fn terminal_interactions_update_the_original_command_without_changing_input_or_o
     }
     assert_eq!(state.activities.len(), 1);
     let activity = state.activities.values().next().unwrap();
-    assert_eq!(activity.state, minipi_domain::ActivityState::Succeeded);
+    assert_eq!(activity.state, octarium_domain::ActivityState::Succeeded);
     assert_eq!(
         activity
             .presentation
@@ -320,12 +320,12 @@ fn terminal_identity_and_payload_bounds_fail_without_mutating_the_command() {
 #[test]
 fn cross_turn_stdin_preserves_original_command_and_late_terminal_receipt() {
     for (status, exit, expected) in [
-        ("completed", 0, minipi_domain::ActivityState::Succeeded),
-        ("failed", 1, minipi_domain::ActivityState::Failed),
-        ("declined", 0, minipi_domain::ActivityState::Cancelled),
+        ("completed", 0, octarium_domain::ActivityState::Succeeded),
+        ("failed", 1, octarium_domain::ActivityState::Failed),
+        ("declined", 0, octarium_domain::ActivityState::Cancelled),
     ] {
         let mut p = projection();
-        let mut state = minipi_domain::ConversationState::default();
+        let mut state = octarium_domain::ConversationState::default();
         let start = json!({"threadId":"thread","turnId":"original","item":{"id":"command","type":"commandExecution","command":"original invocation","processId":"42","status":"inProgress"}});
         for event in p.notification("item/started", &start).unwrap() {
             state.apply(event);
@@ -341,7 +341,7 @@ fn cross_turn_stdin_preserves_original_command_and_late_terminal_receipt() {
         }
         assert_eq!(
             state.activities.values().next().unwrap().state,
-            minipi_domain::ActivityState::Running
+            octarium_domain::ActivityState::Running
         );
         p.notification(
             "turn/started",
@@ -481,7 +481,7 @@ fn cross_turn_stdin_requires_unique_exact_item_and_bound_process() {
 #[test]
 fn write_stdin_failure_diagnostic_does_not_supply_a_command_completion_receipt() {
     let mut p = projection();
-    let mut state = minipi_domain::ConversationState::default();
+    let mut state = octarium_domain::ConversationState::default();
     for event in p.notification("item/started", &json!({"threadId":"thread","turnId":"turn","item":{"id":"command","type":"commandExecution","command":"original","processId":"42","status":"inProgress"}})).unwrap() { state.apply(event); }
     for event in p
         .notification(
@@ -503,7 +503,7 @@ fn write_stdin_failure_diagnostic_does_not_supply_a_command_completion_receipt()
     }
     assert_eq!(
         state.activities.values().next().unwrap().state,
-        minipi_domain::ActivityState::Running
+        octarium_domain::ActivityState::Running
     );
     assert!(p.history(None).unwrap().entries.is_empty());
     assert!(p.items.contains_key(&("turn".into(), "command".into())));
@@ -563,7 +563,7 @@ fn cross_turn_stdin_uses_first_bound_handle_and_preserves_evidence_on_capacity_r
 #[test]
 fn first_cross_turn_stdin_after_completion_uses_original_start_process_binding() {
     let mut p = projection();
-    let mut state = minipi_domain::ConversationState::default();
+    let mut state = octarium_domain::ConversationState::default();
     for event in p.notification("item/started", &json!({"threadId":"thread","turnId":"original","item":{"id":"command","type":"commandExecution","command":"original","processId":"42","status":"inProgress"}})).unwrap() { state.apply(event); }
     p.notification(
         "turn/completed",
@@ -607,7 +607,7 @@ fn first_cross_turn_stdin_after_completion_uses_original_start_process_binding()
     assert_eq!(state.activities.len(), 1);
     assert_eq!(
         state.activities.values().next().unwrap().state,
-        minipi_domain::ActivityState::Succeeded
+        octarium_domain::ActivityState::Succeeded
     );
     let mut wrong = poll.clone();
     wrong["processId"] = json!("wrong");

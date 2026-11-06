@@ -10,12 +10,12 @@ use gpui_kit::{
     div,
     test::TestWindowExt as _,
 };
-use minipi_domain::workspace::decode_panel_payload;
-use minipi_store::{
+use octarium_domain::workspace::decode_panel_payload;
+use octarium_store::{
     files::WorkspaceService,
     workspaces::dock::{WorkspaceSnapshot, WorkspaceSnapshotAdapter},
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     CloseRequest, CloseResolution, DockHost, PanelKey, PanelKind, PanelPresentation,
     PanelRegistration, PanelRegistry, RestoreOutcome, RestoreRequest, dock_from_gpui,
 };
@@ -58,17 +58,17 @@ fn registry() -> PanelRegistry {
 fn with_codec(mut registry: PanelRegistry) -> PanelRegistry {
     registry
         .register_kind(
-            PanelKind::new("minipi.sample.v1").unwrap(),
+            PanelKind::new("octarium.sample.v1").unwrap(),
             "Sample",
             |scope, value| {
                 decode_panel_payload(value).map_err(|e| e.to_string())?;
                 PanelKey::new(
                     scope,
-                    PanelKind::new("minipi.sample.v1")?,
+                    PanelKind::new("octarium.sample.v1")?,
                     value["id"].as_str().ok_or("missing id")?,
                 )
             },
-            |key| Ok(serde_json::json!({"kind":"minipi.sample.v1","id":key.id()})),
+            |key| Ok(serde_json::json!({"kind":"octarium.sample.v1","id":key.id()})),
         )
         .unwrap();
     registry
@@ -88,7 +88,7 @@ fn pending_factory(
 ) -> PanelRegistry {
     registry
         .register_factory(
-            &PanelKind::new("minipi.sample.v1").unwrap(),
+            &PanelKind::new("octarium.sample.v1").unwrap(),
             move |request, _, _| {
                 events.lock().unwrap().push(request);
                 RestoreOutcome::Pending
@@ -119,7 +119,7 @@ fn full_validation_precedes_ready_pending_and_live_adoption(cx: &mut TestAppCont
         let events = requests.clone();
         registry
             .register_factory(
-                &PanelKind::new("minipi.sample.v1").unwrap(),
+                &PanelKind::new("octarium.sample.v1").unwrap(),
                 move |request, _, cx| {
                     events.lock().unwrap().push(request.clone());
                     if request.key().id() == "ready" {
@@ -228,7 +228,7 @@ fn canonical_and_duplicate_rejection_invoke_no_factory(cx: &mut TestAppContext) 
     cx.update(|window, cx| {
         let mut registry = registry();
         let count = calls.clone();
-        let kind = PanelKind::new("minipi.sample.v1").unwrap();
+        let kind = PanelKind::new("octarium.sample.v1").unwrap();
         registry
             .register_factory(&kind, move |_, _, _| {
                 count.fetch_add(1, Ordering::Relaxed);
@@ -286,7 +286,7 @@ fn settled_failure_retry_and_close_keep_original_completion_fences(cx: &mut Test
         let events = requests.clone();
         registry
             .register_factory(
-                &PanelKind::new("minipi.sample.v1").unwrap(),
+                &PanelKind::new("octarium.sample.v1").unwrap(),
                 move |request, _, _| {
                     let mut events = events.lock().unwrap();
                     let first = events.is_empty();
@@ -472,7 +472,7 @@ fn synchronous_rejections_survive_later_factory_admission_failure(cx: &mut TestA
         let count = calls.clone();
         registry
             .register_factory(
-                &PanelKind::new("minipi.sample.v1").unwrap(),
+                &PanelKind::new("octarium.sample.v1").unwrap(),
                 move |request, window, cx| {
                     count.fetch_add(1, Ordering::Relaxed);
                     let (page, registration) = content(&request, cx);

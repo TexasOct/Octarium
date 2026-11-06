@@ -1,7 +1,7 @@
 //! Off-thread captured-source validation; no canonical session registration.
 use std::path::PathBuf;
 
-use minipi_api::history_preview::{
+use octarium_api::history_preview::{
     RecordedHistorySelection, SessionHistoryPreview, SessionHistoryPreviewSource,
 };
 
@@ -14,7 +14,7 @@ pub(super) fn read_preview(
     source: PathBuf,
     session_root: PathBuf,
     workspace_root: PathBuf,
-    catalog: Arc<dyn minipi_agent_protocol::AgentCatalog>,
+    catalog: Arc<dyn octarium_agent_protocol::AgentCatalog>,
     policy: HistoryPreviewPolicy,
 ) -> Result<QueryResult, BackendError> {
     let relative = source.strip_prefix(&session_root).map_err(|_| {
@@ -35,11 +35,11 @@ pub(super) fn read_preview(
     let native = catalog.native_ref(&workspace_root, &path).ok_or_else(|| {
         BackendError::new(ErrorCode::Unsupported, "history source is unsupported")
     })?;
-    let map_catalog_error = |error: minipi_agent_protocol::AgentCatalogError| {
+    let map_catalog_error = |error: octarium_agent_protocol::AgentCatalogError| {
         let code = match &error {
-            minipi_agent_protocol::AgentCatalogError::Denied { .. } => ErrorCode::Denied,
-            minipi_agent_protocol::AgentCatalogError::Unsupported
-            | minipi_agent_protocol::AgentCatalogError::UnsupportedFormat { .. } => {
+            octarium_agent_protocol::AgentCatalogError::Denied { .. } => ErrorCode::Denied,
+            octarium_agent_protocol::AgentCatalogError::Unsupported
+            | octarium_agent_protocol::AgentCatalogError::UnsupportedFormat { .. } => {
                 ErrorCode::Unsupported
             }
             _ => ErrorCode::ReadFailed,
@@ -71,7 +71,7 @@ pub(super) fn read_preview(
     conversation.subagent_observation = (*saved.observation).clone();
     let conversation = Box::new(crate::domain::ConversationSnapshot::from(&conversation));
     let model =
-        |identity: minipi_agent_protocol::ModelIdentity| minipi_api::commands::ModelChoice {
+        |identity: octarium_agent_protocol::ModelIdentity| octarium_api::commands::ModelChoice {
             provider: identity.provider,
             id: identity.id,
         };
@@ -91,7 +91,7 @@ pub(super) fn read_preview(
                 thinking: saved
                     .selection
                     .thinking
-                    .map(|level| minipi_api::commands::ThinkingChoice(level.as_str().into())),
+                    .map(|level| octarium_api::commands::ThinkingChoice(level.as_str().into())),
                 preceding_model_change: saved.selection.preceding_model_change.map(model),
                 has_messages: saved.selection.has_messages,
             },

@@ -5,7 +5,7 @@
 逐项标注预览契约、生产实现位置和两者差异；浏览器通过不代表原生 GPUI 验收。
 
 - 预览：单文件，内联 CSS / JS / SVG，无构建、无外部请求。
-- Git 相关条目对应另一 worktree `minipi-ui-git-files-ui`（分支 `feat/git-files-ui`）；
+- Git 相关条目对应另一 worktree `octarium-ui-git-files-ui`（分支 `feat/git-files-ui`）；
   本 checkout 的生产源码尚未合入这些文件，其余条目仍对应当前 `main`。
 - 生产依据：`crates/ui-theme`、`ui-component`、`ui-composer`、`ui-sessions`、
   `ui-shell`、`ui-files`、`ui-subagents`、`ui-settings` 及其 README 与
@@ -19,7 +19,7 @@
 
 ## Rex 材质迭代 · 2026-11-04
 
-- 保留 MiniPi 的工作区、双会话、标签、草稿、队列和辅助面板，不复制 Rex 的终端内容或品牌。
+- 保留 Octarium 的工作区、双会话、标签、草稿、队列和辅助面板，不复制 Rex 的终端内容或品牌。
 - 采用中性石墨色、41px 窗口栏、38px 面板头（15px 默认字号）。窗口不画外框，只以阴影界定边界；工作区采用合并内容容器：会话与辅助面板共用一块阅读底色，内部零间隙、单条细线分隔；外框与圆角只属于窗口，工作区容器自身无边框、无圆角、无阴影。
 - 面板头与场景页头不铺底色，标签直接浮在阅读面上：未选中标签只有文字，选中标签用 `--raised` 浅底与 6px 圆角；搜索、选择器、次级按钮等外壳控件默认无填充，悬停才浮出浅底，强调色只用于运行状态点、选中工作区的 2px 内嵌竖条与外框聚焦环。
 - 按 [GPUI 能力调研](../plans/10-30-modern-ui-adoption/gpui-material-feasibility.md) 收敛为三档整窗背景：`?material=opaque|transparent|blurred`；默认 `blurred`，旧 `glass` 链接兼容为 `blurred`。透明保留背景细节，背景模糊柔化整窗后方；不模拟逐面板模糊、模糊半径或 Liquid Glass 折射。
@@ -32,7 +32,7 @@
 ## 0. 映射基线（历史生产校对，非本轮重新验收）
 
 - 生产基线：`main` 为 `3cdeb61`；Git 适配在独立 worktree
-  `/Users/texas/Workspace/minipi-ui-git-files-ui`，分支 `feat/git-files-ui`，
+  `/Users/texas/Workspace/octarium-ui-git-files-ui`，分支 `feat/git-files-ui`，
   HEAD `4dea515`。
 - 路径存在性：本表 40 条生产路径中 37 条在当前 checkout，3 条属于 Git
   worktree（`ui-files/src/git.rs`、`ui-files/src/git/`、`ui-files/src/git/context.rs`）。
@@ -88,7 +88,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | `--surface`（不透明） | `#fbfcf8` | `#121413` | `surface` / `surface_container_low` | ◐ 通透阅读面保持高不透明度 |
 | `--chrome`（不透明） | `#fafafa` | `#1e211f` | `surface_container_high` | ◐ 面板头保持实底，独立于可调外壳 |
 | `--inset` | `#f2f2f7` | `#272b28` | `surface_container` | ✅ 实底控件与弹层 |
-| `--accent` | `#0066cc` | `#9bbfe0` | `primary`（来自主题 preset） | ◐ 深色低饱和蓝；保留 MiniPi 强调色语言 |
+| `--accent` | `#0066cc` | `#9bbfe0` | `primary`（来自主题 preset） | ◐ 深色低饱和蓝；保留 Octarium 强调色语言 |
 | `--success` / `--warning` / `--danger` | `#226a34` / `#8a5a00` / `#b93830` | `#9bc79d` / `#e0b25a` / `#ff9993` | `success` / `warning` / `error` | ◐ 只用于状态；旧版不透明对比度证据不覆盖新材质 |
 | `--line` / `--soft-line` / `--input-line` | 三档灰 | 三档灰 | `outline_variant` / `outline` / `input` | ◐ 预览多一档细分 |
 | 圆角 `--r-small/medium/large` | 5 / 7.5 / 10px | 同左 | `shape`：4 / 6 / 8 / 10 / 12 | ◐ 默认 15px 字号下更紧凑 |
@@ -304,29 +304,29 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 ### 2026-11-05 · 通透外壳的完整外观重构
 - 方向：中性石墨色替代偏绿的暖灰，去掉窗口外框，只留一层抬升阴影；面板头、辅助面板头、场景页头取消底色，标签、`+`、`⋯`、面包屑导航与材质入口全部浮在阅读面上。未选中标签只有文字，选中标签用 `--raised` 与 6px 圆角；搜索、模型／思考触发器、辅助面板选择器等外壳控件默认透明、悬停才浮出浅底。选中工作区加 2px 强调色内嵌竖条与悬停浅底；运行中会话的选中标签状态点做 2.4s 呼吸，`prefers-reduced-motion` 下自动关闭。输入框提为 13.5px 圆角、4.4rem 文本区与轻投影，工具行透明，模型与思考触发器统一为无填充。
 - 未改变内容区行为：DOM 标识、标签切换、草稿／滚动／模型保留、队列、附件、场景克隆、材质对话框、键盘与 Escape 回焦都保持原状；仅样式与几何变化。
-- 浏览器检查 **1084 项通过**（外壳断言改为“窗口无外框、面板头透明、选中标签是唯一 chrome 填充、控件保持实底”，几何 41.25／37.5px），输入区 **103 项通过**（新增 109.5px 输入框／66px 文本区／13.5px 圆角／非内嵌投影、透明面板头、无填充触发器），均无运行时与资源错误；报告 `/tmp/minipi-merged-workspace-check-report.json`、`/tmp/minipi-composer-style-check-report.json`。
+- 浏览器检查 **1084 项通过**（外壳断言改为“窗口无外框、面板头透明、选中标签是唯一 chrome 填充、控件保持实底”，几何 41.25／37.5px），输入区 **103 项通过**（新增 109.5px 输入框／66px 文本区／13.5px 圆角／非内嵌投影、透明面板头、无填充触发器），均无运行时与资源错误；报告 `/tmp/octarium-merged-workspace-check-report.json`、`/tmp/octarium-composer-style-check-report.json`。
 - 深浅色 390／900／1200px 截图核对：窗口边界由阴影承担，浅色下仍可辨；无标签裁切、无控件重叠、无阴影截断。截图只证明浏览器预览。
 - 语法检查通过（内联脚本与 9 个 `.mjs`），`git diff --check` 通过；LSP 仅剩既有的 Safari 输入法 `keyCode === 229` 告警。
 
 ### 2026-11-05 · 样式元素简化
 - 窗口成为唯一外框：`.application` 使用 `1px var(--line)` 与 16px 圆角，`.workspace-card` 去掉边框、圆角与四周留白，内容贴齐窗口右侧与底部并被窗口圆角裁切，工作区内容仍由它单独铺 92%／94% 阅读底色。面板头、辅助面板头、场景页头只保留底色分带，删除全部下边线。
 - 控件去掉“线框”：搜索行改为实底无边框，选中工作区行只加粗不变色；输入区工具行取消分隔线与独立底色，思考控件取消竖线；停止按钮与模型／思考触发器取消边框，改用浅底；队列行、建议卡取消边框与卡片底色；分段控件取消容器底色；选择器键盘行取消内环；行内代码取消底片；设置分组与行取消横线，改用间距；示意图删除虚线对齐辅助线。
-- 浏览器检查 **1084 项通过**（原 892 项；断言改为“窗口唯一外框、面板内容精确贴齐、面板头只有底色”），输入区 **102 项通过**（新增无分隔工具行、无边框队列与选择器、纯文本行内代码、无横线设置行、选中行仅字重等 5 项），均无运行时错误；报告 `/tmp/minipi-merged-workspace-check-report.json`、`/tmp/minipi-composer-style-check-report.json`。
+- 浏览器检查 **1084 项通过**（原 892 项；断言改为“窗口唯一外框、面板内容精确贴齐、面板头只有底色”），输入区 **102 项通过**（新增无分隔工具行、无边框队列与选择器、纯文本行内代码、无横线设置行、选中行仅字重等 5 项），均无运行时错误；报告 `/tmp/octarium-merged-workspace-check-report.json`、`/tmp/octarium-composer-style-check-report.json`。
 - 语法检查通过（内联脚本与 9 个 `.mjs`），`git diff --check` 通过；LSP 仅剩既有的 Safari 输入法 `keyCode === 229` 告警。
 
 ### 2026-11-05 · 输入区与内容区收敛
 
-- 输入区专项检查 **97 项通过**，无运行时错误：实底输入框与 1px 分隔工具行、12.8px 圆角／4.8rem 文本区、聚焦外环、禁用发送与运行中入队、停止按钮、附件、选择器与补全键盘、草稿／标签往返保留、四个场景克隆、减少动态效果。报告 `/tmp/minipi-composer-style-check-report.json`、脚本 `/tmp/minipi-composer-style-check.cjs`、截图 `/tmp/minipi-composer-{dark,light}-{390,900,1600}.jpg`。
+- 输入区专项检查 **97 项通过**，无运行时错误：实底输入框与 1px 分隔工具行、12.8px 圆角／4.8rem 文本区、聚焦外环、禁用发送与运行中入队、停止按钮、附件、选择器与补全键盘、草稿／标签往返保留、四个场景克隆、减少动态效果。报告 `/tmp/octarium-composer-style-check-report.json`、脚本 `/tmp/octarium-composer-style-check.cjs`、截图 `/tmp/octarium-composer-{dark,light}-{390,900,1600}.jpg`。
 - 内容区继续做排版收敛：阅读列改为 28px 顶部、14.25px／1.82 正文；用户气泡放宽到 10px 圆角、88% 上限；折叠行 36px 透明，工具行 31px，命令用等宽字体、耗时右对齐，列表与说明行均无底色、无边框、无分隔线，说明行退为静音小字。计算样式核对深浅色下 `summary`、`tool-list`、`tool-row`、`detail-note` 均无填充与边线。
 - 浏览器检查复跑 **892 项通过**（材质、几何、场景与保留状态）与输入区 **97 项通过**，无运行时错误。
-- 本轮 workspace 验证：check、clippy 通过；fmt 仅报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs`；全量测试 1015 通过、4 项未改动的 backend 文件监听测试失败（`crates/backend/src/backend/child_history/watch/tests.rs:120`，`crates/backend/src/files/watch/tests.rs:17` ×3）。日志 `/tmp/minipi-composer-workspace-{fmt,check,clippy,test}.log`。
+- 本轮 workspace 验证：check、clippy 通过；fmt 仅报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs`；全量测试 1015 通过、4 项未改动的 backend 文件监听测试失败（`crates/backend/src/backend/child_history/watch/tests.rs:120`，`crates/backend/src/files/watch/tests.rs:17` ×3）。日志 `/tmp/octarium-composer-workspace-{fmt,check,clippy,test}.log`。
 - 浏览器截图只证明预览；原生 GPUI／macOS 材质、Safari／WebKit 与真实输入法仍未验收。
 
 ### 2026-11-04 · 单一工作区容器
 
 - Chromium 本地 HTTP 检查 **892 项通过**：深浅色 × 三档材质 × 390／900／1600px，九个场景。新增断言要求工作区只有一个背景与 1px 外框，内部面板均无底色、圆角与上／右／下边线，内容贴齐共享框且面板间零间隙，每个可见边界只有一条左分隔线；窄窗口覆盖式辅助面板保持实底并落在共享框内。
-- 复验材质切换、滑块夹限、URL 规范化、降级、键盘与回焦、草稿／滚动／模型保留、无运行时与资源错误；几何带宽保持 42／39px。截图核对深浅桌面与 390px 覆盖面板；报告 `/tmp/minipi-merged-workspace-check-report.json`、脚本 `/tmp/minipi-merged-workspace-check.cjs`、截图 `/tmp/minipi-merged-*.png`。
-- 本轮 workspace 验证：check、clippy 通过；fmt 报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs` 格式差异；全量测试仅未改动的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` 失败（`apps/minipi-desktop/src/app/startup/navigation/tests.rs:114`）。“合并容器修正前”一节的 Rust 缺失模块与未使用字段阻塞已随仓库改动消失，故该段仅作历史记录。日志 `/tmp/minipi-merged-workspace-{fmt,check,clippy,test}.log`、结果 `/tmp/minipi-merged-workspace-validation.json`；未修改任何 Rust 文件，也未证明该失败属于基线。
+- 复验材质切换、滑块夹限、URL 规范化、降级、键盘与回焦、草稿／滚动／模型保留、无运行时与资源错误；几何带宽保持 42／39px。截图核对深浅桌面与 390px 覆盖面板；报告 `/tmp/octarium-merged-workspace-check-report.json`、脚本 `/tmp/octarium-merged-workspace-check.cjs`、截图 `/tmp/octarium-merged-*.png`。
+- 本轮 workspace 验证：check、clippy 通过；fmt 报未改动的 `crates/backend/src/terminal*` 与 `crates/ui-terminal/src/panel/paint/glyph.rs` 格式差异；全量测试仅未改动的 `navigator_native_rename_preserves_new_session_tabs_before_and_after_snapshot_flush` 失败（`apps/octarium-desktop/src/app/startup/navigation/tests.rs:114`）。“合并容器修正前”一节的 Rust 缺失模块与未使用字段阻塞已随仓库改动消失，故该段仅作历史记录。日志 `/tmp/octarium-merged-workspace-{fmt,check,clippy,test}.log`、结果 `/tmp/octarium-merged-workspace-validation.json`；未修改任何 Rust 文件，也未证明该失败属于基线。
 - 以下材质记录早于合并容器，几何与分栏断言不代表当前实现。
 
 ### 2026-11-04 · GPUI 可行材质模型（合并容器修正前 · 历史）
@@ -334,8 +334,8 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 - Chromium 本地 HTTP 检查 **304 项通过**：深浅色 × 三档材质 × 390／900／1600px，九个场景无页面溢出；材质对话框在全部组合内适配窗口。
 - 验证整窗单一模糊层、单层外壳 alpha、实底面板头／辅助面板／输入、阅读区固定 alpha；材质切换保留草稿、滚动和模型。设置／快捷面板状态同步、滑块键盘操作、夹限、恢复默认、Escape 回焦均通过。
 - 验证减少透明效果和不支持模糊时的不透明降级，保留所选材质与强度；旧 `glass`／未知 URL 规范化、无运行时／资源错误。模拟不支持模糊通过注入能力检测结果，不等于已测试所有旧浏览器。
-- 截图核对深／浅色桌面与 390px 材质对话框；报告 `/tmp/minipi-gpui-material-check-report.json`、脚本 `/tmp/minipi-gpui-material-check.cjs`、截图 `/tmp/minipi-gpui-*.png`。内联脚本与九个 `.mjs` 语法检查、`git diff --check` 通过。
-- 本轮重跑 workspace 验证未通过，阻塞位于未改动的 Rust 文件：fmt 报告已有格式差异；check／test 遇到 `crates/ui-files/src/git/changes.rs:5` 缺失测试模块与 `crates/ui-files/src/git/tests/controls.rs:303` 引用不存在的 `GitPane.list`；clippy 遇到 `crates/backend/src/backend/prompt.rs:43–48` 的未使用字段／方法。结果见 `/tmp/minipi-gpui-material-workspace.json` 与同前缀日志；没有为通过检查而修改这些文件，也未证明其基线是否失败。
+- 截图核对深／浅色桌面与 390px 材质对话框；报告 `/tmp/octarium-gpui-material-check-report.json`、脚本 `/tmp/octarium-gpui-material-check.cjs`、截图 `/tmp/octarium-gpui-*.png`。内联脚本与九个 `.mjs` 语法检查、`git diff --check` 通过。
+- 本轮重跑 workspace 验证未通过，阻塞位于未改动的 Rust 文件：fmt 报告已有格式差异；check／test 遇到 `crates/ui-files/src/git/changes.rs:5` 缺失测试模块与 `crates/ui-files/src/git/tests/controls.rs:303` 引用不存在的 `GitPane.list`；clippy 遇到 `crates/backend/src/backend/prompt.rs:43–48` 的未使用字段／方法。结果见 `/tmp/octarium-gpui-material-workspace.json` 与同前缀日志；没有为通过检查而修改这些文件，也未证明其基线是否失败。
 - 该轮仅修改 HTML 与说明；原生 GPUI／macOS、系统减少透明效果、WebKit／Safari 与真实输入法仍未验收。首次 Rex 检查及其 workspace 结果同样仅作历史记录。
 
 ### 2026-11-04 · 首次 Rex 材质预览（历史）

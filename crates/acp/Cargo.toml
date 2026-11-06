@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-acp"
+name              = "octarium-acp"
 version.workspace = true
 
 [dependencies]
@@ -10,9 +10,9 @@ async-io                        = "2"
 async-process                   = "2"
 futures-lite                    = "2"
 jiff.workspace                  = true
-minipi-agent-protocol.workspace = true
-minipi-domain.workspace         = true
-minipi-logging.workspace        = true
+octarium-agent-protocol.workspace = true
+octarium-domain.workspace         = true
+octarium-logging.workspace        = true
 rusqlite.workspace              = true
 serde.workspace                 = true
 serde_json.workspace            = true
@@ -23,6 +23,6 @@ tempfile.workspace              = true
 rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
-minipi-api.workspace   = true
-minipi-host.workspace  = true
-minipi-store.workspace = true
+octarium-api.workspace   = true
+octarium-host.workspace  = true
+octarium-store.workspace = true

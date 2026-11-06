@@ -1,10 +1,10 @@
 //! File identity and close settlement at the public hosting boundary.
 use gpui_kit::{App, Entity, SharedString};
-use minipi_domain::workspace::{
+use octarium_domain::workspace::{
     DecodedPanelPayload, FILE_PANEL_NAME, WorkspaceFileId, WorkspacePanelPayload,
     decode_panel_payload, encode_panel_payload,
 };
-use minipi_ui_framework::{
+use octarium_ui_framework::{
     CloseResolution, HostScope, PanelKey, PanelKind, PanelPresentation, PanelRegistration,
     PanelRegistry,
 };

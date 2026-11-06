@@ -63,7 +63,7 @@ fn join_captured_jobs(h: &Harness) -> usize {
     count
 }
 
-fn finish_preview(h: &mut Harness, query: &minipi_api::RequestHandle<QueryResult>) {
+fn finish_preview(h: &mut Harness, query: &octarium_api::RequestHandle<QueryResult>) {
     h.worker.inner.run_once();
     assert!(matches!(query.try_poll().unwrap(), RequestPoll::Pending));
     assert!(
@@ -144,18 +144,18 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     assert_eq!(preview.history.leaf_id.as_deref(), Some("tail"));
     assert_eq!(
         preview.recorded.model,
-        Some(minipi_api::commands::ModelChoice {
+        Some(octarium_api::commands::ModelChoice {
             provider: "p".into(),
             id: "a".into()
         }),
     );
     assert_eq!(
         preview.recorded.thinking,
-        Some(minipi_api::commands::ThinkingChoice("high".into())),
+        Some(octarium_api::commands::ThinkingChoice("high".into())),
     );
     assert!(preview.recorded.has_messages);
     assert!(preview.recorded.preceding_model_change.is_none());
-    use minipi_domain::session::conversation::{
+    use octarium_domain::session::conversation::{
         MarkerKind, TimelineItem, TimelineMarker, TimelineSource, UnknownTimelineItem,
     };
     let marker = |id: &str, kind, title: &str, detail: &str, index: usize| {
@@ -241,7 +241,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     h.worker.inner.run_once();
     let actual = receipt.try_poll().unwrap();
     let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-        minipi_api::requests::RetainedOutcome::Query(Ok(retained)),
+        octarium_api::requests::RetainedOutcome::Query(Ok(retained)),
     ))) = actual
     else {
         panic!("missing preview receipt: {actual:?}");
@@ -273,7 +273,7 @@ fn saved_preview_uses_public_query_without_canonical_session() {
     assert_eq!(after.snapshot.cursor, before.snapshot.cursor);
     assert!(matches!(
         before.subscription.try_poll().unwrap(),
-        minipi_api::SubscriptionPoll::Empty
+        octarium_api::SubscriptionPoll::Empty
     ));
     assert_eq!(h.worker.state.catalog.sessions, catalog.sessions);
     assert_eq!(h.worker.state.catalog.active_order, catalog.active_order);
@@ -402,7 +402,7 @@ fn preview_reader_policy_is_lazy_and_dropped_observation_never_replays_it() {
         *calls.lock().unwrap(),
         vec![(source.canonicalize().unwrap(), key.session, bytes)],
     );
-    let expected = minipi_api::BackendError::new(ErrorCode::ReadFailed, message);
+    let expected = octarium_api::BackendError::new(ErrorCode::ReadFailed, message);
     for _ in 0..2 {
         let observer = h.backend.snapshot_subscribe(vec![], None).unwrap();
         assert!(observer.snapshot.sessions.is_empty());
@@ -416,7 +416,7 @@ fn preview_reader_policy_is_lazy_and_dropped_observation_never_replays_it() {
         h.worker.inner.run_once();
         let actual = receipt.try_poll().unwrap();
         let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Query(Err(error)),
+            octarium_api::requests::RetainedOutcome::Query(Err(error)),
         ))) = actual
         else {
             panic!("missing original refusal: {actual:?}");
@@ -452,7 +452,7 @@ fn preview_cancel_before_execution_retains_the_original_terminal_without_jobs() 
         Cancellation::CancelledBeforeExecution
     );
     let expected =
-        minipi_api::BackendError::new(ErrorCode::Cancelled, "cancelled before execution");
+        octarium_api::BackendError::new(ErrorCode::Cancelled, "cancelled before execution");
     let actual = query.try_poll().unwrap();
     let RequestPoll::Ready(Err(error)) = actual else {
         panic!("cancellation did not win: {actual:?}");
@@ -467,7 +467,7 @@ fn preview_cancel_before_execution_retains_the_original_terminal_without_jobs() 
     h.worker.inner.run_once();
     let actual = receipt.try_poll().unwrap();
     let RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-        minipi_api::requests::RetainedOutcome::Query(Err(error)),
+        octarium_api::requests::RetainedOutcome::Query(Err(error)),
     ))) = actual
     else {
         panic!("retained cancellation disagrees: {actual:?}");
@@ -622,10 +622,10 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
         if matches!(case, Refusal::Budget) {
             assert_eq!(
                 error.limit.as_deref(),
-                Some(&minipi_api::error::LimitExceeded {
+                Some(&octarium_api::error::LimitExceeded {
                     actual: source_size,
                     limit,
-                    unit: minipi_api::error::LimitUnit::Bytes,
+                    unit: octarium_api::error::LimitUnit::Bytes,
                 })
             );
         }
@@ -640,7 +640,7 @@ fn preview_scope_source_and_budget_refusals_precede_the_reader() {
         let actual = receipt.try_poll().unwrap();
         assert!(
             matches!(actual, RequestPoll::Ready(Ok(QueryResult::RequestOutcome(
-            minipi_api::requests::RetainedOutcome::Query(Err(retained)),
+            octarium_api::requests::RetainedOutcome::Query(Err(retained)),
         ))) if retained == error)
         );
         let after = h.backend.snapshot_subscribe(vec![], None).unwrap();
@@ -700,7 +700,7 @@ fn default_history_preview_budget_accepts_more_than_the_text_preview_limit() {
     assert_eq!(
         preview.conversation.timeline,
         vec![
-            minipi_domain::session::conversation::TimelineItem::HistoryMessage({
+            octarium_domain::session::conversation::TimelineItem::HistoryMessage({
                 let mut message = crate::pi::protocol::normalize_message(message);
                 message.source_entry_id = Some("large-user".into());
                 message

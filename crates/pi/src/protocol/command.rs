@@ -1,4 +1,4 @@
-use minipi_domain::session::PromptImage;
+use octarium_domain::session::PromptImage;
 use serde::Serialize;
 
 use super::ThinkingLevel;
@@ -37,7 +37,7 @@ pub enum PiCommand {
         name: String,
     },
     /// Pi RPC manual compaction. This is distinct from the TUI-only `/compact`
-    /// slash command, which is never sent through `prompt` by MiniPi.
+    /// slash command, which is never sent through `prompt` by Octarium.
     Compact {
         #[serde(rename = "customInstructions", skip_serializing_if = "Option::is_none")]
         custom_instructions: Option<String>,

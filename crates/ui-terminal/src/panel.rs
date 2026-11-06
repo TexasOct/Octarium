@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use minipi_ui_theme as theme;
+use octarium_ui_theme as theme;
 
 use crate::{
     brand,
@@ -44,7 +44,7 @@ pub struct TerminalPanel<R: TerminalRuntime> {
     id: WorkspaceTerminalId,
     focus: FocusHandle,
     runtime: Option<Arc<R>>,
-    managed: Option<minipi_api::terminal_agents::TerminalAgentRestore>,
+    managed: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
     saved_locator: Option<String>,
     saved_leaf: Option<PanelState>,
     restore_dirty: bool,
@@ -104,7 +104,7 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
         id: WorkspaceTerminalId,
         root: PathBuf,
         factory: impl TerminalFactory<Runtime = R>,
-        restore: minipi_api::terminal_agents::TerminalAgentRestore,
+        restore: octarium_api::terminal_agents::TerminalAgentRestore,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -146,7 +146,7 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
     }
 
     pub(crate) fn unstarted(id: WorkspaceTerminalId, cx: &mut Context<Self>) -> Self {
-        minipi_component::shortcuts::init(cx);
+        octarium_component::shortcuts::init(cx);
         let binding_shield = Self::binding_shield(cx);
         Self {
             id,
@@ -213,8 +213,8 @@ impl<R: TerminalRuntime> TerminalPanel<R> {
         self.runtime.is_some()
             && self.composing.is_empty()
             && self.focus.is_focused(window)
-            && minipi_component::shortcuts::command_in(
-                minipi_component::shortcuts::TERMINAL_CONTEXT,
+            && octarium_component::shortcuts::command_in(
+                octarium_component::shortcuts::TERMINAL_CONTEXT,
                 keystroke,
             )
             .is_none()
@@ -372,7 +372,7 @@ impl<R: TerminalRuntime> BasePanel for TerminalPanel<R> {
             }
             None => WorkspacePanelPayload::Terminal(self.id.clone()),
         };
-        minipi_ui_framework::encode_panel_state(&payload)
+        octarium_ui_framework::encode_panel_state(&payload)
     }
 }
 impl<R: TerminalRuntime> Panel for TerminalPanel<R> {
@@ -467,14 +467,14 @@ impl<R: TerminalRuntime> Render for TerminalPanel<R> {
             .font_family(theme::fonts::family(theme::fonts::FontTarget::Terminal, cx))
             .text_size(px(13.))
             .track_focus(&self.focus)
-            .key_context(minipi_component::shortcuts::TERMINAL_CONTEXT)
+            .key_context(octarium_component::shortcuts::TERMINAL_CONTEXT)
             .on_action(cx.listener(
-                |panel, _: &minipi_component::shortcuts::TerminalCopy, _, cx| {
+                |panel, _: &octarium_component::shortcuts::TerminalCopy, _, cx| {
                     panel.copy_selection(cx);
                 },
             ))
             .on_action(cx.listener(
-                |panel, _: &minipi_component::shortcuts::TerminalPaste, _, cx| {
+                |panel, _: &octarium_component::shortcuts::TerminalPaste, _, cx| {
                     panel.paste_clipboard(cx);
                 },
             ))

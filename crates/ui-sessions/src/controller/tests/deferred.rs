@@ -11,7 +11,7 @@ fn open(probe: &Probe, cx: &mut VisualTestContext, id: &str) {
 fn original_prompt(
     probe: &Probe,
     id: &SessionId,
-) -> minipi_api::RequestHandle<minipi_api::CommandResult> {
+) -> octarium_api::RequestHandle<octarium_api::CommandResult> {
     probe
         .controller
         .borrow()
@@ -25,18 +25,18 @@ fn finish_original_prompt(
     probe: &Probe,
     cx: &mut VisualTestContext,
     id: &SessionId,
-    request: &minipi_api::RequestHandle<minipi_api::CommandResult>,
-) -> minipi_api::commands::DeliveryReceipt {
+    request: &octarium_api::RequestHandle<octarium_api::CommandResult>,
+) -> octarium_api::commands::DeliveryReceipt {
     for _ in 0..32 {
         super::settle_backend(probe, cx);
         super::answer_settings(probe, id, cx);
         match request.try_poll().unwrap() {
-            minipi_api::RequestPoll::Ready(Ok(minipi_api::CommandResult::Delivered(receipt))) => {
+            octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) => {
                 assert_eq!(&receipt.request, request.id());
                 assert_eq!(receipt.lease.session.session, *id);
                 return receipt;
             }
-            minipi_api::RequestPoll::Pending => {}
+            octarium_api::RequestPoll::Pending => {}
             other => panic!("original prompt did not deliver: {other:?}"),
         }
     }
@@ -478,7 +478,7 @@ fn prompt_backpressure_and_live_rename_refuse_until_explicit_prompt_retry(cx: &m
     );
     assert_eq!(diagnostics(&resource, cx).len(), 1);
     assert!(
-        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Backpressure)
+        matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Backpressure)
     );
     runtime.lock().unwrap().send_error = None;
     for _ in 0..3 {
@@ -563,7 +563,7 @@ fn deferred_terminal_failures_are_visible_keep_drafts_and_do_not_retry(cx: &mut 
         super::settle_backend(&probe, cx);
         assert!(matches!(
             original.try_poll().unwrap(),
-            minipi_api::RequestPoll::Ready(Err(_))
+            octarium_api::RequestPoll::Ready(Err(_))
         ));
         let public_feedback = match feedback {
             CommandFeedback::Disconnected => CommandFeedback::NotRunning,
@@ -776,7 +776,7 @@ fn changed_deferred_submission_replaces_unsent_prompt_and_dedupes_same_text(
     assert_eq!(latest_receipt.prompt_version, same_receipt.prompt_version);
     assert_ne!(latest_receipt.request, same_receipt.request);
     assert!(
-        matches!(first.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+        matches!(first.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Cancelled)
     );
     assert_eq!(resource.read_with(cx, |r, _| r.drafts().prompt.clone()), "");
     let runtime = probe.owner.runtime.lock().unwrap();
@@ -836,7 +836,7 @@ fn changed_submission_after_lock_release_replaces_pending_before_attaching(
     let replacement = original_prompt(&probe, &id);
     finish_original_prompt(&probe, cx, &id, &replacement);
     assert!(
-        matches!(first.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+        matches!(first.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Cancelled)
     );
     assert_eq!(runtime.lock().unwrap().start_calls, 1);
     assert_eq!(
@@ -893,7 +893,7 @@ fn deferred_submissions_with_same_trimmed_wire_message_are_distinct_drafts(
     assert_ne!(first.id(), replacement.id());
     finish_original_prompt(&probe, cx, &id, &replacement);
     assert!(
-        matches!(first.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+        matches!(first.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Cancelled)
     );
     assert_eq!(
         probe
@@ -1013,7 +1013,7 @@ fn real_image_replacement_and_identical_image_dedup_preserve_a_later_draft_versi
     assert_ne!(latest.request, identical.request);
     for old in &observers[..2] {
         assert!(
-            matches!(old.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+            matches!(old.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Cancelled)
         );
     }
     resource.read_with(cx, |r, _| {
@@ -1059,7 +1059,7 @@ fn actual_close_reopen_rejects_late_original_prompt_callback_for_the_new_owner(
     probe.owner.worker.lock().unwrap().run_once();
     assert!(matches!(
         original.try_poll().unwrap(),
-        minipi_api::RequestPoll::Pending
+        octarium_api::RequestPoll::Pending
     ));
     assert_eq!(probe.owner.runtime.lock().unwrap().start_calls, 0);
     probe
@@ -1090,7 +1090,7 @@ fn actual_close_reopen_rejects_late_original_prompt_callback_for_the_new_owner(
     }
     assert!(!probe.controller.borrow().is_open(&id));
     assert!(
-        matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Rejected)
+        matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Rejected)
     );
     open(&probe, cx, &id.0);
     let fresh = resource_entity(&probe, &id);
@@ -1157,7 +1157,7 @@ fn pending_prompt_replacement_preserves_unrelated_edits_and_latest_delivery(
         let command_count = probe.owner.runtime.lock().unwrap().commands.len();
         finish_original_prompt(&probe, cx, &id, &latest);
         assert!(
-            matches!(original.try_poll().unwrap(), minipi_api::RequestPoll::Ready(Err(error)) if error.code == minipi_api::ErrorCode::Cancelled)
+            matches!(original.try_poll().unwrap(), octarium_api::RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Cancelled)
         );
         let runtime = probe.owner.runtime.lock().unwrap();
         assert_eq!(runtime.start_calls, start_count + 1);

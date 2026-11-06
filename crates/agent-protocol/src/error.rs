@@ -4,7 +4,7 @@
 //! carries a wire error string as the primary signal; unstructured detail is
 //! explicitly labelled `detail`/`message` and never parsed.
 
-use minipi_domain::SessionId;
+use octarium_domain::SessionId;
 
 use crate::{Capability, Generation};
 

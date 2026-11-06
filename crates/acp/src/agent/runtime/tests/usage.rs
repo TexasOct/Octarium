@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use minipi_agent_protocol::*;
-use minipi_domain::{SessionId, session::event::SessionEvent};
+use octarium_agent_protocol::*;
+use octarium_domain::{SessionId, session::event::SessionEvent};
 
 use super::super::SessionHost;
 
@@ -20,7 +20,7 @@ fn until(
         std::thread::sleep(Duration::from_millis(2));
     }
 }
-fn observations(events: &[AgentEnvelope]) -> Vec<&minipi_domain::session::usage::UsageSnapshot> {
+fn observations(events: &[AgentEnvelope]) -> Vec<&octarium_domain::session::usage::UsageSnapshot> {
     events
         .iter()
         .filter_map(|event| match &event.kind {

@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-syntax"
+name              = "octarium-ui-syntax"
 version.workspace = true
 
 [dependencies]

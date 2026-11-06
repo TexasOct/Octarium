@@ -3,14 +3,14 @@ use super::*;
 fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure: Option<bool>) {
     use std::rc::Rc;
 
-    use minipi_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
-    use minipi_ui_workspace::navigation::{Navigator, ProjectRow, WorkspaceRow};
+    use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+    use octarium_ui_workspace::navigation::{Navigator, ProjectRow, WorkspaceRow};
     let backend = ClosingBackend::new(false);
     let (root, _, spy, mut visual) = mounted_native_app(cx, backend, None);
     spy.lock().unwrap().navigation_removal_failure = failure;
     let logs = tempfile::tempdir().unwrap();
-    let guard = minipi_logging::start(
-        minipi_logging::LoggingOptions::new()
+    let guard = octarium_logging::start(
+        octarium_logging::LoggingOptions::new()
             .with_directory(logs.path())
             .unwrap()
             .with_stderr(false),
@@ -72,7 +72,7 @@ fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure
             prior.sessions.clone(),
             prior.files.clone(),
             navigator.clone().into(),
-            minipi_ui_framework::PanelRegistry::default(),
+            octarium_ui_framework::PanelRegistry::default(),
             callbacks,
             window,
             cx,
@@ -80,7 +80,7 @@ fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure
         .unwrap();
         view._subscriptions
             .push(features.navigation_subscription.take().unwrap());
-        let slots = minipi_ui_shell::ShellSlots {
+        let slots = octarium_ui_shell::ShellSlots {
             navigator: navigator.clone().into(),
             center: features.dock.mount(),
             workspace: Some(features.files.mount()),

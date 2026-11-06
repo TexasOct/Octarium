@@ -11,8 +11,8 @@ const STATES: &[&str] = &[
     "crashed",
     "unknown",
 ];
-use minipi_api::{BackendError, ErrorCode, RequestId, ServiceId, WorkspaceKey};
-use minipi_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
+use octarium_api::{BackendError, ErrorCode, RequestId, ServiceId, WorkspaceKey};
+use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
 pub fn service_context(
     logger: &Logger,
     service: &ServiceId,
@@ -94,7 +94,7 @@ pub fn start_context(
 }
 pub fn delivered_context(
     logger: &Logger,
-    receipt: &minipi_api::commands::DeliveryReceipt,
+    receipt: &octarium_api::commands::DeliveryReceipt,
 ) -> LogContext {
     let service = logger
         .reference(
@@ -128,7 +128,7 @@ pub fn delivered_context(
 pub fn attached_context(
     logger: &Logger,
     request: &RequestId,
-    lease: &minipi_api::identity::RuntimeLease,
+    lease: &octarium_api::identity::RuntimeLease,
 ) -> LogContext {
     let service = logger
         .reference(
@@ -197,8 +197,8 @@ pub const OPERATIONS: &[&str] = &[
     "acknowledge_recovery",
     "unknown",
 ];
-pub fn operation(command: &minipi_api::Command) -> &'static str {
-    use minipi_api::Command::*;
+pub fn operation(command: &octarium_api::Command) -> &'static str {
+    use octarium_api::Command::*;
     match command {
         OpenSession { .. } | OpenSessionAt { .. } | OpenSessionInitialized { .. } => "open_session",
         CreateSession { .. } | CreateSessionInitialized { .. } => "create_session",
@@ -241,11 +241,11 @@ pub fn operation(command: &minipi_api::Command) -> &'static str {
 }
 /// Outer success can carry a typed failed phase; it is not confirmed total effect.
 pub fn command_failure(
-    result: &Result<minipi_api::CommandResult, BackendError>,
+    result: &Result<octarium_api::CommandResult, BackendError>,
 ) -> Option<&BackendError> {
     match result {
         Err(error) => Some(error),
-        Ok(minipi_api::CommandResult::QueueControlled(receipt)) => {
+        Ok(octarium_api::CommandResult::QueueControlled(receipt)) => {
             receipt.clear.as_ref().err().or_else(|| {
                 receipt
                     .abort
@@ -253,15 +253,15 @@ pub fn command_failure(
                     .and_then(|result| result.as_ref().err())
             })
         }
-        Ok(minipi_api::CommandResult::QueueItemChanged(receipt)) => receipt.error.as_ref(),
-        Ok(minipi_api::CommandResult::StopAfterQueueReconciliation { abort, error, .. }) => error
+        Ok(octarium_api::CommandResult::QueueItemChanged(receipt)) => receipt.error.as_ref(),
+        Ok(octarium_api::CommandResult::StopAfterQueueReconciliation { abort, error, .. }) => error
             .as_ref()
             .or_else(|| abort.as_ref().and_then(|result| result.as_ref().err())),
         _ => None,
     }
 }
-pub fn result_kind(result: &Result<minipi_api::CommandResult, BackendError>) -> &'static str {
-    use minipi_api::CommandResult::*;
+pub fn result_kind(result: &Result<octarium_api::CommandResult, BackendError>) -> &'static str {
+    use octarium_api::CommandResult::*;
     match result {
         Err(_) => "failed",
         Ok(value) => match value {
@@ -295,8 +295,8 @@ pub fn reason(error: &BackendError) -> &'static str {
         _ => "unknown",
     }
 }
-pub fn state(state: &minipi_domain::RuntimeState) -> &'static str {
-    use minipi_domain::RuntimeState::*;
+pub fn state(state: &octarium_domain::RuntimeState) -> &'static str {
+    use octarium_domain::RuntimeState::*;
     match state {
         Dormant => "dormant",
         Starting => "starting",
@@ -381,63 +381,63 @@ const RESULT_FIELDS: &[FieldSpec] = &[
     ),
 ];
 pub static PROMPT_DELIVERED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.prompt.delivered",
     "Prompt admitted to downstream transport",
     RESULT_FIELDS,
 );
 pub static PROMPT_FAILED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Error,
     "runtime.prompt.delivery_failed",
     "Prompt delivery failed",
     RESULT_FIELDS,
 );
 pub static PROMPT_CANCELLED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.prompt.delivery_cancelled",
     "Prompt delivery cancelled",
     RESULT_FIELDS,
 );
 pub static PROMPT_SUPERSEDED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.prompt.superseded",
     "Prompt delivery superseded",
     RESULT_FIELDS,
 );
 pub static OP_COMPLETED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.operation.completed",
     "Original command completed",
     RESULT_FIELDS,
 );
 pub static RESTORE_OPENED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.session.restored",
     "Restored session opened",
     RESULT_FIELDS,
 );
 pub static OP_FAILED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Error,
     "runtime.operation.failed",
     "Original command failed",
     RESULT_FIELDS,
 );
 pub static DISPOSITION: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.request.disposition",
     "Original request disposition observed",
     RESULT_FIELDS,
 );
 pub static CANCEL_REQUESTED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.cancel.requested",
     "Runtime cancellation intent admitted",
@@ -457,49 +457,49 @@ const STATE_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("after", FieldKind::Label(STATES)),
 ];
 pub static STATE_CHANGED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.state.changed",
     "Canonical runtime state changed",
     STATE_FIELDS,
 );
 pub static PARENT_SETTLED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.parent.settled",
     "Parent activity settlement observed",
     STATE_FIELDS,
 );
 pub static RETRY_SCHEDULED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Warn,
     "runtime.retry.scheduled",
     "Runtime retry scheduled",
     STATE_FIELDS,
 );
 pub static RETRY_RECOVERED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.retry.recovered",
     "Runtime retry recovered",
     STATE_FIELDS,
 );
 pub static COMPACTION_STARTED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.compaction.started",
     "Runtime compaction started",
     STATE_FIELDS,
 );
 pub static COMPACTION_FINISHED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.compaction.finished",
     "Runtime compaction finished",
     STATE_FIELDS,
 );
 pub static WORK_INTERRUPTED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.work.interrupted",
     "Parent activity interrupted with unknown cause",
@@ -541,42 +541,42 @@ const START_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("duration_ms", FieldKind::Unsigned),
 ];
 pub static START_REQUESTED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.start.requested",
     "Runtime start operation registered",
     START_FIELDS,
 );
 pub static START_COMPLETED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "runtime.start.completed",
     "Runtime start adopted by service",
     START_FIELDS,
 );
 pub static START_FAILED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Error,
     "runtime.start.failed",
     "Runtime start operation failed",
     START_FIELDS,
 );
 pub static STOP_COMPLETED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Info,
     "runtime.stop.completed",
     "Exact generation stop completed",
     RESULT_FIELDS,
 );
 pub static STOP_FAILED: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Error,
     "runtime.stop.failed",
     "Exact generation stop failed",
     RESULT_FIELDS,
 );
 pub static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Info,
     "persistence.activation.completed",
     "Persistence activation completed",
@@ -605,7 +605,7 @@ pub static ACTIVATION_COMPLETED: EventSpec = EventSpec::new(
     ],
 );
 pub static ACTIVATION_FAILED: EventSpec = EventSpec::new(
-    "minipi::workspace",
+    "octarium::workspace",
     Level::Error,
     "persistence.activation.failed",
     "Persistence activation failed",
@@ -634,7 +634,7 @@ pub static ACTIVATION_FAILED: EventSpec = EventSpec::new(
     ],
 );
 pub static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "diagnostic.runtime_owner.snapshot",
     "Runtime owner at next pump before routing",
@@ -650,7 +650,7 @@ pub static SESSION_OWNER_SNAPSHOT: EventSpec = EventSpec::new(
     ],
 );
 pub static SESSION_QUEUE_SNAPSHOT: EventSpec = EventSpec::new(
-    "minipi::runtime",
+    "octarium::runtime",
     Level::Debug,
     "diagnostic.runtime_queue.snapshot",
     "Current runtime queue custody",
@@ -695,7 +695,7 @@ pub static INVENTORY: &[&EventSpec] = &[
 mod inventory_tests {
     #[test]
     fn inventory_valid() {
-        minipi_logging::validate_inventory(super::INVENTORY).unwrap();
+        octarium_logging::validate_inventory(super::INVENTORY).unwrap();
     }
 }
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use minipi_domain::workspace::{WorkspaceFileId, WorkspaceId};
+use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
 use super::{DraftSourceState, DraftStore, FileDraft};
 use crate::files::service::LineEnding;

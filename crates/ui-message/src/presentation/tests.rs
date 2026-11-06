@@ -212,7 +212,7 @@ fn source_designation_withdrawal_invalidates_cached_execution() {
 fn tool_timing_only_transition_preserves_source_and_format_cache() {
     use std::time::{Duration, Instant};
 
-    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
     let timeline = vec![TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {
@@ -271,7 +271,7 @@ fn tool_timing_only_transition_preserves_source_and_format_cache() {
 
 #[test]
 fn tool_timing_rejects_wrong_name_and_unknown_history_and_clears_removed_sidecar() {
-    use minipi_domain::session::activity::{ActivityTiming, ObservedToolTiming};
+    use octarium_domain::session::activity::{ActivityTiming, ObservedToolTiming};
     let timeline = vec![TimelineItem::Message(NormalizedMessage::new(
         MessageRole::Assistant,
         vec![ContentBlock::ToolCall {

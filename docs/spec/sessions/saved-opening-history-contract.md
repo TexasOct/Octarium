@@ -89,7 +89,7 @@ Bindings live beside membership and `session_agents` in activated
 a binding is captured read-only, checked by its adapter, and admitted only after
 the original opening incarnation/source fences and membership epoch still match.
 Pre-v3 history requiring native migration is refused. Codex locators encode the
-captured CODEX_HOME and thread ID; no MiniPi descriptor or snapshot is created.
+captured CODEX_HOME and thread ID; no Octarium descriptor or snapshot is created.
 
 OpeningState owns actual admitted command/query completions. Pending discovery,
 dormant catalog commands and history queries retain `Pending(Executing)` outcomes;

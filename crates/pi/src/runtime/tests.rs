@@ -8,9 +8,9 @@ fn fixture(mac: bool) -> (tempfile::TempDir, RuntimeOptions, PathBuf) {
         .tempdir()
         .unwrap();
     let executable = temp.path().join(if mac {
-        "Mini Pi.app/Contents/MacOS/minipi-ui"
+        "Octarium.app/Contents/MacOS/octarium-ui"
     } else {
-        "usr/bin/minipi-ui"
+        "usr/bin/octarium-ui"
     });
     std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
     let root = temp.path().join("user installation");
@@ -71,7 +71,7 @@ fn relocated_mac_and_linux_launch_absolute_argv_with_spaces() {
             runtime
                 .helper_command()
                 .get_envs()
-                .any(|(key, value)| key == "MINIPI_PI_SDK_PATH"
+                .any(|(key, value)| key == "OCTARIUM_PI_SDK_PATH"
                     && value == Some(runtime.package.as_os_str()))
         );
     }
@@ -80,7 +80,7 @@ fn relocated_mac_and_linux_launch_absolute_argv_with_spaces() {
 fn installed_layout_does_not_require_or_select_a_payload() {
     for mac in [true, false] {
         let (_temp, options, root) = fixture(mac);
-        // MiniPi-only packaging creates no runtime payload. Even a stale
+        // Octarium-only packaging creates no runtime payload. Even a stale
         // payload from an older install must not supersede user discovery.
         assert!(resolve(&options).is_ok());
         let stale = options

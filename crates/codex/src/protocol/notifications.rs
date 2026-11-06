@@ -1,5 +1,5 @@
 //! Known control-plane facts are bounded source evidence, not chat messages.
-use minipi_domain::session::event::RetryInfo;
+use octarium_domain::session::event::RetryInfo;
 
 use super::*;
 
@@ -153,7 +153,7 @@ impl Projection {
         if self.completed_turns.contains(turn) {
             events.push(SessionEvent::Diagnostic {
                 message: message.into(),
-                origin: minipi_domain::DiagnosticOrigin::Unspecified,
+                origin: octarium_domain::DiagnosticOrigin::Unspecified,
             });
             return Ok(());
         }
@@ -161,7 +161,7 @@ impl Projection {
         self.turn_error = Some(error.clone());
         events.push(SessionEvent::Diagnostic {
             message: message.into(),
-            origin: minipi_domain::DiagnosticOrigin::Unspecified,
+            origin: octarium_domain::DiagnosticOrigin::Unspecified,
         });
         if will_retry && !self.retrying {
             self.retrying = true;

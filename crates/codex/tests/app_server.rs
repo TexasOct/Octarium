@@ -22,9 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use minipi_agent_protocol::*;
-use minipi_codex::{CodexConfig, CodexHost};
-use minipi_domain::{
+use octarium_agent_protocol::*;
+use octarium_codex::{CodexConfig, CodexHost};
+use octarium_domain::{
     SessionId,
     session::{event::SessionEvent, history::SessionEntryKind},
 };
@@ -157,7 +157,7 @@ fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer(
     );
     let native = started.native.locator.clone();
     assert!(
-        !root.path().join(".minipi").exists(),
+        !root.path().join(".octarium").exists(),
         "no descriptor or transcript sidecar"
     );
     assert_eq!(
@@ -182,7 +182,7 @@ fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer(
     assert!(restored.iter().any(|event|matches!(&event.kind,AgentEvent::Response(response) if matches!(&response.payload,ResponsePayload::History(Some(batch)) if batch.entries.len()==6))), "resume hydrates and extends the same native thread");
     host.stop(&session, Duration::from_secs(1));
     let registration =
-        minipi_codex::registration(CodexConfig::new(root.path().join("codex fixture")));
+        octarium_codex::registration(CodexConfig::new(root.path().join("codex fixture")));
     let saved = registration
         .catalog
         .as_ref()

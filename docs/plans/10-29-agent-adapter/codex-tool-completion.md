@@ -1,6 +1,6 @@
 # Codex 工具调用返回与进程退出
 
-观察日期：2026-11-02。本机 `codex-cli 0.165.0`，stdio JSON-RPC，使用当前配置的 `magpie` / `opencode-go/deepseek-v4.1-flash`。实验使用独立临时目录和自有诊断会话，没有替换用户运行中的 MiniPi 或修改其配置。
+观察日期：2026-11-02。本机 `codex-cli 0.165.0`，stdio JSON-RPC，使用当前配置的 `magpie` / `opencode-go/deepseek-v4.1-flash`。实验使用独立临时目录和自有诊断会话，没有替换用户运行中的 Octarium 或修改其配置。
 
 ## 故障边界与处理目标
 
@@ -55,8 +55,8 @@
 这些测试会发送真实模型请求，默认忽略。显式运行：
 
 ```sh
-MINIPI_CODEX_PATH=/absolute/path/to/codex \
-cargo nextest run -p minipi-codex --test backend_registration \
+OCTARIUM_CODEX_PATH=/absolute/path/to/codex \
+cargo nextest run -p octarium-codex --test backend_registration \
   --run-ignored only -E 'test(installed_codex)' --locked --offline
 ```
 

@@ -1,5 +1,5 @@
 use gpui_kit::{App, Context, Focusable as _, Window};
-use minipi_api::{
+use octarium_api::{
     ErrorCode,
     commands::{SettingsIntent, ThinkingChoice},
     snapshots::SettingsSnapshot,
@@ -17,7 +17,7 @@ fn uncertain(settings: &SettingsSnapshot) -> bool {
 
 /// Protocol level names are product vocabulary, shared by every UI locale.
 fn known_thinking_label(level: &ThinkingChoice) -> Option<&'static str> {
-    minipi_ui_composer::composer::thinking_label(&level.0)
+    octarium_ui_composer::composer::thinking_label(&level.0)
 }
 
 /// Opaque levels are actionable only when this live session advertises them.
@@ -46,7 +46,7 @@ pub(in crate::panel) struct SettingsControls {
 }
 pub(in crate::panel) fn settings_controls(
     settings: &SettingsSnapshot,
-    capabilities: Option<minipi_api::snapshots::InputCapabilities>,
+    capabilities: Option<octarium_api::snapshots::InputCapabilities>,
 ) -> SettingsControls {
     if settings.session_settings_required && settings.confirmed_lease.is_none() {
         return SettingsControls {
@@ -80,7 +80,7 @@ pub(in crate::panel) fn settings_controls(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PickerValue<T> {
     value: T,
-    fence: Option<minipi_api::commands::SessionSettingsFence>,
+    fence: Option<octarium_api::commands::SessionSettingsFence>,
 }
 impl<T> PickerValue<T> {
     fn new(value: T, settings: &SettingsSnapshot) -> Self {
@@ -88,24 +88,24 @@ impl<T> PickerValue<T> {
             value,
             fence: settings.session_settings.as_ref().and_then(|facts| {
                 settings.confirmed_lease.clone().map(|lease| {
-                    minipi_api::commands::SessionSettingsFence::new(lease, facts.revision)
+                    octarium_api::commands::SessionSettingsFence::new(lease, facts.revision)
                 })
             }),
         }
     }
     fn intent(
         self,
-        change: impl FnOnce(T) -> minipi_api::commands::SettingsChange,
+        change: impl FnOnce(T) -> octarium_api::commands::SettingsChange,
     ) -> SettingsIntent {
         let change = change(self.value);
         match self.fence {
             Some(fence) => SettingsIntent::Fenced { fence, change },
             None => match change {
-                minipi_api::commands::SettingsChange::Model(value) => SettingsIntent::Model(value),
-                minipi_api::commands::SettingsChange::Thinking(value) => {
+                octarium_api::commands::SettingsChange::Model(value) => SettingsIntent::Model(value),
+                octarium_api::commands::SettingsChange::Thinking(value) => {
                     SettingsIntent::Thinking(value)
                 }
-                minipi_api::commands::SettingsChange::Option(value) => {
+                octarium_api::commands::SettingsChange::Option(value) => {
                     SettingsIntent::Option(value)
                 }
             },
@@ -238,15 +238,15 @@ impl SessionPanel {
                             .as_ref()
                             .is_some_and(|facts| facts.revision == fence.revision)
                         && match change {
-                            minipi_api::commands::SettingsChange::Model(pair) => {
+                            octarium_api::commands::SettingsChange::Model(pair) => {
                                 self.model_available(cx)
                                     && settings.models.iter().any(|model| model.identity == *pair)
                             }
-                            minipi_api::commands::SettingsChange::Thinking(level) => {
+                            octarium_api::commands::SettingsChange::Thinking(level) => {
                                 self.thinking_available(cx)
                                     && thinking_choice_available(settings, level)
                             }
-                            minipi_api::commands::SettingsChange::Option(change) => {
+                            octarium_api::commands::SettingsChange::Option(change) => {
                                 self.settings_eligible(cx)
                                     && settings.session_settings.as_ref().is_some_and(|facts| {
                                         facts.options.iter().any(|option| {

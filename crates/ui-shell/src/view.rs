@@ -7,8 +7,8 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px, relative, rems,
 };
-use minipi_component::controls::icon_action;
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_component::controls::icon_action;
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 use crate::*;
 
@@ -235,8 +235,8 @@ impl ShellView {
                 DrawerPane::Git => gpui_kit::assets::IconName::GitBranch,
                 DrawerPane::Subagents => gpui_kit::assets::IconName::Bot,
             };
-            minipi_component::controls::segmented_choice(id, self.drawer == pane, &tokens, cx)
-                .h(minipi_component::pane_tabs::PANE_ITEM_HEIGHT)
+            octarium_component::controls::segmented_choice(id, self.drawer == pane, &tokens, cx)
+                .h(octarium_component::pane_tabs::PANE_ITEM_HEIGHT)
                 .px_2()
                 .py_0()
                 .child(Icon::new(icon).size(theme::typography::CHROME_ICON))
@@ -323,7 +323,7 @@ impl ShellView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ShellAction::CreateSession))),
             )
             .child(
-                minipi_component::controls::button("new-terminal")
+                octarium_component::controls::button("new-terminal")
                     .outline()
                     .compact()
                     .label(terminal_label)
@@ -348,7 +348,7 @@ impl ShellView {
             subagents: None,
             center_tabs: None,
             subagents_drawer: None,
-            chrome_title: "MiniPi".into(),
+            chrome_title: "Octarium".into(),
             chrome_project: None,
             git_context: None,
             git_drawer: None,
@@ -413,7 +413,7 @@ impl Render for ShellView {
             .items_center()
             .gap(px(4.))
             .child(
-                minipi_component::controls::chrome_icon_action(
+                octarium_component::controls::chrome_icon_action(
                     "toggle-sessions",
                     if self.panels.session_visible {
                         IconName::PanelLeftClose
@@ -432,7 +432,7 @@ impl Render for ShellView {
                 })),
             );
         let files_toggle = div().flex_shrink_0().child(
-            minipi_component::controls::chrome_icon_action(
+            octarium_component::controls::chrome_icon_action(
                 "toggle-workspace-files",
                 if self.panels.workspace_visible {
                     IconName::PanelRightClose
@@ -674,7 +674,7 @@ impl Render for ShellView {
                                         .child(div().id("navigator-footer-divider").test_support()
                                             .h(px(1.)).mb_3().bg(tokens.outline_variant))
                                         .child(
-                                            minipi_component::controls::quiet_action(
+                                            octarium_component::controls::quiet_action(
                                                 "open-settings",
                                             )
                                             .w_full()
@@ -718,7 +718,7 @@ impl Render for ShellView {
                                                     .child(div().id("settings-shortcut").test_support()
                                                         .flex_shrink_0()
                                                         .text_size(theme::typography::CHROME_SECONDARY.size)
-                                                        .child(minipi_component::shortcuts::Shortcut::OpenSettings.hint())),
+                                                        .child(octarium_component::shortcuts::Shortcut::OpenSettings.hint())),
                                             )
                                             .accessibility_label(self.labels.settings.clone())
                                             .on_click(
@@ -742,10 +742,10 @@ impl Render for ShellView {
                         .min_w_0()
                         .when_some(self.center_tabs.clone(), |column, tabs| {
                             column.child(
-                                minipi_component::pane_tabs::pane_band("center-tab-band", cx)
+                                octarium_component::pane_tabs::pane_band("center-tab-band", cx)
                                     .test_support()
                                     .child(
-                                        minipi_component::pane_tabs::pane_control_tier(
+                                        octarium_component::pane_tabs::pane_control_tier(
                                             "center-control-tier",
                                         )
                                         .child(tabs),
@@ -783,11 +783,11 @@ impl Render for ShellView {
                             .min_h_0()
                             .min_w_0()
                             .child(
-                                minipi_component::pane_tabs::pane_band("drawer-heading", cx)
+                                octarium_component::pane_tabs::pane_band("drawer-heading", cx)
                                     .test_support()
                                     .w_full()
                                     .child(
-                                        minipi_component::pane_tabs::pane_control_tier("drawer-control-tier")
+                                        octarium_component::pane_tabs::pane_control_tier("drawer-control-tier")
                                             .test_support()
                                             .max_w_full()
                                             .child(self.render_drawer_menu(tokens, cx)),
@@ -849,7 +849,7 @@ fn window_wordmark() -> impl IntoElement + Styled {
         .flex_shrink_0()
         .text_size(rems(17. / 16.))
         .font_bold()
-        .child("minipi")
+        .child("octarium")
 }
 
 fn workspace_breadcrumb(title: SharedString, tokens: MaterialTokens) -> impl IntoElement + Styled {

@@ -1,6 +1,6 @@
 use std::{collections::HashSet, fmt};
 
-use minipi_domain::{
+use octarium_domain::{
     SessionId,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId, WorkspaceTabKey},
 };
@@ -421,7 +421,7 @@ pub(super) fn valid_project_root(path: &std::path::Path) -> bool {
 pub(super) fn validate_session_bindings(
     state: &super::BackendStateV1,
 ) -> Result<(), super::BackendStateError> {
-    use minipi_agent_protocol::NativeSessionRef;
+    use octarium_agent_protocol::NativeSessionRef;
 
     use super::BackendStateError;
     let valid_path = |path: &std::path::Path| {

@@ -29,7 +29,7 @@ ignored cases.
    `extension_resolution.rs` into `hooks.rs`, `sharing.rs` into `normalized.rs`,
    `order.rs` and `usage.rs` into `history.rs`, and `tool_timing.rs` into
    `tool_facts.rs`. Nine behavior files became four; no test body or assertion
-   changed. Validation: `cargo nextest run -p minipi-domain --lib` → 71 passed.
+   changed. Validation: `cargo nextest run -p octarium-domain --lib` → 71 passed.
 2. **Done — `backend/src/backend/tests.rs` split.** The file went from
    12,337 to 7,893 lines (−36%). Five behavior modules were extracted under
    `tests/`:
@@ -47,7 +47,7 @@ ignored cases.
    child modules also use them. No test body or assertion changed. Direct
    nextest filter over the five modules: **71 run, 71 passed**.
 
-   Full `minipi-backend --lib` remains unreliable in this working tree,
+   Full `octarium-backend --lib` remains unreliable in this working tree,
    independent of the split: `terminal::tests::latency::synchronized_frame_without_end_marker_eventually_becomes_visible`
    fails alone under both nextest and libtest, and a full parallel run also
    produced `SIGKILL` entries. Neither is caused by moving test-only code.
@@ -164,7 +164,7 @@ per invariant. The same rule applies to other contracts:
 - **Custody, retention, lifecycle and physical cleanup** belong to `backend`.
 - **Presentation rows, layout and interaction** belong to the UI feature crate.
 - **Cross-feature orchestration and close decisions** belong to `ui-app`.
-- **OS/native adaptation** belongs to `minipi-desktop`.
+- **OS/native adaptation** belongs to `octarium-desktop`.
 
 Downstream tests should assert the transformation they own, not re-assert an
 upstream invariant with a local fixture.

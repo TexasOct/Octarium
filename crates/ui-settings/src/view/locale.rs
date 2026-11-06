@@ -10,10 +10,10 @@ use gpui_kit::{
     component::StyledExt as _, div, px,
 };
 #[cfg(test)]
-use minipi_component::selector::Choices;
-use minipi_component::{selector::Choice, settings::value_select};
-use minipi_domain::settings::locale::{LocalePreference, SupportedLocale};
-use minipi_i18n::message::MessageId;
+use octarium_component::selector::Choices;
+use octarium_component::{selector::Choice, settings::value_select};
+use octarium_domain::settings::locale::{LocalePreference, SupportedLocale};
+use octarium_i18n::message::MessageId;
 
 use super::SettingsView;
 use crate::SettingsIntent;
@@ -24,7 +24,7 @@ pub(super) fn page(
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement + use<> {
-    let tokens = minipi_ui_theme::MaterialTokens::current(cx);
+    let tokens = octarium_ui_theme::MaterialTokens::current(cx);
     let hint = view.i18n.tr(MessageId::SettingsLanguageHint, &[]);
     let note = view.i18n.tr(MessageId::SettingsLanguageNote, &[]);
     let accessibility = view.i18n.tr(MessageId::LocaleAccessibility, &[]);
@@ -96,16 +96,16 @@ pub(super) fn page(
         ));
     div()
         .v_flex()
-        .gap(minipi_ui_theme::spacing::LG)
-        .text_size(minipi_ui_theme::typography::BODY_SMALL.size)
-        .line_height(minipi_ui_theme::typography::BODY_SMALL.line_height)
+        .gap(octarium_ui_theme::spacing::LG)
+        .text_size(octarium_ui_theme::typography::BODY_SMALL.size)
+        .line_height(octarium_ui_theme::typography::BODY_SMALL.line_height)
         .text_color(tokens.on_surface_variant)
         .child(hint)
         .child(trigger)
         .child(
             div()
-                .text_size(minipi_ui_theme::typography::BODY_SMALL.size)
-                .line_height(minipi_ui_theme::typography::BODY_SMALL.line_height)
+                .text_size(octarium_ui_theme::typography::BODY_SMALL.size)
+                .line_height(octarium_ui_theme::typography::BODY_SMALL.line_height)
                 .text_color(tokens.on_surface_variant)
                 .child(note),
         )

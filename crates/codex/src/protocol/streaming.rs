@@ -12,7 +12,7 @@ pub(super) fn streamable(item: &Value) -> bool {
 /// preview avoids unstable block indices as summary parts arrive after content.
 pub(super) fn preview(item: &Value) -> NormalizedMessage {
     let mut message = normalize(item);
-    message.state = Some(minipi_domain::session::activity::ActivityState::Running);
+    message.state = Some(octarium_domain::session::activity::ActivityState::Running);
     message
 }
 

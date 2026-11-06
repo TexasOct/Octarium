@@ -5,11 +5,11 @@ mod tests;
 use std::time::Instant;
 
 use gpui_kit::component::input::TextareaState;
-use minipi_domain::session::subagents::observation::{
+use octarium_domain::session::subagents::observation::{
     ControlDeliveryState, ObservationControlReceipt, ObservationSteerRequest,
 };
 #[cfg(test)]
-use minipi_domain::session::subagents::observation::{
+use octarium_domain::session::subagents::observation::{
     ObservationNode, ObservationNodeKind, ObservationTarget,
 };
 
@@ -29,7 +29,7 @@ pub(super) struct AgentViewState {
 }
 
 struct ChildRefresh {
-    receipt: minipi_ui_sessions::ObservationRefreshReceipt,
+    receipt: octarium_ui_sessions::ObservationRefreshReceipt,
     pending: bool,
     error: Option<String>,
 }
@@ -207,7 +207,7 @@ impl SubagentsSurface {
             let result = self
                 .controller
                 .upgrade()
-                .ok_or(minipi_ui_sessions::CommandFeedback::NotOpen)
+                .ok_or(octarium_ui_sessions::CommandFeedback::NotOpen)
                 .and_then(|controller| {
                     let current = controller.try_read().ok().is_some_and(|owner| {
                         owner.resource(&self.id).is_some_and(|resource| {
@@ -215,7 +215,7 @@ impl SubagentsSurface {
                         })
                     });
                     if !current {
-                        return Err(minipi_ui_sessions::CommandFeedback::NotOpen);
+                        return Err(octarium_ui_sessions::CommandFeedback::NotOpen);
                     }
                     controller.try_refresh_subagent_observation(&self.id)
                 });
@@ -435,12 +435,12 @@ impl SubagentsSurface {
             if !agent.querying_receipt
                 && matches!(
                     reason,
-                    minipi_ui_sessions::CommandFeedback::Busy
-                        | minipi_ui_sessions::CommandFeedback::Backpressure
-                        | minipi_ui_sessions::CommandFeedback::InvalidCommand
-                        | minipi_ui_sessions::CommandFeedback::NotOpen
-                        | minipi_ui_sessions::CommandFeedback::NotRunning
-                        | minipi_ui_sessions::CommandFeedback::Stopping
+                    octarium_ui_sessions::CommandFeedback::Busy
+                        | octarium_ui_sessions::CommandFeedback::Backpressure
+                        | octarium_ui_sessions::CommandFeedback::InvalidCommand
+                        | octarium_ui_sessions::CommandFeedback::NotOpen
+                        | octarium_ui_sessions::CommandFeedback::NotRunning
+                        | octarium_ui_sessions::CommandFeedback::Stopping
                 )
             {
                 agent.refused = true;
@@ -554,7 +554,7 @@ impl SubagentsSurface {
             .flex_wrap()
             .min_w_0()
             .child(
-                minipi_component::controls::quiet_action("sa-refresh")
+                octarium_component::controls::quiet_action("sa-refresh")
                     .icon(IconName::RefreshCw)
                     .label(self.text(MessageId::SubagentsRefresh))
                     .compact()
@@ -562,7 +562,7 @@ impl SubagentsSurface {
                     .on_click(cx.listener(|surface, _, _, cx| surface.manual_refresh_agent(cx))),
             )
             .child(
-                minipi_component::clipboard::CopyButton::new(
+                octarium_component::clipboard::CopyButton::new(
                     "sa-copy",
                     source.map(Into::into),
                     self.text(MessageId::SubagentsCopy),
@@ -637,7 +637,7 @@ impl SubagentsSurface {
                 let key = key.clone();
                 self.child_transcript.update(cx, |view, cx| {
                     if inspection.reply.stream.is_some() {
-                        let batch = minipi_domain::session::history::HistoryBatch {
+                        let batch = octarium_domain::session::history::HistoryBatch {
                             entries: vec![],
                             leaf_id: None,
                             usage: None,

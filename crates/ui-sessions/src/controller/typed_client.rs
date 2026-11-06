@@ -1,7 +1,7 @@
 //! Workspace-scoped observations and retained Backend command requests.
 use std::sync::Arc;
 
-use minipi_api::{
+use octarium_api::{
     BackendError, BackendHandle, BackendSnapshot, ErrorCode, Query, QueryResult, RequestHandle,
     RequestId, RequestPoll, ServiceId, Subscription, SubscriptionPoll, Wake, WorkspaceKey,
     events::{BackendEvent, Event},
@@ -38,7 +38,7 @@ struct Discovery {
 
 pub(super) struct TypedSessionClient {
     backend: BackendHandle,
-    permission_consumer: Option<minipi_domain::session::permission::PermissionConsumerGuard>,
+    permission_consumer: Option<octarium_domain::session::permission::PermissionConsumerGuard>,
     workspace: WorkspaceKey,
     service: ServiceId,
     cursor: Option<EventCursor>,
@@ -61,7 +61,7 @@ impl TypedSessionClient {
     pub(super) fn cancel_close_request(
         &self,
         request: &RequestId,
-    ) -> Result<minipi_api::Cancellation, BackendError> {
+    ) -> Result<octarium_api::Cancellation, BackendError> {
         self.service.validate_request(request)?;
         self.backend.cancel(request)
     }
@@ -69,7 +69,7 @@ impl TypedSessionClient {
     pub(super) fn close_request_outcome(
         &self,
         request: &RequestId,
-    ) -> Result<minipi_api::RequestHandle<QueryResult>, BackendError> {
+    ) -> Result<octarium_api::RequestHandle<QueryResult>, BackendError> {
         self.service.validate_request(request)?;
         self.backend.query(Query::RequestOutcome {
             request: request.clone(),
@@ -124,7 +124,7 @@ impl TypedSessionClient {
         &self.service
     }
 
-    pub(super) fn backend(&self) -> minipi_api::BackendHandle {
+    pub(super) fn backend(&self) -> octarium_api::BackendHandle {
         self.backend.clone()
     }
 
@@ -136,7 +136,7 @@ impl TypedSessionClient {
     /// Subscription replacement and workspace presentation changes do not replay it.
     pub(super) fn command(
         &mut self,
-        command: minipi_api::Command,
+        command: octarium_api::Command,
     ) -> Result<RequestId, BackendError> {
         self.service.validate_service(&self.backend.identity())?;
         self.commands.admit(
@@ -324,8 +324,8 @@ impl TypedSessionClient {
 
     pub(super) fn discovered_source(
         &self,
-        summary: &minipi_domain::SessionSummary,
-    ) -> Result<Option<minipi_api::commands::SessionOpenSource>, BackendError> {
+        summary: &octarium_domain::SessionSummary,
+    ) -> Result<Option<octarium_api::commands::SessionOpenSource>, BackendError> {
         self.service.validate_service(&self.backend.identity())?;
         if !self.catalog_active {
             return Ok(None);
@@ -343,13 +343,13 @@ impl TypedSessionClient {
                 "discovered Session summary changed",
             ));
         }
-        Ok(Some(minipi_api::commands::SessionOpenSource::Discovered(
+        Ok(Some(octarium_api::commands::SessionOpenSource::Discovered(
             summary.clone(),
         )))
     }
 
     #[cfg(test)]
-    pub(super) fn is_discovered(&self, summary: &minipi_domain::SessionSummary) -> bool {
+    pub(super) fn is_discovered(&self, summary: &octarium_domain::SessionSummary) -> bool {
         self.discovered_source(summary)
             .is_ok_and(|source| source.is_some())
     }

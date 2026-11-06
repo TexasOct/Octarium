@@ -8,8 +8,8 @@ use crate::{SettingsIntent, SettingsView};
 
 #[gpui_kit::test]
 async fn fonts_controls_apply_inheritance_and_reset_through_host_theme(cx: &mut TestAppContext) {
-    use minipi_domain::settings::fonts::FontTarget;
-    use minipi_ui_theme::fonts::{apply, family};
+    use octarium_domain::settings::fonts::FontTarget;
+    use octarium_ui_theme::fonts::{apply, family};
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_reduce_motion(true);
@@ -78,8 +78,8 @@ async fn fonts_controls_apply_inheritance_and_reset_through_host_theme(cx: &mut 
 
 #[gpui_kit::test]
 async fn fonts_page_paints_hint_inheritance_and_saved_family_copy(cx: &mut TestAppContext) {
-    use minipi_domain::settings::fonts::{FontPreferences, FontTarget};
-    use minipi_ui_theme::fonts::family;
+    use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
+    use octarium_ui_theme::fonts::family;
 
     use crate::SettingsPreferences;
     let (view, changes, cx) = fixture(cx);

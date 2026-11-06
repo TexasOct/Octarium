@@ -8,7 +8,7 @@ pub(crate) fn user_prose_blocks(blocks: &[ContentBlock], command: Option<&str>) 
         if block.image.is_none()
             && let Some(text) = &mut block.text
         {
-            *text = minipi_domain::display::user_text(text).into_owned().into();
+            *text = octarium_domain::display::user_text(text).into_owned().into();
             block.literal_json = serde_json::from_str::<serde_json::Value>(text).is_ok();
         }
     }

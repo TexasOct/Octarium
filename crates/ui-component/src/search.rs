@@ -11,7 +11,7 @@ use gpui_kit::{
     },
     div,
 };
-use minipi_ui_theme::{self as theme, MaterialTokens};
+use octarium_ui_theme::{self as theme, MaterialTokens};
 
 /// Search changes are requests; the feature owns how its results are filtered.
 #[derive(Clone, Debug)]

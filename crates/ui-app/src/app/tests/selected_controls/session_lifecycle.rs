@@ -4,7 +4,7 @@ use super::*;
 fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestAppContext) {
     use gpui_kit::test::TestWindowExt as _;
     let backend = ClosingBackend::new(true);
-    let id = minipi_domain::SessionId::new("idle");
+    let id = octarium_domain::SessionId::new("idle");
     let mut snapshot = backend
         .hub
         .snapshot_subscribe(std::num::NonZeroUsize::new(32).unwrap(), None)
@@ -14,7 +14,7 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
     let value = Arc::make_mut(&mut idle);
     value.key.session = id.clone();
     value.summary = summary("idle");
-    value.runtime = minipi_domain::RuntimeState::Idle;
+    value.runtime = octarium_domain::RuntimeState::Idle;
     value.settings.catalog_loading = true;
     value.opening.as_mut().unwrap().history_loading = true;
     snapshot.sessions.push(idle);
@@ -33,7 +33,7 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
             .open_retained(summary("idle"), None, window, cx)
             .unwrap();
         f.open_session(&id, None, window, cx).unwrap();
-        f.open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)
+        f.open_session(&octarium_domain::SessionId::new("anchor"), None, window, cx)
             .unwrap();
         f.sessions.panel(&id).unwrap()
     });
@@ -63,14 +63,14 @@ fn painted_idle_session_close_ignores_peer_and_metadata_loading(cx: &mut TestApp
         assert!(f.sessions.panel(&id).is_none());
         assert!(!contains_slot(
             &f.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::session(id.clone()),
             cx
         ));
-        let peer = minipi_domain::SessionId::new("anchor");
+        let peer = octarium_domain::SessionId::new("anchor");
         assert!(f.sessions.panel(&peer).is_some());
         assert!(contains_slot(
             &f.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(peer.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::session(peer.clone()),
             cx
         ));
         assert!(
@@ -102,7 +102,7 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
     let backend = ClosingBackend::new(true);
     let (root, spy, cx) = mounted_app(cx, backend.clone(), None);
     root.update_in(cx, |root, window, cx| root.enable_native(window, cx));
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let (panel, resource) = root.read_with(cx, |root, _| {
         let sessions = &root.selected.as_ref().unwrap().sessions;
         (
@@ -117,7 +117,7 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
             .sessions
             .set_draft(
                 &id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 " exact\n draft\t".into(),
                 cx,
             )
@@ -246,7 +246,7 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
         assert!(
             !contains_slot(
                 &features.dock,
-                &minipi_domain::workspace::WorkspaceTabKey::session(id.clone()),
+                &octarium_domain::workspace::WorkspaceTabKey::session(id.clone()),
                 cx
             ),
             "pending cleanup must not keep the confirmed tab mounted"
@@ -266,14 +266,14 @@ fn painted_session_close_keeps_exact_intent_through_cancel_refuse_pending_and_ac
                 .dock
                 .registry()
                 .get(
-                    &minipi_ui_sessions::session_key(features.dock.registry().scope(), &id)
+                    &octarium_ui_sessions::session_key(features.dock.registry().scope(), &id)
                         .unwrap()
                 )
                 .is_none()
         );
         assert!(!contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::session(id.clone()),
             cx
         ));
     });
@@ -285,7 +285,7 @@ fn retired_targets_are_inert_and_same_key_restore_requires_original_current_slot
 ) {
     let backend = ClosingBackend::new(false);
     let (root, spy, cx) = mounted_app(cx, backend.clone(), None);
-    let late_id = minipi_domain::SessionId::new("correlated-late");
+    let late_id = octarium_domain::SessionId::new("correlated-late");
     root.update_in(cx, |root, window, cx| {
         root.enable_native(window, cx);
         let features = root.selected.as_mut().unwrap();
@@ -315,8 +315,8 @@ fn retired_targets_are_inert_and_same_key_restore_requires_original_current_slot
         }
         assert!(append(
             &mut saved.center,
-            minipi_ui_framework::encode_panel_state(
-                &minipi_domain::workspace::WorkspacePanelPayload::Session(late_id.clone())
+            octarium_ui_framework::encode_panel_state(
+                &octarium_domain::workspace::WorkspacePanelPayload::Session(late_id.clone())
             )
         ));
         let first = features
@@ -379,7 +379,7 @@ fn retired_targets_are_inert_and_same_key_restore_requires_original_current_slot
         let registration = features
             .registrations
             .get(
-                &minipi_ui_sessions::session_key(features.dock.registry().scope(), &late_id)
+                &octarium_ui_sessions::session_key(features.dock.registry().scope(), &late_id)
                     .unwrap(),
             )
             .unwrap()
@@ -420,10 +420,10 @@ fn retired_targets_are_inert_and_same_key_restore_requires_original_current_slot
             restored.key.session = late_id.clone();
             restored.summary.id = late_id.clone();
             restored.summary.session_file =
-                Some("/selected/.minipi/codex/restored.codex.jsonl".into());
+                Some("/selected/.octarium/codex/restored.codex.jsonl".into());
             let restored = Arc::new(restored);
             state.sessions.push(restored.clone());
-            minipi_api::events::BackendEvent::SessionChanged(restored)
+            octarium_api::events::BackendEvent::SessionChanged(restored)
         })
         .unwrap();
     poll_app(&root, cx);
@@ -464,7 +464,7 @@ fn confirmed_session_tab_closes_before_cleanup_and_stays_closed_after_timeout(
             features
                 .sessions
                 .read()
-                .resource(&minipi_domain::SessionId::new("anchor"))
+                .resource(&octarium_domain::SessionId::new("anchor"))
                 .is_some()
         );
     });
@@ -482,7 +482,7 @@ fn confirmed_session_tab_closes_before_cleanup_and_stays_closed_after_timeout(
         assert!(!features.dock.is_mounted(&pending.registration, cx));
         assert!(!contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(minipi_domain::SessionId::new(
+            &octarium_domain::workspace::WorkspaceTabKey::session(octarium_domain::SessionId::new(
                 "anchor"
             )),
             cx
@@ -501,7 +501,7 @@ fn confirmed_session_tab_closes_before_cleanup_and_stays_closed_after_timeout(
     );
     root.update_in(cx, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
-        let id = minipi_domain::SessionId::new("anchor");
+        let id = octarium_domain::SessionId::new("anchor");
         assert!(features.background_closes.contains_key(&id));
         assert!(features.open_session(&id, None, window, cx).is_err());
     });
@@ -511,7 +511,7 @@ fn confirmed_session_tab_closes_before_cleanup_and_stays_closed_after_timeout(
 fn idle_session_tab_closes_while_original_preparation_is_still_pending(cx: &mut TestAppContext) {
     let backend = ClosingBackend::new(false);
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let panel = root.read_with(cx, |root, _| {
         root.selected.as_ref().unwrap().sessions.panel(&id).unwrap()
     });
@@ -523,7 +523,7 @@ fn idle_session_tab_closes_while_original_preparation_is_still_pending(cx: &mut 
         let features = root.selected.as_ref().unwrap();
         assert!(!contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(id.clone()),
+            &octarium_domain::workspace::WorkspaceTabKey::session(id.clone()),
             cx
         ));
         assert!(features.session_closes.is_empty());
@@ -556,14 +556,14 @@ fn idle_session_tab_closes_while_original_preparation_is_still_pending(cx: &mut 
     root.update(cx, |root, _| root.switching = false);
 }
 
-fn omit_session(state: &mut gpui_kit::component::dock::PanelState, id: &minipi_domain::SessionId) {
+fn omit_session(state: &mut gpui_kit::component::dock::PanelState, id: &octarium_domain::SessionId) {
     state.children.retain(|child| {
         let gpui_kit::component::dock::PanelInfo::Panel(value) = &child.info else {
             return true;
         };
-        !matches!(minipi_domain::workspace::decode_panel_payload(value),
-            Ok(minipi_domain::workspace::DecodedPanelPayload::Known(
-                minipi_domain::workspace::WorkspacePanelPayload::Session(actual))) if &actual == id)
+        !matches!(octarium_domain::workspace::decode_panel_payload(value),
+            Ok(octarium_domain::workspace::DecodedPanelPayload::Known(
+                octarium_domain::workspace::WorkspacePanelPayload::Session(actual))) if &actual == id)
     });
     if let gpui_kit::component::dock::PanelInfo::Tabs { active_index } = &mut state.info {
         *active_index = (*active_index).min(state.children.len().saturating_sub(1));
@@ -584,7 +584,7 @@ fn omit_committing_session(
         let mut omitted = saved.clone();
         omit_session(
             &mut omitted.center,
-            &minipi_domain::SessionId::new("anchor"),
+            &octarium_domain::SessionId::new("anchor"),
         );
         let report = features
             .dock
@@ -602,7 +602,7 @@ fn omit_committing_session(
             features
                 .sessions
                 .read()
-                .resource(&minipi_domain::SessionId::new("anchor"))
+                .resource(&octarium_domain::SessionId::new("anchor"))
                 .is_some()
         );
         saved
@@ -611,12 +611,12 @@ fn omit_committing_session(
 
 fn assert_committed_session_retired(
     root: &Entity<AppView<Resources, TerminalFixture>>,
-    registration: &minipi_ui_framework::PanelRegistration,
+    registration: &octarium_ui_framework::PanelRegistration,
     cx: &mut gpui_kit::VisualTestContext,
 ) {
     root.read_with(cx, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let id = minipi_domain::SessionId::new("anchor");
+        let id = octarium_domain::SessionId::new("anchor");
         assert!(features.sessions.read().resource(&id).is_none());
         assert!(features.sessions.panel(&id).is_none());
         assert!(!features.dock.is_mounted(registration, cx));
@@ -624,7 +624,7 @@ fn assert_committed_session_retired(
         assert!(features.dock.registry().get(registration.key()).is_none());
         assert!(!contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(id),
+            &octarium_domain::workspace::WorkspaceTabKey::session(id),
             cx
         ));
         assert!(!features.registrations.contains_key(registration.key()));
@@ -651,7 +651,7 @@ fn session_commit_settlement_retires_exact_registration_after_omit_and_remount(
         assert!(report.admission_errors.is_empty());
         assert!(
             !features
-                .open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)
+                .open_session(&octarium_domain::SessionId::new("anchor"), None, window, cx)
                 .unwrap(),
             "opening after restore reuses the exact original registration"
         );
@@ -693,7 +693,7 @@ fn session_commit_settlement_preserves_different_registration_with_same_key(
             .unwrap()
             .sessions
             .read()
-            .resource(&minipi_domain::SessionId::new("anchor"))
+            .resource(&octarium_domain::SessionId::new("anchor"))
             .unwrap()
             .entity_id()
     });
@@ -719,7 +719,7 @@ fn session_commit_settlement_preserves_different_registration_with_same_key(
             features
                 .sessions
                 .read()
-                .resource(&minipi_domain::SessionId::new("anchor"))
+                .resource(&octarium_domain::SessionId::new("anchor"))
                 .is_none()
         );
         assert!(features.dock.retire_detached(&pending.registration, cx));
@@ -728,14 +728,14 @@ fn session_commit_settlement_preserves_different_registration_with_same_key(
                 .sessions
                 .open_retained(summary("anchor"), None, window, cx)
                 .unwrap(),
-            minipi_ui_sessions::OpenResult::Opened
+            octarium_ui_sessions::OpenResult::Opened
         );
-        let id = minipi_domain::SessionId::new("anchor");
+        let id = octarium_domain::SessionId::new("anchor");
         features
             .sessions
             .set_draft(
                 &id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 "replacement survives".into(),
                 cx,
             )
@@ -743,7 +743,7 @@ fn session_commit_settlement_preserves_different_registration_with_same_key(
         let panel = features.sessions.panel(&id).unwrap();
         let resource = features.sessions.read().resource(&id).unwrap().clone();
         assert_ne!(resource.entity_id(), original_resource);
-        let replacement = minipi_ui_sessions::session_registration(
+        let replacement = octarium_ui_sessions::session_registration(
             pending.registration.key().scope(),
             &id,
             panel.clone(),
@@ -761,7 +761,7 @@ fn session_commit_settlement_preserves_different_registration_with_same_key(
     poll_app(&root, cx);
     root.read_with(cx, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let id = minipi_domain::SessionId::new("anchor");
+        let id = octarium_domain::SessionId::new("anchor");
         assert!(
             features
                 .sessions
@@ -795,7 +795,7 @@ fn session_commit_settlement_preserves_different_registration_with_same_key(
         );
         assert!(contains_slot(
             &features.dock,
-            &minipi_domain::workspace::WorkspaceTabKey::session(id),
+            &octarium_domain::workspace::WorkspaceTabKey::session(id),
             cx
         ));
         assert!(
@@ -822,7 +822,7 @@ fn session_commit_settlement_keeps_tracking_until_exact_host_removal_succeeds(
         let features = root.selected.as_mut().unwrap();
         assert!(
             features
-                .open_session(&minipi_domain::SessionId::new("anchor"), None, window, cx)
+                .open_session(&octarium_domain::SessionId::new("anchor"), None, window, cx)
                 .unwrap()
         );
         features
@@ -842,7 +842,7 @@ fn session_commit_settlement_keeps_tracking_until_exact_host_removal_succeeds(
             features
                 .sessions
                 .read()
-                .resource(&minipi_domain::SessionId::new("anchor"))
+                .resource(&octarium_domain::SessionId::new("anchor"))
                 .is_none()
         );
         assert!(features.dock.is_mounted(&pending.registration, cx));
@@ -865,7 +865,7 @@ fn session_commit_settlement_keeps_tracking_until_exact_host_removal_succeeds(
     root.update_in(cx, |root, window, cx| {
         assert!(root.selected.as_mut().unwrap().dock.resolve_close(
             &fence,
-            minipi_ui_framework::CloseResolution::Cancelled,
+            octarium_ui_framework::CloseResolution::Cancelled,
             window,
             cx
         ));
@@ -878,14 +878,14 @@ fn session_commit_settlement_keeps_tracking_until_exact_host_removal_succeeds(
 fn native_idle_preparation_waits_for_original_commit_and_can_withdraw(cx: &mut TestAppContext) {
     let backend = ClosingBackend::new(false);
     let (root, _, cx) = mounted_app(cx, backend.clone(), None);
-    let id = minipi_domain::SessionId::new("anchor");
+    let id = octarium_domain::SessionId::new("anchor");
     let (sessions, key, resource) = root.update(cx, |root, cx| {
         let sessions = root.selected.as_ref().unwrap().sessions.clone();
         let resource = sessions.read().resource(&id).unwrap();
         sessions
             .set_draft(
                 &id,
-                minipi_domain::session::DraftMode::Prompt,
+                octarium_domain::session::DraftMode::Prompt,
                 "native original draft".into(),
                 cx,
             )
@@ -907,7 +907,7 @@ fn native_idle_preparation_waits_for_original_commit_and_can_withdraw(cx: &mut T
     poll_app(&root, cx);
     poll_app(&root, cx);
     assert!(
-        matches!(sessions.read().backend_close_status(&key),Some(minipi_ui_sessions::CloseDecisionStatus::Prepared{token:ref original,..}) if original==&token)
+        matches!(sessions.read().backend_close_status(&key),Some(octarium_ui_sessions::CloseDecisionStatus::Prepared{token:ref original,..}) if original==&token)
     );
     assert!(
         backend.pending.lock().unwrap().is_empty(),

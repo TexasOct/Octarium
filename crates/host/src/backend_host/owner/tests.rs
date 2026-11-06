@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use minipi_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
+use octarium_api::{Command, CommandResult, Query, QueryResult, RequestPoll};
 
 use super::*;
 use crate::{
@@ -23,22 +23,22 @@ impl RuntimeAdapter for DormantRuntime {
     }
     fn start(
         &mut self,
-        _request: minipi_agent_protocol::AgentLaunchRequest,
-    ) -> Result<minipi_agent_protocol::AgentStartResult, minipi_agent_protocol::AgentStartError>
+        _request: octarium_agent_protocol::AgentLaunchRequest,
+    ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         panic!("acquisition cannot start Pi")
     }
     fn send(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::SessionIntent,
-    ) -> Result<minipi_agent_protocol::Receipt, RuntimeCommandError> {
+        _: octarium_agent_protocol::SessionIntent,
+    ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         panic!("acquisition cannot send")
     }
     fn extension_response_typed(
         &mut self,
         _: &SessionId,
-        _: minipi_agent_protocol::ExtensionReply,
+        _: octarium_agent_protocol::ExtensionReply,
     ) -> Result<(), RuntimeCommandError> {
         panic!("acquisition cannot answer extensions")
     }
@@ -530,10 +530,10 @@ fn project_settings_reader_uses_captured_policy_without_acquiring_workspace_or_s
         || Box::new(DormantRuntime),
         Arc::new(move |root| {
             read_roots.lock().unwrap().push(root.to_path_buf());
-            Ok(minipi_agent_protocol::ModelCatalog {
+            Ok(octarium_agent_protocol::ModelCatalog {
                 models: vec![],
                 capabilities: vec![],
-                default: minipi_agent_protocol::ModelDefaults {
+                default: octarium_agent_protocol::ModelDefaults {
                     model: None,
                     thinking: None,
                 },

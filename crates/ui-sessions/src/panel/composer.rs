@@ -23,20 +23,20 @@ pub(super) enum DraftSlot {
 
 /// The shared draft surface owns the initial writing area and the round action
 /// sizes; these aliases keep the session-only call sites readable.
-pub(super) use minipi_ui_composer::composer::{
+pub(super) use octarium_ui_composer::composer::{
     ACTION_ICON_SIZE as COMPOSER_ACTION_ICON_SIZE, ACTION_SIZE as COMPOSER_ACTION_SIZE,
     COMPOSER_MIN_HEIGHT,
 };
 
 pub(super) fn composer_spacing() -> gpui_kit::Div {
-    minipi_ui_composer::composer::region()
+    octarium_ui_composer::composer::region()
 }
 
 /// Test hook: the shared frame without children so focused tests can measure
-/// the surface the production [`minipi_ui_composer::composer::InputArea`] draws.
+/// the surface the production [`octarium_ui_composer::composer::InputArea`] draws.
 #[cfg(test)]
 pub(super) fn composer_input_frame(tokens: &MaterialTokens) -> gpui_kit::Div {
-    minipi_ui_composer::composer::frame(tokens)
+    octarium_ui_composer::composer::frame(tokens)
 }
 
 mod view;
@@ -248,12 +248,12 @@ impl SessionPanel {
     pub fn submit_initial_prompt(
         &mut self,
         text: String,
-        images: Vec<minipi_domain::session::PromptImage>,
+        images: Vec<octarium_domain::session::PromptImage>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.resource.update(cx, |resource, _| {
-            resource.set_draft_images(minipi_domain::session::DraftMode::Prompt, images);
+            resource.set_draft_images(octarium_domain::session::DraftMode::Prompt, images);
         });
         self.set_composer_value(text, window, cx);
         self.submit_draft(window, cx);

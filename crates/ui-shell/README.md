@@ -1,4 +1,4 @@
-# minipi-ui-shell
+# octarium-ui-shell
 
 [Desktop composition](../../docs/code-index/desktop/README.md) · [Code index](../../docs/code-index/README.md)
 
@@ -41,7 +41,7 @@ Host placement and session authority remain in the feature/application branches.
 The current frame also accepts a retained center tab view; tab resource policy
 continues through [workspace](../ui-workspace/README.md) and the application close owners.
 
-The Quiet frame has one window-wide native chrome row with the minipi brand,
+The Quiet frame has one window-wide native chrome row with the octarium brand,
 drawer toggles and host-projected project/workspace breadcrumb. No branch is
 shown without a real host fact. `set_git_context` mounts the host's retained
 branch/worktree view beside the breadcrumb without moving native drag ownership.
@@ -79,8 +79,8 @@ view test groups. The [root README](../../README.md) is command authority;
 scoped examples are:
 
 ```sh
-cargo check -p minipi-ui-shell --all-targets --locked --offline
-cargo test -p minipi-ui-shell --all-targets --locked --offline -- --test-threads=1
+cargo check -p octarium-ui-shell --all-targets --locked --offline
+cargo test -p octarium-ui-shell --all-targets --locked --offline -- --test-threads=1
 ```
 
 For platform chrome changes also follow the native checks in the

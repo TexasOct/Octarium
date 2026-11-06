@@ -8,7 +8,7 @@ use gpui_kit::{
     base::{TextSelection, TextSelectionHandle, TextSelectionRun, input::SelectAll},
     div,
 };
-use minipi_component::shortcuts::{self, RETAINED_TEXT_CONTEXT};
+use octarium_component::shortcuts::{self, RETAINED_TEXT_CONTEXT};
 
 use super::Slot;
 

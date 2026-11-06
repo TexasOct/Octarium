@@ -1,6 +1,6 @@
 //! Typed command inspection through the child-inspection owner.
 
-use minipi_api::{BackendError, CommandResult};
+use octarium_api::{BackendError, CommandResult};
 
 use super::*;
 
@@ -38,9 +38,9 @@ fn typed_inspection_retains_discovery_and_dispatches_exact_request_once() {
             ..
         }))
     ));
-    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}});
+    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -126,9 +126,9 @@ fn typed_inspection_refuses_target_and_generation_and_expires_original_without_d
     assert!(h.worker.state.inspections.is_empty());
     // Hold a real positive transport reply across the original deadline. It
     // cannot resurrect the original RequestId or manufacture a prompt.
-    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}});
+    let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -195,9 +195,9 @@ fn typed_inspection_cancellation_and_stale_target_preserve_original_completion()
                 .subagent_observation
                 .snapshot = None;
         }
-        let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}});
+        let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -230,11 +230,11 @@ fn logged_deferred_inspection_error_and_expiry_preserve_original_terminal_metada
         let lease = h.worker.state.runtime.lease(&key.session).unwrap();
         let inspection = inspection_request(&mut h, &key);
         let logs = tempdir().unwrap();
-        let guard = minipi_logging::start(
-            minipi_logging::LoggingOptions::new()
+        let guard = octarium_logging::start(
+            octarium_logging::LoggingOptions::new()
                 .with_directory(logs.path())
                 .unwrap()
-                .with_filter("minipi=debug")
+                .with_filter("octarium=debug")
                 .unwrap()
                 .with_stderr(false),
         )
@@ -338,7 +338,7 @@ fn missing_active_port_refuses_without_discovery_and_keeps_passive_facts() {
 
 #[test]
 fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
-    use minipi_agent_protocol::{
+    use octarium_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentResponse, ResponsePayload,
         response::{CommandInventory, SessionOperation},
     };
@@ -360,10 +360,10 @@ fn inspection_discovery_uses_typed_capability_and_ignores_opaque_inventory() {
         let receipt = h.issued("get_commands");
         let before = h.command_count("prompt");
         h.trace.lock().unwrap().neutral_events.push(AgentEnvelope {
-            session_id: key.session.clone(), generation: lease.generation, observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            session_id: key.session.clone(), generation: lease.generation, observation: octarium_agent_protocol::AgentObservation::synthetic(),
             kind: AgentEvent::Response(Box::new(AgentResponse {
                 id: Some(receipt), command: Some(SessionOperation::DiscoverCommands), success: true, error: None, selection_metadata: None,
-                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: minipi_agent_protocol::SubagentCapabilities { inspect: supported, ..Default::default() }, ..Default::default() })),
+                payload: ResponsePayload::Commands(Ok(CommandInventory { subagents: octarium_agent_protocol::SubagentCapabilities { inspect: supported, ..Default::default() }, ..Default::default() })),
                 output: Some(serde_json::json!({"commands":[{"name": if supported { "foreign" } else { "subagents-inspect-rpc" }, "source":"extension"}]})),
             })),
         });

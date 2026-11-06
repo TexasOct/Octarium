@@ -5,9 +5,9 @@ use gpui_kit::{
     AppContext as _, TestAppContext, px, size,
     test::{TestAppContextExt as _, TestWindowExt as _},
 };
-use minipi_api::git::*;
-use minipi_domain::settings::locale::SupportedLocale;
-use minipi_ui_theme::{AppearancePreference, ThemePreset};
+use octarium_api::git::*;
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_ui_theme::{AppearancePreference, ThemePreset};
 
 use crate::{
     FilesNavigator, WorkspaceService,
@@ -26,7 +26,7 @@ async fn context_keeps_quiet_hierarchy_full_identity_copy_and_escape_across_them
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
         cx.set_reduce_motion(true);
     });
     let mut observation = super::snapshot();
@@ -110,7 +110,7 @@ async fn context_keeps_quiet_hierarchy_full_identity_copy_and_escape_across_them
             for (width, rem) in [(480., 14.), (720., 18.)] {
                 visual.simulate_resize(size(px(width), px(900.)));
                 visual.update(|window, cx| {
-                    minipi_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
+                    octarium_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
                     gpui_kit::component::Theme::update(cx, |theme| theme.font_size = px(rem));
                     window.set_rem_size(px(rem));
                     pane.update(cx, |pane, cx| pane.set_locale(locale, cx));

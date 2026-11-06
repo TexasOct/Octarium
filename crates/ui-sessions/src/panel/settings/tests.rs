@@ -2,7 +2,7 @@ use super::{context_usage::compact_tokens, thinking_choice_available};
 
 #[test]
 fn opaque_thinking_requires_current_session_advertisement() {
-    use minipi_api::{
+    use octarium_api::{
         commands::ThinkingChoice,
         snapshots::{SessionSettingsAvailability, SettingsSnapshot},
     };

@@ -17,7 +17,7 @@ one semantic owner per invariant before removing or rewriting assertions.
 | Transcript and stream UI | `ui-sessions` | `panel/tests/stream_projection.rs`, `panel/tests/transcript/*`, `controller/tests/{opening,projection}` | ~25 | Visible projection, transcript rows, cold/hot history paint, scroll identity |
 | Child history UI | `ui-subagents` | `subagents/control/tests`, `stream/canonical/tests` | ~12 | Child history fallback, canonical stream projection, inspection |
 | Native adapters | `codex`, `acp` | `protocol/tests/{hooks,usage}`, `backend_registration/history` | ~22 | Native notification/history mapping, resume, adapter registration |
-| Restore partition | `minipi-desktop` | `tests/capture*`, `loader/capture/tests` | ~3 | Saved/pathless capture, workspace restore seeding |
+| Restore partition | `octarium-desktop` | `tests/capture*`, `loader/capture/tests` | ~3 | Saved/pathless capture, workspace restore seeding |
 | API snapshot | `api` | `tests/service_semantics.rs` | ~1 | Authoritative projection snapshot without client drafts |
 | Incidental | `ui-text`, `ui-terminal` | markdown scroll, terminal mouse | ~2 | Layout/history scroll behavior; not a history owner |
 

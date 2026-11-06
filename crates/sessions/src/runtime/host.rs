@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, time::Instant};
 
-use minipi_domain::session::{DraftMode, PromptImage};
+use octarium_domain::session::{DraftMode, PromptImage};
 
 use crate::resource::ComposerMode;
 
@@ -170,9 +170,9 @@ impl<F> SessionRuntimeHost<F> {
 
     pub fn matching_prompt_request(
         &self,
-        message: &minipi_domain::session::message::NormalizedMessage,
+        message: &octarium_domain::session::message::NormalizedMessage,
     ) -> Option<String> {
-        use minipi_domain::session::message::{ContentBlock, MessageRole};
+        use octarium_domain::session::message::{ContentBlock, MessageRole};
         if message.role != MessageRole::User {
             return None;
         }
@@ -248,7 +248,7 @@ impl<F> SessionRuntimeHost<F> {
         &mut self,
         steering: Vec<String>,
         follow_up: Vec<String>,
-    ) -> minipi_api::QueuedText {
+    ) -> octarium_api::QueuedText {
         let proven = [
             (DraftMode::Steer, &steering),
             (DraftMode::FollowUp, &follow_up),
@@ -267,7 +267,7 @@ impl<F> SessionRuntimeHost<F> {
                     .all(|(p, t)| p.text.trim() == t)
         });
         if !proven {
-            let mut result = minipi_api::QueuedText::default();
+            let mut result = octarium_api::QueuedText::default();
             for (slot, returned, texts, images) in [
                 (
                     DraftMode::Steer,
@@ -313,7 +313,7 @@ impl<F> SessionRuntimeHost<F> {
             }
             return result;
         }
-        let mut result = minipi_api::QueuedText::default();
+        let mut result = octarium_api::QueuedText::default();
         self.accepted_prompts.retain(|p| {
             if !p.queued {
                 return true;

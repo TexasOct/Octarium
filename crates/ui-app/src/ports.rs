@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use minipi_api::{BackendError, BackendHandle, WorkspaceKey};
+use octarium_api::{BackendError, BackendHandle, WorkspaceKey};
 
 pub enum Poll<T> {
     Pending,

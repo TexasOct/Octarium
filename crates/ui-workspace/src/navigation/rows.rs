@@ -1,6 +1,6 @@
 //! Quiet project/workspace rows. Domain selection remains host-controlled.
 use gpui_kit::{Window, component::menu::PopupMenuItem};
-use minipi_component::menu::DropdownMenu as _;
+use octarium_component::menu::DropdownMenu as _;
 
 use super::*;
 
@@ -9,7 +9,7 @@ pub(super) fn icon_action(
     icon: IconName,
     label: impl Into<gpui_kit::SharedString>,
 ) -> gpui_kit::component::button::Button {
-    minipi_component::controls::icon_action(id, icon, label)
+    octarium_component::controls::icon_action(id, icon, label)
         .size(theme::typography::NAVIGATION_CONTROL)
         .p_0()
 }
@@ -36,7 +36,7 @@ impl Navigator {
             .h(theme::typography::NAVIGATION_ROW_HEIGHT)
             .text_color(tokens.on_surface)
             .child(
-                minipi_component::controls::content_button(format!(
+                octarium_component::controls::content_button(format!(
                     "project-toggle-{}",
                     id.as_str()
                 ))
@@ -148,7 +148,7 @@ impl Navigator {
             .mx_3()
             .min_w_0()
             .child(
-                minipi_component::controls::content_button(workspace.id.as_str().to_owned())
+                octarium_component::controls::content_button(workspace.id.as_str().to_owned())
                     .w_full()
                     .h(theme::typography::NAVIGATION_ROW_HEIGHT)
                     .pl_5()
@@ -208,7 +208,7 @@ impl Navigator {
                         .text_color(tokens.on_surface_variant)
                         .child(self.labels.unavailable.clone())
                         .child(
-                            minipi_component::controls::quiet_action(format!(
+                            octarium_component::controls::quiet_action(format!(
                                 "retry-workspace-{}",
                                 workspace.id.as_str()
                             ))

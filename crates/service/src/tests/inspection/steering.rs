@@ -1,6 +1,6 @@
 //! Child steering and shared inspection/control ownership.
 
-use minipi_api::CommandResult;
+use octarium_api::CommandResult;
 
 use super::*;
 
@@ -42,7 +42,7 @@ fn child_steering_dispatches_exact_target_without_parent_draft_or_conversation_c
         &key,
         lease.generation,
         &discovery,
-        "minipi-subagents-steer",
+        "octarium-subagents-steer",
     );
     let RequestPoll::Ready(Ok(CommandResult::ChildSteeringDispatched {
         lease: returned,
@@ -106,7 +106,7 @@ fn child_steering_rejects_foreign_terminal_unsupported_and_stale_targets_before_
                     .as_mut()
                     .unwrap()
                     .roots[0]
-                    .state = minipi_domain::session::subagents::SubagentState::Complete
+                    .state = octarium_domain::session::subagents::SubagentState::Complete
             }
             _ => h
                 .worker
@@ -185,14 +185,14 @@ fn independent_inspections_and_steering_share_owner_without_cross_cancellation_o
         &key,
         lease.generation,
         &read_discovery,
-        "minipi-subagents-inspect",
+        "octarium-subagents-inspect",
     );
     reply_observation_discovery(
         &mut h,
         &key,
         lease.generation,
         &control_discovery,
-        "minipi-subagents-steer",
+        "octarium-subagents-steer",
     );
     assert!(matches!(
         read.try_poll().unwrap(),
@@ -230,7 +230,7 @@ fn control_rechecks_epoch_before_dispatch_and_receipt_query_can_read_a_removed_n
         &key,
         lease.generation,
         &discovery,
-        "minipi-subagents-steer",
+        "octarium-subagents-steer",
     );
     assert!(matches!(
         handle.try_poll().unwrap(),
@@ -265,7 +265,7 @@ fn control_rechecks_epoch_before_dispatch_and_receipt_query_can_read_a_removed_n
         &key,
         lease.generation,
         &discovery,
-        "minipi-subagents-steer",
+        "octarium-subagents-steer",
     );
     assert!(
         matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::ChildSteeringDispatched { request: returned, .. })) if returned == request)

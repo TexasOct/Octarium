@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use minipi_api::{Backend, CommandResult, SessionKey};
+use octarium_api::{Backend, CommandResult, SessionKey};
 
 use super::{
     Command, ErrorCode, Harness, RequestPoll, admit_test_prompt, editor_arrival, harness,
@@ -28,8 +28,8 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
         h.worker
             .state
             .registry
-            .register_workspace(minipi_domain::workspace::WorkspaceDefinition {
-                id: minipi_domain::workspace::WorkspaceId::new(),
+            .register_workspace(octarium_domain::workspace::WorkspaceDefinition {
+                id: octarium_domain::workspace::WorkspaceId::new(),
                 project_id: h.worker.state.registry.snapshot().projects[0].id.clone(),
                 name: "Sibling".into(),
                 session_ids: vec![],
@@ -56,12 +56,12 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
         };
         let query = h
             .backend
-            .query(minipi_api::Query::WorkspaceReleaseProgress {
+            .query(octarium_api::Query::WorkspaceReleaseProgress {
                 token: preparation.token.clone(),
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(minipi_api::QueryResult::ReleaseProgress(progress))) =
+        let RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseProgress(progress))) =
             query.try_poll().unwrap()
         else {
             panic!("original release must settle");
@@ -103,7 +103,7 @@ fn final_captured_registry_removal_after_original_stop_and_client_ack() {
         if matches!(mutation, "replacement" | "aba") {
             let mut new = original.clone();
             new.name = "Late replacement".into();
-            new.session_ids = vec![minipi_domain::SessionId::new("replacement-member")];
+            new.session_ids = vec![octarium_domain::SessionId::new("replacement-member")];
             registry.update_workspace(new).unwrap();
             if mutation == "aba" {
                 registry.update_workspace(original.clone()).unwrap();
@@ -196,7 +196,7 @@ fn registry_admission_parked_by_keeps_original_authority_through_aba() {
         .find(|row| row.id == h.workspace.workspace)
         .unwrap()
         .clone();
-    let deadline = std::time::Instant::now() + minipi_api::requests::PREPARATION_ADMISSION_BUDGET;
+    let deadline = std::time::Instant::now() + octarium_api::requests::PREPARATION_ADMISSION_BUDGET;
     let request = h
         .backend
         .command(Command::PrepareWorkspaceReleaseBy {
@@ -324,7 +324,7 @@ fn registry_admission_original_authority_rejects_rename_aba_replacement() {
             }
             let query = h
                 .backend
-                .query(minipi_api::Query::ValidateWorkspaceRelease {
+                .query(octarium_api::Query::ValidateWorkspaceRelease {
                     token: preparation.token.clone(),
                 })
                 .unwrap();
@@ -476,12 +476,12 @@ fn workspace_preparation_retains_original_owned_opening_transition_and_membershi
     for _ in 0..2 {
         let request = h
             .backend
-            .query(minipi_api::Query::ValidateWorkspaceRelease {
+            .query(octarium_api::Query::ValidateWorkspaceRelease {
                 token: preparation.token.clone(),
             })
             .unwrap();
         h.worker.inner.run_once();
-        let RequestPoll::Ready(Ok(minipi_api::QueryResult::ReleaseValidated(validated))) =
+        let RequestPoll::Ready(Ok(octarium_api::QueryResult::ReleaseValidated(validated))) =
             request.try_poll().unwrap()
         else {
             panic!("original preparation remains valid");
@@ -512,7 +512,7 @@ fn workspace_preparation_retains_original_owned_opening_transition_and_membershi
     h.worker.open_session(extra).unwrap();
     let request = h
         .backend
-        .query(minipi_api::Query::ValidateWorkspaceRelease {
+        .query(octarium_api::Query::ValidateWorkspaceRelease {
             token: preparation.token.clone(),
         })
         .unwrap();
@@ -729,8 +729,8 @@ fn mixed_workspace_starting_member_refuses_before_any_preparation_effect() {
     assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
     assert!(matches!(
         h.worker.pending_prompt_outcome(&prompt_id),
-        Some(minipi_api::requests::RetainedOutcome::Pending(
-            minipi_api::requests::RequestPhase::Executing
+        Some(octarium_api::requests::RetainedOutcome::Pending(
+            octarium_api::requests::RequestPhase::Executing
         ))
     ));
     let unsent = h
@@ -743,7 +743,7 @@ fn mixed_workspace_starting_member_refuses_before_any_preparation_effect() {
     assert!(unsent.images.is_empty());
     assert_eq!(
         (unsent.queue, unsent.mode),
-        crate::backend::session::composer_for(minipi_api::commands::PromptMode::Prompt)
+        crate::backend::session::composer_for(octarium_api::commands::PromptMode::Prompt)
     );
     assert!(unsent.version > 0);
     assert!(unsent.request_id.is_none());
@@ -850,8 +850,8 @@ fn mixed_workspace_starting_member_refuses_before_any_preparation_effect() {
         assert!(matches!(prompt.try_poll().unwrap(), RequestPoll::Pending));
         assert!(matches!(
             h.worker.pending_prompt_outcome(&prompt_id),
-            Some(minipi_api::requests::RetainedOutcome::Pending(
-                minipi_api::requests::RequestPhase::Executing
+            Some(octarium_api::requests::RetainedOutcome::Pending(
+                octarium_api::requests::RequestPhase::Executing
             ))
         ));
     }

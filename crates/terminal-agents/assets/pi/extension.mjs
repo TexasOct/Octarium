@@ -5,10 +5,10 @@ import { createConnection } from "node:net";
 import { randomUUID } from "node:crypto";
 
 export default function (pi) {
-  const socket = process.env.MINIPI_PI_OBSERVER_SOCKET;
-  const token = process.env.MINIPI_PI_OBSERVER_TOKEN;
+  const socket = process.env.OCTARIUM_PI_OBSERVER_SOCKET;
+  const token = process.env.OCTARIUM_PI_OBSERVER_TOKEN;
   const stream = randomUUID();
-  let expectedResume = process.env.MINIPI_RESUME_SESSION_ID;
+  let expectedResume = process.env.OCTARIUM_RESUME_SESSION_ID;
   let resumeFailed = false;
   let session = "";
   let seq = 0;

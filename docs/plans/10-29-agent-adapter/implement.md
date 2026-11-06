@@ -8,7 +8,7 @@ provider and native UI acceptance remain separate. See [final verification](veri
 | --- | --- |
 | Semantic contract and canonical host API | Implemented in [agent](../../../crates/agent-protocol/README.md); required start/send, typed responses, lossless launch/selection provenance |
 | Real Pi profile/runtime/catalog/optional ports | Implemented in [Pi adapter](../../../crates/pi/src/agent.rs); native codecs and storage remain in Pi |
-| Profile/factory/registry production composition | [Desktop registration](../../../apps/minipi-desktop/src/agents/registration.rs) captures the three real parts; Backend has no concrete default |
+| Profile/factory/registry production composition | [Desktop registration](../../../apps/octarium-desktop/src/agents/registration.rs) captures the three real parts; Backend has no concrete default |
 | Backend/UI dependency boundary | Pi removed from normal/build dependencies; explicit Pi dev fixtures remain; neutral shared test-support no longer imports Pi |
 | Native admission policy | Catalog supplies file/opaque execution identities; generic shared claim/alias/inode/generation authority retained; legacy file scan delegated to Pi |
 | Public Pi compatibility entrances | Removed; resources accept AgentEnvelope or local SessionEvent, extension replies use neutral answers |
@@ -42,7 +42,7 @@ codec/helper was moved into agent, and no neutral reexport alias hides one.
 During this integration, agent + Pi profile/catalog/runtime/resolution and the
 architecture filter passed 31 tests. Backend scoped admission/catalog/projection/
 instrumentation filters were run; final counts and exact commands are recorded in
-`/tmp/minipi-agent-refactor/profile.md` and its check inventory, since the shared
+`/tmp/octarium-agent-refactor/profile.md` and its check inventory, since the shared
 tree continues through a parent final pass. The Desktop native-menu test exposed
 a GPUI test-scheduler configuration issue; the Backend idle/rebind test exposed
 uncontrolled test-job contention. Both fixtures have been repaired without

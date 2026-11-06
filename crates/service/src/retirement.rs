@@ -1,5 +1,5 @@
 //! Atomic admission fence and bounded terminal outcome handoff.
-use minipi_api::requests::RequestPhase;
+use octarium_api::requests::RequestPhase;
 
 use super::*;
 

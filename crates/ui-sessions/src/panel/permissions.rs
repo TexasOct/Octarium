@@ -5,11 +5,11 @@ use gpui_kit::{
     Styled as _, TestSupportExt as _,
     component::{Disableable as _, StyledExt as _},
 };
-use minipi_api::{
+use octarium_api::{
     commands::{Command, CommandResult},
     identity::RuntimeLease,
 };
-use minipi_domain::session::permission::{PermissionDecision, PermissionOptionKind};
+use octarium_domain::session::permission::{PermissionDecision, PermissionOptionKind};
 
 use super::{AnyElement, Context, MaterialTokens, SessionPanel, div, theme};
 use crate::{
@@ -100,7 +100,7 @@ impl SessionPanel {
             let id = request.id.clone();
             let captured = lease.clone();
             controls = controls.child(
-                minipi_component::controls::action(format!("permission-cancel-{id}"))
+                octarium_component::controls::action(format!("permission-cancel-{id}"))
                     .outline()
                     .compact()
                     .label(self.text(MessageId::SessionCancel))
@@ -130,7 +130,7 @@ impl SessionPanel {
                 let value = option.id.clone();
                 let captured = lease.clone();
                 controls = controls.child(
-                    minipi_component::controls::action(format!(
+                    octarium_component::controls::action(format!(
                         "permission-option-{}-{id}-{value}",
                         id.len()
                     ))
@@ -252,7 +252,7 @@ impl SessionPanel {
                         Ok(CommandResult::Applied { .. }) => {},
                         other => {
                             panel.permission_pending.retain(|entry| entry != &key);
-                            let uncertain = !matches!(&other, Err(error) if error.code != minipi_api::ErrorCode::UnknownOutcome);
+                            let uncertain = !matches!(&other, Err(error) if error.code != octarium_api::ErrorCode::UnknownOutcome);
                             if uncertain && still_pending && !panel.permission_uncertain.contains(&key) {
                                 panel.permission_uncertain.push(key);
                             }

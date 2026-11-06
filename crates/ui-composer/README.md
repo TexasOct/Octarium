@@ -2,7 +2,7 @@
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-The Cargo package is **`minipi-ui-composer`**. It owns the product input
+The Cargo package is **`octarium-ui-composer`**. It owns the product input
 presentation: single-line fields, multiline drafts, and the draft composer's
 frame, editor metrics, toolbar, attachment rail and round actions. Features
 retain their editor entities, drafts, catalogs, validation, import jobs and
@@ -25,8 +25,8 @@ session composer and the guided workspace draft.
 | [composer.rs](src/composer.rs) | Reading-column ceiling, composer region, gutter/text inset, editor metrics, the composable [`InputArea`](src/composer.rs) builder (attachments, hint, leading controls, trailing actions), round `send`/`stop`/`attach` actions, the model/thinking trigger chrome, and the Enter-submit interaction | [Style system](../../docs/spec/ui/ui-style-system.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | [attachments.rs](src/attachments.rs) | Attachment tile/rail presentation: shared silhouette, remove affordance, open hook and optional status element; payload, jobs and preview decoding stay with the feature | [Style system](../../docs/spec/ui/ui-style-system.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
 
-`minipi_component::input` re-exports the two field recipes for existing call
-sites; `minipi_ui_message::layout` re-exports the composer geometry for the
+`octarium_component::input` re-exports the two field recipes for existing call
+sites; `octarium_ui_message::layout` re-exports the composer geometry for the
 transcript's reading-column foundation. Neither copy owns a second value.
 
 ## Follow a change
@@ -45,7 +45,7 @@ transcript's reading-column foundation. Neither copy owns a second value.
   names. Capability checks and picker entities remain with the hosts.
 - A round action, attachment tile/rail or model/thinking trigger: use
   `round_action`, `AttachmentRail` or `setting_trigger`; the retained
-  searchable/plain `minipi_component::picker::Picker` composes that trigger, and
+  searchable/plain `octarium_component::picker::Picker` composes that trigger, and
   catalog, import queue and command admission stay in the feature.
 - Column width, gutter or text inset tokens: continue to
   [ui-theme](../ui-theme/README.md); this crate resolves them against a parent.
@@ -55,8 +55,8 @@ transcript's reading-column foundation. Neither copy owns a second value.
 The [root README](../../README.md) is command authority. Scoped examples:
 
 ```sh
-cargo check -p minipi-ui-composer --all-targets --locked --offline
-cargo test -p minipi-ui-composer --all-targets --locked --offline
+cargo check -p octarium-ui-composer --all-targets --locked --offline
+cargo test -p octarium-ui-composer --all-targets --locked --offline
 ```
 
 Composer geometry is pinned by [ui-sessions reading-layout tests](../ui-sessions/src/panel/tests/reading_layout.rs)

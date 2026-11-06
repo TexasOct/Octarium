@@ -1,4 +1,4 @@
-use minipi_domain::session::tool::{ToolCategory, ToolPresentation};
+use octarium_domain::session::tool::{ToolCategory, ToolPresentation};
 
 use super::{bounded, presentation};
 

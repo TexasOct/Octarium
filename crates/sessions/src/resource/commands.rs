@@ -9,7 +9,7 @@
 //! Only names Pi reported with source `prompt` are labelled. Extension commands
 //! execute without a user message and unknown commands pass through literally,
 //! so neither can borrow a stale label.
-use minipi_domain::session::{
+use octarium_domain::session::{
     conversation::{HistoryApplyMode, HistoryEffect},
     history::{HistoryBatch, SessionEntryKind},
     message::{ContentBlock, MessageRole, MessageVisibility, NormalizedMessage},
@@ -21,7 +21,7 @@ use super::SessionResource;
 const MAX_PENDING_COMMANDS: usize = 32;
 
 impl SessionResource {
-    pub fn command_inventory(&self) -> Option<&minipi_agent_protocol::response::CommandInventory> {
+    pub fn command_inventory(&self) -> Option<&octarium_agent_protocol::response::CommandInventory> {
         self.runtime_generation()
             .and(self.command_inventory.as_ref())
     }
@@ -39,7 +39,7 @@ impl SessionResource {
     /// only for a matching read of exactly the same inventory, never a live event.
     pub fn adopt_command_inventory(
         &mut self,
-        inventory: minipi_agent_protocol::response::CommandInventory,
+        inventory: octarium_agent_protocol::response::CommandInventory,
         live: bool,
     ) -> bool {
         if self.runtime_generation().is_none() || (live && inventory.revision.is_none()) {
@@ -70,10 +70,10 @@ impl SessionResource {
     #[cfg_attr(not(test), allow(dead_code))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn cache_prompt_commands(&mut self, names: impl IntoIterator<Item = String>) {
-        let inventory = minipi_agent_protocol::response::CommandInventory {
+        let inventory = octarium_agent_protocol::response::CommandInventory {
             commands: names
                 .into_iter()
-                .map(|name| minipi_agent_protocol::response::AgentCommand {
+                .map(|name| octarium_agent_protocol::response::AgentCommand {
                     name,
                     description: None,
                     input_hint: None,
@@ -150,7 +150,7 @@ impl SessionResource {
             && batch.leaf_id.is_none()
             && batch.usage.is_none()
             && self.conversation.timeline.iter().all(|item| {
-                use minipi_domain::session::conversation::{TimelineItem, TimelineSource};
+                use octarium_domain::session::conversation::{TimelineItem, TimelineSource};
                 match item {
                     TimelineItem::Diagnostic { .. } | TimelineItem::Notification { .. } => true,
                     TimelineItem::Unknown(item) => item.source == TimelineSource::Live,
@@ -206,7 +206,7 @@ impl SessionResource {
     /// when its final observation is immediately followed by runtime exit.
     pub(crate) fn apply_labeled_history_entry_update(
         &mut self,
-        mut entry: minipi_domain::session::history::SessionEntry,
+        mut entry: octarium_domain::session::history::SessionEntry,
     ) -> bool {
         if let SessionEntryKind::Message(message) = &mut entry.kind
             && let Some(key) = user_text_key(message)

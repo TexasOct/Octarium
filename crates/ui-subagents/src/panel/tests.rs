@@ -2,7 +2,7 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     Window, div, px, test::TestWindowExt as _,
 };
-use minipi_ui_theme::MaterialTokens;
+use octarium_ui_theme::MaterialTokens;
 
 use super::{CARD_GUTTER, CARD_HEADING_HEIGHT, render_card};
 

@@ -50,7 +50,7 @@ def source():
         raise RuntimeError("Only stable vMAJOR.MINOR.PATCH tags are accepted")
     version = tag.removeprefix("refs/tags/v")
     workspace = tomllib.loads(Path("Cargo.toml").read_text())
-    desktop = tomllib.loads(Path("apps/minipi-desktop/Cargo.toml").read_text())
+    desktop = tomllib.loads(Path("apps/octarium-desktop/Cargo.toml").read_text())
     if workspace["workspace"]["package"]["version"] != version:
         raise RuntimeError("Tag differs from workspace Cargo version")
     if desktop["package"]["version"] != {"workspace": True}:
@@ -77,7 +77,7 @@ def credential_dir():
     attempt = required("GITHUB_RUN_ATTEMPT")
     if not run_id.isdecimal() or not attempt.isdecimal():
         raise RuntimeError("Invalid run identifier")
-    path = Path(required("RUNNER_TEMP")) / f"minipi-signing-{run_id}-{attempt}"
+    path = Path(required("RUNNER_TEMP")) / f"octarium-signing-{run_id}-{attempt}"
     if path.is_symlink():
         raise RuntimeError("Credential directory must not be a symlink")
     return path
@@ -85,27 +85,27 @@ def credential_dir():
 
 def credentials():
     names = (
-        "MINIPI_CERTIFICATE_P12_BASE64",
-        "MINIPI_CERTIFICATE_PASSWORD",
-        "MINIPI_NOTARY_KEY_P8_BASE64",
-        "MINIPI_NOTARY_KEY_ID",
-        "MINIPI_NOTARY_ISSUER_ID",
-        "MINIPI_SIGN_IDENTITY",
-        "MINIPI_EXPECTED_TEAM_ID",
-        "MINIPI_BUNDLE_ID",
-        "MINIPI_NOTARY_PROFILE",
+        "OCTARIUM_CERTIFICATE_P12_BASE64",
+        "OCTARIUM_CERTIFICATE_PASSWORD",
+        "OCTARIUM_NOTARY_KEY_P8_BASE64",
+        "OCTARIUM_NOTARY_KEY_ID",
+        "OCTARIUM_NOTARY_ISSUER_ID",
+        "OCTARIUM_SIGN_IDENTITY",
+        "OCTARIUM_EXPECTED_TEAM_ID",
+        "OCTARIUM_BUNDLE_ID",
+        "OCTARIUM_NOTARY_PROFILE",
     )
     values = {name: required(name) for name in names}
-    values["MINIPI_CERTIFICATE_PASSWORD"] = os.environ["MINIPI_CERTIFICATE_PASSWORD"]
-    team = values["MINIPI_EXPECTED_TEAM_ID"]
-    identity = values["MINIPI_SIGN_IDENTITY"]
+    values["OCTARIUM_CERTIFICATE_PASSWORD"] = os.environ["OCTARIUM_CERTIFICATE_PASSWORD"]
+    team = values["OCTARIUM_EXPECTED_TEAM_ID"]
+    identity = values["OCTARIUM_SIGN_IDENTITY"]
     if not re.fullmatch(r"[A-Z0-9]{10}", team) or not (
         identity.startswith("Developer ID Application: ")
         and identity.endswith(f" ({team})")
     ):
         raise RuntimeError("Expected Developer ID Application and Team ID are required")
     if not re.fullmatch(
-        r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", values["MINIPI_BUNDLE_ID"]
+        r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", values["OCTARIUM_BUNDLE_ID"]
     ):
         raise RuntimeError("A confirmed reverse-DNS bundle ID is required")
     path = credential_dir()
@@ -116,10 +116,10 @@ def credentials():
     search = shlex.split(run("security", "list-keychains", "-d", "user"))
     (path / "search-list.json").write_text(json.dumps(search))
     (path / "certificate.p12").write_bytes(
-        base64.b64decode(values["MINIPI_CERTIFICATE_P12_BASE64"], validate=True)
+        base64.b64decode(values["OCTARIUM_CERTIFICATE_P12_BASE64"], validate=True)
     )
     (path / "notary.p8").write_bytes(
-        base64.b64decode(values["MINIPI_NOTARY_KEY_P8_BASE64"], validate=True)
+        base64.b64decode(values["OCTARIUM_NOTARY_KEY_P8_BASE64"], validate=True)
     )
     run("security", "create-keychain", "-p", password, keychain)
     run("security", "set-keychain-settings", "-lut", "7200", keychain)
@@ -131,7 +131,7 @@ def credentials():
         "-k",
         keychain,
         "-P",
-        values["MINIPI_CERTIFICATE_PASSWORD"],
+        values["OCTARIUM_CERTIFICATE_PASSWORD"],
         "-T",
         "/usr/bin/codesign",
         "-T",
@@ -157,13 +157,13 @@ def credentials():
         "xcrun",
         "notarytool",
         "store-credentials",
-        values["MINIPI_NOTARY_PROFILE"],
+        values["OCTARIUM_NOTARY_PROFILE"],
         "--key",
         str(path / "notary.p8"),
         "--key-id",
-        values["MINIPI_NOTARY_KEY_ID"],
+        values["OCTARIUM_NOTARY_KEY_ID"],
         "--issuer",
-        values["MINIPI_NOTARY_ISSUER_ID"],
+        values["OCTARIUM_NOTARY_ISSUER_ID"],
         "--keychain",
         keychain,
         "--validate",
@@ -199,7 +199,7 @@ def cleanup():
 
 def candidate():
     path = Path("release-candidate")
-    dmg = f"MiniPi-{required('RELEASE_VERSION')}-macos-arm64-signed.dmg"
+    dmg = f"Octarium-{required('RELEASE_VERSION')}-macos-arm64-signed.dmg"
     provenance = json.loads((path / "build-provenance.json").read_text())
     digest = hashlib.sha256((path / dmg).read_bytes()).hexdigest()
     expected = {
@@ -222,7 +222,7 @@ def candidate():
     allowed = {
         dmg,
         "SHA256SUMS",
-        "MiniPi.app-SHA256SUMS",
+        "Octarium.app-SHA256SUMS",
         "build-provenance.json",
         "notary-submit.json",
         "notary-log.json",

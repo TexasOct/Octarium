@@ -7,9 +7,9 @@ TCP/TLS, QUIC and SSH work remain unimplemented planning children.
 
 ## Current baseline
 
-The root workspace currently has seven packages: `minipi-desktop`, `minipi-api`,
-`minipi-domain`, `minipi-pi`, `minipi-backend`, `minipi-i18n` and `minipi-ui`.
-The shipping binary remains `minipi-ui`. The original six-package extraction
+The root workspace currently has seven packages: `octarium-desktop`, `octarium-api`,
+`octarium-domain`, `octarium-pi`, `octarium-backend`, `octarium-i18n` and `octarium-ui`.
+The shipping binary remains `octarium-ui`. The original six-package extraction
 is archived with qualified structural/automated acceptance and unverified native
 AC-W1/AC-W6. Backend extraction is still in progress.
 
@@ -38,27 +38,27 @@ responsibility map, not a demand to create every package in one batch.
 
 | Package | Ownership |
 | --- | --- |
-| `minipi-domain` | Shared neutral identities and data, no GPUI or Agent protocol |
-| `minipi-api` | Client-facing Backend commands, queries, snapshots and receipts |
-| `minipi-agent-api` | Agent factory/connection/session contracts, capabilities, events and host requests |
-| `minipi-sessions` | Session bindings, turns, delivery, application queue, projection, history coordination and recovery |
-| `minipi-files` | Contained file operations, revisions and business rules |
-| `minipi-workspaces` | Workspace/project rules, membership and resource relationships |
-| `minipi-storage` | Versioned durable formats, migration, atomic activation and storage adapters |
-| `minipi-terminal` | Headless PTY ownership and lifecycle |
-| `minipi-backend` | Application admission, service assembly, subscriptions and cross-module release/persistence coordination |
-| `minipi-pi` | First concrete Agent driver, Pi native history, RPC and extension integration |
-| `minipi-i18n` | Typed labels and shipping catalogs |
-| `minipi-ui` | Shared GPUI components, theme, assets and UI utilities |
-| `minipi-sessions-ui` | Session/Stream/composer and session-owned auxiliary views |
-| `minipi-files-ui` | File editor/preview views and retained editor state |
-| `minipi-workspace-ui` | Workspace presentation, navigator and Dock integration |
-| `minipi-desktop` | App bootstrap, shell/settings and concrete driver/Backend composition |
+| `octarium-domain` | Shared neutral identities and data, no GPUI or Agent protocol |
+| `octarium-api` | Client-facing Backend commands, queries, snapshots and receipts |
+| `octarium-agent-api` | Agent factory/connection/session contracts, capabilities, events and host requests |
+| `octarium-sessions` | Session bindings, turns, delivery, application queue, projection, history coordination and recovery |
+| `octarium-files` | Contained file operations, revisions and business rules |
+| `octarium-workspaces` | Workspace/project rules, membership and resource relationships |
+| `octarium-storage` | Versioned durable formats, migration, atomic activation and storage adapters |
+| `octarium-terminal` | Headless PTY ownership and lifecycle |
+| `octarium-backend` | Application admission, service assembly, subscriptions and cross-module release/persistence coordination |
+| `octarium-pi` | First concrete Agent driver, Pi native history, RPC and extension integration |
+| `octarium-i18n` | Typed labels and shipping catalogs |
+| `octarium-ui` | Shared GPUI components, theme, assets and UI utilities |
+| `octarium-sessions-ui` | Session/Stream/composer and session-owned auxiliary views |
+| `octarium-files-ui` | File editor/preview views and retained editor state |
+| `octarium-workspace-ui` | Workspace presentation, navigator and Dock integration |
+| `octarium-desktop` | App bootstrap, shell/settings and concrete driver/Backend composition |
 
-These are 16 local packages including existing ones. `minipi-agent-acp` and
-`minipi-agent-codex` are optional concrete driver proposals, chosen only when
-needed. Existing remote proposals (`minipi-server`, `minipi-protocol`,
-`minipi-transport`, `minipi-client`, `minipi-ssh`) remain separate later scope.
+These are 16 local packages including existing ones. `octarium-agent-acp` and
+`octarium-agent-codex` are optional concrete driver proposals, chosen only when
+needed. Existing remote proposals (`octarium-server`, `octarium-protocol`,
+`octarium-transport`, `octarium-client`, `octarium-ssh`) remain separate later scope.
 Use `foo.rs` plus `foo/`, with `lib.rs` and `main.rs` as roots.
 
 ## Agent contract decisions to carry forward
@@ -68,7 +68,7 @@ profile, then selects models/options supported by that Agent. The application
 API and Agent driver API are different boundaries:
 
 ```text
-UI -> minipi-api -> Backend -> minipi-sessions -> minipi-agent-api
+UI -> octarium-api -> Backend -> octarium-sessions -> octarium-agent-api
                                                      ^
                                           Pi / ACP / Codex drivers
 desktop or headless host registers concrete drivers and supplies storage adapters

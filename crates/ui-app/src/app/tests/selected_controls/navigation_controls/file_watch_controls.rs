@@ -1,7 +1,7 @@
 //! Actual AppView navigation authority, independent of the native adapter tests.
 use std::collections::BTreeMap;
 
-use minipi_ui_files::{DirectoryChanges, DirectoryWatch, WorkspaceService};
+use octarium_ui_files::{DirectoryChanges, DirectoryWatch, WorkspaceService};
 
 use super::*;
 type Counts = Arc<Mutex<BTreeMap<WorkspaceId, usize>>>;
@@ -160,14 +160,14 @@ fn hidden_files_keeps_selected_watch_but_defers_all_directory_reads(cx: &mut Tes
     counts_eq(&counts, 1, 0);
     root.update(visual, |root, cx| {
         root.shell.update(cx, |shell, cx| {
-            shell.restore_drawer(minipi_ui_shell::DrawerPane::Subagents, cx);
+            shell.restore_drawer(octarium_ui_shell::DrawerPane::Subagents, cx);
         })
     });
     settle(&root, visual);
     // Programmatic restoration and the user toggle both pass through Shell observation.
     root.update(visual, |root, cx| {
         root.shell.update(cx, |shell, cx| {
-            shell.restore_drawer(minipi_ui_shell::DrawerPane::Files, cx);
+            shell.restore_drawer(octarium_ui_shell::DrawerPane::Files, cx);
         })
     });
     settle(&root, visual);
@@ -196,7 +196,7 @@ fn changed_binding_root_cancels_old_watch_instead_of_reusing_resident_authority(
             .unwrap();
         counts_eq(&counts, 1, 0);
         root.request_navigation(
-            minipi_ui_workspace::navigation::NavigationIntent::SubmitRename {
+            octarium_ui_workspace::navigation::NavigationIntent::SubmitRename {
                 target: NavigationRenameTarget::Workspace(WorkspaceId::parse("first").unwrap()),
                 name: "First".into(),
             },

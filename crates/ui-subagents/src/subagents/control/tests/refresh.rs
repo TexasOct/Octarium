@@ -28,7 +28,7 @@ fn disconnect_refresh_fixture(
         .clone()
         .unwrap();
     recovered.revision += 1;
-    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
+    let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,
         "messages":[],"finalOutput":"retained child output","fields":{"task":"absent","transcript":"absent","output":"available"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}});
     let reply = ObservationInspection {
@@ -143,8 +143,8 @@ fn refresh_lifecycle_duplicate_pointer_enter_refusal_and_retry(cx: &mut TestAppC
     assert_retained_copy(cx);
     original
         .completion
-        .complete(Err(minipi_api::BackendError::new(
-            minipi_api::ErrorCode::Unsupported,
+        .complete(Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
             "Refresh refused by extension",
         )))
         .unwrap();
@@ -189,8 +189,8 @@ fn refresh_lifecycle_backend_expiry_is_child_visible_and_retry_is_explicit(
     cx.executor().advance_clock(Duration::from_secs(10));
     original
         .completion
-        .complete(Err(minipi_api::BackendError::new(
-            minipi_api::ErrorCode::DeadlineExceeded,
+        .complete(Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::DeadlineExceeded,
             "Observation refresh deadline exceeded",
         )))
         .unwrap();
@@ -283,7 +283,7 @@ fn successful_refresh_order(cx: &mut TestAppContext, snapshot_first: bool) {
         }))
         .unwrap();
     source.sessions.drain(cx);
-    let raw = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":2,
+    let raw = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":2,
         "messages":[],"finalOutput":"reconciled output","fields":{"task":"absent","transcript":"absent","output":"available"},
         "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false}});
     source.update(cx, |r| {
@@ -336,8 +336,8 @@ fn refresh_lifecycle_has_no_ui_deadline_and_keeps_copy_until_backend_settles(
     );
     original
         .completion
-        .complete(Err(minipi_api::BackendError::new(
-            minipi_api::ErrorCode::DeadlineExceeded,
+        .complete(Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::DeadlineExceeded,
             "Observation refresh timed out in Backend",
         )))
         .unwrap();
@@ -373,8 +373,8 @@ fn refresh_lifecycle_closed_view_ignores_late_receipt(cx: &mut TestAppContext) {
     surface.update(cx, |s, cx| s.retire_presentation(cx));
     original
         .completion
-        .complete(Err(minipi_api::BackendError::new(
-            minipi_api::ErrorCode::Unsupported,
+        .complete(Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
             "late closed refusal",
         )))
         .unwrap();
@@ -429,7 +429,7 @@ fn refresh_lifecycle_retired_generation_rejects_late_success(cx: &mut TestAppCon
     source.sessions.drain(cx);
     draw(cx);
     assert!(
-        matches!(receipt.outcome(), Some(Err(error)) if error.code == minipi_api::ErrorCode::StaleGeneration)
+        matches!(receipt.outcome(), Some(Err(error)) if error.code == octarium_api::ErrorCode::StaleGeneration)
     );
     cx.update(|window, _| {
         assert!(
@@ -496,8 +496,8 @@ fn refresh_lifecycle_only_backend_terminal_result_allows_new_explicit_retry(
     assert!(source.backend.try_next().is_none());
     original
         .completion
-        .complete(Err(minipi_api::BackendError::new(
-            minipi_api::ErrorCode::DeadlineExceeded,
+        .complete(Err(octarium_api::BackendError::new(
+            octarium_api::ErrorCode::DeadlineExceeded,
             "Observation refresh deadline exceeded",
         )))
         .unwrap();
@@ -537,9 +537,9 @@ fn refreshed_full_batch_retains_all_300_copy_records_with_native_error(cx: &mut 
     let batch =
         crate::pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"m299"}));
     let make =
-        |request: &minipi_domain::session::subagents::observation::ObservationInspectRequest,
+        |request: &octarium_domain::session::subagents::observation::ObservationInspectRequest,
          error: Option<&str>| {
-            let reply = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,"messages":[],"history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"error":error,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}});
+            let reply = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"target":request.target,"revision":1,"messages":[],"history":{"version":1,"sessionId":"child","entries":[],"leafId":null,"error":error,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}},"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}});
             ObservationInspection {
                 history: Some(batch.clone()),
                 source: reply.to_string(),

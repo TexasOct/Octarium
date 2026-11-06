@@ -1,5 +1,5 @@
-use minipi_api::identity::{QueueItemId, RuntimeLease};
-use minipi_domain::session::PromptImage;
+use octarium_api::identity::{QueueItemId, RuntimeLease};
+use octarium_domain::session::PromptImage;
 
 use super::{
     super::{QueueAction, QueueTarget},
@@ -41,7 +41,7 @@ fn d_expired_clear_late_recovery_requires_a_fresh_close_gesture(cx: &mut TestApp
     drain_all(&p, cx);
     let key = p.controller.borrow().backend_close_key(&id).unwrap();
     assert!(
-        matches!(p.controller.borrow().backend_close_status(&key), Some(CloseDecisionStatus::Refused(error)) if error.code == minipi_api::ErrorCode::Busy)
+        matches!(p.controller.borrow().backend_close_status(&key), Some(CloseDecisionStatus::Refused(error)) if error.code == octarium_api::ErrorCode::Busy)
     );
     // Real Backend expiry under the original30s clock, with the clear held.
     std::thread::sleep(std::time::Duration::from_secs(30));
@@ -185,8 +185,8 @@ fn queued(
                 .collect::<Vec<_>>()
         };
         (
-            texts(minipi_api::commands::PromptMode::Steer),
-            texts(minipi_api::commands::PromptMode::FollowUp),
+            texts(octarium_api::commands::PromptMode::Steer),
+            texts(octarium_api::commands::PromptMode::FollowUp),
         )
     });
     push_event(

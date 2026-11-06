@@ -57,7 +57,7 @@ fn root_keyboard_path_keeps_settings_and_retained_focus_after_hydration(cx: &mut
 fn retained_slots_survive_drawer_toggle(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let (view, cx) = cx.add_window_view(|_, cx| {
         let navigator = cx.new(|_| Child).into();

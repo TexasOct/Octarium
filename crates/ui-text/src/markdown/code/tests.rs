@@ -212,8 +212,8 @@ fn setup<'a>(
 ) -> (Entity<Host>, &'a mut VisualTestContext) {
     crate::init_themed_app(cx);
     cx.update(|cx| {
-        minipi_ui_syntax::set_readonly_resources(
-            minipi_ui_syntax::ResourceRegistry::bundled().unwrap(),
+        octarium_ui_syntax::set_readonly_resources(
+            octarium_ui_syntax::ResourceRegistry::bundled().unwrap(),
             None,
             None,
             cx,

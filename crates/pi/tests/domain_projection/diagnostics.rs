@@ -1,8 +1,8 @@
-use minipi_domain::session::{
+use octarium_domain::session::{
     conversation::{ConversationPhase, HistoryApplyMode, TimelineItem},
     projection::*,
 };
-use minipi_pi::{
+use octarium_pi::{
     history::entry::decode_history_batch,
     protocol::{DecodedRecord, PiEvent, decode_record, normalize_message},
 };
@@ -75,14 +75,14 @@ fn terminal_compaction_error_is_visible_but_retry_and_abort_are_not_failures() {
             assert_eq!(state.phase, ConversationPhase::Failed);
             assert!(
                 matches!(&state.timeline[..], [TimelineItem::Compaction(item)]
-                if item.state == minipi_domain::ActivityState::Failed && item.error.as_deref() == Some("\tcompaction failed\n"))
+                if item.state == octarium_domain::ActivityState::Failed && item.error.as_deref() == Some("\tcompaction failed\n"))
             );
             state.apply(PiEvent::AgentSettled);
             assert_eq!(state.phase, ConversationPhase::Failed);
         } else {
             assert!(
                 matches!(&state.timeline[..], [TimelineItem::Compaction(item)]
-                if item.state == if aborted { minipi_domain::ActivityState::Cancelled } else { minipi_domain::ActivityState::Queued })
+                if item.state == if aborted { octarium_domain::ActivityState::Cancelled } else { octarium_domain::ActivityState::Queued })
             );
             assert_ne!(state.phase, ConversationPhase::Failed);
         }

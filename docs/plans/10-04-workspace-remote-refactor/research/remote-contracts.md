@@ -10,7 +10,7 @@ The host runs Pi and owns contained workspace files. Desktop continues to suppor
 - A local service API and independently versioned wire DTOs separate domain types from network evolution.
 - TCP/TLS and QUIC share command/event/file semantics; only their channel mapping differs.
 - QUIC integrates TLS 1.3; TCP carries TLS 1.3 records. Disable application early data initially.
-- ALPN `minipi/1`, Hello/auth/Ready, capability negotiation and bounded frames are proposed for the protocol child.
+- ALPN `octarium/1`, Hello/auth/Ready, capability negotiation and bounded frames are proposed for the protocol child.
 - Requests need operation IDs, explicit results, retained outcome lookup and deduplication limits. Do not promise exactly-once arbitrary tool side effects after crashes.
 - Event cursors include server epoch and sequence. Snapshot/subscription handoff must have a replay barrier; lost cursors require explicit resync.
 - A subscriber's congestion does not stop Pi draining. Bound queues and report lag instead of silently dropping required deltas.

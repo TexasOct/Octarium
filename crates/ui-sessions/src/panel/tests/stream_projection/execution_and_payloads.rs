@@ -553,7 +553,7 @@ fn completed_reply_designates_plain_boolean_workflow_without_script_arguments() 
             assert_eq!(info.sections[0].contents[0].text.as_ref(), text);
             assert_eq!(
                 info.state,
-                Some(minipi_domain::ActivityState::Succeeded),
+                Some(octarium_domain::ActivityState::Succeeded),
                 "designation preserves Pi's completed message state, not a tool execution receipt"
             );
             let r = resource(vec![TimelineItem::HistoryMessage(NormalizedMessage::new(
@@ -764,7 +764,7 @@ fn streaming_fences_preview_in_group_and_converge_after_completion() {
             for invocation in [false, true] {
                 let mut r = resource(vec![]);
                 let mut p = Presentation::default();
-                let mut groups = minipi_ui_message::groups::ActivityGroups::default();
+                let mut groups = octarium_ui_message::groups::ActivityGroups::default();
                 apply_pi_event(
                     &mut r,
                     (PiEvent::MessageStart {
@@ -811,7 +811,7 @@ fn streaming_fences_preview_in_group_and_converge_after_completion() {
                     };
                     assert_eq!(
                         info.state,
-                        Some(minipi_domain::ActivityState::Running),
+                        Some(octarium_domain::ActivityState::Running),
                         "preview preserves the adapter's live message state"
                     );
                     assert!(!info.error);

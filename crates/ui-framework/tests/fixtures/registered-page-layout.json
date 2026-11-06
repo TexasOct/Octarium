@@ -5,8 +5,8 @@
     "children": [{
       "panel_name": "TabPanel",
       "children": [
-        {"panel_name":"Sample","children":[],"info":{"panel":{"kind":"minipi.sample.v1","id":"ready"}}},
-        {"panel_name":"Sample","children":[],"info":{"panel":{"kind":"minipi.sample.v1","id":"pending"}}},
+        {"panel_name":"Sample","children":[],"info":{"panel":{"kind":"octarium.sample.v1","id":"ready"}}},
+        {"panel_name":"Sample","children":[],"info":{"panel":{"kind":"octarium.sample.v1","id":"pending"}}},
         {"panel_name":"Unregistered","children":[],"info":{"panel":{"kind":"unregistered.v1","id":"equal"}}},
         {"panel_name":"Unregistered","children":[],"info":{"panel":{"kind":"unregistered.v1","id":"equal"}}}
       ],

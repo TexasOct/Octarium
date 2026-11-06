@@ -1,6 +1,6 @@
 [package]
 edition.workspace = true
-name              = "minipi-ui-message"
+name              = "octarium-ui-message"
 version.workspace = true
 
 [features]
@@ -18,15 +18,15 @@ image = { version = "=0.25.10", default-features = false, features = [
     "tiff",
 ] }
 markdown.workspace = true
-minipi-api.workspace = true
-minipi-component.workspace = true
-minipi-domain.workspace = true
-minipi-i18n.workspace = true
-minipi-ui-composer.workspace = true
-minipi-ui-text.workspace = true
-minipi-ui-theme.workspace = true
+octarium-api.workspace = true
+octarium-component.workspace = true
+octarium-domain.workspace = true
+octarium-i18n.workspace = true
+octarium-ui-composer.workspace = true
+octarium-ui-text.workspace = true
+octarium-ui-theme.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 gpui-kit            = { workspace = true, features = ["test-support"] }
-minipi-test-support = { workspace = true, features = ["ui"] }
+octarium-test-support = { workspace = true, features = ["ui"] }

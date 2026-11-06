@@ -22,12 +22,12 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     rems,
 };
-use minipi_api::{BackendError, ErrorCode, git::*};
-use minipi_component::{clipboard::CopyButton, controls::quiet_action};
-use minipi_domain::settings::locale::SupportedLocale;
-use minipi_i18n::{I18n, message::MessageId};
-use minipi_ui_framework::{CloseResolution, WindowHost, WindowSpec};
-use minipi_ui_theme::{
+use octarium_api::{BackendError, ErrorCode, git::*};
+use octarium_component::{clipboard::CopyButton, controls::quiet_action};
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_i18n::{I18n, message::MessageId};
+use octarium_ui_framework::{CloseResolution, WindowHost, WindowSpec};
+use octarium_ui_theme::{
     MaterialTokens,
     fonts::{self, FontTarget},
     typography,
@@ -104,7 +104,7 @@ pub(super) struct CommitDiffWindow {
     generation: u64,
     closed: bool,
     error: Option<String>,
-    document: Option<minipi_ui_text::TextDocument>,
+    document: Option<octarium_ui_text::TextDocument>,
     aligned: Option<alignment::Aligned>,
     syntax: Option<sides::SideSyntax>,
     unified: bool,
@@ -488,7 +488,7 @@ impl CommitDiffWindow {
                             }
                             Err(error) => self.error = Some(error),
                         }
-                        self.document = Some(minipi_ui_text::TextDocument::new(
+                        self.document = Some(octarium_ui_text::TextDocument::new(
                             format!(
                                 "commit-diff-{}-{:?}",
                                 self.target.commit.oid,
@@ -498,7 +498,7 @@ impl CommitDiffWindow {
                         ));
                     }
                     GitDiffContent::Text(source) => {
-                        self.document = Some(minipi_ui_text::TextDocument::new(
+                        self.document = Some(octarium_ui_text::TextDocument::new(
                             format!(
                                 "commit-diff-{}-{:?}",
                                 self.target.commit.oid,
@@ -576,7 +576,7 @@ impl Render for CommitDiffWindow {
                 .min_w_0()
                 .accessibility_label(accessible.clone())
                 .tooltip(move |window, cx| {
-                    minipi_component::overlay::tooltip(accessible.clone()).build(window, cx)
+                    octarium_component::overlay::tooltip(accessible.clone()).build(window, cx)
                 })
                 .child(
                     div()

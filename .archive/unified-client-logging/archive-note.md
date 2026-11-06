@@ -13,7 +13,7 @@
   安全字段、分级与作用域、成对文本／JSONL、本地有界存储、限时诊断及健康状态。
 - [埋点与证据清单](instrumentation.md)、[r7 范围内交付](delivery.md)：
   Desktop 显式初始化／退役、Pi／Backend／UI 业务埋点、宏／作用域、终端高亮及诊断快照；
-  旧 `minipi.runtime` 无分级输出保持移除，不引入自动上传、远端链路或正文采集。
+  旧 `octarium.runtime` 无分级输出保持移除，不引入自动上传、远端链路或正文采集。
 - [日常 INFO 后续工作](daily-output.md)：统一逻辑会话引用、文本字段去重与可读性、
   显式恢复来源和基于原始 Backend-open 回执的恢复汇总。
 - 最新专项记录保存 **26 条非空测试命令全部 exit 0、333 个去重通过用例及 3 个 Rustdoc 测试**。
@@ -36,10 +36,10 @@
   在入口标注当前归档／验收范围，保留历史命令和失败回执。
 - 更新归档索引、活动计划／current status、代码导航及 owner README 的入站引用，
   修正“客户端埋点尚未迁移”等过时入口说明；不变更日志 API、实现或测试。
-- 历史原始回执仍在各文档注明的仓库外 `/tmp/minipi-*`，可能失效；
+- 历史原始回执仍在各文档注明的仓库外 `/tmp/octarium-*`，可能失效；
   不复制大体积日志，不声称本次复核了临时回执或其对应源码身份。
 - 本轮仅做文件、状态与链接核查，不执行 Cargo／Node／GUI／provider 产品验证。
-  归档前基线与核查脚本位于 `/tmp/minipi-memory-logging-archive/`，不替代产品验收记录。
+  归档前基线与核查脚本位于 `/tmp/octarium-memory-logging-archive/`，不替代产品验收记录。
 - 归档核查通过：5 个原文档无缺失；两项任务及相关导航共 28 个 Markdown 文档无新增
   路径／锚点失效，scoped `git diff --check` 通过，旧活动路径仅作为归档来源说明保留。
   既有 requirements 总览及 Backend research 缺失引用不恢复、不算本轮新增失效。

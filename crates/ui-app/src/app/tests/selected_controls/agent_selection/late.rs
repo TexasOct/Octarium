@@ -11,13 +11,13 @@ fn delayed_admission_cannot_open_a_tab_after_its_source_moves(cx: &mut TestAppCo
     spy.lock().unwrap().held_admission = Some(held.clone());
     let (source, area, group) = root.update_in(&mut visual, |root, window, cx| {
         let features = root.selected.as_mut().unwrap();
-        let sibling = minipi_domain::SessionId::new("sibling");
+        let sibling = octarium_domain::SessionId::new("sibling");
         features
             .sessions
             .open_retained(summary("sibling"), None, window, cx)
             .unwrap();
         features.open_session(&sibling, None, window, cx).unwrap();
-        let anchor = minipi_domain::SessionId::new("anchor");
+        let anchor = octarium_domain::SessionId::new("anchor");
         features.open_session(&anchor, None, window, cx).unwrap();
         let source = features.sessions.panel(&anchor).unwrap();
         let area = features.dock.mount().downcast::<DockArea>().ok().unwrap();
@@ -60,14 +60,14 @@ fn delayed_admission_cannot_open_a_tab_after_its_source_moves(cx: &mut TestAppCo
         assert!(
             features
                 .sessions
-                .panel(&minipi_domain::SessionId::new("created"))
+                .panel(&octarium_domain::SessionId::new("created"))
                 .is_none()
         );
         assert!(
             !root
                 .catalog
                 .sessions
-                .contains_key(&minipi_domain::SessionId::new("created"))
+                .contains_key(&octarium_domain::SessionId::new("created"))
         );
         assert_eq!(source.read(cx).composer_snapshot(cx).text, "/clear ");
         assert_ne!(

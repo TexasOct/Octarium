@@ -63,7 +63,7 @@ fn quiet_preserves_preset_primary_identity_and_mixes_opaque_containers() {
             (1, "Dark", dark, "#1A1D22", 0.17),
         ] {
             let theme = &themes[ix * 2 + offset];
-            assert_eq!(theme["name"], format!("MiniPi Material {label} {mode}"));
+            assert_eq!(theme["name"], format!("Octarium Material {label} {mode}"));
             let colors = &theme["colors"];
             assert_eq!(colors["primary.background"], primary);
             assert_eq!(colors["button.primary.background"], primary);
@@ -80,11 +80,11 @@ fn quiet_preserves_preset_primary_identity_and_mixes_opaque_containers() {
 fn wire_preserves_fixed_shape_types_order_and_gpui_defaults() {
     let raw = theme_set_value();
     assert_eq!(raw.as_object().unwrap().len(), 3);
-    assert_eq!(raw["name"], "MiniPi Material 3");
-    assert_eq!(raw["author"], "MiniPi");
+    assert_eq!(raw["name"], "Octarium Material 3");
+    assert_eq!(raw["author"], "Octarium");
     let parsed: ThemeSet = serde_json::from_value(raw.clone()).unwrap();
-    assert_eq!(parsed.name.as_str(), "MiniPi Material 3");
-    assert_eq!(parsed.author.unwrap().as_str(), "MiniPi");
+    assert_eq!(parsed.name.as_str(), "Octarium Material 3");
+    assert_eq!(parsed.author.unwrap().as_str(), "Octarium");
     assert!(parsed.url.is_none());
     for (index, preset) in ThemePreset::ALL.into_iter().enumerate() {
         for (offset, mode, name) in [

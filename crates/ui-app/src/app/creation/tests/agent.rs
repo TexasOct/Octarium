@@ -25,7 +25,7 @@ fn agent_settings(agent: &str) -> SettingsSnapshot {
     snapshot.project_agent = Some(agent.into());
     snapshot.agents = ["first", "second"]
         .into_iter()
-        .map(|key| minipi_api::snapshots::AgentOption::new(key, key, true, None))
+        .map(|key| octarium_api::snapshots::AgentOption::new(key, key, true, None))
         .collect();
     snapshot
 }
@@ -36,7 +36,7 @@ fn choosing_agent_clears_old_model_waits_for_catalog_and_submits_exact_agent(
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        minipi_ui_theme::register_themes(cx);
+        octarium_ui_theme::register_themes(cx);
     });
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured_calls = calls.clone();

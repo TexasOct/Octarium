@@ -1,6 +1,6 @@
 //! Generation-bound composer command discovery.
 
-use minipi_api::BackendError;
+use octarium_api::BackendError;
 
 use super::*;
 
@@ -22,7 +22,7 @@ fn composer_command_discovery_is_a_real_generation_bound_read() {
     let receipt = h.issued("get_commands");
     let raw = serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"help","source":"prompt"},{"name":"agent","source":"extension"},{"name":"help","source":"prompt"}]}});
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(raw)),
@@ -52,7 +52,7 @@ fn composer_command_discovery_is_a_real_generation_bound_read() {
 
 #[test]
 fn composer_discovery_cannot_overwrite_live_replacements_and_identical_reads_coalesce() {
-    use minipi_agent_protocol::{
+    use octarium_agent_protocol::{
         AgentEnvelope, AgentEvent, AgentObservation, AgentResponse, ResponsePayload,
         response::{AgentCommand, CommandInventory, SessionOperation},
     };
@@ -214,7 +214,7 @@ fn composer_command_discovery_retries_runtime_contention_without_duplicate_dispa
         serde_json::json!({"type":"response", "id":receipt, "command":"get_commands", "success":true, "data":{"commands":[{"name":"skill:actual"}]}}),
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {
-        observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        observation: octarium_agent_protocol::AgentObservation::synthetic(),
         session_id: key.session.clone(),
         generation: lease.generation,
         kind: crate::pi::process::RuntimeEventKind::Record(response),
@@ -306,7 +306,7 @@ fn composer_command_discovery_ignores_foreign_generation_receipt_and_command() {
         else {
             panic!("response")
         };
-        minipi_agent_protocol::AgentResponse::from(response)
+        octarium_agent_protocol::AgentResponse::from(response)
     };
     let actual = response("get_commands");
     h.worker
@@ -461,7 +461,7 @@ fn composer_command_discovery_preserves_host_receipt_for_wrong_command_runtime_e
     let receipt = h.issued("get_commands");
     for command in [Some("get_state"), None] {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(),
             generation: lease.generation,
             kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -485,7 +485,7 @@ session_id: key.session.clone(),
     );
     for _ in 0..2 {
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: crate::pi::process::RuntimeEventKind::Record(response.clone()),

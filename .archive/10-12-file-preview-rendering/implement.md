@@ -13,11 +13,11 @@ Dependency: language resources child must deliver its accepted resource/theme bo
 7. Execute P1–P5 and affected original regressions; review complete source and receipts before Git UI integration.
 
 ```sh
-cargo test -p minipi-ui --lib ui::files:: --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --lib ui::sessions::panel::markdown::tests:: --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --lib stream_file_opening_ --locked --offline -j1 -- --test-threads=1
-cargo test -p minipi-ui --test native_markdown_width --locked --offline -j1
-cargo test -p minipi-ui --test ui_architecture --locked --offline -j1
+cargo test -p octarium-ui --lib ui::files:: --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-ui --lib ui::sessions::panel::markdown::tests:: --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-ui --lib stream_file_opening_ --locked --offline -j1 -- --test-threads=1
+cargo test -p octarium-ui --test native_markdown_width --locked --offline -j1
+cargo test -p octarium-ui --test ui_architecture --locked --offline -j1
 ```
 
 Add new preview/renderer/persistence fixture targets by actual module path and apply parent fmt/check/clippy/test gates. Preserve genuine render failures and distinguish virtual GPUI controls from platform-specific native font/image evidence.

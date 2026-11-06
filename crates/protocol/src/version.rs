@@ -7,7 +7,7 @@ pub const PROTOCOL_VERSION: u16 = 1;
 pub const MIN_PROTOCOL_VERSION: u16 = 1;
 
 /// TLS ALPN protocol identifier negotiated before the first frame.
-pub const ALPN: &[u8] = b"minipi/1";
+pub const ALPN: &[u8] = b"octarium/1";
 
 /// Whether `received` falls inside the accepted version window.
 ///

@@ -1,5 +1,5 @@
 //! Exact producer ownership is required across switched native message slots.
-use minipi_domain::ActivityState;
+use octarium_domain::ActivityState;
 
 use super::*;
 use crate::domain::session::{
@@ -130,7 +130,7 @@ fn conflicting_producer_cannot_inherit_keys_from_an_equal_epoch_handoff() {
 
 #[test]
 fn parallel_tools_keep_first_observation_order_through_reverse_completion() {
-    use minipi_domain::session::{event::SessionEvent, projection::ConversationState};
+    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     let mut state = ConversationState::default();
     let mut p = Presentation::default();
     let mut keys = vec![];
@@ -208,7 +208,7 @@ fn parallel_tools_keep_first_observation_order_through_reverse_completion() {
 
 #[test]
 fn running_tool_stays_between_messages_instead_of_following_the_stream_tail() {
-    use minipi_domain::session::{event::SessionEvent, projection::ConversationState};
+    use octarium_domain::session::{event::SessionEvent, projection::ConversationState};
     let mut state = ConversationState::default();
     let mut p = Presentation::default();
     let text = |id: &str| {

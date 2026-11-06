@@ -1,6 +1,6 @@
 //! Reader refresh, withdrawal and retained child history.
 
-use minipi_api::CommandResult;
+use octarium_api::CommandResult;
 
 use super::*;
 use crate::domain::session::subagents::observation::ObservationInspection;
@@ -46,8 +46,8 @@ fn refresh_transfer_preserves_full_history_after_old_cancel() {
                 let dispatch = h.backend.command(command).unwrap();
                 h.worker.run_once();
                 let receipt = h.issued("get_commands");
-                let name = "minipi-subagents-inspect";
-                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                let name = "octarium-subagents-inspect";
+                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":name,"source":"extension"}]}}))) });
                 h.drain_runtime();
                 assert!(matches!(
@@ -71,11 +71,11 @@ session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::
                 }
                 let history = json!({"version":1,"sessionId":"child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}});
                 let (widget, prefix, reply) = (
-                    "minipi-subagents-inspect",
-                    "MINIPI_SUBAGENTS_INSPECT_JSON:",
-                    json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":request.request_id(),"target":target,"revision":1,"messages":[],"history":history,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}}),
+                    "octarium-subagents-inspect",
+                    "OCTARIUM_SUBAGENTS_INSPECT_JSON:",
+                    json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id(),"target":target,"revision":1,"messages":[],"history":history,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false}}),
                 );
-                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+                h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation, kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(json!({"type":"extension_ui_request","method":"setWidget","widgetKey":widget,"widgetLines":[format!("{prefix}{reply}")]}))) });
                 h.drain_runtime();
                 if refresh {
@@ -124,9 +124,9 @@ fn reader_withdrawal_keeps_cached_history_rejects_late_and_preserves_second_read
             .unwrap();
         h.worker.run_once();
         let receipt = h.issued("get_commands");
-        h.trace.lock().unwrap().events.push(RuntimeEvent { observation: minipi_agent_protocol::AgentObservation::synthetic(),
+        h.trace.lock().unwrap().events.push(RuntimeEvent { observation: octarium_agent_protocol::AgentObservation::synthetic(),
 session_id: key.session.clone(), generation: lease.generation,
-            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"minipi-subagents-inspect","source":"extension"}]}}))) });
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(serde_json::json!({"type":"response","id":receipt,"command":"get_commands","success":true,"data":{"commands":[{"name":"octarium-subagents-inspect","source":"extension"}]}}))) });
         h.drain_runtime();
         assert!(matches!(
             handle.try_poll().unwrap(),
@@ -135,9 +135,9 @@ session_id: key.session.clone(), generation: lease.generation,
         requests.push(request);
     }
     let send = |h: &mut Harness, index: usize, text: &str| {
-        let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"minipi-subagents-inspect","widgetLines":[format!("MINIPI_SUBAGENTS_INSPECT_JSON:{}",serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"target":requests[index].target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[{"role":"assistant","kind":"text","text":text}]}))]});
+        let raw = serde_json::json!({"type":"extension_ui_request","method":"setWidget","widgetKey":"octarium-subagents-inspect","widgetLines":[format!("OCTARIUM_SUBAGENTS_INSPECT_JSON:{}",serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":requests[index].request_id,"target":requests[index].target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[{"role":"assistant","kind":"text","text":text}]}))]});
         h.trace.lock().unwrap().events.push(RuntimeEvent {
-            observation: minipi_agent_protocol::AgentObservation::synthetic(),
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
             session_id: key.session.clone(),
             generation: lease.generation,
             kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
@@ -177,7 +177,7 @@ session_id: key.session.clone(), generation: lease.generation,
 fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_arrive_late() {
     use std::io::Write;
 
-    use minipi_domain::session::subagents::observation::{ObservationEvent, ObservationInspection};
+    use octarium_domain::session::subagents::observation::{ObservationEvent, ObservationInspection};
     let mut h = harness();
     let key = open_and_attach(&mut h, "attempt-history");
     let target = seed_observation(&mut h, &key, "epoch");
@@ -209,7 +209,7 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
     .unwrap();
     let record = |id: &str, parent: Option<&str>| serde_json::json!({"type":"message","id":id,"parentId":parent,"message":{"role":"assistant","content":id}});
     writeln!(file, "{}", record("start-A", None)).unwrap();
-    let raw = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"original","target":target,"revision":1,
+    let raw = serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":"original","target":target,"revision":1,
         "status":"failed","executionError":"Subagent timed out after 1800000ms.",
         "fields":{"task":"absent","transcript":"available","output":"absent"},
         "truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},
@@ -258,7 +258,7 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
         source["requestId"] = serde_json::json!(inspection.reply.request_id);
         inspection.source = source.to_string();
         let request = crate::domain::session::subagents::SubagentInspectionRequest::Observation(
-            minipi_domain::session::subagents::observation::ObservationInspectRequest {
+            octarium_domain::session::subagents::observation::ObservationInspectRequest {
                 request_id: inspection.reply.request_id.clone(),
                 target: target.clone(),
                 limit: 100,
@@ -318,7 +318,7 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
     assert_eq!(original.history.as_ref(), Some(&good));
     assert_eq!(
         original.reply.status,
-        Some(minipi_domain::session::subagents::SubagentState::Failed)
+        Some(octarium_domain::session::subagents::SubagentState::Failed)
     );
     assert!(
         original
@@ -334,7 +334,7 @@ fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_ar
     resumed_raw["requestId"] = serde_json::json!("resumed");
     resumed_raw["target"] = serde_json::json!(resumed_target);
     resumed_raw["status"] =
-        serde_json::json!(minipi_domain::session::subagents::SubagentState::Complete);
+        serde_json::json!(octarium_domain::session::subagents::SubagentState::Complete);
     resumed_raw["executionError"] = serde_json::Value::Null;
     resumed_raw["history"]["executionLeafId"] = serde_json::json!("resume-B");
     h.worker
@@ -444,7 +444,7 @@ fn full_history_refresh_retains_success_and_rejects_foreign_identity() {
     for n in 0..300usize {
         writeln!(file,"{}",serde_json::json!({"type":"message","id":format!("m{n}"),"parentId":n.checked_sub(1).map(|p|format!("m{p}")),"message":{"role":"user","content":"x".repeat(2048)}})).unwrap();
     }
-    let source = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"original","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"exact-child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let source = serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":"original","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"exact-child","sessionFile":path,"entries":[],"leafId":null,"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
     let inspection = ObservationInspection {
         reply: serde_json::from_value(source.clone()).unwrap(),
         source: source.to_string(),
@@ -611,7 +611,7 @@ fn retained_child_histories_refresh_fairly_and_observed_epoch_rejects_late_reads
             snapshot.roots.clear();
         }
         snapshot.roots.push(node);
-        let source = json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":format!("request-{index}"),
+        let source = json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":format!("request-{index}"),
             "target":child_target,"revision":1,"messages":[],"history":history,
             "fields":{"task":"absent","transcript":"available","output":"absent"},
             "truncated":{"task":false,"messages":0,"transcript":true,"finalOutput":false}});
@@ -749,7 +749,7 @@ fn exact_reference_hydrates_child_metadata_and_original_tool_messages() {
         writeln!(file, "{record}").unwrap();
     }
     drop(file);
-    let source = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"original-schema","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"real-child","sessionFile":path,"taskEntryId":"task","entries":[],"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let source = serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":"original-schema","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"real-child","sessionFile":path,"taskEntryId":"task","entries":[],"truncated":{"earlier":true,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
     h.worker
         .state
         .sessions
@@ -839,7 +839,7 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
         ),
     )
     .unwrap();
-    let raw = serde_json::json!({"kind":"minipi.subagents.inspect-reply","version":1,"requestId":"raw-only","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"child","sessionFile":path,"entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
+    let raw = serde_json::json!({"kind":"octarium.subagents.inspect-reply","version":1,"requestId":"raw-only","target":target,"revision":1,"fields":{"task":"absent","transcript":"available","output":"absent"},"truncated":{"task":false,"messages":0,"transcript":false,"finalOutput":false},"messages":[],"history":{"version":1,"sessionId":"child","sessionFile":path,"entries":[],"truncated":{"earlier":false,"oversizedRecords":0,"malformedRecords":0,"partialRecords":0}}});
     let reply = serde_json::from_value(raw.clone()).unwrap();
     h.worker
         .state
@@ -854,8 +854,8 @@ fn raw_child_locator_alone_never_creates_a_capture_or_watch() {
             reply,
             source: raw.to_string(),
         });
-    let request = minipi_domain::session::subagents::SubagentInspectionRequest::Observation(
-        minipi_domain::session::subagents::observation::ObservationInspectRequest {
+    let request = octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
+        octarium_domain::session::subagents::observation::ObservationInspectRequest {
             request_id: "raw-only".into(),
             target,
             limit: 100,

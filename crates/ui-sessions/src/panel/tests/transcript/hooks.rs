@@ -1,4 +1,4 @@
-use minipi_domain::session::{
+use octarium_domain::session::{
     event::SessionEvent,
     hook::{HookEntry, HookEntryKind, HookObservation, HookState},
 };

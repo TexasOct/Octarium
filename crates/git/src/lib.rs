@@ -17,7 +17,7 @@ use std::{
     time::SystemTime,
 };
 
-use minipi_api::{
+use octarium_api::{
     error::{BackendError, ErrorCode},
     git::{
         GitBranch, GitMutation, GitMutationReceipt, GitObservation, GitRemote, GitRepository,
@@ -375,7 +375,7 @@ fn read_status(op: &Operation<'_>, repository: &GitRepository) -> Result<GitStat
         .map_err(|_| process::invalid("invalid Git scope"))?;
     if !scope.as_os_str().is_empty() {
         status.paths.retain(|entry| {
-            let inside = |path: &minipi_api::git::GitPath| {
+            let inside = |path: &octarium_api::git::GitPath| {
                 process::native_path(path.as_bytes()).is_ok_and(|path| path.starts_with(scope))
             };
             inside(&entry.path) || entry.original_path.as_ref().is_some_and(inside)

@@ -1,4 +1,4 @@
-//! MiniPi's product icon family and the asset source that installs it.
+//! Octarium's product icon family and the asset source that installs it.
 //!
 //! Every drawing uses one family grid: a 24 unit box and one outline stroke of
 //! 1.65 with round caps and joins. Artwork comes from two established sources —
@@ -10,7 +10,7 @@
 //! Filled drawings such as `resources/icons/star-fill.svg` carry state, not
 //! decoration.
 //!
-//! The Files tree keeps its own Atom Material artwork in `minipi-ui-files`;
+//! The Files tree keeps its own Atom Material artwork in `octarium-ui-files`;
 //! nothing here replaces file-type or folder artwork in that tree. A feature
 //! that starts rendering a Kit icon absent from [`DRAWINGS`] adds its drawing
 //! here instead of accepting the Kit artwork's heavier stroke.
@@ -128,7 +128,7 @@ fn drawing(path: &str) -> Option<&'static [u8]> {
         .map(|index| DRAWINGS[index].1)
 }
 
-/// Application asset source: the MiniPi family over the Kit icon catalog.
+/// Application asset source: the Octarium family over the Kit icon catalog.
 ///
 /// Install it at the executable boundary with `application().with_assets(..)`.
 /// Paths this family owns keep their Kit name and change only their artwork;

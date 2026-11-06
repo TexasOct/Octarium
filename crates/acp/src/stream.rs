@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use agent_client_protocol::{AcpAgentConfig, schema::v1 as acp};
-use minipi_domain::session::{
+use octarium_domain::session::{
     activity::ActivityState,
     event::SessionEvent,
     history::{EntryMeta, SessionEntry, SessionEntryKind},
@@ -233,8 +233,8 @@ impl StreamProjection {
         // It replaces prior evidence and spends no retained transcript budget.
         if let acp::SessionUpdate::UsageUpdate(update) = &notification.update {
             self.usage_sequence = self.usage_sequence.saturating_add(1);
-            let mut usage = minipi_domain::session::usage::UsageSnapshot::default();
-            usage.observation = Some(minipi_domain::session::usage::UsageObservation::new(
+            let mut usage = octarium_domain::session::usage::UsageSnapshot::default();
+            usage.observation = Some(octarium_domain::session::usage::UsageObservation::new(
                 self.key(&["usage"]),
                 self.usage_sequence,
             ));
@@ -667,7 +667,7 @@ pub struct AcpStream {
     wake: Option<EventWake>,
     poisoned: bool,
     completion: Option<PromptCompletion>,
-    history: minipi_domain::session::history::HistoryBatch,
+    history: octarium_domain::session::history::HistoryBatch,
 }
 
 impl AcpStream {
@@ -707,7 +707,7 @@ impl AcpStream {
         self.connection.session_id()
     }
 
-    pub(crate) fn take_history(&mut self) -> minipi_domain::session::history::HistoryBatch {
+    pub(crate) fn take_history(&mut self) -> octarium_domain::session::history::HistoryBatch {
         std::mem::replace(&mut self.history, replay::empty_history())
     }
 
@@ -720,8 +720,8 @@ impl AcpStream {
     /// restore the retired context before a fresh usage observation arrives.
     pub(crate) fn invalidate_usage(&mut self) -> SessionEvent {
         self.projection.usage_sequence = self.projection.usage_sequence.saturating_add(1);
-        let mut usage = minipi_domain::session::usage::UsageSnapshot::default();
-        usage.observation = Some(minipi_domain::session::usage::UsageObservation::new(
+        let mut usage = octarium_domain::session::usage::UsageSnapshot::default();
+        usage.observation = Some(octarium_domain::session::usage::UsageObservation::new(
             self.projection.key(&["usage"]),
             self.projection.usage_sequence,
         ));
@@ -729,7 +729,7 @@ impl AcpStream {
         SessionEvent::UsageUpdated(usage)
     }
 
-    pub(crate) fn input_policy(&self) -> minipi_domain::session::prompt::PromptInputPolicy {
+    pub(crate) fn input_policy(&self) -> octarium_domain::session::prompt::PromptInputPolicy {
         self.connection.input_policy()
     }
 
@@ -796,7 +796,7 @@ impl AcpStream {
     pub(crate) fn decide_permission(
         &self,
         request: String,
-        decision: minipi_domain::session::permission::PermissionDecision,
+        decision: octarium_domain::session::permission::PermissionDecision,
     ) -> Result<u64, ConnectionError> {
         self.connection.decide_permission(request, decision)
     }

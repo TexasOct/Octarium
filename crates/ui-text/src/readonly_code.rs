@@ -2,7 +2,7 @@
 //! Identity and exact Copy stay with retained_text; syntax foreground uses the
 //! application's existing accepted registry, theme and cancelable owner cache.
 use gpui_kit::{App, IntoElement, RenderOnce, SharedString, Window};
-use minipi_ui_syntax::ReadonlySyntax;
+use octarium_ui_syntax::ReadonlySyntax;
 
 #[derive(IntoElement)]
 pub(crate) struct CodeText {
@@ -46,7 +46,7 @@ pub(crate) struct Observation {
     pub(crate) id: String,
     pub(crate) source: String,
     pub(crate) language: Option<String>,
-    pub(crate) colors: minipi_ui_syntax::ForegroundHighlights,
+    pub(crate) colors: octarium_ui_syntax::ForegroundHighlights,
 }
 #[cfg(test)]
 pub(crate) static OBSERVATIONS: std::sync::Mutex<Vec<Observation>> =
@@ -56,7 +56,7 @@ fn record(
     id: &str,
     source: &str,
     language: &Option<String>,
-    colors: &minipi_ui_syntax::ForegroundHighlights,
+    colors: &octarium_ui_syntax::ForegroundHighlights,
 ) {
     let mut observations = OBSERVATIONS.lock().unwrap();
     if observations.len() > 512 {
