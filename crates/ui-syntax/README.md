@@ -95,7 +95,7 @@ editor's nonblocking channel/timer await, not render-frame polling or resource I
 
 The binding contract documents implemented boundaries and bounded controls, not
 complete language-task/native acceptance. The
-[active parent plan](../../docs/plans/10-12-file-preview-git/implement.md) records the
+[archived parent plan](../../.archive/10-12-file-preview-git/implement.md) records the
 historical language-child delivery reference with missing archive evidence.
 This index does not reconstruct that evidence or turn the source into a broader
 acceptance claim. Resource provenance also limits format/grammar compatibility;

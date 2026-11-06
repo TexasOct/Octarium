@@ -1,5 +1,8 @@
 # 文件语言高亮、效果预览与 Git 追踪
 
+> 2026-11-06 按用户要求归档，移出活动队列；下文状态与 AC1–AC17 保留历史含义，
+> 不表示本轮整体验收通过。见[归档说明](archive-note.md)。
+
 ## Goal
 
 让用户在工作区内按语言阅读和编辑文件、直接检查文档与图表的渲染效果，并直观看到 Git 分支关系及当前修改范围。
@@ -103,7 +106,7 @@
 | Child task | Requirements | Acceptance | Dependency |
 | --- | --- | --- | --- |
 | 动态语言与高亮主题（历史称已归档，正文及验收证据缺失） | R1 | AC1, AC2, AC7, AC12 | First implementation delivery |
-| [文件效果预览（用户要求归档，剩余验收开放）](../../../.archive/10-12-file-preview-rendering/prd.md) | R2 | AC3, AC4, AC8, AC13, AC14 | Uses the accepted language/theme boundary |
+| [文件效果预览（用户要求归档，剩余验收开放）](../10-12-file-preview-rendering/prd.md) | R2 | AC3, AC4, AC8, AC13, AC14 | Uses the accepted language/theme boundary |
 | [Git 只读追踪](../10-12-git-readonly-tracking/prd.md) | R3 | AC5, AC6, AC9, AC10, AC11, AC15, AC16 | Backend reads can be developed independently; UI integration follows prior deliveries |
 
 AC17 belongs to this parent task's final integration review. Dependencies are explicit implementation ordering, not inferred from the parent/child links.

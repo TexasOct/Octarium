@@ -1,6 +1,6 @@
 # Retained file-preview design
 
-Archived at the user’s request after this round of Mermaid rendering/style testing. Markdown and native Mermaid rendering have partial implementation evidence; contained local images/links, mode persistence and native desktop acceptance remain open. Archiving does not establish P1–P5 acceptance. See [delivery and verification record](implementation.md). Current evidence and remaining acceptance are tracked in [PRD](prd.md). Shared design: [parent](../../docs/plans/10-12-file-preview-git/design.md).
+Archived at the user’s request after this round of Mermaid rendering/style testing. Markdown and native Mermaid rendering have partial implementation evidence; contained local images/links, mode persistence and native desktop acceptance remain open. Archiving does not establish P1–P5 acceptance. See [delivery and verification record](implementation.md). Current evidence and remaining acceptance are tracked in [PRD](prd.md). Shared design: [parent](../10-12-file-preview-git/design.md).
 
 ## Draft and document ownership
 

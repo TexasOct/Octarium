@@ -24,14 +24,16 @@ AC-B1–AC-B5 均通过**，见 [已归档 PRD](../../.archive/10-04-extract-bac
 新增样式迁移提案：[现代工作区样式迁移](10-30-modern-ui-adoption/README.md)（提案，尚未实施）。
 功能行为跟随现有实现，视觉样式以 `docs/previews/modern.html` 为主要参考；Git 暂不注册。
 
-终端 Agent 适配：[终端 Agent 适配与工作状态观察](11-02-terminal-agent-adaptation/README.md)
-（实施中）。中立状态模型、受管理 PTY、四个 CLI adapter 与终端状态展示已落地；原生交互与完整权限/并行验收待完成。
+终端 Agent 适配已按用户要求归档，见
+[归档说明](../../.archive/11-02-terminal-agent-adaptation/archive-note.md)及
+[原计划](../../.archive/11-02-terminal-agent-adaptation/README.md)。中立状态模型、受管理 PTY、
+四个 CLI adapter 与终端状态展示的交付记录保留；原生交互与完整权限／并行验收仍开放。
 
-测试简化：[测试简化计划](11-04-test-simplification/README.md)（实施中）。
-Phase 0 基线、Phase 1 monolith 拆分、Phase 2 重复性审计与 helper 试点已完成；
-Phase 3 已把 26 个参数化 GPUI wrapper 合并为 11 个 case-loop 测试，并开始
-`ui-theme/fonts` 的纯解析 fixture 试点；全工作区 nextest 基线已恢复为
-3,224 个可列出测试 + 4 个自定义 harness 目标（`ui-files` 编译阻塞已解除）。
+测试简化已按用户要求归档，见
+[归档说明](../../.archive/11-04-test-simplification/archive-note.md)及
+[原计划](../../.archive/11-04-test-simplification/README.md)。基线、拆分、重复性审计与 helper／fixture
+试点的历史记录保留，包括 26 个 wrapper 合并为 11 个 case loop、3,224 个可列出测试
+加 4 个自定义 harness 的检查点；未完成阶段不补勾，本轮不重跑或认证测试基线。
 
 统一日志已按用户要求归档，见 [归档说明](../../.archive/unified-client-logging/archive-note.md)。
 独立 [octarium-logging 库](../../crates/logging/README.md)与客户端／业务埋点已接入；最新
@@ -49,7 +51,10 @@ client/composer 独立 crate 仍等真实复用需求。
 文件预览已在本轮 Mermaid 渲染与样式测试后按用户要求归档，见
 [预览交付与验证记录](../../.archive/10-12-file-preview-rendering/implementation.md)。
 P1–P5 仍未勾选；本地图片、相对链接、模式持久化及 native 验收继续开放。
-父计划与 Git 子任务仍为活动任务。
+10-12 父计划与 Git 子任务现也按用户要求归档，分别见
+[父计划归档说明](../../.archive/10-12-file-preview-git/archive-note.md)和
+[Git 归档说明](../../.archive/10-12-git-readonly-tracking/archive-note.md)。
+整组移出活动实施队列；原验收清单、研究与交付记录保留，归档不表示整项验收通过。
 
 10-17 主会话停滞与消息可见性任务已按用户本轮明确决定行政归档，见
 [归档说明](../../.archive/10-17-session-abort-message-visibility/archive-note.md)。
@@ -82,14 +87,15 @@ AC1–AC9、其余语义适配、通用 command/skill 排队及 OS／selected-pr
 | TCP TLS 远程 Pi host | 规划中 | Workspace 与远程 host | [需求](10-04-implement-remote-tcp-host/prd.md) |
 | SSH 远程 host 启动 | 规划中 | Workspace 与远程 host | [需求](10-04-ssh-host-bootstrap/prd.md) |
 | QUIC 与远程恢复 | 规划中 | Workspace 与远程 host | [需求](10-04-add-quic-recovery/prd.md) |
-| 文件语言高亮、效果预览与 Git 追踪 | 规划中 | — | [需求](10-12-file-preview-git/prd.md) |
+| 文件语言高亮、效果预览与 Git 追踪 | 规划中；现按用户要求归档，原验收清单保留 | — | [归档说明](../../.archive/10-12-file-preview-git/archive-note.md) · [需求](../../.archive/10-12-file-preview-git/prd.md) |
 | 共享草稿的 Markdown 与 Mermaid 文件预览 | 规划中；现按用户要求归档，剩余验收开放 | 文件预览与 Git | [归档需求](../../.archive/10-12-file-preview-rendering/prd.md) |
-| Git 只读追踪与修改范围展示 | 规划中 | 文件预览与 Git | [需求](10-12-git-readonly-tracking/prd.md) |
+| Git 只读追踪与修改范围展示 | 规划中；现按用户要求归档，历史交付与剩余验收保留 | 文件预览与 Git | [归档说明](../../.archive/10-12-git-readonly-tracking/archive-note.md) · [需求](../../.archive/10-12-git-readonly-tracking/prd.md) |
 | 可扩展信息正文与 Pi 协议适配 | 进行中；现按用户要求归档，已交付切片与未完成验收分别保留 | — | [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md) · [需求](../../.archive/10-15-extensible-information-bodies/prd.md) · [实施记录](../../.archive/10-15-extensible-information-bodies/native-implementation.md) |
 | 主会话停滞、连续 aborted 与运行中消息可见性 | 规划中；现按用户要求行政归档，未判定修复或验收通过 | — | [归档需求](../../.archive/10-17-session-abort-message-visibility/prd.md) |
 | Agent 通用流程与适配器抽象 | 已实现并通过完整工作区验证；真实 provider/native 验收独立保留 | — | [需求](10-29-agent-adapter/prd.md) · [设计](10-29-agent-adapter/design.md) · [实施](10-29-agent-adapter/implement.md) · [验证](10-29-agent-adapter/verification.md) |
 | 现代工作区样式迁移 | 提案；未实施，不修改生产代码 | — | [计划](10-30-modern-ui-adoption/README.md) |
-| 终端 Agent 适配与工作状态观察 | 实施中；原生验收待完成 | Agent 适配 | [计划](11-02-terminal-agent-adaptation/README.md) |
+| 终端 Agent 适配与工作状态观察 | 实施中；现按用户要求归档，原生及完整权限／并行验收仍开放 | Agent 适配 | [归档说明](../../.archive/11-02-terminal-agent-adaptation/archive-note.md) · [计划](../../.archive/11-02-terminal-agent-adaptation/README.md) |
+| 测试简化 | 部分阶段与试点有交付；现按用户要求归档，剩余阶段保留 | — | [归档说明](../../.archive/11-04-test-simplification/archive-note.md) · [计划](../../.archive/11-04-test-simplification/README.md) |
 | ACP 输入区功能就绪 | 设计提案；未实施、未验收 | ACP 会话配置、输入与权限闭环 | [计划](11-02-acp-composer-readiness/README.md) · [设计](11-02-acp-composer-readiness/design.md) · [实施与验收](11-02-acp-composer-readiness/implement.md) |
 
 主会话 aborted 问题在迁移时只有需求文档，其余任务的文档完整度以各目录为准。

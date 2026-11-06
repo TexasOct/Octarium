@@ -10,7 +10,7 @@
 
 ## Source Requirements
 
-父任务 [PRD](../../docs/plans/10-12-file-preview-git/prd.md) 的 R2 为共同需求来源；本子任务覆盖 AC3、AC4、AC8、AC13、AC14，并为 AC17 提供预览侧证据。
+父任务 [PRD](../10-12-file-preview-git/prd.md) 的 R2 为共同需求来源；本子任务覆盖 AC3、AC4、AC8、AC13、AC14，并为 AC17 提供预览侧证据。
 
 ## Requirements
 

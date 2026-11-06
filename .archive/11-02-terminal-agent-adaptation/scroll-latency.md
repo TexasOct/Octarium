@@ -10,11 +10,11 @@
 
 ## 1. 绘制：大量独立图元的重叠排序
 
-[paint.rs](../../../crates/ui-terminal/src/panel/paint.rs) 对每个可见 cell 进行样式/cache 查找，随后逐 glyph 调用 GPUI。已有 shaping cache 和锁外绘制并没有消除每帧图元提交与排序。
+[paint.rs](../../crates/ui-terminal/src/panel/paint.rs) 对每个可见 cell 进行样式/cache 查找，随后逐 glyph 调用 GPUI。已有 shaping cache 和锁外绘制并没有消除每帧图元提交与排序。
 
 安装的 GPUI `gpui-pre 0.3.10` 在 `Scene::insert` 为没有共享 paint layer 的图元调用 `BoundsTree::insert`。这一空间树用于计算重叠顺序，遍历与插入不是固定成本；场景完成时还会排序图元。这里不据此断言实际复杂度为 O(n²)。
 
-用 [scroll_latency example](../../../crates/ui-terminal/examples/scroll_latency.rs) 测完整 panel 的强制重绘：
+用 [scroll_latency example](../../crates/ui-terminal/examples/scroll_latency.rs) 测完整 panel 的强制重绘：
 
 | 视口 | 实际网格 | 正常 scene p50 / p95 | 临时共享 layer 对照 p50 / p95 |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@
 
 ## 2. PTY：输入和输出都可能等待下一次 8 ms 轮询
 
-修复前，[terminal.rs](../../../crates/backend/src/terminal.rs) 的 worker 每轮处理输入、读取输出并检查退出，最后无条件 `thread::sleep(Duration::from_millis(8))`，提交输入不会唤醒它。若输入刚错过一次处理、子进程输出又刚错过读取，会经历两个轮询相位。当前 Unix 实现已经替换为 readiness/wake 等待。
+修复前，[terminal.rs](../../crates/backend/src/terminal.rs) 的 worker 每轮处理输入、读取输出并检查退出，最后无条件 `thread::sleep(Duration::from_millis(8))`，提交输入不会唤醒它。若输入刚错过一次处理、子进程输出又刚错过读取，会经历两个轮询相位。当前 Unix 实现已经替换为 readiness/wake 等待。
 
 实际 PTY 控制：子进程收到原生 SGR wheel 后立即输出带完整同步更新边界的短帧；不经过模型、网络或 UI。80 次 `write` → emulator 可见帧：
 
@@ -47,7 +47,7 @@
 
 修复前 worker 只调用 VTE `advance`，没有处理其同步更新超时。安装的 `vte 0.15.0` 提供约 150 ms 的超时机制，但需要宿主检查 deadline 并结束积压的同步段。
 
-[回归控制](../../../crates/backend/src/terminal/tests/latency.rs) 让子进程输出 `CSI ? 2026 h` 和帧内容，不发送结束标记：原实现超过 500 ms 仍不可见，断言失败。补齐 deadline 后，该测试已转为默认执行且通过的回归；不再保留为 ignored 的失败复现。
+[回归控制](../../crates/backend/src/terminal/tests/latency.rs) 让子进程输出 `CSI ? 2026 h` 和帧内容，不发送结束标记：原实现超过 500 ms 仍不可见，断言失败。补齐 deadline 后，该测试已转为默认执行且通过的回归；不再保留为 ignored 的失败复现。
 
 该缺陷可能造成停顿或长拖尾，但当前 Codex 控制的同步开始/结束边界完整，尚无证据证明用户这次滚动正好触发了丢失结束标记。不要把已确认的缺陷等同于已确认的主因。
 
@@ -77,7 +77,7 @@ cargo run -p octarium-ui-terminal --example scroll_latency
 
 ### 公共 PTY 与同步更新
 
-- Unix worker 使用 [readiness/wake](../../../crates/backend/src/terminal/wait.rs)：输入先入有界队列再唤醒，PTY 可读/待写分别参与 `poll`。不再以固定 8 ms sleep 驱动正常 I/O，也没有改成忙等；非 Unix 保留原有有界轮询退路。
+- Unix worker 使用 [readiness/wake](../../crates/backend/src/terminal/wait.rs)：输入先入有界队列再唤醒，PTY 可读/待写分别参与 `poll`。不再以固定 8 ms sleep 驱动正常 I/O，也没有改成忙等；非 Unix 保留原有有界轮询退路。
 - 保留每轮 64 个命令、16 次读取及原有 pending-byte 背压。部分写入与超过单轮预算的队列继续按 FIFO 推进；即使 wake 已合并/消费，也不会遗留下一批输入。关闭从独立 atomic+wake 进入，不依赖输入队列空位。
 - VTE 同步 deadline 在空闲、持续输出和 EOF 路径都结算；EOF 先提交最后一帧。等待时限同时考虑同步刷新、子进程退出检查与 500 ms close escalation。原物理 owner、SIGHUP/强杀和 reap 保证不变。
 - 永久 poll 失败只记录并进入一次有界清理，不对坏 descriptor 忙循环；并发 shutdown 争用 worker 锁也计入调用者 deadline。

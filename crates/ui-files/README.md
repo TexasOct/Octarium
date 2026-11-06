@@ -153,10 +153,10 @@ cargo test -p octarium-ui-files --lib --locked --offline -- --test-threads=1
 
 ## Delivery status
 
-The [active file integration plan](../../docs/plans/10-12-file-preview-git/implement.md)
+The [archived file integration plan](../../.archive/10-12-file-preview-git/implement.md)
 keeps parent acceptance open. Preview's administrative archive preserves partial
 Markdown/Mermaid delivery and remaining acceptance; it is not full preview/native
-acceptance. [Git tracking](../../docs/plans/10-12-git-readonly-tracking/implement.md)
+acceptance. [Git tracking](../../.archive/10-12-git-readonly-tracking/implement.md)
 is historical planning context; the implemented retained inspector and captured
 commit pages are tracked in the [Git GUI plan](../../docs/plans/git-files-ui/README.md).
 This does not establish completion of the original preview plan. Syntax binding

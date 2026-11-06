@@ -183,7 +183,7 @@ scroll_latency`; it requires the platform headless renderer. It is not a visible
 window presentation benchmark. The default debug profile is not representative
 of packaged release performance.
 
-The [Codex/OpenCode latency investigation](../../docs/plans/11-02-terminal-agent-adaptation/scroll-latency.md)
+The [Codex/OpenCode latency investigation](../../.archive/11-02-terminal-agent-adaptation/scroll-latency.md)
 records the dense-grid scaling control, temporary spatial-ordering experiment,
 real PTY round-trip control and subsequent fixes. Unix PTY I/O is now readiness-
 and wake-driven, and missing synchronized-update endings flush at their native

@@ -1,5 +1,8 @@
 # Execution plan
 
+> Archived at the user’s request on 2026-11-06; removed from the active queue.
+> Existing checklists and acceptance gaps are unchanged. See [archive note](archive-note.md).
+
 Status at 2026-10-23 archive maintenance: historical records call the language-resource
 child delivered/archived, but its archive body and acceptance evidence are missing.
 Preview has Markdown/Mermaid implementation and was archived at the user’s request
@@ -26,7 +29,7 @@ Order from lowest to highest total implementation complexity. Scores are relativ
 | Order | Child | Relative complexity | Main reason |
 | --- | --- | --- | --- |
 | 1 | Language and highlight resources (historical archive body/evidence missing) | 3 / 5 | Reuses Syntect and the existing GPUI highlighter/editor/preference seams; new work is mostly the registry, retained-editor adapter, resource management and hot-reload correctness. |
-| 2 | [File preview (archived by user request; remaining acceptance open)](../../../.archive/10-12-file-preview-rendering/prd.md) | 4 / 5 | Adds shared Markdown extraction, draft-bound preview jobs, Mermaid/raster/font integration, contained assets and persisted mode while retaining existing conversational behavior. |
+| 2 | [File preview (archived by user request; remaining acceptance open)](../10-12-file-preview-rendering/prd.md) | 4 / 5 | Adds shared Markdown extraction, draft-bound preview jobs, Mermaid/raster/font integration, contained assets and persisted mode while retaining existing conversational behavior. |
 | 3 | [Read-only Git tracking](../10-12-git-readonly-tracking/prd.md) | 5 / 5 | Introduces the broadest backend/API/UI subsystem: repository/process parsing, layered status, multi-worktree observations, paginated graph, diffs, tree/sidebar/dock integration and real-repository verification. |
 
 The smallest task is still substantial: unknown-language imports and hot reload must preserve exact text/history/selection and reject stale results. The sharpest localized uncertainty is the preview renderer's PNG/font/display-scale checkpoint; Git has the largest total scope and the widest edge-case matrix.

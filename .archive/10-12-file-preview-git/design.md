@@ -1,5 +1,8 @@
 # File highlighting, preview and Git observation design
 
+> Archived at the user’s request on 2026-11-06; removed from the active queue.
+> Status statements below are historical, not new acceptance. See [archive note](archive-note.md).
+
 Status at 2026-10-23: this parent remains active with final integration acceptance open. Preview has partial Markdown/Mermaid delivery and is archived at the user’s request, with remaining acceptance open; Git remains active planning. Historical language-resource archive evidence is missing. The boundaries below define required behavior/evidence, not completed runtime acceptance.
 
 ## Ownership

@@ -1,5 +1,18 @@
 # 当前任务拆分与后端进度
 
+## 2026-11-06 指定任务归档
+
+用户要求归档 10-12、终端 Agent 适配与 11-04 测试简化任务。本轮移出活动实施队列的目录：
+
+- [10-12 文件高亮、预览与 Git 父计划](../../.archive/10-12-file-preview-git/archive-note.md)。
+- [10-12 Git 只读追踪子任务](../../.archive/10-12-git-readonly-tracking/archive-note.md)。
+- [11-02 终端 Agent 适配](../../.archive/11-02-terminal-agent-adaptation/archive-note.md)。
+- [11-04 测试简化](../../.archive/11-04-test-simplification/archive-note.md)。
+
+此前已归档的文件预览子任务保持原位。原始需求、研究、交付与未勾选验收保留；
+本轮仅迁移文档、修正状态与链接，不修改源码、不重跑产品测试，也不将归档等同于验收通过。
+NSH 响应式界面、ACP、Agent 通用适配、Git 文件 UI 与远程计划不在此次归档范围。
+
 ## 当前结论：本地后端任务已验收通过
 
 用户在主工作区集成、业务契约对齐和最后两项 Backend 测试修复后确认 B5 通过，
@@ -149,7 +162,7 @@ App 具体 Backend 依赖、ignored 等价覆盖、原生验收仍开放，**B5 
 | --- | --- | --- |
 | 本地架构与回归 | 后端 B5、UI 宿主框架及其 Window / Panel / 页面接入 / 验收子任务 | B5 已验收完成；框架任务保留独立状态与检查结果，后续改动保持本地行为回归 |
 | 会话与子代理体验 | 简化子代理详情并打开子 Stream 与主会话 aborted/消息可见性均已按用户要求归档 | 两项移出活动实施队列；child Stream 保留 real-model／原生验收与 runtime 采用要求，aborted 问题保留原始缺陷与验收限制 |
-| 文件能力扩展 | 文件高亮/预览/Git、Markdown/Mermaid 预览、Git 只读追踪 | 本地架构稳定后分阶段做，保留共享草稿和编辑器所有权 |
+| 文件能力扩展 | 10-12 文件高亮／预览／Git 父计划及两个子任务均已按用户要求归档 | 移出活动实施队列；共享草稿、编辑器所有权与开放验收随档保留，重新启动前需另行明确范围 |
 | 内容模型扩展 | 可扩展信息正文与 Pi 协议适配已按用户要求归档 | 移出活动实施队列；已交付切片、AC1–AC9 与其余开放范围见 [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md)，重新启动前需另行明确范围 |
 | 远程能力 | 远程协议、TCP TLS、QUIC、SSH；父级 roadmap | 按 P2 → P3 → P4 的依赖推进 |
 

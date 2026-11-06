@@ -1,6 +1,10 @@
 # Test simplification plan
 
-[Plans index](../README.md) · [Current status](../current-status.md)
+> Archived at the user’s request on 2026-11-06; removed from the active queue.
+> Progress and test counts below are historical checkpoints, not fresh validation.
+> Open phases remain open. See [archive note](archive-note.md).
+
+[Plans index](../../docs/plans/README.md) · [Current status](../../docs/plans/current-status.md)
 
 Scope: reduce the maintenance and runtime cost of the Rust test suite without
 weakening behavior contracts. This plan is structural first; semantic removal
@@ -10,7 +14,7 @@ requires a per-contract ownership matrix and a replacement reference.
 
 | Phase | State | Evidence |
 | --- | --- | --- |
-| 0. Baseline and inventory | Done for static counts; dynamic list blocked | [`scripts/test_inventory.py`](../../../scripts/test_inventory.py), [baseline](baseline.md) |
+| 0. Baseline and inventory | Done for static counts; dynamic list blocked | [`scripts/test_inventory.py`](../../scripts/test_inventory.py), [baseline](baseline.md) |
 | 1. Mechanical consolidation | Batches 1–2 done | `domain` projection 9 → 4 files; `backend` monolithic tests split into 5 modules |
 | 2. Cross-layer dedupe | Analysis started | [history matrix](history-matrix.md) |
 | 3. GPUI reduction | Wrapper + fixture pilots done | 26 wrappers → 11 case loops; `ui-theme/fonts` pure resolver; 5 navigator tests converted to plain model tests; see [phase3.md](phase3.md) |

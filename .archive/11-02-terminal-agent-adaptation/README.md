@@ -1,5 +1,8 @@
 # 终端 Agent 适配与工作状态观察
 
+> 2026-11-06 按用户要求归档，移出活动实施队列。下文交付记录、版本和开放验收
+> 保留当时范围；“实施中”是归档前状态，不代表本轮继续执行。见[归档说明](archive-note.md)。
+
 状态：实施中。中立 API、Backend reducer、四个 CLI adapter（Claude Code、OpenCode、Codex、Pi）、终端面板状态与 Dock 入口已落地；原生 TUI、完整权限/并行与桌面注入验收尚未完成。下文保留原提案，实际类型与模块以当前源码为准。
 
 ## 目标与首期范围
@@ -26,11 +29,11 @@
 
 | 现有能力 | 当前入口 | 对本次工作的含义 |
 | --- | --- | --- |
-| 原生 agent 注册与调度 | [agent-protocol](../../../crates/agent-protocol/README.md)、[Desktop 注册](../../../apps/octarium-desktop/src/agents/registration.rs) | Pi、Codex 已有结构化接入；终端接入应显式区分交互模式与能力 |
-| 终端绘制、输入、工作区保留 | [ui-terminal](../../../crates/ui-terminal/README.md) | 可复用终端体验及迟到启动、关闭 settlement |
-| PTY、登录环境、进程组清理 | [Backend terminal](../../../crates/backend/src/terminal.rs) | 当前启动 login shell；需要增加明确的受管理命令启动路径 |
-| agent 产品状态 | [RuntimeState](../../../crates/domain/src/session/catalog.rs)、[状态投影](../../../crates/backend/src/sessions/resource/routing.rs) | 现有会话能表达 Running、WaitingForInput 等；没有终端运行的语义观察模型 |
-| typed snapshot 与订阅 | [Backend](../../../crates/backend/README.md)、[API snapshot](../../../crates/api/src/snapshots.rs) | 复用快照、事件、代次隔离的模式；终端运行需要自己的 typed 入口 |
+| 原生 agent 注册与调度 | [agent-protocol](../../crates/agent-protocol/README.md)、[Desktop 注册](../../apps/octarium-desktop/src/agents/registration.rs) | Pi、Codex 已有结构化接入；终端接入应显式区分交互模式与能力 |
+| 终端绘制、输入、工作区保留 | [ui-terminal](../../crates/ui-terminal/README.md) | 可复用终端体验及迟到启动、关闭 settlement |
+| PTY、登录环境、进程组清理 | [Backend terminal](../../crates/backend/src/terminal.rs) | 当前启动 login shell；需要增加明确的受管理命令启动路径 |
+| agent 产品状态 | [RuntimeState](../../crates/domain/src/session/catalog.rs)、[状态投影](../../crates/backend/src/sessions/resource/routing.rs) | 现有会话能表达 Running、WaitingForInput 等；没有终端运行的语义观察模型 |
+| typed snapshot 与订阅 | [Backend](../../crates/backend/README.md)、[API snapshot](../../crates/api/src/snapshots.rs) | 复用快照、事件、代次隔离的模式；终端运行需要自己的 typed 入口 |
 
 支持矩阵（本次盘点，不把模型/供应商当成 agent）：
 
@@ -52,10 +55,10 @@
 
 适用合同：
 
-- [Agent-neutral flow](../10-29-agent-adapter/design.md)：具体协议归 adapter，Backend/UI 不解码原生字段。
-- [Terminal tabs and retained PTYs](../../spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys)：工作区切换、身份、关闭、reap 与恢复。
-- [Runtime composition](../../spec/architecture/runtime-dependency-composition-contract.md)：Desktop 组合和注入。
-- [Hook observations](../10-29-agent-adapter/hook-observations.md)：已有 hook 执行记录不等于 agent 工作状态或审批权限。
+- [Agent-neutral flow](../../docs/plans/10-29-agent-adapter/design.md)：具体协议归 adapter，Backend/UI 不解码原生字段。
+- [Terminal tabs and retained PTYs](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys)：工作区切换、身份、关闭、reap 与恢复。
+- [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md)：Desktop 组合和注入。
+- [Hook observations](../../docs/plans/10-29-agent-adapter/hook-observations.md)：已有 hook 执行记录不等于 agent 工作状态或审批权限。
 
 ## 状态设计
 
@@ -208,8 +211,8 @@ argv、cwd、captured environment 启动，不向 shell 拼接用户命令字符
 | P3：宿主接入 | 接入既有终端与宿主状态展示，捕捉需关注事件并去重 | 隐藏工作区持续更新；回到终端状态一致；用户可定位需输入/授权的原终端 |
 | P4：第二个 agent 与加固 | 选择 P0 验证通过的第二个 TUI adapter，提取真正共用 Interface | 两个具体实现复用同一状态合同；加入升级兼容性与故障注入验收 |
 
-P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SKILL.md)
-及 [Design Guides](../../../.agents/skills/gpui-kit-design-guides/SKILL.md)，实施时读取；
+P3 的具体布局和交互遵守 [GPUI Kit](../../.agents/skills/gpui-kit/SKILL.md)
+及 [Design Guides](../../.agents/skills/gpui-kit-design-guides/SKILL.md)，实施时读取；
 本提案不规定新的页面结构、颜色或交互控件。
 
 建议先交付 P0–P2 的纵向闭环，再做 P3；P0 未验证前不承诺全部 CLI 或交付日期。
@@ -221,7 +224,7 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 - `octarium-api` 的中立运行身份、生命周期/工作/覆盖/轮次模型，以及 `Query::TerminalAgents`、`BackendEvent::TerminalAgentsChanged`、`BackendSnapshot.terminal_agents`。
 - `octarium-terminal-agents` 的统一 adapter 接口（`adapter.rs` 共享 trait/context，`adapter/{claude_code,codex,opencode,pi}.rs` 每个产品一个模块；程序解析、版本门禁、观察注入、事件归一化、resume 参数）已实现；`PreparedAgent::prepare_in` / `restore` 已接入受管理 Dock leaf 的精确恢复与 metadata 保存，旧 `prepare_resume` 仅保留为显式低层入口。
 - `octarium-backend` 的有界 ingress、单写者 reducer、按工作区查询、128 条已结算尾部保留；PTY 仍是唯一物理 owner。
-- 新 crate `octarium-terminal-agents`：四个产品的直启、私有 Unix socket、helper、TUI/extension 与中立 codec。只保留实际所用公开 API 的版本下限，不设上限或 minor 相等门禁；下限与来源见 [crate README](../../../crates/terminal-agents/README.md#required-public-apis)。JS 按产品归类为 `assets/opencode/{plugin,tui}.mjs`、`assets/pi/extension.mjs`；Claude Code 与 Codex 没有 JS。增量帧序号缺口标记 Lost，原生完整快照可重新同步；hook 没有统一 request id 时以 `turn_id + tool_name`（或 `tool_name`）作为等待身份。
+- 新 crate `octarium-terminal-agents`：四个产品的直启、私有 Unix socket、helper、TUI/extension 与中立 codec。只保留实际所用公开 API 的版本下限，不设上限或 minor 相等门禁；下限与来源见 [crate README](../../crates/terminal-agents/README.md#required-public-apis)。JS 按产品归类为 `assets/opencode/{plugin,tui}.mjs`、`assets/pi/extension.mjs`；Claude Code 与 Codex 没有 JS。增量帧序号缺口标记 Lost，原生完整快照可重新同步；hook 没有统一 request id 时以 `turn_id + tool_name`（或 `tool_name`）作为等待身份。
 - `ui-terminal` 的 Dock 图标右下角中立状态角标、官方产品标记（Claude/OpenAI/OpenCode/Pi，来源见 `crates/ui-terminal/resources/brand/README.md`）、受管理 agent 退出后保留标签；Dock 创建菜单和标签页都使用对应标记。已删除原状态 footer，完整状态移入悬停提示与可访问名称。桌面工厂注入由其他并行工作承担，本计划不把该部分计为已验证。
 
 真实 CLI 证据（未截取提示词、工具内容或凭据）：
@@ -250,7 +253,7 @@ P3 的具体布局和交互遵守 [GPUI Kit](../../../.agents/skills/gpui-kit/SK
 修复名称来源覆盖不足，而非在 UI 推测标题；仍使用同一个 `session_name` 展示字段，不改 Desktop、工作状态或 resume 身份。
 
 - Claude Code 的 helper 保留原生 `session_title`，启动时 transcript 尚未创建也能显示名称。hook 名称以接收时的文件 EOF 为 checkpoint，旧 transcript 历史不能覆盖新名称或复活已清除的名称；后续重命名仍可观察。同一 session 的 transcript 路径迁移会重新绑定读者。
-- Codex 的默认 `threads.title` 不一定出现在 `session_index.jsonl`。新增 adapter 私有的只读 SQLite 查询，分别处理原生默认标题、显式 `name` 与 index fallback；当前原生清空优先于旧 index。数据库不可用时保留已知 metadata。非默认 VFS 限制数据库/WAL/SHM 的写入、创建与初始化；锁定、未知 schema 或低权限失败不影响 agent 会话。读取预算、显式可选 metadata 文件路径与无隐式回退规则见 [crate README](../../../crates/terminal-agents/README.md#native-session-names)。
+- Codex 的默认 `threads.title` 不一定出现在 `session_index.jsonl`。新增 adapter 私有的只读 SQLite 查询，分别处理原生默认标题、显式 `name` 与 index fallback；当前原生清空优先于旧 index。数据库不可用时保留已知 metadata。非默认 VFS 限制数据库/WAL/SHM 的写入、创建与初始化；锁定、未知 schema 或低权限失败不影响 agent 会话。读取预算、显式可选 metadata 文件路径与无隐式回退规则见 [crate README](../../crates/terminal-agents/README.md#native-session-names)。
 
 隔离真实 CLI 控制使用实际 `PreparedAgent`、helper、Unix receiver 与 codec：Claude Code 2.1.318 在启动时发布 `--name` 名称，之后 `/rename` 更新；Codex 0.166.0 在 index 尚不存在时发布原生数据库默认标题，之后 `/rename` 更新。使用临时 homes、合成输入与本地 fixture，不读取既有用户会话；不把此控制等同于生产 Dock 或 provider/桌面全链路验收。
 
@@ -352,7 +355,7 @@ Codex 私有名称 reader 不再推导 `$HOME/.codex`、`session_index.jsonl` �
 
 验证分层：纯 reducer 的状态/因果测试、adapter 固定事件样本、真实 PTY + helper
 的集成测试、安装版 CLI 的可重复控制、原生桌面交互。fixture 通过不能替代真实
-CLI 或原生验收。实现时按 [README](../../../README.md) 和所属 crate 的检查命令
+CLI 或原生验收。实现时按 [README](../../README.md) 和所属 crate 的检查命令
 运行 scoped checks，交付前完成适用的工作区检查，并单列未执行的平台/provider 门禁。
 
 ## 外部依据与待确认项
