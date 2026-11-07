@@ -27,13 +27,3 @@ pub fn tool_state(status: ToolCallStatus) -> ActivityState {
         _ => ActivityState::Running,
     }
 }
-
-/// Use an installed, existing Codex ACP server. Does not install software or
-/// change the user's Codex configuration during construction.
-pub fn codex_config() -> protocol::AcpAgentConfig {
-    protocol::AcpAgentConfig::new(
-        std::env::var_os("OCTARIUM_CODEX_ACP_PATH")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| "codex-acp".into()),
-    )
-}

@@ -448,15 +448,20 @@ struct BoundaryRefusingCatalog {
     captured: std::sync::Mutex<Option<BoundaryCapture>>,
 }
 impl octarium_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
-    fn storage_root(&self, _: &Path) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
+    fn storage_root(
+        &self,
+        _: &Path,
+    ) -> Result<PathBuf, octarium_agent_protocol::AgentCatalogError> {
         Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn saved_sessions(
         &self,
         _: &Path,
         _: &Path,
-    ) -> Result<Vec<octarium_agent_protocol::SavedSession>, octarium_agent_protocol::AgentCatalogError>
-    {
+    ) -> Result<
+        Vec<octarium_agent_protocol::SavedSession>,
+        octarium_agent_protocol::AgentCatalogError,
+    > {
         Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn open_saved(
@@ -464,13 +469,15 @@ impl octarium_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
         _: &Path,
         _: &SessionId,
         _: &octarium_agent_protocol::NativeSessionRef,
-    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError>
+    {
         Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn model_catalog(
         &self,
         _: &Path,
-    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError>
+    {
         Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
     fn read_captured(
@@ -483,7 +490,11 @@ impl octarium_agent_protocol::AgentCatalog for BoundaryRefusingCatalog {
     {
         Err(octarium_agent_protocol::AgentCatalogError::Unsupported)
     }
-    fn native_ref(&self, _: &Path, path: &Path) -> Option<octarium_agent_protocol::NativeSessionRef> {
+    fn native_ref(
+        &self,
+        _: &Path,
+        path: &Path,
+    ) -> Option<octarium_agent_protocol::NativeSessionRef> {
         Some(octarium_agent_protocol::NativeSessionRef::file(path))
     }
     fn read_child_history(

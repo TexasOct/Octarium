@@ -420,8 +420,10 @@ impl octarium_agent_protocol::AgentCatalog for ConfirmedSourceCatalog {
     fn admit_sessions(
         &self,
         sessions: Vec<octarium_agent_protocol::SavedSession>,
-    ) -> Result<Vec<octarium_agent_protocol::SavedSession>, octarium_agent_protocol::AgentCatalogError>
-    {
+    ) -> Result<
+        Vec<octarium_agent_protocol::SavedSession>,
+        octarium_agent_protocol::AgentCatalogError,
+    > {
         if self.refuse_admission {
             return Err(octarium_agent_protocol::AgentCatalogError::Conflict {
                 detail: "controlled admission failure".into(),
@@ -439,8 +441,10 @@ impl octarium_agent_protocol::AgentCatalog for ConfirmedSourceCatalog {
         &self,
         _: &Path,
         _: &Path,
-    ) -> Result<Vec<octarium_agent_protocol::SavedSession>, octarium_agent_protocol::AgentCatalogError>
-    {
+    ) -> Result<
+        Vec<octarium_agent_protocol::SavedSession>,
+        octarium_agent_protocol::AgentCatalogError,
+    > {
         panic!("confirmed binding must bypass discovery")
     }
     fn open_saved(
@@ -448,13 +452,15 @@ impl octarium_agent_protocol::AgentCatalog for ConfirmedSourceCatalog {
         workspace: &Path,
         expected: &SessionId,
         native: &octarium_agent_protocol::NativeSessionRef,
-    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::SavedOpening, octarium_agent_protocol::AgentCatalogError>
+    {
         self.pi.open_saved(workspace, expected, native)
     }
     fn model_catalog(
         &self,
         workspace: &Path,
-    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError> {
+    ) -> Result<octarium_agent_protocol::ModelCatalog, octarium_agent_protocol::AgentCatalogError>
+    {
         self.pi.model_catalog(workspace)
     }
     fn read_captured(

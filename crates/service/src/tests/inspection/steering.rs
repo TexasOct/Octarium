@@ -1,6 +1,6 @@
 //! Child steering and shared inspection/control ownership.
 
-use octarium_api::CommandResult;
+use octarium_api::{BackendError, CommandResult};
 
 use super::*;
 
@@ -65,6 +65,101 @@ fn child_steering_dispatches_exact_target_without_parent_draft_or_conversation_c
         h.worker.state.sessions[&key.session].conversation().phase,
         before_phase
     );
+}
+
+#[test]
+fn child_steering_retains_original_completion_across_both_unsent_lock_phases() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "steering-contention");
+    seed(&mut h, &key);
+    let target = seed_control(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let request = crate::pi::protocol::subagents::observation::new_steer_request(
+        target,
+        "deliver exactly once".into(),
+    )
+    .unwrap();
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    let handle = h
+        .backend
+        .command(Command::SteerSubagentObservation {
+            lease: lease.clone(),
+            request: request.clone(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(h.command_count("get_commands"), 0);
+    drop(held);
+    h.worker.expire_inspections(std::time::Instant::now());
+    let receipt = h.issued("get_commands");
+    assert_eq!(h.command_count("get_commands"), 1);
+    let event = crate::pi::agent::runtime::normalize_event(
+        RuntimeEvent {
+            observation: octarium_agent_protocol::AgentObservation::synthetic(),
+            session_id: key.session.clone(),
+            generation: lease.generation,
+            kind: crate::pi::process::RuntimeEventKind::Record(crate::pi::protocol::decode_record(
+                serde_json::json!({
+                    "type":"response", "id":receipt, "command":"get_commands", "success":true,
+                    "data":{"commands":[{"name":"octarium-subagents-steer","source":"extension"}]}
+                }),
+            )),
+        },
+        Some("get_commands"),
+    );
+    let octarium_agent_protocol::AgentEvent::Response(response) = event.kind else {
+        panic!("a discovery response");
+    };
+    let before = h.trace.lock().unwrap().commands.len();
+    let held = runtime.lock().unwrap();
+    h.worker
+        .complete_inspection_discovery(&key.session, lease.generation, &receipt, &response);
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(h.trace.lock().unwrap().commands.len(), before);
+    drop(held);
+    h.worker.expire_inspections(std::time::Instant::now());
+    assert!(matches!(handle.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::ChildSteeringDispatched { request: returned, .. }))
+        if returned == request));
+    assert_eq!(h.trace.lock().unwrap().commands.len(), before + 1);
+    h.worker.expire_inspections(std::time::Instant::now());
+    assert_eq!(h.trace.lock().unwrap().commands.len(), before + 1);
+    assert_eq!(h.command_count("get_commands"), 1);
+}
+
+#[test]
+fn child_steering_unsent_deadline_never_dispatches_late() {
+    let mut h = harness();
+    let key = open_and_attach(&mut h, "steering-unsent-expired");
+    seed(&mut h, &key);
+    let target = seed_control(&mut h, &key);
+    let lease = h.worker.state.runtime.lease(&key.session).unwrap();
+    let request = crate::pi::protocol::subagents::observation::new_steer_request(
+        target,
+        "must not send".into(),
+    )
+    .unwrap();
+    let runtime = h.worker.state.runtime.test_runtime();
+    let held = runtime.lock().unwrap();
+    let handle = h
+        .backend
+        .command(Command::SteerSubagentObservation { lease, request })
+        .unwrap();
+    h.worker.run_once();
+    h.worker
+        .expire_inspections(std::time::Instant::now() + std::time::Duration::from_secs(11));
+    assert!(matches!(
+        handle.try_poll().unwrap(),
+        RequestPoll::Ready(Err(BackendError {
+            code: ErrorCode::DeadlineExceeded,
+            ..
+        }))
+    ));
+    drop(held);
+    h.worker.expire_inspections(std::time::Instant::now());
+    assert_eq!(h.command_count("get_commands"), 0);
 }
 
 #[test]

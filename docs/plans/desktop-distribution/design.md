@@ -112,10 +112,10 @@ Proposed installed layouts:
 
 | Platform | Application and private runtime | Mutable state |
 | --- | --- | --- |
-| macOS | `Octarium.app/Contents/MacOS/octarium-ui`; private runtime in conventional bundle code/resource locations, validated by signing spike | Existing `~/Library/Application Support/octarium-ui` UI data |
-| Windows | `%LOCALAPPDATA%/Programs/Octarium/`, with private `runtime/` payload | Existing UI LOCALAPPDATA/APPDATA policy |
-| Linux DEB | `/usr/bin/octarium-ui` entry, private payload under `/usr/lib/octarium-ui/`, desktop entry/icons under standard share directories | Existing XDG data policy |
-| Linux AppImage | Relocatable AppDir with the same logical private runtime | Same XDG data policy; never write into mounted AppImage |
+| macOS | `Octarium.app/Contents/MacOS/octarium-ui`; private runtime in conventional bundle code/resource locations, validated by signing spike | `~/.octarium` owned data; native Pi credentials remain native |
+| Windows | `%LOCALAPPDATA%/Programs/Octarium/`, with private `runtime/` payload | `%USERPROFILE%/.octarium` owned data |
+| Linux DEB | `/usr/bin/octarium-ui` entry, private payload under `/usr/lib/octarium-ui/`, desktop entry/icons under standard share directories | `~/.octarium` owned data |
+| Linux AppImage | Relocatable AppDir with the same logical private runtime | Same `~/.octarium` policy; never write into mounted AppImage |
 
 Resolve payloads relative to the executable/bundle, never cwd. Supply absolute
 paths to both the RPC supervisor and offline helper through a shared resolved

@@ -70,6 +70,7 @@ pub const OUTCOME_CAPACITY: usize = 1024;
 
 type CommandRequest = RequestHandle<CommandResult>;
 pub mod capabilities;
+mod close_ownership;
 mod command_completion;
 #[cfg(test)]
 mod instrumentation_tests;
@@ -96,7 +97,8 @@ struct ServiceIdentity {
 
 /// Mutable authoritative state, owned exclusively by the worker thread.
 struct BackendState<A: RuntimeAdapter + 'static> {
-    terminal_agents: HashMap<octarium_api::terminal_agents::TerminalAgentRunId, terminal_agents::Run>,
+    terminal_agents:
+        HashMap<octarium_api::terminal_agents::TerminalAgentRunId, terminal_agents::Run>,
     sessions: HashMap<SessionId, SessionResource>,
     workspace: WorkspaceKey,
     runtime: RuntimeService<A>,
@@ -386,8 +388,10 @@ impl Backend for LocalBackend {
         owner: &SessionKey,
         target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
-    {
+    ) -> Result<
+        octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        BackendError,
+    > {
         if owner.workspace != self.inner.workspace {
             return Err(BackendError::new(
                 ErrorCode::WrongBackend,
@@ -440,8 +444,10 @@ impl Backend for LocalBackend {
         &self,
         target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
-    {
+    ) -> Result<
+        octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        BackendError,
+    > {
         self.inner
             .profile
             .as_ref()
@@ -487,31 +493,24 @@ impl Backend for LocalBackend {
     }
 
     fn command(&self, command: Command) -> Result<CommandRequest, BackendError> {
-        let admission = self
-            .inner
-            .admission
-            .try_lock()
-            .map_err(retirement::lock_error)?;
-        admission.require_active()?;
-        let mut completions = self
-            .inner
-            .command_completions
-            .try_lock()
-            .map_err(retirement::lock_error)?;
-        let quiet = matches!(
-            &command,
-            Command::Settings {
-                intent: octarium_api::commands::SettingsIntent::Refresh
-                    | octarium_api::commands::SettingsIntent::Retry,
-                ..
-            } | Command::RefreshSubagentObservation { .. }
-        );
-        let operation = crate::instrumentation::operation(&command);
-        let (handle, completion) = self.inner.requests.admit(command)?;
-        let completion = CommandCompletion::new(completion, &self.inner.command_started, quiet)
-            .with_operation(operation);
-        completions.insert(handle.id().clone(), completion);
-        Ok(handle)
+        self.admit_owned_command(command, None)
+    }
+
+    fn session_close_command(
+        &self,
+        command: Command,
+        owner: octarium_api::SessionCloseOwner,
+    ) -> Result<CommandRequest, BackendError> {
+        if !close_ownership::is_session_close(&command) {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "not a session-close command",
+            ));
+        }
+        if owner.is_revoked() {
+            return Err(close_ownership::revoked());
+        }
+        self.admit_owned_command(command, Some(owner))
     }
 
     fn query(&self, query: Query) -> Result<QueryRequest, BackendError> {
@@ -1088,7 +1087,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Drain and execute every currently-admitted request. Returns how many
     /// requests were executed.
     pub fn run_once(&mut self) -> usize {
-        let mut processed = self.advance_preparation_admission(std::time::Instant::now());
+        let mut processed = self.abandon_session_closes();
+        processed += self.advance_preparation_admission(std::time::Instant::now());
         for _ in 0..REQUEST_CAPACITY {
             let Ok(admitted) = self.command_rx.try_recv() else {
                 break;
@@ -1103,6 +1103,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.execute_query(admitted);
             processed += 1;
         }
+        processed += self.abandon_session_closes();
         self.evict_preparation_outcomes();
         processed
     }
@@ -1125,6 +1126,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 CommandCompletion::new(completion, &self.inner.command_started, false)
             });
         let id = completion.id().clone();
+        if let Err(error) = self.validate_close_owner(&payload, &completion) {
+            self.refuse_preparation(&completion, error);
+            return;
+        }
         if self.admit_preparation(&payload, completion.clone(), std::time::Instant::now()) {
             return;
         }
@@ -1172,7 +1177,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         if let Command::InspectSubagentObservation { lease, request } = payload {
             self.admit_inspection(
                 lease,
-                octarium_domain::session::subagents::SubagentInspectionRequest::Observation(request),
+                octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
+                    request,
+                ),
                 completion,
             );
             return;
@@ -1229,7 +1236,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_prompt(session, text, images, mode, completion);
             return;
         }
-        match self.apply_command(payload, &id) {
+        let result = self.apply_command(payload, &id);
+        self.retain_close_owner(&result, &completion);
+        match result {
             Ok(value) => {
                 let retained = value.clone();
                 let result = Ok(value);
@@ -1675,6 +1684,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .ok()
                 });
         }
+        let key = SessionKey {
+            workspace: self.state.workspace.clone(),
+            session: id.clone(),
+        };
+        let resource = self.state.sessions.get(id);
+        project_settings_controls(
+            settings,
+            self.input_capabilities(id),
+            resource.map(|resource| resource.conversation()),
+            &key,
+            resource.is_some_and(|resource| resource.runtime_generation().is_some()),
+        );
     }
 
     /// Whether the composed runtime service retained this identity.
@@ -1741,7 +1762,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     /// Test seam: replace the offline catalog reader so a failing read path can
     /// be driven deterministically.
     #[cfg(test)]
-    pub(crate) fn set_offline_reader(&mut self, reader: octarium_agent_protocol::ModelCatalogReader) {
+    pub(crate) fn set_offline_reader(
+        &mut self,
+        reader: octarium_agent_protocol::ModelCatalogReader,
+    ) {
         self.state.offline_reader = reader;
     }
 }
@@ -1805,6 +1829,7 @@ fn settings_snapshot(
 ) -> octarium_api::snapshots::SettingsSnapshot {
     let settings = &resource.settings;
     octarium_api::snapshots::SettingsSnapshot {
+        controls: Default::default(),
         agent: None,
         project_agent: None,
         project: None,
@@ -1937,7 +1962,9 @@ fn selection_from_snapshot(
     }
 }
 
-fn model_choice(model: &octarium_agent_protocol::ModelIdentity) -> octarium_api::commands::ModelChoice {
+fn model_choice(
+    model: &octarium_agent_protocol::ModelIdentity,
+) -> octarium_api::commands::ModelChoice {
     octarium_api::commands::ModelChoice {
         provider: model.provider.clone(),
         id: model.id.clone(),
@@ -2007,6 +2034,8 @@ mod retirement;
 mod runtime_intent;
 mod session;
 mod session_projection;
+mod settings_controls;
+pub use settings_controls::project_settings_controls;
 
 /// One live product-close preparation. Captured at prepare time and revalidated
 /// before the commit acknowledgement, so an intervening exit or replacement
@@ -2016,6 +2045,7 @@ pub(crate) struct SessionClosePreparation {
     pub(crate) generation: Option<u64>,
     capture: release::SessionCapture,
     token: octarium_api::identity::PreparationToken,
+    owner: Option<octarium_api::SessionCloseOwner>,
 }
 
 /// One live workspace-release preparation. Captures the exact generation each

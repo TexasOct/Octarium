@@ -91,7 +91,9 @@ pub struct StartupScope<T, B> {
     pub binding: B,
     pub handle: BackendHandle,
     pub workspace_root: std::path::PathBuf,
-    pub session_root: std::path::PathBuf,
+    /// Local legacy adapters may expose their storage root. Daemon clients
+    /// deliberately have no filesystem authority over backend session storage.
+    pub session_root: Option<std::path::PathBuf>,
 }
 
 /// Consuming finalization transfers the sole writer; deadlines are absolute.

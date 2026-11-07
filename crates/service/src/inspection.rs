@@ -26,12 +26,28 @@ use crate::{
 pub(super) struct PendingInspection {
     lease: RuntimeLease,
     request: HiddenSubagentRequest,
-    /// Cleared after rediscovery dispatch; the original completion then waits
-    /// for an adopted observation under the same deadline and capacity slot.
-    receipt: Option<String>,
+    phase: InspectionPhase,
     observation_seen: bool,
     deadline: Instant,
     completion: CommandCompletion,
+}
+
+/// An unsent phase retains the original completion and deadline. It may retry
+/// mutex contention only, never an adapter refusal or an already sent command.
+enum InspectionPhase {
+    DiscoveryUnsent,
+    DiscoverySent(String),
+    ActionUnsent,
+    ObservationPending,
+}
+
+impl PendingInspection {
+    fn receipt(&self) -> Option<&str> {
+        match &self.phase {
+            InspectionPhase::DiscoverySent(receipt) => Some(receipt),
+            _ => None,
+        }
+    }
 }
 
 enum HiddenSubagentRequest {
@@ -98,7 +114,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .inspections
                 .remove(&key)
                 .expect("captured discovery");
-            if let Some(receipt) = &pending.receipt {
+            if let Some(receipt) = pending.receipt() {
                 self.state
                     .runtime
                     .forget_inspection_discovery(&lease.session.session, receipt);
@@ -272,9 +288,6 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) {
         let deadline = Instant::now() + Duration::from_secs(10);
         let result = self.validate_inspection(&lease, &request).and_then(|()| {
-            self.state
-                .runtime
-                .validate_subagent_action(&lease.session.session, &request.action())?;
             if self.state.inspections.len() >= 256 {
                 return Err(BackendError::new(
                     ErrorCode::Backpressure,
@@ -297,20 +310,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "subagent request is duplicated or session discovery capacity is full",
                 ));
             }
-            self.state.runtime.send_inspection_command(
-                &lease,
-                crate::sessions::service::InspectionTransport::DiscoverSubagents,
-                deadline,
-            )
+            Ok(())
         });
         match result {
-            Ok(receipt) => {
+            Ok(()) => {
                 if let HiddenSubagentRequest::Inspection(reader) = &request
                     && let Err(error) = self.register_child_reader(&lease, reader)
                 {
-                    self.state
-                        .runtime
-                        .forget_inspection_discovery(&lease.session.session, &receipt);
                     self.finish_inspection(completion, Err(error));
                     return;
                 }
@@ -322,16 +328,109 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     PendingInspection {
                         lease,
                         request,
-                        receipt: Some(receipt),
+                        phase: InspectionPhase::DiscoveryUnsent,
                         observation_seen: false,
                         deadline,
                         completion,
                     },
                 );
+                self.advance_unsent_inspections();
             }
             Err(error) => {
                 completion.mark_no_effect();
                 self.finish_inspection(completion, Err(error));
+            }
+        }
+    }
+
+    /// Advance only unsent work. An adapter error is terminal even when its
+    /// code is Busy; mutex contention retains the same request and deadline.
+    fn advance_unsent_inspections(&mut self) {
+        let keys: Vec<_> = self
+            .state
+            .inspections
+            .iter()
+            .filter(|(_, pending)| {
+                matches!(
+                    pending.phase,
+                    InspectionPhase::DiscoveryUnsent | InspectionPhase::ActionUnsent
+                )
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            let mut pending = self
+                .state
+                .inspections
+                .remove(&key)
+                .expect("unsent inspection");
+            let discovery = matches!(pending.phase, InspectionPhase::DiscoveryUnsent);
+            let attempted = (|| {
+                self.validate_inspection(&pending.lease, &pending.request)?;
+                if Instant::now() >= pending.deadline {
+                    return Err(BackendError::new(
+                        ErrorCode::DeadlineExceeded,
+                        "subagent observation request expired",
+                    )
+                    .into());
+                }
+                if discovery {
+                    self.state.runtime.try_validate_subagent_action(
+                        &pending.lease.session.session,
+                        &pending.request.action(),
+                    )?;
+                }
+                let command = if discovery {
+                    crate::sessions::service::InspectionTransport::DiscoverSubagents
+                } else {
+                    pending.request.action().into()
+                };
+                self.state.runtime.try_send_inspection_command(
+                    &pending.lease,
+                    command,
+                    pending.deadline,
+                )
+            })();
+            match attempted {
+                Err(InspectionAttemptError::MutexWouldBlock) => {
+                    self.state.inspections.insert(key, pending);
+                }
+                Err(InspectionAttemptError::Refused(error)) => {
+                    if discovery {
+                        pending.completion.mark_no_effect();
+                    }
+                    self.withdraw_child_reader(&pending.lease, pending.request.request_id());
+                    self.finish_inspection(pending.completion, Err(error));
+                }
+                Ok(receipt) if discovery => {
+                    pending.phase = InspectionPhase::DiscoverySent(receipt);
+                    self.state.inspections.insert(key, pending);
+                }
+                Ok(_) if matches!(pending.request, HiddenSubagentRequest::Rediscovery(_)) => {
+                    pending.phase = InspectionPhase::ObservationPending;
+                    let session = pending.lease.session.session.clone();
+                    let generation = pending.lease.generation;
+                    self.state.inspections.insert(key, pending);
+                    self.settle_observation_refreshes(&session, generation);
+                }
+                Ok(_) => {
+                    let result = match &pending.request {
+                        HiddenSubagentRequest::Inspection(
+                            SubagentInspectionRequest::Observation(request),
+                        ) => CommandResult::ObservationInspectionDispatched {
+                            lease: pending.lease.clone(),
+                            request: request.clone(),
+                        },
+                        HiddenSubagentRequest::Steering(request) => {
+                            CommandResult::ChildSteeringDispatched {
+                                lease: pending.lease.clone(),
+                                request: request.clone(),
+                            }
+                        }
+                        HiddenSubagentRequest::Rediscovery(_) => unreachable!("handled refresh"),
+                    };
+                    self.finish_inspection(pending.completion, Ok(result));
+                }
             }
         }
     }
@@ -345,7 +444,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) {
         let Some(key) = self.state.inspections.iter().find_map(|(key, pending)| {
             (&key.0 == id
-                && pending.receipt.as_deref() == Some(receipt)
+                && pending.receipt() == Some(receipt)
                 && pending.lease.generation == generation)
                 .then(|| key.clone())
         }) else {
@@ -369,32 +468,18 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 {
                     return Err(BackendError::new(ErrorCode::Unsupported, "inspection extension command unavailable"));
                 }
-                self.state.runtime.send_inspection_command(&pending.lease, pending.request.action(), pending.deadline)?;
-                Ok(match &pending.request {
-                    HiddenSubagentRequest::Rediscovery(_) => CommandResult::Applied { revision: 0 },
-                    HiddenSubagentRequest::Inspection(SubagentInspectionRequest::Observation(
-                        request,
-                    )) => CommandResult::ObservationInspectionDispatched {
-                        lease: pending.lease.clone(),
-                        request: request.clone(),
-                    },
-                    HiddenSubagentRequest::Steering(request) => {
-                        CommandResult::ChildSteeringDispatched {
-                            lease: pending.lease.clone(),
-                            request: request.clone(),
-                        }
-                    }
-                })
+                Ok(())
             });
-        if result.is_ok() && matches!(pending.request, HiddenSubagentRequest::Rediscovery(_)) {
-            pending.receipt = None;
-            self.state.inspections.insert(key, pending);
-            self.settle_observation_refreshes(id, generation);
-        } else {
-            if result.is_err() {
-                self.withdraw_child_reader(&reader_lease, &reader_id);
+        match result {
+            Ok(()) => {
+                pending.phase = InspectionPhase::ActionUnsent;
+                self.state.inspections.insert(key, pending);
+                self.advance_unsent_inspections();
             }
-            self.finish_inspection(pending.completion, result);
+            Err(error) => {
+                self.withdraw_child_reader(&reader_lease, &reader_id);
+                self.finish_inspection(pending.completion, Err(error));
+            }
         }
     }
 
@@ -445,7 +530,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .filter_map(|(key, pending)| {
                 (&pending.lease.session.session == id
                     && pending.lease.generation == generation
-                    && pending.receipt.is_none()
+                    && matches!(pending.phase, InspectionPhase::ObservationPending)
                     && pending.observation_seen)
                     .then_some(key.clone())
             })
@@ -474,7 +559,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
 
     pub(super) fn retire_inspections(&mut self) {
         for (_, pending) in std::mem::take(&mut self.state.inspections) {
-            if let Some(receipt) = &pending.receipt {
+            if let Some(receipt) = pending.receipt() {
                 self.state
                     .runtime
                     .forget_inspection_discovery(&pending.lease.session.session, receipt);
@@ -503,7 +588,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .inspections
                 .remove(&id)
                 .expect("retained discovery");
-            if let Some(receipt) = &pending.receipt {
+            if let Some(receipt) = pending.receipt() {
                 self.state
                     .runtime
                     .forget_inspection_discovery(&id.0, receipt);
@@ -520,6 +605,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 });
             self.finish_inspection(pending.completion, Err(error));
         }
+        self.advance_unsent_inspections();
     }
 
     pub(super) fn pending_inspection_outcome(

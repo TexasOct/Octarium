@@ -1,0 +1,271 @@
+//! One supervisor per deployment. Only owned Child handles authorize process
+//! control. PID records are diagnostics, never stop/kill authority.
+use std::{
+    collections::VecDeque,
+    fs,
+    io::{self, Read, Write},
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt, PermissionsExt},
+        net::UnixListener,
+    },
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use crate::{
+    DeploymentLock, ManagementError, ManagementSnapshot, RuntimeState,
+    local::{self, Config},
+};
+
+#[cfg(test)]
+mod tests;
+
+const MAX_STARTS: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
+const STDERR_LIMIT: usize = 8192;
+
+struct Worker {
+    child: Child,
+    stderr: Arc<Mutex<VecDeque<u8>>>,
+    drained: std::sync::mpsc::Receiver<()>,
+}
+struct Supervisor {
+    worker: Option<Worker>,
+    snapshot: ManagementSnapshot,
+    attempts: VecDeque<u64>,
+    config: Config,
+    directory: std::path::PathBuf,
+}
+impl Supervisor {
+    fn publish(&mut self, runtime: RuntimeState, detail: Option<String>) -> io::Result<()> {
+        self.snapshot = ManagementSnapshot::new(
+            runtime,
+            self.snapshot.revision() + 1,
+            self.snapshot.starts(),
+            detail,
+        );
+        local::write_json(&self.directory.join("status.json"), &self.snapshot)
+    }
+    fn reconcile(&mut self) -> io::Result<()> {
+        if let Some(worker) = &mut self.worker
+            && let Some(status) = worker.child.try_wait()?
+        {
+            let _ = worker.drained.recv_timeout(Duration::from_millis(100));
+            let stderr = worker
+                .stderr
+                .lock()
+                .map_err(|_| io::Error::other("stderr state poisoned"))?
+                .iter()
+                .copied()
+                .collect::<Vec<_>>();
+            self.worker = None;
+            self.publish(
+                RuntimeState::Failed,
+                Some(format!(
+                    "owned worker exited {status}; stderr tail: {}",
+                    String::from_utf8_lossy(&stderr)
+                )),
+            )?;
+        }
+        Ok(())
+    }
+    fn ensure(&mut self) -> io::Result<()> {
+        self.reconcile()?;
+        if self.worker.is_some() {
+            return Ok(());
+        }
+        if self.snapshot.runtime() == RuntimeState::CrashLoop {
+            return Ok(());
+        }
+        // Never adopt or signal an orphan/external process. The actual daemon
+        // store lock arbitrates the remaining bind/start race.
+        match std::os::unix::net::UnixStream::connect(&self.config.socket) {
+            Ok(_) => {
+                return self.publish(
+                    RuntimeState::Unknown,
+                    Some("endpoint already exists; process remains externally owned".into()),
+                );
+            }
+            Err(error) if local::absent(&error) => {}
+            Err(error) => return Err(error),
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_secs();
+        while self
+            .attempts
+            .front()
+            .is_some_and(|time| now.saturating_sub(*time) > RESTART_WINDOW.as_secs())
+        {
+            self.attempts.pop_front();
+        }
+        // Persisted crash-loop state survives supervisor restart. Resetting the
+        // budget requires an explicit future recovery plan, not reconnect spam.
+        if self.snapshot.runtime() == RuntimeState::CrashLoop || self.attempts.len() >= MAX_STARTS {
+            return self.publish(
+                RuntimeState::CrashLoop,
+                Some("three starts failed within 60s; automatic startup is blocked".into()),
+            );
+        }
+        self.attempts.push_back(now);
+        // Durable before spawn, so a supervisor crash cannot reset the budget.
+        local::write_json(&self.directory.join("restart-window.json"), &self.attempts)?;
+        self.snapshot = ManagementSnapshot::new(
+            RuntimeState::Starting,
+            self.snapshot.revision() + 1,
+            self.snapshot.starts() + 1,
+            None,
+        );
+        local::write_json(&self.directory.join("status.json"), &self.snapshot)?;
+        let launch = &self.config.launch;
+        let result = Command::new(launch.daemon())
+            .arg("--listen")
+            .arg(&self.config.socket)
+            .env_clear()
+            .envs(launch.environment())
+            .env("OCTARIUM_UI_DATA_DIR", launch.data())
+            .env("OCTARIUM_SESSION_DIR", launch.sessions())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match result {
+            Ok(child) => child,
+            Err(error) => {
+                return self.publish(
+                    RuntimeState::Failed,
+                    Some(format!("could not start worker: {error}")),
+                );
+            }
+        };
+        let stderr = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_LIMIT)));
+        let (drained_tx, drained) = std::sync::mpsc::channel();
+        if let Some(mut pipe) = child.stderr.take() {
+            let tail = stderr.clone();
+            thread::spawn(move || {
+                let mut bytes = [0u8; 1024];
+                loop {
+                    match pipe.read(&mut bytes) {
+                        Ok(0) | Err(_) => break,
+                        Ok(count) => {
+                            let Ok(mut buffer) = tail.lock() else { break };
+                            for byte in &bytes[..count] {
+                                if buffer.len() == STDERR_LIMIT {
+                                    buffer.pop_front();
+                                }
+                                buffer.push_back(*byte);
+                            }
+                        }
+                    }
+                }
+                let _ = drained_tx.send(());
+            });
+        }
+        self.worker = Some(Worker {
+            child,
+            stderr,
+            drained,
+        });
+        self.publish(RuntimeState::Running, None)
+    }
+}
+
+/// Host entrypoint, deliberately independent of business wire/schema. Local
+/// owner-only files and socket authorize same-user lifecycle inspection/start.
+/// This does not install a login service or promise logout/reboot persistence.
+pub fn serve_local(directory: &Path) -> Result<(), ManagementError> {
+    local::ensure_private_directory(directory)?;
+    let _lock = DeploymentLock::acquire(&directory.join("supervisor.lock"))?;
+    let config: Config = local::read_json(&directory.join("deployment.json"))?;
+    let path = directory.join("control.sock");
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        // Do not remove arbitrary files, symlinks, live sockets or another UID.
+        // SAFETY: geteuid has no arguments or side effects.
+        if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "unsafe management endpoint",
+            )
+            .into());
+        }
+        match std::os::unix::net::UnixStream::connect(&path) {
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "management endpoint is live",
+                )
+                .into());
+            }
+            Err(e) if local::absent(&e) => fs::remove_file(&path)?,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    let old = match local::read_json::<ManagementSnapshot>(&directory.join("status.json")) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            ManagementSnapshot::new(RuntimeState::Stopped, 0, 0, None)
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let attempts = match local::read_json::<VecDeque<u64>>(&directory.join("restart-window.json")) {
+        Ok(attempts) if attempts.len() <= MAX_STARTS => attempts,
+        Ok(_) => return Err(io::Error::other("invalid persisted restart window").into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => VecDeque::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let mut supervisor = Supervisor {
+        worker: None,
+        snapshot: old,
+        attempts,
+        config,
+        directory: directory.to_owned(),
+    };
+    loop {
+        supervisor.reconcile()?;
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                // BSD accepts may inherit the listener's nonblocking flag.
+                stream.set_nonblocking(false)?;
+                stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+                stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+                let mut bytes = Vec::new();
+                if Read::by_ref(&mut stream)
+                    .take(33)
+                    .read_to_end(&mut bytes)
+                    .is_ok()
+                {
+                    // Version mismatch/unknown requests cannot mutate lifecycle
+                    // state or clear a persisted crash-loop guard.
+                    let result = match bytes.as_slice() {
+                        b"v1 observe" => Ok(()),
+                        b"v1 ensure" => supervisor.ensure(),
+                        _ => continue,
+                    };
+                    if let Err(error) = result {
+                        // I/O failures cannot clear the explicit recovery gate.
+                        let runtime = if supervisor.snapshot.runtime() == RuntimeState::CrashLoop {
+                            RuntimeState::CrashLoop
+                        } else {
+                            RuntimeState::Failed
+                        };
+                        supervisor.publish(runtime, Some(error.to_string()))?;
+                    }
+                    if let Ok(reply) = serde_json::to_vec(&supervisor.snapshot) {
+                        let _ = stream.write_all(&reply);
+                    }
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(20))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}

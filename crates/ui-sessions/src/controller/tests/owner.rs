@@ -53,7 +53,10 @@ impl octarium_agent_protocol::SubagentObserver for Runtime {
         id: &SessionId,
         request: octarium_domain::session::subagents::SubagentInspectionRequest,
     ) -> Result<octarium_agent_protocol::Receipt, octarium_agent_protocol::AgentCommandError> {
-        self.child_action(id, octarium_agent_protocol::SubagentAction::Inspect(request))
+        self.child_action(
+            id,
+            octarium_agent_protocol::SubagentAction::Inspect(request),
+        )
     }
     fn refresh(
         &mut self,
@@ -143,11 +146,13 @@ impl RuntimeAdapter for Runtime {
             .unwrap()
             .start_selected(id, workspace, root, source, selection)
             .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
-            .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
-                detail: error.to_string(),
-                phase: "unknown",
-                reason: "unknown",
-            })
+            .map_err(
+                |error| octarium_agent_protocol::AgentStartError::Transport {
+                    detail: error.to_string(),
+                    phase: "unknown",
+                    reason: "unknown",
+                },
+            )
     }
 
     fn send(
@@ -421,7 +426,7 @@ impl FixtureOwner {
                 session_root.to_path_buf(),
                 &project.id,
                 registry,
-                octarium_pi::agent::registration(),
+                octarium_pi::test_support::registration(),
                 initial,
             );
         Self {

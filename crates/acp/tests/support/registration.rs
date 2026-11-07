@@ -1,0 +1,56 @@
+//! Test-only assembly of an ACP adapter under a captured catalog authority.
+use std::sync::Arc;
+
+pub use octarium_acp::agent::KEY;
+use octarium_acp::{
+    agent::{AcpHost, Catalog},
+    protocol::AcpAgentConfig,
+};
+use octarium_agent_protocol::*;
+pub const DISPLAY_NAME: &str = "ACP adapter fixture";
+struct Profile;
+impl AgentProfile for Profile {
+    fn identity(&self) -> AgentIdentity {
+        AgentIdentity {
+            key: AgentKey::new(KEY),
+            display_name: DISPLAY_NAME.into(),
+            version: AgentVersion::default(),
+        }
+    }
+    fn capabilities(&self) -> AgentCapabilities {
+        [
+            Capability::SavedHistory,
+            Capability::StreamingDeltas,
+            Capability::ToolEvents,
+            Capability::ModelSwitch,
+            Capability::ThinkingLevels,
+            Capability::SessionOptions,
+            Capability::Approvals,
+            Capability::CommandTargets,
+            Capability::QueueFollowUp,
+            Capability::QueueControl,
+            Capability::QueueResume,
+        ]
+        .into_iter()
+        .fold(AgentCapabilities::none(), |set, capability| {
+            set.with(capability)
+        })
+    }
+    fn settings_discovery(&self) -> SettingsDiscovery {
+        SettingsDiscovery::Session
+    }
+}
+struct Factory(AcpAgentConfig, Catalog);
+impl AgentFactory for Factory {
+    fn host(&self) -> Box<dyn AgentRuntimeHost> {
+        Box::new(AcpHost::with_catalog(self.0.clone(), self.1.clone()))
+    }
+}
+pub fn registration(config: AcpAgentConfig) -> AgentRegistration {
+    let catalog = Catalog::new(config.clone());
+    AgentRegistration::new(
+        Arc::new(Profile),
+        Arc::new(Factory(config, catalog.clone())),
+    )
+    .with_catalog(Arc::new(catalog))
+}

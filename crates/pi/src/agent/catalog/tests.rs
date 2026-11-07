@@ -46,7 +46,9 @@ fn catalog_discovers_and_hydrates_with_exact_recorded_provenance_without_sdk() {
     );
     assert_eq!(
         saved.history.selection.preceding_model_change,
-        Some(octarium_agent_protocol::ModelIdentity::new("router", "auto"))
+        Some(octarium_agent_protocol::ModelIdentity::new(
+            "router", "auto"
+        ))
     );
     assert!(saved.history.selection.has_messages);
     assert!(saved.history.selection.thinking.is_none());

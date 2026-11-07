@@ -25,9 +25,8 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 
 | Package | Location | Responsibility |
 | --- | --- | --- |
-| `octarium-desktop` | `apps/octarium-desktop` | `octarium-ui` binary, GPUI initialization, window/native launch wiring |
-| `octarium-client` | `apps/octarium-client` | Client connection layer: opening handshake and typed frame exchange for a future `RemoteBackend` |
-| `octarium-daemon` | `apps/octarium-daemon` | Local backend daemon: private socket, opening handshake and keepalive |
+| `octarium-client` | `apps/octarium-client` | `octarium-ui` binary, GPUI/window wiring, editing state and client persistence; `src/ipc` owns the typed remote backend |
+| `octarium-daemon` | `apps/octarium-daemon` | Backend storage and execution owner; product agents, filesystem/watch resources, Git and physical PTYs behind authenticated IPC |
 | `octarium-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
 | `octarium-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `octarium-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
@@ -38,7 +37,11 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | `octarium-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, retained editor highlight adapter |
 | `octarium-ui-files` | `crates/ui-files` | Retained file navigator/editor surfaces and the `SaveActiveFile` action |
 
-The desktop is the sole default member. Preserve these commands and entry points:
+The client is the sole default member. The former desktop package and shared
+builtin-agents composition crate have been removed. Production modules follow
+their physical filenames; local in-process compatibility fixtures are excluded
+from the default client and gated by `legacy-test-support`.
+Preserve these commands and entry points:
 
 ```sh
 cargo run --locked --bin octarium-ui
@@ -48,7 +51,7 @@ cargo test -p octarium-ui-theme --test native_input_width --locked --offline
 ```
 
 ```rust
-// Desktop initializes Kit and themes before constructing the window.
+// Client initializes Kit and themes before constructing the window.
 gpui_kit::init(cx);
 octarium_ui_theme::register_themes(cx);
 octarium_ui_app::launch::open_app(cx, close, build); // ui-app owns the window seam

@@ -21,7 +21,10 @@ fn methods(log: &std::path::Path) -> Vec<serde_json::Value> {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
-fn history(handle: &octarium_api::BackendHandle, session: &octarium_api::SessionKey) -> HistoryBatch {
+fn history(
+    handle: &octarium_api::BackendHandle,
+    session: &octarium_api::SessionKey,
+) -> HistoryBatch {
     let request = retry(|| {
         handle.query(Query::History {
             session: session.clone(),

@@ -1,0 +1,1186 @@
+//! The production `Backend` that speaks to a daemon over a local socket.
+//!
+//! The adapter never stores or executes locally: commands and queries are
+//! encoded into the wire catalog, sent as correlated operations and answered
+//! from the daemon's result. Features the daemon cannot serve yet return an
+//! explicit `Unsupported` error rather than a fabricated success.
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use octarium_api::{
+    Backend, BackendError, BackendHandle, BackendSnapshot, Cancellation, Capabilities, Command,
+    CommandResult, ErrorCode, Query, QueryResult, RequestHandle, ServiceId, SnapshotSubscription,
+    Wake, WorkspaceKey,
+    events::{BackendEvent, EventWakes, SubscriptionSource},
+    identity::{EventCursor, ResourceKey},
+    requests::{RequestQueue, RequestReceiver, RequestSequence},
+    snapshots::SessionSnapshot,
+    terminal_agents::TerminalAgentSnapshot,
+};
+use octarium_domain::{
+    session::{
+        permission::{PermissionConsumer, PermissionConsumerGuard},
+        subagents::{
+            SubagentInspectionRequest, SubagentInspectionTarget,
+            observation::{ObservationInspectRequest, ObservationSteerRequest, ObservationTarget},
+        },
+    },
+    workspace::WorkspaceId,
+};
+use octarium_protocol::{ClientIdentity, Hello};
+use octarium_transport::{Transport, connect_unix};
+use octarium_wire::{
+    OPERATION_COMMAND, OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_QUERY,
+    OPERATION_REQUEST_CANCEL, WIRE_SCHEMA_VERSION, WireBootstrap, WireCancelReply,
+    WireCancellation, WireCapabilities, WireCommand, WireCommandRequest, WireCommandResult,
+    WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest, WireQuery,
+    WireQueryRequest, WireQueryResult, WireRequestCancelRequest, WireSubscribeResult,
+    WireSubscriptionEventBody, WireSubscriptionResource, WireWorkspaceKey,
+};
+
+use super::remote::{
+    Invalidation, InvalidationReason, RemoteClient, RemoteError, RemoteSubscription,
+    SubscriptionFrame, hello_for_socket,
+};
+
+mod queries;
+
+/// A connection-scoped handle to one workspace served by a daemon.
+pub struct RemoteWorkspace {
+    client: Arc<RemoteClient>,
+    key: WorkspaceKey,
+    backend: Arc<RemoteBackend>,
+    root: PathBuf,
+    endpoint: Option<PathBuf>,
+    identity: ClientIdentity,
+    retired: bool,
+    lanes: Option<super::managed::LaneFactory>,
+}
+
+impl RemoteWorkspace {
+    /// Filesystem work is evaluated by the daemon on this acquired lane.
+    pub fn files(&self) -> crate::RemoteFiles {
+        crate::RemoteFiles::new(self.client.clone(), self.key.clone())
+    }
+    /// Git work uses this acquired lane, never an unleased control connection.
+    pub fn git(&self) -> crate::RemoteGit {
+        crate::RemoteGit::new(self.client.clone(), self.key.clone())
+    }
+
+    pub fn pty_opener(&self) -> crate::PtyOpener {
+        crate::PtyOpener::new(self.client.clone(), self.key.clone())
+    }
+
+    /// Spawn a login shell in the daemon's authoritative workspace root.
+    /// Call from a background executor; the daemon retains the process on drop.
+    pub fn open_pty(&self, size: crate::PtySize) -> Result<crate::RemotePty, BackendError> {
+        crate::RemotePty::open(self.client.clone(), self.key.clone(), size)
+    }
+
+    /// Reattach by daemon-epoch terminal identity without spawning.
+    pub fn attach_pty(&self, terminal: u64) -> Result<crate::RemotePty, BackendError> {
+        crate::RemotePty::attach(self.client.clone(), self.key.clone(), terminal)
+    }
+
+    /// Connect to a daemon socket, resolve `root` and acquire its workspace.
+    pub fn open(
+        socket: impl AsRef<Path>,
+        root: impl AsRef<Path>,
+        identity: ClientIdentity,
+    ) -> Result<Self, RemoteError> {
+        let socket = socket.as_ref();
+        let transport = connect_unix(socket).map_err(|error| {
+            RemoteError::Transport(octarium_transport::TransportError::Io(error))
+        })?;
+        let hello = hello_for_socket(socket, identity.name.as_str(), identity.version.as_str())?;
+        Self::connect(transport, hello, root, Some(socket.to_path_buf()))
+    }
+
+    /// Acquire an exact registered workspace, not the first workspace sharing
+    /// its project root. Workspace identity is authoritative on the daemon.
+    pub fn open_key(
+        socket: impl AsRef<Path>,
+        key: WorkspaceKey,
+        identity: ClientIdentity,
+    ) -> Result<Self, RemoteError> {
+        let socket = socket.as_ref();
+        let transport = connect_unix(socket).map_err(|error| {
+            RemoteError::Transport(octarium_transport::TransportError::Io(error))
+        })?;
+        let hello = hello_for_socket(socket, identity.name.as_str(), identity.version.as_str())?;
+        let (client, bootstrap) = RemoteClient::connect(transport, &hello)?;
+        Self::acquire_key(
+            client,
+            bootstrap,
+            key,
+            identity,
+            Some(socket.to_path_buf()),
+            None,
+        )
+    }
+
+    fn acquire_key(
+        client: Arc<RemoteClient>,
+        bootstrap: WireBootstrap,
+        key: WorkspaceKey,
+        identity: ClientIdentity,
+        endpoint: Option<PathBuf>,
+        lanes: Option<super::managed::LaneFactory>,
+    ) -> Result<Self, RemoteError> {
+        if key.backend != bootstrap.service.backend.to_api()? {
+            return Err(RemoteError::Operation(BackendError::new(
+                ErrorCode::WrongBackend,
+                "workspace belongs to a different daemon backend",
+            )));
+        }
+        let registry: octarium_wire::WireRegistrySnapshot = client.call(
+            octarium_wire::OPERATION_REGISTRY_SNAPSHOT,
+            serde_json::to_value(octarium_wire::WireRegistrySnapshotRequest {
+                schema: WIRE_SCHEMA_VERSION,
+            })?,
+        )?;
+        let registry = registry.to_api()?;
+        let definition = registry
+            .workspaces
+            .iter()
+            .find(|definition| definition.id == key.workspace)
+            .ok_or_else(|| {
+                RemoteError::Operation(BackendError::new(
+                    ErrorCode::NotFound,
+                    "workspace is not registered on this daemon",
+                ))
+            })?;
+        let root = definition.project_id.as_path().to_path_buf();
+        let mut workspace = Self::acquire(client, bootstrap, key, root, endpoint, identity)?;
+        workspace.lanes = lanes;
+        Ok(workspace)
+    }
+
+    pub(crate) fn open_key_managed(
+        lanes: super::managed::LaneFactory,
+        key: WorkspaceKey,
+        identity: ClientIdentity,
+    ) -> Result<Self, RemoteError> {
+        let connection = lanes.connect()?;
+        Self::acquire_key(
+            connection.client,
+            connection.bootstrap,
+            key,
+            identity,
+            None,
+            Some(lanes),
+        )
+    }
+
+    pub(crate) fn open_managed(
+        lanes: super::managed::LaneFactory,
+        root: &Path,
+        identity: ClientIdentity,
+    ) -> Result<Self, RemoteError> {
+        let connection = lanes.connect()?;
+        let definition = connection.client.resolve_workspace(root)?;
+        let key = WorkspaceKey {
+            backend: connection.bootstrap.service.backend.to_api()?,
+            workspace: WorkspaceId::parse(definition.id)
+                .map_err(|e| RemoteError::Unsupported(e.to_string()))?,
+        };
+        let mut workspace = Self::acquire(
+            connection.client,
+            connection.bootstrap,
+            key,
+            definition.project.to_path_buf(),
+            None,
+            identity,
+        )?;
+        workspace.lanes = Some(lanes);
+        Ok(workspace)
+    }
+
+    /// Connect to the default local socket and describe a missing daemon
+    /// instead of surfacing a bare file-not-found.
+    pub fn open_default(
+        root: impl AsRef<Path>,
+        identity: ClientIdentity,
+    ) -> Result<Self, RemoteError> {
+        let socket = crate::default_socket_path();
+        if !socket.exists() {
+            return Err(RemoteError::Unsupported(format!(
+                "no octarium-daemon socket at {}; start `octarium-daemon` or pass an explicit socket",
+                socket.display()
+            )));
+        }
+        Self::open(&socket, root, identity)
+    }
+
+    /// Same as [`Self::open`] over a transport the caller already established.
+    pub fn open_transport(
+        transport: impl Transport + 'static,
+        hello: Hello,
+        root: impl AsRef<Path>,
+    ) -> Result<Self, RemoteError> {
+        Self::connect(transport, hello, root, None)
+    }
+
+    fn connect(
+        transport: impl Transport + 'static,
+        hello: Hello,
+        root: impl AsRef<Path>,
+        endpoint: Option<PathBuf>,
+    ) -> Result<Self, RemoteError> {
+        let identity = hello.client.clone();
+        let (client, bootstrap) = RemoteClient::connect(transport, &hello)?;
+        let backend_id = bootstrap.service.backend.to_api()?;
+        let definition = client.resolve_workspace(root.as_ref())?;
+        // Registry identity is canonicalized by the daemon, never by this client.
+        let root = definition.project.to_path_buf();
+        let key = WorkspaceKey {
+            backend: backend_id,
+            workspace: WorkspaceId::parse(definition.id.clone()).map_err(|error| {
+                RemoteError::Unsupported(format!(
+                    "the daemon returned an invalid workspace id: {error}"
+                ))
+            })?,
+        };
+        Self::acquire(client, bootstrap, key, root, endpoint, identity)
+    }
+
+    fn acquire(
+        client: Arc<RemoteClient>,
+        bootstrap: WireBootstrap,
+        key: WorkspaceKey,
+        root: PathBuf,
+        endpoint: Option<PathBuf>,
+        identity: ClientIdentity,
+    ) -> Result<Self, RemoteError> {
+        let wire_key = WireWorkspaceKey::from(&key);
+        let service = client.acquire_workspace(&wire_key)?;
+        let (reply, subscription) =
+            match client.subscribe(&wire_key, all_subscription_resources(&wire_key)) {
+                Ok(subscribed) => subscribed,
+                Err(error) => {
+                    let _ = client.release_workspace(&wire_key);
+                    return Err(error);
+                }
+            };
+        let snapshot = match reply.result {
+            WireSubscribeResult::Snapshot { snapshot } => match snapshot.to_api() {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    let _ = client.release_workspace(&wire_key);
+                    return Err(RemoteError::Operation(error.to_api()));
+                }
+            },
+            WireSubscribeResult::Failed { error } => {
+                let _ = client.release_workspace(&wire_key);
+                return Err(RemoteError::Operation(error.to_api()));
+            }
+        };
+        let backend = match RemoteBackend::start(
+            client.clone(),
+            service,
+            key.clone(),
+            snapshot,
+            subscription,
+            &bootstrap,
+        ) {
+            Ok(backend) => Arc::new(backend),
+            Err(error) => {
+                let _ = client.release_workspace(&WireWorkspaceKey::from(&key));
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            client,
+            key,
+            backend,
+            root,
+            endpoint,
+            identity,
+            retired: false,
+            lanes: None,
+        })
+    }
+
+    pub fn key(&self) -> &WorkspaceKey {
+        &self.key
+    }
+
+    pub fn workspace_root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn backend(&self) -> BackendHandle {
+        self.backend.clone()
+    }
+
+    pub fn bootstrap(&self) -> WireBootstrap {
+        self.backend.bootstrap.clone()
+    }
+
+    /// The typed reason this workspace connection became unusable, if any.
+    pub fn invalidation(&self) -> Option<Invalidation> {
+        self.client.invalidation().or_else(|| {
+            self.backend
+                .observation_invalidation
+                .lock()
+                .expect("observation invalidation mutex poisoned")
+                .clone()
+        })
+    }
+
+    /// Replace read state with a fresh snapshot over the live connection.
+    /// Commands are never replayed automatically.
+    pub fn resnapshot(&self) -> Result<(), BackendError> {
+        self.backend.resnapshot()
+    }
+
+    /// Open a neutral replacement connection to the same socket/root. The old
+    /// workspace remains usable until dropped; no operation is replayed.
+    pub fn replacement(&self) -> Result<Self, RemoteError> {
+        if let Some(lanes) = &self.lanes {
+            return Self::open_key_managed(lanes.clone(), self.key.clone(), self.identity.clone());
+        }
+        let socket = self.endpoint.as_ref().ok_or_else(|| {
+            RemoteError::Unsupported(
+                "this workspace was opened over a caller-supplied transport; reconnect through that transport's owner".to_owned(),
+            )
+        })?;
+        Self::open_key(socket, self.key.clone(), self.identity.clone())
+    }
+
+    /// Release the daemon-side slot. Already accepted execution continues on
+    /// the daemon even when this call drops the client connection afterwards.
+    pub fn shutdown(mut self) -> Result<(), RemoteError> {
+        self.retired = true;
+        self.backend.shutdown();
+        self.client
+            .release_workspace(&WireWorkspaceKey::from(&self.key))
+    }
+
+    /// Explicit destructive workspace retirement. Closing a view should use
+    /// `shutdown` (observation release), never this operation.
+    pub fn retire(mut self) -> Result<(), RemoteError> {
+        self.retired = true;
+        self.backend.shutdown();
+        self.client
+            .retire_workspace(&WireWorkspaceKey::from(&self.key))
+    }
+}
+
+impl Drop for RemoteWorkspace {
+    fn drop(&mut self) {
+        if self.retired {
+            return;
+        }
+        self.retired = true;
+        self.backend.shutdown();
+        let _ = self
+            .client
+            .release_workspace(&WireWorkspaceKey::from(&self.key));
+    }
+}
+
+/// The remote `Backend`; one bounded worker per request kind plus a bridge
+/// that republishes the daemon's revisioned subscription through the neutral
+/// `SubscriptionSource` seam.
+pub struct RemoteBackend {
+    service: ServiceId,
+    capabilities: Capabilities,
+    commands: RequestQueue<Command, CommandResult>,
+    queries: queries::Queries,
+    bootstrap: WireBootstrap,
+    events: Arc<SubscriptionSource<BackendEvent>>,
+    snapshot: Arc<Mutex<BackendSnapshot>>,
+    stop: Arc<AtomicBool>,
+    observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
+    permissions: PermissionConsumer,
+    wire_workspace: WireWorkspaceKey,
+    permission_grant: Mutex<Option<WirePermissionGrant>>,
+    next_typed_request: AtomicU64,
+    client: Arc<RemoteClient>,
+    // Serialize dequeue/commit with full refresh so replaced-stream frames
+    // cannot overwrite the fresh snapshot. Wakes run after both locks release.
+    subscription: Arc<Mutex<Option<RemoteSubscription>>>,
+    bridge: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl RemoteBackend {
+    fn start(
+        client: Arc<RemoteClient>,
+        service: ServiceId,
+        key: WorkspaceKey,
+        snapshot: BackendSnapshot,
+        subscription: RemoteSubscription,
+        bootstrap: &WireBootstrap,
+    ) -> Result<Self, RemoteError> {
+        let capabilities = bootstrap.capabilities.api_capabilities();
+        let capacity = capabilities.request_capacity;
+        let sequence = RequestSequence::new(service.clone());
+        let (commands, command_receiver) =
+            RequestQueue::bounded_with_sequence(sequence.clone(), capacity);
+        let queries = queries::Queries::start(sequence, capacity, {
+            let client = client.clone();
+            let workspace = WireWorkspaceKey::from(&key);
+            move |sequence, query| execute_query(&client, &workspace, sequence, query)
+        })?;
+        let workspace = WireWorkspaceKey::from(&key);
+        spawn_worker("octarium-client-command", {
+            let client = client.clone();
+            let workspace = workspace.clone();
+            move || command_loop(client, workspace, command_receiver)
+        })?;
+        let snapshot = Arc::new(Mutex::new(snapshot));
+        let events = Arc::new(SubscriptionSource::new(
+            snapshot
+                .lock()
+                .expect("snapshot mutex poisoned")
+                .cursor
+                .clone(),
+        ));
+        let subscription = Arc::new(Mutex::new(Some(subscription)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let observation_invalidation = Arc::new(Mutex::new(None));
+        let bridge = thread::Builder::new()
+            .name("octarium-client-events".to_owned())
+            .spawn({
+                let client = client.clone();
+                let workspace = workspace.clone();
+                let workspace_key = key.clone();
+                let service = service.clone();
+                let events = events.clone();
+                let snapshot = snapshot.clone();
+                let subscription = subscription.clone();
+                let stop = stop.clone();
+                let observation_invalidation = observation_invalidation.clone();
+                move || {
+                    event_loop(
+                        client,
+                        workspace,
+                        workspace_key,
+                        service,
+                        events,
+                        snapshot,
+                        subscription,
+                        stop,
+                        observation_invalidation,
+                    )
+                }
+            })
+            .map_err(|error| {
+                RemoteError::Closed(format!("starting octarium-client-events failed: {error}"))
+            })?;
+        Ok(Self {
+            service,
+            capabilities,
+            commands,
+            queries,
+            bootstrap: bootstrap.clone(),
+            events,
+            snapshot,
+            stop,
+            observation_invalidation,
+            permissions: PermissionConsumer::default(),
+            wire_workspace: workspace,
+            permission_grant: Mutex::new(None),
+            next_typed_request: AtomicU64::new(0),
+            client,
+            subscription,
+            bridge: Mutex::new(Some(bridge)),
+        })
+    }
+
+    pub fn bootstrap(&self) -> &WireBootstrap {
+        &self.bootstrap
+    }
+
+    pub fn served_capabilities(&self) -> &WireCapabilities {
+        &self.bootstrap.capabilities
+    }
+
+    /// Fetch and install a fresh workspace snapshot over the live connection.
+    /// This only replaces read state; it never replays commands whose outcome
+    /// is unknown.
+    pub fn resnapshot(&self) -> Result<(), BackendError> {
+        if let Some(failure) = self
+            .observation_invalidation
+            .lock()
+            .expect("observation invalidation mutex poisoned")
+            .as_ref()
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleService,
+                failure.detail.clone(),
+            ));
+        }
+        if refresh_snapshot(
+            &self.client,
+            &self.wire_workspace,
+            &self.events,
+            &self.snapshot,
+            &self.subscription,
+        ) {
+            Ok(())
+        } else {
+            Err(BackendError::new(
+                ErrorCode::Closed,
+                "the live connection could not resnapshot; reconnect instead",
+            ))
+        }
+    }
+
+    fn typed_request_id(&self, kind: &str) -> String {
+        let sequence = self.next_typed_request.fetch_add(1, Ordering::Relaxed) + 1;
+        format!("octarium-client-{}-{kind}-{sequence}", std::process::id())
+    }
+}
+
+impl RemoteBackend {
+    /// Stop the event bridge and wait for its subscription to unwind before a
+    /// workspace retirement asks the daemon to stop the backing worker. The
+    /// subscription drop performs the unsubscribe, so retiring first would
+    /// leave the daemon waiting for an observer that this process still owns.
+    fn shutdown(&self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(bridge) = self.bridge.lock().expect("bridge mutex poisoned").take() {
+            let _ = bridge.join();
+        }
+        if let Some(grant) = self
+            .permission_grant
+            .lock()
+            .expect("permission grant mutex poisoned")
+            .take()
+        {
+            let _ = self.client.send_without_wait(
+                OPERATION_PERMISSION_RELEASE,
+                serde_json::json!(WirePermissionReleaseRequest {
+                    schema: WIRE_SCHEMA_VERSION,
+                    grant: grant.grant,
+                }),
+            );
+        }
+        let _ = self.events.close();
+    }
+}
+
+impl Drop for RemoteBackend {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl Backend for RemoteBackend {
+    fn identity(&self) -> ServiceId {
+        self.service.clone()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.capabilities.clone()
+    }
+
+    fn permission_consumer(
+        &self,
+        _workspace: &WorkspaceKey,
+    ) -> Result<PermissionConsumerGuard, BackendError> {
+        // Permission decisions are accepted only while this connection holds a
+        // daemon-side interest. The local guard is the presentation count; the
+        // single connection grant is released when this backend is dropped.
+        let mut held = self
+            .permission_grant
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if held.is_none() {
+            let request = WirePermissionAcquireRequest {
+                schema: WIRE_SCHEMA_VERSION,
+                workspace: self.wire_workspace.clone(),
+            };
+            let arguments = serde_json::to_value(request)
+                .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))?;
+            let grant: WirePermissionGrant = self
+                .client
+                .call(OPERATION_PERMISSION_ACQUIRE, arguments)
+                .map_err(remote_failed)?;
+            *held = Some(grant);
+        }
+        drop(held);
+        Ok(self.permissions.acquire())
+    }
+
+    fn new_subagent_inspection(
+        &self,
+        target: SubagentInspectionTarget,
+        lines: usize,
+    ) -> Result<SubagentInspectionRequest, BackendError> {
+        if lines == 0 {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "an inspection must request at least one line",
+            ));
+        }
+        match target {
+            SubagentInspectionTarget::Observation(target) => Ok(
+                SubagentInspectionRequest::Observation(ObservationInspectRequest {
+                    request_id: self.typed_request_id("inspect"),
+                    target,
+                    limit: lines,
+                }),
+            ),
+        }
+    }
+
+    fn new_subagent_steering(
+        &self,
+        target: ObservationTarget,
+        text: String,
+    ) -> Result<ObservationSteerRequest, BackendError> {
+        if text.trim().is_empty() {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "steering text must not be blank",
+            ));
+        }
+        Ok(ObservationSteerRequest {
+            request_id: self.typed_request_id("steer"),
+            target,
+            message: text,
+            receipt_only: false,
+        })
+    }
+
+    fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
+        self.commands.submit(command)
+    }
+
+    fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
+        self.queries.submit(query)
+    }
+
+    fn snapshot_subscribe(
+        &self,
+        resources: Vec<ResourceKey>,
+        wake: Option<Wake>,
+    ) -> Result<SnapshotSubscription, BackendError> {
+        // The daemon subscription is opened for the whole workspace. A
+        // session-scoped observer is filtered before this local queue so
+        // unrelated churn cannot exhaust it; a workspace/backend scope sees
+        // the complete workspace superset.
+        let workspace_scoped = resources.is_empty()
+            || resources.iter().any(|resource| {
+                matches!(
+                    resource,
+                    ResourceKey::Workspace(_) | ResourceKey::Backend(_)
+                )
+            });
+        let sessions: Vec<_> = resources
+            .iter()
+            .filter_map(|resource| match resource {
+                ResourceKey::Session(key) => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
+        let capacity = self
+            .capabilities
+            .subscription_capacity
+            .max(std::num::NonZeroUsize::MIN);
+        // Snapshot capture and listener registration share the publication
+        // barrier. Only in-memory commits hold this lock: resubscribe RPCs
+        // and observer wakes run outside it, preserving local bootstrap.
+        let snapshot = self.snapshot.lock().map_err(|_| {
+            BackendError::new(ErrorCode::WorkerFailed, "the snapshot mutex is poisoned")
+        })?;
+        let subscription = self.events.subscribe(capacity, wake)?;
+        if !workspace_scoped && !sessions.is_empty() {
+            let wanted = sessions;
+            subscription.set_filter(move |event| match event {
+                BackendEvent::SessionChanged(snapshot) => wanted.contains(&snapshot.key),
+                BackendEvent::SessionReleased(lease) => wanted.contains(&lease.session),
+                BackendEvent::Diagnostic { .. } => true,
+                _ => false,
+            });
+        }
+        Ok(SnapshotSubscription {
+            snapshot: snapshot.clone(),
+            subscription,
+        })
+    }
+
+    fn cancel(&self, id: &octarium_api::RequestId) -> Result<Cancellation, BackendError> {
+        self.service.validate_request(id)?;
+        let request = WireRequestCancelRequest {
+            schema: WIRE_SCHEMA_VERSION,
+            sequence: id.sequence,
+        };
+        let arguments = serde_json::to_value(request).map_err(encoding_failed)?;
+        let reply = self
+            .client
+            .call::<WireCancelReply>(OPERATION_REQUEST_CANCEL, arguments)
+            .map_err(remote_failed)?;
+        Ok(match reply.cancellation {
+            WireCancellation::CancelledBeforeExecution => Cancellation::CancelledBeforeExecution,
+            WireCancellation::TooLate => Cancellation::TooLate,
+            WireCancellation::OutcomeUncertain => Cancellation::OutcomeUncertain,
+            WireCancellation::AlreadyCompleted => Cancellation::AlreadyCompleted,
+        })
+    }
+}
+
+const WORKER_IDLE: Duration = Duration::from_millis(200);
+const EVENT_POLL: Duration = Duration::from_millis(2);
+
+fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), RemoteError> {
+    thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(work)
+        .map(|_| ())
+        .map_err(|error| RemoteError::Closed(format!("starting {name} failed: {error}")))
+}
+
+fn command_loop(
+    client: Arc<RemoteClient>,
+    workspace: WireWorkspaceKey,
+    receiver: RequestReceiver<Command, CommandResult>,
+) {
+    loop {
+        let request = match receiver.recv_timeout(WORKER_IDLE) {
+            Ok(request) => request,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let started = request.completion.begin_execution();
+        if !matches!(started, Ok(true)) {
+            continue;
+        }
+        let sequence = request.completion.id().sequence;
+        let result = execute_command(&client, &workspace, sequence, &request.payload);
+        let _ = request.completion.complete(result);
+    }
+}
+
+fn execute_command(
+    client: &RemoteClient,
+    workspace: &WireWorkspaceKey,
+    sequence: u64,
+    command: &Command,
+) -> Result<CommandResult, BackendError> {
+    let command = WireCommand::try_from(command).map_err(|error| error.to_api())?;
+    let payload = WireCommandRequest::new(workspace.clone(), command);
+    let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
+    let result = client
+        .call_at::<WireCommandResult>(sequence, OPERATION_COMMAND, arguments)
+        .map_err(remote_failed)?;
+    result.to_api().map_err(|error| error.to_api())
+}
+
+fn execute_query(
+    client: &RemoteClient,
+    workspace: &WireWorkspaceKey,
+    sequence: u64,
+    query: &Query,
+) -> Result<QueryResult, BackendError> {
+    let query = WireQuery::try_from(query).map_err(|error| error.to_api())?;
+    let payload = WireQueryRequest::new(workspace.clone(), query);
+    let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
+    let result = client
+        .call_at::<WireQueryResult>(sequence, OPERATION_QUERY, arguments)
+        .map_err(remote_failed)?;
+    result
+        .try_into()
+        .map_err(|error: octarium_wire::WireBackendError| error.to_api())
+}
+
+/// Apply one daemon event to the cached snapshot and turn it into the neutral
+/// event consumers already understand. `None` means only a fresh snapshot can
+/// express the change.
+fn apply_event(
+    snapshot: &mut BackendSnapshot,
+    event: WireSubscriptionEventBody,
+) -> Result<Option<BackendEvent>, BackendError> {
+    match event {
+        WireSubscriptionEventBody::RegistryChanged { registry } => {
+            let registry = registry.to_api().map_err(|error| error.to_api())?;
+            snapshot.registry = registry.clone();
+            Ok(Some(BackendEvent::RegistryChanged(registry)))
+        }
+        WireSubscriptionEventBody::TerminalAgentsChanged { agents } => {
+            let agents = agents
+                .iter()
+                .map(|agent| agent.to_api().map(Arc::new).map_err(|error| error.to_api()))
+                .collect::<Result<Vec<Arc<TerminalAgentSnapshot>>, BackendError>>()?;
+            snapshot.terminal_agents = agents.clone();
+            Ok(Some(BackendEvent::TerminalAgentsChanged(agents)))
+        }
+        WireSubscriptionEventBody::QueueRecoveriesChanged => Ok(None),
+        WireSubscriptionEventBody::WorkspaceReleased {
+            workspace: released,
+        } => {
+            let released = released.to_api().map_err(|error| error.to_api())?;
+            Ok(Some(BackendEvent::WorkspaceReleased(released)))
+        }
+        WireSubscriptionEventBody::SessionChanged { session } => {
+            let session = SessionSnapshot::try_from(*session).map_err(|error| error.to_api())?;
+            match snapshot
+                .sessions
+                .iter_mut()
+                .find(|current| current.key == session.key)
+            {
+                Some(current) => *current = Arc::new(session.clone()),
+                None => snapshot.sessions.push(Arc::new(session.clone())),
+            }
+            Ok(Some(BackendEvent::SessionChanged(Arc::new(session))))
+        }
+        WireSubscriptionEventBody::SessionReleased { lease } => {
+            let lease = lease.to_api().map_err(|error| error.to_api())?;
+            snapshot
+                .sessions
+                .retain(|session| session.key != lease.session);
+            Ok(Some(BackendEvent::SessionReleased(lease)))
+        }
+        WireSubscriptionEventBody::Diagnostic { resource, error } => {
+            Ok(Some(BackendEvent::Diagnostic {
+                resource: resource.to_api().map_err(|error| error.to_api())?,
+                error: error.to_api(),
+            }))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn event_loop(
+    client: Arc<RemoteClient>,
+    workspace: WireWorkspaceKey,
+    workspace_key: WorkspaceKey,
+    service: ServiceId,
+    events: Arc<SubscriptionSource<BackendEvent>>,
+    snapshot: Arc<Mutex<BackendSnapshot>>,
+    subscription: Arc<Mutex<Option<RemoteSubscription>>>,
+    stop: Arc<AtomicBool>,
+    observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
+) {
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        // Serialize dequeue with refresh as well as publication. A frame from
+        // the replaced subscription must never overwrite a newer snapshot.
+        let mut subscription = subscription.lock().expect("subscription mutex poisoned");
+        let frame = subscription.as_ref().and_then(RemoteSubscription::try_next);
+        let (notifications, closed) = match frame {
+            None => {
+                drop(subscription);
+                thread::sleep(EVENT_POLL);
+                continue;
+            }
+            Some(SubscriptionFrame::Event(event)) => {
+                let cursor = EventCursor {
+                    service: service.clone(),
+                    revision: event.revision,
+                };
+                let applied = {
+                    let mut snapshot = snapshot.lock().expect("snapshot mutex poisoned");
+                    match apply_event(&mut snapshot, event.event) {
+                        Ok(Some(event)) => {
+                            snapshot.cursor = cursor.clone();
+                            Some(events.publish_deferred(cursor, event))
+                        }
+                        // Never advance the cursor over state we could not
+                        // represent. Recover from the daemon's full snapshot.
+                        Ok(None) | Err(_) => None,
+                    }
+                };
+                let notifications = applied.unwrap_or_else(|| {
+                    refresh_snapshot_locked(
+                        &client,
+                        &workspace,
+                        &events,
+                        &snapshot,
+                        &mut subscription,
+                    )
+                });
+                (notifications, false)
+            }
+            Some(SubscriptionFrame::Resync(_)) => (
+                refresh_snapshot_locked(&client, &workspace, &events, &snapshot, &mut subscription),
+                false,
+            ),
+            Some(SubscriptionFrame::Closed(reason)) => {
+                invalidate_observation(&observation_invalidation, &reason);
+                let cursor = snapshot
+                    .lock()
+                    .expect("snapshot mutex poisoned")
+                    .cursor
+                    .clone();
+                let diagnostic = BackendEvent::Diagnostic {
+                    resource: ResourceKey::Workspace(workspace_key.clone()),
+                    error: BackendError::new(ErrorCode::Closed, reason),
+                };
+                (events.publish_deferred(cursor, diagnostic), true)
+            }
+        };
+        drop(subscription);
+        if !publish_observation(notifications, &events, &observation_invalidation) {
+            return;
+        }
+        if closed {
+            let _ = events.close();
+            return;
+        }
+    }
+}
+
+fn publish_observation(
+    result: Result<EventWakes, BackendError>,
+    events: &SubscriptionSource<BackendEvent>,
+    invalidation: &Mutex<Option<Invalidation>>,
+) -> bool {
+    match result {
+        Ok(notifications) => {
+            notifications.notify();
+            true
+        }
+        Err(error) => {
+            invalidate_observation(invalidation, &error.to_string());
+            let _ = events.close();
+            false
+        }
+    }
+}
+
+fn invalidate_observation(invalidation: &Mutex<Option<Invalidation>>, detail: &str) {
+    // Publish the workspace-local failure BEFORE waking subscribers. Keep the
+    // transport and original request outcomes alive; replacement acquires the
+    // exact workspace without replaying any business mutation.
+    invalidation
+        .lock()
+        .expect("observation invalidation mutex poisoned")
+        .get_or_insert_with(|| Invalidation {
+            reason: InvalidationReason::ObservationFailed,
+            detail: format!("workspace observation failed: {detail}"),
+        });
+}
+
+/// Replace both the cached snapshot and the remote subscription after a lag or
+/// a change that only a full snapshot expresses. The synchronous RPC runs only
+/// on the caller/bridge worker, outside the snapshot publication lock.
+fn refresh_snapshot(
+    client: &Arc<RemoteClient>,
+    workspace: &WireWorkspaceKey,
+    events: &SubscriptionSource<BackendEvent>,
+    snapshot: &Mutex<BackendSnapshot>,
+    subscription: &Mutex<Option<RemoteSubscription>>,
+) -> bool {
+    let notifications = {
+        let mut subscription = subscription.lock().expect("subscription mutex poisoned");
+        refresh_snapshot_locked(client, workspace, events, snapshot, &mut subscription)
+    };
+    match notifications {
+        Ok(notifications) => {
+            notifications.notify();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// The subscription lock is the revision barrier, including the subscribe RPC:
+/// neither an old frame nor another refresh can commit while it is in flight.
+fn refresh_snapshot_locked(
+    client: &Arc<RemoteClient>,
+    workspace: &WireWorkspaceKey,
+    events: &SubscriptionSource<BackendEvent>,
+    snapshot: &Mutex<BackendSnapshot>,
+    subscription: &mut Option<RemoteSubscription>,
+) -> Result<EventWakes, BackendError> {
+    let (reply, fresh_subscription) = client
+        .subscribe(workspace, all_subscription_resources(workspace))
+        .map_err(remote_failed)?;
+    let fresh = match reply.result {
+        WireSubscribeResult::Snapshot { snapshot } => {
+            snapshot.to_api().map_err(|error| error.to_api())?
+        }
+        WireSubscribeResult::Failed { error } => return Err(error.to_api()),
+    };
+    let mut snapshot = snapshot.lock().expect("snapshot mutex poisoned");
+    let cursor = fresh.cursor.clone();
+    *snapshot = fresh;
+    *subscription = Some(fresh_subscription);
+    events.require_resync_deferred(cursor)
+}
+
+/// The adapter publishes every resource through one revisioned subscription;
+/// the local Backend also ignores the per-observer `resources` filter, so a
+/// superset here preserves equivalence without hiding registry or queue
+/// changes behind an observer that asked only for sessions.
+fn all_subscription_resources(workspace: &WireWorkspaceKey) -> Vec<WireSubscriptionResource> {
+    vec![
+        WireSubscriptionResource::Registry,
+        WireSubscriptionResource::TerminalAgents,
+        WireSubscriptionResource::QueueRecoveries,
+        WireSubscriptionResource::Workspace(workspace.clone()),
+    ]
+}
+
+fn encoding_failed(error: serde_json::Error) -> BackendError {
+    BackendError::new(
+        ErrorCode::InvalidInput,
+        format!("the request could not be encoded: {error}"),
+    )
+}
+
+pub(crate) fn remote_failed(error: RemoteError) -> BackendError {
+    match error {
+        RemoteError::Operation(error) => error,
+        RemoteError::Closed(reason) => BackendError::new(ErrorCode::Closed, reason),
+        RemoteError::PendingFull { limit } => BackendError::new(
+            ErrorCode::Backpressure,
+            format!("the client already holds {limit} pending requests"),
+        ),
+        RemoteError::Oversized { limit } => BackendError::new(
+            ErrorCode::Oversized,
+            format!("the request exceeds the {limit}-byte daemon transport limit"),
+        ),
+        RemoteError::Unsupported(detail) => BackendError::new(ErrorCode::Unsupported, detail),
+        RemoteError::ComposeTimeout { workspace, seconds } => BackendError::new(
+            ErrorCode::DeadlineExceeded,
+            format!("workspace {workspace} did not compose within {seconds}s"),
+        ),
+        RemoteError::Protocol(error) => BackendError::new(
+            ErrorCode::SynchronizationFailed,
+            format!("the daemon frame could not be decoded: {error}"),
+        ),
+        RemoteError::Handshake(error) => BackendError::new(
+            ErrorCode::SynchronizationFailed,
+            format!("the daemon handshake failed: {error}"),
+        ),
+        RemoteError::Startup(detail) => BackendError::new(ErrorCode::NotRunning, detail),
+        RemoteError::Management(error) => {
+            use octarium_daemon_manager::FailureKind;
+            let code = match error.kind() {
+                FailureKind::Unavailable | FailureKind::Startup => ErrorCode::NotRunning,
+                FailureKind::Denied => ErrorCode::Denied,
+                FailureKind::WrongBackend => ErrorCode::WrongBackend,
+                FailureKind::Incompatible | FailureKind::Unsupported => ErrorCode::Unsupported,
+                FailureKind::InvalidState => ErrorCode::InvalidInput,
+                _ => ErrorCode::SynchronizationFailed,
+            };
+            BackendError::new(code, error.to_string())
+        }
+        RemoteError::Unauthorized(detail) => BackendError::new(ErrorCode::Denied, detail),
+        RemoteError::Transport(error) => {
+            BackendError::new(ErrorCode::UnknownOutcome, error.to_string())
+        }
+        RemoteError::Timeout => BackendError::new(
+            ErrorCode::UnknownOutcome,
+            "the daemon did not answer before the request deadline",
+        ),
+        RemoteError::Decode(error) => BackendError::new(
+            ErrorCode::UnknownOutcome,
+            format!("the daemon result could not be decoded: {error}"),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_observation_is_invalidated_before_closed_subscribers_wake() {
+        use std::{num::NonZeroUsize, sync::atomic::AtomicUsize};
+
+        use octarium_api::{events::SubscriptionPoll, identity::BackendId};
+        let source = SubscriptionSource::<BackendEvent>::new(EventCursor {
+            service: ServiceId {
+                backend: BackendId::parse("bridge-test").unwrap(),
+                epoch: 1,
+            },
+            revision: 0,
+        });
+        let invalidation = Arc::new(Mutex::new(None::<Invalidation>));
+        let observed = Arc::new(AtomicUsize::new(0));
+        let reader = source
+            .subscribe(
+                NonZeroUsize::new(1).unwrap(),
+                Some(Arc::new({
+                    let invalidation = invalidation.clone();
+                    let observed = observed.clone();
+                    move || {
+                        if invalidation.lock().unwrap().is_some() {
+                            observed.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                })),
+            )
+            .unwrap();
+        assert!(!publish_observation(
+            Err(BackendError::new(
+                ErrorCode::SynchronizationFailed,
+                "refresh failed"
+            )),
+            &source,
+            &invalidation
+        ));
+        assert_eq!(
+            observed.load(Ordering::Relaxed),
+            1,
+            "owner must see the failure before close wakes it"
+        );
+        assert!(matches!(
+            reader.try_poll().unwrap(),
+            SubscriptionPoll::Closed
+        ));
+        assert!(
+            invalidation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .detail
+                .contains("refresh failed")
+        );
+    }
+
+    #[test]
+    fn remote_failures_keep_actionable_error_codes() {
+        assert_eq!(
+            remote_failed(RemoteError::Closed("stale".to_owned())).code,
+            ErrorCode::Closed
+        );
+        assert_eq!(
+            remote_failed(RemoteError::PendingFull { limit: 256 }).code,
+            ErrorCode::Backpressure
+        );
+        assert_eq!(
+            remote_failed(RemoteError::Oversized { limit: 16 }).code,
+            ErrorCode::Oversized
+        );
+        assert_eq!(
+            remote_failed(RemoteError::Unsupported("not served".to_owned())).code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            remote_failed(RemoteError::ComposeTimeout {
+                workspace: "ws".to_owned(),
+                seconds: 60,
+            })
+            .code,
+            ErrorCode::DeadlineExceeded
+        );
+        assert_eq!(
+            remote_failed(RemoteError::Timeout).code,
+            ErrorCode::UnknownOutcome
+        );
+        assert_eq!(
+            remote_failed(RemoteError::Transport(
+                octarium_transport::TransportError::Closed
+            ))
+            .code,
+            ErrorCode::UnknownOutcome
+        );
+    }
+}

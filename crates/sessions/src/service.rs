@@ -800,7 +800,8 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         let (stop_tx, stop_rx) = mpsc::channel();
         let (start_tx, start_rx) = mpsc::channel();
         let (setup_tx, setup_rx) = mpsc::channel();
-        let permission_consumer = octarium_domain::session::permission::PermissionConsumer::default();
+        let permission_consumer =
+            octarium_domain::session::permission::PermissionConsumer::default();
         let mut runtime = runtime;
         runtime.set_permission_consumer(permission_consumer.clone());
         Self {
@@ -915,7 +916,13 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         &self,
         id: &SessionId,
         agent: Option<&str>,
-    ) -> Result<(Option<String>, Arc<dyn octarium_agent_protocol::AgentCatalog>), BackendError> {
+    ) -> Result<
+        (
+            Option<String>,
+            Arc<dyn octarium_agent_protocol::AgentCatalog>,
+        ),
+        BackendError,
+    > {
         if let Some(agents) = &self.agents {
             let key = agents.candidate_key(id, agent)?;
             Ok((
@@ -1568,12 +1575,10 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         id: &SessionId,
         intent: &SessionIntent,
     ) -> Result<(), RuntimeCommandError> {
-        intent.validate_command_target(
-            self.session_profile(id)
-                .map_or_else(octarium_agent_protocol::AgentCapabilities::none, |profile| {
-                    profile.capabilities()
-                }),
-        )?;
+        intent.validate_command_target(self.session_profile(id).map_or_else(
+            octarium_agent_protocol::AgentCapabilities::none,
+            |profile| profile.capabilities(),
+        ))?;
         match intent.required_capability() {
             Some(capability) => self.validate_capability(id, capability),
             None => Ok(()),
@@ -1732,13 +1737,19 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         })
     }
 
-    pub fn validate_subagent_action(
+    /// Validate without dispatching. Only mutex contention is retryable; adapter
+    /// refusals, including Busy, remain definite operation outcomes.
+    pub fn try_validate_subagent_action(
         &self,
         id: &SessionId,
         action: &octarium_agent_protocol::SubagentAction,
-    ) -> Result<(), BackendError> {
-        let mut runtime = self.runtime.try_lock().map_err(|_| {
-            BackendError::new(ErrorCode::Busy, "inspection runtime lock unavailable")
+    ) -> Result<(), InspectionAttemptError> {
+        let mut runtime = self.runtime.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => InspectionAttemptError::MutexWouldBlock,
+            TryLockError::Poisoned(_) => InspectionAttemptError::Refused(BackendError::new(
+                ErrorCode::WorkerFailed,
+                "inspection runtime lock poisoned",
+            )),
         })?;
         runtime
             .subagents()
@@ -1758,6 +1769,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                     },
                     error.to_string(),
                 )
+                .into()
             })
     }
 
@@ -1905,7 +1917,9 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
                                 ))
                             })?;
                             match action {
-                                octarium_agent_protocol::SubagentAction::Refresh => port.refresh(id),
+                                octarium_agent_protocol::SubagentAction::Refresh => {
+                                    port.refresh(id)
+                                }
                                 octarium_agent_protocol::SubagentAction::Inspect(request) => {
                                     port.inspect(id, request)
                                 }
@@ -2601,7 +2615,11 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
             .collect()
     }
 
-    pub fn finish_queue_drain(&mut self, operation: &octarium_api::RequestId, lease: &RuntimeLease) {
+    pub fn finish_queue_drain(
+        &mut self,
+        operation: &octarium_api::RequestId,
+        lease: &RuntimeLease,
+    ) {
         let Some(index) = self
             .queue_physical
             .iter()
@@ -4668,7 +4686,7 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "runtime-test-support"))]
     pub fn test_runtime(&self) -> Arc<Mutex<A>> {
         Arc::clone(&self.runtime)
     }

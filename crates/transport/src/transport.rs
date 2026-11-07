@@ -1,5 +1,5 @@
 //! A lane that moves one complete frame per call.
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, time::Duration};
 
 /// Why a frame could not move.
 #[derive(Debug)]
@@ -10,6 +10,8 @@ pub enum TransportError {
     Backpressure,
     /// The underlying IO failed.
     Io(std::io::Error),
+    /// The read deadline elapsed with no frame available.
+    Timeout,
 }
 
 impl fmt::Display for TransportError {
@@ -18,6 +20,7 @@ impl fmt::Display for TransportError {
             Self::Closed => formatter.write_str("transport is closed"),
             Self::Backpressure => formatter.write_str("transport is full"),
             Self::Io(error) => write!(formatter, "transport io failed: {error}"),
+            Self::Timeout => formatter.write_str("transport read timed out"),
         }
     }
 }
@@ -47,4 +50,29 @@ pub trait Transport: Send {
 
     /// Receive one complete frame, blocking until one arrives or the lane closes.
     fn receive(&mut self) -> Result<Vec<u8>, TransportError>;
+
+    /// Receive one complete frame or report [`TransportError::Timeout`] when
+    /// the deadline elapses first. A transport that cannot wait honestly may
+    /// use the default, which blocks like [`Transport::receive`].
+    fn receive_timeout(&mut self, _timeout: Duration) -> Result<Vec<u8>, TransportError> {
+        self.receive()
+    }
+
+    /// A second handle on the same lane, when the transport supports it.
+    ///
+    /// The clone shares the peer and may be used from another thread; only one
+    /// half should receive, so callers split read and write responsibilities.
+    fn try_clone(&self) -> Option<Box<dyn Transport>> {
+        None
+    }
+
+    /// Close both directions so a blocked reader and writer wake up.
+    fn shutdown(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    /// Bound how long a single write may block. `None` restores blocking IO.
+    fn set_write_timeout(&mut self, _timeout: Option<Duration>) -> Result<(), TransportError> {
+        Ok(())
+    }
 }

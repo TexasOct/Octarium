@@ -1,0 +1,1370 @@
+//! One connected client.
+//!
+//! Reads run on the connection thread; admitted operations run on the daemon
+//! executor and writes are serialized through a dedicated writer thread, so
+//! responses stay interleaved correctly without blocking the reader.
+use std::{
+    collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, TrySendError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, anyhow};
+use octarium_api::{ErrorCode, SubscriptionPoll, events::BackendEvent};
+use octarium_protocol::{
+    CHUNK_REASSEMBLY_TIMEOUT, CancelRequest, ChannelId, ChunkAssembler, ChunkError, ChunkFrame,
+    ChunkTarget, CodecError, FrameKind, Limits, MAX_CHUNKED_BYTES, OperationRequest,
+    OperationResult, Outcome, RequestId, decode_payload, deserialize, encode, encode_payload,
+    serialize, split,
+};
+use octarium_transport::{Session, Transport, TransportError, UnixTransport};
+use octarium_wire::{
+    OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REQUEST_CANCEL, OPERATION_SUBSCRIBE,
+    OPERATION_UNSUBSCRIBE, WIRE_SCHEMA_VERSION, WireBackendError, WireErrorCode,
+    WireRegistrySnapshot, WireRequestCancelRequest, WireResync, WireServiceId, WireSessionKey,
+    WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionEvent,
+    WireSubscriptionEventBody, WireSubscriptionResource, WireSubscriptionSnapshot,
+    WireTerminalAgentSnapshot, WireUnsubscribeRequest, WireUnsubscribed, WireWorkspaceKey,
+};
+
+use super::{
+    dispatch,
+    ledger::{ATTACH_TIMEOUT, Admission, WorkKind},
+};
+use crate::backend::state::DaemonState;
+
+/// Distinguishes connections that both number their requests from one.
+static NEXT_ORIGIN: AtomicU64 = AtomicU64::new(1);
+/// Frames queued for one client before a slow consumer is told to resync.
+const WRITER_QUEUE: usize = 512;
+/// Bytes queued for one client; a slow consumer cannot pin hundreds of large
+/// result or event frames even when the slot count is still available.
+const WRITER_QUEUE_BYTES: usize = 8 * 1024 * 1024;
+/// How long a subscription poller waits between empty polls.
+const SUBSCRIPTION_POLL: Duration = Duration::from_millis(15);
+/// Concurrent duplicate waiters across this daemon.
+const MAX_ATTACH_WAITERS: usize = 64;
+static ATTACH_WAITERS: AtomicUsize = AtomicUsize::new(0);
+/// Subscriptions one lane may hold before the daemon reports backpressure.
+const MAX_SUBSCRIPTIONS: usize = 16;
+/// How long a terminal result may wait for room in the writer queue before the
+/// daemon closes the lane instead of pinning an executor thread indefinitely.
+const RESULT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(2);
+
+type FrameSender = mpsc::SyncSender<Vec<u8>>;
+
+#[derive(Clone)]
+struct Writer {
+    sender: FrameSender,
+    channel: ChannelId,
+    limits: Limits,
+    closed: Arc<AtomicBool>,
+    shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
+    queued_bytes: Arc<AtomicUsize>,
+    next_transfer: Arc<AtomicU64>,
+}
+
+impl Writer {
+    fn send_result(&self, result: OperationResult) {
+        match encode(FrameKind::Result, self.channel, &result, &self.limits) {
+            Ok(frame) => {
+                if !self.enqueue(frame, RESULT_DELIVERY_TIMEOUT) {
+                    self.close(
+                        "the peer stopped reading results; close the lane instead of fabricating one",
+                    );
+                }
+            }
+            Err(CodecError::FrameTooLarge { .. }) => {
+                let bytes = match serialize(&result) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        eprintln!("serializing result for {}: {error}", result.id.sequence);
+                        self.close("the daemon could not serialize a result");
+                        return;
+                    }
+                };
+                if !self.send_chunked(ChunkTarget::Result(result.id.clone()), &bytes) {
+                    self.send_failed(
+                        result.id,
+                        WireBackendError::new(
+                            WireErrorCode::Oversized,
+                            format!(
+                                "result of {} bytes exceeds the {} byte chunk limit",
+                                bytes.len(),
+                                octarium_protocol::MAX_CHUNKED_BYTES
+                            ),
+                        ),
+                    );
+                }
+            }
+            Err(error) => {
+                eprintln!("encoding result for {}: {error}", result.id.sequence);
+                self.close("the daemon could not encode a result; the lane is unusable");
+            }
+        }
+    }
+
+    /// Encode and queue one frame, waiting for a bounded writer-queue slot.
+    fn enqueue(&self, frame: Vec<u8>, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut pending = frame;
+        loop {
+            if self.closed.load(Ordering::Acquire) {
+                return false;
+            }
+            let length = pending.len();
+            let reserved = self.queued_bytes.fetch_add(length, Ordering::AcqRel) + length;
+            if reserved > WRITER_QUEUE_BYTES {
+                self.queued_bytes.fetch_sub(length, Ordering::AcqRel);
+                if Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                return false;
+            }
+            match self.sender.try_send(pending) {
+                Ok(()) => return true,
+                Err(TrySendError::Disconnected(_)) => {
+                    self.queued_bytes.fetch_sub(length, Ordering::AcqRel);
+                    self.close("the writer thread is gone before a result could be delivered");
+                    return false;
+                }
+                Err(TrySendError::Full(returned)) => {
+                    self.queued_bytes.fetch_sub(length, Ordering::AcqRel);
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    pending = returned;
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+    }
+
+    /// Fragment one serialized object into bounded frames. Returns false when
+    /// the object is over the chunk ceiling or a fragment could not be queued;
+    /// the caller decides whether that becomes a typed failure or a resync.
+    fn send_chunked(&self, target: ChunkTarget, bytes: &[u8]) -> bool {
+        let transfer = self.next_transfer.fetch_add(1, Ordering::Relaxed);
+        let frames = match split(target, transfer, bytes) {
+            Ok(frames) => frames,
+            Err(error) => {
+                eprintln!("cannot chunk a daemon payload: {error}");
+                return false;
+            }
+        };
+        for chunk in frames {
+            let frame = match encode(FrameKind::Chunk, self.channel, &chunk, &self.limits) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    eprintln!("encoding a daemon chunk: {error}");
+                    return false;
+                }
+            };
+            if !self.enqueue(frame, RESULT_DELIVERY_TIMEOUT) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn send_failed(&self, id: octarium_protocol::RequestId, error: WireBackendError) {
+        self.send_result(OperationResult::new(id, dispatch::failed(error)));
+    }
+
+    fn try_frame<T: serde::Serialize>(&self, kind: FrameKind, payload: &T) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        match encode(kind, self.channel, payload, &self.limits) {
+            Ok(frame) => self.enqueue(frame, Duration::ZERO),
+            Err(error) => {
+                eprintln!("encoding a daemon frame: {error}");
+                false
+            }
+        }
+    }
+
+    /// Send one incremental event, fragmenting it when it exceeds the frame
+    /// limit. A false result means the event was not queued and the caller must
+    /// publish a resync barrier instead of silently losing it.
+    fn send_event(&self, event: &WireSubscriptionEvent) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        match encode(FrameKind::Event, self.channel, event, &self.limits) {
+            Ok(frame) => self.enqueue(frame, Duration::from_millis(20)),
+            Err(CodecError::FrameTooLarge { .. }) => match serialize(event) {
+                Ok(bytes) => self.send_chunked(ChunkTarget::Event(event.subscription), &bytes),
+                Err(error) => {
+                    eprintln!("serializing a daemon event: {error}");
+                    false
+                }
+            },
+            Err(error) => {
+                eprintln!("encoding a daemon event: {error}");
+                false
+            }
+        }
+    }
+
+    /// Close both directions. A result that could not be delivered leaves the
+    /// operation's outcome unknown to the peer; the client discovers that from
+    /// the closed lane and must reconcile instead of receiving a made-up result.
+    fn close(&self, reason: &str) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        eprintln!("the daemon closed a connection: {reason}");
+        if let Ok(mut shutdown) = self.shutdown.lock()
+            && let Some(mut lane) = shutdown.take()
+        {
+            let _ = lane.shutdown();
+        }
+    }
+}
+
+struct SubscriptionHandle {
+    stop: Arc<AtomicBool>,
+}
+
+type Subscriptions = Arc<Mutex<HashMap<u64, SubscriptionHandle>>>;
+
+/// Serve one completed handshake until the peer closes the lane.
+pub fn serve(lane: UnixTransport, session: Session, state: Arc<DaemonState>) -> Result<()> {
+    let origin = NEXT_ORIGIN.fetch_add(1, Ordering::Relaxed);
+    let writer_lane = lane.try_clone().ok_or_else(|| {
+        anyhow!("the daemon cannot split this connection into read and write halves")
+    })?;
+    let shutdown_lane = lane
+        .try_clone()
+        .ok_or_else(|| anyhow!("the daemon cannot retain a shutdown half for this connection"))?;
+    let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(WRITER_QUEUE);
+    let closed = Arc::new(AtomicBool::new(false));
+    let shutdown = Arc::new(Mutex::new(Some(shutdown_lane)));
+    let queued_bytes = Arc::new(AtomicUsize::new(0));
+    let writer = Writer {
+        sender,
+        channel: ChannelId::CONTROL,
+        limits: session.limits,
+        closed: closed.clone(),
+        shutdown: shutdown.clone(),
+        queued_bytes: queued_bytes.clone(),
+        next_transfer: Arc::new(AtomicU64::new(1)),
+    };
+    thread::Builder::new()
+        .name("octarium-daemon-writer".to_owned())
+        .spawn(move || writer_loop(writer_lane, receiver, closed, shutdown, queued_bytes))
+        .context("spawning the connection writer")?;
+    let subscriptions: Subscriptions = Arc::new(Mutex::new(HashMap::new()));
+
+    state.register_close_owner(origin);
+    state.files.register_origin(origin);
+    let served = (|| -> Result<()> {
+        let mut lane = lane;
+        let mut chunks = ChunkAssembler::new(8, CHUNK_REASSEMBLY_TIMEOUT);
+        loop {
+            for target in chunks.expire(Instant::now()) {
+                fail_abandoned_upload(
+                    &target,
+                    "request upload exceeded its reassembly deadline",
+                    &writer,
+                );
+            }
+            let frame = match lane.receive_timeout(Duration::from_millis(200)) {
+                Ok(frame) => frame,
+                Err(TransportError::Timeout) => continue,
+                Err(TransportError::Closed) => return Ok(()),
+                Err(error) => return Err(error).context("receiving a frame"),
+            };
+            let (header, payload) = decode_payload(&frame, &session.limits)?;
+            match header.kind {
+                FrameKind::Ping => {
+                    let reply =
+                        encode_payload(FrameKind::Pong, header.channel, payload, &session.limits)?;
+                    let _ = writer.enqueue(reply, Duration::from_millis(20));
+                }
+                FrameKind::Request => {
+                    let request: OperationRequest = deserialize(payload)?;
+                    route_request(
+                        &state,
+                        origin,
+                        request,
+                        &writer,
+                        &session.limits,
+                        &subscriptions,
+                        &mut chunks,
+                    );
+                }
+                FrameKind::Chunk => {
+                    let chunk: ChunkFrame = deserialize(payload)?;
+                    let target = chunk.target.clone();
+                    match chunks.push(chunk, Instant::now()) {
+                        Ok(Some(done)) => match done.target {
+                            ChunkTarget::Request(id) => {
+                                let request: OperationRequest = deserialize(&done.bytes)?;
+                                if request.id != id {
+                                    writer.send_failed(
+                                        id,
+                                        WireBackendError::new(
+                                            WireErrorCode::InvalidInput,
+                                            "the uploaded request id does not match its target",
+                                        ),
+                                    );
+                                    continue;
+                                }
+                                route_request(
+                                    &state,
+                                    origin,
+                                    request,
+                                    &writer,
+                                    &session.limits,
+                                    &subscriptions,
+                                    &mut chunks,
+                                );
+                            }
+                            ChunkTarget::Result(id) => {
+                                writer.send_failed(
+                                    id,
+                                    WireBackendError::new(
+                                        WireErrorCode::InvalidInput,
+                                        "a request upload used a result chunk target",
+                                    ),
+                                );
+                            }
+                            ChunkTarget::Event(_) => {
+                                return Err(anyhow!(
+                                    "a client request upload used an event chunk target"
+                                ));
+                            }
+                        },
+                        Ok(None) => {}
+                        Err(error) => match &target {
+                            ChunkTarget::Request(id) => {
+                                writer.send_failed(id.clone(), chunk_failure(&error));
+                            }
+                            ChunkTarget::Result(_) | ChunkTarget::Event(_) => {
+                                return Err(error).context("invalid client chunk target");
+                            }
+                        },
+                    }
+                }
+                FrameKind::Cancel => {
+                    let cancel: CancelRequest = deserialize(payload)?;
+                    chunks.discard_target(&ChunkTarget::Request(cancel.id));
+                }
+                kind => eprintln!(
+                    "ignoring {kind:?} from {} on channel {}",
+                    session.server.backend_id,
+                    header.channel.get()
+                ),
+            }
+        }
+    })();
+
+    state.release_origin(origin);
+    if let Ok(mut subscriptions) = subscriptions.lock() {
+        for (_, handle) in subscriptions.drain() {
+            handle.stop.store(true, Ordering::Release);
+        }
+    }
+    writer.close("the connection ended");
+    served
+}
+
+fn route_request(
+    state: &Arc<DaemonState>,
+    origin: u64,
+    request: OperationRequest,
+    writer: &Writer,
+    limits: &Limits,
+    subscriptions: &Subscriptions,
+    chunks: &mut ChunkAssembler,
+) {
+    discard_cancelled_upload(&request, chunks);
+    match request.name.as_str() {
+        OPERATION_SUBSCRIBE => subscribe(state, origin, request, writer, limits, subscriptions),
+        OPERATION_UNSUBSCRIBE => unsubscribe(request, writer, subscriptions),
+        _ => admit(state, origin, request, writer.clone()),
+    }
+}
+
+fn discard_cancelled_upload(request: &OperationRequest, chunks: &mut ChunkAssembler) {
+    if request.name.as_str() != OPERATION_REQUEST_CANCEL {
+        return;
+    }
+    let Ok(payload) = serde_json::from_value::<WireRequestCancelRequest>(request.arguments.clone())
+    else {
+        return;
+    };
+    if payload.schema != WIRE_SCHEMA_VERSION {
+        return;
+    }
+    chunks.discard_target(&ChunkTarget::Request(RequestId::new(
+        request.id.backend.clone(),
+        request.id.epoch,
+        payload.sequence,
+    )));
+}
+
+fn chunk_failure(error: &ChunkError) -> WireBackendError {
+    match error {
+        ChunkError::Oversized { total_bytes } => WireBackendError::new(
+            WireErrorCode::Oversized,
+            format!(
+                "the {total_bytes}-byte request exceeds the {MAX_CHUNKED_BYTES}-byte chunk ceiling"
+            ),
+        ),
+        ChunkError::Backlog | ChunkError::Memory => WireBackendError::new(
+            WireErrorCode::Backpressure,
+            "too many partial request uploads; finish one before starting another",
+        ),
+        ChunkError::TimedOut => WireBackendError::new(
+            WireErrorCode::DeadlineExceeded,
+            "the request upload exceeded its reassembly deadline",
+        ),
+        other => WireBackendError::new(
+            WireErrorCode::InvalidInput,
+            format!("the request upload was malformed: {other}"),
+        ),
+    }
+}
+
+fn fail_abandoned_upload(target: &ChunkTarget, detail: &str, writer: &Writer) {
+    if let ChunkTarget::Request(id) = target {
+        writer.send_failed(
+            id.clone(),
+            WireBackendError::new(WireErrorCode::DeadlineExceeded, detail),
+        );
+    }
+}
+
+fn subscribe(
+    state: &Arc<DaemonState>,
+    origin: u64,
+    request: OperationRequest,
+    writer: &Writer,
+    limits: &Limits,
+    subscriptions: &Subscriptions,
+) {
+    let id = request.id.clone();
+    let payload: WireSubscribeRequest = match serde_json::from_value(request.arguments) {
+        Ok(payload) => payload,
+        Err(error) => {
+            return writer.send_failed(
+                id,
+                WireBackendError::invalid(format!("subscribe request: {error}")),
+            );
+        }
+    };
+    if payload.schema != WIRE_SCHEMA_VERSION {
+        return writer.send_failed(id, schema_mismatch(payload.schema));
+    }
+    if payload.subscription == 0 {
+        return writer.send_failed(
+            id,
+            WireBackendError::invalid("subscription ids start at one"),
+        );
+    }
+    {
+        let subscriptions = subscriptions.lock().expect("subscription mutex poisoned");
+        if subscriptions.len() >= MAX_SUBSCRIPTIONS {
+            return writer.send_failed(
+                id,
+                WireBackendError::new(
+                    WireErrorCode::Backpressure,
+                    format!("this connection already holds {MAX_SUBSCRIPTIONS} subscriptions"),
+                ),
+            );
+        }
+        if subscriptions.contains_key(&payload.subscription) {
+            return writer.send_failed(
+                id,
+                WireBackendError::invalid("this subscription id is already open"),
+            );
+        }
+    }
+    let workspace = match payload.workspace.to_api() {
+        Ok(workspace) => workspace,
+        Err(error) => return writer.send_failed(id, error),
+    };
+    let handle = match state.handle(origin, &workspace) {
+        Ok(handle) => handle,
+        Err(error) => return writer.send_failed(id, error),
+    };
+    let subscribed = match handle.snapshot_subscribe(Vec::new(), None) {
+        Ok(subscribed) => subscribed,
+        Err(error) => return writer.send_failed(id, WireBackendError::from(&error)),
+    };
+    let filter_resources = payload.resources.clone();
+    subscribed
+        .subscription
+        .set_filter(move |event| backend_event_requested(&filter_resources, event));
+    let snapshot = &subscribed.snapshot;
+    let terminal_agents = match snapshot
+        .terminal_agents
+        .iter()
+        .map(|agent| WireTerminalAgentSnapshot::from_api(agent))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(agents) => agents,
+        Err(error) => return writer.send_failed(id, error),
+    };
+    let snapshot = WireSubscriptionSnapshot {
+        subscription: payload.subscription,
+        workspace: payload.workspace.clone(),
+        service: WireServiceId::from(&snapshot.cursor.service),
+        revision: snapshot.cursor.revision,
+        registry: WireRegistrySnapshot::from(&snapshot.registry),
+        terminal_agents,
+        queue_recoveries: {
+            let mut encoded = Vec::with_capacity(snapshot.queue_recoveries.len());
+            for recovery in &snapshot.queue_recoveries {
+                match octarium_wire::WireQueueRecoverySnapshot::try_from(recovery) {
+                    Ok(recovery) => encoded.push(recovery),
+                    Err(error) => return writer.send_failed(id, error),
+                }
+            }
+            encoded
+        },
+        sessions: {
+            let mut encoded = Vec::with_capacity(snapshot.sessions.len());
+            for session in &snapshot.sessions {
+                match octarium_wire::WireSessionSnapshot::try_from(session.as_ref()) {
+                    Ok(session) => encoded.push(session),
+                    Err(error) => return writer.send_failed(id, error),
+                }
+            }
+            encoded
+        },
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    subscriptions
+        .lock()
+        .expect("subscription mutex poisoned")
+        .insert(
+            payload.subscription,
+            SubscriptionHandle { stop: stop.clone() },
+        );
+    let poller_writer = writer.clone();
+    let poller_limits = *limits;
+    let resources = payload.resources.clone();
+    let subscription = subscribed.subscription;
+    let subscription_id = payload.subscription;
+    thread::Builder::new()
+        .name(format!("octarium-daemon-subscription-{subscription_id}"))
+        .spawn(move || {
+            poll_subscription(
+                subscription,
+                subscription_id,
+                payload.workspace.clone(),
+                stop,
+                poller_writer,
+                poller_limits,
+                resources,
+            );
+        })
+        .expect("spawning a subscription poller");
+    writer.send_result(OperationResult::new(
+        id,
+        dispatch::completed(&WireSubscribeReply {
+            subscription: subscription_id,
+            result: WireSubscribeResult::Snapshot {
+                snapshot: Box::new(snapshot),
+            },
+        }),
+    ));
+}
+
+fn unsubscribe(request: OperationRequest, writer: &Writer, subscriptions: &Subscriptions) {
+    let id = request.id.clone();
+    let payload: WireUnsubscribeRequest = match serde_json::from_value(request.arguments) {
+        Ok(payload) => payload,
+        Err(error) => {
+            return writer.send_failed(
+                id,
+                WireBackendError::invalid(format!("unsubscribe: {error}")),
+            );
+        }
+    };
+    if payload.schema != WIRE_SCHEMA_VERSION {
+        return writer.send_failed(id, schema_mismatch(payload.schema));
+    }
+    let removed = subscriptions
+        .lock()
+        .expect("subscription mutex poisoned")
+        .remove(&payload.subscription)
+        .map(|handle| handle.stop.store(true, Ordering::Release))
+        .is_some();
+    writer.send_result(OperationResult::new(
+        id,
+        dispatch::completed(&WireUnsubscribed {
+            subscription: payload.subscription,
+            removed,
+        }),
+    ));
+}
+
+fn poll_subscription(
+    subscription: octarium_api::Subscription<BackendEvent>,
+    id: u64,
+    workspace: WireWorkspaceKey,
+    stop: Arc<AtomicBool>,
+    writer: Writer,
+    _limits: Limits,
+    resources: Vec<WireSubscriptionResource>,
+) {
+    let mut lagged = false;
+    let mut resync_deadline: Option<Instant> = None;
+    let mut last_delivered = 0_u64;
+    while !stop.load(Ordering::Acquire) {
+        let polled = match subscription.try_poll() {
+            Ok(polled) => polled,
+            Err(error) if error.code == ErrorCode::Busy => {
+                // Listener observation uses a non-blocking lock. Contention is
+                // backpressure, not loss: retry without disturbing the lag
+                // barrier or ending a healthy subscription.
+                thread::sleep(SUBSCRIPTION_POLL);
+                continue;
+            }
+            Err(error) => {
+                // A poller that cannot read its subscription must still make
+                // the loss explicit. Keep retrying the barrier for the same
+                // bounded window as a result write before ending the poller.
+                let reason = format!("the subscription cannot be read: {error}");
+                if !wait_for_resync(&writer, id, last_delivered, &reason, &stop) {
+                    writer.close("the subscription loss could not be reported before its deadline");
+                }
+                return;
+            }
+        };
+        match polled {
+            SubscriptionPoll::Empty => {
+                if lagged && retry_resync(&writer, id, last_delivered, &mut resync_deadline) {
+                    lagged = false;
+                }
+                if writer.is_closed() {
+                    return;
+                }
+                thread::sleep(SUBSCRIPTION_POLL);
+            }
+            SubscriptionPoll::Event(event) => {
+                let revision = event.cursor.revision;
+                let body = match wire_event(event.value) {
+                    Ok(body) => body,
+                    Err(error) => WireSubscriptionEventBody::Diagnostic {
+                        resource: octarium_wire::WireResourceKey::Workspace {
+                            workspace: workspace.clone(),
+                        },
+                        error,
+                    },
+                };
+                if !event_requested(&resources, &body) {
+                    continue;
+                }
+                if lagged {
+                    // While the barrier is not accepted, no ordinary event may
+                    // overtake it. The event will be represented by the
+                    // client's resnapshot instead.
+                    if retry_resync(&writer, id, last_delivered, &mut resync_deadline) {
+                        lagged = false;
+                    }
+                    if writer.is_closed() {
+                        return;
+                    }
+                    continue;
+                }
+                let wire = WireSubscriptionEvent {
+                    subscription: id,
+                    revision,
+                    event: body,
+                };
+                if writer.send_event(&wire) {
+                    last_delivered = revision;
+                } else {
+                    lagged = true;
+                    describe_resync_wait(&mut resync_deadline);
+                    if send_resync(&writer, id, last_delivered) {
+                        lagged = false;
+                        resync_deadline = None;
+                    }
+                }
+            }
+            SubscriptionPoll::ResyncRequired { cursor } => {
+                let reason = "the daemon subscription lagged; caller must resnapshot";
+                if wait_for_resync(&writer, id, cursor.revision, reason, &stop) {
+                    last_delivered = last_delivered.max(cursor.revision);
+                    lagged = false;
+                    resync_deadline = None;
+                } else {
+                    writer.close("the subscription loss could not be reported before its deadline");
+                    return;
+                }
+            }
+            SubscriptionPoll::Closed => return,
+        }
+    }
+}
+
+/// Start the bounded window in which a dropped subscription must publish its
+/// resync barrier. A lane that cannot accept the barrier is closed when the
+/// window expires, so a consumer never mistakes the silence for a live stream.
+fn describe_resync_wait(deadline: &mut Option<Instant>) {
+    deadline.get_or_insert_with(|| Instant::now() + RESULT_DELIVERY_TIMEOUT);
+}
+
+fn retry_resync(writer: &Writer, id: u64, revision: u64, deadline: &mut Option<Instant>) -> bool {
+    describe_resync_wait(deadline);
+    if send_resync(writer, id, revision) {
+        *deadline = None;
+        return true;
+    }
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        writer.close("the subscription resync barrier could not be delivered; close the lane");
+    }
+    false
+}
+
+fn send_resync(writer: &Writer, id: u64, revision: u64) -> bool {
+    writer.try_frame(
+        FrameKind::Resync,
+        &WireResync {
+            subscription: id,
+            revision,
+            reason: "the client fell behind and lost subscription events".to_owned(),
+        },
+    )
+}
+
+fn wait_for_resync(
+    writer: &Writer,
+    id: u64,
+    revision: u64,
+    reason: &str,
+    stop: &AtomicBool,
+) -> bool {
+    let deadline = Instant::now() + RESULT_DELIVERY_TIMEOUT;
+    loop {
+        if writer.try_frame(
+            FrameKind::Resync,
+            &WireResync {
+                subscription: id,
+                revision,
+                reason: reason.to_owned(),
+            },
+        ) {
+            return true;
+        }
+        if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn event_requested(
+    resources: &[WireSubscriptionResource],
+    body: &WireSubscriptionEventBody,
+) -> bool {
+    match body {
+        WireSubscriptionEventBody::RegistryChanged { .. } => {
+            resources.contains(&WireSubscriptionResource::Registry)
+        }
+        WireSubscriptionEventBody::TerminalAgentsChanged { .. } => {
+            resources.contains(&WireSubscriptionResource::TerminalAgents)
+        }
+        WireSubscriptionEventBody::QueueRecoveriesChanged => {
+            resources.contains(&WireSubscriptionResource::QueueRecoveries)
+        }
+        WireSubscriptionEventBody::SessionChanged { session } => resources
+            .iter()
+            .any(|resource| match resource {
+                WireSubscriptionResource::Workspace(workspace) => {
+                    workspace == &session.key.workspace
+                }
+                WireSubscriptionResource::Session(key) => key == &session.key,
+                _ => false,
+            }),
+        WireSubscriptionEventBody::SessionReleased { lease } => resources
+            .iter()
+            .any(|resource| match resource {
+                WireSubscriptionResource::Workspace(workspace) => {
+                    workspace == &lease.session.workspace
+                }
+                WireSubscriptionResource::Session(key) => key == &lease.session,
+                _ => false,
+            }),
+        WireSubscriptionEventBody::WorkspaceReleased { workspace } => resources
+            .iter()
+            .any(|resource| matches!(resource, WireSubscriptionResource::Workspace(key) if key == workspace)),
+        WireSubscriptionEventBody::Diagnostic { resource, .. } => {
+            diagnostic_requested(resources, resource)
+        }
+    }
+}
+
+/// A diagnostic follows the resource it names: a backend-wide failure reaches
+/// every subscription, while workspace, session and file failures reach only
+/// the subscriptions whose scope contains that resource.
+fn diagnostic_requested(
+    resources: &[WireSubscriptionResource],
+    resource: &octarium_wire::WireResourceKey,
+) -> bool {
+    match resource {
+        octarium_wire::WireResourceKey::Backend { .. } => true,
+        octarium_wire::WireResourceKey::Workspace { workspace } => {
+            resources.iter().any(|resource| match resource {
+                WireSubscriptionResource::Workspace(key) => key == workspace,
+                WireSubscriptionResource::Session(key) => &key.workspace == workspace,
+                _ => false,
+            })
+        }
+        octarium_wire::WireResourceKey::Session { session } => {
+            resources.iter().any(|resource| match resource {
+                WireSubscriptionResource::Workspace(key) => key == &session.workspace,
+                WireSubscriptionResource::Session(key) => key == session,
+                _ => false,
+            })
+        }
+        octarium_wire::WireResourceKey::File { file } => {
+            let workspace = octarium_wire::WireResourceKey::Workspace {
+                workspace: file.workspace.clone(),
+            };
+            diagnostic_requested(resources, &workspace)
+        }
+    }
+}
+
+/// The same policy applied before the API event hub enqueues a subscriber's
+/// event. A filtered listener never accumulates unrelated churn.
+fn backend_event_requested(resources: &[WireSubscriptionResource], event: &BackendEvent) -> bool {
+    match event {
+        BackendEvent::RegistryChanged(_) => {
+            resources.contains(&WireSubscriptionResource::Registry)
+        }
+        BackendEvent::TerminalAgentsChanged(_) => {
+            resources.contains(&WireSubscriptionResource::TerminalAgents)
+        }
+        BackendEvent::QueueRecoveriesChanged => {
+            resources.contains(&WireSubscriptionResource::QueueRecoveries)
+        }
+        BackendEvent::SessionChanged(snapshot) => resources.iter().any(|resource| match resource {
+            WireSubscriptionResource::Workspace(workspace) => workspace == &WireWorkspaceKey::from(&snapshot.key.workspace),
+            WireSubscriptionResource::Session(key) => {
+                key == &WireSessionKey::from(&snapshot.key)
+            }
+            _ => false,
+        }),
+        BackendEvent::SessionReleased(lease) => resources.iter().any(|resource| match resource {
+            WireSubscriptionResource::Workspace(workspace) => {
+                workspace == &WireWorkspaceKey::from(&lease.session.workspace)
+            }
+            WireSubscriptionResource::Session(key) => {
+                key == &WireSessionKey::from(&lease.session)
+            }
+            _ => false,
+        }),
+        BackendEvent::WorkspaceReleased(workspace) => resources.iter().any(|resource| {
+            matches!(resource, WireSubscriptionResource::Workspace(key) if key == &WireWorkspaceKey::from(workspace))
+        }),
+        BackendEvent::Diagnostic { resource, .. } => {
+            diagnostic_requested(resources, &octarium_wire::WireResourceKey::from(resource))
+        }
+    }
+}
+
+fn wire_event(event: BackendEvent) -> Result<WireSubscriptionEventBody, WireBackendError> {
+    Ok(match event {
+        BackendEvent::RegistryChanged(registry) => WireSubscriptionEventBody::RegistryChanged {
+            registry: WireRegistrySnapshot::from(&registry),
+        },
+        BackendEvent::TerminalAgentsChanged(agents) => {
+            WireSubscriptionEventBody::TerminalAgentsChanged {
+                agents: agents
+                    .iter()
+                    .map(|agent| WireTerminalAgentSnapshot::from_api(agent))
+                    .collect::<Result<Vec<_>, _>>()?,
+            }
+        }
+        BackendEvent::QueueRecoveriesChanged => WireSubscriptionEventBody::QueueRecoveriesChanged,
+        BackendEvent::SessionChanged(snapshot) => WireSubscriptionEventBody::SessionChanged {
+            session: Box::new(octarium_wire::WireSessionSnapshot::try_from(
+                snapshot.as_ref(),
+            )?),
+        },
+        BackendEvent::SessionReleased(lease) => WireSubscriptionEventBody::SessionReleased {
+            lease: octarium_wire::WireRuntimeLease::from(&lease),
+        },
+        BackendEvent::WorkspaceReleased(workspace) => {
+            WireSubscriptionEventBody::WorkspaceReleased {
+                workspace: octarium_wire::WireWorkspaceKey::from(&workspace),
+            }
+        }
+        BackendEvent::Diagnostic { resource, error } => WireSubscriptionEventBody::Diagnostic {
+            resource: octarium_wire::WireResourceKey::from(&resource),
+            error: octarium_wire::WireBackendError::from(&error),
+        },
+    })
+}
+
+fn schema_mismatch(schema: u32) -> WireBackendError {
+    WireBackendError::new(
+        WireErrorCode::Unsupported,
+        format!("wire schema {schema} is not served; this daemon speaks {WIRE_SCHEMA_VERSION}"),
+    )
+}
+
+fn work_kind(name: &str) -> WorkKind {
+    match name {
+        OPERATION_QUERY => WorkKind::Query,
+        OPERATION_COMMAND => WorkKind::Command,
+        _ => WorkKind::Control,
+    }
+}
+
+fn admit(state: &Arc<DaemonState>, origin: u64, request: OperationRequest, writer: Writer) {
+    let id = request.id.clone();
+    if id.backend != state.info().backend_id || id.epoch != state.info().epoch {
+        writer.send_result(OperationResult::new(
+            id,
+            dispatch::failed(WireBackendError::new(
+                WireErrorCode::StaleEpoch,
+                "this request names another backend or daemon epoch; reconnect before retrying",
+            )),
+        ));
+        return;
+    }
+    match state
+        .ledger()
+        .begin(origin, &id, work_kind(request.name.as_str()))
+    {
+        Admission::Completed(outcome) => {
+            writer.send_result(replay(id, outcome));
+        }
+        Admission::Attached(receiver) => {
+            if ATTACH_WAITERS.fetch_add(1, Ordering::AcqRel) >= MAX_ATTACH_WAITERS {
+                ATTACH_WAITERS.fetch_sub(1, Ordering::AcqRel);
+                writer.send_result(OperationResult::new(
+                    id,
+                    Outcome::unknown("too many duplicate waiters; retry after the operation ends"),
+                ));
+                return;
+            }
+            thread::spawn(move || {
+                let result = match receiver.recv_timeout(ATTACH_TIMEOUT) {
+                    Ok(outcome) => replay(id, outcome),
+                    Err(_) => OperationResult::new(
+                        id,
+                        Outcome::unknown(
+                            "the original operation is still running; its outcome is not yet known",
+                        ),
+                    ),
+                };
+                ATTACH_WAITERS.fetch_sub(1, Ordering::AcqRel);
+                writer.send_result(result);
+            });
+        }
+        Admission::Full => {
+            writer.send_failed(
+                id,
+                WireBackendError::new(
+                    WireErrorCode::QueueFull,
+                    "the daemon request ledger is full; retry after retained outcomes expire",
+                ),
+            );
+        }
+        Admission::Fresh if request.name.as_str() == octarium_wire::OPERATION_GIT_CANCEL => {
+            // This is a bounded in-memory flag update. Keep it out of the
+            // process executor so a saturated set of Git jobs can be stopped.
+            let outcome = dispatch::answer(state, origin, &request);
+            let retained =
+                serde_json::to_value(&outcome).expect("serializable Git cancellation outcome");
+            state.ledger().finish(origin, &id, retained);
+            writer.send_result(OperationResult::new(id, outcome));
+        }
+        Admission::Fresh => {
+            let job_state = state.clone();
+            let job_id = id.clone();
+            let job_writer = writer.clone();
+            let job = Box::new(move || {
+                let outcome = match catch_unwind(AssertUnwindSafe(|| {
+                    dispatch::answer(&job_state, origin, &request)
+                })) {
+                    Ok(outcome) => outcome,
+                    Err(_) => {
+                        eprintln!(
+                            "operation {} panicked; reporting an unknown outcome",
+                            job_id.sequence
+                        );
+                        Outcome::unknown("the daemon operation panicked; its effects are unknown")
+                    }
+                };
+                let retained = match serde_json::to_value(&outcome) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        eprintln!("retaining outcome for {}: {error}", job_id.sequence);
+                        serde_json::to_value(Outcome::unknown(format!(
+                            "the daemon could not encode its outcome: {error}"
+                        )))
+                        .unwrap_or(serde_json::Value::Null)
+                    }
+                };
+                job_state.ledger().finish(origin, &job_id, retained);
+                job_state.finish_one();
+                job_writer.send_result(OperationResult::new(job_id, outcome));
+            });
+            if let Err(error) = state.execute(job) {
+                state.ledger().abandon(origin, &id);
+                writer.send_failed(id, error);
+            }
+        }
+    }
+}
+
+fn replay(id: octarium_protocol::RequestId, outcome: serde_json::Value) -> OperationResult {
+    match serde_json::from_value::<Outcome>(outcome) {
+        Ok(outcome) => OperationResult::new(id, outcome),
+        Err(error) => OperationResult::new(
+            id,
+            Outcome::failed(octarium_protocol::ErrorBody::new(
+                "decode_failed",
+                format!("the retained outcome could not be decoded: {error}"),
+            )),
+        ),
+    }
+}
+
+fn writer_loop(
+    mut lane: Box<dyn Transport>,
+    receiver: mpsc::Receiver<Vec<u8>>,
+    closed: Arc<AtomicBool>,
+    shutdown: Arc<Mutex<Option<Box<dyn Transport>>>>,
+    queued_bytes: Arc<AtomicUsize>,
+) {
+    while let Ok(frame) = receiver.recv() {
+        queued_bytes.fetch_sub(frame.len(), Ordering::AcqRel);
+        if closed.load(Ordering::Acquire) {
+            return;
+        }
+        if lane.send(&frame).is_err() {
+            // The peer is gone. Accepted operations still finish, but their
+            // outcomes are no longer observable on this lane.
+            if !closed.swap(true, Ordering::AcqRel)
+                && let Ok(mut shutdown) = shutdown.lock()
+                && let Some(mut lane) = shutdown.take()
+            {
+                let _ = lane.shutdown();
+            }
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{num::NonZeroUsize, sync::mpsc::RecvTimeoutError};
+
+    use octarium_api::{
+        BackendId, ServiceId,
+        events::{BackendEvent, EventHub},
+    };
+    use octarium_protocol::{FrameHeader, HEADER_BYTES};
+
+    use super::*;
+
+    fn decoded(bytes: &[u8]) -> (FrameKind, Vec<u8>) {
+        let header = FrameHeader::decode(&bytes[..HEADER_BYTES]).expect("a frame header");
+        (header.kind, bytes[HEADER_BYTES..].to_vec())
+    }
+
+    #[test]
+    fn a_full_writer_queue_emits_the_resync_barrier_before_later_events() {
+        let hub = EventHub::<(), BackendEvent>::new(
+            ServiceId {
+                backend: BackendId::parse("test").expect("a backend identity"),
+                epoch: 1,
+            },
+            (),
+        );
+        let bootstrap = hub
+            .snapshot_subscribe(NonZeroUsize::new(64).expect("a queue capacity"), None)
+            .expect("a subscription");
+        for _ in 0..3 {
+            hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
+                .expect("a published event");
+        }
+
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let writer = Writer {
+            sender,
+            channel: ChannelId::CONTROL,
+            limits: Limits::default(),
+            closed: Arc::new(AtomicBool::new(false)),
+            shutdown: Arc::new(Mutex::new(None)),
+            queued_bytes: Arc::new(AtomicUsize::new(0)),
+            next_transfer: Arc::new(AtomicU64::new(1)),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let poller = {
+            let writer = writer.clone();
+            let stop = stop.clone();
+            thread::spawn(move || {
+                poll_subscription(
+                    bootstrap.subscription,
+                    9,
+                    WireWorkspaceKey {
+                        backend: "test".into(),
+                        workspace: "test".into(),
+                    },
+                    stop,
+                    writer,
+                    Limits::default(),
+                    vec![WireSubscriptionResource::QueueRecoveries],
+                )
+            })
+        };
+
+        // Keep the queue full while the poller catches up, then publish more
+        // events so the overflow (and not a scheduling accident) forces lag.
+        thread::sleep(Duration::from_millis(20));
+        for _ in 0..10 {
+            hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
+                .expect("a published event");
+        }
+        thread::sleep(Duration::from_millis(20));
+
+        let mut last_seen = 0_u64;
+        let resync = loop {
+            let bytes = receiver
+                .recv_timeout(Duration::from_secs(1))
+                .expect("the resync barrier after the full queue");
+            let (kind, payload) = decoded(&bytes);
+            match kind {
+                FrameKind::Event => {
+                    let event: WireSubscriptionEvent =
+                        serde_json::from_slice(&payload).expect("a subscription event");
+                    assert!(
+                        event.revision > last_seen,
+                        "subscription events must stay monotonic"
+                    );
+                    last_seen = event.revision;
+                }
+                FrameKind::Resync => {
+                    let resync: WireResync =
+                        serde_json::from_slice(&payload).expect("a resync barrier");
+                    break resync;
+                }
+                other => panic!("unexpected frame {other:?} before the resync barrier"),
+            }
+        };
+        assert_eq!(resync.subscription, 9);
+        assert_eq!(
+            resync.revision, last_seen,
+            "the barrier must name every event already delivered"
+        );
+
+        // Let the poller reach its empty sleep rather than racing the event
+        // hub lock while it is finishing the barrier.
+        thread::sleep(Duration::from_millis(50));
+        hub.publish(|_| BackendEvent::QueueRecoveriesChanged)
+            .expect("the post-barrier event");
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let bytes = receiver
+                .recv_timeout(Duration::from_secs(1))
+                .expect("the post-barrier event");
+            let (kind, payload) = decoded(&bytes);
+            match kind {
+                FrameKind::Event => {
+                    let event: WireSubscriptionEvent = serde_json::from_slice(&payload)
+                        .expect("the post-barrier subscription event");
+                    assert!(event.revision > resync.revision);
+                    break;
+                }
+                FrameKind::Resync => {}
+                other => panic!("unexpected frame {other:?} after the resync barrier"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no event arrived after the barrier"
+            );
+        }
+
+        stop.store(true, Ordering::Release);
+        poller.join().expect("the subscription poller");
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_millis(10)),
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn subscription_busy_is_retried_as_backpressure_not_terminal_loss() {
+        let hub = EventHub::<(), BackendEvent>::new(
+            ServiceId {
+                backend: BackendId::parse("test").expect("a backend identity"),
+                epoch: 1,
+            },
+            (),
+        );
+        let bootstrap = hub
+            .snapshot_subscribe(NonZeroUsize::new(64).expect("a queue capacity"), None)
+            .expect("a subscription");
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let writer = Writer {
+            sender,
+            channel: ChannelId::CONTROL,
+            limits: Limits::default(),
+            closed: Arc::new(AtomicBool::new(false)),
+            shutdown: Arc::new(Mutex::new(None)),
+            queued_bytes: Arc::new(AtomicUsize::new(0)),
+            next_transfer: Arc::new(AtomicU64::new(1)),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let poller = {
+            let writer = writer.clone();
+            let stop = stop.clone();
+            thread::spawn(move || {
+                poll_subscription(
+                    bootstrap.subscription,
+                    9,
+                    WireWorkspaceKey {
+                        backend: "test".into(),
+                        workspace: "test".into(),
+                    },
+                    stop,
+                    writer,
+                    Limits::default(),
+                    vec![WireSubscriptionResource::QueueRecoveries],
+                )
+            })
+        };
+
+        let (entered, entered_reader) = mpsc::channel();
+        let (release, release_reader) = mpsc::channel();
+        let publisher = thread::spawn(move || {
+            hub.publish(|_| {
+                entered.send(()).expect("the publisher entered");
+                release_reader.recv().expect("the publisher release");
+                BackendEvent::QueueRecoveriesChanged
+            })
+        });
+        entered_reader
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the publisher holds the hub lock");
+        // The subscription's observation lock reports Busy while the publisher
+        // holds the hub. A healthy poller must retry rather than announce loss.
+        thread::sleep(Duration::from_millis(250));
+        release.send(()).expect("release the publisher");
+        publisher
+            .join()
+            .expect("the publisher")
+            .expect("the published event");
+
+        let decoded = loop {
+            let bytes = receiver
+                .recv_timeout(Duration::from_secs(1))
+                .expect("the event after observation contention");
+            let frame = decoded(&bytes);
+            if matches!(frame.0, FrameKind::Event) {
+                break frame;
+            }
+        };
+        let event: WireSubscriptionEvent =
+            serde_json::from_slice(&decoded.1).expect("the delivered subscription event");
+        assert_eq!(event.subscription, 9);
+        assert_eq!(event.revision, 1);
+
+        stop.store(true, Ordering::Release);
+        poller.join().expect("the subscription poller");
+    }
+
+    #[test]
+    fn a_diagnostic_reaches_only_subscriptions_whose_scope_contains_its_resource() {
+        let workspace = octarium_wire::WireWorkspaceKey {
+            backend: "test".into(),
+            workspace: "workspace".into(),
+        };
+        let other_workspace = octarium_wire::WireWorkspaceKey {
+            backend: "test".into(),
+            workspace: "other".into(),
+        };
+        let session = octarium_wire::WireSessionKey {
+            workspace: workspace.clone(),
+            session: "session".into(),
+        };
+        let other_session = octarium_wire::WireSessionKey {
+            workspace: other_workspace.clone(),
+            session: "other".into(),
+        };
+        let file = octarium_wire::WireFileKey {
+            workspace: workspace.clone(),
+            file: octarium_wire::WireWorkspaceFileId::new("notes.txt").expect("a file id"),
+        };
+        let other_file = octarium_wire::WireFileKey {
+            workspace: other_workspace.clone(),
+            file: octarium_wire::WireWorkspaceFileId::new("notes.txt").expect("a file id"),
+        };
+
+        let workspace_sub = [WireSubscriptionResource::Workspace(workspace.clone())];
+        let session_sub = [WireSubscriptionResource::Session(session.clone())];
+        assert!(diagnostic_requested(
+            &workspace_sub,
+            &octarium_wire::WireResourceKey::Workspace {
+                workspace: workspace.clone(),
+            }
+        ));
+        assert!(diagnostic_requested(
+            &session_sub,
+            &octarium_wire::WireResourceKey::Workspace {
+                workspace: workspace.clone(),
+            }
+        ));
+        assert!(!diagnostic_requested(
+            &session_sub,
+            &octarium_wire::WireResourceKey::Workspace {
+                workspace: other_workspace.clone(),
+            }
+        ));
+        assert!(diagnostic_requested(
+            &session_sub,
+            &octarium_wire::WireResourceKey::Session {
+                session: session.clone(),
+            }
+        ));
+        assert!(!diagnostic_requested(
+            &workspace_sub,
+            &octarium_wire::WireResourceKey::Session {
+                session: other_session.clone(),
+            }
+        ));
+        assert!(diagnostic_requested(
+            &workspace_sub,
+            &octarium_wire::WireResourceKey::File { file: file.clone() }
+        ));
+        assert!(!diagnostic_requested(
+            &workspace_sub,
+            &octarium_wire::WireResourceKey::File {
+                file: other_file.clone(),
+            }
+        ));
+        assert!(diagnostic_requested(
+            &workspace_sub,
+            &octarium_wire::WireResourceKey::Backend {
+                backend: octarium_wire::WireBackendId {
+                    value: "test".into(),
+                },
+            }
+        ));
+    }
+}

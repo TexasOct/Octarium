@@ -102,8 +102,10 @@ fn logging_owner_queue_attempt() -> bool {
     h.service.set_test_logger(logger.clone());
     logger
         .start_diagnostic(
-            octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Sessions])
-                .unwrap(),
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::Sessions,
+            ])
+            .unwrap(),
         )
         .unwrap();
     let expected = serde_json::to_value(logger.diagnostic_observation().with_context(

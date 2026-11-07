@@ -300,7 +300,7 @@ pub(crate) fn stores() -> Stores {
 // Deliberate Pi-backed adapter fixtures; never compiled into Backend production.
 impl Default for RuntimeDependencies {
     fn default() -> Self {
-        Self::from_registration(octarium_pi::agent::registration()).unwrap()
+        Self::from_registration(octarium_pi::test_support::registration()).unwrap()
     }
 }
 impl RuntimeDependencies {
@@ -314,6 +314,6 @@ impl RuntimeDependencies {
                 reader,
             )),
         )
-        .with_profile(Arc::new(octarium_pi::agent::PiAgent))
+        .with_profile(Arc::new(octarium_pi::test_support::FixtureProfile))
     }
 }

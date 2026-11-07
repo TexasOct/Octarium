@@ -1,5 +1,11 @@
 //! In-process duplex lane used by the loopback proof and by tests.
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::{
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
+    },
+    time::Duration,
+};
 
 use crate::{Transport, TransportError};
 
@@ -14,20 +20,20 @@ pub fn duplex(bound: usize) -> (MemoryTransport, MemoryTransport) {
     (
         MemoryTransport {
             outbox: client_out,
-            inbox: client_in,
+            inbox: Arc::new(Mutex::new(client_in)),
         },
         MemoryTransport {
             outbox: server_out,
-            inbox: server_in,
+            inbox: Arc::new(Mutex::new(server_in)),
         },
     )
 }
 
 /// One end of an in-process duplex.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MemoryTransport {
     outbox: SyncSender<Vec<u8>>,
-    inbox: Receiver<Vec<u8>>,
+    inbox: Arc<Mutex<Receiver<Vec<u8>>>>,
 }
 
 impl Transport for MemoryTransport {
@@ -41,7 +47,26 @@ impl Transport for MemoryTransport {
     }
 
     fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
-        self.inbox.recv().map_err(|_| TransportError::Closed)
+        self.inbox
+            .lock()
+            .map_err(|_| TransportError::Closed)?
+            .recv()
+            .map_err(|_| TransportError::Closed)
+    }
+
+    fn receive_timeout(&mut self, timeout: Duration) -> Result<Vec<u8>, TransportError> {
+        self.inbox
+            .lock()
+            .map_err(|_| TransportError::Closed)?
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => TransportError::Timeout,
+                RecvTimeoutError::Disconnected => TransportError::Closed,
+            })
+    }
+
+    fn try_clone(&self) -> Option<Box<dyn Transport>> {
+        Some(Box::new(self.clone()))
     }
 }
 

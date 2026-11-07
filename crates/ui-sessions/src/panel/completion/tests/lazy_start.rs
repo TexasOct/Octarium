@@ -69,7 +69,10 @@ impl Backend for DiscoveryBackend {
     ) -> Result<octarium_api::SnapshotSubscription, BackendError> {
         unreachable!()
     }
-    fn cancel(&self, _: &octarium_api::RequestId) -> Result<octarium_api::Cancellation, BackendError> {
+    fn cancel(
+        &self,
+        _: &octarium_api::RequestId,
+    ) -> Result<octarium_api::Cancellation, BackendError> {
         panic!("UI dismissal must not cancel owned startup")
     }
 }

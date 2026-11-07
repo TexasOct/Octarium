@@ -226,11 +226,12 @@ mod tests {
         let port =
             AgentRuntimeHost::subagents(&mut host).expect("declared active capability has a port");
         let discovery = port.discover(&id).unwrap();
-        let observed = octarium_domain::session::subagents::observation::ObservationInspectRequest {
-            request_id: "observed-exact".into(),
-            target: target(),
-            limit: 7,
-        };
+        let observed =
+            octarium_domain::session::subagents::observation::ObservationInspectRequest {
+                request_id: "observed-exact".into(),
+                target: target(),
+                limit: 7,
+            };
         let probe = ObservationSteerRequest {
             request_id: "probe-exact".into(),
             target: target(),

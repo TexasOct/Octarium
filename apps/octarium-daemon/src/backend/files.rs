@@ -1,0 +1,564 @@
+//! Filesystem authority and bounded, connection-owned observation resources.
+#[cfg(test)]
+mod tests;
+use std::{
+    collections::HashMap,
+    path::{Component, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_store::files::{
+    FileOperationError, MAX_IMAGE_BYTES, StructureWatch, WorkspaceError, WorkspaceService,
+};
+use octarium_wire::*;
+
+use super::state::DaemonState;
+
+const RESOURCE_IDLE: Duration = Duration::from_secs(30);
+const MAX_WATCHES: usize = 64;
+const MAX_ORIGIN_WATCHES: usize = 4;
+const MAX_ORIGIN_IMAGES: usize = 4;
+const MAX_IMAGE_MEMORY: usize = 64 * 1024 * 1024;
+struct Image {
+    workspace: WorkspaceKey,
+    bytes: Arc<[u8]>,
+    used: Instant,
+}
+struct Watch {
+    workspace: WorkspaceKey,
+    native: StructureWatch,
+    used: Instant,
+}
+#[derive(Default)]
+struct Origin {
+    images: HashMap<u64, Image>,
+    watches: HashMap<u64, Watch>,
+    scopes: HashMap<WorkspaceKey, u64>,
+}
+#[derive(Default)]
+struct State {
+    origins: HashMap<u64, Origin>,
+    loading_images: HashMap<u64, u64>,
+    next: u64,
+    stopping: bool,
+}
+// A read reserves its worst-case allocation BEFORE touching the filesystem.
+// The reservation survives origin loss until the actual reader has finished.
+struct ImageReservation {
+    state: Arc<Mutex<State>>,
+    id: u64,
+}
+impl Drop for ImageReservation {
+    fn drop(&mut self) {
+        self.state
+            .lock()
+            .expect("file resources poisoned")
+            .loading_images
+            .remove(&self.id);
+    }
+}
+#[derive(Default)]
+pub struct FileService {
+    state: Arc<Mutex<State>>,
+}
+impl FileService {
+    pub fn register_origin(&self, origin: u64) {
+        let mut state = self.state.lock().expect("file resources poisoned");
+        if !state.stopping {
+            state.origins.entry(origin).or_default();
+        }
+    }
+    pub fn start_cleanup(&self) {
+        let weak = Arc::downgrade(&self.state);
+        std::thread::Builder::new()
+            .name("daemon-file-resource-cleanup".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let Some(shared) = weak.upgrade() else { break };
+                    let mut state = shared.lock().expect("file resources poisoned");
+                    if state.stopping {
+                        break;
+                    }
+                    expire(&mut state);
+                }
+            })
+            .expect("file resource cleanup worker");
+    }
+    pub fn acquire_scope(&self, origin: u64, workspace: &WorkspaceKey) {
+        let mut state = self.state.lock().expect("file resources poisoned");
+        if state
+            .origins
+            .get(&origin)
+            .is_some_and(|owner| owner.scopes.contains_key(workspace))
+        {
+            return;
+        }
+        let Ok(generation) = next(&mut state) else {
+            return;
+        };
+        if let Some(owner) = state.origins.get_mut(&origin) {
+            owner.scopes.insert(workspace.clone(), generation);
+        }
+    }
+    pub fn release_origin(&self, origin: u64) {
+        self.state
+            .lock()
+            .expect("file resources poisoned")
+            .origins
+            .remove(&origin);
+    }
+    pub fn release_scope(&self, origin: u64, workspace: &WorkspaceKey) {
+        if let Some(owner) = self
+            .state
+            .lock()
+            .expect("file resources poisoned")
+            .origins
+            .get_mut(&origin)
+        {
+            owner.scopes.remove(workspace);
+            owner
+                .images
+                .retain(|_, image| &image.workspace != workspace);
+            owner
+                .watches
+                .retain(|_, watch| &watch.workspace != workspace);
+        }
+    }
+    pub fn retire(&self, workspace: &WorkspaceKey) {
+        let mut state = self.state.lock().expect("file resources poisoned");
+        for owner in state.origins.values_mut() {
+            owner.scopes.remove(workspace);
+            owner
+                .images
+                .retain(|_, image| &image.workspace != workspace);
+            owner
+                .watches
+                .retain(|_, watch| &watch.workspace != workspace);
+        }
+    }
+    pub fn shutdown(&self) {
+        let mut state = self.state.lock().expect("file resources poisoned");
+        state.stopping = true;
+        state.origins.clear();
+    }
+    fn reserve_image(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+        generation: u64,
+    ) -> Result<ImageReservation, WireFileFailure> {
+        let mut state = self.state.lock().expect("file resources poisoned");
+        expire(&mut state);
+        let retained: usize = state
+            .origins
+            .values()
+            .flat_map(|o| o.images.values())
+            .map(|i| i.bytes.len())
+            .sum();
+        let reserved = state
+            .loading_images
+            .len()
+            .saturating_add(1)
+            .saturating_mul(MAX_IMAGE_BYTES as usize);
+        if retained.saturating_add(reserved) > MAX_IMAGE_MEMORY {
+            return Err(read_failure("daemon image memory budget is full"));
+        }
+        let pending = state
+            .loading_images
+            .values()
+            .filter(|&&owner| owner == origin)
+            .count();
+        let owner = owner_at(&mut state, origin, workspace, generation)?;
+        if owner.images.len().saturating_add(pending) >= MAX_ORIGIN_IMAGES {
+            return Err(read_failure("connection image limit reached"));
+        }
+        let id = next(&mut state)?;
+        state.loading_images.insert(id, origin);
+        Ok(ImageReservation {
+            state: self.state.clone(),
+            id,
+        })
+    }
+    fn run(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+        service: impl FnOnce() -> Result<WorkspaceService, WireFileFailure>,
+        operation: WireFileOperation,
+    ) -> Result<WireFileValue, WireFileFailure> {
+        use WireFileOperation as Op;
+        use WireFileValue as Value;
+        let generation = self
+            .state
+            .lock()
+            .expect("file resources poisoned")
+            .origins
+            .get(&origin)
+            .and_then(|o| o.scopes.get(workspace))
+            .copied()
+            .ok_or(WireFileFailure::Denied)?;
+        match operation {
+            Op::Resolve { path } => {
+                let file = file_id(path)?;
+                let file = service()?
+                    .editor_file_id(&file)
+                    .map_err(workspace_failure)?;
+                Ok(Value::Resolved {
+                    path: wire_path(file.as_path())?,
+                })
+            }
+            Op::Load { path } => {
+                let loaded = service()?
+                    .load_editable_text(&workspace.workspace, &file_id(path)?)
+                    .map_err(file_failure)?;
+                Ok(Value::Loaded {
+                    path: wire_path(loaded.file_id.as_path())?,
+                    text: loaded.text,
+                    fingerprint: (&loaded.fingerprint).into(),
+                    line_ending: loaded.line_ending.into(),
+                    logical_lines: loaded.logical_lines as u64,
+                })
+            }
+            Op::Stat { path } => Ok(Value::Fingerprint {
+                fingerprint: (&service()?
+                    .stat_file(&workspace.workspace, &file_id(path)?)
+                    .map_err(file_failure)?)
+                    .into(),
+            }),
+            Op::Save {
+                path,
+                text,
+                line_ending,
+                target,
+            } => {
+                let file = file_id(path)?;
+                let service = service()?;
+                // Encoding and expected-fingerprint verification both happen here,
+                // immediately before the daemon's atomic filesystem write.
+                let encoded = octarium_store::files::encode_line_endings(&text, line_ending.into());
+                let fingerprint =
+                    match target {
+                        WireSaveTarget::Existing { expected } => service.save_existing_file(
+                            &workspace.workspace,
+                            &file,
+                            &(&expected).into(),
+                            &encoded,
+                        ),
+                        WireSaveTarget::RecreateConfirmed => service
+                            .recreate_missing_file_confirmed(&workspace.workspace, &file, &encoded),
+                    }
+                    .map_err(file_failure)?;
+                Ok(Value::Fingerprint {
+                    fingerprint: (&fingerprint).into(),
+                })
+            }
+            Op::List { path } => {
+                let path = directory(path)?;
+                let nodes = service()?.list_dir(&path).map_err(workspace_failure)?;
+                let entries = nodes
+                    .into_iter()
+                    .map(|node| {
+                        Ok(WireFileNode {
+                            name: node.name,
+                            path: wire_path(&node.relative_path)?,
+                            is_directory: node.is_directory,
+                            is_symlink: node.is_symlink,
+                            size: node.size,
+                            modified: node.modified,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, WireFileFailure>>()?;
+                Ok(Value::Directory { entries })
+            }
+            Op::ImageOpen { path } => {
+                let reservation = self.reserve_image(origin, workspace, generation)?;
+                let image = service()?
+                    .load_image(&workspace.workspace, &file_id(path)?)
+                    .map_err(file_failure)?;
+                let bytes = image.bytes();
+                let mut state = self.state.lock().expect("file resources poisoned");
+                let id = reservation.id;
+                state.loading_images.remove(&id);
+                let owner = owner_at(&mut state, origin, workspace, generation)?;
+                let value = Value::Image {
+                    image: id,
+                    path: wire_path(image.file_id().as_path())?,
+                    fingerprint: image.fingerprint().into(),
+                    size: bytes.len() as u64,
+                };
+                owner.images.insert(
+                    id,
+                    Image {
+                        workspace: workspace.clone(),
+                        bytes,
+                        used: Instant::now(),
+                    },
+                );
+                drop(state);
+                drop(reservation);
+                Ok(value)
+            }
+            Op::ImageRead { image, offset } => {
+                let mut state = self.state.lock().expect("file resources poisoned");
+                expire(&mut state);
+                let image_data = state
+                    .origins
+                    .get_mut(&origin)
+                    .and_then(|o| o.images.get_mut(&image))
+                    .filter(|i| &i.workspace == workspace)
+                    .ok_or(WireFileFailure::Denied)?;
+                let start = usize::try_from(offset).map_err(|_| WireFileFailure::Denied)?;
+                if start > image_data.bytes.len() {
+                    return Err(WireFileFailure::Denied);
+                }
+                image_data.used = Instant::now();
+                let end = start
+                    .saturating_add(FILE_IMAGE_CHUNK_BYTES)
+                    .min(image_data.bytes.len());
+                Ok(Value::ImageChunk {
+                    image,
+                    offset,
+                    bytes: image_data.bytes[start..end].to_vec(),
+                })
+            }
+            Op::ImageClose { image } => {
+                let mut state = self.state.lock().expect("file resources poisoned");
+                let owner = state
+                    .origins
+                    .get_mut(&origin)
+                    .ok_or(WireFileFailure::Denied)?;
+                if owner
+                    .images
+                    .get(&image)
+                    .is_some_and(|i| &i.workspace != workspace)
+                {
+                    return Err(WireFileFailure::Denied);
+                }
+                owner.images.remove(&image);
+                Ok(Value::Closed)
+            }
+            Op::WatchOpen => {
+                let service = service()?;
+                let mut state = self.state.lock().expect("file resources poisoned");
+                expire(&mut state);
+                if state
+                    .origins
+                    .values()
+                    .map(|o| o.watches.len())
+                    .sum::<usize>()
+                    >= MAX_WATCHES
+                {
+                    return Err(read_failure("daemon watch limit reached"));
+                }
+                let id = next(&mut state)?;
+                let owner = owner_at(&mut state, origin, workspace, generation)?;
+                if owner.watches.len() >= MAX_ORIGIN_WATCHES {
+                    return Err(read_failure("connection watch limit reached"));
+                }
+                // Only spawn after admission. Construction publishes a bounded
+                // worker; filesystem registration happens on that worker.
+                let native = StructureWatch::new(service).map_err(read_failure)?;
+                owner.watches.insert(
+                    id,
+                    Watch {
+                        workspace: workspace.clone(),
+                        native,
+                        used: Instant::now(),
+                    },
+                );
+                Ok(Value::Watch { watch: id })
+            }
+            Op::WatchPoll { watch, directories } => {
+                if directories.len() > MAX_FILE_WATCH_DIRECTORIES {
+                    return Err(WireFileFailure::Denied);
+                }
+                let directories = directories
+                    .into_iter()
+                    .map(directory)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut state = self.state.lock().expect("file resources poisoned");
+                expire(&mut state);
+                let resource = state
+                    .origins
+                    .get_mut(&origin)
+                    .and_then(|o| o.watches.get_mut(&watch))
+                    .filter(|w| &w.workspace == workspace)
+                    .ok_or(WireFileFailure::Denied)?;
+                resource.used = Instant::now();
+                resource.native.set_directories(directories);
+                let changes = resource
+                    .native
+                    .take_changes()
+                    .map(|changes| {
+                        Ok(WireDirectoryChanges {
+                            directories: changes
+                                .directories()
+                                .map(|path| {
+                                    if path.as_os_str().is_empty() {
+                                        Ok(None)
+                                    } else {
+                                        wire_path(path).map(Some)
+                                    }
+                                })
+                                .collect::<Result<Vec<_>, WireFileFailure>>()?,
+                            all: changes.is_full(),
+                            failure: changes.failure().map(str::to_owned),
+                        })
+                    })
+                    .transpose()?;
+                Ok(Value::Changes { changes })
+            }
+            Op::WatchClose { watch } => {
+                let mut state = self.state.lock().expect("file resources poisoned");
+                let owner = state
+                    .origins
+                    .get_mut(&origin)
+                    .ok_or(WireFileFailure::Denied)?;
+                if owner
+                    .watches
+                    .get(&watch)
+                    .is_some_and(|w| &w.workspace != workspace)
+                {
+                    return Err(WireFileFailure::Denied);
+                }
+                owner.watches.remove(&watch);
+                Ok(Value::Closed)
+            }
+        }
+    }
+}
+fn owner_at<'a>(
+    state: &'a mut State,
+    origin: u64,
+    workspace: &WorkspaceKey,
+    generation: u64,
+) -> Result<&'a mut Origin, WireFileFailure> {
+    state
+        .origins
+        .get_mut(&origin)
+        .filter(|o| o.scopes.get(workspace) == Some(&generation))
+        .ok_or(WireFileFailure::Denied)
+}
+fn expire(state: &mut State) {
+    for owner in state.origins.values_mut() {
+        owner
+            .images
+            .retain(|_, image| image.used.elapsed() < RESOURCE_IDLE);
+        owner
+            .watches
+            .retain(|_, watch| watch.used.elapsed() < RESOURCE_IDLE);
+    }
+}
+fn next(state: &mut State) -> Result<u64, WireFileFailure> {
+    state.next = state
+        .next
+        .checked_add(1)
+        .ok_or_else(|| read_failure("file resource id exhausted"))?;
+    Ok(state.next)
+}
+fn read_failure(detail: impl Into<String>) -> WireFileFailure {
+    WireFileFailure::ReadFailed {
+        detail: detail.into(),
+    }
+}
+fn directory(path: Option<WirePath>) -> Result<PathBuf, WireFileFailure> {
+    let path = path.map(|p| p.to_path_buf()).unwrap_or_default();
+    if path
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(WireFileFailure::Denied);
+    }
+    Ok(path)
+}
+fn file_id(path: WirePath) -> Result<WorkspaceFileId, WireFileFailure> {
+    let path = path.to_path_buf();
+    if path.is_absolute() {
+        WorkspaceFileId::from_absolute_path(path)
+    } else {
+        WorkspaceFileId::new(path)
+    }
+    .map_err(|_| WireFileFailure::Denied)
+}
+fn wire_path(path: &std::path::Path) -> Result<WirePath, WireFileFailure> {
+    WirePath::from_path(path).map_err(|e| read_failure(e.detail))
+}
+fn workspace_failure(error: WorkspaceError) -> WireFileFailure {
+    match error {
+        WorkspaceError::Denied => WireFileFailure::Denied,
+        WorkspaceError::Missing => WireFileFailure::Missing,
+        WorkspaceError::Unreadable(detail) => read_failure(detail),
+    }
+}
+fn file_failure(error: FileOperationError) -> WireFileFailure {
+    match error {
+        FileOperationError::Denied => WireFileFailure::Denied,
+        FileOperationError::Missing => WireFileFailure::Missing,
+        FileOperationError::NotRegularFile => WireFileFailure::NotRegularFile,
+        FileOperationError::UnsupportedEncoding => WireFileFailure::UnsupportedEncoding,
+        FileOperationError::Binary => WireFileFailure::Binary,
+        FileOperationError::Oversized { size, limit } => WireFileFailure::Oversized { size, limit },
+        FileOperationError::TooManyLines { lines, limit } => WireFileFailure::TooManyLines {
+            lines: lines as u64,
+            limit: limit as u64,
+        },
+        FileOperationError::Conflict(conflict) => WireFileFailure::Conflict {
+            expected: Box::new((&conflict.expected).into()),
+            actual: Box::new((&conflict.actual).into()),
+        },
+        FileOperationError::ChangedDuringOperation => WireFileFailure::ChangedDuringOperation,
+        FileOperationError::ReadFailed(detail) => read_failure(detail),
+        FileOperationError::WriteFailed(detail) => WireFileFailure::WriteFailed { detail },
+    }
+}
+pub fn answer(
+    state: &DaemonState,
+    origin: u64,
+    request: &octarium_protocol::OperationRequest,
+) -> octarium_protocol::Outcome {
+    use crate::ipc::dispatch::{completed, failed};
+    let payload: WireFileAccess = match serde_json::from_value(request.arguments.clone()) {
+        Ok(p) => p,
+        Err(e) => return failed(WireBackendError::invalid(format!("file request: {e}"))),
+    };
+    if payload.schema != WIRE_SCHEMA_VERSION {
+        return failed(WireBackendError::new(
+            WireErrorCode::Unsupported,
+            "file schema mismatch",
+        ));
+    }
+    let workspace = match payload.workspace.to_api() {
+        Ok(w) => w,
+        Err(e) => return failed(e),
+    };
+    // Hold only the shared removal fence through the operation, never the
+    // owner/slot mutex during filesystem I/O.
+    let _admission = match state.workspace_operation() {
+        Ok(g) => g,
+        Err(e) => return failed(e),
+    };
+    if let Err(e) = state.handle(origin, &workspace) {
+        return failed(e);
+    }
+    // Existing image/watch resources need neither a registry read nor a live
+    // root. Registry contention must not terminate observation or prevent cleanup.
+    // Only operations which actually open paths resolve current authority here.
+    let service = || {
+        let root = state
+            .file_workspace_root(&workspace)
+            .map_err(|error| read_failure(error.to_string()))?;
+        WorkspaceService::for_workspace(root, workspace.workspace.clone())
+            .map_err(|e| read_failure(e.to_string()))
+    };
+    completed(&WireFileReply {
+        schema: WIRE_SCHEMA_VERSION,
+        workspace: payload.workspace,
+        outcome: state
+            .files
+            .run(origin, &workspace, service, payload.operation),
+    })
+}

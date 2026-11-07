@@ -201,6 +201,34 @@ change, start or natural exit invalidates obsolete preparation as appropriate.
 Prepare never stops or removes resources. Cancel preserves retained authority
 but does not revive invalidated opening/prompt tokens.
 
+#### Authenticated connection custody for session close
+
+A daemon connection owns its uncommitted session-close preparations through a
+host-local `SessionCloseOwner`; the wire token is not sufficient authority for
+another connection to finish them. All three prepare variants and both finish
+commands use this custody. Foreign connections, including replacements after
+reconnect, cannot commit or cancel a live preparation belonging to that owner.
+Unscoped local Backend callers retain their previous close semantics but cannot
+bypass a connection-owned token.
+
+Connection EOF revokes custody. The service refuses queued/capture-waiting close
+commands and removes that owner's uncommitted preparation fences independently
+of command-queue space, UI retries or successful receipt delivery. Cancellation
+preserves the retained session/runtime and other connections' preparations; it
+does not revive already invalidated prompt/opening tokens. A fresh connection
+must explicitly prepare again; old tokens do not affect the fresh preparation.
+
+Revocation and close execution admission are serialized. If revocation wins,
+the original close is refused before execution. If commit has entered execution,
+its original completion and exact release continue across EOF without replay or
+a renewed stop deadline. Disconnection is never user approval to close. Releasing
+workspace observation (`workspace.release`) alone does not revoke connection
+custody, and workspace-release preparation semantics are unchanged.
+
+The bounded evidence for this addition is `service::tests::close_ownership` and
+the daemon's `backend_events::close_ownership` production-socket fixture tests;
+these are not NSH/native/provider acceptance.
+
 Workspace commitment requires retained approval and complete capture/capacity
 preflight before any stop/removal or loss of cancellability. Invalid preflight
 keeps the preparation cancellable. Valid commitment is non-cancellable, closes

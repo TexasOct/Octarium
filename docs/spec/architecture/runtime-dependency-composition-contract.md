@@ -4,7 +4,14 @@
 
 This document records a historical composition increment. Source ownership has
 since moved: current entry points are [AppView](../../../crates/ui-app/src/app.rs)
-and [desktop startup composition](../../../apps/octarium-desktop/src/app/startup.rs).
+and [client remote startup](../../../apps/octarium-client/src/app/startup/remote.rs),
+with concrete runtime composition in [daemon agents](../../../apps/octarium-daemon/src/agents.rs).
+Local process lifetime is composed through the [daemon manager](../../../crates/daemon-manager/README.md)
+and independent [supervisor](../../../apps/octarium-supervisor/README.md);
+control/workspace reconnections share a captured connector. Remote management,
+platform login services and atomic stop/update remain deferred.
+The former desktop package is removed. In-process startup is retained only as an
+explicit client `legacy-test-support` fixture; it is not the production launch path.
 The test inventory and results below describe the original source version.
 
 ## 1. Scope / Trigger
@@ -15,7 +22,8 @@ candidate composition, recovery, or startup adoption must preserve these rules.
 The bounded checker PASS accepts this increment only. Detached physical-worker
 joining, idle/coherent typed owning/controller/composer/close/switch integration,
 B2-L/L3/B3/B4/B5, native, installed-SDK, provider, remote, and whole-task acceptance
-remain open. The production legacy controller still owns its own supervisor.
+remain open. In the historical implementation below, the legacy controller
+owned its own runtime supervisor; that is not the current daemon process owner.
 
 ## 2. Signatures
 
@@ -104,11 +112,14 @@ private `runtime()` invokes the factory and wraps its fresh adapter; calling
 `read_settings` reader without invoking either boundary during construction.
 Existing default APIs continue to select this lazy production policy.
 
-`StartupConfig.session_root_override: Option<PathBuf>` captures the raw
-`OCTARIUM_SESSION_DIR` policy. `metadata_path: PathBuf` selects the original
-metadata store. AppServices shares that actual store with its persistence
-coordinator and derives the legacy draft store from the same metadata path.
-`open_backend` forwards both captured dependencies and raw root policy.
+`StartupConfig.session_root_override: Option<PathBuf>` captures the resolved
+session storage policy once at startup: `OCTARIUM_SESSION_DIR` when explicit,
+otherwise `<data>/sessions`. Shared `octarium-paths` defaults data to
+`$HOME/.octarium`; `OCTARIUM_UI_DATA_DIR` overrides that data directory.
+`metadata_path: PathBuf` selects `<data>/ui-metadata.json`. AppServices shares
+that actual store with its persistence coordinator and derives the legacy draft
+store from the same metadata path. `open_backend` forwards captured dependencies
+and the resolved root without rereading the environment.
 
 The host owns service identity allocation, per-target root resolution, and
 `WorkerSpawner::threaded()`. Genuine initial, candidate, and recovery composition
@@ -129,10 +140,10 @@ deadlines. Injecting dependencies cannot bypass target validation, preparation,
 physical outgoing/candidate join proofs, or cleanup refusal. This increment does
 not establish a new detached-worker joining guarantee.
 
-The actual startup route is `AppServices -> AppView::with_services ->
+The historical startup route for this increment was `AppServices -> AppView::with_services ->
 SavedUiState -> apply_startup_metadata`. `SavedUiState` captures dependencies
 before asynchronous startup. Adoption uses `StartupMetadataResult.metadata_store`,
-the captured raw override, and `saved.runtime_dependencies.clone()`. A stale
+the captured root policy, and `saved.runtime_dependencies.clone()`. A stale
 request or active/pending workspace switch returns before adoption. The
 `test_with_services` constructor enters production `with_services`; an isolated
 old helper would not prove this route. Original source locations were the former
@@ -185,7 +196,7 @@ Controls live in [host binding tests](../../../crates/backend/src/app/backend_ho
 and the former `crates/ui/src/ui/app/runtime_dependencies_tests.rs` from the
 retired package.
 Current related controls are in [UI startup controls](../../../crates/ui-app/src/app/tests/startup_controls.rs)
-and [desktop startup tests](../../../apps/octarium-desktop/tests/startup.rs); these
+and [client legacy startup fixtures](../../../apps/octarium-client/tests/startup.rs); these
 links do not imply preservation of the two original `stock_root_async_*` tests.
 The sole insertion in `binding/tests.rs::stepped_fixture` is the lazy
 `runtime_dependencies` field. Reversing only that insertion reconstructs the

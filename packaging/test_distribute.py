@@ -19,17 +19,37 @@ class LayoutTests(unittest.TestCase):
 
     def binary(self, name):
         binary = self.root / name
-        binary.parent.mkdir(parents=True)
+        binary.parent.mkdir(parents=True, exist_ok=True)
         binary.write_text("#!/bin/sh\nexit 0\n")
         binary.chmod(0o755)
 
     def test_macos_layout_with_spaces(self):
         app = self.root / "Octarium.app"
         self.binary("Octarium.app/Contents/MacOS/octarium-ui")
+        self.binary("Octarium.app/Contents/MacOS/octarium-daemon")
+        self.binary("Octarium.app/Contents/MacOS/octarium-supervisor")
         distribute.verify_layout(app)
+
+    def test_missing_companion_is_rejected(self):
+        self.binary("Octarium.app/Contents/MacOS/octarium-ui")
+        with self.assertRaisesRegex(RuntimeError, "octarium-daemon"):
+            distribute.verify_layout(self.root / "Octarium.app")
+
+    def test_missing_or_nonexecutable_supervisor_is_rejected(self):
+        self.binary("Octarium.app/Contents/MacOS/octarium-ui")
+        self.binary("Octarium.app/Contents/MacOS/octarium-daemon")
+        app = self.root / "Octarium.app"
+        with self.assertRaisesRegex(RuntimeError, "octarium-supervisor"):
+            distribute.verify_layout(app)
+        self.binary("Octarium.app/Contents/MacOS/octarium-supervisor")
+        (app / "Contents/MacOS/octarium-supervisor").chmod(0o600)
+        with self.assertRaisesRegex(RuntimeError, "octarium-supervisor"):
+            distribute.verify_layout(app)
 
     def test_linux_real_binary_and_relative_launcher(self):
         self.binary("usr/lib/octarium-ui/octarium-ui")
+        self.binary("usr/lib/octarium-ui/octarium-daemon")
+        self.binary("usr/lib/octarium-ui/octarium-supervisor")
         (self.root / "usr/bin").mkdir()
         (self.root / "usr/bin/octarium-ui").symlink_to("../lib/octarium-ui/octarium-ui")
         distribute.verify_layout(self.root)
@@ -60,7 +80,10 @@ class LayoutTests(unittest.TestCase):
         tool = self.root / "tool"
         tool.touch()
 
+        calls = []
+
         def command(*args, **kwargs):
+            calls.append(args)
             if args[0] == "ldd":
                 return "libc.so.6 => /lib/libc.so.6"
             if args[0] == "dpkg-shlibdeps":
@@ -71,7 +94,13 @@ class LayoutTests(unittest.TestCase):
             patch.object(distribute, "run", side_effect=command),
             patch.object(distribute, "download", return_value=tool),
         ):
-            distribute.linux(stage, binary)
+            distribute.linux(stage, binary, binary, binary)
+        self.assertEqual(
+            {args[1].name for args in calls if args[0] == "ldd"},
+            {"octarium-ui", "octarium-daemon", "octarium-supervisor"},
+        )
+        dependencies = next(args for args in calls if args[0] == "dpkg-shlibdeps")
+        self.assertTrue(any(str(arg).endswith("/octarium-supervisor") for arg in dependencies))
         distribute.verify_layout(stage / "Octarium.AppDir")
         distribute.verify_layout(stage / "deb-root")
         self.assertIn(
@@ -193,15 +222,13 @@ class FormalReleaseTests(unittest.TestCase):
             if failure and failure(args):
                 raise subprocess.CalledProcessError(1, args, output="failure")
             if args[:2] == ("cargo", "build"):
-                return json.dumps(
-                    {
-                        "reason": "compiler-artifact",
-                        "target": {"name": "octarium-ui", "kind": ["bin"]},
-                        "executable": str(Path(__file__).resolve()),
-                    }
-                )
+                return "\n".join(json.dumps({
+                    "reason": "compiler-artifact",
+                    "target": {"name": name, "kind": ["bin"]},
+                    "executable": str(Path(__file__).resolve()),
+                }) for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor"))
             if args[0] == "file":
-                return "Mach-O executable" if args[-1].name == "octarium-ui" else "text"
+                return "Mach-O executable" if args[-1].name in {"octarium-ui", "octarium-daemon", "octarium-supervisor"} else "text"
             if args[:2] == ("hdiutil", "create"):
                 args[-1].write_bytes(b"image")
             if args[:2] == ("hdiutil", "attach"):
@@ -267,9 +294,9 @@ class FormalReleaseTests(unittest.TestCase):
             app_signs = [
                 a for a in calls[:image] if a[0] == "codesign" and "--sign" in a
             ]
-            self.assertEqual(len(app_signs), 2)
-            self.assertEqual(app_signs[0][-1].name, "octarium-ui")
-            self.assertEqual(app_signs[1][-1].name, "Octarium.app")
+            self.assertEqual(len(app_signs), 4)
+            self.assertEqual({a[-1].name for a in app_signs[:3]}, {"octarium-ui", "octarium-daemon", "octarium-supervisor"})
+            self.assertEqual(app_signs[3][-1].name, "Octarium.app")
             for args in app_signs:
                 self.assertIn("--timestamp", args)
                 self.assertIn("runtime", args)
@@ -318,7 +345,7 @@ class FormalReleaseTests(unittest.TestCase):
                     distribute, "run", side_effect=self.fake_tools(calls, failure)
                 ):
                     with self.assertRaises(subprocess.CalledProcessError):
-                        distribute.macos(stage, binary, self.config)
+                        distribute.macos(stage, binary, binary, binary, self.config)
                 if forbidden:
                     self.assertFalse(any(a[0] == forbidden for a in calls))
                 self.assertFalse((stage / "SHA256SUMS").exists())
@@ -331,7 +358,7 @@ class FormalReleaseTests(unittest.TestCase):
                 distribute, "run", side_effect=self.fake_tools(calls, status="Invalid")
             ):
                 with self.assertRaisesRegex(RuntimeError, "not Accepted"):
-                    distribute.macos(stage, binary, self.config)
+                    distribute.macos(stage, binary, binary, binary, self.config)
             self.assertTrue((stage / "notary-log.json").is_file())
             self.assertIn("Invalid", (stage / "notary-submit.json").read_text())
             self.assertFalse(any(a[:2] == ("xcrun", "stapler") for a in calls))
@@ -400,6 +427,18 @@ class FormalReleaseTests(unittest.TestCase):
                     distribute.main()
             package.assert_not_called()
 
+    def test_cargo_missing_supervisor_artifact_never_packages(self):
+        artifacts = "\n".join(json.dumps({
+            "reason": "compiler-artifact",
+            "target": {"name": name, "kind": ["bin"]},
+            "executable": str(Path(__file__).resolve()),
+        }) for name in ("octarium-ui", "octarium-daemon"))
+        with (
+            patch.object(distribute, "run", return_value=artifacts),
+            self.assertRaisesRegex(RuntimeError, "octarium-supervisor"),
+        ):
+            distribute.build_binaries()
+
     def test_staple_retries_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:
             stage, binary = self.fixture(Path(temp))
@@ -415,7 +454,7 @@ class FormalReleaseTests(unittest.TestCase):
                 patch.object(distribute.time, "sleep"),
             ):
                 with self.assertRaises(subprocess.CalledProcessError):
-                    distribute.macos(stage, binary, self.config)
+                    distribute.macos(stage, binary, binary, binary, self.config)
             self.assertEqual(sum(failure(a) for a in calls), 3)
             self.assertFalse(any(a[0] == "spctl" for a in calls))
 

@@ -738,7 +738,8 @@ fn query_session_and_settings_project_the_retained_resource() {
         })
         .unwrap();
     h.worker.run_once();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Settings(_))) = settings.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::Settings(_))) =
+        settings.try_poll().unwrap()
     else {
         panic!("expected settings");
     };

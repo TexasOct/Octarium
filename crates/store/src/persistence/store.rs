@@ -137,27 +137,7 @@ impl UiMetadataStore {
     }
 
     pub fn default_path() -> PathBuf {
-        if let Some(path) = std::env::var_os("OCTARIUM_UI_DATA_DIR") {
-            return PathBuf::from(path).join("ui-metadata.json");
-        }
-        if cfg!(target_os = "windows") {
-            return std::env::var_os("LOCALAPPDATA")
-                .or_else(|| std::env::var_os("APPDATA"))
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("octarium-ui/ui-metadata.json");
-        }
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        if cfg!(target_os = "macos") {
-            home.join("Library/Application Support/octarium-ui/ui-metadata.json")
-        } else {
-            std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/share"))
-                .join("octarium-ui/ui-metadata.json")
-        }
+        octarium_paths::UserPaths::discover().metadata()
     }
 
     pub fn load(&self) -> Result<UiStateV3, MetadataLoadError> {

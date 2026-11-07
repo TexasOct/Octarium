@@ -1068,9 +1068,9 @@ impl RuntimeSupervisor {
                                 &stdout_events,
                                 &stdout_reaped,
                                 RuntimeEvent {
-                                    observation: stdout_events
-                                        .producer
-                                        .observe(octarium_agent_protocol::ObservationOrigin::Stdout),
+                                    observation: stdout_events.producer.observe(
+                                        octarium_agent_protocol::ObservationOrigin::Stdout,
+                                    ),
                                     session_id: stdout_session.clone(),
                                     generation,
                                     kind,

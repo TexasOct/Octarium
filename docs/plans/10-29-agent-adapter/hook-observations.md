@@ -80,7 +80,7 @@ the known 0.165.0 shape and keys observations by the exact tuple of native threa
 optional native turn and run ID. Missing turn is not borrowed from current state.
 Unknown/malformed/future records retain conservative raw evidence.
 
-**Current internal-hook exceptions: `preToolUse`, `userPromptSubmit`, `stop`:**
+**Current internal-hook exceptions: `preToolUse`, `postToolUse`, `userPromptSubmit`, `stop`:**
 these notifications are consumed entirely by
 `crates/codex`, before typed decoding or Unknown fallback. They do not publish
 `HookObserved`, `HookRetentionUpdated`, raw transcript events or history hooks.

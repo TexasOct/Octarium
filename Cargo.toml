@@ -1,5 +1,5 @@
 [workspace]
-default-members = ["apps/octarium-desktop"]
+default-members = ["apps/octarium-client"]
 members         = ["apps/*", "crates/*"]
 resolver        = "3"
 
@@ -12,14 +12,16 @@ octarium-acp             = { path = "crates/acp" }
 octarium-agent-protocol  = { path = "crates/agent-protocol" }
 octarium-agents          = { path = "crates/agents" }
 octarium-api             = { path = "crates/api" }
-octarium-builtin-agents  = { path = "crates/builtin-agents" }
+octarium-client          = { path = "apps/octarium-client", default-features = false }
 octarium-codex           = { path = "crates/codex" }
 octarium-component       = { path = "crates/ui-component" }
+octarium-daemon-manager  = { path = "crates/daemon-manager" }
 octarium-domain          = { path = "crates/domain" }
 octarium-git             = { path = "crates/git" }
 octarium-host            = { path = "crates/host" }
 octarium-i18n            = { path = "crates/i18n" }
 octarium-logging         = { path = "crates/logging" }
+octarium-paths           = { path = "crates/paths" }
 octarium-pi              = { path = "crates/pi" }
 octarium-protocol        = { path = "crates/protocol" }
 octarium-service         = { path = "crates/service" }
@@ -43,6 +45,7 @@ octarium-ui-terminal     = { path = "crates/ui-terminal" }
 octarium-ui-text         = { path = "crates/ui-text" }
 octarium-ui-theme        = { path = "crates/ui-theme" }
 octarium-ui-workspace    = { path = "crates/ui-workspace" }
+octarium-wire            = { path = "crates/wire" }
 
 alacritty_terminal = "=0.25.1"
 anyhow = "1.0"
@@ -59,7 +62,7 @@ markdown = "=1.0.0"
 mermaid-rs-renderer = "=0.3.1"
 portable-pty = "=0.9.0"
 rusqlite = { version = "=0.40.2", features = ["bundled", "hooks", "limits"] }
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 sha2 = "0.10"
 sys-locale = "=0.3.2"

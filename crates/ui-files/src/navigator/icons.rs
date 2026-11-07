@@ -28,7 +28,6 @@ const THEME_DIR: &str = "theme";
 /// Points directly at a generated theme directory, bypassing discovery.
 const ASSET_DIR_ENV: &str = "OCTARIUM_ATOM_ICON_DIR";
 /// Shared with the UI metadata store so per-user assets live together.
-const DATA_DIR_ENV: &str = "OCTARIUM_UI_DATA_DIR";
 
 #[derive(Deserialize)]
 struct RawIndex {
@@ -168,27 +167,9 @@ fn asset_candidates() -> Vec<PathBuf> {
 }
 
 fn data_dir() -> PathBuf {
-    if let Some(path) = std::env::var_os(DATA_DIR_ENV) {
-        return PathBuf::from(path).join("atom-material-icons");
-    }
-    if cfg!(target_os = "windows") {
-        return std::env::var_os("LOCALAPPDATA")
-            .or_else(|| std::env::var_os("APPDATA"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("octarium-ui/atom-material-icons");
-    }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/octarium-ui/atom-material-icons")
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("octarium-ui/atom-material-icons")
-    }
+    octarium_paths::UserPaths::discover()
+        .data()
+        .join("atom-material-icons")
 }
 
 /// A resolved icon: the theme key to look up plus the core artwork to use when

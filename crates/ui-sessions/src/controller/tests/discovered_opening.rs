@@ -165,11 +165,13 @@ fn discovered_opaque_candidate_controller_retains_history_with_and_without_initi
             .unwrap();
         let mut agents = AgentRegistry::new();
         agents
-            .register(octarium_pi::agent::registration().with_catalog(Arc::new(
-                octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
-                    Ok(ModelCatalog::default())
-                })),
-            )))
+            .register(
+                octarium_pi::test_support::registration().with_catalog(Arc::new(
+                    octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
+                        Ok(ModelCatalog::default())
+                    })),
+                )),
+            )
             .unwrap();
         let agent = Arc::new(HistoryAgent);
         agents

@@ -88,9 +88,9 @@ class ReleaseGates(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(os.chdir, previous)
         Path("Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
-        desktop = Path("apps/octarium-desktop")
-        desktop.mkdir(parents=True)
-        (desktop / "Cargo.toml").write_text("[package]\nversion.workspace = true\n")
+        client = Path("apps/octarium-client")
+        client.mkdir(parents=True)
+        (client / "Cargo.toml").write_text("[package]\nversion.workspace = true\n")
         env = {
             "GITHUB_EVENT_NAME": "push",
             "GITHUB_REF": "refs/tags/v0.1.0",

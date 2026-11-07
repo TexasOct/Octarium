@@ -4,7 +4,9 @@ name              = "octarium-sessions"
 version.workspace = true
 
 [features]
-test-support = ["dep:octarium-pi"]
+# Neutral shared fixtures may inspect their injected runtime without importing Pi.
+runtime-test-support = []
+test-support         = ["runtime-test-support", "dep:octarium-pi", "octarium-pi/test-support"]
 
 [dependencies]
 octarium-agent-protocol.workspace = true
@@ -15,9 +17,9 @@ octarium-logging.workspace        = true
 octarium-pi                       = { workspace = true, optional = true }
 octarium-store.workspace          = true
 octarium-telemetry.workspace      = true
-serde_json.workspace            = true
+serde_json.workspace              = true
 
 [dev-dependencies]
-anyhow.workspace    = true
-octarium-pi.workspace = true
-tempfile.workspace  = true
+anyhow.workspace   = true
+octarium-pi        = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

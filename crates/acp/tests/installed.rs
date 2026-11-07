@@ -4,9 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_acp::{
-    AcpStream, Event, SessionOptions, StreamEvent, codex_config, protocol::schema::v1 as acp,
-};
+#[path = "support/installed_config.rs"]
+mod installed_config;
+use installed_config::codex_config;
+use octarium_acp::{AcpStream, Event, SessionOptions, StreamEvent, protocol::schema::v1 as acp};
 use octarium_domain::{
     ConversationState,
     session::{activity::ActivityState, conversation::ConversationPhase, message::ContentBlock},
@@ -39,11 +40,9 @@ fn installed_codex_acp_updates_the_existing_domain_stream() {
                     started = true;
                     state.apply(event);
                 }
-                StreamEvent::ImportedHistoryEntry(entry) => {
-                    state.apply(octarium_domain::session::event::SessionEvent::EntryAppended {
-                        entry: *entry,
-                    })
-                }
+                StreamEvent::ImportedHistoryEntry(entry) => state.apply(
+                    octarium_domain::session::event::SessionEvent::EntryAppended { entry: *entry },
+                ),
                 StreamEvent::Source(Event::PromptFinished { result: Ok(_), .. }) => finished = true,
                 StreamEvent::Source(Event::PromptFinished {
                     result: Err(error), ..

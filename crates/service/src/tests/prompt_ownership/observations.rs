@@ -123,16 +123,14 @@ fn routed_startup_observations_cannot_hide_history_or_cross_generation() {
                 let key = open_and_attach(&mut h, "observation-source-fences");
                 let generation = h.worker.attached_generation(&key).unwrap();
                 let before = h.command_count("prompt");
-                h.trace
-                    .lock()
-                    .unwrap()
-                    .neutral_events
-                    .push(octarium_agent_protocol::AgentEnvelope {
+                h.trace.lock().unwrap().neutral_events.push(
+                    octarium_agent_protocol::AgentEnvelope {
                         observation: octarium_agent_protocol::AgentObservation::synthetic(),
                         session_id: key.session.clone(),
                         generation: generation + u64::from(foreign),
                         kind: octarium_agent_protocol::AgentEvent::Session(observation(kind)),
-                    });
+                    },
+                );
                 if history_changes {
                     let request = h
                         .worker

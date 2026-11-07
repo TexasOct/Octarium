@@ -495,13 +495,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
                 if !self.state.runtime_intents[id].diagnostic_published {
                     let error = BackendError::new(ErrorCode::WorkerFailed, message.clone());
-                    match self
-                        .inner
-                        .hub
-                        .publish(|_| octarium_api::events::BackendEvent::Diagnostic {
+                    match self.inner.hub.publish(|_| {
+                        octarium_api::events::BackendEvent::Diagnostic {
                             resource: octarium_api::identity::ResourceKey::Session(key.clone()),
                             error,
-                        }) {
+                        }
+                    }) {
                         Ok(_) => {
                             self.state
                                 .runtime_intents

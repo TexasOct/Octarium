@@ -1,51 +1,52 @@
-# Desktop composition
+# Client UI and daemon composition
 
 [Code index](../README.md) · [Documentation](../../README.md)
 
-[Startup flow](../flows.md#启动与依赖注入) · [Workspace flow](../flows.md#工作区选择与显式关闭) · [Scoped verification](../verification.md#启动与工作区)
-
-This branch follows desktop launch into the retained application, shell and
-workspace views. Read the package that owns the change, then follow its contract
-and test links; this index adds no behavioral requirements.
+This route follows the client UI into the retained application and its daemon
+connection. `octarium-desktop` and the shared `builtin-agents` crate have been
+removed; the directory name of this index is retained for existing links.
 
 ## Choose an owner
 
-| Task trigger | Start here | Boundary |
+| Task | Owner | Boundary |
 | --- | --- | --- |
-| Process launch, concrete local Backend adapters, startup stores, native resource construction | [octarium-desktop](../../../apps/octarium-desktop/README.md) | Executable and concrete infrastructure composition |
-| Startup publication, retained workspace selection, cross-feature callbacks, native close or paired writer retirement | [ui-app](../../../crates/ui-app/README.md) | Application policy and retained feature ownership |
-| Pane chrome, drawer selection, resize behavior, floating notices or native titlebar options | [ui-shell](../../../crates/ui-shell/README.md) | Host-supplied views, labels and emitted actions |
-| Navigator rows, dock insertion/restore, Material tabs or exact mounted close targets | [ui-workspace](../../../crates/ui-workspace/README.md) | Neutral retained layout and navigation presentation |
+| UI launch, native window adapters, rendering, client preferences and drafts | [octarium-client](../../../apps/octarium-client/README.md) | No local execution fallback in the default graph |
+| Store ownership, product registration, sessions, filesystem, Git and PTY | [octarium-daemon](../../../apps/octarium-daemon/README.md) | Authenticated operations and daemon-owned execution resources |
+| Startup publication, selected/resident workspaces and close policy | [ui-app](../../../crates/ui-app/README.md) | Retained application policy |
+| Pane chrome, drawers, notices and native titlebar options | [ui-shell](../../../crates/ui-shell/README.md) | Host-supplied views and actions |
+| Navigation, Dock insertion/restoration and mounted close targets | [ui-workspace](../../../crates/ui-workspace/README.md) | Retained layout and navigation presentation |
 
-## Follow the composition path
+## Follow the production path
 
-1. [Desktop main](../../../apps/octarium-desktop/src/main.rs) enters
-   [bootstrap](../../../apps/octarium-desktop/src/composition/bootstrap.rs), which
-   initializes Kit and themes before opening the window.
-2. [Native composition](../../../apps/octarium-desktop/src/windows/native.rs)
-   captures [agent registration](../../../apps/octarium-desktop/src/agents/registration.rs) and supplies concrete resources to the [application launch seam](../../../crates/ui-app/src/launch.rs).
-3. [AppView](../../../crates/ui-app/src/app.rs) retains Shell and Settings, adopts
-   startup resources, and coordinates selected and resident workspace features.
-4. [ShellView](../../../crates/ui-shell/src/view.rs) mounts supplied slots;
-   [workspace navigation](../../../crates/ui-workspace/src/navigation.rs) emits
-   intents and [dock hosting](../../../crates/ui-workspace/src/dock.rs) retains views.
+1. [Client main](../../../apps/octarium-client/src/main.rs) initializes
+   [composition](../../../apps/octarium-client/src/composition.rs) and the UI kit.
+2. [Native composition](../../../apps/octarium-client/src/windows/native.rs) supplies
+   [RemoteStartup](../../../apps/octarium-client/src/app/startup/remote.rs) to the
+   [application launch seam](../../../crates/ui-app/src/launch.rs).
+3. The [headless IPC module](../../../apps/octarium-client/src/ipc.rs) connects to
+   the daemon, acquires the exact workspace key and publishes a fresh snapshot.
+4. [Daemon main](../../../apps/octarium-daemon/src/main.rs) composes
+   [product profiles](../../../apps/octarium-daemon/src/agents.rs),
+   [backend resources](../../../apps/octarium-daemon/src/backend.rs) and
+   [IPC dispatch](../../../apps/octarium-daemon/src/ipc.rs).
+5. [AppView](../../../crates/ui-app/src/app.rs) retains Shell and Settings and
+   coordinates selected/resident workspaces. [ShellView](../../../crates/ui-shell/src/view.rs)
+   mounts supplied slots; [navigation](../../../crates/ui-workspace/src/navigation.rs)
+   emits intents and [Dock hosting](../../../crates/ui-workspace/src/dock.rs) retains views.
 
-For generic window/panel hosting use the [framework facade](../../../crates/ui-framework/src/lib.rs).
-Feature internals continue through the [conversation](../conversation/README.md),
-[surfaces](../surfaces/README.md) and [core](../core/README.md) branches.
+Closing an observation does not stop daemon execution. Explicit session stop,
+terminal close, captured registry removal and daemon shutdown are separate
+operations. Client-only preference/draft writes never mutate backend storage.
+The explicit `legacy-test-support` client feature retains in-process fixtures;
+it is not an alternate production startup.
 
-## Authority and verification
+## Verification
 
-[Directory structure](../../spec/architecture/directory-structure.md) and
-[UI module guidelines](../../spec/ui/ui-module-guidelines.md) govern ownership.
-Some contracts retain earlier module names and historical verification receipts;
-the package pages link the current source entrypoints. The
-[current status](../../plans/current-status.md) records local B1–B5 acceptance;
-historical open gates describe their original increments. Remote plans and native
-OS acceptance retain their separate scopes.
+Use the package commands and source maps in the two app READMEs and the
+[root README](../../../README.md) for the final workspace gate. Real daemon tests
+own disposable stores, roots and child cleanup. Offline and virtual UI evidence
+is not native OS or real-provider acceptance.
 
-The [root README](../../../README.md) is command authority. Package pages give
-scoped forms and test entrypoints, not new test results. For GPUI implementation
-read the [GPUI Kit skill](../../../.agents/skills/gpui-kit/SKILL.md); for layout,
-styling, interaction states or UI review also read the
+Before GPUI implementation read the [Kit skill](../../../.agents/skills/gpui-kit/SKILL.md).
+For layout, styling, interaction states or UI review also read the
 [design guides skill](../../../.agents/skills/gpui-kit-design-guides/SKILL.md).

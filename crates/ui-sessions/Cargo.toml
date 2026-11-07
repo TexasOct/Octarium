@@ -31,14 +31,14 @@ octarium-ui-theme.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+anyhow.workspace                  = true
+gpui-kit                          = { workspace = true, features = ["test-support"] }
 octarium-agent-protocol.workspace = true
-anyhow.workspace    = true
-gpui-kit            = { workspace = true, features = ["test-support"] }
-octarium-host         = { workspace = true }
-octarium-service      = { workspace = true, features = ["test-support"] }
-octarium-sessions     = { workspace = true, features = ["test-support"] }
-octarium-store.workspace = true
-octarium-pi.workspace = true
-octarium-test-support = { workspace = true, features = ["ui"] }
-octarium-ui-message   = { workspace = true, features = ["test-support"] }
-tempfile.workspace  = true
+octarium-host                     = { workspace = true }
+octarium-pi                       = { workspace = true, features = ["test-support"] }
+octarium-service                  = { workspace = true, features = ["test-support"] }
+octarium-sessions                 = { workspace = true, features = ["test-support"] }
+octarium-store.workspace          = true
+octarium-test-support             = { workspace = true, features = ["ui"] }
+octarium-ui-message               = { workspace = true, features = ["test-support"] }
+tempfile.workspace                = true

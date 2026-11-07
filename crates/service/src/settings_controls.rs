@@ -1,0 +1,335 @@
+//! Composer settings projection shared by snapshot queries, events and fixtures.
+use octarium_api::{
+    ErrorCode,
+    commands::{SessionSettingsFence, SettingsChange, SettingsIntent, ThinkingChoice},
+    snapshots::{
+        InputCapabilities, SettingAction, SettingChoice, SettingConnection, SettingControl,
+        SettingsControls, SettingsSnapshot,
+    },
+};
+
+/// Resolve all capability and adapter policy before the client paints a slot.
+/// The backend still validates every returned action at command admission.
+pub fn project_settings_controls(
+    settings: &mut SettingsSnapshot,
+    capabilities: Option<InputCapabilities>,
+    conversation: Option<&octarium_domain::session::projection::ConversationState>,
+    key: &octarium_api::identity::SessionKey,
+    attached: bool,
+) {
+    let ready = !settings.pending
+        && settings.operation.is_none()
+        && !settings.catalog_loading
+        && !settings.failure.as_ref().is_some_and(|error| {
+            matches!(
+                error.code,
+                ErrorCode::SynchronizationFailed | ErrorCode::UnknownOutcome
+            )
+        });
+    let mut controls = SettingsControls::default();
+    if !settings.agents.is_empty() {
+        let choices = settings
+            .project
+            .as_ref()
+            .map(|project| {
+                settings
+                    .agents
+                    .iter()
+                    .map(|agent| {
+                        let mut choice = SettingChoice::new(
+                            format!("session-agent-option-{}", agent.key),
+                            &agent.name,
+                            SettingAction::NewAgentSession {
+                                project: project.clone(),
+                                agent: agent.key.clone(),
+                            },
+                        );
+                        choice.selected = settings.agent.as_ref() == Some(&agent.key);
+                        choice.enabled = agent.available && !choice.selected;
+                        choice.description = agent.unavailable_reason.clone();
+                        choice
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let value = settings
+            .agents
+            .iter()
+            .find(|agent| Some(&agent.key) == settings.agent.as_ref())
+            .map(|agent| agent.name.clone())
+            .or_else(|| settings.agent.clone())
+            .unwrap_or_default();
+        controls.agent = Some(SettingControl::new(
+            value,
+            settings.project.is_some(),
+            choices,
+        ));
+    }
+    if settings.session_settings_required && settings.confirmed_lease.is_none() {
+        let loading = settings.pending
+            || settings.operation.is_some()
+            || (attached && settings.failure.is_none());
+        let action = if attached {
+            SettingAction::Settings(SettingsIntent::Retry)
+        } else {
+            SettingAction::EnsureRuntime {
+                session: key.clone(),
+            }
+        };
+        controls.connect = Some(SettingConnection::new(
+            action,
+            !loading,
+            loading,
+            settings.failure.as_ref().map(|error| error.detail.clone()),
+        ));
+        settings.controls = controls;
+        return;
+    }
+    let facts = settings.session_settings.as_ref();
+    let capability = capabilities.unwrap_or_default();
+    let model_visible = facts.map_or(capability.model_switch, |facts| facts.model_available);
+    let off_only = settings.levels == [ThinkingChoice("off".into())]
+        && settings
+            .displayed()
+            .and_then(|selection| selection.selected_model.as_ref())
+            .is_some_and(|model| !model.reasoning);
+    let thinking_visible = facts.map_or(capability.thinking_levels && !off_only, |facts| {
+        facts.thinking_available
+    });
+    let action = |change: SettingsChange| {
+        let intent = match (facts, &settings.confirmed_lease) {
+            (Some(facts), Some(lease)) => SettingsIntent::Fenced {
+                fence: SessionSettingsFence::new(lease.clone(), facts.revision),
+                change,
+            },
+            _ => match change {
+                SettingsChange::Model(value) => SettingsIntent::Model(value),
+                SettingsChange::Thinking(value) => SettingsIntent::Thinking(value),
+                SettingsChange::Option(value) => SettingsIntent::Option(value),
+            },
+        };
+        SettingAction::Settings(intent)
+    };
+    if model_visible {
+        let selection = settings.displayed();
+        let historical_model = conversation.and_then(|state| {
+            Some(octarium_api::commands::ModelChoice {
+                provider: state.current_provider.clone()?,
+                id: state.current_model.clone()?,
+            })
+        });
+        let selected = selection
+            .and_then(|selection| selection.model.as_ref())
+            .or(settings.recorded_model.as_ref())
+            .or(historical_model.as_ref());
+        let metadata = selection.and_then(|selection| selection.selected_model.as_ref());
+        let advertised_value = selected.and_then(|pair| {
+            facts.and_then(|facts| {
+                facts
+                    .model_choices
+                    .iter()
+                    .find(|choice| choice.value == pair.id)
+            })
+        });
+        let value = advertised_value
+            .map(|choice| choice.label.clone())
+            .or_else(|| metadata.map(|model| model.name.clone()))
+            .or_else(|| {
+                selected.map(|pair| {
+                    settings
+                        .models
+                        .iter()
+                        .find(|model| model.identity == *pair)
+                        .map_or_else(|| pair.id.clone(), |model| model.name.clone())
+                })
+            })
+            .unwrap_or_default();
+        let choices = settings
+            .models
+            .iter()
+            .map(|model| {
+                let advertised = facts.and_then(|facts| {
+                    facts
+                        .model_choices
+                        .iter()
+                        .find(|choice| choice.value == model.identity.id)
+                });
+                let mut choice = SettingChoice::new(
+                    format!(
+                        "session-model-option-{}-{}-{}",
+                        model.identity.provider.len(),
+                        model.identity.provider,
+                        model.identity.id
+                    ),
+                    advertised.map_or(model.name.as_str(), |choice| choice.label.as_str()),
+                    action(SettingsChange::Model(model.identity.clone())),
+                );
+                choice.selected = selected == Some(&model.identity);
+                choice.group = facts.map_or_else(
+                    || Some(model.identity.provider.clone()),
+                    |_| advertised.and_then(|choice| choice.group.clone()),
+                );
+                choice.description = advertised
+                    .and_then(|choice| choice.description.clone())
+                    .or_else(|| Some(model.identity.id.clone()));
+                choice.aria_label = Some(format!(
+                    "{} / {} ({})",
+                    model.identity.provider, model.name, model.identity.id
+                ));
+                choice
+            })
+            .collect();
+        let mut control = SettingControl::new(
+            value,
+            ready && (!settings.session_settings_required || settings.confirmed_lease.is_some()),
+            choices,
+        );
+        control.loading = settings.catalog_loading;
+        control.error = settings.catalog_error.clone();
+        control.description =
+            selected.map(|pair| format!("{} / {} ({})", pair.provider, control.value, pair.id));
+        controls.model = Some(control);
+    }
+    if thinking_visible {
+        let historical_thinking = conversation
+            .and_then(|state| state.current_thinking_level.as_ref())
+            .map(|value| ThinkingChoice(value.clone()));
+        let selected = settings
+            .displayed()
+            .and_then(|selection| selection.thinking.as_ref())
+            .or(historical_thinking.as_ref());
+        let advertised = |level: &ThinkingChoice| {
+            facts.and_then(|facts| {
+                facts
+                    .thinking_choices
+                    .iter()
+                    .find(|choice| choice.value == level.0)
+            })
+        };
+        let label = |level: &ThinkingChoice| {
+            advertised(level)
+                .map(|choice| choice.label.clone())
+                .or_else(|| known_level(&level.0).map(str::to_owned))
+                .unwrap_or_else(|| level.0.clone())
+        };
+        let model_matches = settings.levels_model.as_ref().is_some_and(|model| {
+            settings
+                .displayed()
+                .and_then(|selection| selection.model.as_ref())
+                == Some(model)
+        });
+        let enabled = ready
+            && facts.map_or(model_matches && !off_only, |_| {
+                settings.confirmed_lease.is_some()
+            });
+        let choices = settings
+            .levels
+            .iter()
+            .map(|level| {
+                let mut choice = SettingChoice::new(
+                    format!("session-thinking-option-{}", level.0),
+                    label(level),
+                    action(SettingsChange::Thinking(level.clone())),
+                );
+                choice.selected = selected == Some(level);
+                choice.enabled = facts.is_some() || known_level(&level.0).is_some();
+                choice.tooltip = advertised(level).and_then(|choice| choice.description.clone());
+                choice.group = advertised(level).and_then(|choice| choice.group.clone());
+                choice
+            })
+            .collect();
+        controls.thinking = Some(SettingControl::new(
+            selected.map(label).unwrap_or_default(),
+            enabled,
+            choices,
+        ));
+    }
+    if let Some(facts) = facts.filter(|facts| !facts.options.is_empty()) {
+        let choices = facts
+            .options
+            .iter()
+            .flat_map(|option| {
+                let action = &action;
+                let duplicate = facts
+                    .options
+                    .iter()
+                    .filter(|other| other.label == option.label)
+                    .count()
+                    > 1;
+                let group = if duplicate {
+                    format!("{} ({})", option.label, option.id)
+                } else {
+                    option.label.clone()
+                };
+                option.choices.iter().map(move |candidate| {
+                    let mut choice = SettingChoice::new(
+                        format!(
+                            "session-option-{}-{}-{}",
+                            option.id.len(),
+                            option.id,
+                            candidate.value
+                        ),
+                        &candidate.label,
+                        action(SettingsChange::Option(
+                            octarium_domain::session::settings::SessionOptionChange::new(
+                                &option.id,
+                                &candidate.value,
+                            ),
+                        )),
+                    );
+                    choice.group = Some(match &candidate.group {
+                        Some(subgroup) => format!("{group} / {subgroup}"),
+                        None => group.clone(),
+                    });
+                    choice.description = candidate
+                        .description
+                        .clone()
+                        .or_else(|| option.description.clone());
+                    choice.selected = candidate.value == option.current;
+                    choice
+                })
+            })
+            .collect();
+        controls.options = Some(SettingControl::new(
+            String::new(),
+            ready && settings.confirmed_lease.is_some(),
+            choices,
+        ));
+    }
+    if !settings.session_settings_required {
+        controls.refresh = Some(SettingsIntent::Refresh);
+    }
+    if settings.failure.is_some() || settings.catalog_error.is_some() {
+        controls.retry = Some(SettingConnection::new(
+            SettingAction::Settings(if settings.session_settings_required {
+                SettingsIntent::Retry
+            } else {
+                SettingsIntent::Refresh
+            }),
+            settings.operation.is_none() && !settings.pending,
+            settings.pending,
+            settings
+                .failure
+                .as_ref()
+                .map(|error| error.detail.clone())
+                .or_else(|| settings.catalog_error.clone()),
+        ));
+    }
+    settings.controls = controls;
+}
+
+#[cfg(test)]
+mod tests;
+
+fn known_level(level: &str) -> Option<&'static str> {
+    match level {
+        "off" => Some("Off"),
+        "minimal" => Some("Minimal"),
+        "low" => Some("Low"),
+        "medium" => Some("Medium"),
+        "high" => Some("High"),
+        "xhigh" => Some("Xhigh"),
+        "max" => Some("Max"),
+        _ => None,
+    }
+}

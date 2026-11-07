@@ -17,7 +17,7 @@ pub use resource::{
 pub use service::{
     DEFAULT_HISTORY_PREVIEW_BYTES, EditableText, FileConflict, FileFingerprint, FileImage,
     FileOperationError, LineEnding, MAX_IMAGE_BYTES, MAX_PREVIEW_BYTES, PreviewState,
-    WorkspaceError, WorkspaceNode, WorkspaceService, is_image_path,
+    WorkspaceError, WorkspaceNode, WorkspaceService, encode_line_endings, is_image_path,
 };
 pub use tree::{
     FileNode, FileNodeKind, FileNodeState, FilesTreeModel, FilesTreePath, TreeLoadRequest,

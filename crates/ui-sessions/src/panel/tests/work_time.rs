@@ -376,12 +376,12 @@ fn late_prompt_history_keeps_reply_below_user_on_the_first_frame(cx: &mut TestAp
             }
             .into(),
         );
-        source
-            .resource
-            .apply_session_event(octarium_domain::session::event::SessionEvent::Unknown {
+        source.resource.apply_session_event(
+            octarium_domain::session::event::SessionEvent::Unknown {
                 event_type: Some("session_state".into()),
                 raw: json!({"type":"session_state"}),
-            });
+            },
+        );
         source.publish(&resource, visual);
         activate(&panel, true, visual);
         draw(&panel, visual);

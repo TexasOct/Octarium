@@ -1,10 +1,7 @@
-//! Model trigger, catalog search and picker synchronization.
+//! Model slot: presentation and exact actions come from the backend inventory.
 use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div};
 
-use super::{
-    super::{Context, SessionPanel, Window},
-    PickerValue,
-};
+use super::super::{Context, SessionPanel, Window};
 use crate::{
     i18n::message::{MessageId, UiValue},
     theme::{self, MaterialTokens},
@@ -16,125 +13,40 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let Some(settings) = self.resource.read(cx).settings() else {
+        let Some(control) = self
+            .resource
+            .read(cx)
+            .settings()
+            .and_then(|settings| settings.controls.model.as_ref())
+        else {
             return div().into_any_element();
         };
-        if settings.session_settings_required && settings.confirmed_lease.is_none() {
-            return self.render_settings_connection(cx);
-        }
-        // The toolbar names the model; provider/ID remain in the full name and
-        // tooltip, and the retained picker still selects exact provider/ID pairs.
-        let (value, detail) =
-            if let Some(model) = settings.displayed().and_then(|s| s.selected_model.as_ref()) {
-                (
-                    model.name.clone(),
-                    format!(
-                        "{} / {} ({})",
-                        model.identity.provider, model.name, model.identity.id
-                    ),
-                )
-            } else if let Some(pair) = settings
-                .displayed()
-                .and_then(|s| s.model.as_ref())
-                .or(settings.recorded_model.as_ref())
-            {
-                let name = settings
-                    .models
-                    .iter()
-                    .find(|model| model.identity == *pair)
-                    .map_or_else(|| pair.id.clone(), |model| model.name.clone());
-                (
-                    name.clone(),
-                    format!("{} / {} ({})", pair.provider, name, pair.id),
-                )
-            } else {
-                match self
-                    .resource
-                    .read(cx)
-                    .conversation()
-                    .map(|c| (&c.current_provider, &c.current_model))
-                {
-                    Some((Some(provider), Some(id))) => {
-                        let name = settings
-                            .models
-                            .iter()
-                            .find(|model| {
-                                model.identity.provider == *provider && model.identity.id == *id
-                            })
-                            .map_or_else(|| id.clone(), |model| model.name.clone());
-                        (name.clone(), format!("{provider} / {name} ({id})"))
-                    }
-                    _ => {
-                        let unavailable = self.text(MessageId::SessionModelUnavailable);
-                        (unavailable.clone(), unavailable)
-                    }
-                }
-            };
+        let enabled = control.enabled && self.settings_eligible(cx);
+        let value = if control.value.is_empty() {
+            self.text(MessageId::SessionModelUnavailable)
+        } else {
+            control.value.clone()
+        };
+        let detail = control.description.clone().unwrap_or_else(|| value.clone());
         let label = self.locale.tr(
             MessageId::SessionModelSelect,
             &[("model", UiValue::Text(detail.clone()))],
         );
-        let loading = settings.catalog_loading;
-        let error = settings.catalog_error.clone();
-        let enabled = self.model_available(cx);
-        let selected = settings.displayed().and_then(|s| s.model.clone());
-        let models = settings.models.clone();
-        let empty: gpui_kit::SharedString = self
-            .text(if models.is_empty() {
-                MessageId::SessionModelsEmpty
-            } else {
-                MessageId::SessionModelsNoMatch
-            })
-            .into();
-        let choices: Vec<
-            octarium_component::picker::PickerChoice<PickerValue<octarium_api::commands::ModelChoice>>,
-        > = models
+        let empty = self.text(if control.choices.is_empty() {
+            MessageId::SessionModelsEmpty
+        } else {
+            MessageId::SessionModelsNoMatch
+        });
+        let choices = super::choices(control, enabled);
+        let selected = control
+            .choices
             .iter()
-            .map(|model| {
-                let mut choice = octarium_component::picker::PickerChoice::new(
-                    format!(
-                        "session-model-option-{}-{}-{}",
-                        model.identity.provider.len(),
-                        model.identity.provider,
-                        model.identity.id
-                    ),
-                    PickerValue::new(model.identity.clone(), settings),
-                    model.name.clone(),
-                );
-                let advertised = settings.session_settings.as_ref().and_then(|facts| {
-                    facts
-                        .model_choices
-                        .iter()
-                        .find(|choice| choice.value == model.identity.id)
-                });
-                choice.detail = Some(
-                    advertised
-                        .and_then(|choice| choice.description.clone())
-                        .unwrap_or_else(|| model.identity.id.clone())
-                        .into(),
-                );
-                choice.aria_label = Some(
-                    format!(
-                        "{} / {} ({})",
-                        model.identity.provider, model.name, model.identity.id
-                    )
-                    .into(),
-                );
-                choice.group = if settings.session_settings.is_some() {
-                    advertised
-                        .and_then(|choice| choice.group.clone())
-                        .map(Into::into)
-                } else {
-                    Some(model.identity.provider.clone().into())
-                };
-                choice.checked = selected.as_ref() == Some(&model.identity);
-                choice.disabled = !enabled;
-                choice
-            })
-            .collect();
-        let selected = selected.map(|value| PickerValue::new(value, settings));
+            .find(|choice| choice.selected)
+            .map(|choice| choice.action.clone());
+        let loading = control.loading;
+        let error = control.error.clone();
         self.model_picker.update(cx, |picker, cx| {
-            picker.sync(choices, selected, enabled, empty, window, cx)
+            picker.sync(choices, selected, enabled, empty.into(), window, cx)
         });
         let status: Option<octarium_component::picker::PickerStatus> = if loading {
             let text = self.text(MessageId::SessionSettingsLoading);

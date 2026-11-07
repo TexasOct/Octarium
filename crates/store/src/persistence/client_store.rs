@@ -215,10 +215,15 @@ impl From<MigrationError> for ClientPreferenceError {
 /// validated against it. A write applies the change to a fully loaded,
 /// validated document, so a partial or invalid file is never overwritten with
 /// fabricated defaults.
+mod remote;
+
 #[derive(Clone, Debug)]
 pub struct ClientPreferenceStore {
     paths: SplitStorePaths,
     generation: String,
+    /// A detached client document uses daemon readback for validation only.
+    /// It never opens the backend generation or its activation manifest.
+    remote: Option<remote::RemoteClientStore>,
 }
 
 impl ClientPreferenceStore {
@@ -242,27 +247,47 @@ impl ClientPreferenceStore {
         if std::time::Instant::now() >= captured.deadline {
             return Err(refuse("Original client removal deadline exceeded".into()));
         }
-        // No adapter lock while holding split-store ownership.
-        let activation = super::load_activation(&self.paths)
-            .map_err(|e| refuse(e.to_string()))?
-            .ok_or_else(|| refuse("No active generation".into()))?;
-        if activation.generation != captured.authority.generation
-            || activation.backend_id != captured.authority.backend_id
-        {
-            return Err(refuse("Original client registry generation changed".into()));
-        }
-        let backend = self.read_backend().map_err(|e| refuse(e.to_string()))?;
         let expected = &captured.authority;
-        if backend.backend_id != expected.backend_id
-            || backend.generation != expected.generation
-            || backend.revision != expected.revision
-            || backend.projects != expected.projects
-            || backend.workspaces != expected.workspaces
-        {
-            return Err(refuse(
-                "Original client removal registry authority changed".into(),
-            ));
-        }
+        // A detached client compares the daemon's captured authority, never a
+        // local activation manifest or a synthesized revision-zero projection.
+        let backend = if let Some(remote) = &self.remote {
+            let read = remote.removal_authority.as_ref().ok_or_else(|| {
+                refuse("remote removal requires daemon-captured registry authority".into())
+            })?;
+            let current = read().map_err(refuse)?;
+            if &current != expected {
+                return Err(refuse(
+                    "Original client removal registry authority changed".into(),
+                ));
+            }
+            let mut projection = BackendStateV1::new(self.generation.clone(), current.backend_id);
+            projection.revision = current.revision;
+            projection.projects = current.projects;
+            projection.workspaces = current.workspaces;
+            projection
+        } else {
+            // No adapter lock while holding split-store ownership.
+            let activation = super::load_activation(&self.paths)
+                .map_err(|e| refuse(e.to_string()))?
+                .ok_or_else(|| refuse("No active generation".into()))?;
+            if activation.generation != expected.generation
+                || activation.backend_id != expected.backend_id
+            {
+                return Err(refuse("Original client registry generation changed".into()));
+            }
+            let backend = self.read_backend().map_err(|e| refuse(e.to_string()))?;
+            if backend.backend_id != expected.backend_id
+                || backend.generation != expected.generation
+                || backend.revision != expected.revision
+                || backend.projects != expected.projects
+                || backend.workspaces != expected.workspaces
+            {
+                return Err(refuse(
+                    "Original client removal registry authority changed".into(),
+                ));
+            }
+            backend
+        };
         let removal = &captured.removal;
         let ids: std::collections::HashSet<_> = removal.workspaces.iter().collect();
         if removal.backend_id != backend.backend_id
@@ -323,6 +348,7 @@ impl ClientPreferenceStore {
         Self {
             paths,
             generation: generation.into(),
+            remote: None,
         }
     }
 
@@ -331,7 +357,10 @@ impl ClientPreferenceStore {
     }
 
     pub fn client_state_path(&self) -> std::path::PathBuf {
-        self.paths.client_state_path(&self.generation)
+        self.remote.as_ref().map_or_else(
+            || self.paths.client_state_path(&self.generation),
+            |remote| remote.path.clone(),
+        )
     }
 
     /// Load and validate the activated client preferences.
@@ -410,6 +439,11 @@ impl ClientPreferenceStore {
         path: impl AsRef<Path>,
         language_id: Option<String>,
     ) -> Result<FileLanguagePatch, ClientPreferenceError> {
+        if self.remote.is_some() {
+            return Err(ClientPreferenceError::Encoding(
+                "detached file language preferences require daemon identity resolution".into(),
+            ));
+        }
         let (_, backend) = self.read_validated_pair()?;
         validate_file_root(&backend, workspace, service)?;
         let path = path.as_ref();
@@ -430,6 +464,47 @@ impl ClientPreferenceStore {
             workspace_id: workspace.clone(),
             file_id,
             project_id: backend.workspaces[workspace].project_id.clone(),
+            language_id,
+        })
+    }
+
+    /// Validate an override on a background worker using only daemon authority.
+    /// No local workspace service or filesystem path is opened by this method.
+    pub fn remote_file_language_patch(
+        &self,
+        workspace: &WorkspaceId,
+        path: impl AsRef<Path>,
+        language_id: Option<String>,
+    ) -> Result<FileLanguagePatch, ClientPreferenceError> {
+        let remote = self.remote.as_ref().ok_or_else(|| {
+            ClientPreferenceError::Encoding(
+                "daemon identity resolution requires a detached client store".into(),
+            )
+        })?;
+        let (_, backend) = self.read_validated_pair()?;
+        let definition = backend
+            .workspaces
+            .get(workspace)
+            .ok_or(ClientStateError::FileLanguageWithoutWorkspace)?;
+        let path = path.as_ref();
+        let candidate = if path.is_absolute() {
+            WorkspaceFileId::from_absolute_path(path)
+        } else {
+            WorkspaceFileId::new(path)
+        }
+        .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
+        let resolve = remote.file_identity.as_ref().ok_or_else(|| {
+            ClientPreferenceError::Encoding("daemon file identity resolver is unavailable".into())
+        })?;
+        let file_id = resolve(workspace, &candidate).map_err(ClientPreferenceError::Encoding)?;
+        let mut checked = FileLanguageOverrides::default();
+        checked
+            .set(file_id.clone(), language_id.clone())
+            .map_err(ClientPreferenceError::Encoding)?;
+        Ok(FileLanguagePatch {
+            workspace_id: workspace.clone(),
+            file_id,
+            project_id: definition.project_id.clone(),
             language_id,
         })
     }
@@ -519,17 +594,30 @@ impl ClientPreferenceStore {
                 .projects
                 .get(&definition.project_id)
                 .ok_or(ClientStateError::FileLanguageWithoutWorkspace)?;
-            let service = crate::files::WorkspaceService::for_workspace(
-                project.id.as_path(),
-                patch.workspace_id.clone(),
-            )
-            .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
-            validate_file_root(&backend, &patch.workspace_id, &service)?;
-            let resolved = service
-                .editor_file_id(&patch.file_id)
-                .map_err(|error| ClientPreferenceError::Encoding(format!("{error:?}")))?;
-            if resolved != patch.file_id {
-                return Err(ClientStateError::WorkspaceKeyMismatch.into());
+            if self.remote.is_none() {
+                let service = crate::files::WorkspaceService::for_workspace(
+                    project.id.as_path(),
+                    patch.workspace_id.clone(),
+                )
+                .map_err(|error| ClientPreferenceError::Encoding(error.to_string()))?;
+                validate_file_root(&backend, &patch.workspace_id, &service)?;
+                let resolved = service
+                    .editor_file_id(&patch.file_id)
+                    .map_err(|error| ClientPreferenceError::Encoding(format!("{error:?}")))?;
+                if resolved != patch.file_id {
+                    return Err(ClientStateError::WorkspaceKeyMismatch.into());
+                }
+            } else if let Some(remote) = &self.remote {
+                let resolve = remote.file_identity.as_ref().ok_or_else(|| {
+                    ClientPreferenceError::Encoding(
+                        "daemon file identity resolver is unavailable".into(),
+                    )
+                })?;
+                let resolved = resolve(&patch.workspace_id, &patch.file_id)
+                    .map_err(ClientPreferenceError::Encoding)?;
+                if resolved != patch.file_id {
+                    return Err(ClientStateError::WorkspaceKeyMismatch.into());
+                }
             }
             let entry = client
                 .backends
@@ -597,6 +685,12 @@ impl ClientPreferenceStore {
                         }
                         Some(_) => return Err(ClientStateError::WorkspaceKeyMismatch.into()),
                         None => {
+                            if self.remote.is_some() {
+                                return Err(ClientPreferenceError::Encoding(
+                                    "snapshot session membership must be admitted by the daemon"
+                                        .into(),
+                                ));
+                            }
                             let current = authority.as_ref().is_some_and(|captured| {
                                 captured.backend_id == original_backend.backend_id
                                     && captured.generation == original_backend.generation
@@ -646,6 +740,7 @@ impl ClientPreferenceStore {
         }
         client.validate_against_registry(&backend)?;
         if backend != original_backend {
+            debug_assert!(self.remote.is_none());
             // Additive session ownership keeps the previous client document
             // valid. Publish ownership first so either side of the subsequent
             // atomic client replacement remains a valid pair after a crash.
@@ -676,6 +771,9 @@ impl ClientPreferenceStore {
     }
 
     fn read_backend(&self) -> Result<BackendStateV1, ClientPreferenceError> {
+        if let Some(remote) = &self.remote {
+            return remote.registry_projection(&self.generation);
+        }
         let path = self.paths.backend_state_path(&self.generation);
         if !path.exists() {
             return Err(ClientPreferenceError::NotActivated);

@@ -21,7 +21,7 @@ Accepted decisions that this crate implements are recorded in the
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium/1`, compatibility predicate | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
+| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium/2`, compatibility predicate | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
 | [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
 | [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
 | [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../research/remote-contracts.md) |

@@ -3,11 +3,21 @@
 Octarium is a desktop UI for local coding-agent sessions. Run it from the workspace root:
 
 ```sh
+cargo build --locked -p octarium-client -p octarium-daemon -p octarium-supervisor \
+  --bin octarium-ui --bin octarium-daemon --bin octarium-supervisor
 cargo run --locked --bin octarium-ui
 ```
 
-The workspace defaults to `apps/octarium-desktop`, which owns the launch binary and
-the window/native launch wiring. The platform native width checks are
+The workspace defaults to `apps/octarium-client`, which owns `octarium-ui`,
+native window wiring, rendering and client-only preferences/drafts. The adjacent
+`octarium-daemon` owns backend storage, agent products, sessions, workspace files,
+Git and PTYs. Development startup uses the unified daemon manager and adjacent
+`octarium-supervisor` to start the local daemon on demand, including after a
+refused stale socket. Control and workspace reconnections share that authority;
+failed business operations are never replayed. The supervisor survives UI exit,
+but is not yet a login service or safe update controller. Explicit external
+connections are attach-only. Remote management is deferred. There is no separate
+`octarium-desktop` or `builtin-agents` crate. The platform native width checks are
 `octarium-ui-theme`'s `harness = false` targets `native_markdown_width` and
 `native_input_width` in `crates/ui-theme/tests/`. Feature crates own the GPUI views
 and application composition: `octarium-ui-app`, `octarium-ui-shell`,
@@ -24,10 +34,12 @@ editor highlight adapter. UI architecture checks live in
 The other libraries own the capabilities used by the UI:
 
 - `octarium-domain`: session projections, workspace identities, and persisted appearance identities.
-- [`octarium-agent-protocol`](crates/agent-protocol/README.md): neutral profile, registry/factory, runtime, catalog and optional feature ports. Desktop injects Pi and Codex registrations; Backend owns project defaults, immutable session bindings and implementation dispatch. Backend/UI production graphs exclude concrete adapters.
+- [`octarium-agent-protocol`](crates/agent-protocol/README.md): neutral profile, registry/factory, runtime, catalog and optional feature ports. The daemon composes Pi, Codex and ACP products; shared business libraries and the normal client graph exclude concrete adapters.
 - `octarium-pi`: Pi protocol, subprocess I/O, saved history, and offline SDK discovery.
 - [`octarium-codex`](crates/codex/README.md): native App Server adapter, selectable through the project agent-first picker. Opaque native identity, public resume/history and fixture coverage exist; real-provider parity and native Desktop acceptance remain open.
-- `octarium-backend`: local file services, retained session state, persistence, workspace policy, and service construction.
+- [`octarium-daemon`](apps/octarium-daemon/README.md): authenticated IPC, store ownership and execution resources; `octarium-host`, `octarium-service`, `octarium-sessions` and `octarium-store` provide the underlying headless mechanisms.
+- [`octarium-daemon-manager`](crates/daemon-manager/README.md) and [`octarium-supervisor`](apps/octarium-supervisor/README.md): unified local lifecycle, process ownership, backend binding and bounded crash recovery; no remote management or unsafe automatic updates.
+- [`octarium-client`](apps/octarium-client/README.md): native UI plus a separately buildable headless IPC client. The default graph excludes local backend/agent/process executors; old in-process fixtures require `legacy-test-support`.
 - `octarium-i18n`: typed messages and embedded Fluent catalogs.
 - [`octarium-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; injected into Desktop/Pi/Backend/UI owners. The [logging task is archived](.archive/unified-client-logging/archive-note.md) with logging-only acceptance and separate whole-product/native limits.
 
@@ -69,7 +81,8 @@ Tests stay serial through `--test-threads=1`.
 Offline commands require the locked dependencies in the Cargo cache. SDK discovery tests require Node, either on `PATH` or selected with `OCTARIUM_NODE_PATH`. UI acceptance tests use GPUI virtual windows; native OS interaction requires separate verification.
 
 Build internal macOS arm64 `.app`/`.dmg` and Linux x86_64 `.deb`/`.AppImage` with
-`python3 packaging/distribute.py` on the native target. Packages contain Octarium only;
+`python3 packaging/distribute.py` on the native target. Packages contain
+`octarium-ui` and its adjacent `octarium-daemon` and `octarium-supervisor` companions;
 users supply compatible Node, Pi agent newer than 1.2.0, and plugins. See the
 [packaging runbook](docs/plans/desktop-distribution/packaging.md) for prerequisites,
 manual upgrades, signing, artifact CI and outstanding native acceptance. Formal

@@ -1,10 +1,7 @@
 //! Native Codex App Server implementation of the neutral agent ports.
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
-use octarium_agent_protocol::{
-    AgentCapabilities, AgentFactory, AgentIdentity, AgentKey, AgentProfile, AgentRegistration,
-    AgentRuntimeHost, AgentVersion, Capability,
-};
+use octarium_agent_protocol::{AgentCapabilities, Capability};
 
 mod catalog;
 mod content;
@@ -13,6 +10,7 @@ mod runtime;
 mod storage;
 mod tools;
 
+pub use catalog::CodexCatalog;
 pub use runtime::CodexHost;
 
 pub const KEY: &str = "codex";
@@ -26,6 +24,7 @@ pub struct CodexConfig {
     pub(crate) native_home: Option<PathBuf>,
     pub(crate) workspace_write: bool,
 }
+
 impl Default for CodexConfig {
     fn default() -> Self {
         Self {
@@ -76,29 +75,4 @@ pub(crate) fn capabilities() -> AgentCapabilities {
         .with(Capability::SessionRename)
         .with(Capability::OfflineModelCatalog)
         .with(Capability::ExtensionUi)
-}
-
-struct CodexProfile;
-impl AgentProfile for CodexProfile {
-    fn identity(&self) -> AgentIdentity {
-        AgentIdentity {
-            key: AgentKey::new(KEY),
-            display_name: "Codex".into(),
-            version: AgentVersion::default(),
-        }
-    }
-    fn capabilities(&self) -> AgentCapabilities {
-        capabilities()
-    }
-}
-struct Factory(CodexConfig);
-impl AgentFactory for Factory {
-    fn host(&self) -> Box<dyn AgentRuntimeHost> {
-        Box::new(CodexHost::new(self.0.clone()))
-    }
-}
-
-pub fn registration(config: CodexConfig) -> AgentRegistration {
-    AgentRegistration::new(Arc::new(CodexProfile), Arc::new(Factory(config.clone())))
-        .with_catalog(Arc::new(catalog::CodexCatalog(config)))
 }

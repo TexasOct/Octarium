@@ -77,6 +77,10 @@ pub struct Hello {
     pub client: ClientIdentity,
     /// Limits the client is willing to honor.
     pub limits: Limits,
+    /// User token read from the daemon's private runtime directory. `None`
+    /// only describes a peer that has no credential; the daemon refuses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
 }
 
 impl Hello {

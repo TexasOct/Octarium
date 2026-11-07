@@ -12,7 +12,8 @@
    Git surfaces are an unregistered style kit mirroring the feat/git-files-ui
    worktree; no drawer tab, scene, context trigger or URL route is registered.
    Adoption policy: behavior follows current implementation, visual style follows
-   this preview. See docs/plans/10-30-modern-ui-adoption/README.md. */
+   this preview. See docs/plans/11-06-nsh-ui-migration/README.md for the merged
+   NSH and responsive desktop/tablet/mobile plan. */
 :root {
   color-scheme: dark;
   /* Rex-inspired warm graphite; Octarium keeps its blue focus and UI typography.
@@ -23,6 +24,7 @@
   --text: #f0f1ef; --body: #d6d9d7; --muted: #b2b7b4; --quiet: #a3a9a6;
   --shell-muted: #b2b7b4; --shell-quiet: #a3a9a6;
   --line: #3b4145; --soft-line: #2a2f32; --input-line: #555d61;
+  --window-edge: #383e42;
   --accent: #9bbfe0; --accent-surface: #273b46; --accent-border: #4f6a7c; --focus: #9bbfe0;
   --on-accent: #14232c; --success: #9bc79d; --success-surface: #253b2b; --danger: #ff9993;
   --warning: #e0b25a;
@@ -44,10 +46,11 @@
   /* Native select arrows differ by platform; one quiet chevron matches the icon set. */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aeaeb2' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E");
   --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s6: 1.5rem; --s8: 2rem;
-  --r-small: .375rem; --r-medium: .5rem; --r-large: .75rem;
+  --r-small: .375rem; --r-medium: .5rem; --r-large: .8rem;
   --nav-width: clamp(12rem, 12.7vw, 17.5rem);
   --inspector-width: clamp(14rem, 16.4vw, 21rem);
   --header-height: 2.75rem; --tab-height: 2.5rem; --pane-inset: clamp(1rem, 1.5vw, 1.9rem);
+  --card-gap: .4rem;
   --reading-width: 52rem;
   --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --file-font: ui-monospace, "SFMono-Regular", Menlo, monospace;
@@ -56,22 +59,23 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --shell: #eceeec;
-  --canvas: #d8dedb; --sidebar: var(--shell); --surface: #fbfcfb;
-  --chrome: #f7f9f8; --inset: #f0f2f1; --raised: #e3e7e5; --hover: #e9eceb;
-  --text: #1d1f1e; --body: #3a3d3b; --muted: #616664; --quiet: #676c6a;
-  --shell-muted: #616664; --shell-quiet: #676c6a;
-  --line: #d6dbd8; --soft-line: #e2e6e4; --input-line: #c3cac6;
-  --accent: #0066cc; --accent-surface: #e5f0ff; --accent-border: #a8c9ef; --focus: #007aff;
-  --on-accent: #ffffff; --success: #226a34; --success-surface: #e7f3ea; --danger: #b93830;
+  --shell: #eeece7;
+  --canvas: #dad6ca; --sidebar: var(--shell); --surface: #fcfbf7;
+  --chrome: #f8f7f2; --inset: #f1efe8; --raised: #e6e3da; --hover: #ebe8df;
+  --text: #1d1e1b; --body: #3b3d38; --muted: #5f635c; --quiet: #666a63;
+  --shell-muted: #5f635c; --shell-quiet: #666a63;
+  --line: #d8d5ca; --soft-line: #e6e3d9; --input-line: #c6c3b8;
+  --window-edge: #cecbc0;
+  --accent: #0a5ca8; --accent-surface: #e8eef4; --accent-border: #a9c2d8; --focus: #0a5ca8;
+  --on-accent: #ffffff; --success: #1f6a3a; --success-surface: #e7f1e8; --danger: #b03a30;
   --warning: #8a5a00;
-  --danger-surface: #fce9e7; --scrim: #00000050;
-  --message-surface: #f0f2f2; --message-border: #dfe4e2;
-  --composer-surface: #ffffff;
-  --composer-border: #ccd3d0;
-  --composer-shadow: 0 .3rem 1rem rgb(20 32 26 / .05);
-  --overlay-surface: #f9fbfa;
-  --workspace-shadow: 0 2rem 6rem rgb(20 32 26 / .18), 0 .35rem 1.4rem rgb(20 32 26 / .10);
+  --danger-surface: #fbe9e6; --scrim: #00000050;
+  --message-surface: #f0ece1; --message-border: #e0dbcd;
+  --composer-surface: #fffefb;
+  --composer-border: #ccc8bc;
+  --composer-shadow: 0 .3rem 1rem rgb(40 36 24 / .05);
+  --overlay-surface: #faf9f4;
+  --workspace-shadow: 0 2rem 6rem rgb(40 36 24 / .18), 0 .35rem 1.4rem rgb(40 36 24 / .10);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23636366' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E");
 }
 /* Browser simulation of GPUI's whole-window backing, not per-pane glass.
@@ -87,8 +91,8 @@
 }
 :root[data-theme="light"][data-effective-material="transparent"],
 :root[data-theme="light"][data-effective-material="blurred"] {
-  --shell: rgb(236 240 238 / var(--material-opacity));
-  --surface: rgb(251 252 251 / .94);
+  --shell: rgb(238 236 231 / var(--material-opacity));
+  --surface: rgb(252 251 247 / .94);
   --shell-muted: #222725; --shell-quiet: #222725;
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -110,7 +114,7 @@ button:not(:disabled):active { background: var(--raised); }
 ::selection { background: var(--accent-surface); color: var(--text); }
 svg.icon { width: 1.15rem; height: 1.15rem; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .mono, code, kbd { font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace; }
-code { color: var(--code); font-size: .93em; overflow-wrap: anywhere; }
+code { color: var(--code); font-size: .88em; background: var(--inset); border-radius: .28rem; padding: .08em .34em; overflow-wrap: anywhere; }
 kbd { color: var(--quiet); font-size: .78rem; }
 .icon-button { width: 2rem; height: 2rem; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-small); color: var(--muted); flex-shrink: 0; }
 .icon-button:hover { background: var(--hover); color: var(--text); }
@@ -118,7 +122,7 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .label-button:hover { background: var(--hover); }
 .primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .primary:hover { background: var(--accent); filter: brightness(1.05); }
-.application { height: calc(100dvh - 2.4rem); min-height: 32rem; margin: 1.2rem; display: grid; grid-template: var(--header-height) minmax(0, 1fr) / var(--nav-width) minmax(0, 1fr) var(--inspector-width); overflow: hidden; background: var(--shell); border: 0; border-radius: .875rem; box-shadow: var(--workspace-shadow); -webkit-backdrop-filter: blur(var(--window-blur)); backdrop-filter: blur(var(--window-blur)); }
+.application { height: calc(100dvh - 2.4rem); min-height: 32rem; margin: 1.2rem; display: grid; grid-template: var(--header-height) minmax(0, 1fr) / var(--nav-width) minmax(0, 1fr) var(--inspector-width); overflow: hidden; background: var(--shell); border: 1px solid var(--window-edge); border-radius: .875rem; box-shadow: var(--workspace-shadow); -webkit-backdrop-filter: blur(var(--window-blur)); backdrop-filter: blur(var(--window-blur)); }
 /* The adjustable shell needs stronger secondary text at 50% opacity;
    reading surfaces retain the quieter content hierarchy. */
 .titlebar, .sidebar { --muted: var(--shell-muted); --quiet: var(--shell-quiet); }
@@ -182,10 +186,9 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .settings-button:hover { color: var(--text); }
 /* One merged workspace owns the reading surface, outer frame and corners.
    Adjacent panes draw a single separator, never a gutter or nested frame. */
-.workspace-card { grid-column: 2 / 4; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) var(--inspector-width); gap: 0; margin: 0; min-height: 0; min-width: 0; position: relative; background: var(--surface); border: 0; border-radius: 0; overflow: hidden; }
-.workspace-area { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; min-height: 0; min-width: 0; background: transparent; overflow: hidden; }
-.conversation-pane { display: grid; grid-template-rows: var(--tab-height) minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: transparent; overflow: hidden; }
-.conversation-pane + .conversation-pane { border-left: 1px solid var(--soft-line); }
+.workspace-card { grid-column: 2 / 4; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) var(--inspector-width); gap: var(--card-gap); margin: 0; padding: var(--card-gap); min-height: 0; min-width: 0; position: relative; background: transparent; border: 0; border-radius: 0; overflow: hidden; }
+.workspace-area { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--card-gap); min-height: 0; min-width: 0; background: transparent; overflow: hidden; }
+.conversation-pane { display: grid; grid-template-rows: var(--tab-height) minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-large); overflow: hidden; }
 .transcript:focus-visible { outline-offset: -3px; }
 .pane-header { display: flex; align-items: center; gap: .2rem; padding: 0 .35rem 0 var(--pane-inset); background: transparent; min-width: 0; }
 .tabs { display: flex; gap: .15rem; flex: 1; min-width: 0; overflow: auto; scrollbar-width: none; padding: .1rem; }
@@ -197,10 +200,19 @@ kbd { color: var(--quiet); font-size: .78rem; }
 .tab .status-dot { width: .35rem; height: .35rem; }
 .tab:not([aria-selected="true"]) .status-dot { background: var(--quiet); }
 .transcript { overflow: auto; min-height: 0; scrollbar-gutter: stable; }
-.messages { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 1.45rem var(--pane-inset) 1.2rem; color: var(--body); font-size: .95rem; line-height: 1.82; }
+.messages { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 1.45rem var(--pane-inset) 1.2rem; color: var(--body); font-size: 1rem; line-height: 1.85; }
 .messages > :first-child { margin-top: 0; }
+.messages h1, .scene-reading h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: -.022em; line-height: 1.45; margin: 2rem 0 .9rem; color: var(--text); }
+.messages h2, .scene-reading h2 { display: flex; align-items: center; gap: .55rem; font-size: 1.06rem; font-weight: 600; letter-spacing: -.01em; margin: 2rem 0 .85rem; color: var(--text); }
+.messages h2::before, .scene-reading h2::before { content: ""; flex: none; width: 3px; height: .95em; border-radius: 2px; background: var(--accent); }
+.messages h3 { font-size: .95rem; font-weight: 600; margin: 1.4rem 0 .6rem; color: var(--text); }
+.messages strong { color: var(--text); font-weight: 600; }
+.messages a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--accent-border); text-underline-offset: .18em; }
+.messages a:hover { text-decoration-color: var(--accent); }
+.messages blockquote { margin: 1.4rem 0; padding: .15rem 0 .15rem 1rem; border-left: 2px solid var(--accent-border); color: var(--muted); }
+.messages hr { border: 0; border-top: 1px solid var(--soft-line); margin: 2rem 0; }
 p { margin: 0 0 1.2rem; }
-.user-message { width: fit-content; max-width: 84%; margin: .2rem 0 1.9rem auto; background: var(--message-surface); border-radius: var(--r-large); padding: .9rem 1.1rem; color: var(--text); }
+.user-message { width: fit-content; max-width: 84%; margin: .2rem 0 1.9rem auto; background: var(--message-surface); border-radius: var(--r-large); padding: .9rem 1.1rem; color: var(--text); box-shadow: inset 0 0 0 1px var(--message-border); }
 .user-message p { margin: 0; }
 .attachment-message { max-width: 82%; padding: .6rem; }
 .attachment-caption { color: var(--muted); font-size: .78rem; display: flex; gap: .45rem; align-items: center; padding: .4rem .2rem .05rem; }
@@ -209,15 +221,22 @@ p { margin: 0 0 1.2rem; }
 .window-study-header { display: flex; align-items: center; height: 3rem; gap: 1.2rem; padding: 0 1rem; background: var(--chrome); }
 .window-study .study-note { display: flex; justify-content: space-between; padding: 1.2rem 1rem; font-size: .75rem; color: var(--quiet); }
 .activity { margin: 1.5rem 0; }
-.activity > summary { display: flex; align-items: center; gap: .55rem; list-style: none; padding: .45rem 0; color: var(--activity-text); border-radius: var(--r-small); font-size: .84rem; user-select: none; }
+.activity > summary { display: flex; align-items: center; gap: .55rem; list-style: none; margin-inline: -.5rem; padding: .45rem .5rem; color: var(--activity-text); border-radius: var(--r-small); font-size: .84rem; user-select: none; cursor: pointer; transition: background-color 120ms, color 120ms; }
 summary::-webkit-details-marker { display: none; }
+.activity > summary:hover { background: var(--hover); }
 .activity > summary:hover, .activity[open] > summary { color: var(--activity-title); }
 .activity > summary:hover .activity-count, .activity[open] > summary .activity-count { color: var(--activity-text); }
-.activity > summary .chevron { width: .9rem; height: .9rem; color: var(--activity-quiet); }
-.activity[open] > summary .chevron { transform: rotate(90deg); }
+.activity-mark { position: relative; display: inline-grid; place-items: center; width: .95rem; height: .95rem; flex: none; color: var(--activity-quiet); }
+.activity-mark .icon { grid-area: 1 / 1; width: .9rem; height: .9rem; transition: opacity 120ms ease; }
+.activity-mark .activity-chevron { opacity: 0; }
+.activity > summary:hover .activity-glyph, .activity[open] > summary .activity-glyph { opacity: 0; }
+.activity > summary:hover .activity-chevron-closed { opacity: 1; }
+.activity[open] > summary .activity-chevron-closed { opacity: 0; }
+.activity[open] > summary .activity-chevron-open { opacity: 1; }
 .activity-count { font-size: .77rem; color: var(--activity-quiet); margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tool-list { margin: .1rem 0 .4rem; }
-.tool-row { display: grid; grid-template-columns: 1.05rem minmax(0, 1fr) auto; align-items: center; column-gap: .55rem; padding: .42rem 0; font-size: .85rem; line-height: 1.55; }
+.tool-row { display: grid; grid-template-columns: 1.05rem minmax(0, 1fr) auto; align-items: center; column-gap: .55rem; margin-inline: -.5rem; padding: .42rem .5rem; border-radius: .35rem; font-size: .85rem; line-height: 1.55; transition: background-color 120ms; }
+.tool-row:hover { background: var(--hover); }
 .tool-row .icon { width: .9rem; height: .9rem; color: var(--activity-success); opacity: .75; }
 .tool-row .tool-command { color: var(--activity-text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-row .verb { color: var(--activity-quiet); margin-right: .4rem; }
@@ -230,7 +249,7 @@ summary::-webkit-details-marker { display: none; }
 .messages ul { padding-left: 1.4rem; margin: .45rem 0 1.35rem; }
 .messages li { padding-left: .2rem; margin: .5rem 0; }
 .messages li::marker { color: var(--quiet); }
-.working { display: flex; align-items: center; gap: .45rem; width: fit-content; margin: 1.1rem 0 .1rem; font-size: .78rem; color: var(--muted); }
+.working { display: flex; align-items: center; gap: .45rem; width: fit-content; margin: 1.15rem 0 .1rem; padding: .28rem .7rem .28rem .5rem; border-radius: 999px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--soft-line); font-size: .78rem; color: var(--muted); }
 .working time { font-variant-numeric: tabular-nums; color: inherit; }
 .working .spinner { width: .7rem; height: .7rem; }
 .working-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -265,7 +284,7 @@ summary::-webkit-details-marker { display: none; }
 .send-button .icon { width: 1rem; height: 1rem; }
 .attachments { padding: .2rem 1rem .65rem; font-size: .75rem; color: var(--accent); overflow-wrap: anywhere; }
 .composer-hint { font-size: .7rem; color: var(--quiet); margin: .35rem .55rem 0; display: flex; justify-content: space-between; }
-.inspector { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: transparent; border-left: 1px solid var(--soft-line); overflow: hidden; }
+.inspector { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-large); overflow: hidden; }
 .inspector-header { display: flex; align-items: center; height: var(--tab-height); flex-shrink: 0; padding: 0 .7rem; background: transparent; }
 .segmented { display: flex; gap: .15rem; padding: .2rem; border-radius: var(--r-medium); }
 .segmented button { display: flex; align-items: center; gap: .4rem; padding: .3rem .5rem; border-radius: var(--r-small); color: var(--muted); font-size: .85rem; }
@@ -276,7 +295,9 @@ summary::-webkit-details-marker { display: none; }
 #inspector-info { margin-left: auto; }
 .inspector-toolbar select { width: 100%; min-width: 0; background: transparent; color: var(--muted); border: 0; border-radius: .4rem; padding: .5rem .55rem; font-size: .84rem; }
 .inspector-body { display: flex; flex: 1; min-height: 0; overflow: auto; position: relative; }
-.empty-state { margin: auto; text-align: center; padding: 2rem 1rem; max-width: 18rem; }
+.empty-state { margin: auto; text-align: center; padding: 2rem 1rem; max-width: 18rem; position: relative; }
+.empty-state::before { content: ""; position: absolute; top: 1rem; left: 50%; width: 6.5rem; height: 6.5rem; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(circle, var(--accent-surface), transparent 70%); opacity: .75; pointer-events: none; }
+.empty-state > * { position: relative; }
 .empty-state > .icon { width: 2.6rem; height: 2.6rem; padding: 0; color: var(--quiet); margin-bottom: .9rem; }
 .empty-state h2 { font-size: .92rem; font-weight: 500; color: var(--text); margin: 0 0 .5rem; }
 .empty-state p { font-size: .82rem; color: var(--muted); line-height: 1.8; margin: 0; }
@@ -317,12 +338,11 @@ summary::-webkit-details-marker { display: none; }
   .application.nav-hidden, .application.nav-hidden.inspector-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
   .inspector { display: none; }
   .workspace-card { grid-template-columns: minmax(0, 1fr); }
-  .application.inspector-overlay .inspector { display: flex; position: absolute; right: 0; top: 0; bottom: 0; width: min(19rem, calc(100vw - 1rem)); z-index: 5; background: var(--inset); border-left: 1px solid var(--input-line); }
+  .application.inspector-overlay .inspector { display: flex; position: absolute; z-index: 5; inset: var(--card-gap) var(--card-gap) var(--card-gap) auto; width: min(19rem, calc(100vw - 1rem)); background: var(--inset); border: 1px solid var(--input-line); border-radius: var(--r-large); }
 }
 @media (max-width: 800px) {
   .workspace-area { grid-template-columns: minmax(0, 1fr); }
   .conversation-pane[data-mobile-hidden="true"] { display: none; }
-  .conversation-pane + .conversation-pane { border-left: 0; }
   .mobile-pane-switch { display: inline-flex; }
   .preview-label { display: none; }
 }
@@ -341,7 +361,9 @@ summary::-webkit-details-marker { display: none; }
   .breadcrumb .workspace-context { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title-actions { padding-inline: .4rem; gap: .1rem; }
   .attachment-message { max-width: 90%; }
-  .workspace-card { margin: 0; }
+  .workspace-card { margin: 0; padding: 0; gap: 0; }
+  .workspace-area { gap: 0; }
+  .application :is(.conversation-pane, .scene-page, .settings-page, .inspector) { border: 0; border-radius: 0; }
   .composer-wrap { padding: .6rem .75rem; }
   .composer-hint { font-size: .68rem; }
 }
@@ -350,13 +372,13 @@ summary::-webkit-details-marker { display: none; }
 .workspace-area.single-scene { grid-template-columns: minmax(0, 1fr); }
 .single-scene > .conversation-pane { display: none; }
 .scene-host { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: transparent; overflow: hidden; }
-.scene-page { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.scene-page { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-large); overflow: hidden; }
 .scene-header { height: var(--tab-height); flex-shrink: 0; padding: 0 1.1rem; display: flex; align-items: center; gap: .7rem; background: transparent; font-size: .85rem; }
 .scene-header h1 { font-size: inherit; font-weight: 500; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene-header .label-button { margin-left: auto; white-space: nowrap; }
 .scene-scroll { flex: 1; min-height: 0; overflow: auto; }
 .scene-reading { width: min(100%, var(--reading-width)); margin-inline: auto; padding: 2.2rem 2rem; font-size: 1rem; line-height: var(--reading-spacing, 1.85); }
-.scene-reading h2 { font-size: 1.15rem; font-weight: 550; margin: 1.6rem 0 .7rem; }
+
 .scene-reading p { margin: 0 0 1.2rem; }
 .scene-reading .user-message { max-width: 85%; margin-bottom: 2rem; }
 .scene-page > .composer-wrap { width: min(100%, var(--reading-width)); margin-inline: auto; }
@@ -416,7 +438,7 @@ summary::-webkit-details-marker { display: none; }
 .error-note { border-left: 2px solid var(--danger); padding: .2rem 0 .2rem 1.2rem; margin-block: 1.5rem; }
 .error-note h2 { margin-top: 0; }
 .error-note p:last-child { margin-bottom: 0; }
-.code-output { margin: 0; padding: 1rem; overflow: auto; font: .82rem/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--body); background: var(--activity-surface); }
+.code-output { margin: 0; padding: 1rem; overflow: auto; font: .82rem/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--body); background: var(--activity-surface); border: 1px solid var(--soft-line); border-radius: var(--r-medium); }
 .diff-add { display: block; color: var(--success); background: var(--success-surface); }
 .diff-remove { display: block; color: var(--danger); background: var(--danger-surface); }
 .queue-list { display: flex; flex-direction: column; gap: .35rem; max-height: min(25%, 10rem); overflow: auto; padding: .15rem .6rem .55rem; }
@@ -488,7 +510,7 @@ summary::-webkit-details-marker { display: none; }
 .settings-return { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .5rem .1rem; color: var(--muted); font-size: .88rem; text-align: left; border-radius: var(--r-small); }
 .settings-return:hover { color: var(--text); background: var(--hover); }
 .settings-return .icon { transform: rotate(180deg); }
-.settings-page { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; background: transparent; }
+.settings-page { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-large); }
 .settings-content { max-width: 48rem; width: 100%; margin-inline: auto; padding: 3rem 2.5rem; }
 .settings-intro { color: var(--muted); font-size: .9rem; line-height: 1.8; margin: 0 0 2rem; }
 .settings-content h2 { font-size: 1rem; font-weight: 550; margin: 0 0 1rem; }
@@ -857,11 +879,11 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
           </div>
           <p>我先找一下 macOS 窗口按钮和 header 的定位逻辑，把三色按钮在 header 内垂直居中，其他平台保持不变。</p>
           <details class="activity" open>
-            <summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>读取文件、思考、运行命令等操作</span><span class="activity-count">27 个操作</span></summary>
+            <summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>读取文件、思考、运行命令等操作</span><span class="activity-count">27 个操作</span></summary>
             <div class="tool-list" id="window-tools"></div>
           </details>
           <p>实测 macOS 原生按钮的 frame 高度是 <code>14pt</code>，现有代码按 <code>20pt</code> 计算，所以三色按钮上偏了 3pt。我会修正这个 macOS 专用尺寸，让它们与 header 控件共用中线。</p>
-          <details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>修改文件、运行命令</span><span class="activity-count">2 个操作</span></summary><div class="detail-note">更新窗口按钮尺寸，并运行对应的布局测试。</div></details>
+          <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>修改文件、运行命令</span><span class="activity-count">2 个操作</span></summary><div class="detail-note">更新窗口按钮尺寸，并运行对应的布局测试。</div></details>
           <div class="working"><span class="spinner" aria-hidden="true"></span><span class="working-label">正在工作</span><time>3m 14s</time></div>
         </div>
       </div>
@@ -890,11 +912,11 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
       </header>
       <div class="transcript" id="panel-right" role="tabpanel" aria-labelledby="tab-crate" tabindex="0">
         <div class="messages">
-          <details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>其他活动</span><span class="activity-count">5 个操作</span></summary><div class="detail-note">读取工作区约定，确认重构范围与模块边界。</div></details>
+          <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>其他活动</span><span class="activity-count">5 个操作</span></summary><div class="detail-note">读取工作区约定，确认重构范围与模块边界。</div></details>
           <div class="user-message"><p>帮我整理 octarium-pi 的 crate。我们要开始添加更多的 agent 了，共享的 command 要抽离到更合适的地方；每个 agent 自己的特色实现也需要归纳好，比如 Pi 的扩展和 JS 资源。请先整理好 Pi。</p></div>
-          <details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>读取文件</span><span class="activity-count">1 个操作</span></summary><div class="detail-note mono">read crates/pi/README.md</div></details>
+          <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>读取文件</span><span class="activity-count">1 个操作</span></summary><div class="detail-note mono">read crates/pi/README.md</div></details>
           <p>我先梳理 <code>octarium-pi</code> 的职责和依赖，把可共享的命令能力与 Pi 专属的协议、扩展、JS 资源分清楚，再做重构和回归验证。这次先整理 Pi，保留现有行为。</p>
-          <details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>读取文件、思考、代理调用等操作</span><span class="activity-count">36 个操作</span></summary><div class="detail-note">检查共享命令接口、协议类型与运行时资源的所有权。</div></details>
+          <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>读取文件、思考、代理调用等操作</span><span class="activity-count">36 个操作</span></summary><div class="detail-note">检查共享命令接口、协议类型与运行时资源的所有权。</div></details>
           <p>现有的 <code>octarium-agent</code> 已经提供了共享接口。这次会沿用它，重点处理三处：</p>
           <ul>
             <li>统一共享的操作身份，避免通用 intent 和 operation 各维护一套名称。</li>
@@ -902,11 +924,11 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
             <li>将 Pi 的扩展、preload、SDK helper 和运行时补丁资源集中到 crate 内，同步调整测试和文档。</li>
           </ul>
           <p>进程队列、停止／回收语义和子代理观察协议保持不变。</p>
-          <details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>修改文件、读取文件、思考等操作</span><span class="activity-count">136 个操作</span></summary><div class="detail-note">迁移命令与资源，更新引用路径与测试。</div></details>
+          <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>修改文件、读取文件、思考等操作</span><span class="activity-count">136 个操作</span></summary><div class="detail-note">迁移命令与资源，更新引用路径与测试。</div></details>
           <p>命令和资源的归属调整已落地。接下来补齐文档，并跑集成测试和工作区检查。</p>
-          <details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>运行命令、读取文件、思考等操作</span><span class="activity-count">41 个操作</span></summary><div class="detail-note mono">cargo check · cargo clippy · regression tests</div></details>
+          <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>运行命令、读取文件、思考等操作</span><span class="activity-count">41 个操作</span></summary><div class="detail-note mono">cargo check · cargo clippy · regression tests</div></details>
           <p>资源迁移后的 JS/TS 文件已逐一核对。仍有两个 Backend 用例需要复跑确认，我会继续记录结果，不改动与本次整理无关的生命周期断言。</p>
-          <details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span>正在运行命令</span><span class="activity-count">3 个操作</span></summary><div class="detail-note mono">lens_diagnostics · lsp · paths · warning</div></details>
+          <details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span>正在运行命令</span><span class="activity-count">3 个操作</span></summary><div class="detail-note mono">lens_diagnostics · lsp · paths · warning</div></details>
           <div class="working"><span class="spinner" aria-hidden="true"></span><span class="working-label">正在工作</span><time>26m 49s</time></div>
         </div>
       </div>
@@ -1037,13 +1059,13 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
   <section class="scene-page" aria-label="新建工作区"><header class="scene-header"><h1>新建工作区</h1></header><div class="scene-scroll" style="display:flex"><div class="scene-welcome"><h1>今天从哪里开始？</h1><p class="welcome-lede">选择一个项目，描述你想完成的事情。会话和文件会在同一个工作区里展开。</p><div class="new-project-row"><span class="new-project-label" id="new-project-label"><svg class="icon" aria-hidden="true"><use href="#i-folder-open"/></svg>项目</span><button class="project-picker" type="button" data-project-trigger aria-haspopup="listbox" aria-expanded="false" aria-label="选择项目：octarium-ui"><span class="project-value" data-project-value>octarium-ui</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg></button><select data-project-select hidden aria-hidden="true"><option>octarium-ui</option><option>eidolon-sc</option><option>gateway</option></select></div><div data-composer="new"></div><p class="welcome-composer-hint">Enter 发送 · Shift + Enter 换行</p><div class="suggestion-grid"><button class="suggestion-card" data-prompt="先梳理项目结构，说明各模块的职责。"><svg class="icon" aria-hidden="true"><use href="#i-git-branch"/></svg><span><strong>梳理项目结构</strong><small>先了解 crate 的职责与依赖</small></span><span class="go" aria-hidden="true">↗</span></button><button class="suggestion-card" data-prompt="检查当前窗口布局，给出一份简洁的优化建议。"><svg class="icon" aria-hidden="true"><use href="#i-columns-2"/></svg><span><strong>检查窗口布局</strong><small>查看栏宽、边界与对齐</small></span><span class="go" aria-hidden="true">↗</span></button><button class="suggestion-card" data-prompt="为窗口按钮的居中逻辑补充回归测试。"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><strong>补充回归测试</strong><small>为关键布局补一条验证</small></span><span class="go" aria-hidden="true">↗</span></button></div><p class="welcome-footnote">提交后创建独立工作区</p></div></div></section>
 </template>
 <template id="scene-running">
-  <section class="scene-page" aria-label="执行中的会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><span class="status-dot" aria-label="运行中"></span><span class="tab-name">统一窗口按钮的布局</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="completed">查看完成态</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">请统一 macOS 窗口按钮与标题的对齐方式，并补上对应测试。</div><p>我会先确认原生按钮的尺寸和窗口标题的基线，再调整布局。改动会限制在窗口装饰层。</p><details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg>读取窗口实现与布局约定<span class="activity-count">4 个操作</span></summary><div class="detail-note mono">read crates/ui-shell/README.md<br>read crates/ui-shell/src/chrome.rs<br>read docs/spec/ui/gpui-window-chrome.md</div></details><p>按钮本身的高度是 <code>14pt</code>。标题区域已提供统一的中心线，可以直接复用，避免额外偏移。</p><details class="activity" open><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg>修改布局并验证<span class="activity-count">2 个操作</span></summary><div class="tool-list"><div class="tool-row"><svg class="icon"><use href="#i-check"/></svg><span class="tool-command mono">edit <span class="target">chrome.rs · 按钮高度常量</span></span><span class="time">12ms</span></div><div class="tool-row"><span class="spinner"></span><span class="tool-command mono">cargo nextest run -p octarium-ui-shell --lib</span><span class="time">8s</span></div></div></details><div class="working"><span class="spinner"></span><span class="working-label">正在验证布局</span><time>1m 24s</time></div></div></div><div class="composer-wrap"><div class="queue-list" aria-label="消息队列"></div><div data-composer="running"></div></div></section>
+  <section class="scene-page" aria-label="执行中的会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><span class="status-dot" aria-label="运行中"></span><span class="tab-name">统一窗口按钮的布局</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="completed">查看完成态</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">请统一 macOS 窗口按钮与标题的对齐方式，并补上对应测试。</div><p>我会先确认原生按钮的尺寸和窗口标题的基线，再调整布局。改动会限制在窗口装饰层。</p><details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span>读取窗口实现与布局约定<span class="activity-count">4 个操作</span></summary><div class="detail-note mono">read crates/ui-shell/README.md<br>read crates/ui-shell/src/chrome.rs<br>read docs/spec/ui/gpui-window-chrome.md</div></details><p>按钮本身的高度是 <code>14pt</code>。标题区域已提供统一的中心线，可以直接复用，避免额外偏移。</p><details class="activity" open><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span>修改布局并验证<span class="activity-count">2 个操作</span></summary><div class="tool-list"><div class="tool-row"><svg class="icon"><use href="#i-check"/></svg><span class="tool-command mono">edit <span class="target">chrome.rs · 按钮高度常量</span></span><span class="time">12ms</span></div><div class="tool-row"><span class="spinner"></span><span class="tool-command mono">cargo nextest run -p octarium-ui-shell --lib</span><span class="time">8s</span></div></div></details><div class="working"><span class="spinner"></span><span class="working-label">正在验证布局</span><time>1m 24s</time></div></div></div><div class="composer-wrap"><div class="queue-list" aria-label="消息队列"></div><div data-composer="running"></div></div></section>
 </template>
 <template id="scene-completed">
-  <section class="scene-page" aria-label="已完成的会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><svg class="icon success-text" aria-hidden="true"><use href="#i-check"/></svg><span class="tab-name">统一窗口按钮的布局</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="files">查看文件</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">请统一 macOS 窗口按钮与标题的对齐方式，并补上对应测试。</div><details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg>读取、修改与验证<span class="activity-count">8 个操作</span></summary><div class="detail-note">读取窗口布局 → 更新尺寸常量 → 运行布局测试。</div></details><p>窗口按钮现在与标题共用中心线。修正了原先按 20pt 计算造成的偏移，拖动区域和其他平台的布局保持原样。</p><h2>改动</h2><details class="activity" open><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg><span class="mono">chrome.rs</span><span class="activity-count">−1 / +1</span></summary><pre class="code-output"><span class="diff-remove">− const NATIVE_BUTTON_HEIGHT: f32 = 20.0;</span><span class="diff-add">+ const NATIVE_BUTTON_HEIGHT: f32 = 14.0;</span>  let button_y = (titlebar_height - NATIVE_BUTTON_HEIGHT) / 2.0;</pre></details><h2>验证结果</h2><div class="result-line"><span class="success-text">✓</span>窗口按钮居中<span class="subtle">通过</span></div><div class="result-line"><span class="success-text">✓</span>拖动区域与点击响应<span class="subtle">通过</span></div><div class="result-line"><span class="success-text">✓</span>浅色与深色外观<span class="subtle">通过</span></div><div class="scene-actions"><button class="label-button" data-file="crates/ui-shell/src/chrome.rs">打开 chrome.rs</button><button class="label-button" data-copy-summary>复制总结</button></div><div class="subtle">已完成 · 耗时 2m 18s</div></div></div><div class="composer-wrap"><div data-composer="completed"></div></div></section>
+  <section class="scene-page" aria-label="已完成的会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><svg class="icon success-text" aria-hidden="true"><use href="#i-check"/></svg><span class="tab-name">统一窗口按钮的布局</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="files">查看文件</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">请统一 macOS 窗口按钮与标题的对齐方式，并补上对应测试。</div><details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span>读取、修改与验证<span class="activity-count">8 个操作</span></summary><div class="detail-note">读取窗口布局 → 更新尺寸常量 → 运行布局测试。</div></details><p>窗口按钮现在与标题共用中心线。修正了原先按 20pt 计算造成的偏移，拖动区域和其他平台的布局保持原样。</p><h2>改动</h2><details class="activity" open><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span><span class="mono">chrome.rs</span><span class="activity-count">−1 / +1</span></summary><pre class="code-output"><span class="diff-remove">− const NATIVE_BUTTON_HEIGHT: f32 = 20.0;</span><span class="diff-add">+ const NATIVE_BUTTON_HEIGHT: f32 = 14.0;</span>  let button_y = (titlebar_height - NATIVE_BUTTON_HEIGHT) / 2.0;</pre></details><h2>验证结果</h2><div class="result-line"><span class="success-text">✓</span>窗口按钮居中<span class="subtle">通过</span></div><div class="result-line"><span class="success-text">✓</span>拖动区域与点击响应<span class="subtle">通过</span></div><div class="result-line"><span class="success-text">✓</span>浅色与深色外观<span class="subtle">通过</span></div><div class="scene-actions"><button class="label-button" data-file="crates/ui-shell/src/chrome.rs">打开 chrome.rs</button><button class="label-button" data-copy-summary>复制总结</button></div><div class="subtle">已完成 · 耗时 2m 18s</div></div></div><div class="composer-wrap"><div data-composer="completed"></div></div></section>
 </template>
 <template id="scene-error">
-  <section class="scene-page" aria-label="连接中断的会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><span class="status-dot danger-dot" aria-label="连接中断"></span><span class="tab-name">检查窗口布局</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">检查一下标题栏在不同窗口尺寸下的表现。</div><p>已读取窗口布局与最小尺寸约束。接下来会检查收窄窗口时控件之间的间距。</p><details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg>已读取的文件<span class="activity-count">2 个操作</span></summary><div class="detail-note mono">crates/ui-shell/src/chrome.rs<br>crates/ui-shell/README.md</div></details><div class="error-note"><h2>连接暂时中断</h2><p>没有收到模型的后续响应。已有消息和输入草稿仍保留在当前会话。</p><details><summary class="subtle">查看错误详情</summary><pre class="code-output">connection_closed<br>Response stream ended before completion.</pre></details></div><div class="scene-actions"><button class="primary-action" data-retry>重试连接</button><button class="label-button" data-scene="new">新建工作区</button></div></div></div><div class="composer-wrap"><div data-composer="error"></div></div></section>
+  <section class="scene-page" aria-label="连接中断的会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><span class="status-dot danger-dot" aria-label="连接中断"></span><span class="tab-name">检查窗口布局</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">检查一下标题栏在不同窗口尺寸下的表现。</div><p>已读取窗口布局与最小尺寸约束。接下来会检查收窄窗口时控件之间的间距。</p><details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span>已读取的文件<span class="activity-count">2 个操作</span></summary><div class="detail-note mono">crates/ui-shell/src/chrome.rs<br>crates/ui-shell/README.md</div></details><div class="error-note"><h2>连接暂时中断</h2><p>没有收到模型的后续响应。已有消息和输入草稿仍保留在当前会话。</p><details><summary class="subtle">查看错误详情</summary><pre class="code-output">connection_closed<br>Response stream ended before completion.</pre></details></div><div class="scene-actions"><button class="primary-action" data-retry>重试连接</button><button class="label-button" data-scene="new">新建工作区</button></div></div></div><div class="composer-wrap"><div data-composer="error"></div></div></section>
 </template>
 <template id="scene-files">
   <section class="scene-page" aria-label="文件查看器"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-file-text"/></svg><span class="tab-name" id="file-title">README.md</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="file-mode"><button data-file-mode="source" aria-pressed="true">源文件</button><button data-file-mode="preview" aria-pressed="false">预览</button><span class="subtle">只读</span></div><div class="scene-scroll"><pre class="file-source" id="file-source"></pre><article class="scene-reading" id="file-preview" hidden><h1>Octarium</h1><p>一个让会话、文件和子代理在同一空间中协作的桌面工作区。</p><h2>从项目开始</h2><p>打开项目后，为每项工作创建独立的工作区。会话可以拆分并排显示，文件始终与当前任务保持关联。</p><h2>工作区结构</h2><div class="result-line">会话<span class="subtle">消息、工具结果与输入队列</span></div><div class="result-line">文件<span class="subtle">源代码与文档阅读</span></div><div class="result-line">子代理<span class="subtle">任务状态与独立会话</span></div><h2>开始开发</h2><pre class="code-output">cargo ck -p octarium-ui-shell</pre></article></div><footer class="file-footer"><span id="file-language">Markdown</span><span>UTF-8</span></footer></section>
@@ -1052,7 +1074,7 @@ select:not([hidden]) { appearance: none; -webkit-appearance: none; background-im
   <section class="scene-page" aria-label="子代理协作"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><span class="status-dot" aria-label="运行中"></span><span class="tab-name">检查工作区的界面一致性</span><button type="button" class="tab-close" data-close-scene="split" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-show-agents>查看子代理</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><div class="user-message">并行检查窗口布局、键盘操作和主题对比，汇总需要改进的地方。</div><p>任务已拆成三个独立检查。每个子代理都有自己的会话，结果会在这里汇总。</p><div class="task-list"><div class="task-row"><svg class="icon"><use href="#i-bot"/></svg><div><strong>窗口布局</strong><small>检查标题栏、split 和侧栏边界</small></div><span class="task-status">运行中 · 1m 32s</span><button class="label-button" data-agent="layout">查看</button></div><div class="task-row"><svg class="icon success-text"><use href="#i-check"/></svg><div><strong>键盘操作</strong><small>已检查焦点顺序与标签切换</small></div><span class="task-status success-text">已完成</span><button class="label-button" data-agent="keyboard">查看</button></div><div class="task-row"><svg class="icon"><use href="#i-message-square"/></svg><div><strong>主题对比</strong><small>需要确认是否包含高对比外观</small></div><span class="task-status">等待输入</span><button class="label-button" data-agent="contrast">查看</button></div></div><h2>已经收到的结果</h2><p>键盘检查没有发现焦点丢失。标签切换和弹层关闭后都能回到原来的操作位置。</p><p class="subtle">右侧选择任务可查看原始指令，或打开独立的 Agent 会话。</p></div></div><div class="composer-wrap"><div data-composer="agents"></div></div></section>
 </template>
 <template id="scene-agent-chat">
-  <section class="scene-page" aria-label="子代理会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span class="tab-name" id="agent-chat-title">Agent · 窗口布局</span><button type="button" class="tab-close" data-close-scene="agents" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="agents">返回主会话</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><p class="subtle">来自「检查工作区的界面一致性」</p><div class="user-message" id="agent-task-text">检查标题栏、split 和侧栏边界，记录不同宽度下的表现。</div><p id="agent-response">已确认外壳材质统一，双会话和辅助面板共用工作区外框。正在检查窄窗口下的侧栏展开和收起。</p><details class="activity"><summary><svg class="icon chevron"><use href="#i-chevron-right"/></svg>检查记录<span class="activity-count">3 个操作</span></summary><div class="detail-note">读取布局约定<br>检查工作区与分栏边界<br>记录窄窗口表现</div></details><p class="subtle">这里的输入只属于此子代理，不会覆盖主会话草稿。</p></div></div><div class="composer-wrap"><div data-composer="agent-chat"></div></div></section>
+  <section class="scene-page" aria-label="子代理会话"><header class="pane-header scene-dock"><div class="tabs" role="tablist" aria-label="当前场景"><div class="tab scene-tab" role="tab" aria-selected="true" tabindex="0"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span class="tab-name" id="agent-chat-title">Agent · 窗口布局</span><button type="button" class="tab-close" data-close-scene="agents" aria-label="关闭标签"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div></div><button class="label-button scene-dock-action" data-scene="agents">返回主会话</button><button type="button" class="icon-button" data-new-session aria-label="新建会话" title="新建会话"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" class="icon-button" data-scene-options aria-label="场景操作" title="场景操作…"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header><div class="scene-scroll"><div class="scene-reading messages"><p class="subtle">来自「检查工作区的界面一致性」</p><div class="user-message" id="agent-task-text">检查标题栏、split 和侧栏边界，记录不同宽度下的表现。</div><p id="agent-response">已确认外壳材质统一，双会话和辅助面板共用工作区外框。正在检查窄窗口下的侧栏展开和收起。</p><details class="activity"><summary><span class="activity-mark"><svg class="icon activity-glyph" aria-hidden="true"><use href="#i-list"/></svg><svg class="icon activity-chevron activity-chevron-closed" aria-hidden="true"><use href="#i-chevron-right"/></svg><svg class="icon activity-chevron activity-chevron-open" aria-hidden="true"><use href="#i-chevron-down"/></svg></span>检查记录<span class="activity-count">3 个操作</span></summary><div class="detail-note">读取布局约定<br>检查工作区与分栏边界<br>记录窄窗口表现</div></details><p class="subtle">这里的输入只属于此子代理，不会覆盖主会话草稿。</p></div></div><div class="composer-wrap"><div data-composer="agent-chat"></div></div></section>
 </template>
 <!-- Unregistered Git style kit: commit comparison is not part of the current preview routes. -->
 <template id="scene-commit" data-style-kit="git">

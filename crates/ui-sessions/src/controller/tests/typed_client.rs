@@ -26,6 +26,70 @@ use super::{
 use crate::domain::workspace::{ProjectId, WorkspaceDefinition, WorkspaceId};
 
 #[gpui_kit::test]
+fn backend_snapshot_preceding_tab_creation_is_available_before_open_completes(
+    cx: &mut TestAppContext,
+) {
+    use super::super::typed_client::tests::CommandBackend;
+    let backend = CommandBackend::new(16);
+    let id = SessionId::new("snapshot-before-tab");
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let mut retained_summary = summary(&id.0);
+    retained_summary.workspace_root = probe._session_root.path().to_path_buf();
+    backend.publish_session(retained_summary, false, None);
+    backend.mutate_session(&id, |snapshot| {
+        snapshot.settings.agent = Some("opaque-agent".into());
+        snapshot.settings.agents = vec![octarium_api::snapshots::AgentOption::new(
+            "opaque-agent",
+            "Backend agent",
+            true,
+            None,
+        )];
+    });
+    probe.controller.borrow_mut().adopt(cx);
+    open(&probe, cx, &id.0);
+    let resource = resource_entity(&probe, &id);
+    resource.read_with(cx, |resource, _| {
+        let settings = resource
+            .settings()
+            .expect("bootstrap settings survive tab creation");
+        assert_eq!(settings.agent.as_deref(), Some("opaque-agent"));
+        assert_eq!(settings.agents[0].name, "Backend agent");
+    });
+    assert!(matches!(
+        backend.next().payload,
+        Command::OpenSessionAt { .. }
+    ));
+}
+
+#[gpui_kit::test]
+fn released_or_closed_bootstrap_is_not_replayed_into_a_later_tab(cx: &mut TestAppContext) {
+    use super::super::typed_client::tests::CommandBackend;
+    for closed in [false, true] {
+        let backend = CommandBackend::new(16);
+        let id = SessionId::new("retired-bootstrap");
+        let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+        let mut retained_summary = summary(&id.0);
+        retained_summary.workspace_root = probe._session_root.path().to_path_buf();
+        backend.publish_session(retained_summary, false, None);
+        probe.controller.borrow_mut().adopt(cx);
+        if closed {
+            backend.close_observations();
+        } else {
+            backend.publish_event(BackendEvent::SessionReleased(backend.lease(&id.0, 41)));
+        }
+        probe.controller.borrow_mut().adopt(cx);
+        open(&probe, cx, &id.0);
+        let resource = resource_entity(&probe, &id);
+        resource.read_with(cx, |resource, _| {
+            assert!(
+                resource.settings().is_none(),
+                "retired bootstrap must not be replayed (closed={closed})"
+            )
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn d_late_recovery_survives_ack_retry_and_resnapshot_without_duplicate_payloads(
     cx: &mut TestAppContext,
 ) {
@@ -40,7 +104,9 @@ fn d_late_empty_caption_occurrences_survive_ack_retry_and_resnapshot(cx: &mut Te
 }
 
 fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
-    use octarium_api::commands::{PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot};
+    use octarium_api::commands::{
+        PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot,
+    };
 
     use super::super::typed_client::tests::CommandBackend;
     use crate::domain::session::{DraftMode, PromptImage};

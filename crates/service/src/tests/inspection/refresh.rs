@@ -177,7 +177,9 @@ session_id: key.session.clone(), generation: lease.generation,
 fn observed_failed_attempt_does_not_follow_resumed_session_and_final_leaf_can_arrive_late() {
     use std::io::Write;
 
-    use octarium_domain::session::subagents::observation::{ObservationEvent, ObservationInspection};
+    use octarium_domain::session::subagents::observation::{
+        ObservationEvent, ObservationInspection,
+    };
     let mut h = harness();
     let key = open_and_attach(&mut h, "attempt-history");
     let target = seed_observation(&mut h, &key, "epoch");

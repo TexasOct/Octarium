@@ -1000,9 +1000,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .runtime
                             .send_queue_phase(&slot.lease, true, slot.deadline)
                     {
-                        error.resource = Some(Box::new(
-                            octarium_api::identity::ResourceKey::Session(slot.lease.session.clone()),
-                        ));
+                        error.resource =
+                            Some(Box::new(octarium_api::identity::ResourceKey::Session(
+                                slot.lease.session.clone(),
+                            )));
                         slot.abort = Some(Err(error));
                         self.finish_queue_control(slot);
                     } else {

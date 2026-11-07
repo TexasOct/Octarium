@@ -99,8 +99,8 @@ native thread and two-turn history. Settlement alone does not authorize disposal
   raw-events option and disables this subscription: those sessions still finish
   on canonical process completion. See the
   [native invocation/exit investigation](../../docs/plans/10-29-agent-adapter/codex-tool-completion.md).
-- The Codex adapter consumes exact `preToolUse`, `userPromptSubmit` and `stop`
-  lifecycle notifications internally:
+- The Codex adapter consumes exact `preToolUse`, `postToolUse`, `userPromptSubmit`
+  and `stop` lifecycle notifications internally:
   no neutral hook, retention, Unknown/raw event or history observation escapes to
   Domain/Backend/UI, including malformed or conflicting payloads. An independent
   diagnostic FIFO retains exact envelopes only inside this crate (128 records,
@@ -174,7 +174,7 @@ proof is claimed. Native identity is never joined by labels, text or timestamps.
 
 | Module | Responsibility |
 | --- | --- |
-| `src/lib.rs` | Captured configuration, profile, factory and registration |
+| `src/lib.rs` | Captured configuration and public runtime/catalog mechanisms; product profile/factory/registration live in `apps/octarium-daemon/src/agents/codex.rs` |
 | `src/catalog.rs` | Public native discovery/opening, opaque source identity and model catalog |
 | `src/storage.rs` | Opaque native identity validation and exclusive native claims |
 | `src/protocol.rs`, `src/protocol/` | Native item correspondence, streaming, control notifications and history admission |

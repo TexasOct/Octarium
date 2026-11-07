@@ -20,7 +20,7 @@ does not install either executable or replace the native Codex adapter.
 | `src/driver.rs` | Ordered SDK startup/config/mode callbacks, concurrent prompt/cancel, reserved terminal custody and latched errors |
 | `src/permissions.rs` | Exact SDK responders, bounded pending decisions, deadlines and responding-consumer cancellation |
 | `src/process.rs` | Owned child/process group termination and actual child wait |
-| `src/agent.rs` | Experimental Codex ACP profile and registration |
+| `src/agent.rs` | ACP host/catalog mechanisms and adapter identity; product profile and registration live in the daemon |
 | `src/agent/catalog.rs` | Bounded initialize/list discovery, captured process/storage authority and exact native locators |
 | `src/agent/host.rs` | Public runtime routing by local SessionId; independent process/conversation leaves and exact-session custody |
 | `src/agent/runtime.rs` | Per-session runtime bootstrap, prompt/settings/permission receipts, live history, physical stop and drained-state retirement |
@@ -127,8 +127,10 @@ accepted input receives `HistoryBootstrapEntryUpdated` provenance. This producer
 window never expands or reopens; Backend's separately fenced one-shot first-input
 handoff cannot authorize ordinary edits or unrelated history reads.
 
-Desktop registers `agent::registration(codex_config())` as `codex-acp`, displayed
-as **Codex ACP（实验）**, alongside Pi and native Codex. The default remains Pi.
+The [daemon ACP product](../../apps/octarium-daemon/src/agents/acp.rs) owns the
+`codex-acp` profile, **Codex ACP（实验）** display, captured launch configuration,
+factory and registration, alongside Pi and native Codex. The default remains Pi.
+This adapter crate exports mechanisms rather than product/default selection.
 The factory creates public `AcpHost`, which routes each fresh local `SessionId`
 to an independent process/conversation leaf. Session settings, history, permissions,
 queue receipts, dispatch holds and physical stop remain scoped to that leaf.

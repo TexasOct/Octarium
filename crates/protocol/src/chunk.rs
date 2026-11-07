@@ -1,0 +1,615 @@
+//! Bounded chunking for payloads larger than one frame.
+//!
+//! A single operation request, operation result, or subscription event can be
+//! larger than the negotiated control-frame limit. A subscription snapshot is
+//! carried as the result of its subscribe request, so it needs no separate
+//! target. The sender keeps the object in its lane ordering, fragments its
+//! serialized bytes into [`ChunkFrame`] values, and the receiver reassembles by
+//! target. Chunks from different requests and subscriptions may interleave;
+//! each target has independent ordering, total-length, and deadline checks.
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{limits::MAX_BULK_FRAME, operation::RequestId};
+
+/// Largest serialized byte slice carried by one chunk frame before JSON
+/// encoding. The encoded frame stays well below the control-frame limit.
+pub const CHUNK_BYTES: usize = 64 * 1024;
+
+/// Largest object this build will fragment or reassemble.
+pub const MAX_CHUNKED_BYTES: u64 = MAX_BULK_FRAME as u64;
+
+/// Most fragments one transfer may contain. `split` stays well below this.
+pub const MAX_CHUNKS: u32 = 4096;
+
+/// Longest a partial object may wait for its remaining chunks.
+pub const CHUNK_REASSEMBLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Aggregate memory reserved by partial objects on one connection. One
+/// object may use the full bulk ceiling, but a burst cannot reserve
+/// `max_objects * MAX_CHUNKED_BYTES`.
+pub const MAX_PARTIAL_BYTES: u64 = 24 * 1024 * 1024;
+
+/// Which ordered lane a chunked object belongs to.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum ChunkTarget {
+    /// One client-to-daemon operation request upload.
+    Request(RequestId),
+    /// A terminal operation result.
+    Result(RequestId),
+    /// One incremental subscription event.
+    Event(u64),
+}
+
+/// One fragment of a serialized request, result, or event.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ChunkFrame {
+    pub target: ChunkTarget,
+    /// Sender-unique transfer identity; distinguishes two large events on one
+    /// subscription without relying on the event's own revision.
+    pub transfer: u64,
+    /// Zero-based fragment index.
+    pub index: u32,
+    /// Exact number of fragments in this transfer.
+    pub total: u32,
+    /// Exact serialized object length, repeated on every fragment so a missing
+    /// or invented fragment cannot silently change the object.
+    pub total_bytes: u64,
+    /// Raw serialized object bytes for this fragment.
+    pub data: Vec<u8>,
+}
+
+/// A fully reassembled object.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reassembled {
+    pub target: ChunkTarget,
+    pub bytes: Vec<u8>,
+}
+
+/// Why a chunk transfer was rejected. These are protocol errors, not backend
+/// outcomes; the caller turns a result error into an unknown outcome, and an
+/// event error into a resync barrier.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ChunkError {
+    /// Index outside `0..total`.
+    IndexOutOfRange { index: u32, total: u32 },
+    /// `total` was zero or implied more fragments than the byte bound permits.
+    InvalidTotal(u32),
+    /// Fragment's total length disagreed with the first fragment.
+    TotalBytesChanged { expected: u64, received: u64 },
+    /// Object exceeded the reassembly ceiling.
+    Oversized { total_bytes: u64 },
+    /// Fragment sequence repeated, skipped, or arrived after completion.
+    OutOfOrder { expected: u32, received: u32 },
+    /// Fragment data would exceed the declared total.
+    LengthMismatch { declared: u64, received: u64 },
+    /// A transfer exceeded its deadline.
+    TimedOut,
+    /// A transfer held too many partially assembled objects.
+    Backlog,
+    /// The aggregate partial-object budget was exhausted.
+    Memory,
+}
+
+impl std::fmt::Display for ChunkError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IndexOutOfRange { index, total } => {
+                write!(formatter, "chunk index {index} is outside total {total}")
+            }
+            Self::InvalidTotal(total) => write!(formatter, "invalid chunk total {total}"),
+            Self::TotalBytesChanged { expected, received } => write!(
+                formatter,
+                "chunk total changed from {expected} to {received} bytes"
+            ),
+            Self::Oversized { total_bytes } => write!(
+                formatter,
+                "chunked object of {total_bytes} bytes exceeds the {} byte limit",
+                MAX_CHUNKED_BYTES
+            ),
+            Self::OutOfOrder { expected, received } => {
+                write!(
+                    formatter,
+                    "chunk index {received} arrived before {expected}"
+                )
+            }
+            Self::LengthMismatch { declared, received } => write!(
+                formatter,
+                "chunk data length {received} exceeds declared total {declared}"
+            ),
+            Self::TimedOut => formatter.write_str("chunked object timed out"),
+            Self::Backlog => formatter.write_str("too many partial chunked objects"),
+            Self::Memory => formatter.write_str("chunk partial-object memory budget exhausted"),
+        }
+    }
+}
+
+impl std::error::Error for ChunkError {}
+
+/// Validate the frame envelope before accepting any data bytes.
+pub fn validate_frame(frame: &ChunkFrame) -> Result<(), ChunkError> {
+    if frame.total == 0 || frame.total > MAX_CHUNKS {
+        return Err(ChunkError::InvalidTotal(frame.total));
+    }
+    if frame.index >= frame.total {
+        return Err(ChunkError::IndexOutOfRange {
+            index: frame.index,
+            total: frame.total,
+        });
+    }
+    if frame.total_bytes > MAX_CHUNKED_BYTES {
+        return Err(ChunkError::Oversized {
+            total_bytes: frame.total_bytes,
+        });
+    }
+    if frame.data.len() as u64 > frame.total_bytes {
+        return Err(ChunkError::LengthMismatch {
+            declared: frame.total_bytes,
+            received: frame.data.len() as u64,
+        });
+    }
+    Ok(())
+}
+
+/// One sender-side serialization helper. The returned frames are already
+/// ordered; callers enqueue them consecutively on the writer lane.
+pub fn split(
+    target: ChunkTarget,
+    transfer: u64,
+    bytes: &[u8],
+) -> Result<Vec<ChunkFrame>, ChunkError> {
+    if bytes.len() as u64 > MAX_CHUNKED_BYTES {
+        return Err(ChunkError::Oversized {
+            total_bytes: bytes.len() as u64,
+        });
+    }
+    if bytes.is_empty() {
+        return Ok(vec![ChunkFrame {
+            target,
+            transfer,
+            index: 0,
+            total: 1,
+            total_bytes: 0,
+            data: Vec::new(),
+        }]);
+    }
+    let total = bytes.len().div_ceil(CHUNK_BYTES) as u32;
+    let mut frames = Vec::with_capacity(total as usize);
+    for (index, data) in bytes.chunks(CHUNK_BYTES).enumerate() {
+        frames.push(ChunkFrame {
+            target: target.clone(),
+            transfer,
+            index: index as u32,
+            total,
+            total_bytes: bytes.len() as u64,
+            data: data.to_vec(),
+        });
+    }
+    Ok(frames)
+}
+
+#[derive(Debug)]
+struct Partial {
+    total: u32,
+    total_bytes: u64,
+    next: u32,
+    bytes: Vec<u8>,
+    deadline: std::time::Instant,
+}
+
+/// Receiver-side bounded reassembly. One assembler belongs to one connection
+/// reader; timeouts are checked on every push and by an explicit `expire`.
+#[derive(Debug)]
+pub struct ChunkAssembler {
+    partial: HashMap<(ChunkTarget, u64), Partial>,
+    max_objects: usize,
+    timeout: std::time::Duration,
+    max_bytes: u64,
+    reserved_bytes: u64,
+    next_deadline_check: std::time::Instant,
+}
+
+impl ChunkAssembler {
+    pub fn new(max_objects: usize, timeout: std::time::Duration) -> Self {
+        Self::with_limits(max_objects, timeout, MAX_PARTIAL_BYTES)
+    }
+
+    /// Construct an assembler with an explicit aggregate byte budget. The
+    /// production paths use [`MAX_PARTIAL_BYTES`]; tests use smaller budgets to
+    /// prove the reservation is released without allocating megabytes.
+    pub fn with_limits(max_objects: usize, timeout: std::time::Duration, max_bytes: u64) -> Self {
+        Self {
+            partial: HashMap::new(),
+            max_objects,
+            timeout,
+            max_bytes,
+            reserved_bytes: 0,
+            next_deadline_check: std::time::Instant::now(),
+        }
+    }
+
+    /// Drop expired transfers. Returns the targets that were abandoned so the
+    /// caller can turn a result into an unknown outcome or an event into a
+    /// resync barrier.
+    pub fn expire(&mut self, now: std::time::Instant) -> Vec<ChunkTarget> {
+        if now < self.next_deadline_check {
+            return Vec::new();
+        }
+        self.next_deadline_check = now + std::time::Duration::from_millis(50);
+        let expired: Vec<_> = self
+            .partial
+            .iter()
+            .filter(|(_, partial)| partial.deadline <= now)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &expired {
+            if let Some(partial) = self.partial.remove(key) {
+                self.reserved_bytes = self.reserved_bytes.saturating_sub(partial.total_bytes);
+            }
+        }
+        expired.into_iter().map(|(target, _)| target).collect()
+    }
+
+    /// Discard every partial object for `target`, for example when the owner
+    /// cancels the operation or a subscription goes away. Returns whether any
+    /// bytes were released.
+    pub fn discard_target(&mut self, target: &ChunkTarget) -> bool {
+        let keys: Vec<_> = self
+            .partial
+            .keys()
+            .filter(|(key_target, _)| key_target == target)
+            .cloned()
+            .collect();
+        for key in &keys {
+            if let Some(partial) = self.partial.remove(key) {
+                self.reserved_bytes = self.reserved_bytes.saturating_sub(partial.total_bytes);
+            }
+        }
+        !keys.is_empty()
+    }
+
+    pub fn push(
+        &mut self,
+        frame: ChunkFrame,
+        now: std::time::Instant,
+    ) -> Result<Option<Reassembled>, ChunkError> {
+        validate_frame(&frame)?;
+        let key = (frame.target.clone(), frame.transfer);
+        if frame.index == 0 && !self.partial.contains_key(&key) {
+            if self.partial.len() >= self.max_objects {
+                return Err(ChunkError::Backlog);
+            }
+            if self.reserved_bytes.saturating_add(frame.total_bytes) > self.max_bytes {
+                return Err(ChunkError::Memory);
+            }
+            self.reserved_bytes += frame.total_bytes;
+            self.partial.insert(
+                key.clone(),
+                Partial {
+                    total: frame.total,
+                    total_bytes: frame.total_bytes,
+                    next: 0,
+                    bytes: Vec::with_capacity(frame.total_bytes as usize),
+                    deadline: now + self.timeout,
+                },
+            );
+        }
+        let Some(entry) = self.partial.get(&key) else {
+            return Err(ChunkError::OutOfOrder {
+                expected: 0,
+                received: frame.index,
+            });
+        };
+        if entry.total != frame.total || entry.total_bytes != frame.total_bytes {
+            let error = ChunkError::TotalBytesChanged {
+                expected: entry.total_bytes,
+                received: frame.total_bytes,
+            };
+            return self.discard_with(&key, error);
+        }
+        if frame.index != entry.next {
+            let error = ChunkError::OutOfOrder {
+                expected: entry.next,
+                received: frame.index,
+            };
+            return self.discard_with(&key, error);
+        }
+        let received = entry.bytes.len() as u64 + frame.data.len() as u64;
+        if received > entry.total_bytes {
+            let error = ChunkError::LengthMismatch {
+                declared: entry.total_bytes,
+                received,
+            };
+            return self.discard_with(&key, error);
+        }
+        let complete = entry.next + 1 == entry.total;
+        if complete && received != entry.total_bytes {
+            let error = ChunkError::LengthMismatch {
+                declared: entry.total_bytes,
+                received,
+            };
+            return self.discard_with(&key, error);
+        }
+        let entry = self
+            .partial
+            .get_mut(&key)
+            .expect("the entry was present above");
+        entry.bytes.extend_from_slice(&frame.data);
+        entry.next += 1;
+        entry.deadline = now + self.timeout;
+        if !complete {
+            return Ok(None);
+        }
+        let entry = self.partial.remove(&key).expect("present above");
+        self.reserved_bytes = self.reserved_bytes.saturating_sub(entry.total_bytes);
+        Ok(Some(Reassembled {
+            target: frame.target,
+            bytes: entry.bytes,
+        }))
+    }
+
+    fn discard_with(
+        &mut self,
+        key: &(ChunkTarget, u64),
+        error: ChunkError,
+    ) -> Result<Option<Reassembled>, ChunkError> {
+        if let Some(entry) = self.partial.remove(key) {
+            self.reserved_bytes = self.reserved_bytes.saturating_sub(entry.total_bytes);
+        }
+        Err(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handshake::Epoch;
+
+    fn request(sequence: u64) -> RequestId {
+        RequestId::new("backend", Epoch(1), sequence)
+    }
+
+    #[test]
+    fn chunks_reassemble_with_interleaved_targets() {
+        let mut assembler = ChunkAssembler::new(4, CHUNK_REASSEMBLY_TIMEOUT);
+        let first = split(
+            ChunkTarget::Result(request(1)),
+            1,
+            &vec![7u8; CHUNK_BYTES + 3],
+        )
+        .expect("split");
+        let second = split(ChunkTarget::Result(request(2)), 2, &[9u8; 10]).expect("split");
+        assert_eq!(first.len(), 2);
+        let now = std::time::Instant::now();
+        assert!(
+            assembler
+                .push(first[0].clone(), now)
+                .expect("first")
+                .is_none()
+        );
+        let other = assembler
+            .push(second[0].clone(), now)
+            .expect("other")
+            .expect("the other target is complete");
+        assert_eq!(other.bytes, vec![9u8; 10]);
+        let done = assembler
+            .push(first[1].clone(), now)
+            .expect("second")
+            .expect("complete");
+        assert_eq!(done.bytes.len(), CHUNK_BYTES + 3);
+        assert_eq!(done.target, ChunkTarget::Result(request(1)));
+    }
+
+    #[test]
+    fn duplicate_chunks_are_refused_without_retaining_partial_state() {
+        let mut assembler = ChunkAssembler::new(4, CHUNK_REASSEMBLY_TIMEOUT);
+        let frames = split(ChunkTarget::Event(9), 4, &vec![1u8; CHUNK_BYTES + 1]).expect("split");
+        let now = std::time::Instant::now();
+        assert!(
+            assembler
+                .push(frames[0].clone(), now)
+                .expect("first")
+                .is_none()
+        );
+        let error = assembler
+            .push(frames[0].clone(), now)
+            .expect_err("duplicate");
+        assert!(matches!(error, ChunkError::OutOfOrder { .. }));
+    }
+
+    #[test]
+    fn a_missing_middle_chunk_is_out_of_order_and_releases_its_budget() {
+        let mut assembler = ChunkAssembler::with_limits(4, CHUNK_REASSEMBLY_TIMEOUT, 100);
+        let now = std::time::Instant::now();
+        let first = ChunkFrame {
+            target: ChunkTarget::Event(7),
+            transfer: 1,
+            index: 0,
+            total: 3,
+            total_bytes: 60,
+            data: vec![1; 20],
+        };
+        assert!(
+            assembler
+                .push(first, now)
+                .expect("the first chunk")
+                .is_none()
+        );
+
+        let third = ChunkFrame {
+            target: ChunkTarget::Event(7),
+            transfer: 1,
+            index: 2,
+            total: 3,
+            total_bytes: 60,
+            data: vec![3; 20],
+        };
+        let error = assembler
+            .push(third, now)
+            .expect_err("the missing middle chunk");
+        assert!(
+            matches!(
+                error,
+                ChunkError::OutOfOrder {
+                    expected: 1,
+                    received: 2
+                }
+            ),
+            "the assembler must report the missing middle: {error:?}"
+        );
+
+        // The failed transfer must release its reservation: a second object
+        // that could not fit beside it now succeeds.
+        let replacement = ChunkFrame {
+            target: ChunkTarget::Event(8),
+            transfer: 2,
+            index: 0,
+            total: 1,
+            total_bytes: 60,
+            data: vec![2; 60],
+        };
+        let done = assembler
+            .push(replacement, now)
+            .expect("the released budget")
+            .expect("a one-chunk object is complete");
+        assert_eq!(done.bytes, vec![2; 60]);
+    }
+
+    #[test]
+    fn over_ceiling_objects_are_refused_before_reassembly() {
+        let frame = ChunkFrame {
+            target: ChunkTarget::Event(1),
+            transfer: 1,
+            index: 0,
+            total: 2,
+            total_bytes: MAX_CHUNKED_BYTES + 1,
+            data: vec![0; 4],
+        };
+        assert!(matches!(
+            validate_frame(&frame),
+            Err(ChunkError::Oversized { .. })
+        ));
+    }
+
+    #[test]
+    fn an_empty_object_is_one_complete_empty_chunk() {
+        let frames = split(ChunkTarget::Request(request(7)), 7, &[]).expect("split");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].total, 1);
+        assert_eq!(frames[0].total_bytes, 0);
+        let mut assembler = ChunkAssembler::new(2, CHUNK_REASSEMBLY_TIMEOUT);
+        let done = assembler
+            .push(frames[0].clone(), std::time::Instant::now())
+            .expect("push")
+            .expect("complete");
+        assert!(done.bytes.is_empty());
+    }
+
+    #[test]
+    fn request_uploads_reassemble_with_their_target() {
+        let mut assembler = ChunkAssembler::new(2, CHUNK_REASSEMBLY_TIMEOUT);
+        let frames = split(
+            ChunkTarget::Request(request(8)),
+            8,
+            &vec![3u8; CHUNK_BYTES + 1],
+        )
+        .expect("split");
+        let now = std::time::Instant::now();
+        assembler.push(frames[0].clone(), now).expect("first");
+        let done = assembler
+            .push(frames[1].clone(), now)
+            .expect("second")
+            .expect("complete");
+        assert_eq!(done.target, ChunkTarget::Request(request(8)));
+        assert_eq!(done.bytes.len(), CHUNK_BYTES + 1);
+    }
+
+    #[test]
+    fn aggregate_memory_is_reserved_and_released_on_expiry() {
+        let timeout = std::time::Duration::from_millis(1);
+        let mut assembler = ChunkAssembler::with_limits(2, timeout, 6);
+        let now = std::time::Instant::now();
+        let first = ChunkFrame {
+            target: ChunkTarget::Request(request(1)),
+            transfer: 1,
+            index: 0,
+            total: 2,
+            total_bytes: 4,
+            data: vec![1; 2],
+        };
+        assembler.push(first, now).expect("first reservation");
+        let second = ChunkFrame {
+            target: ChunkTarget::Request(request(2)),
+            transfer: 2,
+            index: 0,
+            total: 2,
+            total_bytes: 4,
+            data: vec![2; 2],
+        };
+        assert!(matches!(
+            assembler.push(second.clone(), now),
+            Err(ChunkError::Memory)
+        ));
+        let expired = assembler.expire(now + std::time::Duration::from_secs(1));
+        assert_eq!(expired, vec![ChunkTarget::Request(request(1))]);
+        assert!(
+            assembler
+                .push(second, now)
+                .expect("the released budget accepts the second object")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn discarding_a_target_releases_its_reserved_budget() {
+        let mut assembler = ChunkAssembler::with_limits(2, std::time::Duration::from_secs(1), 6);
+        let now = std::time::Instant::now();
+        let target = ChunkTarget::Request(request(4));
+        assembler
+            .push(
+                ChunkFrame {
+                    target: target.clone(),
+                    transfer: 4,
+                    index: 0,
+                    total: 2,
+                    total_bytes: 4,
+                    data: vec![1; 2],
+                },
+                now,
+            )
+            .expect("first reservation");
+        assert!(assembler.discard_target(&target));
+        assert!(!assembler.discard_target(&target));
+        assembler
+            .push(
+                ChunkFrame {
+                    target: ChunkTarget::Request(request(5)),
+                    transfer: 5,
+                    index: 0,
+                    total: 2,
+                    total_bytes: 4,
+                    data: vec![2; 2],
+                },
+                now,
+            )
+            .expect("the released budget accepts a different object");
+    }
+
+    #[test]
+    fn expired_partial_transfer_reports_its_target() {
+        let mut assembler = ChunkAssembler::new(2, std::time::Duration::from_millis(1));
+        let frames = split(
+            ChunkTarget::Result(request(3)),
+            3,
+            &vec![1u8; CHUNK_BYTES + 1],
+        )
+        .expect("split");
+        let now = std::time::Instant::now();
+        assembler.push(frames[0].clone(), now).expect("first");
+        let later = now + std::time::Duration::from_secs(1);
+        let expired = assembler.expire(later);
+        assert_eq!(expired, vec![ChunkTarget::Result(request(3))]);
+    }
+}

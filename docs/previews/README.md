@@ -2,9 +2,9 @@
 
 **正式 Quiet 入口：[index.html](index.html)。** 这是从 Quiet 重新制作的独立工作区，不加载旧 M3 外壳，也没有 Graphite／Paper／Studio 或方案切换控制台。被替代的旧预览已直接删除，不提供跳转页或归档。
 
-**Rex 方向的新版材质提案：[modern.html](modern.html)。** 保留 Octarium 的导航、双会话、输入与辅助面板，采用紧凑标题栏与合并内容容器：会话分栏和辅助面板共用一块阅读底色，内部仅用单条细线分隔，无分栏间隙；窗口不画外框，只用阴影界定边界，外框与圆角只属于窗口，面板头不铺底色、标签浮在阅读面上。默认深色「背景模糊」。右上角叠层按钮打开窗口材质面板，可选择「不透明／透明／背景模糊」；设置 → 外观提供相同控制。外壳不透明度可调 50–95%（默认 72%），不改变文字或模糊强度。[不透明对照](modern.html?material=opaque) · [透明对照](modern.html?material=transparent) · [浅色背景模糊](modern.html?theme=light&material=blurred)。旧 `?material=glass` 链接兼容为 `blurred`。
+**Rex 方向的新版材质提案：[modern.html](modern.html)。** 保留 Octarium 的导航、双会话、输入与辅助面板，采用紧凑标题栏与独立面板卡片：会话分栏和辅助面板各自一层 1px 细边、12px 圆角与 6px 间隙，窗口自身也有细边框和大圆角；面板头不铺底色，标签浮在阅读面上。深色是石墨黑，浅色是暖纸；正文 15px／1.85，二级标题带强调色竖标。默认深色「背景模糊」。右上角叠层按钮打开窗口材质面板，可选择「不透明／透明／背景模糊」；设置 → 外观提供相同控制。外壳不透明度可调 50–95%（默认 72%），不改变文字或模糊强度。[不透明对照](modern.html?material=opaque) · [透明对照](modern.html?material=transparent) · [浅色背景模糊](modern.html?theme=light&material=blurred)。旧 `?material=glass` 链接兼容为 `blurred`。
 
-背景是本地绘制的静态山景 SVG，不读取桌面壁纸。依照 [GPUI 材质能力调研](../plans/10-30-modern-ui-adoption/gpui-material-feasibility.md)，只模拟整窗背景：透明模式保留背景细节，背景模糊模式只在窗口容器使用 `backdrop-filter`；不提供逐面板模糊、模糊半径或 Liquid Glass 折射。会话与右侧辅助内容共用工作区的高不透明度底色，不再单独铺设辅助面板背景；面板头、输入和弹层使用实底，窄窗口覆盖式辅助面板也使用实底，避免内容穿透。「减少透明效果」在本页模拟不透明降级并保留所选材质，不读取系统设置；浏览器不支持模糊时同样降级为不透明。
+背景是本地绘制的静态山景 SVG，不读取桌面壁纸。依照 [GPUI 历史材质调研](../plans/11-06-nsh-ui-migration/gpui-material-feasibility.md)，只模拟整窗背景：透明模式保留背景细节，背景模糊模式只在窗口容器使用 `backdrop-filter`；不提供逐面板模糊、模糊半径或 Liquid Glass 折射。会话与右侧辅助面板各自铺 92%／94% 阅读底色，窄窗口覆盖式辅助面板与弹层使用实底，避免内容穿透。「减少透明效果」在本页模拟不透明降级并保留所选材质，不读取系统设置；浏览器不支持模糊时同样降级为不透明。
 
 该提案仍是用户要求的**预览专有例外**，不修改 `DESIGN.md` 的生产不透明契约，不等于已接入原生透明窗口／Vibrancy。原生模糊强度由系统决定，不以浏览器效果作为像素级承诺。材质选择同步 URL，强度与降级选项只在当前页面共享，不保存到浏览器或原生设置。组件映射与验收边界见 [modern-components.md](modern-components.md)。
 

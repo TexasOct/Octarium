@@ -428,8 +428,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 ),
                 Pending::Discover(key, completion) => {
                     let mut error = BackendError::new(ErrorCode::Rejected, detail);
-                    error.resource =
-                        Some(Box::new(octarium_api::identity::ResourceKey::Workspace(key)));
+                    error.resource = Some(Box::new(
+                        octarium_api::identity::ResourceKey::Workspace(key),
+                    ));
                     self.complete_opening_query(completion, Err(error));
                 }
             }
@@ -933,7 +934,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             return Ok(None);
         };
         Ok(Some(match pending.completion.handle().try_poll()? {
-            octarium_api::RequestPoll::Ready(actual) => RetainedOutcome::Query(actual.map(Box::new)),
+            octarium_api::RequestPoll::Ready(actual) => {
+                RetainedOutcome::Query(actual.map(Box::new))
+            }
             octarium_api::RequestPoll::Pending => RetainedOutcome::Pending(RequestPhase::Executing),
         }))
     }
@@ -1296,10 +1299,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         let current = resource.transcript_revision().sources;
         let current_catalog = opening.source_revision == current;
         for message in std::mem::take(&mut opening.deferred_catalog_diagnostics) {
-            resource.apply_session_event(octarium_domain::session::event::SessionEvent::Diagnostic {
-                message,
-                origin: crate::domain::DiagnosticOrigin::ModelDiscovery,
-            });
+            resource.apply_session_event(
+                octarium_domain::session::event::SessionEvent::Diagnostic {
+                    message,
+                    origin: crate::domain::DiagnosticOrigin::ModelDiscovery,
+                },
+            );
         }
         // Account only for our own diagnostic mutation; never rehabilitate a
         // catalog that was already stale because authoritative sources changed.

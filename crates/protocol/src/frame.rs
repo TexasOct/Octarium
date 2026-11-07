@@ -73,6 +73,8 @@ pub enum FrameKind {
     Ping = 11,
     /// Liveness answer.
     Pong = 12,
+    /// One bounded fragment of an oversized request, result, or event.
+    Chunk = 13,
 }
 
 impl FrameKind {
@@ -96,6 +98,7 @@ impl FrameKind {
             10 => Self::Resync,
             11 => Self::Ping,
             12 => Self::Pong,
+            13 => Self::Chunk,
             _ => return None,
         })
     }

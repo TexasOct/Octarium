@@ -31,53 +31,34 @@ impl SessionPanel {
         if self.pending_settings.is_some() || !self.settings_eligible(cx) {
             return;
         }
-        let SettingsIntent::Fenced {
-            fence,
-            change: SettingsChange::Option(change),
-        } = &intent
-        else {
-            return;
-        };
-        let resource = self.resource.read(cx);
-        let Some(settings) = resource.settings() else {
-            return;
-        };
-        if settings.confirmed_lease.as_ref() != Some(&fence.lease) {
+        if !matches!(
+            &intent,
+            SettingsIntent::Fenced {
+                change: SettingsChange::Option(_),
+                ..
+            }
+        ) || !self.offered_setting(&intent, cx)
+        {
             return;
         }
-        let Some(facts) = settings
-            .session_settings
-            .as_ref()
-            .filter(|facts| facts.revision == fence.revision)
-        else {
-            return;
-        };
-        let Some(option) = facts.options.iter().find(|option| option.id == change.id) else {
-            return;
-        };
-        let Some(choice) = option
-            .choices
-            .iter()
-            .find(|choice| choice.value == change.value)
-        else {
-            return;
-        };
-        let value = if option.kind == octarium_domain::session::settings::SessionOptionKind::Boolean {
-            self.text(if choice.value == "true" {
-                MessageId::SessionSettingsOn
-            } else {
-                MessageId::SessionSettingsOff
+        let Some(choice) = self
+            .resource
+            .read(cx)
+            .settings()
+            .and_then(|settings| settings.controls.options.as_ref())
+            .and_then(|control| {
+                control.choices.iter().find(|choice| {
+                    choice.action
+                        == octarium_api::snapshots::SettingAction::Settings(intent.clone())
+                })
             })
-        } else {
-            choice.label.clone()
+        else {
+            return;
         };
         self.pending_settings = Some(PendingSettings {
-            label: option.label.clone(),
-            value,
-            description: choice
-                .description
-                .clone()
-                .or_else(|| option.description.clone()),
+            label: choice.group.clone().unwrap_or_default(),
+            value: choice.label.clone(),
+            description: choice.description.clone(),
             intent,
         });
         // Picker close restores its trigger first. Then focus the safe action;
@@ -114,19 +95,10 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.pending_settings.as_ref().is_none_or(|pending| {
-            let SettingsIntent::Fenced { fence, .. } = &pending.intent else {
-                return false;
-            };
-            self.settings_eligible(cx)
-                && self.resource.read(cx).settings().is_some_and(|settings| {
-                    settings.confirmed_lease.as_ref() == Some(&fence.lease)
-                        && settings
-                            .session_settings
-                            .as_ref()
-                            .is_some_and(|facts| facts.revision == fence.revision)
-                })
-        });
+        let current = self
+            .pending_settings
+            .as_ref()
+            .is_none_or(|pending| self.offered_setting(&pending.intent, cx));
         if !current {
             self.cancel_pending_settings(window, cx);
         }

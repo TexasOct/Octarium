@@ -7,18 +7,20 @@
 
 ## 启动与依赖注入
 
-[Desktop main](../../apps/octarium-desktop/src/main.rs) →
-[bootstrap](../../apps/octarium-desktop/src/composition/bootstrap.rs) →
-[native composition](../../apps/octarium-desktop/src/windows/native.rs) →
+[Client main](../../apps/octarium-client/src/main.rs) →
+[bootstrap](../../apps/octarium-client/src/composition/bootstrap.rs) →
+[native composition](../../apps/octarium-client/src/windows/native.rs) →
 [ui-app launch](../../crates/ui-app/src/launch.rs) →
-[AppView](../../crates/ui-app/src/app.rs)。后台 store/resource 建立从
-[Desktop startup](../../apps/octarium-desktop/src/app/startup.rs) 进入
-[Backend construction](../../crates/backend/README.md#construction-and-host-ownership)，
-通过 app ports 发布到保留的 feature owners；Shell 只挂载 supplied slots。
+[AppView](../../crates/ui-app/src/app.rs)。后台连接从
+[RemoteStartup](../../apps/octarium-client/src/app/startup/remote.rs) 进入
+[client IPC](../../apps/octarium-client/src/ipc.rs)，连接
+[daemon IPC](../../apps/octarium-daemon/src/ipc.rs) 与
+[daemon backend](../../apps/octarium-daemon/src/backend.rs)。具体产品 agent 在 daemon
+组合；client 不构造执行器。通过 app ports 发布保留的 feature owners；Shell 只挂载 supplied slots。
 
 规范：[runtime composition](../spec/architecture/runtime-dependency-composition-contract.md)、
 [activated preferences](../spec/workspace/client-preference-persistence-contract.md)。
-验证：[Desktop tests](../../apps/octarium-desktop/README.md#tests-and-checks)、
+验证：[Client/daemon tests](../../apps/octarium-daemon/README.md#tests-and-checks)、
 [App tests](../../crates/ui-app/README.md#tests-and-checks)。
 
 ## 会话发送与观察
@@ -28,7 +30,7 @@
 [retained typed requests](../../crates/ui-sessions/src/controller/typed_client/commands.rs) →
 [API commands](../../crates/api/src/commands.rs) →
 [Backend prompt admission](../../crates/service/src/prompt.rs) →
-[session runtime service](../../crates/backend/src/sessions/service.rs) →
+[session runtime service](../../crates/sessions/src/service.rs) →
 [Pi supervisor](../../crates/pi/src/process/supervisor.rs)。
 
 回程从 Pi 解码与 [Domain projection](../../crates/domain/README.md#module-routes)
@@ -69,32 +71,34 @@ saved opening 走 [Backend opening](../../crates/service/src/opening.rs) 和
 
 普通选择：[workspace navigation intents](../../crates/ui-workspace/src/navigation.rs) →
 [App residents/foreground mounting](../../crates/ui-app/src/app/navigation.rs) ↔
-[Desktop retained navigation](../../apps/octarium-desktop/src/app/startup/navigation.rs) →
-[Backend workspace owners](../../crates/backend/src/app/backend_host/owner.rs)。
+[Client retained navigation](../../apps/octarium-client/src/app/startup/navigation.rs) →
+[remote workspace observation](../../apps/octarium-client/src/ipc/workspace_client.rs) →
+[daemon workspace owner](../../apps/octarium-daemon/src/backend/state.rs)。
 当前普通选择保留 resident owners，不调用旧 stop-before-mount 路线替代前台选择。
 
 显式关闭：framework 捕获 close intent →
 [App close coordination](../../crates/ui-app/src/app/host_close.rs) →
 [Sessions exact close](../../crates/ui-sessions/src/controller/authority/close.rs) →
-[Backend release](../../crates/service/src/release.rs)。原生窗口关闭由
+[Backend release](../../crates/service/src/release.rs)；未提交准备的连接所有权与 EOF 清理由
+[close custody](../../crates/service/src/close_ownership.rs) 持有，不依赖 UI controller 存活。原生窗口关闭由
 [App native close](../../crates/ui-app/src/app/native.rs) 另行协调 feature 与 writer，
-具体 adapter 在 [Desktop persistence](../../apps/octarium-desktop/src/app/persistence.rs)。
+具体 adapter 在 [Client persistence](../../apps/octarium-client/src/app/persistence.rs)。
 这些路线共享资源身份约束，但普通选择、tab close、window close、headless rebind 不是同一个动作。
 
 规范：[workspace 索引](../spec/workspace/README.md)、[retained owner](../spec/sessions/retained-runtime-owner-contract.md)。
 状态：[当前 B3](../plans/current-status.md#后端当前完成到哪里)。
 验证：[App navigation controls](../../crates/ui-app/src/app/tests/selected_controls/navigation_controls.rs)、
-[Desktop navigation controls](../../apps/octarium-desktop/src/app/startup/navigation/tests/native_menu_controls.rs)、
-[Backend host tests](../../crates/backend/src/app/backend_host/tests.rs)。
+[Client/daemon navigation controls](../../apps/octarium-daemon/tests/client_startup.rs)、
+[Backend host tests](../../crates/host/src/backend_host/tests.rs)。
 
 ## Dock 页面接入与恢复
 
 [Framework registry](../../crates/ui-framework/src/registry.rs) / [close protocol](../../crates/ui-framework/src/close.rs) →
 [Workspace registration](../../crates/ui-workspace/src/registration.rs) →
 [App feature hosting](../../crates/ui-app/src/hosting.rs) → 各 feature 的 host/codec。
-持久化由 [Backend neutral dock](../../crates/backend/src/workspaces/dock.rs) 定义数据，
+持久化由 [Store neutral dock](../../crates/store/src/workspaces/dock.rs) 定义数据，
 [Framework snapshot](../../crates/ui-framework/src/snapshot.rs) 负责 UI 转换，
-[Desktop capture](../../apps/octarium-desktop/src/loader/capture.rs) 连接实际保存/恢复。
+[Client capture](../../apps/octarium-client/src/loader/capture.rs) 连接实际保存/恢复。
 host key 不是 Backend 操作权限。
 
 规范：[Dock snapshot](../spec/workspace/workspace-dock-snapshot-contract.md)；
@@ -106,8 +110,11 @@ host key 不是 Backend 操作权限。
 
 [App file host](../../crates/ui-app/src/app/host_files.rs) →
 [Files surface/editor](../../crates/ui-files/README.md#module-groups) → injected policy/job ports →
-[Desktop file adapter](../../apps/octarium-desktop/src/files.rs) →
-[Backend file service](../../crates/backend/src/files/service.rs)。
+[Client editor adapter](../../apps/octarium-client/src/files/access.rs) →
+[file IPC](../../apps/octarium-client/src/ipc/files.rs) →
+[Daemon file service](../../apps/octarium-daemon/src/backend/files.rs) →
+[Store file mechanics](../../crates/store/src/files/service.rs)。
+路径验证、冲突检测、图像分块和 native watch 资源由 daemon 负责；client 保留 buffer、draft 和呈现。
 保存、draft delivery 和 close 保留原请求与 canonical buffer 的身份。
 设置变更由 [App syntax binding](../../crates/ui-app/src/app/syntax.rs) 连接
 [Settings](../../crates/ui-settings/README.md)、[Syntax service](../../crates/ui-syntax/README.md)
@@ -118,5 +125,5 @@ host key 不是 Backend 操作权限。
 [Markdown/file links](../spec/ui/markdown-rendering-contract.md)、
 [file admission](../spec/architecture/pi-rpc-gui-contract.md)。
 验证：[Files controls](../../crates/ui-files/README.md#tests-and-scoped-checks)、
-[Desktop file integration](../../apps/octarium-desktop/tests/files_surface.rs)、
+[Daemon file integration](../../apps/octarium-daemon/tests/files.rs) / [production client controls](../../apps/octarium-daemon/tests/client_startup.rs)、
 [App file controls](../../crates/ui-app/src/app/tests/selected_controls/file_controls.rs)。

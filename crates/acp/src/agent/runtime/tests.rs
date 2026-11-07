@@ -50,7 +50,9 @@ fn abort_uses_reserved_completion_even_when_the_runtime_output_queue_is_full() {
             if host.poll().iter().any(|event| {
                 matches!(
                     &event.kind,
-                    AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+                    AgentEvent::Session(
+                        octarium_domain::session::event::SessionEvent::AgentSettled
+                    )
                 )
             }) {
                 break;

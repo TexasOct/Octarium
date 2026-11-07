@@ -587,7 +587,9 @@ pub fn steer_command(request: &ObservationSteerRequest) -> Result<Value, String>
     }
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(source);
-    Ok(serde_json::json!({"type":"prompt", "message":format!("/octarium-subagents-steer {encoded}")}))
+    Ok(
+        serde_json::json!({"type":"prompt", "message":format!("/octarium-subagents-steer {encoded}")}),
+    )
 }
 
 pub fn has_steer_command(data: &Value) -> Result<bool, String> {

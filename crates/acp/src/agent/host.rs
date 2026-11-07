@@ -24,7 +24,8 @@ impl AcpHost {
         Self::with_catalog(config, catalog)
     }
 
-    pub(super) fn with_catalog(config: AcpAgentConfig, catalog: Catalog) -> Self {
+    /// Keep discovery and execution under the same captured authority.
+    pub fn with_catalog(config: AcpAgentConfig, catalog: Catalog) -> Self {
         Self {
             config,
             catalog,

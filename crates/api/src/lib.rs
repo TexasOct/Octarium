@@ -10,6 +10,7 @@ pub mod history_preview;
 pub mod identity;
 pub mod queries;
 pub mod requests;
+mod session_close;
 pub mod snapshots;
 pub mod terminal_agents;
 
@@ -24,4 +25,5 @@ pub use events::{Subscription, SubscriptionPoll, Wake};
 pub use identity::{BackendId, FileKey, RequestId, ServiceId, SessionKey, WorkspaceKey};
 pub use queries::{Query, QueryResult};
 pub use requests::{Cancellation, RequestHandle, RequestPoll};
+pub use session_close::SessionCloseOwner;
 pub use snapshots::{BackendSnapshot, SnapshotSubscription};

@@ -22,7 +22,8 @@ use crate::protocol::{
 };
 
 #[derive(Clone)]
-pub(super) struct Catalog {
+/// Catalog with a captured process and storage authority shared with its host.
+pub struct Catalog {
     config: AcpAgentConfig,
     authority: PathBuf,
     scope: String,
@@ -32,7 +33,7 @@ pub(super) struct Catalog {
     absent_environment: Vec<&'static str>,
 }
 impl Catalog {
-    pub(super) fn new(mut config: AcpAgentConfig) -> Self {
+    pub fn new(mut config: AcpAgentConfig) -> Self {
         let mut absent_environment = Vec::new();
         for key in ["PATH", "CODEX_PATH", "CODEX_HOME", "HOME"] {
             if config.environment().contains_key(key) {

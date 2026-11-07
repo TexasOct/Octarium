@@ -45,6 +45,9 @@ impl SessionController {
     }
     pub(super) fn remove_closed(&mut self, id: &SessionId) {
         self.invalidate_inspection(id);
+        if let Some(authority) = self.backend_authority.as_mut() {
+            authority.forget_session(id);
+        }
         if let Some(owned) = self.sessions.remove(id) {
             self.observe_restore_open(
                 id,

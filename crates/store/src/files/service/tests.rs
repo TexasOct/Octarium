@@ -359,9 +359,10 @@ fn workspace_identity_resolves_a_symlinked_root() {
     .unwrap();
 
     let alias = directory.path().join("alias");
-    let expected =
-        octarium_domain::workspace::ProjectId::from_canonical_root(&directory.path().join("actual"))
-            .unwrap();
+    let expected = octarium_domain::workspace::ProjectId::from_canonical_root(
+        &directory.path().join("actual"),
+    )
+    .unwrap();
     assert_eq!(
         octarium_domain::workspace::ProjectId::from_canonical_root(&alias).unwrap(),
         expected

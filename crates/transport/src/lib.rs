@@ -12,11 +12,13 @@
 //!   queue work instead of stalling its thread.
 //! - The handshake is bounded by the transport, not by a timer here. A caller that needs a deadline
 //!   applies it to the transport.
+mod local;
 mod memory;
 mod session;
 mod transport;
 mod unix;
 
+pub use local::{LocalPaths, read_token, token_path};
 pub use memory::{MemoryTransport, duplex};
 pub use session::{HandshakeError, Session, accept, accept_with, connect, connect_with};
 pub use transport::{Transport, TransportError};

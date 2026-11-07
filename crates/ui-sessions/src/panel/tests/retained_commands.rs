@@ -393,10 +393,12 @@ fn retained_markdown_image_uses_session_loader_and_preserves_source(cx: &mut Tes
             opened.lock().unwrap().push(target.original.clone());
             true
         }));
-        panel.set_file_image_loader(Some(octarium_ui_text::image::ImageLoader::new(move |path| {
-            assert_eq!(path, std::path::Path::new("./shot.png"));
-            Ok(bytes.clone())
-        })));
+        panel.set_file_image_loader(Some(octarium_ui_text::image::ImageLoader::new(
+            move |path| {
+                assert_eq!(path, std::path::Path::new("./shot.png"));
+                Ok(bytes.clone())
+            },
+        )));
         cx.notify();
     });
     draw(cx);

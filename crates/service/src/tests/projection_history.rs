@@ -91,7 +91,9 @@ fn startup_history(h: &mut Harness, key: &octarium_api::SessionKey, generation: 
 fn started_for_projection() -> (Harness, octarium_api::SessionKey, u64) {
     started_for_projection_with_file(None)
 }
-fn started_for_projection_with_file(file: Option<&str>) -> (Harness, octarium_api::SessionKey, u64) {
+fn started_for_projection_with_file(
+    file: Option<&str>,
+) -> (Harness, octarium_api::SessionKey, u64) {
     let mut h = harness();
     h.trace.lock().unwrap().native_file = file.map(Into::into);
     let key = h.session_key("session-1");

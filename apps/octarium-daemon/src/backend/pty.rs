@@ -1,0 +1,874 @@
+//! Physical terminal processes belong to the daemon, not an observing window.
+//! Each worker owns its child, PTY and bounded I/O queues. Disconnect does not
+//! close it; explicit close, workspace retirement and daemon drain do.
+use std::{
+    collections::{HashMap, VecDeque},
+    io::{Read, Write},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use octarium_api::{ServiceId, WorkspaceKey};
+use octarium_wire::*;
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+mod wait;
+use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
+
+pub(crate) struct AgentLaunch {
+    pub request: WirePtyAgent,
+    pub admission: octarium_service::TerminalAgentAdmission,
+}
+const MAX_TERMINALS: usize = 64;
+const MAX_WORKSPACE_TERMINALS: usize = 16;
+const OUTPUT_BYTES: usize = 1 << 20;
+const READ_BYTES: usize = 64 << 10;
+const WRITE_BYTES: usize = 16 << 10;
+const INPUT_BYTES: usize = 1 << 20;
+const EXIT_RETENTION: Duration = Duration::from_secs(60);
+
+enum Input {
+    Write(Vec<u8>),
+    Resize(WirePtySize),
+}
+struct Output {
+    first: u64,
+    bytes: VecDeque<u8>,
+    status: WirePtyStatus,
+    finished: Option<Instant>,
+}
+struct Terminal {
+    workspace: WorkspaceKey,
+    service: ServiceId,
+    identity: Option<String>,
+    launch: Option<WirePtyAgent>,
+    input: mpsc::SyncSender<Input>,
+    wake: wait::Wake,
+    closing: AtomicBool,
+    output: Mutex<Output>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    agent: Mutex<Option<octarium_service::TerminalAgentReporter>>,
+}
+#[derive(Default)]
+struct State {
+    stopping: bool,
+    next: u64,
+    terminals: HashMap<u64, Arc<Terminal>>,
+}
+#[derive(Default)]
+pub struct PtyService {
+    state: Mutex<State>,
+}
+impl PtyService {
+    pub fn open(
+        &self,
+        workspace: WorkspaceKey,
+        service: ServiceId,
+        root: PathBuf,
+        size: WirePtySize,
+        identity: Option<String>,
+        agent: Option<AgentLaunch>,
+    ) -> Result<u64, WireBackendError> {
+        validate_size(size)?;
+        if let Some(identity) = &identity {
+            octarium_domain::workspace::WorkspaceTerminalId::parse(identity)
+                .map_err(|error| WireBackendError::invalid(error.to_string()))?;
+        }
+        let launch = agent.as_ref().map(|agent| agent.request.clone());
+        if launch.as_ref().is_some_and(|agent| {
+            identity
+                .as_ref()
+                .is_some_and(|identity| identity != &agent.terminal)
+        }) {
+            return Err(WireBackendError::invalid(
+                "terminal identity disagrees with agent admission",
+            ));
+        }
+        let mut state = self.state.lock().expect("PTY state poisoned");
+        state.terminals.retain(|_, terminal| {
+            let finished = terminal
+                .output
+                .lock()
+                .expect("PTY output poisoned")
+                .finished;
+            !finished.is_some_and(|at| at.elapsed() >= EXIT_RETENTION)
+        });
+        if state.stopping {
+            return Err(failure(
+                WireErrorCode::Stopping,
+                "daemon PTY service is stopping",
+            ));
+        }
+        if let Some(identity) = &identity
+            && let Some((id, terminal)) = state.terminals.iter().find(|(_, terminal)| {
+                terminal.workspace == workspace && terminal.identity.as_ref() == Some(identity)
+            })
+        {
+            if terminal.service != service {
+                return Err(failure(
+                    WireErrorCode::StaleService,
+                    "terminal identity belongs to another service",
+                ));
+            }
+            if terminal.launch != launch {
+                return Err(failure(
+                    WireErrorCode::Rejected,
+                    "terminal identity belongs to another launch intent",
+                ));
+            }
+            return Ok(*id);
+        }
+        if state.terminals.len() >= MAX_TERMINALS
+            || state
+                .terminals
+                .values()
+                .filter(|t| t.workspace == workspace)
+                .count()
+                >= MAX_WORKSPACE_TERMINALS
+        {
+            return Err(failure(WireErrorCode::Busy, "daemon PTY capacity reached"));
+        }
+        let id = state
+            .next
+            .checked_add(1)
+            .ok_or_else(|| failure(WireErrorCode::Busy, "PTY identity exhausted"))?;
+        state.next = id;
+        let (input, receive) = mpsc::sync_channel(64);
+        let (wake, readiness) = wait::channel().map_err(io_failure)?;
+        let terminal = Arc::new(Terminal {
+            workspace,
+            service,
+            identity,
+            launch,
+            input,
+            wake,
+            closing: AtomicBool::new(false),
+            output: Mutex::new(Output {
+                first: 0,
+                bytes: VecDeque::new(),
+                status: WirePtyStatus::Starting,
+                finished: None,
+            }),
+            worker: Mutex::new(None),
+            agent: Mutex::new(None),
+        });
+        let owned = terminal.clone();
+        let worker = thread::Builder::new()
+            .name(format!("daemon-pty-{id}"))
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run(&owned, root, size, receive, readiness, agent)
+                }));
+                if let Some(reporter) = owned.agent.lock().expect("PTY agent poisoned").as_ref() {
+                    match &result {
+                        Ok(Ok(code)) => reporter.observe(Observation::Exited { code: Some(*code) }),
+                        _ => reporter.observe(Observation::StartFailed),
+                    }
+                }
+                let mut output = owned.output.lock().expect("PTY output poisoned");
+                match result {
+                    Ok(Ok(code)) => output.status = WirePtyStatus::Exited { code },
+                    Ok(Err(error)) => {
+                        output.status = WirePtyStatus::Failed {
+                            detail: error.to_string(),
+                        }
+                    }
+                    Err(_) => {
+                        output.status = WirePtyStatus::Failed {
+                            detail: "PTY worker panicked".into(),
+                        }
+                    }
+                }
+                output.finished = Some(Instant::now());
+            })
+            .map_err(io_failure)?;
+        *terminal.worker.lock().expect("PTY worker poisoned") = Some(worker);
+        state.terminals.insert(id, terminal);
+        Ok(id)
+    }
+    fn get(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+    ) -> Result<Arc<Terminal>, WireBackendError> {
+        let state = self.state.lock().expect("PTY state poisoned");
+        let terminal = state
+            .terminals
+            .get(&id)
+            .ok_or_else(|| failure(WireErrorCode::NotFound, "PTY is no longer retained"))?;
+        if &terminal.workspace != workspace || &terminal.service != service {
+            return Err(failure(
+                WireErrorCode::Denied,
+                "PTY belongs to another workspace incarnation",
+            ));
+        }
+        Ok(terminal.clone())
+    }
+    pub fn mapping(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+    ) -> Result<WirePtyMapping, WireBackendError> {
+        let terminal = self.get(workspace, service, id)?;
+        let output = terminal.output.lock().expect("PTY output poisoned");
+        Ok(WirePtyMapping {
+            schema: WIRE_SCHEMA_VERSION,
+            workspace: WireWorkspaceKey::from(workspace),
+            terminal: id,
+            first: output.first,
+            next: output.first + output.bytes.len() as u64,
+        })
+    }
+    pub fn read(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        cursor: u64,
+    ) -> Result<WirePtyOutput, WireBackendError> {
+        let terminal = self.get(workspace, service, id)?;
+        let output = terminal.output.lock().expect("PTY output poisoned");
+        let end = output.first + output.bytes.len() as u64;
+        if cursor > end {
+            return Err(WireBackendError::invalid(
+                "PTY cursor is ahead of the producer",
+            ));
+        }
+        let gap = cursor < output.first;
+        let start = cursor.max(output.first);
+        let bytes: Vec<_> = output
+            .bytes
+            .iter()
+            .skip((start - output.first) as usize)
+            .take(READ_BYTES)
+            .copied()
+            .collect();
+        Ok(WirePtyOutput {
+            schema: WIRE_SCHEMA_VERSION,
+            first: output.first,
+            next: start + bytes.len() as u64,
+            gap,
+            bytes,
+            status: output.status.clone(),
+            agent: terminal
+                .agent
+                .lock()
+                .expect("PTY agent poisoned")
+                .as_ref()
+                .map(|r| WireTerminalAgentSnapshot::from_api(&r.snapshot()))
+                .transpose()?,
+        })
+    }
+    pub fn write(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        bytes: Vec<u8>,
+    ) -> Result<(), WireBackendError> {
+        if bytes.is_empty() || bytes.len() > WRITE_BYTES {
+            return Err(WireBackendError::invalid(
+                "PTY writes require 1..=16384 bytes",
+            ));
+        }
+        self.enqueue(workspace, service, id, Input::Write(bytes))
+    }
+    pub fn resize(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        size: WirePtySize,
+    ) -> Result<(), WireBackendError> {
+        validate_size(size)?;
+        self.enqueue(workspace, service, id, Input::Resize(size))
+    }
+    fn enqueue(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+        input: Input,
+    ) -> Result<(), WireBackendError> {
+        let terminal = self.get(workspace, service, id)?;
+        if terminal.closing.load(Ordering::Acquire)
+            || terminal
+                .output
+                .lock()
+                .expect("PTY output poisoned")
+                .finished
+                .is_some()
+        {
+            return Err(failure(WireErrorCode::Stopping, "PTY is closed"));
+        }
+        terminal
+            .input
+            .try_send(input)
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => {
+                    failure(WireErrorCode::Busy, "PTY input queue is full")
+                }
+                mpsc::TrySendError::Disconnected(_) => {
+                    failure(WireErrorCode::Stopping, "PTY worker is closed")
+                }
+            })?;
+        let _ = terminal.wake.notify();
+        Ok(())
+    }
+    pub fn close(
+        &self,
+        workspace: &WorkspaceKey,
+        service: &ServiceId,
+        id: u64,
+    ) -> Result<(), WireBackendError> {
+        self.get(workspace, service, id)?.close();
+        Ok(())
+    }
+    pub fn retire(&self, workspace: &WorkspaceKey) {
+        let state = self.state.lock().expect("PTY state poisoned");
+        for terminal in state
+            .terminals
+            .values()
+            .filter(|t| &t.workspace == workspace)
+        {
+            terminal.close();
+        }
+    }
+    /// Close and join only the captured workspace's processes. Observing
+    /// `closing` alone is not evidence that children or hook custody ended.
+    pub fn drain_workspace(
+        &self,
+        workspace: &WorkspaceKey,
+        deadline: Instant,
+    ) -> Result<(), WireBackendError> {
+        self.retire(workspace);
+        let terminals: Vec<_> = self
+            .state
+            .lock()
+            .expect("PTY state poisoned")
+            .terminals
+            .values()
+            .filter(|terminal| &terminal.workspace == workspace)
+            .cloned()
+            .collect();
+        for terminal in terminals {
+            loop {
+                let mut worker = terminal.worker.lock().expect("PTY worker poisoned");
+                if worker.as_ref().is_none_or(JoinHandle::is_finished) {
+                    if let Some(worker) = worker.take() {
+                        worker
+                            .join()
+                            .map_err(|_| failure(WireErrorCode::WorkerFailed, "PTY join failed"))?;
+                    }
+                    break;
+                }
+                drop(worker);
+                if Instant::now() >= deadline {
+                    return Err(failure(
+                        WireErrorCode::DeadlineExceeded,
+                        "workspace PTY drain deadline exceeded",
+                    ));
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        self.state
+            .lock()
+            .expect("PTY state poisoned")
+            .terminals
+            .retain(|_, terminal| &terminal.workspace != workspace);
+        Ok(())
+    }
+    pub fn begin_shutdown(&self) {
+        let mut state = self.state.lock().expect("PTY state poisoned");
+        state.stopping = true;
+        for terminal in state.terminals.values() {
+            terminal.close();
+        }
+    }
+    pub fn drain(&self, deadline: Instant) -> Result<(), WireBackendError> {
+        self.begin_shutdown();
+        let terminals: Vec<_> = self
+            .state
+            .lock()
+            .expect("PTY state poisoned")
+            .terminals
+            .values()
+            .cloned()
+            .collect();
+        for terminal in terminals {
+            loop {
+                let mut worker = terminal.worker.lock().expect("PTY worker poisoned");
+                if worker.as_ref().is_none_or(JoinHandle::is_finished) {
+                    if let Some(worker) = worker.take() {
+                        worker
+                            .join()
+                            .map_err(|_| failure(WireErrorCode::WorkerFailed, "PTY join failed"))?;
+                    }
+                    break;
+                }
+                drop(worker);
+                if Instant::now() >= deadline {
+                    return Err(failure(
+                        WireErrorCode::DeadlineExceeded,
+                        "PTY drain deadline exceeded",
+                    ));
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        Ok(())
+    }
+}
+impl Drop for PtyService {
+    fn drop(&mut self) {
+        self.begin_shutdown();
+    }
+}
+impl Terminal {
+    fn close(&self) {
+        if !self.closing.swap(true, Ordering::AcqRel)
+            && let Some(reporter) = self.agent.lock().expect("PTY agent poisoned").as_ref()
+        {
+            reporter.observe(Observation::Stopping);
+        }
+        let _ = self.wake.notify();
+    }
+    fn append(&self, bytes: &[u8]) {
+        let mut output = self.output.lock().expect("PTY output poisoned");
+        output.bytes.extend(bytes);
+        if output.bytes.len() > OUTPUT_BYTES {
+            let remove = output.bytes.len() - OUTPUT_BYTES;
+            output.bytes.drain(..remove);
+            output.first += remove as u64;
+        }
+    }
+}
+fn validate_size(size: WirePtySize) -> Result<(), WireBackendError> {
+    if size.rows == 0 || size.columns == 0 || size.rows > 1000 || size.columns > 1000 {
+        Err(WireBackendError::invalid(
+            "PTY dimensions require 1..=1000 rows and columns",
+        ))
+    } else {
+        Ok(())
+    }
+}
+fn pty_size(size: WirePtySize) -> PtySize {
+    PtySize {
+        rows: size.rows,
+        cols: size.columns,
+        pixel_width: size.pixel_width,
+        pixel_height: size.pixel_height,
+    }
+}
+fn failure(code: WireErrorCode, detail: impl Into<String>) -> WireBackendError {
+    WireBackendError::new(code, detail)
+}
+fn io_failure(error: impl std::fmt::Display) -> WireBackendError {
+    failure(WireErrorCode::WorkerFailed, error.to_string())
+}
+
+struct Child {
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    process: Option<u32>,
+    foreground: Option<libc::pid_t>,
+}
+impl Drop for Child {
+    fn drop(&mut self) {
+        // Unwind and I/O-error paths retain the same process-group custody as
+        // normal close. Never abandon a foreground child when the shell dies.
+        if let Some(process) = self.process {
+            signal_groups(process, self.foreground, libc::SIGKILL);
+        }
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+fn signal_groups(shell: u32, foreground: Option<libc::pid_t>, signal: libc::c_int) {
+    if let Some(group) = foreground.filter(|group| {
+        *group > 0
+            && unsafe { libc::getsid(*group) } == shell as i32
+            && *group != unsafe { libc::getpgrp() }
+    }) {
+        unsafe {
+            libc::kill(-group, signal);
+        }
+    }
+    if shell > 0
+        && shell <= i32::MAX as u32
+        && unsafe { libc::getsid(shell as i32) } == shell as i32
+        && shell as i32 != unsafe { libc::getpgrp() }
+    {
+        unsafe {
+            libc::kill(-(shell as i32), signal);
+        }
+    }
+}
+fn run(
+    terminal: &Terminal,
+    root: PathBuf,
+    size: WirePtySize,
+    receive: mpsc::Receiver<Input>,
+    mut readiness: wait::Wait,
+    agent: Option<AgentLaunch>,
+) -> anyhow::Result<u32> {
+    if terminal.closing.load(Ordering::Acquire) {
+        return Ok(0);
+    }
+    // Keep native configuration alive until AFTER Child's kill/wait guard has
+    // finished, on normal exit, I/O failure and unwinding alike.
+    let mut prepared = if let Some(launch) = agent {
+        let id = octarium_domain::workspace::WorkspaceTerminalId::parse(&launch.request.terminal)
+            .map_err(anyhow::Error::msg)?;
+        let kind = launch.request.kind.into();
+        let reporter = launch.admission.admit(id, kind)?;
+        *terminal.agent.lock().expect("PTY agent poisoned") = Some(reporter);
+        let helper = std::env::current_exe()?;
+        let prepared = match launch.request.restore {
+            Some(locator) => octarium_terminal_agents::PreparedAgent::restore_cancellable(
+                &octarium_api::terminal_agents::TerminalAgentRestore::new(kind)
+                    .with_locator(Some(locator)),
+                &helper,
+                &root,
+                &|| terminal.closing.load(Ordering::Acquire),
+            ),
+            None => octarium_terminal_agents::PreparedAgent::prepare_in_cancellable(
+                kind,
+                &helper,
+                &root,
+                &|| terminal.closing.load(Ordering::Acquire),
+            ),
+        }
+        .map_err(anyhow::Error::msg)?;
+        Some(prepared)
+    } else {
+        None
+    };
+    if terminal.closing.load(Ordering::Acquire) {
+        return Ok(0);
+    }
+    let pair = native_pty_system().openpty(pty_size(size))?;
+    let mut reader = pair.master.try_clone_reader()?;
+    let mut writer = pair.master.take_writer()?;
+    let fd = pair
+        .master
+        .as_raw_fd()
+        .ok_or_else(|| anyhow::anyhow!("PTY has no Unix descriptor"))?;
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let shell = std::env::var_os("SHELL")
+        .filter(|s| std::path::Path::new(s).is_absolute())
+        .unwrap_or_else(|| "/bin/sh".into());
+    let mut command = if let Some(prepared) = &prepared {
+        let mut command = CommandBuilder::new(prepared.executable());
+        command.args(prepared.arguments());
+        for (name, value) in prepared.environment() {
+            command.env(name, value);
+        }
+        command
+    } else {
+        let mut command = CommandBuilder::new(shell);
+        command.arg("-l");
+        command
+    };
+    command.cwd(root);
+    command.env("TERM", "xterm-256color");
+    let mut child = Child {
+        child: pair.slave.spawn_command(command)?,
+        process: None,
+        foreground: None,
+    };
+    let process = child
+        .child
+        .process_id()
+        .ok_or_else(|| anyhow::anyhow!("PTY child has no process identity"))?;
+    child.process = Some(process);
+    drop(pair.slave);
+    terminal.output.lock().expect("PTY output poisoned").status = WirePtyStatus::Running;
+    if let Some(reporter) = terminal.agent.lock().expect("PTY agent poisoned").as_ref() {
+        reporter.observe(Observation::Started);
+        if prepared.as_ref().is_some_and(|p| !p.supported()) {
+            reporter.observe(Observation::Unsupported);
+        }
+    }
+    let mut observer_failed = false;
+    let mut pending = VecDeque::new();
+    let mut stopping = None;
+    let mut escalated = false;
+    let mut foreground = None;
+    let mut exited = None;
+    let mut eof = false;
+    loop {
+        if !observer_failed && let Some(prepared) = &mut prepared {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.drain())) {
+                Ok(events) => {
+                    let reporter = terminal.agent.lock().expect("PTY agent poisoned").clone();
+                    if let Some(reporter) = reporter {
+                        for event in events {
+                            if matches!(event, Observation::StartFailed) {
+                                terminal.close();
+                            }
+                            reporter.observe(event);
+                        }
+                    }
+                }
+                Err(_) => {
+                    observer_failed = true;
+                    terminal.close();
+                    if let Some(reporter) =
+                        terminal.agent.lock().expect("PTY agent poisoned").as_ref()
+                    {
+                        reporter.observe(Observation::StartFailed);
+                    }
+                }
+            }
+        }
+        child.foreground = pair.master.process_group_leader();
+        if terminal.closing.load(Ordering::Acquire) && stopping.is_none() {
+            stopping = Some(Instant::now());
+            pending.clear();
+            foreground = pair.master.process_group_leader();
+            signal_groups(process, foreground, libc::SIGHUP);
+        }
+        if !escalated && stopping.is_some_and(|at| at.elapsed() >= Duration::from_millis(500)) {
+            signal_groups(process, foreground, libc::SIGKILL);
+            let _ = child.child.kill();
+            escalated = true;
+        }
+        for _ in 0..64 {
+            // Keep the channel backpressured instead of consuming input that
+            // cannot fit in the worker's independent 1 MiB pending byte budget.
+            if pending.len() > INPUT_BYTES - WRITE_BYTES {
+                break;
+            }
+            match receive.try_recv() {
+                Ok(Input::Write(bytes)) if stopping.is_none() => pending.extend(bytes),
+                Ok(Input::Resize(size)) if stopping.is_none() => {
+                    pair.master.resize(pty_size(size))?
+                }
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    terminal.close();
+                    break;
+                }
+            }
+        }
+        for _ in 0..16 {
+            if eof {
+                break;
+            }
+            let mut bytes = [0; 16 << 10];
+            match reader.read(&mut bytes) {
+                Ok(0) => {
+                    eof = true;
+                    break;
+                }
+                Ok(n) => terminal.append(&bytes[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) if e.raw_os_error() == Some(libc::EIO) => {
+                    eof = true;
+                    break;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if !pending.is_empty() && stopping.is_none() {
+            let (front, _) = pending.as_slices();
+            match writer.write(front) {
+                Ok(0) => anyhow::bail!("PTY write closed"),
+                Ok(n) => {
+                    pending.drain(..n);
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if exited.is_none()
+            && let Some(status) = child.child.try_wait()?
+        {
+            exited = Some((status.exit_code(), Instant::now()));
+        }
+        if let Some((code, at)) = exited
+            && (eof || at.elapsed() >= Duration::from_millis(100))
+        {
+            return Ok(code);
+        }
+        readiness.wait(
+            fd,
+            !eof,
+            !pending.is_empty() && stopping.is_none(),
+            Instant::now() + Duration::from_millis(100),
+        )?;
+    }
+}
+
+pub fn answer(
+    state: &super::state::DaemonState,
+    origin: u64,
+    request: &octarium_protocol::OperationRequest,
+) -> octarium_protocol::Outcome {
+    let result = (|| -> Result<serde_json::Value, WireBackendError> {
+        if request.name.as_str() == OPERATION_PTY_OPEN {
+            let body: WirePtyOpen =
+                serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+            schema(body.schema)?;
+            let workspace = body.workspace.to_api()?;
+            state.handle(origin, &workspace)?;
+            let registry = state.registry_snapshot()?.to_api()?;
+            let definition = registry
+                .workspaces
+                .iter()
+                .find(|w| w.id == workspace.workspace)
+                .ok_or_else(|| {
+                    failure(
+                        WireErrorCode::NotFound,
+                        "PTY workspace is no longer registered",
+                    )
+                })?;
+            let mapping = state.open_pty(
+                origin,
+                workspace.clone(),
+                definition.project_id.as_path().to_path_buf(),
+                body.size,
+                body.terminal,
+                body.agent,
+            )?;
+            return serde_json::to_value(mapping).map_err(io_failure);
+        }
+        let target: WirePtyTarget = if request.name.as_str() == OPERATION_PTY_READ
+            || request.name.as_str() == OPERATION_PTY_WRITE
+            || request.name.as_str() == OPERATION_PTY_RESIZE
+        {
+            serde_json::from_value(
+                request
+                    .arguments
+                    .get("target")
+                    .cloned()
+                    .ok_or_else(|| WireBackendError::invalid("PTY target missing"))?,
+            )
+            .map_err(io_failure)?
+        } else {
+            serde_json::from_value(request.arguments.clone()).map_err(io_failure)?
+        };
+        schema(target.schema)?;
+        let workspace = target.workspace.to_api()?;
+        let service = state.handle(origin, &workspace)?.identity();
+        match request.name.as_str() {
+            OPERATION_PTY_MAPPING => {
+                serde_json::to_value(state.pty.mapping(&workspace, &service, target.terminal)?)
+                    .map_err(io_failure)
+            }
+            OPERATION_PTY_READ => {
+                let body: WirePtyRead =
+                    serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+                serde_json::to_value(state.pty.read(
+                    &workspace,
+                    &service,
+                    target.terminal,
+                    body.cursor,
+                )?)
+                .map_err(io_failure)
+            }
+            OPERATION_PTY_WRITE => {
+                let body: WirePtyWrite =
+                    serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+                state
+                    .pty
+                    .write(&workspace, &service, target.terminal, body.bytes)?;
+                Ok(serde_json::Value::Null)
+            }
+            OPERATION_PTY_RESIZE => {
+                let body: WirePtyResize =
+                    serde_json::from_value(request.arguments.clone()).map_err(io_failure)?;
+                state
+                    .pty
+                    .resize(&workspace, &service, target.terminal, body.size)?;
+                Ok(serde_json::Value::Null)
+            }
+            OPERATION_PTY_CLOSE => {
+                state.pty.close(&workspace, &service, target.terminal)?;
+                Ok(serde_json::Value::Null)
+            }
+            _ => Err(failure(WireErrorCode::Unsupported, "unknown PTY operation")),
+        }
+    })();
+    match result {
+        Ok(value) => crate::ipc::dispatch::completed(&value),
+        Err(error) => crate::ipc::dispatch::failed(error),
+    }
+}
+fn schema(value: u32) -> Result<(), WireBackendError> {
+    if value == WIRE_SCHEMA_VERSION {
+        Ok(())
+    } else {
+        Err(WireBackendError::invalid("PTY schema mismatch"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn terminal(workspace: WorkspaceKey, service: ServiceId) -> Terminal {
+        let (input, _receive) = mpsc::sync_channel(1);
+        let (wake, _readiness) = wait::channel().expect("wake channel");
+        Terminal {
+            workspace,
+            service,
+            identity: None,
+            launch: None,
+            input,
+            wake,
+            closing: AtomicBool::new(false),
+            output: Mutex::new(Output {
+                first: 0,
+                bytes: VecDeque::new(),
+                status: WirePtyStatus::Running,
+                finished: None,
+            }),
+            worker: Mutex::new(None),
+            agent: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn mapping_starts_new_observers_inside_the_retained_window() {
+        let backend = octarium_api::BackendId::parse("pty-mapping").unwrap();
+        let service = octarium_api::identity::allocate_service_id_or_panic(backend.clone());
+        let workspace = WorkspaceKey {
+            backend,
+            workspace: octarium_domain::workspace::WorkspaceId::parse("workspace").unwrap(),
+        };
+        let pty = PtyService::default();
+        let terminal = Arc::new(terminal(workspace.clone(), service.clone()));
+        terminal.append(&vec![b'x'; OUTPUT_BYTES + 32]);
+        pty.state.lock().unwrap().terminals.insert(7, terminal);
+
+        let mapping = pty.mapping(&workspace, &service, 7).unwrap();
+        assert_eq!(mapping.first, 32);
+        assert_eq!(mapping.next, (OUTPUT_BYTES + 32) as u64);
+        let output = pty
+            .read(&workspace, &service, 7, mapping.first)
+            .expect("mapped output");
+        assert!(!output.gap);
+        assert_eq!(output.first, mapping.first);
+        assert_eq!(output.next, mapping.first + READ_BYTES as u64);
+    }
+}

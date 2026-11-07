@@ -1,22 +1,20 @@
-use super::{context_usage::compact_tokens, thinking_choice_available};
+use super::context_usage::compact_tokens;
 
 #[test]
-fn opaque_thinking_requires_current_session_advertisement() {
+fn picker_preserves_backend_labels_ids_and_payloads() {
     use octarium_api::{
-        commands::ThinkingChoice,
-        snapshots::{SessionSettingsAvailability, SettingsSnapshot},
+        commands::{SettingsIntent, ThinkingChoice},
+        snapshots::{SettingAction, SettingChoice, SettingControl},
     };
-    let choice = ThinkingChoice("balanced".into());
-    let mut settings = SettingsSnapshot {
-        levels: vec![choice.clone()],
-        ..Default::default()
-    };
-    assert!(!thinking_choice_available(&settings, &choice));
-    settings.session_settings = Some(SessionSettingsAvailability::new(1, true, true));
-    assert!(!thinking_choice_available(&settings, &choice));
-    // Merely retaining advertised names without the confirmed lease is not authority.
-    settings.levels.clear();
-    assert!(!thinking_choice_available(&settings, &choice));
+    let action = SettingAction::Settings(SettingsIntent::Thinking(ThinkingChoice(
+        "opaque-token".into(),
+    )));
+    let mut choice = SettingChoice::new("backend-row", "Balanced (server label)", action.clone());
+    choice.group = Some("Server group".into());
+    let control = SettingControl::new("Effective server value", true, vec![choice]);
+    let rows = super::choices(&control, true);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].value, action);
 }
 
 #[test]

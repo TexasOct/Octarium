@@ -13,6 +13,20 @@ use crate::{
 };
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Notifications collected while an adapter commits its state and event queues.
+/// Invoke them only after releasing the adapter's own revision barrier.
+#[must_use = "notify observers after releasing the adapter state locks"]
+pub struct EventWakes(Vec<Wake>);
+
+impl EventWakes {
+    pub fn notify(self) {
+        for wake in self.0 {
+            wake();
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
     TerminalAgentsChanged(crate::terminal_agents::TerminalAgentStates),
@@ -38,11 +52,14 @@ pub enum SubscriptionPoll<T> {
     ResyncRequired { cursor: EventCursor },
     Closed,
 }
+type EventFilter<T> = Arc<dyn Fn(&T) -> bool + Send + Sync>;
+
 struct Listener<T> {
     queue: VecDeque<Event<T>>,
     capacity: usize,
     lagged: bool,
     wake: Option<Wake>,
+    filter: Option<EventFilter<T>>,
 }
 struct Hub<S, T> {
     snapshot: S,
@@ -51,6 +68,24 @@ struct Hub<S, T> {
     listeners: BTreeMap<u64, Arc<Mutex<Listener<T>>>>,
     closed: bool,
 }
+impl<T> Subscription<T> {
+    /// Apply a resource filter before an event enters this listener's queue.
+    ///
+    /// Unrelated events do not consume queue capacity, do not advance the
+    /// listener's lag state, and do not wake it. The producer still advances
+    /// the subscription status cursor; the caller resynchronizes from a fresh
+    /// snapshot when it detects a gap.
+    pub fn set_filter<F>(&self, filter: F)
+    where
+        F: Fn(&T) -> bool + Send + Sync + 'static,
+    {
+        self.listener
+            .lock()
+            .expect("listener mutex poisoned")
+            .filter = Some(Arc::new(filter));
+    }
+}
+
 pub struct EventHub<S, T> {
     inner: Arc<Mutex<Hub<S, T>>>,
 }
@@ -100,6 +135,7 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
             capacity: capacity.get(),
             lagged: false,
             wake,
+            filter: None,
         }));
         hub.listeners.insert(id, listener.clone());
         let status_hub = Arc::downgrade(&self.inner);
@@ -144,6 +180,13 @@ impl<S: Clone + Send + 'static, T: Clone + Send + 'static> EventHub<S, T> {
         let mut wakes = Vec::new();
         for listener in hub.listeners.values() {
             let mut listener = listener.lock().map_err(|_| failed())?;
+            if listener
+                .filter
+                .as_ref()
+                .is_some_and(|filter| !filter(&value))
+            {
+                continue;
+            }
             if !listener.lagged {
                 if listener.queue.len() == listener.capacity {
                     listener.queue.clear();
@@ -260,3 +303,168 @@ impl<T> Drop for Subscription<T> {
 
 #[cfg(test)]
 mod tests;
+
+struct Source<T> {
+    cursor: EventCursor,
+    next: u64,
+    listeners: BTreeMap<u64, Arc<Mutex<Listener<T>>>>,
+    closed: bool,
+}
+
+/// Producer half of a [`Subscription`] for adapters that do not own backend
+/// state, such as a socket client replaying already committed daemon events.
+///
+/// The source keeps the same delivery contract as [`EventHub`]: cursors advance
+/// monotonically, a full listener queue clears and reports `ResyncRequired`,
+/// and drops unregister synchronously.
+pub struct SubscriptionSource<T> {
+    inner: Arc<Mutex<Source<T>>>,
+}
+
+impl<T: Clone + Send + 'static> SubscriptionSource<T> {
+    pub fn new(cursor: EventCursor) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Source {
+                cursor,
+                next: 0,
+                listeners: BTreeMap::new(),
+                closed: false,
+            })),
+        }
+    }
+
+    pub fn subscribe(
+        &self,
+        capacity: NonZeroUsize,
+        wake: Option<Wake>,
+    ) -> Result<Subscription<T>, BackendError> {
+        let mut source = self.inner.try_lock().map_err(lock_error)?;
+        if source.closed {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "event source is closed",
+            ));
+        }
+        let id = source.next.checked_add(1).ok_or_else(|| {
+            BackendError::new(ErrorCode::Closed, "subscription sequence exhausted")
+        })?;
+        source.next = id;
+        let listener = Arc::new(Mutex::new(Listener {
+            queue: VecDeque::new(),
+            capacity: capacity.get(),
+            lagged: false,
+            wake,
+            filter: None,
+        }));
+        source.listeners.insert(id, listener.clone());
+        let status = Arc::downgrade(&self.inner);
+        let unregister = Arc::downgrade(&self.inner);
+        let fallback = source.cursor.clone();
+        Ok(Subscription {
+            listener,
+            status: Arc::new(move || {
+                if let Some(inner) = status.upgrade() {
+                    let source = inner.try_lock().map_err(lock_error)?;
+                    Ok((source.cursor.clone(), source.closed))
+                } else {
+                    Ok((fallback.clone(), true))
+                }
+            }),
+            unregister: Some(Box::new(move || {
+                if let Some(inner) = unregister.upgrade()
+                    && let Ok(mut source) = inner.lock()
+                {
+                    source.listeners.remove(&id);
+                }
+            })),
+        })
+    }
+
+    /// Deliver one committed event to every listener.
+    pub fn publish(&self, cursor: EventCursor, value: T) -> Result<(), BackendError> {
+        self.publish_deferred(cursor, value)?.notify();
+        Ok(())
+    }
+
+    /// Enqueue under the adapter's revision barrier, without invoking callbacks
+    /// that could re-enter the adapter while its state is locked.
+    pub fn publish_deferred(
+        &self,
+        cursor: EventCursor,
+        value: T,
+    ) -> Result<EventWakes, BackendError> {
+        let mut source = self.inner.lock().map_err(|_| failed())?;
+        if source.closed {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "event source is closed",
+            ));
+        }
+        source.cursor = cursor.clone();
+        let mut wakes = Vec::new();
+        for listener in source.listeners.values() {
+            let mut listener = listener.lock().map_err(|_| failed())?;
+            if listener
+                .filter
+                .as_ref()
+                .is_some_and(|filter| !filter(&value))
+            {
+                continue;
+            }
+            if !listener.lagged {
+                if listener.queue.len() == listener.capacity {
+                    listener.queue.clear();
+                    listener.lagged = true;
+                } else {
+                    listener.queue.push_back(Event {
+                        cursor: cursor.clone(),
+                        value: value.clone(),
+                    });
+                }
+            }
+            if let Some(wake) = &listener.wake {
+                wakes.push(wake.clone());
+            }
+        }
+        Ok(EventWakes(wakes))
+    }
+
+    /// Invalidate every listener at `cursor`: the adapter could not replay a
+    /// gap, so consumers must take a fresh snapshot.
+    pub fn require_resync(&self, cursor: EventCursor) -> Result<(), BackendError> {
+        self.require_resync_deferred(cursor)?.notify();
+        Ok(())
+    }
+
+    /// Commit a resync barrier together with adapter state, notifying observers
+    /// only after the caller releases its state locks.
+    pub fn require_resync_deferred(&self, cursor: EventCursor) -> Result<EventWakes, BackendError> {
+        let mut source = self.inner.lock().map_err(|_| failed())?;
+        source.cursor = cursor;
+        let mut wakes = Vec::new();
+        for listener in source.listeners.values() {
+            let mut listener = listener.lock().map_err(|_| failed())?;
+            listener.queue.clear();
+            listener.lagged = true;
+            if let Some(wake) = &listener.wake {
+                wakes.push(wake.clone());
+            }
+        }
+        Ok(EventWakes(wakes))
+    }
+
+    pub fn close(&self) -> Result<(), BackendError> {
+        let mut source = self.inner.lock().map_err(|_| failed())?;
+        source.closed = true;
+        let wakes: Vec<_> = source
+            .listeners
+            .values()
+            .filter_map(|l| l.lock().ok().and_then(|l| l.wake.clone()))
+            .collect();
+        drop(source);
+        for wake in wakes {
+            wake();
+        }
+        Ok(())
+    }
+}

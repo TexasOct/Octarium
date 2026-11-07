@@ -7,17 +7,18 @@ version.workspace = true
 test-support = []
 
 [dependencies]
-anyhow.workspace                = true
-errno.workspace                 = true
-libc.workspace                  = true
+anyhow.workspace                  = true
+errno.workspace                   = true
+libc.workspace                    = true
+notify                            = "=7.0.0"
 octarium-agent-protocol.workspace = true
 octarium-api.workspace            = true
 octarium-domain.workspace         = true
 octarium-logging.workspace        = true
-notify                          = "=7.0.0"
-serde.workspace                 = true
-serde_json.workspace            = true
-sha2.workspace                  = true
+octarium-paths.workspace          = true
+serde.workspace                   = true
+serde_json.workspace              = true
+sha2.workspace                    = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -16,10 +16,11 @@ fn internal_hook_diagnostics_keep_exact_bounded_envelopes_without_public_retenti
         "id":"internal","eventName":"preToolUse","status":"future",
         "entries":[{"text":"diagnostic evidence"}]
     }});
+    let internal_events = ["preToolUse", "postToolUse", "userPromptSubmit", "stop"];
     for index in 0..132 {
         let mut raw = params.clone();
         raw["run"]["id"] = json!(index.to_string());
-        raw["run"]["eventName"] = json!(["preToolUse", "userPromptSubmit", "stop"][index % 3]);
+        raw["run"]["eventName"] = json!(internal_events[index % internal_events.len()]);
         assert!(
             projection
                 .notification("hook/started", &raw)

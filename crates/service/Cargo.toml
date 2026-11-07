@@ -7,6 +7,7 @@ version.workspace = true
 test-support = ["octarium-sessions/test-support", "octarium-store/test-support"]
 
 [dependencies]
+notify                            = "=7.0.0"
 octarium-agent-protocol.workspace = true
 octarium-api.workspace            = true
 octarium-domain.workspace         = true
@@ -14,13 +15,12 @@ octarium-logging.workspace        = true
 octarium-sessions.workspace       = true
 octarium-store.workspace          = true
 octarium-telemetry.workspace      = true
-notify                          = "=7.0.0"
-serde_json.workspace            = true
+serde_json.workspace              = true
 
 [dev-dependencies]
-anyhow.workspace    = true
-octarium-pi.workspace = true
-octarium-sessions     = { workspace = true, features = ["test-support"] }
-octarium-store        = { workspace = true, features = ["test-support"] }
-sha2.workspace      = true
-tempfile.workspace  = true
+anyhow.workspace   = true
+octarium-pi        = { workspace = true, features = ["test-support"] }
+octarium-sessions  = { workspace = true, features = ["test-support"] }
+octarium-store     = { workspace = true, features = ["test-support"] }
+sha2.workspace     = true
+tempfile.workspace = true

@@ -19,6 +19,15 @@ pub(super) struct BackendAuthority {
     requests: HashMap<RequestId, Pending>,
     unadmitted_openings: VecDeque<SessionId>,
     leases: HashMap<SessionId, octarium_api::identity::RuntimeLease>,
+    // Bootstrap can precede dock resource creation. Retain the original cursor
+    // with each immutable observation; never synthesize presentation settings.
+    snapshots: HashMap<
+        SessionId,
+        (
+            octarium_api::identity::EventCursor,
+            std::sync::Arc<octarium_api::snapshots::SessionSnapshot>,
+        ),
+    >,
     closes: close::CloseIntents,
     withdrawals: VecDeque<(SessionId, octarium_api::identity::RuntimeLease, String)>,
     child_controls: HashMap<String, (SessionId, super::inspection::InspectionDispatchState)>,
@@ -29,6 +38,13 @@ pub(super) struct BackendAuthority {
     late_adopted: Vec<octarium_api::commands::QueueRecoveryKey>,
     recovery_acks: Vec<octarium_api::commands::QueueRecoveryKey>,
     late_pending: Vec<octarium_api::commands::QueueRecoverySnapshot>,
+}
+
+impl BackendAuthority {
+    pub(super) fn forget_session(&mut self, id: &SessionId) {
+        self.snapshots.remove(id);
+        self.leases.remove(id);
+    }
 }
 
 struct Pending {
@@ -321,12 +337,12 @@ impl SessionController {
             .cloned()
             .ok_or(CommandFeedback::NotRunning)?;
         let command = match &request {
-            octarium_domain::session::subagents::SubagentInspectionRequest::Observation(request) => {
-                Command::InspectSubagentObservation {
-                    lease,
-                    request: request.clone(),
-                }
-            }
+            octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
+                request,
+            ) => Command::InspectSubagentObservation {
+                lease,
+                request: request.clone(),
+            },
         };
         let receipt = self.retain_backend_command(id, command, Purpose::Inspection(request))?;
         Ok(format!("backend-{}", receipt.sequence))
@@ -411,6 +427,14 @@ impl SessionController {
     }
 
     pub(super) fn open_backend_session<C: AppContext>(&mut self, id: &SessionId, cx: &mut C) {
+        let retained = self
+            .backend_authority
+            .as_ref()
+            .and_then(|authority| authority.snapshots.get(id))
+            .cloned();
+        if let Some((cursor, snapshot)) = retained {
+            self.adopt_backend_session(cursor, snapshot, cx);
+        }
         self.typed_client
             .as_mut()
             .expect("authority required")
@@ -729,6 +753,7 @@ impl SessionController {
     ) -> bool {
         match observation {
             ClientObservation::Snapshot(snapshot) => {
+                self.backend_authority.as_mut().unwrap().snapshots.clear();
                 self.backend_authority.as_mut().unwrap().late_pending = snapshot
                     .queue_recoveries
                     .into_iter()
@@ -747,11 +772,36 @@ impl SessionController {
                     octarium_api::events::BackendEvent::QueueRecoveriesChanged => {
                         self.typed_client.as_mut().unwrap().refresh_observations()
                     }
+                    octarium_api::events::BackendEvent::SessionReleased(lease) => {
+                        let authority = self.backend_authority.as_mut().unwrap();
+                        if authority.snapshots.get(&lease.session.session).is_some_and(
+                            |(cursor, snapshot)| {
+                                cursor.service == lease.service
+                                    && snapshot.key == lease.session
+                                    && snapshot.generation == Some(lease.generation)
+                            },
+                        ) {
+                            authority.snapshots.remove(&lease.session.session);
+                        }
+                        if authority.leases.get(&lease.session.session) == Some(&lease) {
+                            authority.leases.remove(&lease.session.session);
+                        }
+                    }
+                    octarium_api::events::BackendEvent::WorkspaceReleased(_) => {
+                        let authority = self.backend_authority.as_mut().unwrap();
+                        authority.snapshots.clear();
+                        authority.leases.clear();
+                    }
                     _ => {}
                 }
                 true
             }
-            ClientObservation::Closed => true,
+            ClientObservation::Closed => {
+                let authority = self.backend_authority.as_mut().unwrap();
+                authority.snapshots.clear();
+                authority.leases.clear();
+                true
+            }
             ClientObservation::Empty | ClientObservation::Ignored => false,
         }
     }
@@ -763,6 +813,24 @@ impl SessionController {
         cx: &mut C,
     ) {
         let id = snapshot.key.session.clone();
+        if self.typed_client.as_ref().is_none_or(|client| {
+            client.workspace() != &snapshot.key.workspace || client.service() != &cursor.service
+        }) || cursor
+            .service
+            .validate_workspace(&snapshot.key.workspace)
+            .is_err()
+        {
+            return;
+        }
+        let authority = self.backend_authority.as_mut().expect("authority required");
+        if authority.snapshots.get(&id).is_some_and(|(previous, _)| {
+            previous.service == cursor.service && previous.revision > cursor.revision
+        }) {
+            return;
+        }
+        authority
+            .snapshots
+            .insert(id.clone(), (cursor.clone(), snapshot.clone()));
         let generation = snapshot.generation;
         let lease = snapshot
             .generation

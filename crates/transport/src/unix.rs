@@ -8,13 +8,18 @@
 //! [`Limits::CEILING`] before allocating, so a peer cannot ask for a buffer it
 //! never earned.
 use std::{
-    fs,
+    fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener as StdListener, UnixStream},
+    net::Shutdown,
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+            net::{UnixListener as StdListener, UnixStream},
+        },
     },
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use octarium_protocol::{FrameHeader, HEADER_BYTES, Limits};
@@ -24,12 +29,16 @@ use crate::{Transport, TransportError};
 /// A connected Unix-domain lane.
 pub struct UnixTransport {
     stream: UnixStream,
+    read_buffer: Vec<u8>,
 }
 
 impl UnixTransport {
     /// Wrap a stream that already completed its connection setup.
     pub fn from_stream(stream: UnixStream) -> Self {
-        Self { stream }
+        Self {
+            stream,
+            read_buffer: Vec::new(),
+        }
     }
 }
 
@@ -48,9 +57,96 @@ impl Transport for UnixTransport {
         Ok(())
     }
 
+    fn try_clone(&self) -> Option<Box<dyn Transport>> {
+        let stream = self.stream.try_clone().ok()?;
+        Some(Box::new(Self {
+            stream,
+            read_buffer: self.read_buffer.clone(),
+        }))
+    }
+
+    fn shutdown(&mut self) -> Result<(), TransportError> {
+        self.stream.shutdown(Shutdown::Both)?;
+        Ok(())
+    }
+
+    fn set_write_timeout(&mut self, timeout: Option<Duration>) -> Result<(), TransportError> {
+        self.stream.set_write_timeout(timeout)?;
+        Ok(())
+    }
+
+    fn receive_timeout(&mut self, timeout: Duration) -> Result<Vec<u8>, TransportError> {
+        self.next_frame(Some(Instant::now() + timeout))
+    }
+
     fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
+        self.next_frame(None)
+    }
+}
+
+impl UnixTransport {
+    /// Read the next complete frame. When `deadline` is set, wait at most that
+    /// long; bytes already read stay buffered, so a timeout never consumes a
+    /// partial frame or loses it for the next call.
+    fn next_frame(&mut self, deadline: Option<Instant>) -> Result<Vec<u8>, TransportError> {
+        loop {
+            if let Some(expected) = self.buffered_frame_len()?
+                && self.read_buffer.len() >= expected
+            {
+                return Ok(self.read_buffer.drain(..expected).collect());
+            }
+            let wait = match deadline {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(TransportError::Timeout);
+                    }
+                    let milliseconds = remaining.as_millis().min(i32::MAX as u128) as i32;
+                    let mut descriptor = libc::pollfd {
+                        fd: self.stream.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: one valid pollfd and a bounded millisecond value.
+                    let ready = unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
+                    if ready == 0 {
+                        return Err(TransportError::Timeout);
+                    }
+                    if ready < 0 {
+                        let error = io::Error::last_os_error();
+                        if error.kind() == io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        return Err(error.into());
+                    }
+                    true
+                }
+                None => false,
+            };
+            let _ = wait;
+            let mut chunk = [0_u8; 8192];
+            match self.stream.read(&mut chunk) {
+                Ok(0) if self.read_buffer.is_empty() => return Err(TransportError::Closed),
+                Ok(0) => {
+                    return Err(TransportError::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the peer closed in the middle of a frame",
+                    )));
+                }
+                Ok(count) => self.read_buffer.extend_from_slice(&chunk[..count]),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(TransportError::Io(error)),
+            }
+        }
+    }
+
+    /// Inspect a buffered header, rejecting an impossible declared length.
+    fn buffered_frame_len(&self) -> Result<Option<usize>, TransportError> {
+        if self.read_buffer.len() < HEADER_BYTES {
+            return Ok(None);
+        }
         let mut header = [0_u8; HEADER_BYTES];
-        self.read_frame_bytes(&mut header)?;
+        header.copy_from_slice(&self.read_buffer[..HEADER_BYTES]);
         let decoded = FrameHeader::decode(&header).map_err(|error| {
             TransportError::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -67,37 +163,7 @@ impl Transport for UnixTransport {
                 ),
             )));
         }
-
-        let mut frame = Vec::with_capacity(HEADER_BYTES + decoded.length as usize);
-        frame.extend_from_slice(&header);
-        let mut payload = vec![0_u8; decoded.length as usize];
-        self.read_frame_bytes(&mut payload)?;
-        frame.extend_from_slice(&payload);
-        Ok(frame)
-    }
-}
-
-impl UnixTransport {
-    /// Fill `buffer` from the lane, keeping the two "the peer went away" cases
-    /// apart: nothing read is a clean [`TransportError::Closed`], a partial frame
-    /// is a malformed lane rather than a normal disconnect.
-    fn read_frame_bytes(&mut self, buffer: &mut [u8]) -> Result<(), TransportError> {
-        let mut filled = 0;
-        while filled < buffer.len() {
-            match self.stream.read(&mut buffer[filled..]) {
-                Ok(0) if filled == 0 => return Err(TransportError::Closed),
-                Ok(0) => {
-                    return Err(TransportError::Io(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "the peer closed in the middle of a frame",
-                    )));
-                }
-                Ok(count) => filled += count,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(TransportError::Io(error)),
-            }
-        }
-        Ok(())
+        Ok(Some(HEADER_BYTES + decoded.length as usize))
     }
 }
 
@@ -106,6 +172,45 @@ impl UnixTransport {
 pub struct UnixAcceptor {
     listener: StdListener,
     path: PathBuf,
+    inode: (u64, u64),
+}
+
+// Serialize cooperative bind/cleanup without unlinking the lock inode. A PID
+// file is never evidence of ownership, and arbitrary path contents are not stale
+// sockets. Keep this transport-local: business and management remain separate.
+fn endpoint_lock(path: &Path) -> io::Result<File> {
+    let lock = path.with_extension("bind.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&lock)?;
+    let metadata = file.metadata()?;
+    // SAFETY: geteuid has no arguments; flock receives an owned descriptor.
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o022 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "unsafe socket bind lock",
+        ));
+    }
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "socket bind/cleanup is already in progress",
+        ));
+    }
+    let named = fs::symlink_metadata(lock)?;
+    if (named.dev(), named.ino()) != (metadata.dev(), metadata.ino()) {
+        return Err(io::Error::other("socket lock path changed"));
+    }
+    Ok(file)
 }
 
 impl UnixAcceptor {
@@ -115,23 +220,52 @@ impl UnixAcceptor {
     /// on it; an active listener surfaces `AddrInUse` instead of being stolen.
     pub fn bind(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref().to_path_buf();
-        if path.exists() {
-            match UnixStream::connect(&path) {
-                Ok(_) => {
+        let _lock = endpoint_lock(&path)?;
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) => {
+                // SAFETY: geteuid has no arguments or side effects.
+                if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::geteuid() }
+                {
                     return Err(io::Error::new(
-                        io::ErrorKind::AddrInUse,
-                        format!("{} is already accepting connections", path.display()),
+                        io::ErrorKind::PermissionDenied,
+                        "refusing to replace a non-owned socket path",
                     ));
                 }
-                Err(_) => {
-                    fs::remove_file(&path)?;
+                match UnixStream::connect(&path) {
+                    Ok(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::AddrInUse,
+                            format!("{} is already accepting connections", path.display()),
+                        ));
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        let current = fs::symlink_metadata(&path)?;
+                        if (current.dev(), current.ino()) != (metadata.dev(), metadata.ino()) {
+                            return Err(io::Error::other(
+                                "socket changed during stale-endpoint inspection",
+                            ));
+                        }
+                        fs::remove_file(&path)?;
+                    }
+                    Err(error) => return Err(error),
                 }
             }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
-
         let listener = StdListener::bind(&path)?;
+        let metadata = fs::symlink_metadata(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-        Ok(Self { listener, path })
+        Ok(Self {
+            listener,
+            path,
+            inode: (metadata.dev(), metadata.ino()),
+        })
     }
 
     /// Wait for one client.
@@ -164,7 +298,14 @@ impl UnixAcceptor {
 
 impl Drop for UnixAcceptor {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let Ok(_lock) = endpoint_lock(&self.path) else {
+            return;
+        };
+        if fs::symlink_metadata(&self.path).is_ok_and(|metadata| {
+            metadata.file_type().is_socket() && (metadata.dev(), metadata.ino()) == self.inode
+        }) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 

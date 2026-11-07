@@ -60,7 +60,7 @@ is historical and superseded for typed continuation by the successor contracts
 linked on the crate pages. For implemented workspace selection retention, follow
 [current B3 status](../../plans/current-status.md#后端当前完成到哪里),
 [application residents](../../../crates/ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../../apps/octarium-desktop/src/app/startup/navigation.rs).
+[client retained selection](../../../apps/octarium-client/src/app/startup/navigation.rs).
 The [workspace-switch contract](../../spec/workspace/workspace-switch-contract.md)
 records the older proposal and stop-before-mount/rebind evidence; its pending-policy
 wording predates the implemented selection route.

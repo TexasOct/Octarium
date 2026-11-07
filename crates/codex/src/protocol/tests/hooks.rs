@@ -6,7 +6,7 @@ use super::*;
 
 fn hook(id: &str, turn: Value, status: &str) -> Value {
     json!({"threadId":"thread","turnId":turn,"run":{
-        "id":id,"eventName":"postToolUse","handlerType":"command","executionMode":"sync",
+        "id":id,"eventName":"postModelRequest","handlerType":"command","executionMode":"sync",
         "scope":"turn","sourcePath":"/fixture/hooks.json","source":"user","displayOrder":0,
         "status":status,"statusMessage":null,"startedAt":100,"completedAt":null,"durationMs":null,"entries":[]
     }})
@@ -14,7 +14,7 @@ fn hook(id: &str, turn: Value, status: &str) -> Value {
 
 #[test]
 fn internal_hooks_never_escape_the_adapter_in_live_or_history_output() {
-    for event_name in ["preToolUse", "userPromptSubmit", "stop"] {
+    for event_name in ["preToolUse", "postToolUse", "userPromptSubmit", "stop"] {
         let mut p = projection();
         let mut conversation = octarium_domain::ConversationState::default();
         conversation.phase = ConversationPhase::Streaming;
@@ -85,6 +85,8 @@ fn internal_hook_classification_does_not_suppress_unknown_hooks_or_foreign_threa
         Value::Null,
         json!("PreToolUse"),
         json!("preToolUseExtra"),
+        json!("PostToolUse"),
+        json!("postToolUseExtra"),
         json!("UserPromptSubmit"),
         json!("usePromptSubmit"),
         json!("userPromptSubmitExtra"),
@@ -99,7 +101,7 @@ fn internal_hook_classification_does_not_suppress_unknown_hooks_or_foreign_threa
             [SessionEvent::Unknown { raw: evidence, .. }] if evidence == &raw)
         );
     }
-    for event_name in ["preToolUse", "userPromptSubmit", "stop"] {
+    for event_name in ["preToolUse", "postToolUse", "userPromptSubmit", "stop"] {
         let mut foreign = hook("foreign", json!("turn"), "running");
         foreign["run"]["eventName"] = json!(event_name);
         foreign["threadId"] = json!("other");
@@ -154,7 +156,6 @@ fn published_hook_events_update_the_same_row_without_owning_the_turn() {
         "preModelRequest",
         "postModelRequest",
         "permissionRequest",
-        "postToolUse",
         "preCompact",
         "postCompact",
         "sessionStart",
@@ -324,7 +325,7 @@ fn native_tool_status_is_not_inferred_from_missing_or_future_payload_fields() {
 #[test]
 fn internal_hooks_are_excluded_from_history_and_public_retention_defensively() {
     let mut p = projection();
-    for event_name in ["preToolUse", "userPromptSubmit", "stop"] {
+    for event_name in ["preToolUse", "postToolUse", "userPromptSubmit", "stop"] {
         let mut raw = hook(event_name, json!("turn"), "completed");
         raw["run"]["eventName"] = json!(event_name);
         p.hooks.push(raw);

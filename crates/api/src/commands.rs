@@ -12,6 +12,16 @@ pub struct ModelChoice {
     pub provider: String,
     pub id: String,
 }
+
+impl ModelChoice {
+    pub fn new(provider: impl Into<String>, id: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            id: id.into(),
+        }
+    }
+}
+
 /// Future level names remain verbatim. Capability validation is backend-owned.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ThinkingChoice(pub String);
@@ -21,12 +31,14 @@ pub enum PromptMode {
     Steer,
     FollowUp,
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExtensionAnswer {
     Text(String),
     Confirm(bool),
     Cancel,
 }
+
 /// Authority captured with the displayed session-discovered option inventory.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -34,17 +46,20 @@ pub struct SessionSettingsFence {
     pub lease: RuntimeLease,
     pub revision: u64,
 }
+
 impl SessionSettingsFence {
     pub fn new(lease: RuntimeLease, revision: u64) -> Self {
         Self { lease, revision }
     }
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SettingsChange {
     Model(ModelChoice),
     Thinking(ThinkingChoice),
     Option(octarium_domain::session::settings::SessionOptionChange),
 }
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SettingsIntent {
     Refresh,
@@ -59,6 +74,7 @@ pub enum SettingsIntent {
         change: SettingsChange,
     },
 }
+
 /// Client-owned history provenance for restoration. A saved file stays saved
 /// when unavailable; it never falls back to a new pathless Session.
 #[derive(Clone, Debug)]
@@ -306,6 +322,7 @@ pub struct QueueRecoverySnapshot {
     pub key: QueueRecoveryKey,
     pub payloads: Vec<QueuePayload>,
 }
+
 #[derive(Clone, Debug)]
 pub struct DeliveryReceipt {
     pub lease: RuntimeLease,
@@ -313,6 +330,7 @@ pub struct DeliveryReceipt {
     pub request: RequestId,
     pub prompt_version: Option<u64>,
 }
+
 #[derive(Clone, Debug)]
 pub struct ReleasePreparation {
     pub token: PreparationToken,
@@ -348,11 +366,13 @@ pub struct PreparedOpening {
     pub before: Option<u64>,
     pub after: Option<u64>,
 }
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueControlKind {
     ClearQueue,
     StopWork,
 }
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueItemAction {
     Edit,
@@ -362,12 +382,14 @@ pub enum QueueItemAction {
     /// under the current confirmed settings. The target must be its head.
     Resume,
 }
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueItemDisposition {
     Applied,
     Recovered,
     Stopped,
 }
+
 /// An exact original, including whitespace and duplicate image multiplicity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueuePayload {
@@ -375,6 +397,7 @@ pub struct QueuePayload {
     pub images: Vec<octarium_domain::session::PromptImage>,
     pub mode: PromptMode,
 }
+
 /// Terminal item-operation evidence, retained nondestructively by RequestOutcome.
 /// Apply `recovery` once per operation/lease, independently of observer reads.
 /// A StopWork takeover shares the operation with its QueueControlReceipt. In
@@ -394,6 +417,7 @@ pub struct QueueItemReceipt {
     /// instead completes the command with an ordinary outer BackendError.
     pub error: Option<crate::BackendError>,
 }
+
 /// Original queued strings in Pi order; clients own draft restoration.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QueuedText {
@@ -402,6 +426,7 @@ pub struct QueuedText {
     pub steering_images: Vec<octarium_domain::session::PromptImage>,
     pub follow_up_images: Vec<octarium_domain::session::PromptImage>,
 }
+
 /// Terminal operation evidence. Inspect each phase: this result can contain errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueueControlReceipt {
@@ -414,6 +439,7 @@ pub struct QueueControlReceipt {
     /// None means no abort was issued or intended. See kind and clear outcome.
     pub abort: Option<Result<(), crate::BackendError>>,
 }
+
 #[derive(Clone, Debug)]
 pub enum CommandResult {
     /// A fresh Stop observed an existing physical owner without issuing a

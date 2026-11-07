@@ -21,7 +21,7 @@
 
 .DS_Store
 
-/packaging/__pycache__/
+__pycache__/
 
 /.crew/
 /.crew

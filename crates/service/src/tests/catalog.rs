@@ -122,7 +122,9 @@ fn injected_catalog_opens_opaque_saved_handle_without_pi_files_or_runtime() {
     let recorded = resource.settings.recorded.as_ref().unwrap();
     assert_eq!(
         recorded.preceding_model_change,
-        Some(octarium_agent_protocol::ModelIdentity::new("router", "auto"))
+        Some(octarium_agent_protocol::ModelIdentity::new(
+            "router", "auto"
+        ))
     );
     assert!(recorded.has_messages);
     assert_eq!(

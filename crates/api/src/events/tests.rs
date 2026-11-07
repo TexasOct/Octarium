@@ -230,3 +230,92 @@ fn closed_or_exhausted_replacement_preserves_state_queues_and_builder() {
         ));
     }
 }
+
+#[test]
+fn deferred_source_notifications_allow_reentrant_bootstrap_after_commit() {
+    for resync in [false, true] {
+        let service = ServiceId {
+            backend: BackendId::parse("deferred-source").unwrap(),
+            epoch: 1,
+        };
+        let source = Arc::new(super::SubscriptionSource::new(EventCursor {
+            service: service.clone(),
+            revision: 0,
+        }));
+        let adapter_revision = Arc::new(std::sync::Mutex::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let wake_source = source.clone();
+        let wake_revision = adapter_revision.clone();
+        let wake_calls = calls.clone();
+        let reader = source
+            .subscribe(
+                capacity(4),
+                Some(Arc::new(move || {
+                    let revision = wake_revision
+                        .try_lock()
+                        .expect("wake must run outside the adapter commit lock");
+                    assert_eq!(*revision, 1);
+                    let fresh = wake_source
+                        .subscribe(capacity(1), None)
+                        .expect("wake can re-enter the event source");
+                    assert!(matches!(fresh.try_poll().unwrap(), SubscriptionPoll::Empty));
+                    wake_calls.fetch_add(1, Ordering::SeqCst);
+                })),
+            )
+            .unwrap();
+        let cursor = EventCursor {
+            service,
+            revision: 1,
+        };
+        let notifications = {
+            let mut revision = adapter_revision.lock().unwrap();
+            *revision = 1;
+            let notifications = if resync {
+                source.require_resync_deferred(cursor.clone()).unwrap()
+            } else {
+                source.publish_deferred(cursor.clone(), 7_u8).unwrap()
+            };
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            match reader.try_poll().unwrap() {
+                SubscriptionPoll::ResyncRequired { cursor: actual } if resync => {
+                    assert_eq!(actual, cursor);
+                }
+                SubscriptionPoll::Event(event) if !resync => {
+                    assert_eq!(event.cursor, cursor);
+                    assert_eq!(event.value, 7);
+                }
+                other => panic!("expected committed data before notification, got {other:?}"),
+            }
+            notifications
+        };
+        notifications.notify();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn a_filtered_listener_never_lags_on_rejected_events() {
+    let hub = hub();
+    let subscription = hub.snapshot_subscribe(capacity(1), None).unwrap();
+    subscription.subscription.set_filter(|value| *value == 7);
+    for _ in 0..100 {
+        hub.publish(|snapshot| {
+            snapshot.entries.push("unrelated");
+            1
+        })
+        .unwrap();
+    }
+    assert!(matches!(
+        subscription.subscription.try_poll().unwrap(),
+        SubscriptionPoll::Empty
+    ));
+    hub.publish(|snapshot| {
+        snapshot.entries.push("wanted");
+        7
+    })
+    .unwrap();
+    assert!(matches!(
+        subscription.subscription.try_poll().unwrap(),
+        SubscriptionPoll::Event(event) if event.value == 7
+    ));
+}

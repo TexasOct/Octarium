@@ -398,16 +398,16 @@ fn extension_version_exhaustion_invalidates_identical_replacement_without_wrap_o
         serde_json::json!(u64::MAX)
     );
     assert_eq!(
-        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(serde_json::json!(
-            u64::MAX
-        ))
+        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(
+            serde_json::json!(u64::MAX)
+        )
         .unwrap(),
         last
     );
     assert!(
-        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(serde_json::json!(
-            0
-        ))
+        serde_json::from_value::<octarium_api::identity::ExtensionRequestVersion>(
+            serde_json::json!(0)
+        )
         .is_err()
     );
     h.trace.lock().unwrap().events.push(RuntimeEvent {

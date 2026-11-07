@@ -49,6 +49,7 @@ pub(super) struct CommandCompletion {
     quiet: bool,
     operation: &'static str,
     restore: bool,
+    close_owner: Option<octarium_api::SessionCloseOwner>,
 }
 impl CommandCompletion {
     pub(super) fn new(
@@ -70,6 +71,7 @@ impl CommandCompletion {
         Self {
             quiet,
             operation: "unknown",
+            close_owner: None,
             restore: octarium_logging::LogScope::capture()
                 .is_some_and(|scope| scope.origin() == octarium_logging::OperationOrigin::Restore),
             timing: Arc::new(Timing {
@@ -108,6 +110,16 @@ impl CommandCompletion {
     pub(super) fn with_operation(mut self, operation: &'static str) -> Self {
         self.operation = operation;
         self
+    }
+    pub(super) fn with_close_owner(
+        mut self,
+        owner: Option<octarium_api::SessionCloseOwner>,
+    ) -> Self {
+        self.close_owner = owner;
+        self
+    }
+    pub(super) fn close_owner(&self) -> Option<&octarium_api::SessionCloseOwner> {
+        self.close_owner.as_ref()
     }
     pub(super) fn is_restore(&self) -> bool {
         self.restore
@@ -164,7 +176,18 @@ impl CommandCompletion {
         result
     }
     pub(super) fn begin_execution(&self) -> Result<bool, BackendError> {
-        let result = self.inner.begin_execution();
+        let result = if let Some(owner) = &self.close_owner {
+            match owner.admit(|| self.inner.begin_execution()) {
+                Some(result) => result,
+                None => {
+                    let error = super::close_ownership::revoked();
+                    self.refuse_before_execution(error.clone())?;
+                    Err(error)
+                }
+            }
+        } else {
+            self.inner.begin_execution()
+        };
         if matches!(result, Ok(true)) {
             self.timing
                 .execution_started

@@ -1,0 +1,249 @@
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum FailureKind {
+    Unavailable,
+    Denied,
+    WrongBackend,
+    Incompatible,
+    Startup,
+    InvalidState,
+    Unsupported,
+    Io,
+}
+#[derive(Clone, Debug)]
+pub struct ManagementError {
+    kind: FailureKind,
+    stage: &'static str,
+    detail: String,
+}
+impl ManagementError {
+    pub fn new(kind: FailureKind, stage: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            kind,
+            stage,
+            detail: detail.into(),
+        }
+    }
+    pub fn kind(&self) -> FailureKind {
+        self.kind
+    }
+    pub fn stage(&self) -> &str {
+        self.stage
+    }
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+}
+impl fmt::Display for ManagementError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "daemon management {}: {}", self.stage, self.detail)
+    }
+}
+impl std::error::Error for ManagementError {}
+impl From<std::io::Error> for ManagementError {
+    fn from(error: std::io::Error) -> Self {
+        Self::new(FailureKind::Io, "local", error.to_string())
+    }
+}
+
+/// Captured once, before background startup. No ambient environment is re-read
+/// on reconnect. Explicit environments are for isolated deployments/tests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalLaunch {
+    daemon: PathBuf,
+    supervisor: PathBuf,
+    data: PathBuf,
+    sessions: PathBuf,
+    environment: BTreeMap<String, String>,
+}
+impl LocalLaunch {
+    pub fn new(
+        daemon: impl Into<PathBuf>,
+        supervisor: impl Into<PathBuf>,
+        data: impl Into<PathBuf>,
+        sessions: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            daemon: daemon.into(),
+            supervisor: supervisor.into(),
+            data: data.into(),
+            sessions: sessions.into(),
+            environment: BTreeMap::new(),
+        }
+    }
+    /// Capture only runtime configuration, never credential environment values.
+    /// Native agents keep their own auth stores. Explicit fixture configuration
+    /// may be supplied separately with `with_environment`.
+    pub fn capture_environment(mut self) -> Self {
+        for name in [
+            "HOME",
+            "USERPROFILE",
+            "PATH",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "LANG",
+            "LC_ALL",
+            "TERM",
+            "SHELL",
+            "OCTARIUM_NODE_PATH",
+            "OCTARIUM_PI_SDK_PATH",
+            "OCTARIUM_CODEX_PATH",
+            "OCTARIUM_LOG_DIR",
+            "PI_CODING_AGENT_DIR",
+        ] {
+            if let Ok(value) = std::env::var(name) {
+                self.environment.insert(name.into(), value);
+            }
+        }
+        self
+    }
+    pub fn with_environment(mut self, environment: BTreeMap<String, String>) -> Self {
+        self.environment = environment;
+        self
+    }
+    pub fn daemon(&self) -> &Path {
+        &self.daemon
+    }
+    pub fn supervisor(&self) -> &Path {
+        &self.supervisor
+    }
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+    pub fn sessions(&self) -> &Path {
+        &self.sessions
+    }
+    pub(crate) fn environment(&self) -> &BTreeMap<String, String> {
+        &self.environment
+    }
+}
+#[derive(Clone, Debug)]
+pub struct LocalProfile {
+    socket: PathBuf,
+    launch: Option<LocalLaunch>,
+    timeout: Duration,
+}
+impl LocalProfile {
+    pub fn attach(socket: impl Into<PathBuf>) -> Self {
+        Self {
+            socket: socket.into(),
+            launch: None,
+            timeout: Duration::from_secs(15),
+        }
+    }
+    pub fn managed(socket: impl Into<PathBuf>, launch: LocalLaunch) -> Self {
+        Self {
+            socket: socket.into(),
+            launch: Some(launch),
+            timeout: Duration::from_secs(15),
+        }
+    }
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+    pub fn launch(&self) -> Option<&LocalLaunch> {
+        self.launch.as_ref()
+    }
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+    pub(crate) fn directory(&self) -> Result<PathBuf, ManagementError> {
+        self.launch
+            .as_ref()
+            .map(|l| l.data.join("manager/local"))
+            .ok_or_else(|| {
+                ManagementError::new(
+                    FailureKind::Denied,
+                    "profile",
+                    "attach-only profile has no management directory",
+                )
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RuntimeState {
+    Unknown,
+    Stopped,
+    Starting,
+    Running,
+    Failed,
+    CrashLoop,
+}
+/// Running means the supervisor owns a live process, NOT authenticated business
+/// readiness. Only Connector success publishes a usable business connection.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ManagementSnapshot {
+    runtime: RuntimeState,
+    revision: u64,
+    starts: u32,
+    detail: Option<String>,
+}
+impl ManagementSnapshot {
+    pub(crate) fn new(
+        runtime: RuntimeState,
+        revision: u64,
+        starts: u32,
+        detail: Option<String>,
+    ) -> Self {
+        Self {
+            runtime,
+            revision,
+            starts,
+            detail,
+        }
+    }
+    pub fn runtime(&self) -> RuntimeState {
+        self.runtime
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn starts(&self) -> u32 {
+        self.starts
+    }
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ChangeIntent {
+    Start,
+    Stop,
+    Update,
+    Rollback,
+}
+pub struct ChangePlan {
+    intent: ChangeIntent,
+    blocked: Option<String>,
+}
+impl ChangePlan {
+    pub(crate) fn new(intent: ChangeIntent, blocked: Option<&str>) -> Self {
+        Self {
+            intent,
+            blocked: blocked.map(str::to_owned),
+        }
+    }
+    pub fn intent(&self) -> ChangeIntent {
+        self.intent
+    }
+    pub fn blocked_reason(&self) -> Option<&str> {
+        self.blocked.as_deref()
+    }
+}

@@ -2,8 +2,8 @@
 use std::{future::Future as _, rc::Rc, time::Duration};
 
 use gpui_kit::{Context, Entity, IntoElement as _, Window, div};
-use octarium_api::{Command, CommandResult, RequestPoll};
-use octarium_component::picker::{Picker, PickerChoice, PickerOptions};
+use octarium_api::{Command, CommandResult, RequestPoll, snapshots::SettingAction};
+use octarium_component::picker::{Picker, PickerOptions};
 
 use super::super::SessionPanel;
 use crate::{i18n::message::MessageId, theme::MaterialTokens};
@@ -11,7 +11,7 @@ use crate::{i18n::message::MessageId, theme::MaterialTokens};
 pub(in crate::panel) fn create_agent_picker(
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<Picker<String>> {
+) -> Entity<Picker<SettingAction>> {
     let weak = cx.weak_entity();
     Picker::new(
         PickerOptions {
@@ -48,39 +48,24 @@ impl SessionPanel {
         let Some(settings) = self.resource.read(cx).settings() else {
             return div().into_any_element();
         };
-        if settings.agents.is_empty() {
+        let Some(control) = settings.controls.agent.as_ref() else {
             return div().into_any_element();
-        }
-        let selected = settings.agent.clone();
-        let value = settings
-            .agents
+        };
+        let selected = control
+            .choices
             .iter()
-            .find(|option| Some(&option.key) == selected.as_ref())
-            .map(|option| option.name.clone())
-            .or(selected.clone())
-            .unwrap_or_default();
-        let enabled = self.new_agent_session_sink.is_some()
+            .find(|choice| choice.selected)
+            .map(|choice| choice.action.clone());
+        let value = control.value.clone();
+        let enabled = control.enabled
+            && self.new_agent_session_sink.is_some()
             && !self.agent_change_pending
             && !self.resource.read(cx).transition_prepared()
             && matches!(
                 self.resource.read(cx).close_phase(),
                 crate::resource::ClosePhase::Open
             );
-        let choices = settings
-            .agents
-            .iter()
-            .map(|agent| {
-                let mut choice = PickerChoice::new(
-                    format!("session-agent-option-{}", agent.key),
-                    agent.key.clone(),
-                    agent.name.clone(),
-                );
-                choice.checked = selected.as_ref() == Some(&agent.key);
-                choice.disabled = !enabled || !agent.available;
-                choice.detail = agent.unavailable_reason.clone().map(Into::into);
-                choice
-            })
-            .collect();
+        let choices = super::choices(control, enabled);
         self.agent_picker.update(cx, |picker, cx| {
             picker.sync(choices, selected, enabled, String::new().into(), window, cx);
             picker.element(
@@ -96,19 +81,20 @@ impl SessionPanel {
         })
     }
 
-    fn choose_agent(&mut self, agent: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_agent(&mut self, action: SettingAction, window: &mut Window, cx: &mut Context<Self>) {
         if self.agent_change_pending {
             return;
         }
         let Some(settings) = self.resource.read(cx).settings() else {
             return;
         };
-        if settings.agent.as_ref() == Some(&agent)
-            || !settings
-                .agents
-                .iter()
-                .any(|option| option.key == agent && option.available)
-            || self.resource.read(cx).transition_prepared()
+        if !settings.controls.agent.as_ref().is_some_and(|control| {
+            control.enabled
+                && control
+                    .choices
+                    .iter()
+                    .any(|choice| choice.action == action && choice.enabled)
+        }) || self.resource.read(cx).transition_prepared()
             || !matches!(
                 self.resource.read(cx).close_phase(),
                 crate::resource::ClosePhase::Open
@@ -116,7 +102,7 @@ impl SessionPanel {
         {
             return;
         }
-        let Some(project) = settings.project.clone() else {
+        let SettingAction::NewAgentSession { project, agent } = action else {
             return;
         };
         let Some(sink) = self.new_agent_session_sink.clone() else {

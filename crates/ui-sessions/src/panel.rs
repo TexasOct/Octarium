@@ -134,22 +134,16 @@ pub struct SessionPanel {
     fallback_title: std::cell::RefCell<Option<FallbackTitle>>,
     new_session_sink: Option<NewSessionSink>,
     new_agent_session_sink: Option<NewAgentSessionSink>,
-    agent_picker: Entity<octarium_component::picker::Picker<String>>,
+    agent_picker:
+        Entity<octarium_component::picker::Picker<octarium_api::snapshots::SettingAction>>,
     agent_change_pending: bool,
     pub(crate) completion_backend: Option<(octarium_api::BackendHandle, octarium_api::SessionKey)>,
-    model_picker: Entity<
-        octarium_component::picker::Picker<settings::PickerValue<octarium_api::commands::ModelChoice>>,
-    >,
-    thinking_picker: Entity<
-        octarium_component::picker::Picker<
-            settings::PickerValue<octarium_api::commands::ThinkingChoice>,
-        >,
-    >,
-    options_picker: Entity<
-        octarium_component::picker::Picker<
-            settings::PickerValue<octarium_domain::session::settings::SessionOptionChange>,
-        >,
-    >,
+    model_picker:
+        Entity<octarium_component::picker::Picker<octarium_api::snapshots::SettingAction>>,
+    thinking_picker:
+        Entity<octarium_component::picker::Picker<octarium_api::snapshots::SettingAction>>,
+    options_picker:
+        Entity<octarium_component::picker::Picker<octarium_api::snapshots::SettingAction>>,
     settings_connect_pending: bool,
     settings_toolbar: settings::toolbar::SettingsToolbar,
     pending_settings: Option<settings::PendingSettings>,

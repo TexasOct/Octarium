@@ -49,6 +49,8 @@ impl<A: crate::service::RuntimeAdapter + 'static> crate::service::RuntimeService
             root,
             std::sync::Arc::new(octarium_pi::agent::catalog::PiCatalog::default()),
         )
-        .with_agent_profile(Some(std::sync::Arc::new(octarium_pi::agent::PiAgent)))
+        .with_agent_profile(Some(std::sync::Arc::new(
+            octarium_pi::test_support::FixtureProfile,
+        )))
     }
 }

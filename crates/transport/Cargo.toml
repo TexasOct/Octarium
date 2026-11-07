@@ -4,4 +4,6 @@ name              = "octarium-transport"
 version.workspace = true
 
 [dependencies]
+libc.workspace              = true
+octarium-paths.workspace    = true
 octarium-protocol.workspace = true

@@ -157,7 +157,9 @@ fn one_registration_host_isolates_fresh_sessions_and_retains_stopped_identity() 
             e.session_id == b
                 && matches!(
                     e.kind,
-                    AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+                    AgentEvent::Session(
+                        octarium_domain::session::event::SessionEvent::AgentSettled
+                    )
                 )
         })
     });
@@ -267,7 +269,9 @@ fn equal_permission_tokens_are_owned_by_their_original_local_session() {
             event.session_id == a
                 && matches!(
                     event.kind,
-                    AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+                    AgentEvent::Session(
+                        octarium_domain::session::event::SessionEvent::AgentSettled
+                    )
                 )
         })
     });
@@ -294,7 +298,9 @@ fn equal_permission_tokens_are_owned_by_their_original_local_session() {
             event.session_id == b
                 && matches!(
                     event.kind,
-                    AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+                    AgentEvent::Session(
+                        octarium_domain::session::event::SessionEvent::AgentSettled
+                    )
                 )
         })
     });
@@ -344,7 +350,9 @@ fn generation_equal_dispatch_gates_and_holds_do_not_cross_local_sessions() {
             event.session_id == b
                 && matches!(
                     event.kind,
-                    AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+                    AgentEvent::Session(
+                        octarium_domain::session::event::SessionEvent::AgentSettled
+                    )
                 )
         })
     });
@@ -360,7 +368,9 @@ fn generation_equal_dispatch_gates_and_holds_do_not_cross_local_sessions() {
             event.session_id == a
                 && matches!(
                     event.kind,
-                    AgentEvent::Session(octarium_domain::session::event::SessionEvent::AgentSettled)
+                    AgentEvent::Session(
+                        octarium_domain::session::event::SessionEvent::AgentSettled
+                    )
                 )
         })
     });

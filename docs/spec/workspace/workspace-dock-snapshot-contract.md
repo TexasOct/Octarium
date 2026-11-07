@@ -350,18 +350,28 @@ silently become shells. The terminal identity belongs to the Dock; it is not a
 SessionId or a saved history path. Preserve the existing Dock version and
 future-leaf behavior.
 
+PTY ownership stays in the daemon. Opening or reconnecting a terminal returns a
+mapping of the Dock identity to the daemon-issued terminal id and the retained
+byte range (`first`/`next`). A fresh client observer starts at the mapped
+`first` cursor; it does not assume history starts at zero. If output advances
+beyond that mapped range before the first read, the client resets its VT parser
+and continues from the available tail. Initial attachment is not a terminal
+failure. A later discontinuous range remains an explicit replay gap and uses the
+same parser reset without replacing the daemon-owned process.
+
 `ui::terminal::TerminalUiState` owns panels by `(WorkspaceId, WorkspaceTerminalId)`.
 A selected Dock mounts those retained entities. Replacing the Dock,
 FilesSurface, or SessionController during a workspace switch must not drop the
 Terminal owner. Remount a saved Terminal slot with the same panel and PTY, and
-restore focus when that slot was active. PTY reads and ANSI parsing run in the
-backend worker, including while the workspace is hidden. On Unix, accepted
-input wakes that worker after queue publication, and PTY readiness drives reads
-and pending writes. Preserve bounded turns, partial-write FIFO and backpressure;
-wake coalescing must not strand a queue larger than one work turn. Synchronized
-output deadlines must flush without another byte, during continuous output and
-before EOF retirement. Close wakes independently of queue capacity; wait errors
-must not busy-spin, and lock contention counts toward shutdown deadlines.
+restore focus when that slot was active. Physical PTY reads run in the daemon
+and ANSI parsing runs in the client observer, including while the workspace is
+hidden. On Unix, accepted input wakes the observer worker after queue
+publication, and PTY readiness drives reads and pending writes. Preserve bounded
+turns, partial-write FIFO and backpressure; wake coalescing must not strand a
+queue larger than one work turn. Synchronized output deadlines must flush
+without another byte, during continuous output and before EOF retirement. Close
+wakes independently of queue capacity; wait errors must not busy-spin, and lock
+contention counts toward shutdown deadlines.
 
 `octarium_backend::terminal::LoginEnvironment` resolves the current Unix account's
 shell, home and user through `getpwuid_r`. Use portable-pty's default-program

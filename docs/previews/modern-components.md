@@ -13,16 +13,19 @@
 - 状态标记：**✅ 对齐**＝语义和几何接近；**◐ 差异**＝同一角色但参数或结构
   有意不同；**○ 预览专有**＝生产中不存在，仅用于设计探索。
 
-采纳边界：[现代工作区样式迁移](../plans/10-30-modern-ui-adoption/README.md)
+采纳边界：[NSH 界面迁移与 Rex 响应式设计](../plans/11-06-nsh-ui-migration/README.md)；
+逐项复用见 [C01–C70 矩阵](../plans/11-06-nsh-ui-migration/component-reuse.md)，
+手机／平板布局见[响应式规范](../plans/11-06-nsh-ui-migration/design.md)。这些均为提案，不代表预览或原生已验收。
 规定**功能跟随现有实现，样式以本预览为主要参考**。预览新增的工作区平铺、
 场景 Dock、工作状态行不自动成为产品行为；Git 为未注册样式组件。
 
 ## Rex 材质迭代 · 2026-11-04
 
 - 保留 Octarium 的工作区、双会话、标签、草稿、队列和辅助面板，不复制 Rex 的终端内容或品牌。
-- 采用中性石墨色、41px 窗口栏、38px 面板头（15px 默认字号）。窗口不画外框，只以阴影界定边界；工作区采用合并内容容器：会话与辅助面板共用一块阅读底色，内部零间隙、单条细线分隔；外框与圆角只属于窗口，工作区容器自身无边框、无圆角、无阴影。
-- 面板头与场景页头不铺底色，标签直接浮在阅读面上：未选中标签只有文字，选中标签用 `--raised` 浅底与 6px 圆角；搜索、选择器、次级按钮等外壳控件默认无填充，悬停才浮出浅底，强调色只用于运行状态点、选中工作区的 2px 内嵌竖条与外框聚焦环。
-- 按 [GPUI 能力调研](../plans/10-30-modern-ui-adoption/gpui-material-feasibility.md) 收敛为三档整窗背景：`?material=opaque|transparent|blurred`；默认 `blurred`，旧 `glass` 链接兼容为 `blurred`。透明保留背景细节，背景模糊柔化整窗后方；不模拟逐面板模糊、模糊半径或 Liquid Glass 折射。
+- 采用中性石墨深色与暖纸浅色：深色是石墨黑配蓝色强调，浅色是暖白纸面（`#fcfbf7`）配深蓝强调；41px 窗口栏、38px 面板头（15px 默认字号）。窗口 1px 细边框与大圆角；内容区以 6px 间隙与 1px 细边拆成独立面板卡片：会话分栏、辅助面板、场景页与设置页各自 12px 圆角、各自铺阅读底色。
+- 面板头与场景页头不铺底色，标签直接浮在面板卡片上：未选中标签只有文字，选中标签用 `--raised` 浅底与 6px 圆角；搜索、选择器、次级按钮等外壳控件默认无填充，悬停才浮出浅底，强调色只用于运行状态点、选中工作区的 2px 内嵌竖条与外框聚焦环。
+- 阅读区按编辑排版处理：15px／1.85 正文，二级标题 16px／600 并带 3px 强调色竖标，行内代码是 4px 圆角浅底小胶囊，链接带强调色下划线，引用左侧 2px 强调线；用户气泡加 1px 内嵌细线，运行状态是带细边的胶囊。
+- 按 [GPUI 历史能力调研](../plans/11-06-nsh-ui-migration/gpui-material-feasibility.md) 收敛为三档整窗背景：`?material=opaque|transparent|blurred`；默认 `blurred`，旧 `glass` 链接兼容为 `blurred`。透明保留背景细节，背景模糊柔化整窗后方；不模拟逐面板模糊、模糊半径或 Liquid Glass 折射。
 - 单层外壳染色不透明度默认 72%，可调 50–95%，不设置父级文字透明度。工作区内容底色固定 92%／浅色 94%，由容器统一绘制；会话、场景、设置与右侧辅助内容不重复铺底。输入框与弹层使用实底，面板头保持透明；窄窗口覆盖式辅助面板也使用实底，避免内容穿透。
 - 背景为 `assets/modern-landscape.svg` 的本地静态绘图。`backdrop-filter` 仅在背景模糊模式作用于窗口容器；原生强度由系统决定，浏览器数值不作为原生承诺。
 - 通过 `data-material` 与 `data-effective-material` 分离所选材质和有效背景。「减少透明效果」仅模拟不透明降级，不读取系统设置；浏览器不支持模糊时也降级为不透明。降级不丢失所选模式和强度。
@@ -75,7 +78,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | 层 | 内容 | 约束 |
 | --- | --- | --- |
 | Token | `:root` / `[data-theme="light"]` 的颜色、间距、圆角、字号、阴影 | 只在此处出现原始色值；组件只用语义变量 |
-| Shell | `.application`、`.titlebar`、`.sidebar`、`.workspace-card`、`.inspector` | 外壳统一材质；工作区容器拥有唯一阅读底色，外框与圆角只属于窗口；内部单线分隔，仅模拟窗口有阴影 |
+| Shell | `.application`、`.titlebar`、`.sidebar`、`.workspace-card`、`.inspector` | 外壳统一材质；窗口 1px 细边与大圆角；`.workspace-card` 只负责 6px 间隙与布局，阅读底色由各面板卡片拥有；仅模拟窗口有阴影 |
 | Primitive | `.icon-button`、`.label-button`、`.primary-action`、`select`、`.quiet-select`、`.segmented`、`.dialog`、`.toast` | 状态齐全，尺寸固定，不绑定业务 |
 | Component | 会话、活动链、输入区、选择器、文件、子代理、设置 | 组合原语，只表达一个对象 |
 | Scene | `.scene-*`、`.task-*`、`.result-line`、`.error-note` | 仅用于场景演示，不进入产品组件 |
@@ -110,9 +113,9 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | C04 | 工作区侧栏 | `.sidebar`、`.sidebar-heading`、`#workspace-view-toggle`、`.project-list`、`#workspace-flat`、`.sidebar-footer` | 与外壳同色；搜索行、底部设置；默认按项目分组，可切为无分组工作区列表；新建工作区页不保留导航选中行 | `ui-shell` 导航列；`⌘K` 搜索 | ◐ 分组与搜索为生产；平铺切换为预览新增 |
 | C05 | 项目组 | `.project-group`、`.project-heading`、`.disclosure` | 40px 行高，折叠箭头旋转 | `ui-shell` 项目展开 | ◐ 预览省略项目图标框 |
 | C06 | 工作区行 | `.workspace`、`.status-dot`、`.workspace-text`、`.project-badge` | 选中＝正文色、字重 600、悬停浅底与 2px 强调色内嵌竖条；状态点 6px，运行中标签页的状态点呼吸；平铺视图为双行：工作区名在上、所属项目在下（长名省略并保留完整 tooltip） | `ui-sessions/src/panel/activity.rs` `tab_status` | ◐ 状态点未分阶段；平铺双行为预览新增 |
-| C07 | 工作区容器 | `.workspace-card` | 合并会话与抽屉，唯一阅读底色；无自身边框、圆角与阴影，外框属于窗口；面板头不铺底色；场景／设置复用此框 | `ui-shell/README.md` 连续表面 | ◐ 合并容器，材质为预览提案 |
-| C08 | 分栏 | `.workspace-area`、`.conversation-pane` | 零间隙、无独立圆角／外框，仅后栏绘制 1px 左分隔线；双栏等宽；单栏时去除分隔线 | Dock 组与 `pane_tabs.rs` | ◐ 分栏保持独立状态，共用视觉容器 |
-| C09 | 辅助内容区 | `.inspector`、`.inspector-header`、`.inspector-toolbar` | 与会话共用内容底色，仅保留左侧单线分隔；面板头透明，工具行的选择器无边框、悬停才出浅底；窄窗口覆盖态使用实底；当前为文件 / 子代理两段；关闭由标题栏入口与 Esc 承担；新建页隐藏；Git 未注册 | `ui-shell/src/view.rs` `render_drawer_menu`；worktree 增加 `DrawerPane::Git` | ◐ 预览未注册 Git |
+| C07 | 工作区容器 | `.workspace-card` | 只负责 6px 间隙与两列布局，无底色、边框与圆角；会话、场景、设置与辅助面板各自成卡片；窄窗口收为单列 | `ui-shell/README.md` 连续表面 | ◐ 卡片式容器，材质为预览提案 |
+| C08 | 分栏 | `.workspace-area`、`.conversation-pane` | 6px 间隙、双栏等宽；每栏是 1px 细边、12px 圆角的独立卡片并自铺阅读底色；单栏时隐藏另一卡片 | Dock 组与 `pane_tabs.rs` | ◐ 分栏保持独立状态，卡片为预览提案 |
+| C09 | 辅助内容区 | `.inspector`、`.inspector-header`、`.inspector-toolbar` | 与右侧分栏相隔 6px，是 1px 细边、12px 圆角的独立卡片并自铺阅读底色；面板头透明，工具行的选择器无边框、悬停才出浅底；窄窗口覆盖态为浮起的实底卡片；当前为文件 / 子代理两段；关闭由标题栏入口与 Esc 承担；新建页隐藏；Git 未注册 | `ui-shell/src/view.rs` `render_drawer_menu`；worktree 增加 `DrawerPane::Git` | ◐ 预览未注册 Git |
 | C10 | 分段控件 | `.segmented` | 8px 容器、5px 选项，选项选中用 `--raised` | `ui-component/src/controls.rs` `segmented_choice` | ✅ |
 | C11 | 空状态 | `.empty-state` | 图标＋标题＋两行说明，居中 | `ui-subagents/src/empty.rs` | ✅ |
 
@@ -122,13 +125,13 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 | --- | --- | --- | --- | --- | --- |
 | C12 | 面板头与标签 | `.pane-header`、`.tabs`、`.tab`、`.tab-name`、`.new-tab`、`.pane-options` | 38px、无底色；标签 6px 圆角，未选中只有文字，选中用 `--raised`；标签起点与阅读列对齐 | `ui-component/src/pane_tabs.rs` `pane_band`/`pane_header`/`pane_tab`（40px 带、24px 标签、5px 圆角） | ◐ 密度接近，材质和圆角不同 |
 | C13 | 标签状态 | `.tab .status-dot`、`data-running` | 运行中强调色，静止时灰色 | `tab_status`：7px 圆点、按阶段变色、1400ms 呼吸 | ◐ 预览只有两种状态且无脉冲 |
-| C14 | 阅读列 | `.transcript`、`.messages`、`--reading-width` | 居中、52rem 上限、28px 顶部内边距、横向 1–1.7rem | `ui-theme` `session_content_box()`（760px） | ◐ 宽度差异 |
-| C15 | 用户消息 | `.user-message` | 右对齐气泡，最大 88%，10px 圆角，实底无边框 | `ui-message` 用户结果体；会话输入区 | ✅ 语义一致 |
+| C14 | 阅读列 | `.transcript`、`.messages`、`--reading-width` | 居中、52rem 上限、28px 顶部内边距、横向 1–1.7rem；15px／1.85 正文，标题带强调色竖标 | `ui-theme` `session_content_box()`（760px） | ◐ 宽度差异 |
+| C15 | 用户消息 | `.user-message` | 右对齐气泡，最大 84%，12px 圆角，暖沙／石墨实底＋1px 内嵌细线 | `ui-message` 用户结果体；会话输入区 | ✅ 语义一致 |
 | C16 | 附件与示意图 | `.attachment-message`、`.window-study`、`.attachment-caption` | 仅名称与构造示意图，不读取文件 | 会话图片附件；预览构造 | ○ 示意图为场景专用 |
-| C17 | 活动折叠组 | `.activity`、`summary`、`.activity-count`、`.chevron` | 透明收起行，悬停／展开只变文字色；计数右对齐 | `ui-message` 投影分组；预览 README 的 36px 收起行 | ✅ 核心一致 |
-| C18 | 工具行 | `.tool-list`、`.tool-row`、`.verb`、`.target`、`.time`、`.detail-note` | 完全无卡片与分隔线：31px 行、命令用等宽字体、耗时右对齐；思考行回退 UI 字体并弱化；说明行退为静音小字 | `ui-message` 信息行（状态在行首） | ◐ 预览缺输入／输出二级展开 |
-| C19 | 工作状态 | `.working`、`.spinner`、`.working-label` | 运行中＝spinner＋耗时，标签仅读屏；停止后＝方形＋“已停止”＋耗时；无胶囊与边框 | 标签状态与流式状态；生产无同款行 | ○ 预览专有 |
-| C20 | 消息内代码与差异 | `.code-output`、`.diff-add`、`.diff-remove` | 等宽、行内色块、可折行 | `ui-message` diff / 代码结果体 | ◐ 预览为静态着色 |
+| C17 | 活动折叠组 | `.activity`、`summary`、`.activity-count`、`.activity-mark`、`.activity-glyph` | 透明收起行，悬停／展开只变文字色；组首图标列固定 15px：收起时是列表图标，悬停换成右箭头，展开换成下箭头，三者叠放只切透明度；行悬停浮出 6px 圆角浅底；计数右对齐 | `ui-message` 投影分组；预览 README 的 36px 收起行 | ◐ 图标三态为预览提案 |
+| C18 | 工具行 | `.tool-list`、`.tool-row`、`.verb`、`.target`、`.time`、`.detail-note` | 无卡片与分隔线：31px 行、命令用等宽字体、耗时右对齐；行悬停浮出 7px 圆角浅底；思考行回退 UI 字体并弱化；说明行退为静音小字；代码块 8px 圆角、1px 细边 | `ui-message` 信息行（状态在行首） | ◐ 预览缺输入／输出二级展开 |
+| C19 | 工作状态 | `.working`、`.spinner`、`.working-label` | 运行中＝细边胶囊里的 spinner＋耗时，标签仅读屏；停止后＝方形＋“已停止”＋耗时 | 标签状态与流式状态；生产无同款行 | ○ 预览专有 |
+| C20 | 消息内代码与差异 | `.code-output`、`.diff-add`、`.diff-remove` | 等宽、行内色块、可折行；8px 圆角与 1px 细边；行内代码为浅底小胶囊 | `ui-message` diff / 代码结果体 | ◐ 预览为静态着色 |
 
 ### 2.3 输入区
 
@@ -301,6 +304,21 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 - 预览与生产不一致时，在本表第 4 节登记，而不是静默改成“看起来一样”。
 
 ## 8. 验证记录
+### 2026-11-05 · 编辑排版与暖纸浅色
+- 浅色主题从冷灰换成暖纸：外壳 `#eeece7`、阅读面 `#fcfbf7`、强调 `#0a5ca8`；深色保持石墨黑与 `#9bbfe0`。正文提到 15px／1.85。
+- 阅读区补上真正的排版层级：`h2` 16px／600 带 3px 强调色竖标（原先只有浏览器默认样式）；链接带强调色下划线；引用左侧 2px 强调线；分割线降到 1px 细线；行内代码变成浅底 4px 圆角胶囊；用户气泡加 1px 内嵌细线；运行状态改为细边胶囊；空状态图标后加一层强调色柔光。
+- 可读性被写成断言：在不透明材质下，深／浅两套主题的正文对比度 ≥7、次要信息（计数／耗时）≥4.5、链接 ≥4.5、用户气泡文字 ≥7、行内代码 ≥4.5；半透明材质沿用 92%／94% 阅读底色，因此这些值作为下限。
+- 检查：输入区 **119 项通过**（新增两套主题的对比度与排版断言），合并工作区 **1084 项通过**，均无运行时错误；报告 `/tmp/octarium-composer-style-check-report.json`。
+### 2026-11-05 · 内容页操作分组的图标三态
+- 折叠组首不再直接画右箭头：收起时显示列表图标，悬停换成右箭头，展开换成下箭头；三个 14px 图标叠放在 15px 图标列里，只切 `opacity`，120ms 过渡，布局不跳。
+- 同步给内容页加了可扫描的悬停层：组首行与工具行横向外扩 8px 并保留文字对齐，悬停浮出一层 `--hover` 浅底（组首 6px、工具行 7px 圆角）；收起态仍为透明，保持简洁。代码块补上 1px 细边与 8px 圆角，和输入框的语言一致。
+- 检查：输入区检查扩到 **109 项通过**（新增收起／悬停／展开三态、组首与工具行悬停底色、代码块圆角），合并工作区 **1084 项通过**，均无运行时错误；报告 `/tmp/octarium-composer-style-check-report.json`。
+- 未改变展开／收起、键盘、场景克隆与 DOM 结构。
+### 2026-11-05 · 恢复面板卡片与 6px 间隙
+- 反馈：上一版去掉窗口边框与分栏间隙后“原来的圆角和 gap 都没了”。本轮恢复卡片式构图，保留中性石墨色、透明面板头与浮动标签：`.application` 重新使用 1px `--window-edge` 边框与 14px 圆角；`.workspace-card` 改为只负责布局的透明容器，四周与内部统一 6px 间隙；`.conversation-pane`、`.inspector`、`.scene-page`、`.settings-page` 各自 1px `--line` 细边、12px 圆角并铺 92%／94% 阅读底色，删除分栏左分隔线与辅助面板左分隔线。
+- 窄窗口：≤560px 恢复贴边全幅，用 `.application :is(...)` 提升选择器权重，覆盖场景页与设置页的卡片边框与圆角；≤1080px 的覆盖式辅助面板是 6px 内缩的浮起实底卡片。
+- 浏览器检查 **1084 项通过**：断言改为“窗口 1px 边框＋每块面板 1px／12px 卡片＋6px 间隙＋面板头无底色”，覆盖深浅色 × 三档材质 × 390／900／1600px 与九个场景；输入区 **103 项通过**，无运行时错误。报告 `/tmp/octarium-merged-workspace-check-report.json`、`/tmp/octarium-composer-style-check-report.json`。
+- 目视核对 1200px 深浅色：窗口圆角、卡片圆角、6px 间隙与 12px 卡片半径在 2x 截图中一致；移动端仍为整幅阅读面。
 ### 2026-11-05 · 通透外壳的完整外观重构
 - 方向：中性石墨色替代偏绿的暖灰，去掉窗口外框，只留一层抬升阴影；面板头、辅助面板头、场景页头取消底色，标签、`+`、`⋯`、面包屑导航与材质入口全部浮在阅读面上。未选中标签只有文字，选中标签用 `--raised` 与 6px 圆角；搜索、模型／思考触发器、辅助面板选择器等外壳控件默认透明、悬停才浮出浅底。选中工作区加 2px 强调色内嵌竖条与悬停浅底；运行中会话的选中标签状态点做 2.4s 呼吸，`prefers-reduced-motion` 下自动关闭。输入框提为 13.5px 圆角、4.4rem 文本区与轻投影，工具行透明，模型与思考触发器统一为无填充。
 - 未改变内容区行为：DOM 标识、标签切换、草稿／滚动／模型保留、队列、附件、场景克隆、材质对话框、键盘与 Escape 回焦都保持原状；仅样式与几何变化。

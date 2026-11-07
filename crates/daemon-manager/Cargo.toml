@@ -1,0 +1,12 @@
+[package]
+edition.workspace = true
+name              = "octarium-daemon-manager"
+version.workspace = true
+
+[dependencies]
+libc.workspace       = true
+serde.workspace      = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

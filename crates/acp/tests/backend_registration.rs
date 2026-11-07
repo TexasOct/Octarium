@@ -1,11 +1,15 @@
 //! The same registration seam used by Desktop, through the production Backend.
 #[path = "backend_registration/history.rs"]
 mod history;
+#[path = "support/installed_config.rs"]
+mod installed_config;
 #[path = "backend_registration/queue.rs"]
 mod queue;
 use std::time::{Duration, Instant};
 
-use octarium_acp::{agent, protocol::AcpAgentConfig};
+#[path = "support/registration.rs"]
+mod agent;
+use octarium_acp::protocol::AcpAgentConfig;
 use octarium_agent_protocol::{AgentKey, AgentRegistry};
 use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestPoll, WorkspaceKey, commands::PromptMode,
@@ -219,7 +223,7 @@ fn registered_acp_bootstraps_and_delivers_the_first_prompt_without_a_model_catal
 #[ignore = "explicit installed Codex ACP and current-provider model request in a disposable workspace"]
 fn installed_codex_acp_registration_delivers_the_first_backend_prompt() {
     assert_first_prompt(
-        octarium_acp::codex_config(),
+        installed_config::codex_config(),
         "This is a registration diagnostic in a disposable workspace. Execute exactly one shell command: printf octarium_acp_registration_probe. Do not inspect files, environment, configuration or network. Then briefly acknowledge completion.",
         Some("octarium_acp_registration_probe"),
     );
@@ -257,7 +261,10 @@ fn with_workspace(
     );
     state.snapshots.insert(
         workspace.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
+        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
+            workspace.clone(),
+            &root,
+        ),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();

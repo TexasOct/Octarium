@@ -55,8 +55,8 @@ provider、逆境生命周期和 native 有独立验收边界；不要将 helper
 | 改动 | 包 / 测试入口 |
 | --- | --- |
 | 资源发布、residents、navigation、窗口最终 close | [App tests](../../crates/ui-app/README.md#tests-and-checks)，包 `octarium-ui-app` |
-| 具体 activation/recovery/writer/PTY adapter | [Desktop tests](../../apps/octarium-desktop/README.md#tests-and-checks)，包 `octarium-desktop` |
-| workspace owner、持久化 writer、注册/移除 | [Backend tests](../../crates/backend/README.md#tests-and-scoped-checks)，包 `octarium-backend` |
+| 生产启动、client-only writer、文件/Git/PTY IPC | [Daemon integration tests](../../apps/octarium-daemon/README.md#tests-and-checks)，包 `octarium-daemon`；实际 UI startup 另加 `--features ui-tests` |
+| workspace owner、持久化 writer、注册/移除 | [Host](../../crates/host/README.md)、[Store](../../crates/store/README.md)、[daemon controls](../../apps/octarium-daemon/README.md#tests-and-checks)；client 的历史 in-process fixtures 仅在 `legacy-test-support` 下编译 |
 | generic page registry/restore/close/window | [Framework tests](../../crates/ui-framework/README.md#tests-and-scoped-checks)，包 `octarium-ui-framework`；guide 另有 `--doc` |
 | mounted layout/navigation、pane header | [Workspace](../../crates/ui-workspace/README.md)、[Shell](../../crates/ui-shell/README.md)的测试入口 |
 
@@ -64,10 +64,10 @@ provider、逆境生命周期和 native 有独立验收边界；不要将 helper
 
 | 改动 | 包 / 测试入口 |
 | --- | --- |
-| canonical editor、save、preview、stale reply | [Files controls](../../crates/ui-files/README.md#tests-and-scoped-checks)，包 `octarium-ui-files`；具体 I/O 还需 Desktop `files` / `files_surface` targets |
+| canonical editor、save、preview、stale reply | [Files controls](../../crates/ui-files/README.md#tests-and-scoped-checks)，包 `octarium-ui-files`；具体 I/O 还需 daemon `files` / `client_startup` targets |
 | syntax registry/parser/retained adapter | [Syntax](../../crates/ui-syntax/README.md)，包 `octarium-ui-syntax`；集成查 App file controls |
 | transcript projection、scroll、rich Copy | [Message](../../crates/ui-message/README.md)、[Text](../../crates/ui-text/README.md)，并检查 main/child consumer |
-| terminal input/paint/retirement | [Terminal](../../crates/ui-terminal/README.md)，具体 PTY 另查 Backend/Desktop |
+| terminal input/paint/retirement | [Terminal](../../crates/ui-terminal/README.md)，物理 PTY 另查 daemon `pty` target，client 只做 VT 解析和绘制 |
 
 ## 共享 UI 与本地化
 

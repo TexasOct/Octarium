@@ -60,7 +60,6 @@ fn decode(params: &Value, thread: &str, live: bool) -> Option<HookObservation> {
         "preModelRequest"
             | "postModelRequest"
             | "permissionRequest"
-            | "postToolUse"
             | "preCompact"
             | "postCompact"
             | "sessionStart"
@@ -189,7 +188,10 @@ fn trim_terminal(records: &mut Vec<Value>, thread: &str) -> Result<u64, String> 
 }
 
 impl Projection {
-    pub(super) fn hook_retention(&self, live: bool) -> octarium_domain::session::hook::HookRetention {
+    pub(super) fn hook_retention(
+        &self,
+        live: bool,
+    ) -> octarium_domain::session::hook::HookRetention {
         octarium_domain::session::hook::HookRetention {
             source_id: self.thread.clone(),
             revision: self.hook_revision,
@@ -213,7 +215,7 @@ impl Projection {
         // admission is still enforced by notification() before this boundary.
         if matches!(
             params["run"]["eventName"].as_str(),
-            Some("preToolUse" | "userPromptSubmit" | "stop")
+            Some("preToolUse" | "postToolUse" | "userPromptSubmit" | "stop")
         ) {
             self.internal_hooks.record(method, params);
             return Ok(vec![]);

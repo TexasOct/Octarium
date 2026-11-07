@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-/// The metadata store owns the platform-specific default path policy.
+/// Capture the shared per-user paths once before constructing backend owners.
 pub struct StartupConfig {
     pub session_root_override: Option<PathBuf>,
     pub metadata_path: PathBuf,
@@ -10,9 +10,10 @@ pub struct StartupConfig {
 
 impl StartupConfig {
     pub fn from_environment() -> Self {
+        let paths = octarium_paths::UserPaths::discover();
         Self {
-            session_root_override: std::env::var_os("OCTARIUM_SESSION_DIR").map(PathBuf::from),
-            metadata_path: crate::persistence::UiMetadataStore::default_path(),
+            session_root_override: Some(paths.sessions().to_path_buf()),
+            metadata_path: paths.metadata(),
         }
     }
 }

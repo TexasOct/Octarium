@@ -11,6 +11,7 @@ fn hello() -> Hello {
             version: "0.1.0".to_owned(),
         },
         limits: Limits::default(),
+        credential: None,
     }
 }
 

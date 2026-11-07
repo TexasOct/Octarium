@@ -65,7 +65,8 @@ pub(crate) fn category(name: &str) -> ToolCategory {
         .map_or(ToolCategory::Generic, |(category, _)| *category)
 }
 
-pub(crate) fn profile() -> octarium_agent_protocol::ToolDisplayProfile {
+/// Tool-name presentation supplied by the Pi protocol adapter.
+pub fn profile() -> octarium_agent_protocol::ToolDisplayProfile {
     let mut profile = octarium_agent_protocol::ToolDisplayProfile::new();
     for (category, names) in CATEGORIES {
         for name in *names {

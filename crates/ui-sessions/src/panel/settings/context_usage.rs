@@ -378,7 +378,10 @@ impl SessionPanel {
             .into_any_element()
     }
 
-    fn usage_details(&self, usage: &octarium_domain::session::usage::UsageSnapshot) -> UsageDetails {
+    fn usage_details(
+        &self,
+        usage: &octarium_domain::session::usage::UsageSnapshot,
+    ) -> UsageDetails {
         let rows = [
             (
                 "tokens",

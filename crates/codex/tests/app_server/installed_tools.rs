@@ -203,7 +203,8 @@ fn installed_codex_internal_hook_does_not_escape_and_late_command_receipts_stay_
         );
         assert!(!state.timeline.iter().any(|row| matches!(
             row,
-            octarium_domain::TimelineItem::Hook(_) | octarium_domain::TimelineItem::HookRetention(_)
+            octarium_domain::TimelineItem::Hook(_)
+                | octarium_domain::TimelineItem::HookRetention(_)
         )));
         assert_eq!(
             std::fs::read_to_string(root.path().join("octarium-native-write.txt")).unwrap(),

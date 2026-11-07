@@ -63,6 +63,13 @@ impl PresentationSource {
         snapshot.settings.session_settings_required = self.session_settings_required;
         snapshot.settings.agent = self.agent.clone();
         snapshot.settings.agents = self.agents.clone();
+        octarium_service::project_settings_controls(
+            &mut snapshot.settings,
+            snapshot.input_capabilities,
+            Some(self.resource.conversation()),
+            &self.key,
+            self.resource.runtime_generation().is_some(),
+        );
         let cursor = EventCursor {
             service: self.service.clone(),
             revision: self.revision,

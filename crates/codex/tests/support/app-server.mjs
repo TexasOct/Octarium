@@ -134,7 +134,7 @@ for await (const line of read) {
       complete({ id: "compact", type: "contextCompaction" });
     }
     if (mode === "hooks") {
-      for (const eventName of ["preToolUse", "userPromptSubmit", "stop"]) {
+      for (const eventName of ["preToolUse", "postToolUse", "userPromptSubmit", "stop"]) {
         const run = { id: `${eventName}:fixture`, eventName, handlerType: "command", executionMode: "sync",
           scope: "turn", sourcePath: "/fixture/hooks.json", source: "user", displayOrder: 0, status: "running",
           statusMessage: null, startedAt: 100, completedAt: null, durationMs: null, entries: [] };

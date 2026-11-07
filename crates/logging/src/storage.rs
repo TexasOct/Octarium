@@ -14,26 +14,8 @@ const MANIFEST_RESERVE: u64 = 16 * 1024;
 const OWNER_MARKER: &[u8] = b"octarium-logging-v1\n";
 
 pub(crate) fn default_root() -> Option<PathBuf> {
-    if cfg!(target_os = "windows") {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|path| path.join("octarium-ui/logs"))
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|path| path.join("Library/Logs/octarium-ui"))
-    } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .filter(|value| Path::new(value).is_absolute())
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|path| path.join(".local/state"))
-            })
-            .map(|path| path.join("octarium-ui/logs"))
-    }
-    .filter(|path| path.is_absolute())
+    let path = octarium_paths::UserPaths::discover().logs();
+    path.is_absolute().then_some(path)
 }
 
 fn private_directory(path: &Path) -> io::Result<()> {

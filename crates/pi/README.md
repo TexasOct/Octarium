@@ -209,11 +209,13 @@ A stop result, accepted receipt or pin release alone supplies no such proof.
 
 ## Registered agent
 
-[src/agent.rs](src/agent.rs) supplies the actual profile, per-host factory and
-PiCatalog registration. Desktop chooses that registration. Reading identity,
-version or availability uses only `runtime_resolution::cached`; unprobed,
+[src/agent.rs](src/agent.rs) exports protocol/runtime/catalog mechanisms, not a
+product profile. The [daemon Pi product](../../apps/octarium-daemon/src/agents/pi.rs)
+owns identity, capabilities, cached availability, factory and registration.
+Reading those launch facts uses only `runtime_resolution::cached`; unprobed,
 not-installed and incompatible are distinct. Registration/host construction
-never launches Node. Active subagent controls still require fresh command
+never launches Node. Adapter test assembly is exposed only through the explicit
+`test-support` feature and is not production composition. Active subagent controls still require fresh command
 inventory in addition to the static feature declaration. Tool categories are
 descriptive; current specialized UI rendering remains unchanged.
 

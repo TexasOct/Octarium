@@ -13,7 +13,13 @@ use serde_json::{Value, json};
 
 use crate::{protocol::Projection, runtime::CatalogConnection, storage};
 
-pub(crate) struct CodexCatalog(pub(crate) crate::CodexConfig);
+/// Native history and model discovery under one captured launch policy.
+pub struct CodexCatalog(pub(crate) crate::CodexConfig);
+impl CodexCatalog {
+    pub fn new(config: crate::CodexConfig) -> Self {
+        Self(config)
+    }
+}
 fn corrupt(error: impl ToString) -> AgentCatalogError {
     AgentCatalogError::Corrupt {
         detail: error.to_string(),

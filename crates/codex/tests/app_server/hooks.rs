@@ -75,7 +75,7 @@ fn internal_hooks_do_not_escape_live_or_native_history_output() {
         assert!(retention.retained_ids.is_empty());
         assert_eq!(retention.omitted_observations, 0);
         assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
-        let saved = octarium_codex::registration(CodexConfig::new(root.path().join("codex fixture")))
+        let saved = registration::registration(CodexConfig::new(root.path().join("codex fixture")))
             .catalog
             .unwrap()
             .open_saved(root.path(), &started.native.session_id, &native)

@@ -355,8 +355,9 @@ impl SessionPanel {
             .get()
             .map_or(px(120.), |size| size.height * 0.25)
             .min(px(120.));
-        let mut rail = octarium_ui_composer::attachments::AttachmentRail::new("session-draft-images")
-            .max_height(rail_height);
+        let mut rail =
+            octarium_ui_composer::attachments::AttachmentRail::new("session-draft-images")
+                .max_height(rail_height);
         let weak = cx.weak_entity();
         for (index, payload) in images.iter().enumerate() {
             let name = payload

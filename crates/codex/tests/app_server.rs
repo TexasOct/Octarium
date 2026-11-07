@@ -9,6 +9,8 @@ mod installed;
 mod installed_tools;
 #[path = "app_server/policy.rs"]
 mod policy;
+#[path = "support/registration.rs"]
+mod registration;
 #[path = "app_server/resume_home.rs"]
 mod resume_home;
 #[path = "app_server/settings.rs"]
@@ -182,7 +184,7 @@ fn public_host_correlates_receipts_streams_history_and_wakes_without_poll_timer(
     assert!(restored.iter().any(|event|matches!(&event.kind,AgentEvent::Response(response) if matches!(&response.payload,ResponsePayload::History(Some(batch)) if batch.entries.len()==6))), "resume hydrates and extends the same native thread");
     host.stop(&session, Duration::from_secs(1));
     let registration =
-        octarium_codex::registration(CodexConfig::new(root.path().join("codex fixture")));
+        registration::registration(CodexConfig::new(root.path().join("codex fixture")));
     let saved = registration
         .catalog
         .as_ref()

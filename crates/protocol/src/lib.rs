@@ -16,6 +16,7 @@
 //! The reviewed decisions behind these values live in
 //! `docs/plans/10-04-define-remote-protocol/decisions.md`.
 mod backend;
+mod chunk;
 mod codec;
 mod frame;
 mod handshake;
@@ -24,6 +25,10 @@ mod operation;
 mod version;
 
 pub use backend::{BackendInfo, Capabilities, LifetimePolicy, OPERATION_BACKEND_INFO};
+pub use chunk::{
+    CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkError, ChunkFrame, ChunkTarget,
+    MAX_CHUNKED_BYTES, Reassembled, split, validate_frame,
+};
 pub use codec::{
     CodecError, decode, decode_payload, deserialize, encode, encode_payload, serialize,
 };

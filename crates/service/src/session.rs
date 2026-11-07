@@ -993,12 +993,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "The previous settings outcome is unknown; recover it before changing settings",
                 ));
             }
-            if matches!(command, octarium_agent_protocol::SessionIntent::SetOption(_))
-                && (!settings.runtime_confirmed
-                    || settings
-                        .confirmed
-                        .as_ref()
-                        .is_none_or(|selection| selection.settings.is_none()))
+            if matches!(
+                command,
+                octarium_agent_protocol::SessionIntent::SetOption(_)
+            ) && (!settings.runtime_confirmed
+                || settings
+                    .confirmed
+                    .as_ref()
+                    .is_none_or(|selection| selection.settings.is_none()))
             {
                 return Err(BackendError::new(
                     ErrorCode::Rejected,
@@ -1201,6 +1203,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 generation,
                 capture,
                 token: token.clone(),
+                owner: None,
             },
         );
         let lease = generation.map(|generation| RuntimeLease {

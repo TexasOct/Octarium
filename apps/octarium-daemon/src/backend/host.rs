@@ -1,0 +1,92 @@
+//! Backend ownership inside the daemon process.
+//!
+//! The daemon is the process that owns Pi execution, retentions and host state.
+//! A client connects to it; it does not open the backend itself. Construction
+//! uses the same public composition the desktop used in-process, so no store
+//! format changes when the owner moves.
+use std::num::NonZeroUsize;
+
+use anyhow::Result;
+use octarium_host::{LocalBackendOwner, StartupConfig};
+use octarium_protocol::{BackendInfo, Epoch};
+use octarium_store::persistence::{DraftStore, UiMetadataStore};
+use octarium_wire::{WireBackendId, WireCapabilities};
+
+/// Workspaces a daemon admits at once; the owner does the admission.
+const WORKSPACE_CAPACITY: usize = 64;
+
+/// The backend this process owns.
+pub struct Host {
+    /// Kept alive for the whole process: it owns storage, workers and reuse.
+    owner: LocalBackendOwner,
+    info: BackendInfo,
+    capabilities: WireCapabilities,
+}
+
+impl Host {
+    /// Open the persisted store and the backend that owns it.
+    pub fn open(config: StartupConfig, epoch: Epoch) -> Result<Self> {
+        let metadata = UiMetadataStore::new(&config.metadata_path);
+        let drafts = DraftStore::for_metadata_path(&config.metadata_path);
+        let capacity = NonZeroUsize::new(WORKSPACE_CAPACITY).expect("non-zero workspace capacity");
+        let owner = LocalBackendOwner::open(
+            &metadata,
+            &drafts,
+            config.session_root_override,
+            crate::agents::dependencies(),
+            capacity,
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let api = octarium_service::capabilities::desktop();
+        let capabilities = WireCapabilities::served(
+            WireBackendId {
+                value: owner.backend_id().as_str().to_owned(),
+            },
+            epoch.0,
+            &api,
+        );
+        let served = capabilities.api_capabilities();
+        let info = BackendInfo {
+            backend_id: owner.backend_id().as_str().to_owned(),
+            epoch,
+            capabilities: protocol_capabilities(&served),
+        };
+        Ok(Self {
+            owner,
+            info,
+            capabilities,
+        })
+    }
+
+    /// Hand the owned backend to the daemon state that serves it.
+    pub fn into_parts(self) -> (LocalBackendOwner, BackendInfo, WireCapabilities) {
+        (self.owner, self.info, self.capabilities)
+    }
+}
+
+fn protocol_capabilities(
+    capabilities: &octarium_api::Capabilities,
+) -> octarium_protocol::Capabilities {
+    let capacity = |value: NonZeroUsize| u32::try_from(value.get()).unwrap_or(u32::MAX);
+    octarium_protocol::Capabilities {
+        sessions: capabilities.sessions,
+        settings: capabilities.settings,
+        extensions: capabilities.extensions,
+        files: capabilities.files,
+        file_save: capabilities.file_save,
+        workspace_registry: capabilities.workspace_registry,
+        request_capacity: capacity(capabilities.request_capacity),
+        subscription_capacity: capacity(capabilities.subscription_capacity),
+        lifetime: octarium_protocol::LifetimePolicy {
+            idle_grace_ms: millis(capabilities.lifetime.idle_grace),
+            stop_timeout_ms: millis(capabilities.lifetime.stop_timeout),
+            settings_deadline_ms: millis(capabilities.lifetime.settings_deadline),
+            persistence_coalescing_ms: millis(capabilities.lifetime.persistence_coalescing),
+            finalization_deadline_ms: millis(capabilities.lifetime.finalization_deadline),
+        },
+    }
+}
+
+fn millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}

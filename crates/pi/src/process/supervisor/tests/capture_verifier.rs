@@ -39,7 +39,8 @@ pub(super) fn verify_wire_capture(
             octarium_logging::EmitOutcome::Submitted => {
                 assert_eq!(present.len(), 1, "submitted missing")
             }
-            octarium_logging::EmitOutcome::NotAccepted | octarium_logging::EmitOutcome::Contended => {
+            octarium_logging::EmitOutcome::NotAccepted
+            | octarium_logging::EmitOutcome::Contended => {
                 assert!(present.is_empty());
                 lost = true;
             }

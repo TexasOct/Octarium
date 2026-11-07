@@ -50,13 +50,15 @@ translation. `ModelCatalog { models }` and `ThinkingLevels { levels }` are
 exported typed envelopes. Thinking levels serialize as plain strings; known
 names derive from their variant spellings, and unknown strings remain verbatim.
 
-The controller accepts `settings_intent<C: AppContext>(&mut self, id: &SessionId, intent: SettingsIntent, cx: &mut C)`. Intents are `Refresh`, `Model(ModelIdentity)`, `Thinking(ThinkingLevel)`, and `Retry`. The panel sink receives its originating `SessionId`; it never resolves a target from later sidebar or dock selection.
+The controller accepts `settings_intent<C: AppContext>(&mut self, id: &SessionId, intent: SettingsIntent, cx: &mut C)`. Clients return the exact backend-advertised `SettingAction`, preserving opaque identities and any settings fence; they never reconstruct actions from labels, current values or provider names. The panel sink receives its originating `SessionId`; it never resolves a target from later sidebar or dock selection.
 
 ## 3. Contracts
 
 ### Project agent selection and immutable session ownership
 
-The composer orders its controls as agent, that agent's model, and thinking.
+Backend-owned `SettingsControls` describes the fixed agent/model/thinking/options slots and connect/refresh/retry entrances. It carries displayed values, labels, enabled/loading/error states, ordered choices, accessibility metadata and exact submission actions. The composer renders those descriptions in the agreed slot order; it does not infer availability or provider policy. Unsupported slots are absent, not fabricated placeholders.
+
+Bootstrap snapshots may arrive before the dock creates a session resource. Retain each immutable snapshot with its original service cursor and adopt it through the same identity/revision checks when opening the tab. Full resnapshots replace that cache; matching release, observation closure and successful tab retirement invalidate cached authority.
 Desktop injects all concrete registrations through `RuntimeDependencies::from_registry`;
 Backend's `AgentDirectory` owns lookup, catalog conversion, per-session capabilities,
 native source policy and runtime dispatch. `octarium-agent-protocol` is only the
@@ -220,7 +222,7 @@ Resolve project trust before applying project settings, using Pi's noninteractiv
 
 After successful new runtime attachment, `LocalBackendWorker::sync_session_runtimes(&mut self) -> Vec<SessionId>` starts the existing attached Refresh sequence. Begin `Synchronizing` and stamp the current selection context before issuing `get_state`; confirm the current model, its thinking levels and serialized history through existing correlated receipts. Repeated synchronization of the same generation must not start another operation. A metadata-only runtime attachment (such as persistent rename) has no turn-completion event: a correlated, current `get_state` explicitly reporting both `isStreaming: false` and `isCompacting: false` may retire `Starting` to `Idle` when the conversation is already finished. Missing flags, failed/stale reads and work already moved beyond `Starting` must not clear activity. Opening a model popup is not required to obtain current-runtime thinking choices. Preserve first-prompt ownership, captured startup arguments and the once-only delivery/history chain. See [Session Composer Transitions](session-composer-transitions-contract.md) for the executable attachment and draft contracts.
 
-Allow one mutation per session until synchronization finishes. Both model and thinking changes can occur during Streaming, Retrying or Compacting. The panel requires an open resource, no workspace transition, a supported choice, no catalog loading, no uncertain accepted outcome and no settings operation. Thinking changes additionally require a known supported level bound to the current confirmed/displayed model. A run beginning after the model popup opens does not invalidate confirmation; recheck the remaining eligibility gates and target the originating session. Do not queue, abort or restart the run for a settings change. Pi applies the updated selection to subsequent request preparation; an already prepared or in-flight provider request keeps its captured selection.
+Allow one mutation per session until synchronization finishes. Both model and thinking changes can occur during Streaming, Retrying or Compacting. The backend projects supported choices, catalog/loading state, uncertain outcomes and operation eligibility into the control inventory. The panel adds only local lifecycle/focus/pending guards and rechecks that the exact action remains advertised and enabled. The backend independently validates every mutation, including model-bound thinking choices and exact live-settings lease/revision fences. A run beginning after the model popup opens does not invalidate confirmation; recheck the remaining eligibility gates and target the originating session. Do not queue, abort or restart the run for a settings change. Pi applies the updated selection to subsequent request preparation; an already prepared or in-flight provider request keeps its captured selection.
 
 The attached typed Backend setter path uses single-flight, runtime-start and transport admission without requiring a settled turn. Dormant typed choices retain their separate active-work/deferred-prompt and SDK-capability checks. Automatic attachment initialization preserves these paths; this policy does not establish complete direct typed-setter eligibility enforcement.
 
@@ -257,7 +259,7 @@ Read the active version on every helper invocation. Accept only one release-dire
 
 ### Retained interaction
 
-The model popup retains its list entity, groups by provider, and searches provider, ID, and name. Model rows expose `Role::ListBoxOption`, a provider/name/ID accessibility label, selected state, and an explicit check icon. The thinking menu checks the displayed runtime or dormant local level.
+The model popup retains its list entity and consumes backend-supplied labels, groups, selection and accessibility metadata. Model rows expose `Role::ListBoxOption`, the advertised accessibility label, selected state, and an explicit check icon. Search uses the advertised row metadata. Thinking descriptions remain hover-only, and selected values come from the backend inventory.
 
 Confirmation returns focus to the textarea. Escape returns to the trigger without mutation. Outside click preserves its destination. Popup Enter must not submit the composer. Clear search on closure; close stale menus on panel deactivation and locale changes while retaining input, list, and Prompt/Steer/FollowUp drafts. Window-bearing callbacks use their supplied `Window` with `WeakEntity::update`.
 

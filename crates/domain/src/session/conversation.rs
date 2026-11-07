@@ -65,6 +65,24 @@ pub struct CompactionItem {
 }
 
 impl CompactionItem {
+    pub fn new(
+        id: u64,
+        source_entry_id: Option<String>,
+        state: ActivityState,
+        summary: Option<NormalizedMessage>,
+        error: Option<String>,
+        source: TimelineSource,
+    ) -> Self {
+        Self {
+            id,
+            source_entry_id,
+            state,
+            summary,
+            error,
+            source,
+        }
+    }
+
     pub fn producer_id(&self) -> Option<&str> {
         self.source_entry_id
             .as_deref()

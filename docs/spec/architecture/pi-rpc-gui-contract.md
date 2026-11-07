@@ -291,10 +291,11 @@ the adapter; generic fallback labels no longer hard-code Pi.
 The independently checked typed discovery adapter uses Query::DiscoverSessions
 and the actual catalog consumer without opening Backend sessions or duplicating
 legacy runtime/resource authority. Original request identity survives overflow/
-Busy; typed errors after admission never start legacy discovery. Raw captured
-OCTARIUM_SESSION_DIR reaches configured host opening: Some is the exact directory,
-None retains per-target defaults through candidates/publication/recovery. No
-transition rereads environment or persists a resolved default. See
+Busy; typed errors after admission never start legacy discovery. Startup captures
+session storage once through `octarium-paths`: explicit `OCTARIUM_SESSION_DIR`,
+otherwise `<data>/sessions` with data defaulting to `$HOME/.octarium`.
+Configured host opening preserves that exact root through candidates/publication/
+recovery. No transition rereads environment or persists a resolved default. See
 [the observer/discovery contract](../../../.archive/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md)
 for source-bound signatures, guards, frame behavior and limits. Full typed panel,
 settings, typed context-window/editor-text consumption and native/Pi/provider
@@ -355,8 +356,13 @@ typed controller, composer, close/switch callback or native Pi/provider flow.
 
 | Key | Meaning |
 |---|---|
-| `OCTARIUM_SESSION_DIR` | Optional Pi session root override |
-| `OCTARIUM_UI_DATA_DIR` | Optional GUI metadata directory override |
+| `OCTARIUM_SESSION_DIR` | Session storage override; default `<data>/sessions` |
+| `OCTARIUM_UI_DATA_DIR` | Owned data root override; default `$HOME/.octarium`, including metadata, client state and `run/` |
+| `OCTARIUM_LOG_DIR` | Log root override; default `$HOME/.octarium/logs` |
+
+Old platform data directories are preserved, not moved while an older daemon may
+still own them. Native agent configuration and credentials remain in their native
+locations. Explicit socket arguments continue to override runtime discovery.
 
 ## 4. Validation & Error Matrix
 

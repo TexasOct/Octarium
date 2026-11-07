@@ -217,7 +217,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.state.retain(id, outcome);
     }
 
-    fn refuse_preparation(&mut self, completion: &CommandCompletion, error: BackendError) {
+    pub(super) fn refuse_preparation(
+        &mut self,
+        completion: &CommandCompletion,
+        error: BackendError,
+    ) {
         let result = Err(error.clone());
         let won = matches!(completion.refuse_before_execution(error), Ok(true));
         self.log_command_result(completion.id(), &result, "command", false, won);
@@ -300,6 +304,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 
     fn probe_preparation(&mut self, mut entry: Pending, now: Instant) {
+        if let Err(error) = self.validate_close_owner(&entry.command, &entry.completion) {
+            self.refuse_preparation(&entry.completion, error);
+            return;
+        }
         match entry.completion.phase() {
             Ok(RequestPhase::Queued) => {}
             Ok(_) => {
@@ -404,6 +412,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     ) => self.apply_workspace_release_draft(workspace, leases, captures, authority),
                     _ => unreachable!(),
                 };
+                self.retain_close_owner(&result, &entry.completion);
                 let won = matches!(entry.completion.complete(result.clone()), Ok(true));
                 self.log_command_result(entry.completion.id(), &result, "command", false, won);
                 self.retain_preparation_completion(&entry.completion);
@@ -419,6 +428,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .iter()
             .filter(|(_, entry)| {
                 now >= entry.next_probe
+                    || entry
+                        .completion
+                        .close_owner()
+                        .is_some_and(octarium_api::SessionCloseOwner::is_revoked)
                     || now >= entry.deadline
                     || entry
                         .completion

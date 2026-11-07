@@ -1,8 +1,5 @@
-//! These checks inspect Cargo's resolved workspace declarations, excluding dev edges.
-use std::{
-    collections::{HashMap, HashSet},
-    process::Command,
-};
+//! Inspect each package's default normal graph, not all declared optional edges.
+use std::{collections::HashMap, process::Command};
 
 #[test]
 fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
@@ -30,24 +27,56 @@ fn backend_and_ui_production_dependency_graphs_exclude_concrete_adapters() {
             || **name == "octarium-agent-protocol"
             || **name == "octarium-domain"
             || **name == "octarium-test-support"
+            || **name == "octarium-client"
             || name.starts_with("octarium-ui-")
     }) {
-        let mut pending = vec![*name];
-        let mut seen = HashSet::new();
-        while let Some(current) = pending.pop() {
-            if !seen.insert(current) {
-                continue;
-            }
+        // A declaration such as sessions' optional Pi fixture is not a
+        // production edge. Resolve each root separately so workspace-wide test
+        // feature unification cannot turn test-support into a false violation.
+        let output = Command::new(env!("CARGO"))
+            .current_dir(&root)
+            .args([
+                "tree",
+                "-p",
+                name,
+                "--edges",
+                "normal",
+                "--prefix",
+                "none",
+                "--format",
+                "{p}",
+                "--locked",
+                "--offline",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let graph = String::from_utf8(output.stdout).unwrap();
+        for current in graph
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+        {
             assert!(
-                !matches!(current, "octarium-pi" | "octarium-codex"),
+                !matches!(current, "octarium-pi" | "octarium-codex" | "octarium-acp"),
                 "{name} has a production path to concrete adapter {current}"
             );
-            if let Some(package) = packages.get(current) {
-                for dependency in package["dependencies"].as_array().unwrap() {
-                    if dependency["kind"].as_str() != Some("dev") {
-                        pending.push(dependency["name"].as_str().unwrap());
-                    }
-                }
+            if *name == "octarium-client" {
+                assert!(
+                    !matches!(
+                        current,
+                        "octarium-host"
+                            | "octarium-service"
+                            | "octarium-sessions"
+                            | "octarium-terminal-agents"
+                            | "octarium-git"
+                            | "portable-pty"
+                    ),
+                    "client production graph includes execution owner {current}"
+                );
             }
         }
     }

@@ -1,0 +1,7 @@
+[package]
+edition.workspace = true
+name              = "octarium-supervisor"
+version.workspace = true
+
+[dependencies]
+octarium-daemon-manager.workspace = true

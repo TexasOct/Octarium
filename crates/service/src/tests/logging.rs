@@ -716,10 +716,12 @@ fn actual_response_guards_keep_finite_reason_command_and_original_observation() 
         let directory = logger.directory().unwrap().to_path_buf();
         logger
             .start_diagnostic(
-                octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Wire])
-                    .unwrap()
-                    .with_level(octarium_logging::Level::Trace)
-                    .unwrap(),
+                octarium_logging::DiagnosticOptions::new(&[
+                    octarium_logging::DiagnosticScope::Wire,
+                ])
+                .unwrap()
+                .with_level(octarium_logging::Level::Trace)
+                .unwrap(),
             )
             .unwrap();
         h.worker.state.runtime.set_test_logger(logger.clone());

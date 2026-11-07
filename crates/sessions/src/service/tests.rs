@@ -220,11 +220,13 @@ impl super::RuntimeAdapter for FakeRuntime {
             Ok(self.next_generation)
         })()
         .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
-        .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
-            detail: error.to_string(),
-            phase: "unknown",
-            reason: "unknown",
-        })
+        .map_err(
+            |error| octarium_agent_protocol::AgentStartError::Transport {
+                detail: error.to_string(),
+                phase: "unknown",
+                reason: "unknown",
+            },
+        )
     }
 
     fn send(

@@ -20,7 +20,8 @@ fn saved_opening_hydrates_exact_path_title_raw_entries_and_cursor_without_pi() {
     assert!(matches!(query.try_poll().unwrap(), RequestPoll::Pending));
     h.run_held_job(1); // saved history, after the poll scheduled by pump
     h.worker.inner.pump();
-    let RequestPoll::Ready(Ok(octarium_api::QueryResult::History(batch))) = query.try_poll().unwrap()
+    let RequestPoll::Ready(Ok(octarium_api::QueryResult::History(batch))) =
+        query.try_poll().unwrap()
     else {
         panic!("retained full history");
     };

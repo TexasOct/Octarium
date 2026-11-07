@@ -1,55 +1,74 @@
 //! The local backend daemon.
 //!
 //! The daemon owns the backend: it opens the store, composes the built-in
-//! agents, hosts the backend owner and advertises its identity and limits over
-//! the protocol. Clients complete `Hello`/`Ready`, keep the lane with
-//! `Ping`/`Pong`, look the backend up with `backend.info` and may ask for any
-//! other operation, which is refused by name until its schema is served.
-
+//! agents, hosts the backend owner and serves typed queries, commands and
+//! workspace acquisition over the protocol. Clients complete `Hello`/`Ready`,
+//! keep the lane with `Ping`/`Pong`, and send business operations whose payload
+//! schema travels with each request.
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-mod dispatch;
-mod host;
+mod agents;
+mod backend;
+mod ipc;
 
-use anyhow::{Context, Result, bail};
-use host::Host;
+use anyhow::{Context, Result, anyhow, bail};
+use backend::{host::Host, lock, state::DaemonState};
+use ipc::{connection, security};
 use octarium_host::StartupConfig;
-use octarium_protocol::{
-    Epoch, FrameKind, Limits, OPERATION_BACKEND_INFO, OperationRequest, PROTOCOL_VERSION,
-    ServerIdentity, decode_payload, encode_payload,
-};
-use octarium_transport::{
-    Session, Transport, TransportError, UnixAcceptor, UnixTransport, accept_with,
-};
+use octarium_protocol::{Epoch, Limits, PROTOCOL_VERSION, ServerIdentity};
+use octarium_transport::{LocalPaths, UnixAcceptor, accept_with};
 
 fn main() -> Result<()> {
+    // Native agent hooks run the daemon executable, never a UI entrypoint.
+    if octarium_terminal_agents::run_hook_helper() {
+        return Ok(());
+    }
     let path = listen_path()?;
 
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
-    let mut host = Host::open(StartupConfig::from_environment(), epoch())?;
+    let config = StartupConfig::from_environment();
+    let store_lock = lock::StoreLock::acquire(&config.metadata_path)?;
+    let host = Host::open(config, epoch())?;
+    let (owner, info, capabilities) = host.into_parts();
+    let service = octarium_api::ServiceId {
+        backend: octarium_api::BackendId::parse(info.backend_id.clone())
+            .map_err(|error| anyhow!("owner backend id: {error}"))?,
+        epoch: info.epoch.0,
+    };
+    let state = Arc::new(DaemonState::new(owner, info, capabilities, service));
+    state.files.start_cleanup();
     // Handle termination before the socket can be reached: once a client can
     // connect, a stop request must drain rather than kill the process.
     install_signal_handlers();
     println!(
-        "octarium-daemon owns backend {} at epoch {} with {} capabilities",
-        host.info().backend_id,
-        host.info().epoch,
-        OPERATION_BACKEND_INFO
+        "octarium-daemon owns backend {} at epoch {} (wire schema {})",
+        state.info().backend_id,
+        state.info().epoch,
+        octarium_wire::WIRE_SCHEMA_VERSION
     );
 
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent)?;
     }
+    let expected_token = security::load_or_create(&path)
+        .with_context(|| format!("publishing the user token beside {}", path.display()))?;
     let acceptor =
         UnixAcceptor::bind(&path).with_context(|| format!("binding {}", path.display()))?;
+    // The parent directory is private, and the socket itself is owner-only:
+    // local clients never need group or world access.
+    fs::set_permissions(acceptor.path(), fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("making {} owner-only", acceptor.path().display()))?;
     println!(
         "octarium-daemon listening on {} (protocol {PROTOCOL_VERSION})",
         acceptor.path().display()
@@ -59,33 +78,65 @@ fn main() -> Result<()> {
         .set_nonblocking(true)
         .context("making the listening socket pollable")?;
     let identity = ServerIdentity {
-        backend_id: host.info().backend_id.clone(),
-        epoch: host.info().epoch,
+        backend_id: state.info().backend_id.clone(),
+        epoch: state.info().epoch,
     };
-    let backend = host.info().clone();
     while !STOP.load(Ordering::Relaxed) {
         let Some(lane) = acceptor.try_accept().context("accepting a client")? else {
             thread::sleep(Duration::from_millis(20));
             continue;
         };
+        if ACTIVE_CONNECTIONS.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+            eprintln!("refusing a connection: the daemon already serves {MAX_CONNECTIONS} lanes");
+            continue;
+        }
+        let state = state.clone();
         let identity = identity.clone();
-        let backend = backend.clone();
+        let expected_token = expected_token.clone();
         thread::spawn(move || {
-            if let Err(error) = serve(lane, identity, &backend) {
+            let _slot = ConnectionSlot;
+            let (session, lane) = match accept_with(lane, identity, Limits::default(), |hello| {
+                hello.check().and_then(|()| {
+                    security::authorize(&expected_token, hello.credential.as_deref())
+                })
+            }) {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    eprintln!("handshake failed: {error}");
+                    return;
+                }
+            };
+            if let Err(error) = connection::serve(lane, session, state) {
                 eprintln!("connection ended: {error:#}");
             }
         });
     }
 
     println!("octarium-daemon shutting down");
-    host.shutdown().context("shutting the backend down")?;
     drop(acceptor);
+    state
+        .shutdown()
+        .map_err(|error| anyhow!("shutting the backend down: {error}"))?;
     println!("octarium-daemon stopped");
+    drop(store_lock);
     Ok(())
 }
 
 /// Set when the process is asked to terminate.
 static STOP: AtomicBool = AtomicBool::new(false);
+/// Concurrent lanes this daemon accepts before refusing new peers.
+const MAX_CONNECTIONS: usize = 64;
+static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Releases one connection slot when its serving thread ends.
+struct ConnectionSlot;
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Treat a termination request as a request to shut the owned backend down.
 ///
@@ -100,61 +151,6 @@ fn install_signal_handlers() {
         libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
         libc::signal(libc::SIGINT, handler as libc::sighandler_t);
     }
-}
-
-/// Handshake, then answer keepalives until the peer closes the lane.
-fn serve(
-    lane: UnixTransport,
-    identity: ServerIdentity,
-    backend: &octarium_protocol::BackendInfo,
-) -> Result<()> {
-    let (session, mut lane) = accept_with(lane, identity, Limits::default(), |hello| hello.check())
-        .map_err(|error| anyhow::anyhow!("the handshake failed: {error}"))?;
-    println!("client connected: {}", describe(&session));
-
-    loop {
-        let frame = match lane.receive() {
-            Ok(frame) => frame,
-            Err(TransportError::Closed) => {
-                println!("client disconnected: {}", describe(&session));
-                return Ok(());
-            }
-            Err(error) => return Err(error).context("receiving a frame"),
-        };
-        let (header, payload) = decode_payload(&frame, &session.limits)?;
-        match header.kind {
-            FrameKind::Ping => {
-                let reply =
-                    encode_payload(FrameKind::Pong, header.channel, payload, &session.limits)?;
-                lane.send(&reply)?;
-            }
-            FrameKind::Request => {
-                let request: OperationRequest = octarium_protocol::deserialize(payload)?;
-                let result = dispatch::answer(backend, &request);
-                let reply = octarium_protocol::encode(
-                    FrameKind::Result,
-                    header.channel,
-                    &result,
-                    &session.limits,
-                )?;
-                lane.send(&reply)?;
-            }
-            kind => eprintln!(
-                "unhandled frame {kind:?} on channel {}",
-                header.channel.get()
-            ),
-        }
-    }
-}
-
-fn describe(session: &Session) -> String {
-    format!(
-        "{} epoch {} (limits: {} control / {} bulk)",
-        session.server.backend_id,
-        session.server.epoch,
-        session.limits.max_control_frame,
-        session.limits.max_bulk_frame
-    )
 }
 
 fn epoch() -> Epoch {
@@ -175,12 +171,7 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
 
 fn listen_path() -> Result<PathBuf> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let default = || {
-        let root = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        root.join("octarium").join("daemon.sock")
-    };
+    let default = || LocalPaths::discover().socket().to_path_buf();
 
     match arguments.as_slice() {
         [] => Ok(default()),
@@ -191,7 +182,8 @@ fn listen_path() -> Result<PathBuf> {
                 "usage: octarium-daemon [--listen <socket path>]\n\
                  \n\
                  Runs the local backend daemon. The default socket lives in\n\
-                 $XDG_RUNTIME_DIR/octarium (or the temporary directory)."
+                 the private per-user runtime directory (or a per-uid\n\
+                 temporary fallback)."
             );
             std::process::exit(0);
         }

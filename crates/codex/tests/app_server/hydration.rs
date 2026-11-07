@@ -69,7 +69,7 @@ fn resumes_recover_native_patch_without_inventing_unpersisted_live_output() {
                 .is_none()
         );
         assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
-        let saved = octarium_codex::registration(CodexConfig::new(root.path().join("codex fixture")))
+        let saved = registration::registration(CodexConfig::new(root.path().join("codex fixture")))
             .catalog
             .unwrap()
             .open_saved(root.path(), &started.native.session_id, &native)

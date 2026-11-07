@@ -21,8 +21,13 @@ AC-B1–AC-B5 均通过**，见 [已归档 PRD](../../.archive/10-04-extract-bac
 
 新增发行规划：[桌面三平台打包与发行方案](desktop-distribution/design.md)（提案，尚未实施）。
 
-新增样式迁移提案：[现代工作区样式迁移](10-30-modern-ui-adoption/README.md)（提案，尚未实施）。
-功能行为跟随现有实现，视觉样式以 `docs/previews/modern.html` 为主要参考；Git 暂不注册。
+新增管理提案：[统一本机／远程 daemon 管理](11-07-unified-daemon-management/design.md)
+（设计待评审，未实施）。统一受控启动、外部接入／授权托管、持久化归属、崩溃恢复与安全更新；
+独立 host supervisor、平台服务和远程权限／更新策略仍需确认，不表示现有连接失败已修复。
+
+界面合并提案：[NSH 界面迁移与 Rex 响应式设计](11-06-nsh-ui-migration/README.md)（提案，尚未实施）。
+合并旧样式迁移与 NSH 分析，包含 C01–C70 复用矩阵、交互所有权、统一样式、
+桌面／平板／手机响应式和分端发布门禁。功能跟随现行契约，Git 保留注册门禁；旧计划已删除。
 
 终端 Agent 适配已按用户要求归档，见
 [归档说明](../../.archive/11-02-terminal-agent-adaptation/archive-note.md)及
@@ -93,7 +98,7 @@ AC1–AC9、其余语义适配、通用 command/skill 排队及 OS／selected-pr
 | 可扩展信息正文与 Pi 协议适配 | 进行中；现按用户要求归档，已交付切片与未完成验收分别保留 | — | [归档说明](../../.archive/10-15-extensible-information-bodies/archive-note.md) · [需求](../../.archive/10-15-extensible-information-bodies/prd.md) · [实施记录](../../.archive/10-15-extensible-information-bodies/native-implementation.md) |
 | 主会话停滞、连续 aborted 与运行中消息可见性 | 规划中；现按用户要求行政归档，未判定修复或验收通过 | — | [归档需求](../../.archive/10-17-session-abort-message-visibility/prd.md) |
 | Agent 通用流程与适配器抽象 | 已实现并通过完整工作区验证；真实 provider/native 验收独立保留 | — | [需求](10-29-agent-adapter/prd.md) · [设计](10-29-agent-adapter/design.md) · [实施](10-29-agent-adapter/implement.md) · [验证](10-29-agent-adapter/verification.md) |
-| 现代工作区样式迁移 | 提案；未实施，不修改生产代码 | — | [计划](10-30-modern-ui-adoption/README.md) |
+| NSH 界面迁移与 Rex 响应式设计 | 合并提案；未实施、未验收 | — | [计划](11-06-nsh-ui-migration/README.md) · [组件复用](11-06-nsh-ui-migration/component-reuse.md) · [实施门禁](11-06-nsh-ui-migration/implement.md) |
 | 终端 Agent 适配与工作状态观察 | 实施中；现按用户要求归档，原生及完整权限／并行验收仍开放 | Agent 适配 | [归档说明](../../.archive/11-02-terminal-agent-adaptation/archive-note.md) · [计划](../../.archive/11-02-terminal-agent-adaptation/README.md) |
 | 测试简化 | 部分阶段与试点有交付；现按用户要求归档，剩余阶段保留 | — | [归档说明](../../.archive/11-04-test-simplification/archive-note.md) · [计划](../../.archive/11-04-test-simplification/README.md) |
 | ACP 输入区功能就绪 | 设计提案；未实施、未验收 | ACP 会话配置、输入与权限闭环 | [计划](11-02-acp-composer-readiness/README.md) · [设计](11-02-acp-composer-readiness/design.md) · [实施与验收](11-02-acp-composer-readiness/implement.md) |

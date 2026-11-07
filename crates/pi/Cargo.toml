@@ -3,15 +3,19 @@ edition.workspace = true
 name              = "octarium-pi"
 version.workspace = true
 
+[features]
+default      = []
+test-support = []
+
 [dependencies]
-anyhow.workspace         = true
-base64.workspace         = true
-libc.workspace           = true
-octarium-agent-protocol.workspace   = true
-octarium-domain.workspace  = true
-octarium-logging.workspace = true
-serde.workspace          = true
-serde_json.workspace     = true
+anyhow.workspace                  = true
+base64.workspace                  = true
+libc.workspace                    = true
+octarium-agent-protocol.workspace = true
+octarium-domain.workspace         = true
+octarium-logging.workspace        = true
+serde.workspace                   = true
+serde_json.workspace              = true
 
 [dev-dependencies]
 tempfile.workspace = true

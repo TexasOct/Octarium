@@ -50,11 +50,11 @@ def source():
         raise RuntimeError("Only stable vMAJOR.MINOR.PATCH tags are accepted")
     version = tag.removeprefix("refs/tags/v")
     workspace = tomllib.loads(Path("Cargo.toml").read_text())
-    desktop = tomllib.loads(Path("apps/octarium-desktop/Cargo.toml").read_text())
+    client = tomllib.loads(Path("apps/octarium-client/Cargo.toml").read_text())
     if workspace["workspace"]["package"]["version"] != version:
         raise RuntimeError("Tag differs from workspace Cargo version")
-    if desktop["package"]["version"] != {"workspace": True}:
-        raise RuntimeError("Desktop Cargo version must inherit the validated version")
+    if client["package"]["version"] != {"workspace": True}:
+        raise RuntimeError("Client Cargo version must inherit the validated version")
     commit = run("git", "rev-parse", "HEAD")
     if commit != run("git", "rev-parse", required("GITHUB_SHA") + "^{commit}"):
         raise RuntimeError("Checkout differs from event source")

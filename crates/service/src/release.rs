@@ -67,10 +67,27 @@ struct PendingRelease {
 #[derive(Default)]
 pub(super) struct ReleaseState {
     sessions: HashMap<(SessionId, u64), PendingRelease>,
-    closes: HashMap<u64, (PreparationToken, RuntimeLease)>,
+    closes: HashMap<
+        u64,
+        (
+            PreparationToken,
+            RuntimeLease,
+            Option<octarium_api::SessionCloseOwner>,
+        ),
+    >,
 }
 
 impl ReleaseState {
+    pub(super) fn close_owner(
+        &self,
+        token: &PreparationToken,
+    ) -> Option<&Option<octarium_api::SessionCloseOwner>> {
+        self.closes
+            .get(&token.sequence)
+            .filter(|(original, _, _)| original == token)
+            .map(|(_, _, owner)| owner)
+    }
+
     pub(super) fn close_committed(&self, token: &PreparationToken) -> bool {
         self.closes.contains_key(&token.sequence)
     }
@@ -507,7 +524,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         token: &PreparationToken,
     ) -> Result<CloseReleaseDraft, CaptureAttemptError> {
         self.validate_release_token(token)?;
-        if let Some((original, lease)) = self.state.releases.closes.get(&token.sequence).cloned() {
+        if let Some((original, lease, _)) = self.state.releases.closes.get(&token.sequence).cloned()
+        {
             if &original != token {
                 return Err(BackendError::new(
                     ErrorCode::StaleRevision,
@@ -561,11 +579,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 session: capture.key.clone(),
                 generation,
             };
+            let owner = completion.close_owner().cloned();
             self.begin_session_release(lease.clone(), Some(capture), completion)?;
             self.state
                 .releases
                 .closes
-                .insert(token.sequence, (token.clone(), lease.clone()));
+                .insert(token.sequence, (token.clone(), lease.clone(), owner));
             self.state.session_closes.remove(&token.sequence);
             // Publication cannot turn an admitted release into a refusal.
             let _ = self.publish_session(&lease.session.session);
@@ -721,7 +740,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .expect("retained release");
             release.result = Some(result.clone());
             let observers = std::mem::take(&mut release.observers);
-            self.state.releases.closes.retain(|_, (_, lease)| {
+            self.state.releases.closes.retain(|_, (_, lease, _)| {
                 lease.session.session != key.0 || lease.generation != key.1
             });
             self.publish_release_terminal(&lease, &result);
@@ -819,9 +838,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         ErrorCode::PartialTeardown,
                         "workspace release has retained resource failures",
                     );
-                    error.resource = Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
-                        preparation.workspace.clone(),
-                    )));
+                    error.resource =
+                        Some(Box::new(octarium_api::identity::ResourceKey::Workspace(
+                            preparation.workspace.clone(),
+                        )));
                     Err(error)
                 };
                 preparation.terminal = Some(result.clone());

@@ -78,7 +78,10 @@ fn assert_native_completion(
     );
     state.snapshots.insert(
         workspace.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
+        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
+            workspace.clone(),
+            &root,
+        ),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();
@@ -91,13 +94,15 @@ fn assert_native_completion(
     let native = std::env::var("OCTARIUM_CODEX_PATH").unwrap_or_else(|_| "codex".into());
     let mut registry = octarium_agent_protocol::AgentRegistry::new();
     registry
-        .register(octarium_codex::registration(
+        .register(registration::registration(
             CodexConfig::new(native).with_startup_timeout(Duration::from_secs(20)),
         ))
         .unwrap();
-    let dependencies =
-        RuntimeDependencies::from_registry(registry, octarium_agent_protocol::AgentKey::new("codex"))
-            .unwrap();
+    let dependencies = RuntimeDependencies::from_registry(
+        registry,
+        octarium_agent_protocol::AgentKey::new("codex"),
+    )
+    .unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
         &store,
         &drafts,
@@ -253,7 +258,9 @@ fn assert_native_completion(
                         .conversation
                         .activities
                         .iter()
-                        .filter(|(_, activity)| activity.kind == octarium_domain::ActivityKind::Tool)
+                        .filter(|(_, activity)| {
+                            activity.kind == octarium_domain::ActivityKind::Tool
+                        })
                         .map(|(id, _)| id.clone())
                         .collect::<std::collections::BTreeSet<_>>();
                     assert_eq!(

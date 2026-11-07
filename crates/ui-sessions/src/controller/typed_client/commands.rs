@@ -390,9 +390,10 @@ impl CommandOwner {
             Command::DecidePermission { lease, .. } => Self::Permission(lease.clone()),
             Command::InspectSubagentObservation { lease, request } => Self::Inspection {
                 lease: lease.clone(),
-                request: octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
-                    request.clone(),
-                ),
+                request:
+                    octarium_domain::session::subagents::SubagentInspectionRequest::Observation(
+                        request.clone(),
+                    ),
             },
             Command::SteerSubagentObservation { lease, request } => Self::Steering {
                 lease: lease.clone(),
@@ -502,12 +503,8 @@ impl CommandOwner {
             {
                 lease.validate_current(&receipt.lease)?;
                 validate_request(service, &receipt.operation)?;
-                if request != &receipt.operation {
-                    return Err(BackendError::new(
-                        ErrorCode::InvalidInput,
-                        "queue item operation changed",
-                    ));
-                }
+                // The observer is client-local; operation keeps the backend's
+                // stable recovery identity across the IPC boundary.
             }
             (
                 Self::Steering {

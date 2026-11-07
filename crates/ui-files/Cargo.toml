@@ -4,22 +4,23 @@ name              = "octarium-ui-files"
 version.workspace = true
 
 [dependencies]
-gpui-kit.workspace            = true
-jiff.workspace                = true
-markdown.workspace            = true
-mermaid-rs-renderer.workspace = true
+gpui-kit.workspace              = true
+jiff.workspace                  = true
+markdown.workspace              = true
+mermaid-rs-renderer.workspace   = true
 octarium-api.workspace          = true
 octarium-component.workspace    = true
 octarium-domain.workspace       = true
 octarium-i18n.workspace         = true
+octarium-paths.workspace        = true
 octarium-ui-framework.workspace = true
 octarium-ui-syntax.workspace    = true
 octarium-ui-text.workspace      = true
 octarium-ui-theme.workspace     = true
-serde.workspace               = true
-serde_json.workspace          = true
-tempfile.workspace            = true
+serde.workspace                 = true
+serde_json.workspace            = true
+tempfile.workspace              = true
 [dev-dependencies]
 gpui-kit                 = { workspace = true, features = ["test-support"] }
-octarium-git.workspace     = true
-octarium-store.workspace   = true
+octarium-git.workspace   = true
+octarium-store.workspace = true

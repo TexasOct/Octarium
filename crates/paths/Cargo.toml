@@ -1,0 +1,4 @@
+[package]
+edition.workspace = true
+name              = "octarium-paths"
+version.workspace = true

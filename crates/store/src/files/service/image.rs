@@ -12,6 +12,29 @@ pub struct FileImage {
     fingerprint: FileFingerprint,
 }
 impl FileImage {
+    /// Reconstructs a daemon-provided immutable snapshot without touching the
+    /// client filesystem. Size and digest must describe the exact received bytes.
+    pub fn from_snapshot(
+        file_id: WorkspaceFileId,
+        bytes: Arc<[u8]>,
+        fingerprint: FileFingerprint,
+    ) -> Result<Self, FileOperationError> {
+        if bytes.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(FileOperationError::Oversized {
+                size: bytes.len() as u64,
+                limit: MAX_IMAGE_BYTES,
+            });
+        }
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        if fingerprint.size != bytes.len() as u64 || fingerprint.content_digest != digest {
+            return Err(FileOperationError::ChangedDuringOperation);
+        }
+        Ok(Self {
+            file_id,
+            bytes,
+            fingerprint,
+        })
+    }
     pub fn file_id(&self) -> &WorkspaceFileId {
         &self.file_id
     }

@@ -12,10 +12,10 @@ use super::*;
 struct ResumeProfile;
 impl AgentProfile for ResumeProfile {
     fn identity(&self) -> octarium_agent_protocol::AgentIdentity {
-        octarium_pi::agent::PiAgent.identity()
+        octarium_pi::test_support::FixtureProfile.identity()
     }
     fn capabilities(&self) -> octarium_agent_protocol::AgentCapabilities {
-        octarium_pi::agent::PiAgent
+        octarium_pi::test_support::FixtureProfile
             .capabilities()
             .with(octarium_agent_protocol::Capability::QueueResume)
     }

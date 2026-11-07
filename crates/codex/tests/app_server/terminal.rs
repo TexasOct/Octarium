@@ -103,7 +103,7 @@ fn cross_turn_stdin_and_late_receipts_keep_original_command_live_and_in_public_h
             if status == "failed" { 1 } else { 0 }
         );
         assert!(host.stop(&session, Duration::from_secs(1)).is_terminal());
-        let saved = octarium_codex::registration(CodexConfig::new(root.path().join("codex fixture")))
+        let saved = registration::registration(CodexConfig::new(root.path().join("codex fixture")))
             .catalog
             .unwrap()
             .open_saved(

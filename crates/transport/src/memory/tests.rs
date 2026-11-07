@@ -40,3 +40,10 @@ fn a_dropped_peer_reports_closed() {
 fn zero_capacity_is_refused() {
     let _ = duplex(0);
 }
+
+#[test]
+fn a_memory_lane_reports_a_read_timeout() {
+    let (mut client, _server) = duplex(1);
+    let timed_out = client.receive_timeout(std::time::Duration::from_millis(10));
+    assert!(matches!(timed_out, Err(TransportError::Timeout)));
+}

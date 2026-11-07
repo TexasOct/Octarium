@@ -1,0 +1,1175 @@
+//! Daemon-owned backend state.
+//!
+//! One process owns the store, the agents and every workspace handle; clients
+//! only reference slots by identity. The owner is serialized behind a mutex
+//! because its mutating methods borrow it exclusively, while each composed
+//! workspace exposes a thread-safe `BackendHandle` for business operations.
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, RwLock, RwLockReadGuard,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, SyncSender, TrySendError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use octarium_api::{BackendHandle, ServiceId, WorkspaceKey};
+use octarium_domain::session::permission::PermissionConsumerGuard;
+use octarium_host::{LocalBackendOwner, OwnerShutdownPoll, WorkspaceAcquireToken};
+use octarium_protocol::BackendInfo;
+use octarium_wire::{
+    WIRE_SCHEMA_VERSION, WireBackendError, WireBootstrap, WireCancellation, WireCapabilities,
+    WireErrorCode, WirePermissionGrant, WirePermissionReleased, WireProjectAgentSettings,
+    WireProjectMetadata, WireProjectRegistered, WireRegistrySnapshot, WireRetired, WireServiceId,
+    WireWorkspaceKey, WireWorkspacePoll, WireWorkspaceRegistered,
+};
+
+use super::{
+    git::GitService,
+    pty::{AgentLaunch, PtyService},
+};
+use crate::ipc::ledger::Ledger;
+
+mod removal;
+
+/// Concurrent operations the daemon executes at once.
+const EXECUTOR_THREADS: usize = 4;
+/// Operations queued behind the executor before admission is refused.
+const EXECUTOR_QUEUE: usize = 128;
+/// How long a retiring workspace may take to release its handle.
+const RETIREMENT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Permission interests one connection may retain before backpressure.
+const MAX_GRANTS_PER_CONNECTION: usize = 256;
+/// Unmatched cancellation records one connection may retain.
+const MAX_PENDING_CANCELS_PER_CONNECTION: usize = 64;
+/// How long an unmatched cancellation can wait for its operation to begin.
+const PENDING_CANCEL_TTL: Duration = Duration::from_secs(30);
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// The single owner of backend execution for this process.
+pub struct DaemonState {
+    info: BackendInfo,
+    service: ServiceId,
+    capabilities: WireCapabilities,
+    owner: Mutex<LocalBackendOwner>,
+    workspaces: Mutex<HashMap<WorkspaceKey, WorkspaceSlot>>,
+    /// Serializes acquisition publication with captured registry deletion.
+    /// Normal admissions try-lock so a draining removal never blocks a caller.
+    workspace_admission: RwLock<()>,
+    tickets: Mutex<HashMap<u64, Ticket>>,
+    next_ticket: AtomicU64,
+    ledger: Ledger,
+    pub(crate) git: GitService,
+    pub(crate) pty: PtyService,
+    pub(crate) files: super::files::FileService,
+    executor: Executor,
+    stopping: AtomicBool,
+    in_flight: AtomicUsize,
+    grants: Mutex<HashMap<u64, PermissionGrant>>,
+    next_grant: AtomicU64,
+    inflight: Mutex<HashMap<(u64, u64), InflightRequest>>,
+    close_owners: Mutex<HashMap<u64, octarium_api::SessionCloseOwner>>,
+}
+
+/// A permission consumer retained for one connected client.
+struct PermissionGrant {
+    origin: u64,
+    _guard: PermissionConsumerGuard,
+}
+
+/// One accepted request that a client may still cancel or ask about.
+struct InflightRequest {
+    workspace: Option<WorkspaceKey>,
+    api: Option<octarium_api::RequestId>,
+    cancelled: bool,
+    created: Instant,
+}
+
+/// A composed workspace and the token that keeps it admitted.
+pub struct WorkspaceSlot {
+    handle: BackendHandle,
+    ticket: u64,
+    token: WorkspaceAcquireToken,
+    /// Connected clients that still hold this slot, with acquire counts.
+    owners: HashMap<u64, usize>,
+    release: Option<(octarium_api::commands::ReleasePreparation, bool)>,
+    release_revision: u64,
+}
+
+struct Ticket {
+    workspace: WorkspaceKey,
+    token: WorkspaceAcquireToken,
+    /// Clients that attached before the workspace finished composing.
+    owners: HashMap<u64, usize>,
+}
+
+fn lease_denied(ticket: u64) -> WireWorkspacePoll {
+    WireWorkspacePoll::Failed {
+        ticket,
+        error: WireBackendError::new(
+            WireErrorCode::Denied,
+            format!("workspace ticket {ticket} is not leased to this connection"),
+        ),
+    }
+}
+
+impl DaemonState {
+    pub fn new(
+        owner: LocalBackendOwner,
+        info: BackendInfo,
+        capabilities: WireCapabilities,
+        service: ServiceId,
+    ) -> Self {
+        Self {
+            info,
+            service,
+            capabilities,
+            owner: Mutex::new(owner),
+            workspaces: Mutex::new(HashMap::new()),
+            workspace_admission: RwLock::new(()),
+            tickets: Mutex::new(HashMap::new()),
+            next_ticket: AtomicU64::new(0),
+            ledger: Ledger::new(),
+            git: GitService::default(),
+            pty: PtyService::default(),
+            files: super::files::FileService::default(),
+            executor: Executor::new(),
+            stopping: AtomicBool::new(false),
+            in_flight: AtomicUsize::new(0),
+            grants: Mutex::new(HashMap::new()),
+            next_grant: AtomicU64::new(0),
+            inflight: Mutex::new(HashMap::new()),
+            close_owners: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn info(&self) -> &BackendInfo {
+        &self.info
+    }
+
+    pub fn bootstrap(&self) -> WireBootstrap {
+        WireBootstrap {
+            schema: WIRE_SCHEMA_VERSION,
+            service: WireServiceId::from(&self.service),
+            capabilities: self.capabilities.clone(),
+        }
+    }
+
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    /// Retain a workspace slot, or attach to the one already retained.
+    pub fn acquire(&self, origin: u64, workspace: &WorkspaceKey) -> WireWorkspacePoll {
+        let Ok(_admission) = self.workspace_admission.try_read() else {
+            return WireWorkspacePoll::Failed {
+                ticket: 0,
+                error: WireBackendError::new(
+                    WireErrorCode::Busy,
+                    "workspace acquisition is fenced by registry removal",
+                ),
+            };
+        };
+        let wire_workspace = WireWorkspaceKey::from(workspace);
+        if let Some(slot) = self
+            .workspaces
+            .lock()
+            .expect("workspace mutex poisoned")
+            .get_mut(workspace)
+        {
+            *slot.owners.entry(origin).or_insert(0) += 1;
+            return WireWorkspacePoll::Ready {
+                ticket: slot.ticket,
+                service: WireServiceId::from(&slot.handle.identity()),
+                workspace: wire_workspace,
+            };
+        }
+        let mut tickets = self.tickets.lock().expect("ticket mutex poisoned");
+        if let Some((ticket, entry)) = tickets
+            .iter_mut()
+            .find(|(_, ticket)| &ticket.workspace == workspace)
+        {
+            *entry.owners.entry(origin).or_insert(0) += 1;
+            return WireWorkspacePoll::Pending { ticket: *ticket };
+        }
+        let acquired = {
+            let mut owner = self.owner.lock().expect("owner mutex poisoned");
+            owner.try_acquire_workspace(workspace.clone())
+        };
+        match acquired {
+            Ok(Some(token)) => {
+                let ticket = self.next_ticket.fetch_add(1, Ordering::Relaxed) + 1;
+                tickets.insert(
+                    ticket,
+                    Ticket {
+                        workspace: workspace.clone(),
+                        token,
+                        owners: HashMap::from([(origin, 1)]),
+                    },
+                );
+                drop(tickets);
+                self.poll_admitted(origin, ticket)
+            }
+            Ok(None) => WireWorkspacePoll::Failed {
+                ticket: 0,
+                error: WireBackendError::new(
+                    WireErrorCode::Busy,
+                    "the workspace registry is contended; retry acquisition",
+                ),
+            },
+            Err(error) => WireWorkspacePoll::Failed {
+                ticket: 0,
+                error: WireBackendError::from(&error),
+            },
+        }
+    }
+
+    /// Advance one retained acquisition.
+    pub fn poll(&self, origin: u64, ticket: u64) -> WireWorkspacePoll {
+        let Ok(_admission) = self.workspace_admission.try_read() else {
+            return WireWorkspacePoll::Failed {
+                ticket,
+                error: WireBackendError::new(
+                    WireErrorCode::Busy,
+                    "workspace publication is fenced by registry removal",
+                ),
+            };
+        };
+        self.poll_admitted(origin, ticket)
+    }
+
+    fn poll_admitted(&self, origin: u64, ticket: u64) -> WireWorkspacePoll {
+        let found = self
+            .tickets
+            .lock()
+            .expect("ticket mutex poisoned")
+            .get(&ticket)
+            .map(|entry| {
+                (
+                    entry.workspace.clone(),
+                    entry.token.clone(),
+                    entry.owners.get(&origin).copied(),
+                )
+            });
+        let (workspace, token, owned) = match found {
+            Some(found) => found,
+            None => {
+                // A concurrent first acquisition shares one pending ticket.
+                // The first poll promotes it to a slot; later polls of that
+                // same ticket observe the already-composed slot instead of
+                // being told the ticket vanished.
+                let ready = self
+                    .workspaces
+                    .lock()
+                    .expect("workspace mutex poisoned")
+                    .iter()
+                    .find(|(_, slot)| slot.ticket == ticket)
+                    .map(|(workspace, slot)| {
+                        (
+                            workspace.clone(),
+                            WireServiceId::from(&slot.handle.identity()),
+                            slot.owners.get(&origin).copied(),
+                        )
+                    });
+                return match ready {
+                    Some((workspace, service, Some(_))) => WireWorkspacePoll::Ready {
+                        ticket,
+                        service,
+                        workspace: WireWorkspaceKey::from(&workspace),
+                    },
+                    Some((_, _, None)) => lease_denied(ticket),
+                    None => WireWorkspacePoll::Failed {
+                        ticket,
+                        error: WireBackendError::new(
+                            WireErrorCode::NotFound,
+                            format!("workspace ticket {ticket} is not retained"),
+                        ),
+                    },
+                };
+            }
+        };
+        if owned.is_none() {
+            return lease_denied(ticket);
+        }
+        let polled = {
+            let mut owner = self.owner.lock().expect("owner mutex poisoned");
+            owner.poll_workspace(&token)
+        };
+        match polled {
+            Ok(octarium_host::WorkspaceAcquirePoll::Pending) => {
+                WireWorkspacePoll::Pending { ticket }
+            }
+            Ok(octarium_host::WorkspaceAcquirePoll::Ready { binding, handle }) => {
+                let service = match binding.service() {
+                    Some(service) => service.clone(),
+                    None => {
+                        self.tickets
+                            .lock()
+                            .expect("ticket mutex poisoned")
+                            .remove(&ticket);
+                        return WireWorkspacePoll::Failed {
+                            ticket,
+                            error: WireBackendError::new(
+                                WireErrorCode::SynchronizationFailed,
+                                "a composed workspace reported no service identity",
+                            ),
+                        };
+                    }
+                };
+                let owners = self
+                    .tickets
+                    .lock()
+                    .expect("ticket mutex poisoned")
+                    .remove(&ticket)
+                    .map(|ticket| ticket.owners)
+                    .unwrap_or_default();
+                let mut workspaces = self.workspaces.lock().expect("workspace mutex poisoned");
+                if let Some(slot) = workspaces.get_mut(&workspace) {
+                    // Another poll of the same shared ticket may have
+                    // published the workspace first. Merge instead of
+                    // replacing its owners with an empty ticket.
+                    for (origin, references) in owners {
+                        *slot.owners.entry(origin).or_insert(0) += references;
+                    }
+                } else {
+                    workspaces.insert(
+                        workspace.clone(),
+                        WorkspaceSlot {
+                            handle,
+                            ticket,
+                            token,
+                            owners,
+                            release: None,
+                            release_revision: 0,
+                        },
+                    );
+                }
+                WireWorkspacePoll::Ready {
+                    ticket,
+                    service: WireServiceId::from(&service),
+                    workspace: WireWorkspaceKey::from(&workspace),
+                }
+            }
+            Ok(octarium_host::WorkspaceAcquirePoll::Failed(error)) | Err(error) => {
+                self.tickets
+                    .lock()
+                    .expect("ticket mutex poisoned")
+                    .remove(&ticket);
+                WireWorkspacePoll::Failed {
+                    ticket,
+                    error: WireBackendError::from(&error),
+                }
+            }
+        }
+    }
+
+    /// Register a project root before a client can resolve a workspace.
+    ///
+    /// Registry mutation belongs to the process that owns the store, so the
+    /// daemon writes it here instead of asking a workspace backend that does
+    /// not exist yet.
+    pub fn register_project(
+        &self,
+        root: &std::path::Path,
+        display_name: String,
+        description: Option<String>,
+    ) -> Result<WireProjectRegistered, WireBackendError> {
+        let project = super::project_validation::validate(root)?;
+        let owner = self.owner.lock().expect("owner mutex poisoned");
+        let result = owner
+            .registry()
+            .register_project(
+                project.id.as_path().to_path_buf(),
+                display_name,
+                description,
+            )
+            .map_err(|error| WireBackendError::from(&error))?;
+        match result {
+            octarium_api::CommandResult::ProjectRegistered(project) => Ok(WireProjectRegistered {
+                project: WireProjectMetadata::from(&project),
+            }),
+            other => Err(WireBackendError::unsupported(format!(
+                "registration answered {other:?}"
+            ))),
+        }
+    }
+
+    /// Register the first workspace of an already registered project.
+    pub fn register_workspace(
+        &self,
+        definition: &octarium_wire::WireWorkspaceDefinition,
+    ) -> Result<WireWorkspaceRegistered, WireBackendError> {
+        let owner = self.owner.lock().expect("owner mutex poisoned");
+        let result = owner
+            .registry()
+            .register_workspace(definition.to_api()?)
+            .map_err(|error| WireBackendError::from(&error))?;
+        match result {
+            octarium_api::CommandResult::WorkspaceRegistered(key) => Ok(WireWorkspaceRegistered {
+                workspace: WireWorkspaceKey::from(&key),
+            }),
+            other => Err(WireBackendError::unsupported(format!(
+                "registration answered {other:?}"
+            ))),
+        }
+    }
+
+    /// Resolve a registered project root to the workspace identity clients
+    /// address. Registration is the client's decision; resolution only reads.
+    pub fn resolve(
+        &self,
+        root: &std::path::Path,
+    ) -> Result<octarium_wire::WireWorkspaceDefinition, WireBackendError> {
+        let owner = self.owner.lock().expect("owner mutex poisoned");
+        let registry = owner.registry();
+        let snapshot = match registry
+            .try_snapshot()
+            .map_err(|error| WireBackendError::from(&error))?
+        {
+            octarium_store::workspaces::RegistryAccess::Ready(snapshot) => snapshot,
+            octarium_store::workspaces::RegistryAccess::WouldBlock => {
+                return Err(WireBackendError::new(
+                    WireErrorCode::Busy,
+                    "the workspace registry is contended; retry resolution",
+                ));
+            }
+        };
+        let normalized = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        snapshot
+            .workspaces
+            .iter()
+            .find(|workspace| {
+                snapshot.projects.iter().any(|project| {
+                    project.id == workspace.project_id && project.id.as_path() == normalized
+                })
+            })
+            .map(octarium_wire::WireWorkspaceDefinition::from)
+            .ok_or_else(|| {
+                WireBackendError::new(
+                    WireErrorCode::NotFound,
+                    format!(
+                        "no workspace is registered for {}; register the project first",
+                        normalized.display()
+                    ),
+                )
+            })
+    }
+
+    /// Resolve filesystem authority before opening a path, never for resource
+    /// polling/cleanup. Registry Busy is a read contention, not an admitted I/O
+    /// operation: retry only this read, with a bounded deadline.
+    pub(crate) fn file_workspace_root(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Result<std::path::PathBuf, WireBackendError> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match self
+                .registry_snapshot()
+                .and_then(|snapshot| snapshot.to_api())
+            {
+                Ok(snapshot) => {
+                    return snapshot
+                        .workspaces
+                        .iter()
+                        .find(|definition| definition.id == workspace.workspace)
+                        .map(|definition| definition.project_id.as_path().to_path_buf())
+                        .ok_or_else(|| {
+                            WireBackendError::new(WireErrorCode::NotFound, "workspace disappeared")
+                        });
+                }
+                Err(error)
+                    if matches!(error.code, WireErrorCode::Busy) && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Read the registry without composition; used before a workspace exists.
+    pub fn registry_snapshot(&self) -> Result<WireRegistrySnapshot, WireBackendError> {
+        let owner = self.owner.lock().expect("owner mutex poisoned");
+        match owner
+            .registry()
+            .try_snapshot()
+            .map_err(|error| WireBackendError::from(&error))?
+        {
+            octarium_store::workspaces::RegistryAccess::Ready(snapshot) => {
+                Ok(WireRegistrySnapshot::from(&snapshot))
+            }
+            octarium_store::workspaces::RegistryAccess::WouldBlock => Err(WireBackendError::new(
+                WireErrorCode::Busy,
+                "the workspace registry is contended; retry",
+            )),
+        }
+    }
+
+    pub fn client_import(&self) -> Result<octarium_wire::WireClientImport, WireBackendError> {
+        use std::io::Read;
+        let (backend, path) = {
+            let owner = self.owner.lock().map_err(|_| {
+                WireBackendError::new(WireErrorCode::WorkerFailed, "backend owner lock poisoned")
+            })?;
+            (
+                owner.backend_id().clone(),
+                owner.paths().client_state_path(owner.generation()),
+            )
+        };
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| {
+                file.take(octarium_wire::MAX_CLIENT_IMPORT_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|e| {
+                WireBackendError::new(
+                    WireErrorCode::WorkerFailed,
+                    format!("read client migration artifact: {e}"),
+                )
+            })?;
+        if bytes.len() > octarium_wire::MAX_CLIENT_IMPORT_BYTES {
+            return Err(WireBackendError::invalid(
+                "client migration artifact exceeds its document limit",
+            ));
+        }
+        Ok(octarium_wire::WireClientImport {
+            schema: WIRE_SCHEMA_VERSION,
+            backend: octarium_wire::WireBackendId::from_api(&backend),
+            format: octarium_wire::CLIENT_IMPORT_FORMAT.into(),
+            bytes,
+        })
+    }
+    pub fn registry_authority(
+        &self,
+    ) -> Result<octarium_wire::WireCapturedRegistryAuthority, WireBackendError> {
+        let registry = self.owner.lock().expect("owner mutex poisoned").registry();
+        registry
+            .capture_release_authority()
+            .map(|authority| octarium_wire::WireCapturedRegistryAuthority::from(&authority))
+            .map_err(|error| WireBackendError::from(&error))
+    }
+
+    /// Preselection registry mutations use the same daemon-owned authority as
+    /// scoped commands. Runtime/session commands never enter this boundary.
+    pub fn registry_command(
+        &self,
+        command: octarium_api::Command,
+    ) -> Result<octarium_api::CommandResult, WireBackendError> {
+        use octarium_api::{Command, CommandResult};
+        // Resolve chosen roots on this process before taking the registry lock.
+        let command = match command {
+            Command::RegisterProject {
+                root,
+                display_name,
+                description,
+            } => Command::RegisterProject {
+                root: super::project_validation::validate(&root)?
+                    .id
+                    .as_path()
+                    .to_path_buf(),
+                display_name,
+                description,
+            },
+            other => other,
+        };
+        let owner = self.owner.lock().expect("owner mutex poisoned");
+        let registry = owner.registry();
+        let result = match command {
+            Command::RegisterProject {
+                root,
+                display_name,
+                description,
+            } => registry.register_project(root, display_name, description),
+            Command::UpdateProject { project } => registry.update_project(project),
+            Command::RegisterWorkspace { definition } => registry.register_workspace(definition),
+            Command::UpdateWorkspace { definition } => registry.update_workspace(definition),
+            Command::FlushPersistence => registry
+                .flush()
+                .map(|revision| CommandResult::Applied { revision }),
+            // Removal requires the captured prepare/retire/client-ack protocol,
+            // never an unfenced preselection shortcut.
+            _ => {
+                return Err(WireBackendError::unsupported(
+                    "not a preselection registry command",
+                ));
+            }
+        };
+        result.map_err(|error| WireBackendError::from(&error))
+    }
+
+    /// Read the agent settings of a registered project.
+    pub fn project_settings(
+        &self,
+        project: &std::path::Path,
+        agent: Option<String>,
+    ) -> Result<WireProjectAgentSettings, WireBackendError> {
+        let project = octarium_domain::workspace::ProjectId::from_persisted_path(project)
+            .map_err(|error| WireBackendError::invalid(format!("project root: {error}")))?;
+        let reader = {
+            let owner = self.owner.lock().expect("owner mutex poisoned");
+            owner.project_agent_settings_reader()
+        };
+        reader(project, agent)
+            .map(|settings| WireProjectAgentSettings::from(&settings))
+            .map_err(|detail| WireBackendError::new(WireErrorCode::Rejected, detail))
+    }
+
+    /// Choose the agent a project uses without acquiring its workspace.
+    pub fn select_project_agent(
+        &self,
+        project: &std::path::Path,
+        agent: String,
+    ) -> Result<(), WireBackendError> {
+        let project = octarium_domain::workspace::ProjectId::from_persisted_path(project)
+            .map_err(|error| WireBackendError::invalid(format!("project root: {error}")))?;
+        let select = {
+            let owner = self.owner.lock().expect("owner mutex poisoned");
+            owner.project_agent_selection()
+        };
+        select(project, agent)
+            .map_err(|detail| WireBackendError::new(WireErrorCode::Rejected, detail))
+    }
+
+    /// Release a workspace; accepted work drains before the slot disappears.
+    /// Release an observation lease. A workspace runtime is owned by the daemon,
+    /// not by the set of currently connected views. Only explicit retirement or
+    /// daemon shutdown may drain it.
+    pub fn release(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+    ) -> Result<WireRetired, WireBackendError> {
+        let mut workspaces = self.workspaces.lock().expect("workspace mutex poisoned");
+        let slot = workspaces.get_mut(workspace).ok_or_else(|| {
+            WireBackendError::new(WireErrorCode::NotOpen, "workspace is not acquired")
+        })?;
+        let references = slot.owners.get_mut(&origin).ok_or_else(|| {
+            WireBackendError::new(
+                WireErrorCode::Denied,
+                "workspace is not leased to this connection",
+            )
+        })?;
+        *references -= 1;
+        if *references == 0 {
+            slot.owners.remove(&origin);
+            self.files.release_scope(origin, workspace);
+        }
+        Ok(WireRetired {
+            workspace: WireWorkspaceKey::from(workspace),
+        })
+    }
+
+    pub fn retire(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+    ) -> Result<WireRetired, WireBackendError> {
+        let _admission = self.workspace_operation()?;
+        let mut workspaces = self.workspaces.lock().expect("workspace mutex poisoned");
+        match workspaces.get_mut(workspace) {
+            Some(slot) => match (slot.owners.len(), slot.owners.get_mut(&origin)) {
+                (_, Some(count)) if *count > 1 => {
+                    *count -= 1;
+                    return Ok(WireRetired {
+                        workspace: WireWorkspaceKey::from(workspace),
+                    });
+                }
+                (owners, Some(_)) if owners > 1 => {
+                    // Other clients still observe this workspace. Dropping this
+                    // client's last reference must not begin a shared retirement.
+                    slot.owners.remove(&origin);
+                    self.files.release_scope(origin, workspace);
+                    return Ok(WireRetired {
+                        workspace: WireWorkspaceKey::from(workspace),
+                    });
+                }
+                (_, Some(_)) => {}
+                (_, None) => {
+                    return Err(WireBackendError::new(
+                        WireErrorCode::Denied,
+                        format!(
+                            "workspace {} is not leased to this connection",
+                            workspace.workspace.as_str()
+                        ),
+                    ));
+                }
+            },
+            None => {
+                return Err(WireBackendError::new(
+                    WireErrorCode::NotOpen,
+                    format!("workspace {} is not acquired", workspace.workspace.as_str()),
+                ));
+            }
+        }
+        // Begin retirement while the slot still owns its lease. If admission
+        // fails, the slot and the closing connection's lease must survive so a
+        // later retry can still retire it.
+        {
+            let slot = workspaces.get(workspace).expect("slot checked above");
+            let mut owner = self.owner.lock().expect("owner mutex poisoned");
+            owner
+                .begin_workspace_retirement(&slot.token, Instant::now() + RETIREMENT_TIMEOUT)
+                .map_err(|error| WireBackendError::from(&error))?;
+        }
+        let slot = {
+            let slot = workspaces.get_mut(workspace).expect("slot checked above");
+            slot.owners.remove(&origin);
+            workspaces.remove(workspace).expect("slot checked above")
+        };
+        drop(workspaces);
+        self.git.retire(workspace);
+        self.pty.retire(workspace);
+        self.files.retire(workspace);
+        // Retiring work can take seconds. Never hold the single owner mutex
+        // while waiting: registry reads and unrelated acquisitions must stay
+        // responsive while one workspace drains.
+        let deadline = Instant::now() + RETIREMENT_TIMEOUT;
+        loop {
+            let polled = {
+                let mut owner = self.owner.lock().expect("owner mutex poisoned");
+                owner.poll_workspace_retirement(&slot.token)
+            };
+            match polled {
+                Ok(OwnerShutdownPoll::Complete) => break,
+                Ok(OwnerShutdownPoll::Pending) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Ok(OwnerShutdownPoll::Pending) => {
+                    return Err(WireBackendError::new(
+                        WireErrorCode::DeadlineExceeded,
+                        "the workspace did not retire within its deadline",
+                    ));
+                }
+                Ok(OwnerShutdownPoll::Failed(error)) => {
+                    return Err(WireBackendError::from(&error));
+                }
+                Err(error) => return Err(WireBackendError::from(&error)),
+            }
+        }
+        Ok(WireRetired {
+            workspace: WireWorkspaceKey::from(workspace),
+        })
+    }
+
+    /// Keep an admitted mutation inside the original registry generation until
+    /// its receipt settles. Removal uses an exclusive, nonblocking fence.
+    pub(crate) fn workspace_operation(&self) -> Result<RwLockReadGuard<'_, ()>, WireBackendError> {
+        self.workspace_admission.try_read().map_err(|_| {
+            WireBackendError::new(
+                WireErrorCode::Busy,
+                "workspace mutation is fenced by registry removal",
+            )
+        })
+    }
+
+    /// Resolve the handle a business operation runs against.
+    pub fn handle(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+    ) -> Result<BackendHandle, WireBackendError> {
+        let workspaces = self.workspaces.lock().expect("workspace mutex poisoned");
+        match workspaces.get(workspace) {
+            Some(slot) if slot.owners.contains_key(&origin) => {
+                self.files.acquire_scope(origin, workspace);
+                Ok(slot.handle.clone())
+            }
+            Some(_) => Err(WireBackendError::new(
+                WireErrorCode::Denied,
+                format!(
+                    "workspace {} is not leased to this connection",
+                    workspace.workspace.as_str()
+                ),
+            )),
+            None => Err(WireBackendError::new(
+                WireErrorCode::NotOpen,
+                format!(
+                    "workspace {} is not acquired; call workspace.acquire first",
+                    workspace.workspace.as_str()
+                ),
+            )),
+        }
+    }
+
+    /// PTY admission and workspace retirement share the slot lock. This only
+    /// publishes a bounded worker; spawning and all child I/O run off-lock.
+    pub(crate) fn open_pty(
+        &self,
+        origin: u64,
+        workspace: WorkspaceKey,
+        root: std::path::PathBuf,
+        size: octarium_wire::WirePtySize,
+        identity: Option<String>,
+        agent: Option<octarium_wire::WirePtyAgent>,
+    ) -> Result<octarium_wire::WirePtyMapping, WireBackendError> {
+        let _admission = self.workspace_operation()?;
+        let workspaces = self.workspaces.lock().expect("workspace mutex poisoned");
+        let slot = workspaces.get(&workspace).ok_or_else(|| {
+            WireBackendError::new(
+                WireErrorCode::NotOpen,
+                "PTY workspace is no longer acquired",
+            )
+        })?;
+        if !slot.owners.contains_key(&origin) {
+            return Err(WireBackendError::new(
+                WireErrorCode::Denied,
+                "PTY workspace is not leased to this connection",
+            ));
+        }
+        let agent = agent
+            .map(|request| {
+                request.validate()?;
+                let owner = self.owner.lock().expect("owner mutex poisoned");
+                let admission = owner
+                    .terminal_agent_admission(&slot.token)
+                    .map_err(|error| WireBackendError::from(&error))?;
+                Ok::<_, WireBackendError>(AgentLaunch { request, admission })
+            })
+            .transpose()?;
+        let service = slot.handle.identity();
+        let id = self.pty.open(
+            workspace.clone(),
+            service.clone(),
+            root,
+            size,
+            identity,
+            agent,
+        )?;
+        self.pty.mapping(&workspace, &service, id)
+    }
+
+    /// Run one admitted operation on the executor.
+    pub fn execute(&self, job: Job) -> Result<(), WireBackendError> {
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(WireBackendError::new(
+                WireErrorCode::Stopping,
+                "the daemon is stopping and refuses new work",
+            ));
+        }
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        match self.executor.submit(job) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.finish_one();
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn finish_one(&self) {
+        self.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Retain a permission consumer interest for one connection.
+    pub fn acquire_permission(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+    ) -> Result<WirePermissionGrant, WireBackendError> {
+        let handle = self.handle(origin, workspace)?;
+        let grant = self.next_grant.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut grants = self.grants.lock().expect("permission mutex poisoned");
+        if grants
+            .values()
+            .filter(|entry| entry.origin == origin)
+            .count()
+            >= MAX_GRANTS_PER_CONNECTION
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::Backpressure,
+                format!(
+                    "this connection already holds {MAX_GRANTS_PER_CONNECTION} permission interests"
+                ),
+            ));
+        }
+        let guard = handle
+            .permission_consumer(workspace)
+            .map_err(|error| WireBackendError::from(&error))?;
+        grants.insert(
+            grant,
+            PermissionGrant {
+                origin,
+                _guard: guard,
+            },
+        );
+        Ok(WirePermissionGrant {
+            grant,
+            workspace: WireWorkspaceKey::from(workspace),
+        })
+    }
+
+    /// Release one grant. Releasing an unknown grant is idempotent.
+    pub fn release_permission(
+        &self,
+        origin: u64,
+        grant: u64,
+    ) -> Result<WirePermissionReleased, WireBackendError> {
+        let mut grants = self.grants.lock().expect("permission mutex poisoned");
+        match grants.get(&grant) {
+            Some(entry) if entry.origin != origin => {
+                return Err(WireBackendError::new(
+                    WireErrorCode::Denied,
+                    "this permission grant belongs to another connection",
+                ));
+            }
+            Some(_) => {
+                grants.remove(&grant);
+            }
+            None => {}
+        }
+        Ok(WirePermissionReleased { grant })
+    }
+
+    pub(crate) fn register_close_owner(&self, origin: u64) {
+        self.close_owners
+            .lock()
+            .expect("close-owner mutex poisoned")
+            .insert(origin, octarium_api::SessionCloseOwner::default());
+    }
+
+    pub(crate) fn close_owner(
+        &self,
+        origin: u64,
+    ) -> Result<octarium_api::SessionCloseOwner, WireBackendError> {
+        self.close_owners
+            .lock()
+            .expect("close-owner mutex poisoned")
+            .get(&origin)
+            .cloned()
+            .ok_or_else(|| {
+                WireBackendError::new(
+                    WireErrorCode::Closed,
+                    "session-close connection was released",
+                )
+            })
+    }
+
+    /// Drop every grant, cancellation record, workspace lease, and retained
+    /// outcome owned by a closed connection.
+    pub fn release_origin(&self, origin: u64) {
+        if let Some(owner) = self
+            .close_owners
+            .lock()
+            .expect("close-owner mutex poisoned")
+            .remove(&origin)
+        {
+            owner.revoke();
+        }
+        self.git.release_origin(origin);
+        self.files.release_origin(origin);
+        self.grants
+            .lock()
+            .expect("permission mutex poisoned")
+            .retain(|_, grant| grant.origin != origin);
+
+        {
+            let mut workspaces = self.workspaces.lock().expect("workspace mutex poisoned");
+            for slot in workspaces.values_mut() {
+                slot.owners.remove(&origin);
+            }
+        }
+        {
+            // In-progress composition survives a disconnected waiter too. A
+            // reconnect can acquire the existing bounded owner slot and finish
+            // polling it; shutdown remains the sole global retirement owner.
+            let mut tickets = self.tickets.lock().expect("ticket mutex poisoned");
+            for ticket in tickets.values_mut() {
+                ticket.owners.remove(&origin);
+            }
+        }
+        self.ledger.release_origin(origin);
+    }
+
+    /// Record the backend request id after a query or command is admitted.
+    ///
+    /// Returns true when a cancellation arrived before the id was known.
+    pub fn begin_inflight(
+        &self,
+        origin: u64,
+        sequence: u64,
+        workspace: &WorkspaceKey,
+        api: octarium_api::RequestId,
+    ) -> bool {
+        let mut inflight = self.inflight.lock().expect("inflight mutex poisoned");
+        match inflight.get_mut(&(origin, sequence)) {
+            Some(entry) => {
+                entry.workspace = Some(workspace.clone());
+                entry.api = Some(api);
+                entry.cancelled
+            }
+            None => {
+                inflight.insert(
+                    (origin, sequence),
+                    InflightRequest {
+                        workspace: Some(workspace.clone()),
+                        api: Some(api),
+                        cancelled: false,
+                        created: Instant::now(),
+                    },
+                );
+                false
+            }
+        }
+    }
+
+    pub fn finish_inflight(&self, origin: u64, sequence: u64) {
+        self.inflight
+            .lock()
+            .expect("inflight mutex poisoned")
+            .remove(&(origin, sequence));
+    }
+
+    /// Ask the backend to cancel an accepted request.
+    ///
+    /// A request that has not reached the backend yet is reported uncertain:
+    /// the daemon cannot promise it will not start between the two frames.
+    pub fn cancel(&self, origin: u64, sequence: u64) -> WireCancellation {
+        let now = Instant::now();
+        let mut inflight = self.inflight.lock().expect("inflight mutex poisoned");
+        let is_tombstone =
+            |entry: &InflightRequest| entry.api.is_none() && entry.workspace.is_none();
+        inflight.retain(|(owner, _), entry| {
+            *owner != origin
+                || !is_tombstone(entry)
+                || now.saturating_duration_since(entry.created) < PENDING_CANCEL_TTL
+        });
+        let mut tombstones: Vec<((u64, u64), Instant)> = inflight
+            .iter()
+            .filter(|((owner, _), entry)| *owner == origin && is_tombstone(entry))
+            .map(|(key, entry)| (*key, entry.created))
+            .collect();
+        while tombstones.len() >= MAX_PENDING_CANCELS_PER_CONNECTION {
+            tombstones.sort_by_key(|(_, created)| *created);
+            inflight.remove(&tombstones.remove(0).0);
+        }
+        let key = (origin, sequence);
+        let selected = match inflight.get_mut(&key) {
+            Some(entry) => match entry.api.clone() {
+                Some(api) => entry.workspace.clone().map(|workspace| (workspace, api)),
+                None => {
+                    entry.cancelled = true;
+                    None
+                }
+            },
+            None => {
+                inflight.insert(
+                    key,
+                    InflightRequest {
+                        workspace: None,
+                        api: None,
+                        cancelled: true,
+                        created: now,
+                    },
+                );
+                None
+            }
+        };
+        drop(inflight);
+        match selected {
+            Some((workspace, api)) => match self.handle(origin, &workspace) {
+                Ok(handle) => match handle.cancel(&api) {
+                    Ok(cancellation) => WireCancellation::from(cancellation),
+                    Err(_) => WireCancellation::OutcomeUncertain,
+                },
+                Err(_) => WireCancellation::OutcomeUncertain,
+            },
+            None => WireCancellation::OutcomeUncertain,
+        }
+    }
+
+    /// Stop admitting work and wait for accepted operations to finish.
+    pub fn begin_shutdown(&self) {
+        self.stopping.store(true, Ordering::Release);
+        self.git.begin_shutdown();
+        self.pty.begin_shutdown();
+        self.files.shutdown();
+    }
+
+    pub fn quiesce(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while self.in_flight.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Drain and release the owned backend.
+    pub fn shutdown(&self) -> Result<(), WireBackendError> {
+        self.begin_shutdown();
+        self.quiesce(Duration::from_secs(5));
+        self.pty.drain(Instant::now() + Duration::from_secs(2))?;
+        let mut owner = self.owner.lock().expect("owner mutex poisoned");
+        owner
+            .begin_shutdown(Duration::from_secs(10))
+            .map_err(|error| WireBackendError::from(&error))?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match owner.poll_shutdown() {
+                Ok(OwnerShutdownPoll::Complete) => return Ok(()),
+                Ok(OwnerShutdownPoll::Pending) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Ok(OwnerShutdownPoll::Pending) => {
+                    return Err(WireBackendError::new(
+                        WireErrorCode::DeadlineExceeded,
+                        "the backend did not finish draining within its deadline",
+                    ));
+                }
+                Ok(OwnerShutdownPoll::Failed(error)) => {
+                    return Err(WireBackendError::from(&error));
+                }
+                Err(error) => return Err(WireBackendError::from(&error)),
+            }
+        }
+    }
+}
+
+struct Executor {
+    sender: SyncSender<Job>,
+}
+
+impl Executor {
+    fn new() -> Self {
+        let (sender, receiver) = mpsc::sync_channel::<Job>(EXECUTOR_QUEUE);
+        let receiver = Arc::new(Mutex::new(receiver));
+        for index in 0..EXECUTOR_THREADS {
+            let receiver = receiver.clone();
+            thread::Builder::new()
+                .name(format!("octarium-daemon-worker-{index}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let receiver = match receiver.lock() {
+                                Ok(receiver) => receiver,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            match receiver.recv() {
+                                Ok(job) => job,
+                                Err(_) => return,
+                            }
+                        };
+                        job();
+                    }
+                })
+                .expect("spawning a daemon worker");
+        }
+        Self { sender }
+    }
+
+    fn submit(&self, job: Job) -> Result<(), WireBackendError> {
+        self.sender.try_send(job).map_err(|error| match error {
+            TrySendError::Full(_) => WireBackendError::new(
+                WireErrorCode::QueueFull,
+                "the daemon execution queue is full; retry later",
+            ),
+            TrySendError::Disconnected(_) => WireBackendError::new(
+                WireErrorCode::Stopping,
+                "the daemon execution queue is closed",
+            ),
+        })
+    }
+}

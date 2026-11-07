@@ -1,5 +1,9 @@
+mod controls;
 use std::sync::Arc;
 
+pub use controls::{
+    SettingAction, SettingChoice, SettingConnection, SettingControl, SettingsControls,
+};
 use octarium_domain::{
     ConversationSnapshot, SessionSummary,
     workspace::{ProjectMetadata, WorkspaceDefinition},
@@ -160,6 +164,8 @@ impl SessionSettingsAvailability {
 
 #[derive(Clone, Debug, Default)]
 pub struct SettingsSnapshot {
+    /// Complete backend-owned presentation and submission inventory.
+    pub controls: SettingsControls,
     /// Session ownership is independent of the mutable project default.
     pub agent: Option<String>,
     pub project_agent: Option<String>,

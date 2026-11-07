@@ -168,7 +168,9 @@ impl Fixture {
         let bootstrap = self
             .backend
             .snapshot_subscribe(
-                vec![octarium_api::identity::ResourceKey::Session(self.key.clone())],
+                vec![octarium_api::identity::ResourceKey::Session(
+                    self.key.clone(),
+                )],
                 None,
             )
             .unwrap();
@@ -285,7 +287,7 @@ impl Fixture {
             session_root,
             &project.id,
             registry,
-            octarium_pi::agent::registration(),
+            octarium_pi::test_support::registration(),
             None,
         );
         Self {

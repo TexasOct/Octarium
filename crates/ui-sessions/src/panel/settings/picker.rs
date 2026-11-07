@@ -1,14 +1,14 @@
 //! Retained model and thinking picker construction for the composer toolbar.
 use gpui_kit::{Context, Entity, Window};
-use octarium_api::commands::{ModelChoice, ThinkingChoice};
+use octarium_api::snapshots::SettingAction;
 
-use super::{super::SessionPanel, PickerValue};
+use super::super::SessionPanel;
 use crate::{i18n::message::MessageId, panel::locale::SessionLocale};
 
 pub(in crate::panel) fn create_thinking_picker(
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<octarium_component::picker::Picker<PickerValue<ThinkingChoice>>> {
+) -> Entity<octarium_component::picker::Picker<SettingAction>> {
     {
         let weak = cx.weak_entity();
         let open_weak = weak.clone();
@@ -25,13 +25,11 @@ pub(in crate::panel) fn create_thinking_picker(
                 content_width: Some(gpui_kit::rems(11.)),
                 fit_content: true,
             },
-            std::rc::Rc::new(move |value: PickerValue<ThinkingChoice>, window, cx| {
+            std::rc::Rc::new(move |value: SettingAction, window, cx| {
                 let _ = weak.update(cx, |panel, cx| {
-                    panel.confirm_setting(
-                        value.intent(octarium_api::commands::SettingsChange::Thinking),
-                        window,
-                        cx,
-                    )
+                    if let SettingAction::Settings(intent) = value {
+                        panel.confirm_setting(intent, window, cx);
+                    }
                 });
             }),
             Some(std::rc::Rc::new(move |open, window, cx| {
@@ -60,7 +58,7 @@ pub(in crate::panel) fn create_model_picker(
     locale: &SessionLocale,
     window: &mut Window,
     cx: &mut Context<SessionPanel>,
-) -> Entity<octarium_component::picker::Picker<PickerValue<ModelChoice>>> {
+) -> Entity<octarium_component::picker::Picker<SettingAction>> {
     {
         let weak = cx.weak_entity();
         let open_weak = weak.clone();
@@ -77,13 +75,11 @@ pub(in crate::panel) fn create_model_picker(
                 content_width: None,
                 fit_content: false,
             },
-            std::rc::Rc::new(move |value: PickerValue<ModelChoice>, window, cx| {
+            std::rc::Rc::new(move |value: SettingAction, window, cx| {
                 let _ = weak.update(cx, |panel, cx| {
-                    panel.confirm_setting(
-                        value.intent(octarium_api::commands::SettingsChange::Model),
-                        window,
-                        cx,
-                    )
+                    if let SettingAction::Settings(intent) = value {
+                        panel.confirm_setting(intent, window, cx);
+                    }
                 });
             }),
             Some(std::rc::Rc::new(move |open, window, cx| {

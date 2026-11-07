@@ -1,0 +1,194 @@
+use std::sync::{Arc, Mutex};
+
+use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+use octarium_domain::{
+    SessionId,
+    settings::appearance::{AppearancePreference, ThemePreset},
+    workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
+};
+
+use super::{
+    super::{ClientPreferences, ClientStateUpdate},
+    *,
+};
+
+fn backend() -> BackendId {
+    BackendId::parse("detached-test").unwrap()
+}
+fn registry(root: &std::path::Path) -> RegistrySnapshot {
+    let project = ProjectMetadata {
+        id: ProjectId::from_persisted_path(root).unwrap(),
+        display_name: "Daemon project".into(),
+        description: None,
+    };
+    RegistrySnapshot {
+        workspaces: vec![WorkspaceDefinition {
+            id: WorkspaceId::new(),
+            project_id: project.id.clone(),
+            name: "Workspace".into(),
+            session_ids: vec![SessionId::new("admitted")],
+        }],
+        projects: vec![project],
+    }
+}
+
+#[test]
+fn detached_preferences_and_layout_do_not_open_or_write_backend_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon_path = dir.path().join("backend-state-v1.json");
+    std::fs::write(&daemon_path, b"not a client-readable backend document").unwrap();
+    // This root deliberately does not exist. Layout validation must not open
+    // the workspace filesystem in the client process.
+    let rows = registry(&dir.path().join("daemon-only-project"));
+    let row = rows.workspaces[0].clone();
+    let path = dir.path().join("client").join("state.json");
+    let source = rows.clone();
+    let store =
+        ClientPreferenceStore::remote(&path, backend(), None, move || Ok(source.clone())).unwrap();
+    let preference = ClientPreferences::new(
+        AppearancePreference::Dark,
+        ThemePreset::Amber,
+        Some("en-US".into()),
+    );
+    store.apply(&preference).unwrap();
+    let snapshot = crate::workspaces::dock::WorkspaceSnapshot::for_workspace(
+        row.id.clone(),
+        row.project_id.as_path(),
+    );
+    let mut update = ClientStateUpdate::default();
+    update.snapshots.insert(
+        row.id.clone(),
+        (snapshot.clone(), row.session_ids.clone(), None),
+    );
+    store.apply_update(&update).unwrap();
+    let actual = store.load_document().unwrap();
+    assert_eq!(actual.appearance, preference.appearance);
+    assert_eq!(actual.backends[0].snapshots[&row.id], snapshot);
+    assert_eq!(
+        std::fs::read(&daemon_path).unwrap(),
+        b"not a client-readable backend document"
+    );
+    assert!(!dir.path().join("activation-v1.json").exists());
+    assert!(!dir.path().join("generations").exists());
+    let retained = rows.clone();
+    let reopened =
+        ClientPreferenceStore::remote(&path, backend(), None, move || Ok(retained.clone()))
+            .unwrap();
+    assert_eq!(reopened.load_document().unwrap(), actual);
+}
+
+#[test]
+fn detached_snapshot_cannot_admit_session_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let rows = registry(dir.path());
+    let row = rows.workspaces[0].clone();
+    let store =
+        ClientPreferenceStore::remote(dir.path().join("client.json"), backend(), None, move || {
+            Ok(rows.clone())
+        })
+        .unwrap();
+    let before = std::fs::read(store.client_state_path()).unwrap();
+    let mut update = ClientStateUpdate::default();
+    update.snapshots.insert(
+        row.id.clone(),
+        (
+            crate::workspaces::dock::WorkspaceSnapshot::for_workspace(
+                row.id,
+                row.project_id.as_path(),
+            ),
+            vec![SessionId::new("unadmitted")],
+            None,
+        ),
+    );
+    let error = store.apply_update(&update).unwrap_err();
+    assert!(
+        error.to_string().contains("must be admitted by the daemon"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(store.client_state_path()).unwrap(), before);
+}
+
+#[test]
+fn detached_registry_failure_preserves_the_client_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let online = Arc::new(Mutex::new(true));
+    let state = online.clone();
+    let store =
+        ClientPreferenceStore::remote(dir.path().join("client.json"), backend(), None, move || {
+            if *state.lock().unwrap() {
+                Ok(RegistrySnapshot::default())
+            } else {
+                Err("daemon disconnected".into())
+            }
+        })
+        .unwrap();
+    let before = std::fs::read(store.client_state_path()).unwrap();
+    *online.lock().unwrap() = false;
+    assert!(
+        store
+            .apply(&ClientPreferences::new(
+                AppearancePreference::Light,
+                ThemePreset::Amber,
+                None
+            ))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(store.client_state_path()).unwrap(), before);
+}
+
+#[test]
+fn detached_corrupt_document_is_not_replaced_with_defaults_or_migration_seed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("client.json");
+    std::fs::write(&path, b"corrupt client preferences").unwrap();
+    assert!(
+        ClientPreferenceStore::remote(
+            &path,
+            backend(),
+            Some(ClientStateV4::new("seed".into(), backend())),
+            || Ok(RegistrySnapshot::default())
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"corrupt client preferences");
+}
+
+#[test]
+fn detached_language_preferences_resolve_and_revalidate_only_at_the_daemon() {
+    use octarium_domain::workspace::WorkspaceFileId;
+    let directory = tempfile::tempdir().unwrap();
+    let rows = registry(&directory.path().join("not-mounted-in-client"));
+    let workspace = rows.workspaces[0].id.clone();
+    let row_workspace = workspace.clone();
+    let online = Arc::new(Mutex::new(true));
+    let resolver_online = online.clone();
+    let store = ClientPreferenceStore::remote(
+        directory.path().join("client.json"),
+        backend(),
+        None,
+        move || Ok(rows.clone()),
+    )
+    .unwrap()
+    .with_file_identity(move |workspace, candidate| {
+        assert_eq!(workspace, &row_workspace);
+        if !*resolver_online.lock().unwrap() {
+            return Err("daemon unavailable".into());
+        }
+        assert_eq!(candidate, &WorkspaceFileId::new("remote.txt").unwrap());
+        Ok(candidate.clone())
+    });
+    let patch = store
+        .remote_file_language_patch(&workspace, "remote.txt", Some("rust".into()))
+        .unwrap();
+    store.apply_file_language_patch(patch.clone()).unwrap();
+    assert!(!directory.path().join("not-mounted-in-client").exists());
+    let before = std::fs::read(store.client_state_path()).unwrap();
+    *online.lock().unwrap() = false;
+    assert!(store.apply_file_language_patch(patch).is_err());
+    assert_eq!(std::fs::read(store.client_state_path()).unwrap(), before);
+    assert!(
+        store
+            .remote_file_language_patch(&workspace, "../escape", None)
+            .is_err()
+    );
+}

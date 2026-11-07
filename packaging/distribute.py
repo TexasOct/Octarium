@@ -227,13 +227,15 @@ def notarize(dmg, stage, profile):
     run("xcrun", "stapler", "validate", dmg)
 
 
-def macos(stage, binary, release=None):
+def macos(stage, binary, daemon, supervisor, release=None):
     app = stage / "Octarium.app"
     c = app / "Contents"
     (c / "MacOS").mkdir(parents=True)
     (c / "Resources").mkdir()
     shutil.copytree(stage / "licenses", c / "Resources/licenses")
     shutil.copy2(binary, c / "MacOS/octarium-ui")
+    shutil.copy2(daemon, c / "MacOS/octarium-daemon")
+    shutil.copy2(supervisor, c / "MacOS/octarium-supervisor")
     with (c / "Info.plist").open("wb") as f:
         plistlib.dump(
             {
@@ -343,11 +345,13 @@ def macos(stage, binary, release=None):
     return [dmg]
 
 
-def linux(stage, binary):
+def linux(stage, binary, daemon, supervisor):
     app = stage / "Octarium.AppDir"
     lib = app / "usr/lib/octarium-ui"
     lib.mkdir(parents=True)
     shutil.copy2(binary, lib / "octarium-ui")
+    shutil.copy2(daemon, lib / "octarium-daemon")
+    shutil.copy2(supervisor, lib / "octarium-supervisor")
     shutil.copytree(stage / "licenses", app / "usr/share/doc/octarium-ui/licenses")
     (app / "usr/bin").mkdir()
     (app / "usr/bin/octarium-ui").symlink_to("../lib/octarium-ui/octarium-ui")
@@ -370,7 +374,7 @@ def linux(stage, binary):
     )
     (app / "AppRun").chmod(0o755)
     sums(app)
-    linked = run("ldd", lib / "octarium-ui")
+    linked = "\n".join(run("ldd", lib / name) for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor"))
     (stage / "ldd.txt").write_text(linked)
     if "not found" in linked:
         raise RuntimeError("Missing shared libraries; inspect ldd.txt")
@@ -386,6 +390,8 @@ def linux(stage, binary):
         "dpkg-shlibdeps",
         "-O",
         "-e" + str(lib / "octarium-ui"),
+        "-e" + str(lib / "octarium-daemon"),
+        "-e" + str(lib / "octarium-supervisor"),
         cwd=context,
     )
     if "shlibs:Depends=" not in deps:
@@ -433,14 +439,41 @@ def verify_layout(root):
             raise RuntimeError(f"Forbidden payload: {p}")
         if p.is_symlink() and not p.resolve().is_relative_to(root):
             raise RuntimeError(f"Escaping symlink: {p}")
-    binary = root / (
-        "Contents/MacOS/octarium-ui"
-        if root.suffix == ".app"
-        else "usr/lib/octarium-ui/octarium-ui"
+    executables = root / (
+        "Contents/MacOS" if root.suffix == ".app" else "usr/lib/octarium-ui"
     )
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        raise RuntimeError(f"Missing executable: {binary}")
+    for name in ("octarium-ui", "octarium-daemon", "octarium-supervisor"):
+        binary = executables / name
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            raise RuntimeError(f"Missing executable: {binary}")
     print(f"Octarium-only layout passed: {root}", flush=True)
+
+
+def build_binaries():
+    """Use Cargo artifact paths for all companions, including target-dir overrides."""
+    names = ("octarium-ui", "octarium-daemon", "octarium-supervisor")
+    messages = run(
+        "cargo", "build", "--profile", "dist", "--locked",
+        "-p", "octarium-client", "-p", "octarium-daemon", "-p", "octarium-supervisor",
+        "--bin", names[0], "--bin", names[1], "--bin", names[2], "--message-format=json",
+        cwd=ROOT,
+    )
+    artifacts = {name: [] for name in names}
+    for line in messages.splitlines():
+        message = json.loads(line)
+        target = message.get("target", {})
+        name = target.get("name")
+        if (
+            message.get("reason") == "compiler-artifact"
+            and name in artifacts
+            and "bin" in target.get("kind", [])
+            and message.get("executable")
+        ):
+            artifacts[name].append(Path(message["executable"]))
+    for name, paths in artifacts.items():
+        if len(paths) != 1 or not paths[0].is_file():
+            raise RuntimeError(f"Cargo did not report exactly one current Octarium executable: {name}")
+    return tuple(artifacts[name][0] for name in names)
 
 
 def main():
@@ -466,54 +499,20 @@ def main():
     ]
     stage = OUT / native
     stage.mkdir(exist_ok=False)
-    if native == "darwin-arm64":
-        # Cargo reports the executable from this invocation, including cached builds.
-        # Do not assume target/release when Cargo target-dir/target is overridden.
-        messages = run(
-            "cargo",
-            "build",
-            "--profile",
-            "dist",
-            "--locked",
-            "--bin",
-            "octarium-ui",
-            "--message-format=json",
-            cwd=ROOT,
-        )
-        binaries = []
-        for line in messages.splitlines():
-            message = json.loads(line)
-            if (
-                message.get("reason") == "compiler-artifact"
-                and message.get("target", {}).get("name") == "octarium-ui"
-                and "bin" in message.get("target", {}).get("kind", [])
-                and message.get("executable")
-            ):
-                binaries.append(Path(message["executable"]))
-        if len(binaries) != 1 or not binaries[0].is_file():
-            raise RuntimeError(
-                "Cargo did not report exactly one current Octarium executable"
-            )
-        binary = binaries[0]
-    else:
-        run(
-            "cargo", "build", "--profile", "dist", "--locked", "--bin", "octarium-ui",
-            cwd=ROOT,
-        )
-        binary = ROOT / "target/dist/octarium-ui"
+    binary, daemon, supervisor = build_binaries()
     provenance = {
         "source_commit": run("git", "rev-parse", "HEAD", cwd=ROOT),
         "source_dirty": bool(run("git", "status", "--porcelain", cwd=ROOT)),
         "rust": run("rustc", "--version"),
         "target": native,
         "cargo_lock_sha256": sha(ROOT / "Cargo.lock"),
-        "payload": "Octarium only; user-managed Node/Pi/plugins",
+        "payload": "Octarium client, daemon and local supervisor only; user-managed Node/Pi/plugins",
     }
     collect_notices(stage, native)
     artifacts = (
-        macos(stage, binary, release)
+        macos(stage, binary, daemon, supervisor, release)
         if native == "darwin-arm64"
-        else linux(stage, binary)
+        else linux(stage, binary, daemon, supervisor)
     )
     verify_layout(
         stage / ("Octarium.app" if native == "darwin-arm64" else "Octarium.AppDir")

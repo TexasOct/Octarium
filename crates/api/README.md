@@ -18,6 +18,7 @@ this API.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [backend](src/backend.rs), [capabilities](src/capabilities.rs) | Service interface, supported operations and local lifetime policy | [Ownership](../../docs/spec/architecture/directory-structure.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
+| [session_close](src/session_close.rs) | Host-local connection custody/revocation, serialized with close execution admission; not a wire or persisted identity | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [identity](src/identity.rs) | Backend/service/resource keys, service-id allocation (time/pid prefix above a per-process sequence), runtime leases, cursors, preparation and version tokens | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md), [extension versions](../../docs/spec/sessions/extension-reply-contract.md) |
 | [commands](src/commands.rs) | Typed mutations, preparation/results, delivery and queue-recovery receipts | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [queries](src/queries.rs) | Registry/session/history/settings/file reads and retained outcome/progress reads | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
@@ -79,7 +80,7 @@ Formatting and combined workspace checks remain in the root README.
 ## Boundaries and related owners
 
 [Domain](../domain/README.md) supplies neutral projections and workspace values;
-[Backend](../backend/README.md) executes the local contract. Changes to command/query
+[Service](../service/README.md) executes the local contract. Changes to command/query
 types require following both consumers and service dispatch. New inspection and
 steering requests are produced by the Backend, keeping wire validation and
 identity allocation out of clients.
@@ -88,6 +89,11 @@ The API has concrete implementations for request/event primitives, but this
 does not demonstrate production typed UI integration. Dropping a request
 observer or subscription is distinct from an execution/close decision; follow
 the lifetime and release contracts before changing that boundary.
+`Backend::session_close_command` is a host-only optional seam: the daemon supplies
+an authenticated connection's `SessionCloseOwner`, never a client-supplied wire
+value. Its default rejects unsupported custody rather than admitting an unowned
+preparation. Revocation abandons only uncommitted session-close work; already
+executing commits and ordinary mutations retain their original ownership.
 
 [Legacy continuation](../../docs/spec/sessions/legacy-session-continuation-contract.md)
 preserves earlier controller evidence. Current typed continuation uses

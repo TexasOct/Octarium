@@ -92,7 +92,10 @@ impl SessionPanel {
             || self.queue_sink.is_none()
             || !capabilities.queue_resume
             || self.queue_cards.first().is_none_or(|card| !card.mutable)
-            || !matches!(resource.runtime_state(), octarium_domain::RuntimeState::Idle)
+            || !matches!(
+                resource.runtime_state(),
+                octarium_domain::RuntimeState::Idle
+            )
             || resource.transition_prepared()
             || resource.settings().is_none_or(|settings| {
                 settings.operation.is_some()

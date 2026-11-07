@@ -435,7 +435,11 @@ impl CodexHost {
     }
 }
 impl AgentRuntimeHost for CodexHost {
-    fn bind_session_identity(&mut self, session: &SessionId, context: octarium_logging::LogContext) {
+    fn bind_session_identity(
+        &mut self,
+        session: &SessionId,
+        context: octarium_logging::LogContext,
+    ) {
         self.identities.insert(session.clone(), context);
     }
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {

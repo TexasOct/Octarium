@@ -4556,593 +4556,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "octarium-acp"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "async-channel",
- "async-io",
- "async-process",
- "futures-lite",
- "jiff",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-domain",
- "octarium-host",
- "octarium-logging",
- "octarium-store",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-agent-protocol"
-version = "0.1.0"
-dependencies = [
- "octarium-domain",
- "octarium-logging",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "octarium-agents"
-version = "0.1.0"
-dependencies = [
- "libc",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-domain",
- "octarium-logging",
- "octarium-pi",
- "octarium-store",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-api"
-version = "0.1.0"
-dependencies = [
- "octarium-domain",
- "serde",
-]
-
-[[package]]
-name = "octarium-builtin-agents"
-version = "0.1.0"
-dependencies = [
- "octarium-acp",
- "octarium-agent-protocol",
- "octarium-codex",
- "octarium-host",
- "octarium-pi",
-]
-
-[[package]]
-name = "octarium-client"
-version = "0.1.0"
-dependencies = [
- "octarium-protocol",
- "octarium-transport",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "octarium-codex"
-version = "0.1.0"
-dependencies = [
- "libc",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-domain",
- "octarium-host",
- "octarium-logging",
- "octarium-store",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-component"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-ui-theme",
-]
-
-[[package]]
-name = "octarium-daemon"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "octarium-api",
- "octarium-builtin-agents",
- "octarium-client",
- "octarium-host",
- "octarium-protocol",
- "octarium-service",
- "octarium-store",
- "octarium-transport",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-desktop"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "gpui-kit",
- "libc",
- "markdown",
- "octarium-acp",
- "octarium-agent-protocol",
- "octarium-agents",
- "octarium-api",
- "octarium-builtin-agents",
- "octarium-codex",
- "octarium-domain",
- "octarium-git",
- "octarium-host",
- "octarium-i18n",
- "octarium-logging",
- "octarium-pi",
- "octarium-service",
- "octarium-sessions",
- "octarium-store",
- "octarium-terminal-agents",
- "octarium-ui-app",
- "octarium-ui-files",
- "octarium-ui-framework",
- "octarium-ui-sessions",
- "octarium-ui-settings",
- "octarium-ui-shell",
- "octarium-ui-terminal",
- "octarium-ui-text",
- "octarium-ui-theme",
- "octarium-ui-workspace",
- "portable-pty",
- "serde_json",
- "sys-locale",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-domain"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "octarium-git"
-version = "0.1.0"
-dependencies = [
- "libc",
- "octarium-api",
- "octarium-domain",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "octarium-agent-protocol",
- "octarium-agents",
- "octarium-api",
- "octarium-domain",
- "octarium-logging",
- "octarium-pi",
- "octarium-service",
- "octarium-sessions",
- "octarium-store",
- "octarium-telemetry",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-i18n"
-version = "0.1.0"
-dependencies = [
- "fluent-bundle",
- "fluent-syntax",
- "jiff",
- "octarium-domain",
- "octarium-logging",
- "serde_json",
- "tempfile",
- "unic-langid",
-]
-
-[[package]]
-name = "octarium-logging"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "hmac",
- "jiff",
- "libc",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "octarium-pi"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "libc",
- "octarium-agent-protocol",
- "octarium-domain",
- "octarium-logging",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-protocol"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "octarium-service"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-domain",
- "octarium-logging",
- "octarium-pi",
- "octarium-sessions",
- "octarium-store",
- "octarium-telemetry",
- "notify 7.0.0",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-sessions"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "octarium-agent-protocol",
- "octarium-agents",
- "octarium-api",
- "octarium-domain",
- "octarium-logging",
- "octarium-pi",
- "octarium-store",
- "octarium-telemetry",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-store"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "errno",
- "libc",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-domain",
- "octarium-logging",
- "notify 7.0.0",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-telemetry"
-version = "0.1.0"
-dependencies = [
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-domain",
- "octarium-logging",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-terminal-agents"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "libc",
- "octarium-api",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-test-support"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-component",
- "octarium-domain",
- "octarium-service",
- "octarium-sessions",
- "octarium-store",
- "octarium-ui-theme",
-]
-
-[[package]]
-name = "octarium-transport"
-version = "0.1.0"
-dependencies = [
- "octarium-protocol",
-]
-
-[[package]]
-name = "octarium-ui-app"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "gpui-kit",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-component",
- "octarium-domain",
- "octarium-i18n",
- "octarium-logging",
- "octarium-pi",
- "octarium-service",
- "octarium-sessions",
- "octarium-store",
- "octarium-ui-composer",
- "octarium-ui-files",
- "octarium-ui-framework",
- "octarium-ui-sessions",
- "octarium-ui-settings",
- "octarium-ui-shell",
- "octarium-ui-subagents",
- "octarium-ui-syntax",
- "octarium-ui-terminal",
- "octarium-ui-theme",
- "octarium-ui-workspace",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-composer"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-component",
- "octarium-ui-theme",
-]
-
-[[package]]
-name = "octarium-ui-files"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "jiff",
- "markdown",
- "mermaid-rs-renderer",
- "octarium-api",
- "octarium-component",
- "octarium-domain",
- "octarium-git",
- "octarium-i18n",
- "octarium-store",
- "octarium-ui-framework",
- "octarium-ui-syntax",
- "octarium-ui-text",
- "octarium-ui-theme",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-framework"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-component",
- "octarium-domain",
- "octarium-store",
- "octarium-ui-theme",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-message"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "gpui-kit",
- "image",
- "markdown",
- "octarium-api",
- "octarium-component",
- "octarium-domain",
- "octarium-i18n",
- "octarium-test-support",
- "octarium-ui-composer",
- "octarium-ui-text",
- "octarium-ui-theme",
- "serde_json",
-]
-
-[[package]]
-name = "octarium-ui-sessions"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "gpui-kit",
- "image",
- "octarium-agent-protocol",
- "octarium-api",
- "octarium-component",
- "octarium-domain",
- "octarium-host",
- "octarium-i18n",
- "octarium-logging",
- "octarium-pi",
- "octarium-service",
- "octarium-sessions",
- "octarium-store",
- "octarium-test-support",
- "octarium-ui-composer",
- "octarium-ui-framework",
- "octarium-ui-message",
- "octarium-ui-text",
- "octarium-ui-theme",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-settings"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-component",
- "octarium-domain",
- "octarium-i18n",
- "octarium-ui-syntax",
- "octarium-ui-theme",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-shell"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-component",
- "octarium-ui-theme",
-]
-
-[[package]]
-name = "octarium-ui-subagents"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-api",
- "octarium-component",
- "octarium-domain",
- "octarium-i18n",
- "octarium-pi",
- "octarium-service",
- "octarium-sessions",
- "octarium-test-support",
- "octarium-ui-framework",
- "octarium-ui-message",
- "octarium-ui-sessions",
- "octarium-ui-text",
- "octarium-ui-theme",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "octarium-ui-syntax"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "syntect",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-terminal"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "gpui-kit",
- "octarium-api",
- "octarium-component",
- "octarium-domain",
- "octarium-i18n",
- "octarium-logging",
- "octarium-ui-framework",
- "octarium-ui-theme",
- "octarium-ui-workspace",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-text"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "image",
- "markdown",
- "octarium-component",
- "octarium-logging",
- "octarium-ui-syntax",
- "octarium-ui-theme",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "octarium-ui-theme"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-domain",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "octarium-ui-workspace"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "octarium-component",
- "octarium-domain",
- "octarium-i18n",
- "octarium-ui-framework",
- "octarium-ui-theme",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5875,6 +5288,625 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "octarium-acp"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "async-channel",
+ "async-io",
+ "async-process",
+ "futures-lite",
+ "jiff",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-host",
+ "octarium-logging",
+ "octarium-store",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-agent-protocol"
+version = "0.1.0"
+dependencies = [
+ "octarium-domain",
+ "octarium-logging",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "octarium-agents"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-logging",
+ "octarium-pi",
+ "octarium-store",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-api"
+version = "0.1.0"
+dependencies = [
+ "octarium-domain",
+ "serde",
+]
+
+[[package]]
+name = "octarium-client"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "gpui-kit",
+ "libc",
+ "markdown",
+ "octarium-agent-protocol",
+ "octarium-agents",
+ "octarium-api",
+ "octarium-codex",
+ "octarium-daemon-manager",
+ "octarium-domain",
+ "octarium-git",
+ "octarium-host",
+ "octarium-i18n",
+ "octarium-logging",
+ "octarium-paths",
+ "octarium-pi",
+ "octarium-protocol",
+ "octarium-service",
+ "octarium-sessions",
+ "octarium-store",
+ "octarium-terminal-agents",
+ "octarium-transport",
+ "octarium-ui-app",
+ "octarium-ui-files",
+ "octarium-ui-framework",
+ "octarium-ui-sessions",
+ "octarium-ui-settings",
+ "octarium-ui-shell",
+ "octarium-ui-terminal",
+ "octarium-ui-text",
+ "octarium-ui-theme",
+ "octarium-ui-workspace",
+ "octarium-wire",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-codex"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-host",
+ "octarium-logging",
+ "octarium-store",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-component"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-ui-theme",
+]
+
+[[package]]
+name = "octarium-daemon"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "octarium-acp",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-client",
+ "octarium-codex",
+ "octarium-daemon-manager",
+ "octarium-domain",
+ "octarium-git",
+ "octarium-host",
+ "octarium-pi",
+ "octarium-protocol",
+ "octarium-service",
+ "octarium-store",
+ "octarium-terminal-agents",
+ "octarium-transport",
+ "octarium-ui-app",
+ "octarium-ui-files",
+ "octarium-wire",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-daemon-manager"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "octarium-git"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "octarium-api",
+ "octarium-domain",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "octarium-agent-protocol",
+ "octarium-agents",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-logging",
+ "octarium-paths",
+ "octarium-pi",
+ "octarium-service",
+ "octarium-sessions",
+ "octarium-store",
+ "octarium-telemetry",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-i18n"
+version = "0.1.0"
+dependencies = [
+ "fluent-bundle",
+ "fluent-syntax",
+ "jiff",
+ "octarium-domain",
+ "octarium-logging",
+ "serde_json",
+ "tempfile",
+ "unic-langid",
+]
+
+[[package]]
+name = "octarium-logging"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hmac",
+ "jiff",
+ "libc",
+ "octarium-paths",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "octarium-paths"
+version = "0.1.0"
+
+[[package]]
+name = "octarium-pi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "libc",
+ "octarium-agent-protocol",
+ "octarium-domain",
+ "octarium-logging",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "octarium-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "notify 7.0.0",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-logging",
+ "octarium-pi",
+ "octarium-sessions",
+ "octarium-store",
+ "octarium-telemetry",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-sessions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "octarium-agent-protocol",
+ "octarium-agents",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-logging",
+ "octarium-pi",
+ "octarium-store",
+ "octarium-telemetry",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "errno",
+ "libc",
+ "notify 7.0.0",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-logging",
+ "octarium-paths",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-supervisor"
+version = "0.1.0"
+dependencies = [
+ "octarium-daemon-manager",
+]
+
+[[package]]
+name = "octarium-telemetry"
+version = "0.1.0"
+dependencies = [
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-domain",
+ "octarium-logging",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-terminal-agents"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+ "octarium-api",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-test-support"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-service",
+ "octarium-sessions",
+ "octarium-store",
+ "octarium-ui-theme",
+]
+
+[[package]]
+name = "octarium-transport"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "octarium-paths",
+ "octarium-protocol",
+]
+
+[[package]]
+name = "octarium-ui-app"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "gpui-kit",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-i18n",
+ "octarium-logging",
+ "octarium-pi",
+ "octarium-service",
+ "octarium-sessions",
+ "octarium-store",
+ "octarium-ui-composer",
+ "octarium-ui-files",
+ "octarium-ui-framework",
+ "octarium-ui-sessions",
+ "octarium-ui-settings",
+ "octarium-ui-shell",
+ "octarium-ui-subagents",
+ "octarium-ui-syntax",
+ "octarium-ui-terminal",
+ "octarium-ui-theme",
+ "octarium-ui-workspace",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-composer"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-component",
+ "octarium-ui-theme",
+]
+
+[[package]]
+name = "octarium-ui-files"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "jiff",
+ "markdown",
+ "mermaid-rs-renderer",
+ "octarium-api",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-git",
+ "octarium-i18n",
+ "octarium-paths",
+ "octarium-store",
+ "octarium-ui-framework",
+ "octarium-ui-syntax",
+ "octarium-ui-text",
+ "octarium-ui-theme",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-framework"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-store",
+ "octarium-ui-theme",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-message"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gpui-kit",
+ "image",
+ "markdown",
+ "octarium-api",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-i18n",
+ "octarium-test-support",
+ "octarium-ui-composer",
+ "octarium-ui-text",
+ "octarium-ui-theme",
+ "serde_json",
+]
+
+[[package]]
+name = "octarium-ui-sessions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "gpui-kit",
+ "image",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-host",
+ "octarium-i18n",
+ "octarium-logging",
+ "octarium-pi",
+ "octarium-service",
+ "octarium-sessions",
+ "octarium-store",
+ "octarium-test-support",
+ "octarium-ui-composer",
+ "octarium-ui-framework",
+ "octarium-ui-message",
+ "octarium-ui-text",
+ "octarium-ui-theme",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-settings"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-i18n",
+ "octarium-ui-syntax",
+ "octarium-ui-theme",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-shell"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-component",
+ "octarium-ui-theme",
+]
+
+[[package]]
+name = "octarium-ui-subagents"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-api",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-i18n",
+ "octarium-pi",
+ "octarium-service",
+ "octarium-sessions",
+ "octarium-test-support",
+ "octarium-ui-framework",
+ "octarium-ui-message",
+ "octarium-ui-sessions",
+ "octarium-ui-text",
+ "octarium-ui-theme",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "octarium-ui-syntax"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "syntect",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-terminal"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "gpui-kit",
+ "octarium-api",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-i18n",
+ "octarium-logging",
+ "octarium-ui-framework",
+ "octarium-ui-theme",
+ "octarium-ui-workspace",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-text"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "image",
+ "markdown",
+ "octarium-component",
+ "octarium-logging",
+ "octarium-ui-syntax",
+ "octarium-ui-theme",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-ui-theme"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-domain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "octarium-ui-workspace"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "octarium-component",
+ "octarium-domain",
+ "octarium-i18n",
+ "octarium-ui-framework",
+ "octarium-ui-theme",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-wire"
+version = "0.1.0"
+dependencies = [
+ "octarium-api",
+ "octarium-domain",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

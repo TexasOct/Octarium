@@ -62,19 +62,19 @@ fn connected_settings_failure_offers_a_read_retry_without_consuming_the_draft(
 }
 
 #[gpui_kit::test]
-fn unknown_thinking_label_preserves_value_and_identifies_unknown_state(cx: &mut TestAppContext) {
-    let (_, panel, cx) = setup(cx, 0);
-    panel.update(cx, |p, _| {
-        let label = p.thinking_label(&octarium_api::commands::ThinkingChoice("ultra".into()));
-        assert_eq!(
-            label,
-            format!(
-                "{}: ultra",
-                p.text(crate::i18n::message::MessageId::SessionThinkingUnknown)
-            )
-        );
-        assert_ne!(label, "ultra");
-    });
+fn unknown_thinking_label_is_rendered_from_the_backend(cx: &mut TestAppContext) {
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
+    source.resource.settings.local = Some(
+        crate::panel::tests::decode_agent_selection(json!({
+            "sessionId":"session-probe", "thinkingLevel":"ultra"
+        }))
+        .unwrap(),
+    );
+    source.resource.settings.levels = vec![ThinkingLevel::from("ultra")];
+    source.publish(&resource, cx);
+    activate(&panel, true, cx);
+    paint(&panel, cx);
+    cx.update(|window, _| assert_eq!(window.find("session-thinking-value").label(), Some("ultra")));
 }
 
 #[gpui_kit::test]
@@ -780,28 +780,35 @@ fn checked_thinking_menu_pointer_and_keyboard_keep_input_focus(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn thinking_level_names_are_english_in_every_ui_locale(cx: &mut TestAppContext) {
-    let (_, panel, cx) = setup(cx, 0);
+    let (mut source, resource, panel, cx) = setup_source(cx, 0);
     for locale in [
         crate::domain::settings::locale::SupportedLocale::EnUs,
         crate::domain::settings::locale::SupportedLocale::ZhCn,
     ] {
         panel.update_in(cx, |panel, window, cx| panel.set_locale(locale, window, cx));
-        panel.update(cx, |panel, _| {
-            for (wire, label) in [
-                ("off", "Off"),
-                ("minimal", "Minimal"),
-                ("low", "Low"),
-                ("medium", "Medium"),
-                ("high", "High"),
-                ("xhigh", "Xhigh"),
-                ("max", "Max"),
-            ] {
-                assert_eq!(
-                    panel.thinking_label(&octarium_api::commands::ThinkingChoice(wire.into())),
-                    label
-                );
-            }
-        });
+        for (wire, label) in [
+            ("off", "Off"),
+            ("minimal", "Minimal"),
+            ("low", "Low"),
+            ("medium", "Medium"),
+            ("high", "High"),
+            ("xhigh", "Xhigh"),
+            ("max", "Max"),
+        ] {
+            source.resource.settings.local = Some(
+                crate::panel::tests::decode_agent_selection(json!({
+                    "sessionId":"session-probe", "thinkingLevel":wire
+                }))
+                .unwrap(),
+            );
+            source.resource.settings.levels = vec![ThinkingLevel::from(wire)];
+            source.publish(&resource, cx);
+            activate(&panel, true, cx);
+            paint(&panel, cx);
+            cx.update(|window, _| {
+                assert_eq!(window.find("session-thinking-value").label(), Some(label))
+            });
+        }
     }
 }
 

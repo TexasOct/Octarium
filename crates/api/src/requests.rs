@@ -69,6 +69,11 @@ impl<T: Clone> RequestHandle<T> {
     pub fn id(&self) -> &RequestId {
         &self.id
     }
+    /// Observe this admitted operation without waiting.
+    ///
+    /// `Err(Busy)` is observation lock contention; retry the same handle.
+    /// `Ok(RequestPoll::Ready(Err(Busy)))` is a terminal operation outcome and
+    /// must not be resubmitted as a fresh mutation.
     pub fn try_poll(&self) -> Result<RequestPoll<T>, BackendError> {
         let state = self.shared.state.try_lock().map_err(lock_error)?;
         Ok(match &state.result {

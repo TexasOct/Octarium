@@ -8,7 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use octarium_acp::{agent, protocol::AcpAgentConfig};
+#[path = "support/registration.rs"]
+mod agent;
+use octarium_acp::protocol::AcpAgentConfig;
 use octarium_agent_protocol::*;
 use octarium_domain::{
     ConversationState, SessionId,

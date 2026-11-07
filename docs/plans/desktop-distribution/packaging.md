@@ -38,8 +38,9 @@ python3 -m unittest discover -s packaging -p 'test_*.py' -v
 python3 packaging/distribute.py
 ```
 
-The command executes `cargo build --profile dist --locked --bin octarium-ui`, derives the
-version from Cargo.toml, and stages only explicitly named build inputs. No home
+The command builds `octarium-ui`, `octarium-daemon` and `octarium-supervisor`
+from their explicit packages with `--profile dist --locked`, uses Cargo-reported
+artifact paths, derives the version from Cargo.toml, and stages only named inputs. No home
 folders, credentials, sessions, external Pi or plugins are copied. Outputs are fixed
 under `target/distribution/octarium-only/{darwin-arm64,linux-x64}`. Existing stage
 directories cause failure; archive or remove that **specific generated directory**
@@ -56,7 +57,9 @@ from locked Rust sources but installers are not promised byte-for-byte reproduci
 (signatures, filesystem metadata and DMG/AppImage tools can include timestamps).
 
 macOS produces `Octarium.app` and `Octarium-<version>-macos-arm64-unsigned.dmg`.
-Its executable is `Contents/MacOS/octarium-ui`; there is **no runtime directory**.
+Its executables are `Contents/MacOS/octarium-ui`, `octarium-daemon` and
+`octarium-supervisor`; there is **no bundled agent runtime directory**.
+All three executables participate in signing and layout verification.
 The unsigned label means an ad-hoc signature for internal use, not Developer ID
 or Gatekeeper approval. Bundle identifier `dev.octarium.ui` is provisional; the app
 currently uses the platform's generic app icon. The declared macOS 13 floor is a
@@ -64,13 +67,14 @@ candidate, not oldest-OS validation. A signing identity and final publisher/icon
 must be confirmed before public distribution.
 
 Linux produces `Octarium-<version>-linux-x86_64.deb` and `.AppImage`. DEB installs the
-real binary at `/usr/lib/octarium-ui/octarium-ui`, relative symlink at
+three executables at `/usr/lib/octarium-ui/{octarium-ui,octarium-daemon,octarium-supervisor}`, a relative UI symlink at
 `/usr/bin/octarium-ui`, desktop entry and scalable icon under `/usr/share`. AppImage
 uses the same private executable location inside a relocatable AppDir; AppRun
 preserves argv, spaces and the desktop process environment. Neither format supplies
 Node/Pi. `dpkg-shlibdeps` derives linked dependencies from the actual native build;
 explicit graphics/font dependencies cover common dynamically loaded libraries.
-`ldd.txt` records link inspection and missing libraries fail the build. AppImage
+`ldd.txt` records link inspection of all three executables and missing libraries
+fail the build; `dpkg-shlibdeps` includes each companion. AppImage
 currently relies on the Ubuntu 24.04 graphics/library baseline rather than bundling
 a cross-distribution system library set. Test each advertised distribution separately.
 

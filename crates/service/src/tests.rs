@@ -93,6 +93,7 @@ fn exact_progress(
 mod attached_initialization;
 mod backend_operations;
 mod catalog_history;
+mod close_ownership;
 mod controller_settings;
 mod editor_observation;
 mod exact_release;
@@ -378,11 +379,13 @@ impl RuntimeAdapter for FakeRuntime {
             Ok(self.next_generation)
         })()
         .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
-        .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
-            detail: error.to_string(),
-            phase: "unknown",
-            reason: "unknown",
-        })
+        .map_err(
+            |error| octarium_agent_protocol::AgentStartError::Transport {
+                detail: error.to_string(),
+                phase: "unknown",
+                reason: "unknown",
+            },
+        )
     }
 
     fn send(
@@ -616,7 +619,7 @@ fn harness_with_catalog_policy(
         discovery,
         preview,
         catalog,
-        Arc::new(octarium_pi::agent::PiAgent),
+        Arc::new(octarium_pi::test_support::FixtureProfile),
     )
 }
 

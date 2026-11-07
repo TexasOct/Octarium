@@ -1,63 +1,49 @@
-//! Explicit connection discovers session-only settings without submitting a draft.
+//! Explicit backend-advertised connection/read actions never consume a draft.
 use gpui_kit::{Context, IntoElement as _, component::Disableable as _};
-use octarium_api::{Command, CommandResult, ErrorCode, commands::SettingsIntent};
+use octarium_api::{
+    Command, CommandResult,
+    snapshots::{SettingAction, SettingConnection},
+};
 
 use super::super::SessionPanel;
-use crate::{i18n::message::MessageId, resource::ClosePhase};
+use crate::i18n::message::MessageId;
 
 impl SessionPanel {
     pub(in crate::panel) fn render_settings_connection(
         &self,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let resource = self.resource.read(cx);
-        let attached = resource.runtime_generation().is_some();
-        let settings = resource.settings();
-        let failed = settings.and_then(|settings| settings.failure.as_ref());
-        let pending = self.settings_connect_pending
-            || settings.is_some_and(|settings| settings.pending || settings.operation.is_some())
-            || (attached && failed.is_none());
-        let disabled = pending
-            || if attached {
-                self.settings_sink.is_none()
-            } else {
-                self.completion_backend.is_none()
-            }
-            || resource.transition_prepared()
-            || !matches!(resource.close_phase(), ClosePhase::Open);
-        let detail = failed.map_or_else(
-            || self.text(MessageId::SessionSettingsConnectHint),
-            |error| {
-                self.text(match error.code {
-                    ErrorCode::SynchronizationFailed => MessageId::SessionSettingsSyncFailed,
-                    ErrorCode::UnknownOutcome => MessageId::SessionSettingsUnknownOutcome,
-                    ErrorCode::Rejected => MessageId::SessionSettingsRejected,
-                    _ => MessageId::SessionSettingsReadFailed,
-                })
-            },
-        );
+        let Some(control) = self
+            .resource
+            .read(cx)
+            .settings()
+            .and_then(|settings| settings.controls.connect.clone())
+        else {
+            return gpui_kit::div().into_any_element();
+        };
+        let loading = self.settings_connect_pending || control.loading;
+        let label = if loading {
+            MessageId::SessionSettingsConnecting
+        } else if matches!(&control.action, SettingAction::EnsureRuntime { .. }) {
+            MessageId::SessionSettingsConnect
+        } else {
+            MessageId::SessionSettingsRetry
+        };
         octarium_component::controls::quiet_action("session-settings-connect")
             .track_focus(
                 self.settings_toolbar
                     .focus(super::toolbar::Control::Connect),
             )
             .compact()
-            .label(self.text(if pending {
-                MessageId::SessionSettingsConnecting
-            } else if attached {
-                MessageId::SessionSettingsRetry
-            } else {
-                MessageId::SessionSettingsConnect
-            }))
-            .tooltip(detail)
-            .disabled(disabled)
-            .on_click(cx.listener(|panel, _, _, cx| {
-                if panel.resource.read(cx).runtime_generation().is_some() {
-                    panel.retry_connected_settings(cx);
-                } else {
-                    panel.connect_settings(cx);
-                }
-            }))
+            .label(self.text(label))
+            .tooltip(
+                control
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| self.text(MessageId::SessionSettingsConnectHint)),
+            )
+            .disabled(!self.connection_enabled(&control, cx))
+            .on_click(cx.listener(|panel, _, _, cx| panel.run_connection_action(true, cx)))
             .into_any_element()
     }
 
@@ -65,72 +51,64 @@ impl SessionPanel {
         &self,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let resource = self.resource.read(cx);
-        let Some(settings) = resource.settings() else {
+        let Some(control) = self
+            .resource
+            .read(cx)
+            .settings()
+            .and_then(|settings| settings.controls.retry.clone())
+        else {
             return gpui_kit::div().into_any_element();
         };
-        if !settings.session_settings_required || settings.confirmed_lease.is_none() {
-            return gpui_kit::div().into_any_element();
-        }
-        let Some(error) = settings.failure.as_ref() else {
-            return gpui_kit::div().into_any_element();
-        };
-        let detail = self.text(match error.code {
-            ErrorCode::SynchronizationFailed => MessageId::SessionSettingsSyncFailed,
-            ErrorCode::UnknownOutcome => MessageId::SessionSettingsUnknownOutcome,
-            ErrorCode::Rejected => MessageId::SessionSettingsRejected,
-            _ => MessageId::SessionSettingsReadFailed,
-        });
         octarium_component::controls::quiet_action("session-settings-retry")
             .track_focus(self.settings_toolbar.focus(super::toolbar::Control::Retry))
             .compact()
             .label(self.text(MessageId::SessionSettingsRetry))
-            .tooltip(detail)
-            .disabled(
-                settings.operation.is_some()
-                    || settings.pending
-                    || self.settings_sink.is_none()
-                    || resource.transition_prepared()
-                    || !matches!(resource.close_phase(), ClosePhase::Open),
-            )
-            .on_click(cx.listener(|panel, _, _, cx| panel.retry_connected_settings(cx)))
+            .tooltip(control.error.clone().unwrap_or_default())
+            .disabled(!self.connection_enabled(&control, cx))
+            .on_click(cx.listener(|panel, _, _, cx| panel.run_connection_action(false, cx)))
             .into_any_element()
     }
 
-    fn retry_connected_settings(&self, cx: &mut Context<Self>) {
-        let resource = self.resource.read(cx);
-        if resource.runtime_generation().is_none()
-            || resource.transition_prepared()
-            || !matches!(resource.close_phase(), ClosePhase::Open)
-            || !resource.settings().is_some_and(|settings| {
-                settings.session_settings_required
-                    && settings.operation.is_none()
-                    && !settings.pending
-                    && settings.failure.is_some()
-            })
-        {
-            return;
-        }
-        // Retry is a read, never a replay of the uncertain mutation. The
-        // Backend retains uncertainty if this adapter cannot refresh authority.
-        self.send_setting_intent(SettingsIntent::Retry, cx);
+    fn connection_enabled(&self, control: &SettingConnection, cx: &gpui_kit::App) -> bool {
+        control.enabled
+            && !control.loading
+            && !self.settings_connect_pending
+            && self.settings_eligible(cx)
+            && match &control.action {
+                SettingAction::Settings(_) => self.settings_sink.is_some(),
+                SettingAction::EnsureRuntime { .. } => self.completion_backend.is_some(),
+                _ => false,
+            }
     }
 
-    fn connect_settings(&mut self, cx: &mut Context<Self>) {
-        let resource = self.resource.read(cx);
-        if self.settings_connect_pending
-            || resource.runtime_generation().is_some()
-            || resource.transition_prepared()
-            || !matches!(resource.close_phase(), ClosePhase::Open)
-            || !resource
-                .settings()
-                .is_some_and(|settings| settings.session_settings_required)
-        {
-            return;
-        }
-        let Some((backend, session)) = self.completion_backend.clone() else {
+    fn run_connection_action(&mut self, connect: bool, cx: &mut Context<Self>) {
+        let Some(control) = self.resource.read(cx).settings().and_then(|settings| {
+            if connect {
+                settings.controls.connect.clone()
+            } else {
+                settings.controls.retry.clone()
+            }
+        }) else {
             return;
         };
+        if !self.connection_enabled(&control, cx) {
+            return;
+        }
+        let session = match control.action {
+            // Retry is the advertised read, never a replay of an uncertain mutation.
+            SettingAction::Settings(intent) => {
+                self.send_setting_intent(intent, cx);
+                return;
+            }
+            SettingAction::EnsureRuntime { session } => session,
+            _ => return,
+        };
+        let Some((backend, owned_session)) = self.completion_backend.clone() else {
+            return;
+        };
+        if owned_session != session {
+            return;
+        }
         let service = backend.identity();
         let resource = self.resource.entity_id();
         let handle = match backend.command(Command::EnsureSessionRuntime {
@@ -144,8 +122,7 @@ impl SessionPanel {
         };
         self.settings_connect_pending = true;
         cx.notify();
-        // Await the original Backend completion. Dropping this observer never
-        // retries startup, cancels ownership or consumes any draft payload.
+        // Observe only the original completion; never resubmit after uncertainty.
         cx.spawn(async move |weak, cx| {
             let result = handle.completed().await;
             let _ = weak.update(cx, |panel, cx| {

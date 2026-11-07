@@ -1,5 +1,7 @@
 #![cfg(unix)]
-//! Actual public Backend composition using only the Codex registration seam.
+//! Actual public Backend composition using a test-only Codex registration.
+#[path = "support/registration.rs"]
+mod registration;
 use std::{
     os::unix::fs::PermissionsExt as _,
     time::{Duration, Instant},
@@ -67,7 +69,10 @@ fn assert_backend_first_send(mode: &str) {
     );
     state.snapshots.insert(
         workspace.clone(),
-        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(workspace.clone(), &root),
+        octarium_store::workspaces::dock::WorkspaceSnapshot::for_workspace(
+            workspace.clone(),
+            &root,
+        ),
     );
     let store = UiMetadataStore::new(directory.path().join("metadata.json"));
     store.save(&state).unwrap();
@@ -87,14 +92,16 @@ fn assert_backend_first_send(mode: &str) {
     )
     .unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let registration = octarium_codex::registration(CodexConfig::new(launcher));
+    let registration = registration::registration(CodexConfig::new(launcher));
     assert_eq!(registration.profile.identity().key.as_str(), "codex");
     let mut registry = octarium_agent_protocol::AgentRegistry::new();
     registry.register(registration).unwrap();
     assert_eq!(registry.len(), 1, "no Pi implementation is composed");
-    let dependencies =
-        RuntimeDependencies::from_registry(registry, octarium_agent_protocol::AgentKey::new("codex"))
-            .unwrap();
+    let dependencies = RuntimeDependencies::from_registry(
+        registry,
+        octarium_agent_protocol::AgentKey::new("codex"),
+    )
+    .unwrap();
     let mut host = LocalBackendHost::open_with_runtime_dependencies(
         &store,
         &drafts,

@@ -42,7 +42,7 @@ pub struct PreparedAgent {
 impl PreparedAgent {
     /// Runs off the foreground thread. Never modifies user or project configuration.
     pub fn prepare(kind: TerminalAgentKind, helper: &Path) -> Result<Self, String> {
-        Self::prepare_with(kind, helper, None)
+        Self::prepare_with(kind, helper, None, &|| false)
     }
 
     /// Prepare an observed launch that resumes a native session.
@@ -54,18 +54,30 @@ impl PreparedAgent {
         helper: &Path,
         resume: TerminalAgentResume,
     ) -> Result<Self, String> {
-        Self::prepare_with(kind, helper, Some(resume))
+        Self::prepare_with(kind, helper, Some(resume), &|| false)
     }
 
     /// Workspace-bound fresh launch. Native identity updates become opaque durable locators.
     pub fn prepare_in(kind: TerminalAgentKind, helper: &Path, root: &Path) -> Result<Self, String> {
-        let mut prepared = Self::prepare(kind, helper)?;
+        Self::prepare_in_cancellable(kind, helper, root, &|| false)
+    }
+    /// Workspace-bound preparation with cooperative cancellation, including the
+    /// version subprocess. Cancellation kills and reaps the owned probe before
+    /// returning and never starts the interactive agent.
+    pub fn prepare_in_cancellable(
+        kind: TerminalAgentKind,
+        helper: &Path,
+        root: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
+        let mut prepared = Self::prepare_with(kind, helper, None, cancelled)?;
         prepared.restore_context = Some(restore::Context::capture(
             kind,
             prepared.executable(),
             root,
         )?);
         prepared.receiver.enable_resume();
+        check_cancelled(cancelled)?;
         Ok(prepared)
     }
 
@@ -75,6 +87,17 @@ impl PreparedAgent {
         helper: &Path,
         root: &Path,
     ) -> Result<Self, String> {
+        Self::restore_cancellable(saved, helper, root, &|| false)
+    }
+    /// Exact restoration with the same cancellation and subprocess custody as a
+    /// fresh workspace launch; cancellation never falls back to a fresh session.
+    pub fn restore_cancellable(
+        saved: &octarium_api::terminal_agents::TerminalAgentRestore,
+        helper: &Path,
+        root: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
+        check_cancelled(cancelled)?;
         let kind = saved
             .kind()
             .ok_or("unsupported terminal agent restore kind or version")?;
@@ -85,7 +108,7 @@ impl PreparedAgent {
         }
         context.validate_environment()?;
         let target = adapter(kind).resume_target(&session)?;
-        let mut prepared = Self::prepare_program_with(kind, executable, helper, None)?;
+        let mut prepared = Self::prepare_program_with(kind, executable, helper, None, cancelled)?;
         if !prepared.supported {
             return Err(
                 "this agent version cannot safely restore an observed terminal session".into(),
@@ -100,13 +123,15 @@ impl PreparedAgent {
             &mut prepared.arguments,
             &mut prepared.environment,
         )?;
-        prepared
-            .environment
-            .push(("OCTARIUM_RESUME_SESSION_ID".into(), session.id.clone().into()));
+        prepared.environment.push((
+            "OCTARIUM_RESUME_SESSION_ID".into(),
+            session.id.clone().into(),
+        ));
         prepared.environment.extend(context.environment());
         prepared.restore_context = Some(context);
         prepared.receiver.expect_resume(session.id);
         prepared.receiver.watch_resume_name(session.file.as_deref());
+        check_cancelled(cancelled)?;
         Ok(prepared)
     }
 
@@ -114,9 +139,11 @@ impl PreparedAgent {
         kind: TerminalAgentKind,
         helper: &Path,
         resume: Option<TerminalAgentResume>,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
+        check_cancelled(cancelled)?;
         let executable = resolve(&adapter(kind).program())?;
-        Self::prepare_program_with(kind, executable, helper, resume.as_ref())
+        Self::prepare_program_with(kind, executable, helper, resume.as_ref(), cancelled)
     }
 
     #[cfg(test)]
@@ -125,7 +152,7 @@ impl PreparedAgent {
         executable: PathBuf,
         helper: &Path,
     ) -> Result<Self, String> {
-        Self::prepare_program_with(kind, executable, helper, None)
+        Self::prepare_program_with(kind, executable, helper, None, &|| false)
     }
 
     fn prepare_program_with(
@@ -133,7 +160,9 @@ impl PreparedAgent {
         executable: PathBuf,
         helper: &Path,
         resume: Option<&TerminalAgentResume>,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
+        check_cancelled(cancelled)?;
         let behavior = adapter(kind);
         let directory = tempfile::Builder::new()
             .prefix("octarium-agent-")
@@ -142,7 +171,7 @@ impl PreparedAgent {
         let socket = directory.path().join("events");
         let token = random_hex()?;
         let receiver = hooks::Receiver::bind(&socket, token.clone(), kind)?;
-        let version = probe_version(&executable, directory.path())?;
+        let version = probe_version(&executable, directory.path(), cancelled)?;
         let supported = behavior.version_supported(&version);
         let mut arguments = Vec::new();
         let mut environment = Vec::new();
@@ -160,6 +189,7 @@ impl PreparedAgent {
         if let Some(resume) = resume {
             arguments.extend(behavior.resume_arguments(resume)?);
         }
+        check_cancelled(cancelled)?;
         Ok(Self {
             executable,
             arguments,
@@ -269,7 +299,21 @@ fn executable_file(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
-fn probe_version(executable: &Path, directory: &Path) -> Result<String, String> {
+fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        Err("terminal agent preparation cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn probe_version(
+    executable: &Path,
+    directory: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<String, String> {
+    use std::os::unix::process::CommandExt as _;
+    check_cancelled(cancelled)?;
     let path = directory.join("version");
     let output = fs::File::create(&path).map_err(|e| e.to_string())?;
     let mut child = Command::new(executable)
@@ -277,9 +321,10 @@ fn probe_version(executable: &Path, directory: &Path) -> Result<String, String> 
         .stdin(Stdio::null())
         .stdout(output)
         .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
         .map_err(|e| e.to_string())?;
-    wait_for_version_probe(&mut child, VERSION_PROBE_TIMEOUT)?;
+    wait_for_version_probe_cancellable(&mut child, VERSION_PROBE_TIMEOUT, cancelled, true)?;
     let mut version = String::new();
     fs::File::open(path)
         .map_err(|e| e.to_string())?
@@ -289,20 +334,61 @@ fn probe_version(executable: &Path, directory: &Path) -> Result<String, String> 
     Ok(version)
 }
 
+#[cfg(test)]
 fn wait_for_version_probe(
     child: &mut std::process::Child,
     timeout: Duration,
 ) -> Result<(), String> {
+    wait_for_version_probe_cancellable(child, timeout, &|| false, false)
+}
+
+fn wait_for_version_probe_cancellable(
+    child: &mut std::process::Child,
+    timeout: Duration,
+    cancelled: &dyn Fn() -> bool,
+    private_group: bool,
+) -> Result<(), String> {
+    // This guard also covers unwinding from the caller's cancellation callback.
+    // Only probes created with process_group(0) may signal the owned group.
+    struct Probe<'a> {
+        child: &'a mut std::process::Child,
+        private_group: bool,
+        finished: bool,
+    }
+    impl Drop for Probe<'_> {
+        fn drop(&mut self) {
+            if !self.finished {
+                if self.private_group
+                    && let Ok(pid) = i32::try_from(self.child.id())
+                {
+                    unsafe {
+                        libc::kill(-pid, libc::SIGKILL);
+                    }
+                }
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
+        }
+    }
+    let mut probe = Probe {
+        child,
+        private_group,
+        finished: false,
+    };
     let deadline = Instant::now() + timeout;
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return Ok(()),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("agent version probe failed or timed out".into());
+        check_cancelled(cancelled)?;
+        match probe.child.try_wait() {
+            Ok(Some(status)) => {
+                probe.finished = true;
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err("agent version probe failed or timed out".into())
+                };
             }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            _ => return Err("agent version probe failed or timed out".into()),
         }
     }
 }
@@ -370,6 +456,53 @@ mod tests {
         assert!(prepared.supported());
     }
 
+    #[test]
+    fn cancellation_and_callback_unwind_reap_the_owned_probe() {
+        for unwind in [false, true] {
+            let mut child = Command::new("/bin/sleep")
+                .arg("30")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pid = child.id() as libc::pid_t;
+            let start = Instant::now();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                wait_for_version_probe_cancellable(
+                    &mut child,
+                    Duration::from_secs(15),
+                    &|| {
+                        if start.elapsed() >= Duration::from_millis(30) {
+                            assert!(!unwind, "fixture cancellation callback panic");
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    false,
+                )
+            }));
+            if unwind {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(
+                    result.unwrap().unwrap_err(),
+                    "terminal agent preparation cancelled"
+                );
+            }
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(
+                child.try_wait().unwrap().is_some(),
+                "cancelled probe reaped"
+            );
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+        }
+    }
     #[test]
     fn expired_version_probe_is_killed_and_reaped() {
         let mut child = Command::new("/bin/sleep")
@@ -496,6 +629,7 @@ mod tests {
             version_script(root.path(), "codex-cli 0.166.0"),
             helper,
             Some(&TerminalAgentResume::Session("thread-1".into())),
+            &|| false,
         )
         .unwrap();
         assert!(codex.arguments().iter().any(|arg| arg == "-c"));
@@ -516,6 +650,7 @@ mod tests {
             version_script(root.path(), "2.1.316 (Claude Code)"),
             helper,
             Some(&TerminalAgentResume::Session("claude-1".into())),
+            &|| false,
         )
         .unwrap();
         assert_eq!(
@@ -535,6 +670,7 @@ mod tests {
             version_script(root.path(), "1.4.0"),
             helper,
             Some(&TerminalAgentResume::Last),
+            &|| false,
         )
         .unwrap();
         assert_eq!(pi.arguments().last().unwrap(), "--continue");
@@ -549,6 +685,7 @@ mod tests {
             version_script(root.path(), "0.84.3"),
             helper,
             Some(&TerminalAgentResume::Last),
+            &|| false,
         )
         .unwrap();
         assert!(!pi.supported());

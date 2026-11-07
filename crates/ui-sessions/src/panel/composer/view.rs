@@ -59,20 +59,11 @@ impl SessionPanel {
         );
         let controls = resource
             .settings()
-            .map_or_else(Default::default, |settings| {
-                super::super::settings::settings_controls(
-                    settings,
-                    resource
-                        .snapshot()
-                        .and_then(|snapshot| snapshot.input_capabilities),
-                )
-            });
+            .map(|settings| settings.controls.clone())
+            .unwrap_or_default();
         use super::super::settings::toolbar::Control;
         let mut children = Vec::new();
-        if resource
-            .settings()
-            .is_some_and(|settings| !settings.agents.is_empty())
-        {
+        if controls.agent.is_some() {
             children.push((
                 Some(Control::Agent),
                 div()
@@ -83,10 +74,10 @@ impl SessionPanel {
                     .into_any_element(),
             ));
         }
-        if controls.connect {
+        if controls.connect.is_some() {
             children.push((Some(Control::Connect), self.render_settings_connection(cx)));
         }
-        if controls.model {
+        if controls.model.is_some() {
             children.push((
                 Some(Control::Model),
                 div()
@@ -97,7 +88,7 @@ impl SessionPanel {
                     .into_any_element(),
             ));
         }
-        if controls.model && controls.thinking {
+        if controls.model.is_some() && controls.thinking.is_some() {
             children.push((
                 None,
                 div()
@@ -110,7 +101,7 @@ impl SessionPanel {
                     .into_any_element(),
             ));
         }
-        if controls.thinking {
+        if controls.thinking.is_some() {
             children.push((
                 Some(Control::Thinking),
                 div()
@@ -121,7 +112,7 @@ impl SessionPanel {
                     .into_any_element(),
             ));
         }
-        if controls.options {
+        if controls.options.is_some() {
             children.push((
                 Some(Control::Options),
                 div()
@@ -132,7 +123,7 @@ impl SessionPanel {
                     .into_any_element(),
             ));
         }
-        if controls.retry {
+        if controls.retry.is_some() && controls.connect.is_none() {
             children.push((Some(Control::Retry), self.render_settings_failure(cx)));
         }
         let settings = self.settings_toolbar.render(children, window);

@@ -126,7 +126,10 @@ fn failed_turn_remains_failed_after_settlement_even_without_an_active_message() 
     for event in events {
         conversation.apply(event);
     }
-    assert_eq!(conversation.phase, octarium_domain::ConversationPhase::Failed);
+    assert_eq!(
+        conversation.phase,
+        octarium_domain::ConversationPhase::Failed
+    );
 }
 
 #[test]

@@ -54,9 +54,13 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Core | `octarium-telemetry` | [Safe event state, request context and capture verification](../../crates/telemetry/README.md) |
 | Core | `octarium-i18n` | [Typed copy and Fluent catalogs](../../crates/i18n/README.md) |
 | Core | `octarium-logging` | [Safe events, client storage, diagnostics and health](../../crates/logging/README.md) |
+| Core | `octarium-paths` | [Shared `~/.octarium` data, session, runtime and log defaults](../../crates/paths/README.md) |
 | Core | `octarium-test-support` | [Shared headless and opt-in UI fixtures](../../crates/test-support/README.md) |
-| [Daemon](https://github.com/) | `octarium-daemon` | [Local backend socket, opening handshake and keepalive](../../apps/octarium-daemon/README.md) |
-| [Desktop composition](desktop/README.md) | `octarium-desktop` | [Executable, native adapters and launch composition](../../apps/octarium-desktop/README.md) |
+| Core | `octarium-daemon-manager` | [Unified lifecycle port, captured local profiles, backend binding and local supervision](../../crates/daemon-manager/README.md) |
+| [Supervisor](../../apps/octarium-supervisor/README.md) | `octarium-supervisor` | [UI-independent local process owner and bounded diagnostics/recovery](../../apps/octarium-supervisor/README.md) |
+| [Daemon](../../apps/octarium-daemon/README.md) | `octarium-daemon` | [Local backend socket, business dispatch, workspace ownership and built-in agents](../../apps/octarium-daemon/README.md) |
+| [Client composition](desktop/README.md) | `octarium-client` | [Native UI, client-only state, headless IPC and remote workspace lifecycle](../../apps/octarium-client/README.md) |
+| Core | `octarium-wire` | [Typed daemon/client business DTOs and validation](../../crates/wire/README.md) |
 | Desktop | `octarium-ui-app` | [Application ownership, startup, workspaces and shutdown](../../crates/ui-app/README.md) |
 | Desktop | `octarium-ui-shell` | [Shell slots, chrome, drawers and notices](../../crates/ui-shell/README.md) |
 | Desktop | `octarium-ui-workspace` | [Navigation, Dock hosting and layout restoration](../../crates/ui-workspace/README.md) |
@@ -74,7 +78,7 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Surfaces | `octarium-ui-text` | [Literal text, Markdown, selection and Copy](../../crates/ui-text/README.md) |
 
 Package names come from each linked manifest. In particular, the executable's
-package is `octarium-desktop` and its binary is `octarium-ui`; the `ui-component`
+package is `octarium-client` and its binary is `octarium-ui`; the `ui-component`
 directory contains package `octarium-component`.
 
 ## Route by task
@@ -83,20 +87,20 @@ directory contains package `octarium-component`.
 | --- | --- | --- |
 | Add or change a typed Backend operation | [API](../../crates/api/README.md) | [Service state machine](../../crates/service/README.md), then the consuming feature |
 | Change prompt delivery, queue control, extension replies or session close | [Session client](../../crates/ui-sessions/README.md) | [Service typed worker](../../crates/service/README.md#module-routes) and its operation-specific contracts |
-| Change agent selection or neutral ports | [Agent contract](../../crates/agent-protocol/README.md) | [Desktop registration](../../apps/octarium-desktop/src/agents/registration.rs), [Host composition](../../crates/host/README.md#rules) |
+| Change agent selection or neutral ports | [Agent contract](../../crates/agent-protocol/README.md) | [Daemon product registration](../../apps/octarium-daemon/src/agents.rs), [Host composition](../../crates/host/README.md#rules) |
 | Change terminal agent hooks, extension or official mark | [Terminal agents](../../crates/terminal-agents/README.md) | [API observation model](../../crates/api/README.md), [Terminal UI](../../crates/ui-terminal/README.md) |
 | Decode Pi events or read saved history | [Pi](../../crates/pi/README.md) | [Domain projection](../../crates/domain/README.md), [Retained history](../../crates/sessions/README.md#module-routes) |
 | Change subagent tree, child transcript or steer behavior | [Subagents](../../crates/ui-subagents/README.md) | [Session inspection](../../crates/ui-sessions/README.md), [Retained inspection and history](../../crates/sessions/README.md#module-routes) |
 | Change message layout, Markdown, selection or scrolling | [Message](../../crates/ui-message/README.md) | [Text rendering](../../crates/ui-text/README.md), then the main/child host adapter |
-| Change startup, workspace selection, persistence close or application shutdown | [Application](../../crates/ui-app/README.md) | [Desktop adapters](../../apps/octarium-desktop/README.md), [Host construction](../../crates/host/README.md) |
+| Change startup, workspace selection, persistence close or application shutdown | [Application](../../crates/ui-app/README.md) | [Daemon manager](../../crates/daemon-manager/README.md), [Client adapters](../../apps/octarium-client/README.md), [Daemon ownership](../../apps/octarium-daemon/README.md) |
 | Add a page or change Dock identity, snapshot or close fencing | [Framework](../../crates/ui-framework/README.md) | [Workspace](../../crates/ui-workspace/README.md), then the feature's host adapter |
 | Change shared UI appearance or repeated controls | [Theme](../../crates/ui-theme/README.md), [components](../../crates/ui-component/README.md) | [UI style system](../spec/ui/ui-style-system.md) and the affected consumer |
 | Change file/editor operations or syntax preferences | [Files](../../crates/ui-files/README.md) | [Syntax](../../crates/ui-syntax/README.md), [Settings](../../crates/ui-settings/README.md), [Store files and workspaces](../../crates/store/README.md) |
-| Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Desktop adapters](../../apps/octarium-desktop/README.md), [Desktop PTY ownership](../../apps/octarium-desktop/src/workspaces/terminal.rs) |
+| Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Client terminal rendering](../../apps/octarium-client/README.md), [Daemon PTY ownership](../../apps/octarium-daemon/src/backend/pty.rs) |
 | Change localized copy or locale selection | [i18n](../../crates/i18n/README.md) | [Settings](../../crates/ui-settings/README.md), then the owning view |
 | Add shared test helpers or check architectural boundaries | [Test support](../../crates/test-support/README.md) | [Framework architecture tests](../../crates/ui-framework/README.md), [test organization](../spec/engineering/testing-guidelines.md) |
 | Change safe logging, retention, diagnostics or AI log analysis | [Logging](../../crates/logging/README.md) | [Archived integration record](../../.archive/unified-client-logging/implementation.md) and [acceptance scope](../../.archive/unified-client-logging/archive-note.md); application emitters are installed, logging-only acceptance does not certify whole-product/native gates |
-| Package or release the desktop app | [Desktop executable](../../apps/octarium-desktop/README.md) | [Packaging runbook](../plans/desktop-distribution/packaging.md), [macOS release setup](../plans/desktop-distribution/macos-release.md) |
+| Package or release the desktop app | [Client, daemon and supervisor executables](../../apps/octarium-client/README.md) | [Packaging runbook](../plans/desktop-distribution/packaging.md), [macOS release setup](../plans/desktop-distribution/macos-release.md) |
 
 ## Norms to load for a change
 

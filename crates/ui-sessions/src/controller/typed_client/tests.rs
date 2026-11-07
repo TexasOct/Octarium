@@ -139,6 +139,57 @@ fn coalesced_fresh_stop_keeps_each_request_and_the_first_operation() {
 }
 
 #[test]
+fn remote_queue_item_observer_keeps_the_stable_backend_operation() {
+    let backend = CommandBackend::new(8);
+    let mut client = backend.client();
+    let lease = backend.lease("one", 41);
+    let operation = RequestId {
+        service: backend.identity(),
+        sequence: 19,
+    };
+    let item = octarium_api::identity::QueueItemId::new(
+        lease.clone(),
+        std::num::NonZeroU64::new(1).unwrap(),
+    );
+    for wrong_observer in [false, true] {
+        let request = client
+            .command(Command::ChangeQueueItem {
+                lease: lease.clone(),
+                item: item.clone(),
+                action: octarium_api::commands::QueueItemAction::Delete,
+            })
+            .unwrap();
+        let mut observer = request.clone();
+        if wrong_observer {
+            observer.sequence += 1;
+        }
+        backend
+            .next()
+            .completion
+            .complete(Ok(CommandResult::QueueItemChanged(
+                octarium_api::commands::QueueItemReceipt {
+                    request: observer,
+                    operation: operation.clone(),
+                    lease: lease.clone(),
+                    item: item.clone(),
+                    action: octarium_api::commands::QueueItemAction::Delete,
+                    disposition: octarium_api::commands::QueueItemDisposition::Applied,
+                    recovery: Vec::new(),
+                    error: None,
+                },
+            )))
+            .unwrap();
+        assert!(client.poll_commands(8));
+        let outcome = client.take_command().unwrap();
+        assert_eq!(outcome.result.is_ok(), !wrong_observer);
+        if let Ok(CommandResult::QueueItemChanged(receipt)) = outcome.result {
+            assert_eq!(receipt.operation, operation);
+            assert_eq!(receipt.request, request);
+        }
+    }
+}
+
+#[test]
 fn fresh_opening_discards_old_lookahead_and_retains_the_original_command() {
     let backend = CommandBackend::new(4);
     let mut client = backend.client();
@@ -194,8 +245,13 @@ pub(crate) struct CommandBackend {
     query_receiver: Mutex<RequestReceiver<Query, QueryResult>>,
     original_commands: Mutex<std::collections::HashMap<RequestId, Completion<CommandResult>>>,
     close_preparations: Mutex<std::collections::HashSet<RequestId>>,
-    pub(in crate::controller) close_cancellations:
-        Mutex<Vec<(RequestId, octarium_api::requests::RequestPhase, Cancellation)>>,
+    pub(in crate::controller) close_cancellations: Mutex<
+        Vec<(
+            RequestId,
+            octarium_api::requests::RequestPhase,
+            Cancellation,
+        )>,
+    >,
     pub(in crate::controller) admitted: AtomicUsize,
     busy_bootstrap: AtomicBool,
     permission_consumer: octarium_domain::session::permission::PermissionConsumer,
@@ -332,6 +388,14 @@ impl CommandBackend {
             .unwrap();
     }
 
+    pub(in crate::controller) fn publish_event(&self, event: BackendEvent) {
+        self.hub.publish(|_| event).unwrap();
+    }
+
+    pub(in crate::controller) fn close_observations(&self) {
+        self.hub.close().unwrap();
+    }
+
     pub(crate) fn publish_session(
         &self,
         summary: crate::domain::SessionSummary,
@@ -426,8 +490,10 @@ impl Backend for CommandBackend {
         &self,
         target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
-    {
+    ) -> Result<
+        octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        BackendError,
+    > {
         crate::pi::protocol::subagents::observation::new_steer_request(target, text)
             .map_err(|message| BackendError::new(ErrorCode::InvalidInput, message))
     }
