@@ -10,8 +10,6 @@ fn parser_replies_do_not_consume_foreground_input_capacity() {
     let state = Arc::new(State {
         logger: None,
         log_context: Default::default(),
-        #[cfg(feature = "legacy-test-support")]
-        io_failure_logged: AtomicBool::new(false),
         cleanup_logged: AtomicBool::new(false),
         dirty: AtomicBool::new(false),
         closing: AtomicBool::new(false),

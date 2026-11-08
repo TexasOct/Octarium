@@ -15,8 +15,20 @@ pub(super) struct PendingRuntimeIntent {
 
 struct RuntimeIntentObserver {
     completion: CommandCompletion,
-    rename: Option<String>,
+    continuation: RuntimeContinuation,
     deadline: Option<std::time::Instant>,
+}
+
+enum RuntimeContinuation {
+    Connect,
+    Rename(String),
+    DiscoverCommands,
+}
+
+impl RuntimeContinuation {
+    fn requires_reads(&self) -> bool {
+        matches!(self, Self::Rename(_))
+    }
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -51,13 +63,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .runtime_intents
             .values_mut()
             .flat_map(|slot| &mut slot.observers)
-            .find(|observer| observer.completion.id() == request && observer.rename.is_some())
+            .find(|observer| {
+                observer.completion.id() == request
+                    && matches!(observer.continuation, RuntimeContinuation::Rename(_))
+            })
             .expect("retained rename observer");
         observer.deadline = Some(std::time::Instant::now());
     }
 
     pub(super) fn admit_runtime_intent(&mut self, key: SessionKey, completion: CommandCompletion) {
-        self.admit_runtime_continuation(key, completion, None);
+        self.admit_runtime_continuation(key, completion, RuntimeContinuation::Connect);
+    }
+
+    pub(super) fn admit_command_discovery_intent(
+        &mut self,
+        key: SessionKey,
+        completion: CommandCompletion,
+    ) {
+        self.admit_runtime_continuation(key, completion, RuntimeContinuation::DiscoverCommands);
     }
 
     pub(super) fn admit_rename(
@@ -106,18 +129,26 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.finish_runtime_intent_observer(completion, Err(error));
             return;
         }
-        self.admit_runtime_continuation(key, completion, Some(name));
+        self.admit_runtime_continuation(key, completion, RuntimeContinuation::Rename(name));
     }
 
     fn admit_runtime_continuation(
         &mut self,
         key: SessionKey,
         completion: CommandCompletion,
-        rename: Option<String>,
+        continuation: RuntimeContinuation,
     ) {
-        let deadline = rename
-            .as_ref()
-            .map(|_| std::time::Instant::now() + crate::sessions::service::START_TIMEOUT);
+        let deadline = match continuation {
+            RuntimeContinuation::Connect => None,
+            RuntimeContinuation::Rename(_) => {
+                Some(std::time::Instant::now() + crate::sessions::service::START_TIMEOUT)
+            }
+            RuntimeContinuation::DiscoverCommands => Some(
+                std::time::Instant::now()
+                    + crate::sessions::service::START_TIMEOUT
+                    + std::time::Duration::from_secs(10),
+            ),
+        };
         if let Err(error) = self.validate_session(&key) {
             completion.mark_no_effect();
             self.finish_runtime_intent_observer(completion, Err(error));
@@ -178,7 +209,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .observers
             .push(RuntimeIntentObserver {
                 completion,
-                rename,
+                continuation,
                 deadline,
             });
         self.advance_runtime_intents();
@@ -196,18 +227,25 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 .observers
                 .retain_mut(|observer| {
                     if observer.deadline.is_some_and(|deadline| now >= deadline) {
-                        expired.push(observer.completion.clone());
+                        expired.push((
+                            observer.completion.clone(),
+                            matches!(observer.continuation, RuntimeContinuation::DiscoverCommands),
+                        ));
                         false
                     } else {
                         true
                     }
                 });
-            for completion in expired {
+            for (completion, discovery) in expired {
                 self.finish_runtime_intent_observer(
                     completion,
                     Err(BackendError::new(
                         ErrorCode::DeadlineExceeded,
-                        "rename startup deadline exceeded",
+                        if discovery {
+                            "command discovery startup deadline exceeded"
+                        } else {
+                            "rename startup deadline exceeded"
+                        },
                     )),
                 );
             }
@@ -216,9 +254,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 continue;
             }
             let key = self.state.runtime_intents[&id].key.clone();
-            // Unlike explicit Connect, Rename may not start through failed reads.
-            // Gate each observer before shared startup/adoption, including when
-            // an independent Connect has already attached a runtime.
+            // Rename needs the full prompt-read gate. Explicit attachment and
+            // command discovery only need startup selection reads when dormant;
+            // an attached discovery is independent of failed history/settings.
             let rename_reads = self
                 .validate_session(&key)
                 .and_then(|()| self.prompt_reads_ready(&key));
@@ -230,7 +268,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     .expect("pending intent")
                     .observers
                     .retain_mut(|observer| {
-                        if observer.rename.is_some() {
+                        if observer.continuation.requires_reads() {
                             failed.push(observer.completion.clone());
                             false
                         } else {
@@ -250,7 +288,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 || self.state.runtime_intents[&id]
                     .observers
                     .iter()
-                    .any(|observer| observer.rename.is_none());
+                    .any(|observer| !observer.continuation.requires_reads());
             let result = self.advance_runtime_intent(&id, &key, allow_start);
             if let Some(result) = result {
                 let observers = std::mem::take(
@@ -262,7 +300,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .observers,
                 );
                 for observer in observers {
-                    if !rename_ready && observer.rename.is_some() && result.is_ok() {
+                    if !rename_ready && observer.continuation.requires_reads() && result.is_ok() {
                         self.state
                             .runtime_intents
                             .get_mut(&id)
@@ -271,8 +309,21 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                             .push(observer);
                         continue;
                     }
-                    let result = match (&observer.rename, &result) {
-                        (Some(name), Ok(CommandResult::RuntimeAttached { lease })) => {
+                    if matches!(observer.continuation, RuntimeContinuation::DiscoverCommands)
+                        && let Ok(CommandResult::RuntimeAttached { lease }) = &result
+                    {
+                        self.admit_attached_command_discovery(
+                            lease.clone(),
+                            observer.deadline.expect("discovery deadline"),
+                            observer.completion,
+                        );
+                        continue;
+                    }
+                    let result = match (&observer.continuation, &result) {
+                        (
+                            RuntimeContinuation::Rename(name),
+                            Ok(CommandResult::RuntimeAttached { lease }),
+                        ) => {
                             if observer
                                 .deadline
                                 .is_some_and(|deadline| std::time::Instant::now() >= deadline)

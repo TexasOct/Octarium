@@ -1,7 +1,7 @@
 //! Explicit choices for one live agent permission request. IDs are opaque and
 //! valid only within the runtime lease carrying the observation.
 mod consumer;
-pub use consumer::{PermissionConsumer, PermissionConsumerGuard};
+pub use consumer::{PermissionConsumer, PermissionConsumerGuard, PermissionConsumerLease};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

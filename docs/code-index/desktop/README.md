@@ -37,8 +37,9 @@ removed; the directory name of this index is retained for existing links.
 Closing an observation does not stop daemon execution. Explicit session stop,
 terminal close, captured registry removal and daemon shutdown are separate
 operations. Client-only preference/draft writes never mutate backend storage.
-The explicit `legacy-test-support` client feature retains in-process fixtures;
-it is not an alternate production startup.
+Cross-boundary fixtures live in the independent
+[client/daemon test package](../../../crates/client-daemon-tests/README.md) and
+use real daemon processes; neither app depends on the other for tests.
 
 ## Verification
 

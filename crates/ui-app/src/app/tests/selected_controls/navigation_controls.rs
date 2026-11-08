@@ -96,6 +96,14 @@ impl SessionRegistration for NavigationResources {
     ) -> Result<SessionRegistrationRead, String> {
         self.inner.begin_register_new_session(key, ids, initial)
     }
+    fn begin_register_agent_session(
+        &mut self,
+        key: &WorkspaceKey,
+        ids: &[octarium_domain::SessionId],
+        agent: String,
+    ) -> Result<SessionRegistrationRead, String> {
+        self.inner.begin_register_agent_session(key, ids, agent)
+    }
     fn register_new_session(
         &mut self,
         key: &WorkspaceKey,
@@ -2017,8 +2025,10 @@ fn navigation_logging_attempt(cx: &mut TestAppContext) -> bool {
     root.update(visual, |root, _| {
         root.set_logger(Some(logger.clone()));
         root.start_logging_diagnostic(
-            octarium_logging::DiagnosticOptions::new(&[octarium_logging::DiagnosticScope::Workspace])
-                .unwrap(),
+            octarium_logging::DiagnosticOptions::new(&[
+                octarium_logging::DiagnosticScope::Workspace,
+            ])
+            .unwrap(),
         )
         .unwrap();
     });

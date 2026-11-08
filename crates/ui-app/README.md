@@ -90,8 +90,13 @@ the newly registered workspace's actual initialized session admission. Desktop
 requests Backend `CreateSessionInitialized` asynchronously; only its original
 successful result permits metadata adoption, tab mounting and first-prompt delivery.
 Source/page/navigation guards reject late publication without undoing already
-admitted Backend effects. Once registration succeeds,
-session-start retries lock the destination project. The heading uses the shared
+admitted Backend effects. Existing-session agent selection uses the separate
+`SessionRegistration::begin_register_agent_session` port and one
+`CreateSessionWithProjectAgent` command. Its default implementation refuses
+unsupported atomic creation. The original successful receipt must still pass
+source entity, group, workspace/service and navigation fences before publication;
+a late committed result cannot reopen a moved source or consume its draft.
+Once registration succeeds, session-start retries lock the destination project. The heading uses the shared
 rem-scaled `PAGE_TITLE` role.
 
 `app/host_close.rs` and `app/host_files.rs` are children of `app.rs`, so their
@@ -105,6 +110,7 @@ boundary.
 | --- | --- |
 | Real root launch, stale startup, retained locale/settings and original resource retirement | [launch/tests.rs](src/launch/tests.rs), [startup/tests.rs](src/startup/tests.rs), [app/tests.rs](src/app/tests.rs), [startup_controls.rs](src/app/tests/startup_controls.rs) |
 | Material create/close controls, exact session/terminal registrations and Subagents restoration | [selected_controls.rs](src/app/tests/selected_controls.rs) |
+| Atomic agent creation, refusal and late receipts after the source moves | [agent_selection.rs](src/app/tests/selected_controls/agent_selection.rs), [late.rs](src/app/tests/selected_controls/agent_selection/late.rs) |
 | Guided workspace creation registers only after the first prompt, including model/attachment pre-session controls, session-start retry without duplicate rows, cancel and stale-startup replacement | [navigation_controls.rs](src/app/tests/selected_controls/navigation_controls.rs) |
 | Creation chrome omission/restoration, held project catalog reads, stale A → B → A results, Retry and page-drop cancellation | [creation_chrome.rs](src/app/tests/selected_controls/navigation_controls/creation_chrome.rs) |
 | Retained navigation, menus, rename/removal, stale selection and drawer round trips | [navigation_controls.rs](src/app/tests/selected_controls/navigation_controls.rs) |

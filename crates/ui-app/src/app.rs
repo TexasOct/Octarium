@@ -33,12 +33,17 @@ type SessionScopeCapture<V> = fn(&mut V, &std::rc::Rc<()>, &mut Context<V>) -> b
 type NativeCreateAt<V> = fn(
     &mut V,
     gpui_kit::component::dock::NodeId,
-    Option<octarium_api::commands::SessionInitialState>,
+    Option<String>,
     (octarium_domain::SessionId, gpui_kit::EntityId),
     octarium_ui_sessions::NewSessionCompletion,
     &mut Window,
     &mut Context<V>,
 ) -> Result<(), String>;
+
+enum SessionCreationIntent {
+    Ordinary(Option<octarium_api::commands::SessionInitialState>),
+    Agent(String),
+}
 
 enum SessionCreationOrigin {
     Workspace,
@@ -46,8 +51,9 @@ enum SessionCreationOrigin {
     Page(std::rc::Rc<()>),
 }
 
-type SessionCreationCompletion<V> =
-    Box<dyn FnOnce(&mut V, Result<octarium_domain::SessionId, String>, &mut Window, &mut Context<V>)>;
+type SessionCreationCompletion<V> = Box<
+    dyn FnOnce(&mut V, Result<octarium_domain::SessionId, String>, &mut Window, &mut Context<V>),
+>;
 
 #[derive(PartialEq)]
 struct DiagnosticCapture {
@@ -373,8 +379,10 @@ impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppVi
                                 .with_reference(octarium_logging::IdentityKind::Session, reference);
                         }
                         if let Some(workspace) = workspace {
-                            session_context = session_context
-                                .with_reference(octarium_logging::IdentityKind::Workspace, workspace);
+                            session_context = session_context.with_reference(
+                                octarium_logging::IdentityKind::Workspace,
+                                workspace,
+                            );
                         }
                         if let Some(generation) = resource.runtime_generation() {
                             session_context = session_context.with_generation(generation);
@@ -1008,7 +1016,9 @@ impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppVi
     }
 }
 
-impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> Render for AppView<R, T> {
+impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> Render
+    for AppView<R, T>
+{
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.pending_eligible.is_empty() && !self.closing {
             let weak = cx.weak_entity();
@@ -1068,7 +1078,10 @@ impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> Rende
             content = content.child(octarium_component::dialog::confirmation(
                 i18n.tr(
                     MessageId::NoticeStopActiveWorkAndClose,
-                    &[("name", octarium_i18n::message::UiValue::Text("Octarium".into()))],
+                    &[(
+                        "name",
+                        octarium_i18n::message::UiValue::Text("Octarium".into()),
+                    )],
                 ),
                 octarium_component::controls::button("window-close-cancel")
                     .label(i18n.tr(MessageId::NoticeCancel, &[]))
@@ -1164,7 +1177,9 @@ pub trait RootStartupResources:
     fn request_id(&self) -> u64;
     fn retire(self, executor: gpui_kit::BackgroundExecutor);
     type Binding: crate::client::SelectedBinding<Self>;
-    fn selected_binding(&self) -> Option<(&octarium_domain::workspace::WorkspaceId, &Self::Binding)>;
+    fn selected_binding(
+        &self,
+    ) -> Option<(&octarium_domain::workspace::WorkspaceId, &Self::Binding)>;
 }
 
 struct DiscoveryOwner<R: 'static> {
@@ -1293,7 +1308,11 @@ where
                             Err(error) => {
                                 root.discovery = None;
                                 root.shell.update(cx, |shell, cx| {
-                                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
+                                    shell.show_notice(
+                                        octarium_ui_shell::NoticeKind::Error,
+                                        error,
+                                        cx,
+                                    )
                                 });
                                 false
                             }
@@ -1371,7 +1390,7 @@ where
     ) -> Result<(), String> {
         self.create_session_id_at(
             target,
-            None,
+            SessionCreationIntent::Ordinary(None),
             SessionCreationOrigin::Workspace,
             Box::new(|root, result, _, cx| {
                 if let Err(error) = result {
@@ -1387,7 +1406,7 @@ where
     fn create_session_initialized_at(
         &mut self,
         target: gpui_kit::component::dock::NodeId,
-        initial: Option<octarium_api::commands::SessionInitialState>,
+        agent: Option<String>,
         source: (octarium_domain::SessionId, gpui_kit::EntityId),
         done: octarium_ui_sessions::NewSessionCompletion,
         window: &mut Window,
@@ -1395,7 +1414,10 @@ where
     ) -> Result<(), String> {
         self.create_session_id_at(
             target,
-            initial,
+            agent.map_or(
+                SessionCreationIntent::Ordinary(None),
+                SessionCreationIntent::Agent,
+            ),
             SessionCreationOrigin::Source(source.0, source.1),
             Box::new(move |_, result, window, cx| {
                 window.defer(cx, move |window, cx| done(result.map(|_| ()), window, cx));
@@ -1411,7 +1433,7 @@ where
     fn create_session_id_at(
         &mut self,
         target: gpui_kit::component::dock::NodeId,
-        initial: Option<octarium_api::commands::SessionInitialState>,
+        intent: SessionCreationIntent,
         origin: SessionCreationOrigin,
         done: SessionCreationCompletion<Self>,
         window: &mut Window,
@@ -1443,7 +1465,16 @@ where
                 self.catalog.sessions.keys().cloned().collect::<Vec<_>>(),
             )
         };
-        let read = resources.begin_register_new_session(&workspace, &occupied, initial.clone())?;
+        let (read, initial) = match intent {
+            SessionCreationIntent::Ordinary(initial) => (
+                resources.begin_register_new_session(&workspace, &occupied, initial.clone())?,
+                initial,
+            ),
+            SessionCreationIntent::Agent(agent) => (
+                resources.begin_register_agent_session(&workspace, &occupied, agent)?,
+                None,
+            ),
+        };
         let sessions = features.sessions.clone();
         let scope = self.selected_scope.clone();
         let serial = self.navigation_serial;
@@ -1540,7 +1571,8 @@ where
                 future.await
             };
             let syntax = resources.syntax_resource_directory().map(|directory| {
-                octarium_ui_syntax::ResourceRegistry::bundled().map(|registry| (registry, directory))
+                octarium_ui_syntax::ResourceRegistry::bundled()
+                    .map(|registry| (registry, directory))
             });
             (
                 StartupOwner {
@@ -1605,7 +1637,11 @@ where
                             Some(Err(error)) => {
                                 startup_degraded = true;
                                 view.shell.update(cx, |shell, cx| {
-                                    shell.show_notice(octarium_ui_shell::NoticeKind::Error, error, cx)
+                                    shell.show_notice(
+                                        octarium_ui_shell::NoticeKind::Error,
+                                        error,
+                                        cx,
+                                    )
                                 });
                             }
                             None => {}

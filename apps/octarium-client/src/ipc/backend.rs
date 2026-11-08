@@ -37,12 +37,11 @@ use octarium_domain::{
 use octarium_protocol::{ClientIdentity, Hello};
 use octarium_transport::{Transport, connect_unix};
 use octarium_wire::{
-    OPERATION_COMMAND, OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_QUERY,
-    OPERATION_REQUEST_CANCEL, WIRE_SCHEMA_VERSION, WireBootstrap, WireCancelReply,
-    WireCancellation, WireCapabilities, WireCommand, WireCommandRequest, WireCommandResult,
-    WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest, WireQuery,
-    WireQueryRequest, WireQueryResult, WireRequestCancelRequest, WireSubscribeResult,
-    WireSubscriptionEventBody, WireSubscriptionResource, WireWorkspaceKey,
+    OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REQUEST_CANCEL, WIRE_SCHEMA_VERSION,
+    WireBootstrap, WireCancelReply, WireCancellation, WireCapabilities, WireCommand,
+    WireCommandRequest, WireCommandResult, WireQuery, WireQueryRequest, WireQueryResult,
+    WireRequestCancelRequest, WireSubscribeResult, WireSubscriptionEventBody,
+    WireSubscriptionResource, WireWorkspaceKey,
 };
 
 use super::remote::{
@@ -50,7 +49,9 @@ use super::remote::{
     SubscriptionFrame, hello_for_socket,
 };
 
+mod permissions;
 mod queries;
+mod recovery;
 
 /// A connection-scoped handle to one workspace served by a daemon.
 pub struct RemoteWorkspace {
@@ -393,7 +394,7 @@ impl Drop for RemoteWorkspace {
 pub struct RemoteBackend {
     service: ServiceId,
     capabilities: Capabilities,
-    commands: RequestQueue<Command, CommandResult>,
+    commands: RequestQueue<QueuedCommand, CommandResult>,
     queries: queries::Queries,
     bootstrap: WireBootstrap,
     events: Arc<SubscriptionSource<BackendEvent>>,
@@ -402,7 +403,8 @@ pub struct RemoteBackend {
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
     permissions: PermissionConsumer,
     wire_workspace: WireWorkspaceKey,
-    permission_grant: Mutex<Option<WirePermissionGrant>>,
+    permission_control: permissions::Permissions,
+    recovery_control: recovery::Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
     // Serialize dequeue/commit with full refresh so replaced-stream frames
@@ -431,6 +433,15 @@ impl RemoteBackend {
             move |sequence, query| execute_query(&client, &workspace, sequence, query)
         })?;
         let workspace = WireWorkspaceKey::from(&key);
+        let stop = Arc::new(AtomicBool::new(false));
+        let permissions = PermissionConsumer::default();
+        let permission_control = permissions::Permissions::start(
+            client.clone(),
+            workspace.clone(),
+            permissions.clone(),
+            stop.clone(),
+        )?;
+        let recovery_control = recovery::Recoveries::start(client.clone(), key.clone())?;
         spawn_worker("octarium-client-command", {
             let client = client.clone();
             let workspace = workspace.clone();
@@ -445,7 +456,6 @@ impl RemoteBackend {
                 .clone(),
         ));
         let subscription = Arc::new(Mutex::new(Some(subscription)));
-        let stop = Arc::new(AtomicBool::new(false));
         let observation_invalidation = Arc::new(Mutex::new(None));
         let bridge = thread::Builder::new()
             .name("octarium-client-events".to_owned())
@@ -486,9 +496,10 @@ impl RemoteBackend {
             snapshot,
             stop,
             observation_invalidation,
-            permissions: PermissionConsumer::default(),
+            permissions,
             wire_workspace: workspace,
-            permission_grant: Mutex::new(None),
+            permission_control,
+            recovery_control,
             next_typed_request: AtomicU64::new(0),
             client,
             subscription,
@@ -551,20 +562,7 @@ impl RemoteBackend {
         if let Some(bridge) = self.bridge.lock().expect("bridge mutex poisoned").take() {
             let _ = bridge.join();
         }
-        if let Some(grant) = self
-            .permission_grant
-            .lock()
-            .expect("permission grant mutex poisoned")
-            .take()
-        {
-            let _ = self.client.send_without_wait(
-                OPERATION_PERMISSION_RELEASE,
-                serde_json::json!(WirePermissionReleaseRequest {
-                    schema: WIRE_SCHEMA_VERSION,
-                    grant: grant.grant,
-                }),
-            );
-        }
+        self.permissions.revoke();
         let _ = self.events.close();
     }
 }
@@ -586,30 +584,39 @@ impl Backend for RemoteBackend {
 
     fn permission_consumer(
         &self,
-        _workspace: &WorkspaceKey,
+        workspace: &WorkspaceKey,
     ) -> Result<PermissionConsumerGuard, BackendError> {
-        // Permission decisions are accepted only while this connection holds a
-        // daemon-side interest. The local guard is the presentation count; the
-        // single connection grant is released when this backend is dropped.
-        let mut held = self
-            .permission_grant
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if held.is_none() {
-            let request = WirePermissionAcquireRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                workspace: self.wire_workspace.clone(),
-            };
-            let arguments = serde_json::to_value(request)
-                .map_err(|error| BackendError::new(ErrorCode::WorkerFailed, error.to_string()))?;
-            let grant: WirePermissionGrant = self
-                .client
-                .call(OPERATION_PERMISSION_ACQUIRE, arguments)
-                .map_err(remote_failed)?;
-            *held = Some(grant);
+        // Compatibility for explicit blocking callers. Foreground clients use
+        // the retained, cancellable request below instead.
+        let caller = thread::current();
+        let mut request =
+            self.request_permission_consumer(workspace, Some(Arc::new(move || caller.unpark())))?;
+        loop {
+            if let Some(guard) = request.try_take()? {
+                return Ok(guard);
+            }
+            thread::park_timeout(Duration::from_millis(100));
         }
-        drop(held);
-        Ok(self.permissions.acquire())
+    }
+
+    fn request_permission_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+        wake: Option<Wake>,
+    ) -> Result<octarium_api::PermissionConsumerRequest, BackendError> {
+        if WireWorkspaceKey::from(workspace) != self.wire_workspace {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "permission consumer belongs to another workspace",
+            ));
+        }
+        if self.stop.load(Ordering::Acquire) {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "the workspace observation is closed",
+            ));
+        }
+        self.permission_control.request(wake)
     }
 
     fn new_subagent_inspection(
@@ -653,8 +660,39 @@ impl Backend for RemoteBackend {
         })
     }
 
+    fn queue_recovery_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
+        self.recovery_control
+            .acquire(workspace, self.commands.clone(), self.stop.clone())
+    }
+
     fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
-        self.commands.submit(command)
+        if matches!(
+            &command,
+            Command::ClaimQueueRecovery { .. } | Command::AcknowledgeQueueRecovery { .. }
+        ) {
+            return Err(BackendError::new(
+                ErrorCode::Denied,
+                "queue recovery consumer is required",
+            ));
+        }
+        let permission_grant = if matches!(&command, Command::DecidePermission { .. }) {
+            Some(self.permission_control.current().ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::Denied,
+                    "no permission responding epoch is active",
+                )
+            })?)
+        } else {
+            None
+        };
+        self.commands.submit(QueuedCommand {
+            command,
+            permission_grant,
+            recovery_grant: None,
+        })
     }
 
     fn query(&self, query: Query) -> Result<RequestHandle<QueryResult>, BackendError> {
@@ -741,10 +779,16 @@ fn spawn_worker(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), 
         .map_err(|error| RemoteError::Closed(format!("starting {name} failed: {error}")))
 }
 
+struct QueuedCommand {
+    command: Command,
+    permission_grant: Option<u64>,
+    recovery_grant: Option<u64>,
+}
+
 fn command_loop(
     client: Arc<RemoteClient>,
     workspace: WireWorkspaceKey,
-    receiver: RequestReceiver<Command, CommandResult>,
+    receiver: RequestReceiver<QueuedCommand, CommandResult>,
 ) {
     loop {
         let request = match receiver.recv_timeout(WORKER_IDLE) {
@@ -766,10 +810,12 @@ fn execute_command(
     client: &RemoteClient,
     workspace: &WireWorkspaceKey,
     sequence: u64,
-    command: &Command,
+    queued: &QueuedCommand,
 ) -> Result<CommandResult, BackendError> {
-    let command = WireCommand::try_from(command).map_err(|error| error.to_api())?;
-    let payload = WireCommandRequest::new(workspace.clone(), command);
+    let command = WireCommand::try_from(&queued.command).map_err(|error| error.to_api())?;
+    let mut payload = WireCommandRequest::new(workspace.clone(), command);
+    payload.permission_grant = queued.permission_grant;
+    payload.recovery_grant = queued.recovery_grant;
     let arguments = serde_json::to_value(payload).map_err(encoding_failed)?;
     let result = client
         .call_at::<WireCommandResult>(sequence, OPERATION_COMMAND, arguments)

@@ -161,30 +161,10 @@ fn actual_release_publication_failure_recovers_with_original_proof_and_cached_pr
     let mut f = fixture(true);
     let (trace, release) = inject(&mut f);
     drop(release);
-    let key = attach(&mut f.host, &f.a, "recover-stop");
+    attach(&mut f.host, &f.a, "recover-stop");
     let source = f.host.binding();
-    let drafts = f.host.session_drafts();
-    let text = crate::domain::ConversationDrafts {
-        prompt: "recover this unsubmitted 🦀".into(),
-        ..Default::default()
-    };
-    drafts.store_session(&key, text.clone()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     let failed = commit_until_retiring(&mut f.host, Some(f.b.clone()), deadline);
-    let candidate_drafts = f
-        .host
-        .transition
-        .as_ref()
-        .unwrap()
-        .candidate
-        .as_ref()
-        .unwrap()
-        .session_drafts();
-    assert!(Arc::ptr_eq(&drafts, &candidate_drafts));
-    assert_eq!(
-        candidate_drafts.load_session(&key).unwrap(),
-        Some(text.clone())
-    );
     let root = f
         .host
         .transition
@@ -268,20 +248,6 @@ fn actual_release_publication_failure_recovers_with_original_proof_and_cached_pr
         }
     };
     assert!(successor.sequence() > failed.sequence());
-    let candidate_drafts = f
-        .host
-        .transition
-        .as_ref()
-        .unwrap()
-        .candidate
-        .as_ref()
-        .unwrap()
-        .session_drafts();
-    assert!(Arc::ptr_eq(&drafts, &candidate_drafts));
-    assert_eq!(
-        candidate_drafts.load_session(&key).unwrap(),
-        Some(text.clone())
-    );
     assert!(f.host.approve_rebind(&failed).is_err());
     assert!(
         f.host
@@ -311,11 +277,6 @@ fn actual_release_publication_failure_recovers_with_original_proof_and_cached_pr
     );
     assert_eq!(trace.lock().unwrap().stops, 1);
     assert_eq!(trace.lock().unwrap().starts, 1);
-    assert!(Arc::ptr_eq(&drafts, &f.host.session_drafts()));
-    assert_eq!(
-        f.host.session_drafts().load_session(&key).unwrap(),
-        Some(text)
-    );
     assert!(matches!(
         f.host.poll_rebind(&failed).unwrap(),
         HostRebindPoll::Failed {

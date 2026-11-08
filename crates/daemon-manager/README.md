@@ -33,4 +33,4 @@ atomic idle/drain lease and quarantine/checkpoint guarantees. Remote is deferred
 
 Tests: `cargo ck -p octarium-daemon-manager`, `cargo ckt -p octarium-daemon-manager`,
 `cargo nextest run -p octarium-daemon-manager --lib`. Real daemon/socket lifecycle
-acceptance lives in `apps/octarium-daemon/tests/management.rs`.
+acceptance lives in `crates/client-daemon-tests/tests/management.rs`.

@@ -620,14 +620,22 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     }
 }
 
-/// Original query completion remains bound to the exact runtime generation.
+/// Original discovery completion remains bound to the exact open owner and generation.
 pub(super) struct PendingCommandDiscovery {
-    catalog: bool,
     inventory_version: u64,
     lease: RuntimeLease,
+    owner: crate::sessions::resource::RetainedOwner,
     receipt: Option<String>,
     deadline: Instant,
-    completion: super::QueryCompletion,
+    completion: DiscoveryCompletion,
+}
+
+enum DiscoveryCompletion {
+    Query {
+        catalog: bool,
+        completion: super::QueryCompletion,
+    },
+    Command(CommandCompletion),
 }
 
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
@@ -637,27 +645,65 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         catalog: bool,
         completion: super::QueryCompletion,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let admitted = self.validate_session(&key).and_then(|()| {
+        let lease = self.validate_session(&key).and_then(|()| {
+            self.state.runtime.lease(&key.session).ok_or_else(|| {
+                BackendError::new(
+                    ErrorCode::NotRunning,
+                    "Start the session before discovering agent commands",
+                )
+            })
+        });
+        match lease {
+            Ok(lease) => self.admit_discovery(
+                lease,
+                Instant::now() + Duration::from_secs(10),
+                DiscoveryCompletion::Query {
+                    catalog,
+                    completion,
+                },
+            ),
+            Err(error) => {
+                let _ = completion.complete(Err(error));
+            }
+        }
+    }
+
+    pub(super) fn admit_attached_command_discovery(
+        &mut self,
+        lease: RuntimeLease,
+        deadline: Instant,
+        completion: CommandCompletion,
+    ) {
+        self.admit_discovery(lease, deadline, DiscoveryCompletion::Command(completion));
+    }
+
+    fn admit_discovery(
+        &mut self,
+        lease: RuntimeLease,
+        deadline: Instant,
+        completion: DiscoveryCompletion,
+    ) {
+        let admitted = (|| {
+            if Instant::now() >= deadline {
+                return Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "command discovery deadline exceeded",
+                ));
+            }
             if self.state.command_discoveries.len() >= 64 {
                 return Err(BackendError::new(
                     ErrorCode::Backpressure,
                     "command discoveries are full",
                 ));
             }
-            let lease = self.state.runtime.lease(&key.session).ok_or_else(|| {
-                BackendError::new(
-                    ErrorCode::NotRunning,
-                    "Start the session before discovering agent commands",
-                )
-            })?;
             self.validate_command_discovery(&lease)?;
-            let inventory_version = self
+            let resource = self
                 .state
                 .sessions
-                .get(&key.session)
-                .expect("validated discovery session")
-                .command_inventory_version();
+                .get(&lease.session.session)
+                .expect("validated discovery session");
+            let inventory_version = resource.command_inventory_version();
+            let owner = resource.retained_owner();
             let receipt = match self.state.runtime.try_send_inspection_command(
                 &lease,
                 SessionIntent::DiscoverCommands,
@@ -667,23 +713,23 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 Err(InspectionAttemptError::MutexWouldBlock) => None,
                 Err(InspectionAttemptError::Refused(error)) => return Err(error),
             };
-            Ok((lease, receipt, inventory_version))
-        });
+            Ok((receipt, inventory_version, owner))
+        })();
         match admitted {
-            Ok((lease, receipt, inventory_version)) => {
+            Ok((receipt, inventory_version, owner)) => {
                 self.state
                     .command_discoveries
                     .push(PendingCommandDiscovery {
-                        catalog,
                         inventory_version,
                         lease,
+                        owner,
                         receipt,
                         deadline,
                         completion,
                     })
             }
             Err(error) => {
-                let _ = completion.complete(Err(error));
+                self.finish_discovery_completion(completion, lease, Err(error));
             }
         }
     }
@@ -757,77 +803,67 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             octarium_agent_protocol::ResponsePayload::Commands(Ok(inventory)) => Some(inventory),
             _ => None,
         };
-        let result = self
-            .validate_command_discovery(&pending.lease)
-            .and_then(|()| {
-                if Instant::now() >= pending.deadline {
-                    return Err(BackendError::new(
-                        ErrorCode::DeadlineExceeded,
-                        "command discovery timed out",
-                    ));
-                }
-                if !response.success {
-                    return Err(BackendError::new(
-                        ErrorCode::Unsupported,
-                        response
-                            .error
-                            .clone()
-                            .unwrap_or_else(|| "command discovery failed".into()),
-                    ));
-                }
-                let inventory = inventory.ok_or_else(|| {
-                    BackendError::new(ErrorCode::InvalidInput, "invalid agent command inventory")
-                })?;
-                let inventory = inventory
-                    .clone()
-                    .normalized()
-                    .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error))?;
-                let resource = self
-                    .state
-                    .sessions
-                    .get_mut(&pending.lease.session.session)
-                    .expect("validated discovery session");
-                if resource.command_inventory_version() != pending.inventory_version
-                    && resource.command_inventory() != Some(&inventory)
-                {
-                    return Err(BackendError::new(
-                        ErrorCode::StaleRevision,
-                        "command inventory changed during discovery; retry the read",
-                    ));
-                }
-                if !resource.adopt_command_inventory(inventory, false) {
-                    return Err(BackendError::new(
-                        ErrorCode::InvalidInput,
-                        "stale or invalid agent command inventory",
-                    ));
-                }
-                let commands = resource
-                    .command_inventory()
-                    .expect("adopted inventory")
-                    .commands
-                    .clone();
-                if pending.catalog {
-                    Ok(octarium_api::QueryResult::SessionCommandCatalog(
-                        commands
-                            .into_iter()
-                            .map(|command| octarium_api::queries::SessionCommand {
-                                name: command.name,
-                                description: command.description,
-                                input_hint: command.input_hint,
-                                source: command.source,
-                            })
-                            .collect(),
-                    ))
-                } else {
-                    Ok(octarium_api::QueryResult::SessionCommands(
-                        commands.into_iter().map(|command| command.name).collect(),
-                    ))
-                }
-            });
+        let result = self.validate_pending_discovery(&pending).and_then(|()| {
+            if Instant::now() >= pending.deadline {
+                return Err(BackendError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "command discovery timed out",
+                ));
+            }
+            if !response.success {
+                return Err(BackendError::new(
+                    ErrorCode::Unsupported,
+                    response
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "command discovery failed".into()),
+                ));
+            }
+            let inventory = inventory.ok_or_else(|| {
+                BackendError::new(ErrorCode::InvalidInput, "invalid agent command inventory")
+            })?;
+            let inventory = inventory
+                .clone()
+                .normalized()
+                .map_err(|error| BackendError::new(ErrorCode::InvalidInput, error))?;
+            let resource = self
+                .state
+                .sessions
+                .get_mut(&pending.lease.session.session)
+                .expect("validated discovery session");
+            if resource.command_inventory_version() != pending.inventory_version
+                && resource.command_inventory() != Some(&inventory)
+            {
+                return Err(BackendError::new(
+                    ErrorCode::StaleRevision,
+                    "command inventory changed during discovery; retry the read",
+                ));
+            }
+            if !resource.adopt_command_inventory(inventory, false) {
+                return Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "stale or invalid agent command inventory",
+                ));
+            }
+            let commands = resource
+                .command_inventory()
+                .expect("adopted inventory")
+                .commands
+                .clone();
+            Ok(commands
+                .into_iter()
+                .map(|command| octarium_api::queries::SessionCommand {
+                    name: command.name,
+                    description: command.description,
+                    input_hint: command.input_hint,
+                    source: command.source,
+                })
+                .collect())
+        });
         if result.is_ok() {
             let _ = self.publish_session(&pending.lease.session.session);
         }
-        let _ = pending.completion.complete(result);
+        self.finish_discovery_completion(pending.completion, pending.lease, result);
     }
 
     pub(super) fn expire_command_discoveries(&mut self) {
@@ -837,7 +873,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn advance_command_discoveries(&mut self, now: Instant) {
         let pending = std::mem::take(&mut self.state.command_discoveries);
         for mut p in pending {
-            let result = self.validate_command_discovery(&p.lease).and_then(|()| {
+            let result = self.validate_pending_discovery(&p).and_then(|()| {
                 if now >= p.deadline {
                     return Err(BackendError::new(
                         ErrorCode::DeadlineExceeded,
@@ -863,16 +899,84 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         .runtime
                         .forget_inspection_discovery(&p.lease.session.session, receipt);
                 }
-                let _ = p.completion.complete(Err(error));
+                self.finish_discovery_completion(p.completion, p.lease, Err(error));
             } else {
                 self.state.command_discoveries.push(p);
             }
         }
     }
-}
 
-impl PendingCommandDiscovery {
-    pub(super) fn retire(self) {
-        let _ = self.completion.complete(Err(super::retirement::closed()));
+    fn validate_pending_discovery(
+        &self,
+        pending: &PendingCommandDiscovery,
+    ) -> Result<(), BackendError> {
+        self.validate_command_discovery(&pending.lease)?;
+        if !pending
+            .owner
+            .same_owner(&self.state.sessions[&pending.lease.session.session].retained_owner())
+        {
+            return Err(BackendError::new(
+                ErrorCode::StaleRevision,
+                "command discovery open owner changed",
+            ));
+        }
+        Ok(())
+    }
+
+    fn finish_discovery_completion(
+        &mut self,
+        completion: DiscoveryCompletion,
+        lease: RuntimeLease,
+        result: Result<Vec<octarium_api::queries::SessionCommand>, BackendError>,
+    ) {
+        match completion {
+            DiscoveryCompletion::Query {
+                catalog,
+                completion,
+            } => {
+                let _ = completion.complete(result.map(|commands| {
+                    if catalog {
+                        octarium_api::QueryResult::SessionCommandCatalog(commands)
+                    } else {
+                        octarium_api::QueryResult::SessionCommands(
+                            commands.into_iter().map(|command| command.name).collect(),
+                        )
+                    }
+                }));
+            }
+            DiscoveryCompletion::Command(completion) => {
+                self.finish_runtime_intent_observer(
+                    completion,
+                    result.map(|commands| CommandResult::SessionCommandsDiscovered {
+                        lease,
+                        commands,
+                    }),
+                );
+            }
+        }
+    }
+
+    pub(super) fn pending_command_discovery_outcome(
+        &self,
+        request: &octarium_api::RequestId,
+    ) -> Option<RetainedOutcome> {
+        self.state.command_discoveries.iter().any(|pending| {
+            matches!(&pending.completion, DiscoveryCompletion::Command(completion) if completion.id() == request)
+        }).then_some(RetainedOutcome::Pending(RequestPhase::Executing))
+    }
+
+    pub(super) fn retire_command_discoveries(&mut self) {
+        for pending in std::mem::take(&mut self.state.command_discoveries) {
+            if let Some(receipt) = &pending.receipt {
+                self.state
+                    .runtime
+                    .forget_inspection_discovery(&pending.lease.session.session, receipt);
+            }
+            self.finish_discovery_completion(
+                pending.completion,
+                pending.lease,
+                Err(super::retirement::closed()),
+            );
+        }
     }
 }

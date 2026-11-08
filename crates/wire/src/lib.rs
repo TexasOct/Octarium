@@ -65,21 +65,23 @@ pub use ids::{
 };
 pub use lifecycle::{
     OPERATION_PERMISSION_ACQUIRE, OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT,
-    OPERATION_PROJECT_SETTINGS, OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL,
-    OPERATION_REQUEST_OUTCOME, OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WireCancelReply,
-    WireCancellation, WireCommandOutcome, WireModelChoice, WireModelOption, WireOutcomeKind,
+    OPERATION_PROJECT_SETTINGS, OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE,
+    OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
+    OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WireCancelReply, WireCancellation,
+    WireCommandOutcome, WireModelChoice, WireModelOption, WireOutcomeKind,
     WirePermissionAcquireRequest, WirePermissionGrant, WirePermissionReleaseRequest,
     WirePermissionReleased, WireProjectAgentSelected, WireProjectAgentSelectionRequest,
     WireProjectAgentSettings, WireProjectSettingsRequest, WirePromptContentBudget,
-    WirePromptInputPolicy, WireQueryOutcome, WireRegistrySnapshotRequest, WireRequestCancelRequest,
-    WireRequestOutcomeRequest, WireRequestPhase, WireResync, WireRetainedOutcome, WireRuntimeLease,
-    WireSelectedModel, WireSelection, WireSessionOption, WireSessionOptionChoice,
-    WireSessionOptionKind, WireSessionSettingsAvailability, WireSettingAction, WireSettingChoice,
-    WireSettingConnection, WireSettingControl, WireSettingsControls, WireSettingsProgress,
-    WireSettingsSnapshot, WireSettingsStage, WireSubscribeReply, WireSubscribeRequest,
-    WireSubscribeResult, WireSubscriptionEvent, WireSubscriptionEventBody,
-    WireSubscriptionResource, WireSubscriptionSnapshot, WireThinkingChoice, WireUnsubscribeRequest,
-    WireUnsubscribed,
+    WirePromptInputPolicy, WireQueryOutcome, WireRecoveryAcquireRequest, WireRecoveryGrant,
+    WireRecoveryReleaseRequest, WireRecoveryReleased, WireRegistrySnapshotRequest,
+    WireRequestCancelRequest, WireRequestOutcomeRequest, WireRequestPhase, WireResync,
+    WireRetainedOutcome, WireRuntimeLease, WireSelectedModel, WireSelection, WireSessionOption,
+    WireSessionOptionChoice, WireSessionOptionKind, WireSessionSettingsAvailability,
+    WireSettingAction, WireSettingChoice, WireSettingConnection, WireSettingControl,
+    WireSettingsControls, WireSettingsProgress, WireSettingsSnapshot, WireSettingsStage,
+    WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionEvent,
+    WireSubscriptionEventBody, WireSubscriptionResource, WireSubscriptionSnapshot,
+    WireThinkingChoice, WireUnsubscribeRequest, WireUnsubscribed,
 };
 pub use payload::*;
 pub use session::{
@@ -92,7 +94,7 @@ pub use session::{
 pub use subagents::*;
 
 /// Schema of the payloads below. Independent of the transport version.
-pub const WIRE_SCHEMA_VERSION: u32 = 4;
+pub const WIRE_SCHEMA_VERSION: u32 = 6;
 
 /// A request whose schema a peer must recognize before interpreting it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

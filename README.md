@@ -39,7 +39,8 @@ The other libraries own the capabilities used by the UI:
 - [`octarium-codex`](crates/codex/README.md): native App Server adapter, selectable through the project agent-first picker. Opaque native identity, public resume/history and fixture coverage exist; real-provider parity and native Desktop acceptance remain open.
 - [`octarium-daemon`](apps/octarium-daemon/README.md): authenticated IPC, store ownership and execution resources; `octarium-host`, `octarium-service`, `octarium-sessions` and `octarium-store` provide the underlying headless mechanisms.
 - [`octarium-daemon-manager`](crates/daemon-manager/README.md) and [`octarium-supervisor`](apps/octarium-supervisor/README.md): unified local lifecycle, process ownership, backend binding and bounded crash recovery; no remote management or unsafe automatic updates.
-- [`octarium-client`](apps/octarium-client/README.md): native UI plus a separately buildable headless IPC client. The default graph excludes local backend/agent/process executors; old in-process fixtures require `legacy-test-support`.
+- [`octarium-client`](apps/octarium-client/README.md): native UI plus a separately buildable headless IPC client. Its graph excludes local backend/agent/process executors.
+- [`octarium-client-daemon-tests`](crates/client-daemon-tests/README.md): unpublished integration suite that exercises both applications through public client APIs and owned daemon processes, without app-to-app test dependencies.
 - `octarium-i18n`: typed messages and embedded Fluent catalogs.
 - [`octarium-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; injected into Desktop/Pi/Backend/UI owners. The [logging task is archived](.archive/unified-client-logging/archive-note.md) with logging-only acceptance and separate whole-product/native limits.
 
@@ -71,12 +72,15 @@ Run the full workspace checks before hand-off or publishing:
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked --offline
 cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
-cargo test --workspace --all-targets --locked --offline -- --test-threads=1
+python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --locked --offline -- --test-threads=1
 ```
 
 These commands intentionally omit `-j`: Cargo uses the host's configured job
 count (a host-level `[build] jobs` override, otherwise the available cores).
-Tests stay serial through `--test-threads=1`.
+Tests stay serial through `--test-threads=1`. The wrapper first builds daemon
+and supervisor artifacts and supplies their absolute paths to the independent
+integration suite. Use `python3 scripts/test_client_daemon.py --features ui-tests`
+for its additional remote-startup and virtual-UI controls.
 
 Offline commands require the locked dependencies in the Cargo cache. SDK discovery tests require Node, either on `PATH` or selected with `OCTARIUM_NODE_PATH`. UI acceptance tests use GPUI virtual windows; native OS interaction requires separate verification.
 

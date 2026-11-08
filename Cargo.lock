@@ -5357,22 +5357,14 @@ dependencies = [
  "libc",
  "markdown",
  "octarium-agent-protocol",
- "octarium-agents",
  "octarium-api",
- "octarium-codex",
  "octarium-daemon-manager",
  "octarium-domain",
- "octarium-git",
- "octarium-host",
  "octarium-i18n",
  "octarium-logging",
  "octarium-paths",
- "octarium-pi",
  "octarium-protocol",
- "octarium-service",
- "octarium-sessions",
  "octarium-store",
- "octarium-terminal-agents",
  "octarium-transport",
  "octarium-ui-app",
  "octarium-ui-files",
@@ -5385,10 +5377,35 @@ dependencies = [
  "octarium-ui-theme",
  "octarium-ui-workspace",
  "octarium-wire",
- "portable-pty",
  "serde",
  "serde_json",
  "sys-locale",
+ "tempfile",
+]
+
+[[package]]
+name = "octarium-client-daemon-tests"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "gpui-kit",
+ "libc",
+ "octarium-agent-protocol",
+ "octarium-api",
+ "octarium-client",
+ "octarium-daemon-manager",
+ "octarium-domain",
+ "octarium-host",
+ "octarium-logging",
+ "octarium-protocol",
+ "octarium-store",
+ "octarium-transport",
+ "octarium-ui-app",
+ "octarium-ui-files",
+ "octarium-ui-terminal",
+ "octarium-wire",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -5420,14 +5437,13 @@ dependencies = [
 name = "octarium-daemon"
 version = "0.1.0"
 dependencies = [
+ "alacritty_terminal",
  "anyhow",
  "libc",
  "octarium-acp",
  "octarium-agent-protocol",
  "octarium-api",
- "octarium-client",
  "octarium-codex",
- "octarium-daemon-manager",
  "octarium-domain",
  "octarium-git",
  "octarium-host",
@@ -5437,13 +5453,12 @@ dependencies = [
  "octarium-store",
  "octarium-terminal-agents",
  "octarium-transport",
- "octarium-ui-app",
- "octarium-ui-files",
  "octarium-wire",
  "portable-pty",
  "serde",
  "serde_json",
  "tempfile",
+ "vte",
 ]
 
 [[package]]
@@ -5559,6 +5574,7 @@ dependencies = [
  "anyhow",
  "notify 7.0.0",
  "octarium-agent-protocol",
+ "octarium-agents",
  "octarium-api",
  "octarium-domain",
  "octarium-logging",

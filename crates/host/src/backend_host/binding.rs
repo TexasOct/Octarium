@@ -403,7 +403,6 @@ impl LocalBackendHost {
             self.runtime_dependencies.clone(),
         )?;
         candidate.session_root_override = self.session_root_override.clone();
-        candidate.session_drafts = Arc::clone(&self.session_drafts);
         candidate.clock = self.clock.clone();
         self.candidate_cleanup = Some(Box::new(candidate));
         let command = match self
@@ -639,7 +638,6 @@ impl LocalBackendHost {
             self.runtime_dependencies.clone(),
         )?;
         candidate.session_root_override = self.session_root_override.clone();
-        candidate.session_drafts = Arc::clone(&self.session_drafts);
         candidate.clock = self.clock.clone();
         let mut state = self.transition.take().expect("validated recovery owner");
         let (phase, detail) = state.failure.clone().expect("failed transition");

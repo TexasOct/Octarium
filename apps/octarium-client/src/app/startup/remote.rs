@@ -268,11 +268,7 @@ impl RemoteStartup {
             ),
             owner: Some(owner),
             writer: StartupWriters {
-                #[cfg(feature = "legacy-test-support")]
-                activated_store: None,
                 metadata,
-                #[cfg(feature = "legacy-test-support")]
-                layout_authority: None,
                 backend_id: Some(backend_id),
                 legacy: None,
                 activated: Some(coordinator),
@@ -347,11 +343,7 @@ impl StartupPort for RemoteStartup {
                     ),
                     owner: None,
                     writer: StartupWriters {
-                        #[cfg(feature = "legacy-test-support")]
-                        activated_store: None,
                         metadata,
-                        #[cfg(feature = "legacy-test-support")]
-                        layout_authority: None,
                         backend_id: None,
                         legacy: None,
                         activated: None,

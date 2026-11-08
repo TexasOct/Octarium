@@ -17,6 +17,7 @@ fn drain_all(probe: &Probe, cx: &mut VisualTestContext) -> super::DrainResult {
         total.deferred = next.deferred;
         total.needs_frame |= next.needs_frame;
         total.poll_scheduled |= next.poll_scheduled;
+        total.next_retry = next.next_retry;
     }
     total
 }
@@ -490,9 +491,9 @@ fn busy_or_disconnected_full_retry_preserves_cursor(cx: &mut TestAppContext) {
             for _ in 0..8 {
                 drain_all(&probe, cx);
             }
-            let octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::RuntimeAttached {
-                lease,
-            })) = start.try_poll().unwrap()
+            let octarium_api::RequestPoll::Ready(Ok(
+                octarium_api::CommandResult::RuntimeAttached { lease },
+            )) = start.try_poll().unwrap()
             else {
                 panic!("original contender start completes after exact lock handoff");
             };

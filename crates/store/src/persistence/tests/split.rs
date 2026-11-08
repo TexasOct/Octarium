@@ -544,7 +544,7 @@ fn backend_state_mutation_is_validated_before_it_replaces_the_document() {
 }
 
 #[test]
-fn session_and_file_draft_adapters_enforce_scoped_keys() {
+fn file_draft_adapter_enforces_scoped_keys() {
     let dir = tempdir().unwrap();
     let paths = SplitStorePaths::new(dir.path());
     let workspace = WorkspaceId::parse("ws-one").unwrap();
@@ -563,6 +563,19 @@ fn session_and_file_draft_adapters_enforce_scoped_keys() {
     assert!(matches!(
         crate::persistence::FilesClientPersistence::load_file(&adapter, &foreign),
         Err(crate::persistence::DraftAdapterError::WrongBackend)
+    ));
+
+    // A different workspace in the same backend is refused as well.
+    let wrong_workspace = octarium_api::FileKey {
+        workspace: octarium_api::WorkspaceKey {
+            backend: backend_id(),
+            workspace: WorkspaceId::parse("ws-other").unwrap(),
+        },
+        file: file.clone(),
+    };
+    assert!(matches!(
+        crate::persistence::FilesClientPersistence::load_file(&adapter, &wrong_workspace),
+        Err(crate::persistence::DraftAdapterError::WrongWorkspace)
     ));
 
     // The scoped key round-trips a real draft.

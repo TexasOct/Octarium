@@ -14,10 +14,11 @@ use octarium_agent_protocol::{
     AgentCapabilities, AgentCatalog, AgentCatalogError, AgentCommandError, AgentEnvelope,
     AgentEvent, AgentFactory, AgentIdentity, AgentKey, AgentLaunchRequest, AgentObservation,
     AgentProfile, AgentRegistration, AgentResponse, AgentRuntimeHost, AgentStartResult,
-    AgentStatus, AgentStopOutcome, AvailableModel, Capability, CapturedHistory, ExtensionReply,
-    ModelCatalog, NativeSessionIdentity, NativeSessionRef, Receipt, ResponsePayload, SavedOpening,
-    SavedSession, SessionIntent, SessionOperation, SessionSelection, SessionSettingsFacts,
-    SettingsDiscovery, SubagentAction, SubagentCapabilities, SubagentObserver, ThinkingLevel,
+    AgentStatus, AgentStopOutcome, AvailableModel, Capability, CapturedHistory, ClearedQueue,
+    ExtensionReply, ModelCatalog, NativeSessionIdentity, NativeSessionRef, PromptDelivery,
+    QueueCustody, Receipt, ResponsePayload, SavedOpening, SavedSession, SessionIntent,
+    SessionOperation, SessionSelection, SessionSettingsFacts, SettingsDiscovery, SubagentAction,
+    SubagentCapabilities, SubagentObserver, ThinkingLevel,
 };
 use octarium_domain::{
     SessionId,
@@ -43,6 +44,7 @@ use octarium_domain::{
 pub const KEY: &str = "fixture";
 pub const ENV: &str = "OCTARIUM_DAEMON_FIXTURE_AGENT";
 const PERMISSION: &str = "fixture-permission";
+const QUEUE_HOLD: &str = "OCTARIUM_DAEMON_FIXTURE_QUEUE_HOLD";
 
 pub fn requested() -> bool {
     std::env::var_os(ENV).is_some()
@@ -63,10 +65,16 @@ impl AgentProfile for Profile {
         }
     }
     fn capabilities(&self) -> AgentCapabilities {
-        let capabilities = AgentCapabilities::none()
+        let mut capabilities = AgentCapabilities::none()
             .with(Capability::Approvals)
             .with(Capability::SubagentEvents)
             .with(Capability::SubagentControl);
+        if std::env::var_os(QUEUE_HOLD).is_some() {
+            capabilities = capabilities
+                .with(Capability::QueueSteering)
+                .with(Capability::QueueFollowUp)
+                .with(Capability::QueueControl);
+        }
         if std::env::var_os("OCTARIUM_DAEMON_FIXTURE_SETTINGS").is_some() {
             capabilities
                 .with(Capability::ModelSwitch)
@@ -94,6 +102,9 @@ fn fixture_settings(id: &SessionId) -> SessionSelection {
         metadata: Default::default(),
     };
     let facts = SessionSettingsFacts::discovered(19, vec![model.clone()], true, true)
+        .with_input(octarium_domain::session::prompt::PromptInputPolicy::new(
+            true, None,
+        ))
         .with_thinking_levels(vec![ThinkingLevel::Unknown("opaque-level".into())])
         .with_choices(
             Vec::new(),
@@ -136,6 +147,10 @@ struct Host {
     stop_holds: HashMap<SessionId, (PathBuf, PathBuf)>,
     wrong_correlation: HashSet<SessionId>,
     shutdown_hold: Option<(PathBuf, PathBuf)>,
+    queue_hold: Option<(PathBuf, PathBuf)>,
+    queue_inventory: HashMap<SessionId, ClearedQueue>,
+    held_clears: Vec<(SessionId, u64, PathBuf, AgentEvent)>,
+    queue_reservations: HashMap<(SessionId, u64), usize>,
 }
 
 impl Default for Host {
@@ -153,6 +168,13 @@ impl Default for Host {
             stop_holds: HashMap::new(),
             wrong_correlation: HashSet::new(),
             shutdown_hold,
+            queue_hold: std::env::var(QUEUE_HOLD).ok().and_then(|spec| {
+                let (marker, release) = spec.split_once('|')?;
+                Some((PathBuf::from(marker), PathBuf::from(release)))
+            }),
+            queue_inventory: HashMap::new(),
+            held_clears: Vec::new(),
+            queue_reservations: HashMap::new(),
         }
     }
 }
@@ -500,7 +522,60 @@ impl AgentRuntimeHost for Host {
                 return Ok(Receipt::new(receipt));
             }
         }
+        // Opt-in queue fixture: a real correlated clear response is withheld
+        // until the test observes the original operation's terminal timeout.
+        // Never sleep under the runtime lock; poll continues during the hold.
+        if self.queue_hold.is_some() {
+            let response = match &intent {
+                SessionIntent::Prompt { text, delivery, .. } => {
+                    let queued = !matches!(delivery, PromptDelivery::Now);
+                    if queued {
+                        let inventory = self.queue_inventory.entry(id.clone()).or_default();
+                        match delivery {
+                            PromptDelivery::Steer => inventory.steering.push(text.clone()),
+                            PromptDelivery::FollowUp => inventory.follow_up.push(text.clone()),
+                            PromptDelivery::Now => unreachable!(),
+                        }
+                    } else {
+                        self.queue(id, AgentEvent::Session(SessionEvent::TurnStart));
+                    }
+                    Some((SessionOperation::Prompt, ResponsePayload::Prompt { queued }))
+                }
+                SessionIntent::ClearQueue => Some((
+                    SessionOperation::ClearQueue,
+                    ResponsePayload::ClearedQueue(
+                        self.queue_inventory.remove(id).unwrap_or_default(),
+                    ),
+                )),
+                _ => None,
+            };
+            if let Some((command, payload)) = response {
+                let receipt = self.receipt();
+                let event = AgentEvent::Response(Box::new(AgentResponse {
+                    id: Some(receipt.clone()),
+                    command: Some(command),
+                    success: true,
+                    error: None,
+                    payload,
+                    selection_metadata: None,
+                    output: None,
+                }));
+                if matches!(intent, SessionIntent::ClearQueue) {
+                    let (marker, release) = self.queue_hold.as_ref().unwrap();
+                    std::fs::write(marker, id.0.as_bytes())
+                        .map_err(|_| AgentCommandError::InvalidCommand)?;
+                    self.held_clears
+                        .push((id.clone(), self.running[id], release.clone(), event));
+                } else {
+                    self.queue(id, event);
+                }
+                return Ok(Receipt::new(receipt));
+            }
+        }
         match intent {
+            SessionIntent::DiscoverCommands => {
+                return <Self as SubagentObserver>::discover(self, id);
+            }
             SessionIntent::Prompt { text, images, .. } => {
                 if let Some(spec) = text.strip_prefix("fixture-stop-hold:")
                     && let Some((marker, release)) = spec.split_once('|')
@@ -669,8 +744,27 @@ impl AgentRuntimeHost for Host {
         Some(self)
     }
 
+    fn queue_custody(&mut self) -> Option<&mut dyn QueueCustody> {
+        self.queue_hold.as_ref()?;
+        Some(self)
+    }
+
     fn poll(&mut self) -> Vec<AgentEnvelope> {
         let mut events = Vec::new();
+        let mut waiting = Vec::new();
+        for (session_id, generation, release, kind) in self.held_clears.drain(..) {
+            if release.exists() {
+                events.push(AgentEnvelope {
+                    session_id,
+                    generation,
+                    observation: AgentObservation::synthetic(),
+                    kind,
+                });
+            } else {
+                waiting.push((session_id, generation, release, kind));
+            }
+        }
+        self.held_clears = waiting;
         for (session, generation) in &self.running {
             if let Some(queued) = self.queued.remove(session) {
                 events.extend(queued.into_iter().map(|kind| AgentEnvelope {
@@ -682,6 +776,35 @@ impl AgentRuntimeHost for Host {
             }
         }
         events
+    }
+}
+
+impl QueueCustody for Host {
+    fn reserve(&mut self, session: &SessionId, generation: u64) -> bool {
+        if self.running.get(session) != Some(&generation) {
+            return false;
+        }
+        *self
+            .queue_reservations
+            .entry((session.clone(), generation))
+            .or_default() += 1;
+        true
+    }
+
+    fn drained(&mut self, _: &SessionId, _: u64) -> bool {
+        false
+    }
+
+    fn release(&mut self, session: &SessionId, generation: u64) {
+        let key = (session.clone(), generation);
+        let reservations = self
+            .queue_reservations
+            .get_mut(&key)
+            .expect("reserved fixture queue");
+        *reservations -= 1;
+        if *reservations == 0 {
+            self.queue_reservations.remove(&key);
+        }
     }
 }
 

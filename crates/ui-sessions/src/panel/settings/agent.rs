@@ -1,8 +1,8 @@
 //! Agent selection opens a distinct session; it never rebinds the source.
-use std::{future::Future as _, rc::Rc, time::Duration};
+use std::rc::Rc;
 
 use gpui_kit::{Context, Entity, IntoElement as _, Window, div};
-use octarium_api::{Command, CommandResult, RequestPoll, snapshots::SettingAction};
+use octarium_api::snapshots::SettingAction;
 use octarium_component::picker::{Picker, PickerOptions};
 
 use super::super::SessionPanel;
@@ -102,7 +102,7 @@ impl SessionPanel {
         {
             return;
         }
-        let SettingAction::NewAgentSession { project, agent } = action else {
+        let SettingAction::NewAgentSession { agent, .. } = action else {
             return;
         };
         let Some(sink) = self.new_agent_session_sink.clone() else {
@@ -112,83 +112,35 @@ impl SessionPanel {
             return;
         };
         let service = backend.identity();
-        let handle = match backend.command(Command::SetProjectAgent {
-            project,
-            agent: agent.clone(),
-        }) {
-            Ok(handle) => handle,
-            Err(error) => {
-                self.show_command_failure(error.to_string(), cx);
-                return;
-            }
-        };
         let resource = self.resource.entity_id();
         self.agent_change_pending = true;
         cx.notify();
-        // One event-driven observer and one safety deadline; neither blocks an
-        // executor thread. Expiry cannot authorize a new session.
-        let deadline = cx.background_executor().timer(Duration::from_secs(30));
-        cx.spawn_in(window, async move |weak, cx| {
-            let mut completed = std::pin::pin!(handle.completed());
-            let mut deadline = std::pin::pin!(deadline);
-            let result = std::future::poll_fn(|cx| {
-                if let std::task::Poll::Ready(result) = completed.as_mut().poll(cx) {
-                    return std::task::Poll::Ready(Ok(RequestPoll::Ready(result)));
-                }
-                if deadline.as_mut().poll(cx).is_ready() {
-                    return std::task::Poll::Ready(Ok(RequestPoll::Pending));
-                }
-                std::task::Poll::Pending
-            })
-            .await;
-            let _ = weak.update_in(cx, |panel, window, cx| {
-                panel.agent_change_pending = false;
-                let current = panel.resource.entity_id() == resource
-                    && !panel.resource.read(cx).transition_prepared()
-                    && matches!(
-                        panel.resource.read(cx).close_phase(),
-                        crate::resource::ClosePhase::Open
-                    )
-                    && panel
-                        .completion_backend
-                        .as_ref()
-                        .is_some_and(|(backend, key)| {
-                            backend.identity() == service && key == &session
-                        });
-                if !current {
+        let weak = cx.weak_entity();
+        // The host submits one atomic creation intent. The source session is
+        // never rebound, and no preference write precedes this admission.
+        sink(
+            agent,
+            Box::new(move |result, _, cx| {
+                let _ = weak.update(cx, |panel, cx| {
+                    let current = panel.resource.entity_id() == resource
+                        && panel
+                            .completion_backend
+                            .as_ref()
+                            .is_some_and(|(backend, key)| {
+                                backend.identity() == service && key == &session
+                            });
+                    if !current {
+                        return;
+                    }
+                    panel.agent_change_pending = false;
+                    if let Err(error) = result {
+                        panel.show_command_failure(error, cx);
+                    }
                     cx.notify();
-                    return;
-                }
-                match result {
-                    Ok(RequestPoll::Ready(Ok(CommandResult::Applied { .. }))) => {
-                        panel.agent_change_pending = true;
-                        let weak = cx.weak_entity();
-                        sink(
-                            agent,
-                            Box::new(move |result, _, cx| {
-                                let _ = weak.update(cx, |panel, cx| {
-                                    panel.agent_change_pending = false;
-                                    if let Err(error) = result {
-                                        panel.show_command_failure(error, cx);
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                            window,
-                            cx,
-                        );
-                    }
-                    Ok(RequestPoll::Ready(Err(error))) | Err(error) => {
-                        panel.show_command_failure(error.to_string(), cx)
-                    }
-                    _ => panel.show_command_failure(
-                        panel.text(MessageId::SessionAgentChangeUncertain),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                });
+            }),
+            window,
+            cx,
+        );
     }
 }

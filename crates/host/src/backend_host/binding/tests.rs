@@ -592,15 +592,6 @@ fn prepare_approved_until(
             let status = host.poll_rebind(&token).unwrap();
             match status {
                 HostRebindPoll::Prepared(_) => {
-                    let port = host
-                        .transition
-                        .as_ref()
-                        .unwrap()
-                        .candidate
-                        .as_ref()
-                        .unwrap()
-                        .session_drafts();
-                    assert!(Arc::ptr_eq(&host.session_drafts(), &port));
                     host.approve_rebind(&token).unwrap();
                 }
                 HostRebindPoll::Approved(_) => return token,
@@ -1040,8 +1031,8 @@ fn attach(
                     .unwrap();
                 match retry.wait_timeout(Duration::from_secs(2)).unwrap() {
                     RequestPoll::Ready(Ok(_)) => {}
-                    RequestPoll::Ready(Err(error)) if error.code == octarium_api::ErrorCode::Busy => {
-                    }
+                    RequestPoll::Ready(Err(error))
+                        if error.code == octarium_api::ErrorCode::Busy => {}
                     outcome => panic!("actual startup read-only recovery: {outcome:?}"),
                 }
                 assert!(Instant::now() < deadline);
@@ -1185,7 +1176,6 @@ fn stepped_fixture() -> SteppedFixture {
         paths: f.host.paths.clone(),
         generation: f.host.generation.clone(),
         backend_id: f.host.backend_id.clone(),
-        session_drafts: Arc::clone(&f.host.session_drafts),
         file_drafts: Some(GenerationDraftStore::new(
             f.host.paths.clone(),
             f.host.generation.clone(),

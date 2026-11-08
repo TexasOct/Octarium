@@ -164,7 +164,6 @@ fn actual_recovery_to_former_source_uses_a_fresh_service_without_reviving_lease_
 fn actual_none_source_recovers_to_none_without_service_worker_runtime_or_invented_release_proof() {
     let mut f = fixture(false);
     let source = f.host.binding();
-    let drafts = f.host.session_drafts();
     assert!(f.host.prepare_rebind(&source, None).is_err());
     let constructions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = Arc::clone(&constructions);
@@ -223,7 +222,6 @@ fn actual_none_source_recovers_to_none_without_service_worker_runtime_or_invente
     );
     assert_eq!(trace.lock().unwrap().starts, 0);
     assert_eq!(trace.lock().unwrap().stops, 0);
-    assert!(Arc::ptr_eq(&drafts, &f.host.session_drafts()));
     assert_eq!(
         format!("{:?}", f.host.poll_rebind(&failed).unwrap()),
         format!("{predecessor:?}")

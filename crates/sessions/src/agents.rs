@@ -46,6 +46,18 @@ pub trait SessionAgentDirectory: Send + Sync {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError>;
+    /// Creates a fresh immutable owner and updates its project default in one
+    /// durable transaction. Implementations must never compose separate writes.
+    fn bind_new_with_project_agent(
+        &self,
+        _id: &SessionId,
+        _agent: &str,
+    ) -> Result<AgentKey, BackendError> {
+        Err(BackendError::new(
+            octarium_api::ErrorCode::Unsupported,
+            "atomic project agent creation unavailable",
+        ))
+    }
     /// The agent bound to `id`.
     fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError>;
     /// Every registered agent, as published to snapshots.
@@ -109,6 +121,14 @@ impl SessionAgentDirectory for octarium_agents::AgentDirectory {
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError> {
         octarium_agents::AgentDirectory::bind_selected(self, id, requested)
+    }
+
+    fn bind_new_with_project_agent(
+        &self,
+        id: &SessionId,
+        agent: &str,
+    ) -> Result<AgentKey, BackendError> {
+        octarium_agents::AgentDirectory::bind_new_with_project_agent(self, id, agent)
     }
 
     fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {

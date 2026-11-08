@@ -3,11 +3,6 @@ edition.workspace = true
 name              = "octarium-daemon"
 version.workspace = true
 
-[features]
-default = []
-# Real-daemon UI startup tests are explicit; the normal daemon stays headless.
-ui-tests = ["octarium-client/ui", "dep:octarium-ui-files"]
-
 [[bin]]
 name = "octarium-daemon"
 path = "src/main.rs"
@@ -29,18 +24,11 @@ octarium-store.workspace           = true
 octarium-terminal-agents.workspace = true
 octarium-transport.workspace       = true
 octarium-wire.workspace            = true
-# File-panel contracts are needed only by the opt-in client integration tests.
-octarium-ui-files      = { workspace = true, optional = true }
-portable-pty.workspace = true
-serde.workspace        = true
-serde_json.workspace   = true
+portable-pty.workspace             = true
+serde.workspace                    = true
+serde_json.workspace               = true
+vte.workspace                      = true
 
 [dev-dependencies]
-octarium-client                   = { workspace = true, default-features = false }
-octarium-daemon-manager.workspace = true
-octarium-ui-app.workspace         = true
-tempfile.workspace                = true
-
-[[test]]
-name              = "client_startup"
-required-features = ["ui-tests"]
+alacritty_terminal.workspace = true
+tempfile.workspace           = true

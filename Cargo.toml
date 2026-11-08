@@ -73,6 +73,7 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
     "std",
 ] }
 unic-langid = "=0.9.6"
+vte = "=0.15.0"
 
 # 本地迭代：保留行号信息，丢掉依赖的完整调试信息。
 # 调试信息是 target/ 体积和链接时间的大头。

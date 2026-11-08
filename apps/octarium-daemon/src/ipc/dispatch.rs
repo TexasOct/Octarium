@@ -53,6 +53,7 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         | octarium_wire::OPERATION_GIT_RUN
         | octarium_wire::OPERATION_GIT_CANCEL => git::answer(state, origin, request),
         octarium_wire::OPERATION_PTY_OPEN
+        | octarium_wire::OPERATION_PTY_MAPPING
         | octarium_wire::OPERATION_PTY_READ
         | octarium_wire::OPERATION_PTY_WRITE
         | octarium_wire::OPERATION_PTY_RESIZE
@@ -83,6 +84,8 @@ pub fn answer(state: &DaemonState, origin: u64, request: &OperationRequest) -> O
         OPERATION_REQUEST_CANCEL => request_cancel(state, origin, request),
         OPERATION_PERMISSION_ACQUIRE => permission_acquire(state, origin, request),
         OPERATION_PERMISSION_RELEASE => permission_release(state, origin, request),
+        octarium_wire::OPERATION_RECOVERY_ACQUIRE => recovery_acquire(state, origin, request),
+        octarium_wire::OPERATION_RECOVERY_RELEASE => recovery_release(state, origin, request),
         OPERATION_WORKSPACE_RESOLVE => resolve(state, request),
         OPERATION_WORKSPACE_ACQUIRE => acquire(state, origin, request),
         OPERATION_WORKSPACE_POLL => poll(state, origin, request),
@@ -234,10 +237,37 @@ fn command(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outc
     } else {
         None
     };
+    let permission_owner = if matches!(&command, octarium_api::Command::DecidePermission { .. }) {
+        match state.permission_owner(origin, &workspace, payload.permission_grant) {
+            Ok(owner) => Some(owner),
+            Err(error) => return failed(WireBackendError::from(&error)),
+        }
+    } else {
+        None
+    };
+    let recovery_owner = if matches!(
+        &command,
+        octarium_api::Command::ClaimQueueRecovery { .. }
+            | octarium_api::Command::AcknowledgeQueueRecovery { .. }
+    ) {
+        match state.recovery_owner(origin, &workspace, payload.recovery_grant) {
+            Ok(owner) => Some(owner),
+            Err(error) => return failed(WireBackendError::from(&error)),
+        }
+    } else {
+        None
+    };
     let (pending, release_revision) = match admit_before_handle(|| {
-        state.admit_command(&workspace, &command, || match &close_owner {
-            Some(owner) => handle.session_close_command(command.clone(), owner.clone()),
-            None => handle.command(command.clone()),
+        state.admit_command(&workspace, &command, || {
+            if let Some(owner) = &recovery_owner {
+                handle.queue_recovery_command(command.clone(), owner.clone())
+            } else if let Some(owner) = &permission_owner {
+                handle.permission_decision_command(command.clone(), owner.clone())
+            } else if let Some(owner) = &close_owner {
+                handle.session_close_command(command.clone(), owner.clone())
+            } else {
+                handle.command(command.clone())
+            }
         })
     }) {
         Ok(pending) => pending,
@@ -724,6 +754,47 @@ fn permission_release(state: &DaemonState, origin: u64, request: &OperationReque
         return schema_mismatch(payload.schema);
     }
     match state.release_permission(origin, payload.grant) {
+        Ok(released) => completed(&released),
+        Err(error) => failed(error),
+    }
+}
+
+fn recovery_acquire(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+    let payload: octarium_wire::WireRecoveryAcquireRequest =
+        match serde_json::from_value(request.arguments.clone()) {
+            Ok(payload) => payload,
+            Err(error) => {
+                return failed(WireBackendError::invalid(format!(
+                    "recovery.acquire request: {error}"
+                )));
+            }
+        };
+    if payload.schema != WIRE_SCHEMA_VERSION {
+        return schema_mismatch(payload.schema);
+    }
+    match payload.workspace.to_api() {
+        Ok(workspace) => match state.acquire_recovery(origin, &workspace) {
+            Ok(grant) => completed(&grant),
+            Err(error) => failed(error),
+        },
+        Err(error) => failed(error),
+    }
+}
+
+fn recovery_release(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome {
+    let payload: octarium_wire::WireRecoveryReleaseRequest =
+        match serde_json::from_value(request.arguments.clone()) {
+            Ok(payload) => payload,
+            Err(error) => {
+                return failed(WireBackendError::invalid(format!(
+                    "recovery.release request: {error}"
+                )));
+            }
+        };
+    if payload.schema != WIRE_SCHEMA_VERSION {
+        return schema_mismatch(payload.schema);
+    }
+    match state.release_recovery(origin, payload.grant) {
         Ok(released) => completed(&released),
         Err(error) => failed(error),
     }

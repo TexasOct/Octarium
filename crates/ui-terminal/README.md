@@ -107,16 +107,20 @@ capabilities and coordinates final close, including
 [ui-theme](../ui-theme/README.md) supplies terminal font resolution and semantic tokens;
 use the [shared style contract](../../docs/spec/ui/ui-style-system.md) and
 [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) for UI implementation.
-Snapshot restore in a fresh process starts fresh shells for ordinary terminal
-leaves. Managed leaves retain a versioned agent intent and opaque native locator;
-the injected factory restores that exact target, or preserves an unavailable
-managed tab instead of guessing `Last`/starting a shell. Pending/failed restores
+When a daemon PTY survives a client restart, named admission reattaches the live
+process: ordinary leaves keep their shell, and saved managed leaves must match
+the product and current observed exact native locator. Once the previous PTY has
+finished physical cleanup (or the daemon is new), snapshot restore starts fresh
+shells for ordinary terminal leaves. Managed leaves retain a versioned agent
+intent and opaque native locator; the injected factory restores that exact
+target, or preserves an unavailable managed tab instead of guessing `Last`/
+starting a shell. Pending/failed restores
 keep the original leaf. Native selection changes update the leaf independently
 of output, including hidden retained workspaces; dirty metadata is acknowledged
 only after capture admission and retried after refusal. Normal close refreshes
 managed leaves once more before terminal shutdown without recapturing Session
-leaves. These records restore native session history, not the old PTY, working
-state, scrollback or a replayed prompt.
+leaves. A replacement process restores native session history, not the old PTY,
+working state, scrollback or a replayed prompt.
 
 ## Tests and scoped checks
 

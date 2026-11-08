@@ -74,6 +74,7 @@ mod close_ownership;
 mod command_completion;
 #[cfg(test)]
 mod instrumentation_tests;
+mod queue_recovery;
 mod runtime;
 mod terminal_agents;
 #[cfg(test)]
@@ -493,7 +494,13 @@ impl Backend for LocalBackend {
     }
 
     fn command(&self, command: Command) -> Result<CommandRequest, BackendError> {
-        self.admit_owned_command(command, None)
+        if matches!(
+            &command,
+            Command::ClaimQueueRecovery { .. } | Command::AcknowledgeQueueRecovery { .. }
+        ) {
+            return Err(queue_recovery::withdrawn());
+        }
+        self.admit_owned_command(command, None, None, None)
     }
 
     fn session_close_command(
@@ -510,7 +517,38 @@ impl Backend for LocalBackend {
         if owner.is_revoked() {
             return Err(close_ownership::revoked());
         }
-        self.admit_owned_command(command, Some(owner))
+        self.admit_owned_command(command, Some(owner), None, None)
+    }
+
+    fn permission_decision_command(
+        &self,
+        command: Command,
+        owner: octarium_api::PermissionDecisionOwner,
+    ) -> Result<CommandRequest, BackendError> {
+        if !matches!(&command, Command::DecidePermission { .. }) {
+            return Err(BackendError::new(
+                ErrorCode::InvalidInput,
+                "not a permission decision",
+            ));
+        }
+        owner
+            .admit(|| self.admit_owned_command(command, None, Some(owner.clone()), None))
+            .ok_or_else(permissions::withdrawn)?
+    }
+
+    fn queue_recovery_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
+        self.new_queue_recovery_consumer(workspace)
+    }
+
+    fn queue_recovery_command(
+        &self,
+        command: Command,
+        owner: octarium_api::QueueRecoveryOwner,
+    ) -> Result<CommandRequest, BackendError> {
+        self.admit_queue_recovery(command, owner)
     }
 
     fn query(&self, query: Query) -> Result<QueryRequest, BackendError> {
@@ -947,6 +985,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
         }
         self.finish_queue_response_drains();
+        if self.state.queue_reconciliation.reclaim_withdrawn() {
+            let _ = self.publish_queue_recoveries();
+        }
         if self.state.queue_recovery_publication_error.is_some()
             && let Err(error) = self.publish_queue_recoveries()
         {
@@ -1213,6 +1254,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_runtime_intent(session, completion);
             return;
         }
+        if let Command::DiscoverSessionCommands { session } = payload {
+            self.admit_command_discovery_intent(session, completion);
+            return;
+        }
         if let Command::RenameSession { session, name } = payload {
             self.admit_rename(session, name, completion);
             return;
@@ -1236,7 +1281,14 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             self.admit_prompt(session, text, images, mode, completion);
             return;
         }
-        let result = self.apply_command(payload, &id);
+        let result = if matches!(
+            &payload,
+            Command::ClaimQueueRecovery { .. } | Command::AcknowledgeQueueRecovery { .. }
+        ) {
+            self.apply_queue_recovery(payload, &id, completion.recovery_owner())
+        } else {
+            self.apply_command(payload, &id)
+        };
         self.retain_close_owner(&result, &completion);
         match result {
             Ok(value) => {
@@ -1308,29 +1360,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     fn apply_command(
         &mut self,
         command: Command,
-        request: &RequestId,
+        _request: &RequestId,
     ) -> Result<CommandResult, BackendError> {
         match command {
-            Command::AcknowledgeQueueRecovery { key } => {
-                self.inner
-                    .identity
-                    .service
-                    .validate_service(&key.operation.service)?;
-                self.inner
-                    .identity
-                    .service
-                    .validate_service(&key.lease.service)?;
-                self.state.queue_reconciliation.acknowledge(
-                    &queue_reconciliation::RecoveryOwner {
-                        operation: key.operation.clone(),
-                        lease: key.lease.clone(),
-                    },
-                )?;
-                self.publish_queue_recoveries()?;
-                Ok(CommandResult::QueueRecoveryAcknowledged {
-                    request: request.clone(),
-                    key,
-                })
+            Command::ClaimQueueRecovery { .. } | Command::AcknowledgeQueueRecovery { .. } => {
+                Err(queue_recovery::withdrawn())
             }
             Command::CancelSubagentInspection { lease, request_id } => {
                 self.cancel_inspection_discovery(lease, &request_id)
@@ -1357,6 +1391,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::CreateSessionInitialized { workspace, initial } => {
                 self.create_session_initialized(workspace, initial)
             }
+            Command::CreateSessionWithProjectAgent { workspace, agent } => {
+                self.create_session_with_project_agent(workspace, agent)
+            }
             Command::Prompt { .. } | Command::PromptWithImages { .. } => Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "prompt requires its admitted completion",
@@ -1366,10 +1403,12 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 "rename requires its admitted completion",
             )),
             Command::SetSessionTitle { session, name } => self.set_session_title(session, name),
-            Command::EnsureSessionRuntime { .. } => Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "runtime intent requires its admitted completion",
-            )),
+            Command::EnsureSessionRuntime { .. } | Command::DiscoverSessionCommands { .. } => {
+                Err(BackendError::new(
+                    ErrorCode::InvalidInput,
+                    "runtime intent requires its admitted completion",
+                ))
+            }
             Command::Settings { session, intent } => self.settings(session, intent),
             Command::CompactSession { .. } => Err(BackendError::new(
                 ErrorCode::InvalidInput,
@@ -1578,6 +1617,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 self.preview_request_outcome(&request)?
                     .or_else(|| self.pending_prompt_outcome(&request))
                     .or_else(|| self.pending_runtime_intent_outcome(&request))
+                    .or_else(|| self.pending_command_discovery_outcome(&request))
                     .or_else(|| self.pending_inspection_outcome(&request))
                     .or_else(|| self.pending_permission_outcome(&request))
                     .or_else(|| self.pending_release_outcome(&request))

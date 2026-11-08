@@ -301,7 +301,6 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
         )
         .unwrap();
         assert!(host.factory.is_none());
-        let drafts = host.session_drafts();
         let source = host.binding();
         let initial = host.service_id().unwrap();
         assert_eq!(host.handle().unwrap().identity(), initial);
@@ -322,7 +321,6 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
         assert_ne!(initial, next);
         assert_eq!(next.backend, initial.backend);
         assert_eq!(candidate.session_root_override, raw);
-        assert!(Arc::ptr_eq(&drafts, &candidate.session_drafts()));
         observe(&mut host, &token, |value| {
             matches!(value, HostRebindPoll::Prepared(_))
         });
@@ -340,7 +338,6 @@ fn production_initial_candidate_and_rebound_keep_policy_roots_identities_and_rel
         ));
         assert_eq!(host.service_id(), Some(next));
         assert_eq!(host.workspace(), Some(&f.keys[1]));
-        assert!(Arc::ptr_eq(&drafts, &host.session_drafts()));
         let state = host.transition.as_ref().unwrap();
         assert_eq!(state.original_commands.len(), 3);
         assert!(
@@ -422,7 +419,6 @@ fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
         policy(&trace, &count),
     )
     .unwrap();
-    let drafts = host.session_drafts();
     attach(&host);
     let initial = host.service_id().unwrap();
     let token = host
@@ -507,7 +503,6 @@ fn production_recovery_uses_fresh_adapter_after_actual_failed_candidate_join() {
     assert_ne!(recovered, candidate_id);
     assert_ne!(recovered, initial);
     assert_eq!(candidate.session_root_override, raw);
-    assert!(Arc::ptr_eq(&drafts, &candidate.session_drafts()));
     assert!(candidate.factory.is_none());
     assert!(matches!(
         observe(&mut host, &recovery, |value| matches!(
@@ -579,8 +574,10 @@ fn boxed_delegate_preserves_every_payload_wake_receipt_and_error_category() {
         fn start(
             &mut self,
             request: octarium_agent_protocol::AgentLaunchRequest,
-        ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
-        {
+        ) -> Result<
+            octarium_agent_protocol::AgentStartResult,
+            octarium_agent_protocol::AgentStartError,
+        > {
             let native = crate::test_support::native_identity(&request);
             let id = request.session;
             let workspace = request.workspace.as_path();

@@ -122,6 +122,8 @@ struct ComposerState {
     attachments: attachments::Attachments,
     /// Exact editor-to-slot synchronization; resource payloads remain authoritative.
     draft_binding: draft_binding::DraftBinding,
+    drafts_ready: bool,
+    initial_prompt: Option<(String, Vec<octarium_domain::session::PromptImage>)>,
 }
 
 pub struct SessionPanel {
@@ -317,6 +319,7 @@ impl SessionPanel {
         let scroller = cx.new(|cx| scroller::TranscriptScrollerState::new(groups.rows.len(), cx));
         let activity_groups = Rc::new(std::cell::RefCell::new(groups));
         let presentation = Rc::new(std::cell::RefCell::new(projection));
+        let drafts_ready = resource.read(cx).drafts_ready();
         let initial_draft_slot = Self::draft_slot(resource.read(cx));
         let initial_draft = Self::draft_value(resource.read(cx), initial_draft_slot);
         let locale = locale::SessionLocale::new(SupportedLocale::EnUs);
@@ -415,6 +418,8 @@ impl SessionPanel {
                 queued_compact: None,
                 attachments: attachments::Attachments::default(),
                 draft_binding: draft_binding::DraftBinding::new(initial_draft_slot, initial_draft),
+                drafts_ready,
+                initial_prompt: None,
             },
             locale,
             session_id,

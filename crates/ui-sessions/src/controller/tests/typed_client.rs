@@ -93,17 +93,49 @@ fn released_or_closed_bootstrap_is_not_replayed_into_a_later_tab(cx: &mut TestAp
 fn d_late_recovery_survives_ack_retry_and_resnapshot_without_duplicate_payloads(
     cx: &mut TestAppContext,
 ) {
-    late_recovery_ack_retry(cx, false, 2);
+    late_recovery_ack_retry(cx, false, 2, RecoveryRebind::None);
 }
 
 #[gpui_kit::test]
 fn d_late_empty_caption_occurrences_survive_ack_retry_and_resnapshot(cx: &mut TestAppContext) {
     for count in [1, 2] {
-        late_recovery_ack_retry(cx, true, count);
+        late_recovery_ack_retry(cx, true, count, RecoveryRebind::None);
     }
 }
 
-fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
+#[gpui_kit::test]
+fn d_late_recovery_receipt_survives_controller_rebuild_with_the_same_draft_resource(
+    cx: &mut TestAppContext,
+) {
+    late_recovery_ack_retry(cx, false, 2, RecoveryRebind::Controller);
+}
+
+#[gpui_kit::test]
+fn d_late_recovery_withdraws_on_workspace_release_and_reclaims_without_duplicate_import(
+    cx: &mut TestAppContext,
+) {
+    late_recovery_ack_retry(cx, false, 2, RecoveryRebind::WorkspaceRelease);
+}
+
+#[gpui_kit::test]
+fn d_late_recovery_withdraws_on_observation_close_without_reacquiring(cx: &mut TestAppContext) {
+    late_recovery_ack_retry(cx, false, 2, RecoveryRebind::Closed);
+}
+
+#[derive(Clone, Copy)]
+enum RecoveryRebind {
+    None,
+    Controller,
+    WorkspaceRelease,
+    Closed,
+}
+
+fn late_recovery_ack_retry(
+    cx: &mut TestAppContext,
+    empty: bool,
+    count: usize,
+    rebind: RecoveryRebind,
+) {
     use octarium_api::commands::{
         PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot,
     };
@@ -176,12 +208,35 @@ fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
         });
         backend.publish_recoveries(vec![QueueRecoverySnapshot {
             key: key.clone(),
-            payloads,
+            payloads: payloads.clone(),
         }]);
+        drain_all(&p, cx);
+        let claim_request = backend.next();
+        assert!(
+            matches!(&claim_request.payload, Command::ClaimQueueRecovery { key: actual } if actual == &key)
+        );
+        resource.read_with(cx, |r, _| {
+            assert_eq!(
+                r.drafts().draft(slot),
+                "existing",
+                "snapshot is discovery, not payload authority"
+            );
+            assert_eq!(r.drafts().draft_images(slot), std::slice::from_ref(&image));
+        });
+        let claim = claim_request.completion.id().clone();
+        claim_request
+            .completion
+            .complete(Ok(CommandResult::QueueRecoveryClaimed {
+                request: claim_request.completion.id().clone(),
+                key: key.clone(),
+                claim: claim.clone(),
+                payloads: payloads.clone(),
+            }))
+            .unwrap();
         drain_all(&p, cx);
         let first_ack = backend.next();
         assert!(
-            matches!(&first_ack.payload, Command::AcknowledgeQueueRecovery { key: actual } if actual == &key)
+            matches!(&first_ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim: actual_claim } if actual == &key && actual_claim == &claim)
         );
         let expected = match (empty, count) {
             (true, 1) => "existing\n\n",
@@ -203,8 +258,83 @@ fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
         drain_all(&p, cx);
         let retry = backend.next();
         assert!(
-            matches!(&retry.payload, Command::AcknowledgeQueueRecovery { key: actual } if actual == &key)
+            matches!(&retry.payload, Command::AcknowledgeQueueRecovery { key: actual, claim: actual_claim } if actual == &key && actual_claim == &claim)
         );
+        let (retry, claim) = if !matches!(rebind, RecoveryRebind::None) {
+            if matches!(rebind, RecoveryRebind::Controller) {
+                let mut replacement = super::SessionController::from_backend(
+                    backend.clone(),
+                    backend.workspace.clone(),
+                    None,
+                )
+                .unwrap();
+                let mut controller = p.controller.borrow_mut();
+                replacement.sessions = std::mem::take(&mut controller.inner.sessions);
+                replacement.focused = controller.inner.focused.take();
+                controller.inner = replacement;
+            } else {
+                if matches!(rebind, RecoveryRebind::Closed) {
+                    backend.close_observations();
+                } else {
+                    backend
+                        .publish_event(BackendEvent::WorkspaceReleased(backend.workspace.clone()));
+                }
+                drain_all(&p, cx);
+                assert!(
+                    backend.try_next().is_none(),
+                    "withdrawn observation cannot reacquire custody"
+                );
+                let idle = p.controller.borrow_mut().adopt(cx);
+                assert!(!idle.needs_frame);
+                assert!(idle.next_retry.is_none());
+                if matches!(rebind, RecoveryRebind::Closed) {
+                    resource.read_with(cx, |r, _| {
+                        assert_eq!(r.drafts().draft(slot), expected);
+                        assert_eq!(r.drafts().draft_images(slot), expected_images.as_slice());
+                    });
+                    continue;
+                }
+                p.controller
+                    .borrow_mut()
+                    .typed_client
+                    .as_mut()
+                    .unwrap()
+                    .refresh_observations();
+            }
+            drain_all(&p, cx);
+            let reclaimed = backend.next();
+            assert!(
+                matches!(&reclaimed.payload, Command::ClaimQueueRecovery { key: actual } if actual == &key)
+            );
+            let fresh = reclaimed.completion.id().clone();
+            assert_ne!(fresh, claim);
+            // A late reply to the retired controller cannot acknowledge B's token.
+            retry
+                .completion
+                .complete(Ok(CommandResult::QueueRecoveryAcknowledged {
+                    request: retry.completion.id().clone(),
+                    key: key.clone(),
+                    claim,
+                }))
+                .unwrap();
+            reclaimed
+                .completion
+                .complete(Ok(CommandResult::QueueRecoveryClaimed {
+                    request: reclaimed.completion.id().clone(),
+                    key: key.clone(),
+                    claim: fresh.clone(),
+                    payloads: payloads.clone(),
+                }))
+                .unwrap();
+            drain_all(&p, cx);
+            let ack = backend.next();
+            assert!(
+                matches!(&ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim } if actual == &key && claim == &fresh)
+            );
+            (ack, fresh)
+        } else {
+            (retry, claim)
+        };
         // Lost publication is repaired from the same retained snapshot.
         p.controller
             .borrow_mut()
@@ -223,6 +353,7 @@ fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
             .complete(Ok(CommandResult::QueueRecoveryAcknowledged {
                 request: retry.completion.id().clone(),
                 key: key.clone(),
+                claim: claim.clone(),
             }))
             .unwrap();
         backend.publish_recoveries(vec![]);
@@ -234,6 +365,146 @@ fn late_recovery_ack_retry(cx: &mut TestAppContext, empty: bool, count: usize) {
             assert_eq!(r.drafts().draft_images(slot), expected_images.as_slice());
         });
     }
+}
+
+#[gpui_kit::test]
+fn d_late_recovery_retries_are_deadline_gated_and_keep_the_original_claim_token(
+    cx: &mut TestAppContext,
+) {
+    use octarium_api::commands::{
+        PromptMode, QueuePayload, QueueRecoveryKey, QueueRecoverySnapshot,
+    };
+
+    use super::super::typed_client::tests::CommandBackend;
+    let backend = CommandBackend::new(16);
+    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let id = SessionId::new("late-recovery-retry");
+    open(&probe, cx, &id.0);
+    backend
+        .next()
+        .completion
+        .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
+        .unwrap();
+    backend.publish_session(opened_summary(&probe, &id, cx), false, None);
+    drain_all(&probe, cx);
+    let lease = backend.lease(&id.0, 41);
+    let key = QueueRecoveryKey {
+        operation: RequestId {
+            service: lease.service.clone(),
+            sequence: u64::MAX,
+        },
+        lease,
+    };
+    let payload = QueuePayload {
+        text: "exact recovery".into(),
+        images: Vec::new(),
+        mode: PromptMode::Prompt,
+    };
+    backend.publish_recoveries(vec![QueueRecoverySnapshot {
+        key: key.clone(),
+        payloads: vec![payload.clone()],
+    }]);
+    let mut now = Instant::now();
+    let drain = |now, cx: &mut gpui_kit::VisualTestContext| {
+        probe
+            .controller
+            .borrow_mut()
+            .inner
+            .drain_with_budget(Duration::from_secs(10), || now, cx)
+    };
+    drain(now, cx);
+    let mut attempt = backend.next();
+    let stable_claim = attempt.completion.id().clone();
+    for index in 0..8 {
+        let code = if index % 2 == 0 {
+            ErrorCode::Busy
+        } else {
+            ErrorCode::UnknownOutcome
+        };
+        attempt
+            .completion
+            .complete(Err(BackendError::new(
+                code,
+                "claim contention or lost response",
+            )))
+            .unwrap();
+        let result = drain(now, cx);
+        let due = result
+            .next_retry
+            .expect("claim retries do not depend on a new publication");
+        assert_eq!(
+            due.duration_since(now),
+            Duration::from_millis(100_u64 << index.min(5))
+        );
+        assert!(backend.try_next().is_none());
+        let waiting = drain(due - Duration::from_millis(1), cx);
+        assert!(!waiting.needs_frame);
+        assert_eq!(waiting.next_retry, Some(due));
+        assert!(backend.try_next().is_none());
+        now = due;
+        drain(now, cx);
+        attempt = backend.next();
+        assert!(
+            matches!(&attempt.payload, Command::ClaimQueueRecovery { key: actual } if actual == &key)
+        );
+        assert!(
+            drain(now, cx).next_retry.is_none(),
+            "pending handle owns the retry"
+        );
+        assert!(
+            backend.try_next().is_none(),
+            "one claim in flight per transfer"
+        );
+    }
+    attempt
+        .completion
+        .complete(Ok(CommandResult::QueueRecoveryClaimed {
+            request: attempt.completion.id().clone(),
+            key: key.clone(),
+            claim: stable_claim.clone(),
+            payloads: vec![payload],
+        }))
+        .unwrap();
+    drain(now, cx);
+    let mut ack = backend.next();
+    for index in 0..8 {
+        assert!(
+            matches!(&ack.payload, Command::AcknowledgeQueueRecovery { key: actual, claim } if actual == &key && claim == &stable_claim)
+        );
+        ack.completion
+            .complete(Err(BackendError::new(
+                ErrorCode::Busy,
+                "ACK response unavailable",
+            )))
+            .unwrap();
+        let result = drain(now, cx);
+        if index > 0 {
+            let due = result
+                .next_retry
+                .expect("ACK retries have a deadline after the first failure");
+            assert_eq!(
+                due.duration_since(now),
+                Duration::from_millis(100_u64 << index.min(5))
+            );
+            assert!(!drain(due - Duration::from_millis(1), cx).needs_frame);
+            assert!(backend.try_next().is_none());
+            now = due;
+            drain(now, cx);
+        }
+        ack = backend.next();
+        assert!(backend.try_next().is_none());
+    }
+    ack.completion
+        .complete(Ok(CommandResult::QueueRecoveryAcknowledged {
+            request: ack.completion.id().clone(),
+            key,
+            claim: stable_claim,
+        }))
+        .unwrap();
+    backend.publish_recoveries(Vec::new());
+    drain(now, cx);
+    assert!(drain(now, cx).next_retry.is_none());
+    assert!(backend.try_next().is_none());
 }
 
 fn opened_summary(
@@ -2025,6 +2296,12 @@ fn zero_epoch_and_atomic_foreign_service_bootstrap_are_refused_without_adoption(
     let mut client = TypedSessionClient::new(backend.handle(), workspace, None).unwrap();
     assert_eq!(code(client.bootstrap()), ErrorCode::StaleService);
     assert_eq!(code(client.poll_observation()), ErrorCode::StaleService);
+    assert_eq!(code(client.bootstrap()), ErrorCode::StaleService);
+    assert_eq!(backend.snapshots.load(Ordering::SeqCst), 1);
+    assert!(!client.recovery_ready());
+    client.refresh_observations();
+    assert_eq!(code(client.poll_observation()), ErrorCode::StaleService);
+    assert_eq!(backend.snapshots.load(Ordering::SeqCst), 2);
     assert_eq!(backend.queries.load(Ordering::SeqCst), 0);
 }
 
@@ -2654,6 +2931,7 @@ fn backend_authority_refuses_adoption_over_an_existing_legacy_resource(cx: &mut 
             inspections: Default::default(),
             typed_client: None,
             backend_authority: None,
+            draft_persistence: None,
             sessions: Default::default(),
             focused: None,
             locale: Default::default(),

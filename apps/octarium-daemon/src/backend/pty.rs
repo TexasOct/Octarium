@@ -17,6 +17,7 @@ use std::{
 use octarium_api::{ServiceId, WorkspaceKey};
 use octarium_wire::*;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+mod replay;
 mod wait;
 use octarium_api::terminal_agents::TerminalAgentObservation as Observation;
 
@@ -39,6 +40,7 @@ enum Input {
 struct Output {
     first: u64,
     bytes: VecDeque<u8>,
+    replay: replay::Replay,
     status: WirePtyStatus,
     finished: Option<Instant>,
 }
@@ -106,7 +108,14 @@ impl PtyService {
         }
         if let Some(identity) = &identity
             && let Some((id, terminal)) = state.terminals.iter().find(|(_, terminal)| {
-                terminal.workspace == workspace && terminal.identity.as_ref() == Some(identity)
+                terminal.workspace == workspace
+                    && terminal.identity.as_ref() == Some(identity)
+                    && terminal
+                        .output
+                        .lock()
+                        .expect("PTY output poisoned")
+                        .finished
+                        .is_none()
             })
         {
             if terminal.service != service {
@@ -115,7 +124,13 @@ impl PtyService {
                     "terminal identity belongs to another service",
                 ));
             }
-            if terminal.launch != launch {
+            if terminal.closing.load(Ordering::Acquire) {
+                return Err(failure(
+                    WireErrorCode::Stopping,
+                    "terminal identity is still being closed",
+                ));
+            }
+            if !terminal.matches_launch(launch.as_ref()) {
                 return Err(failure(
                     WireErrorCode::Rejected,
                     "terminal identity belongs to another launch intent",
@@ -151,6 +166,7 @@ impl PtyService {
             output: Mutex::new(Output {
                 first: 0,
                 bytes: VecDeque::new(),
+                replay: replay::Replay::default(),
                 status: WirePtyStatus::Starting,
                 finished: None,
             }),
@@ -255,6 +271,11 @@ impl PtyService {
             first: output.first,
             next: start + bytes.len() as u64,
             gap,
+            replay_prelude: if start == output.first {
+                output.replay.prelude()
+            } else {
+                Vec::new()
+            },
             bytes,
             status: output.status.clone(),
             agent: terminal
@@ -433,6 +454,30 @@ impl Drop for PtyService {
     }
 }
 impl Terminal {
+    fn matches_launch(&self, requested: Option<&WirePtyAgent>) -> bool {
+        match (self.launch.as_ref(), requested) {
+            (None, None) => true,
+            (Some(initial), Some(requested))
+                if initial.terminal == requested.terminal && initial.kind == requested.kind =>
+            {
+                // A saved Dock leaf carries the currently observed native target,
+                // not necessarily the fresh/resume intent used to start this PTY.
+                // Once selection is observed, even an exact original intent must
+                // not reattach to a different (or explicitly cleared) session.
+                if let Some(locator) = &requested.restore
+                    && let Some(reporter) = self.agent.lock().expect("PTY agent poisoned").as_ref()
+                {
+                    let snapshot = reporter.snapshot();
+                    if snapshot.resume_observed {
+                        return snapshot.kind == requested.kind.into()
+                            && snapshot.resume_locator.as_ref() == Some(locator);
+                    }
+                }
+                initial == requested
+            }
+            _ => false,
+        }
+    }
     fn close(&self) {
         if !self.closing.swap(true, Ordering::AcqRel)
             && let Some(reporter) = self.agent.lock().expect("PTY agent poisoned").as_ref()
@@ -446,7 +491,11 @@ impl Terminal {
         output.bytes.extend(bytes);
         if output.bytes.len() > OUTPUT_BYTES {
             let remove = output.bytes.len() - OUTPUT_BYTES;
-            output.bytes.drain(..remove);
+            let Output { bytes, replay, .. } = &mut *output;
+            let (front, back) = bytes.as_slices();
+            replay.evict(&front[..remove.min(front.len())]);
+            replay.evict(&back[..remove.saturating_sub(front.len())]);
+            bytes.drain(..remove);
             output.first += remove as u64;
         }
     }
@@ -840,6 +889,7 @@ mod tests {
             output: Mutex::new(Output {
                 first: 0,
                 bytes: VecDeque::new(),
+                replay: replay::Replay::default(),
                 status: WirePtyStatus::Running,
                 finished: None,
             }),

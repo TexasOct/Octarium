@@ -45,6 +45,14 @@ impl SessionController {
     }
     pub(super) fn remove_closed(&mut self, id: &SessionId) {
         self.invalidate_inspection(id);
+        self.forget_draft_state(id);
+        // Recovery custody is workspace-scoped, including claims whose replies
+        // have not arrived. Revoke before dropping a session; surviving sessions
+        // rediscover under a fresh consumer and retain their local import proof.
+        if let Some(client) = &mut self.typed_client {
+            client.withdraw_recovery();
+        }
+        self.synchronize_recovery_custody();
         if let Some(authority) = self.backend_authority.as_mut() {
             authority.forget_session(id);
         }

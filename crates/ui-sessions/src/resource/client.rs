@@ -25,6 +25,9 @@ pub(crate) struct ClientPresentation {
     cursor: Option<EventCursor>,
     latest_generation: u64,
     editor_version: Option<EditorTextVersion>,
+    // Outer Some means hydration is pending; inner Some is the newest
+    // accepted editor intent, including an explicit empty-text clear.
+    loading_editor: Option<Option<String>>,
     initial_ready: bool,
     drafts: ConversationDrafts,
     active: bool,
@@ -37,16 +40,16 @@ pub(crate) struct ClientPresentation {
 impl ClientPresentation {
     pub(crate) fn new(mut summary: SessionSummary, view_policy: SessionsViewPolicy) -> Self {
         summary.name = octarium_domain::session::catalog::explicit_name(summary.name.as_deref());
-        summary.name_display = summary
-            .name
-            .as_deref()
-            .map(|name| std::sync::Arc::from(octarium_domain::session::catalog::display_title(name)));
+        summary.name_display = summary.name.as_deref().map(|name| {
+            std::sync::Arc::from(octarium_domain::session::catalog::display_title(name))
+        });
         Self {
             initial_summary: summary,
             snapshot: None,
             cursor: None,
             latest_generation: 0,
             editor_version: None,
+            loading_editor: None,
             initial_ready: false,
             drafts: ConversationDrafts::default(),
             active: false,
@@ -138,6 +141,9 @@ impl ClientPresentation {
         }) {
             self.drafts
                 .set_draft(DraftMode::Prompt, editor.text.clone());
+            if let Some(loading) = &mut self.loading_editor {
+                *loading = Some(editor.text.clone());
+            }
             self.editor_version = Some(editor.version);
         }
         self.initial_ready |= snapshot
@@ -216,6 +222,17 @@ impl ClientPresentation {
 
     pub(crate) fn drafts_mut(&mut self) -> &mut ConversationDrafts {
         &mut self.drafts
+    }
+
+    pub(crate) fn begin_draft_loading(&mut self) {
+        self.loading_editor = Some(None);
+    }
+
+    pub(crate) fn hydrate_drafts(&mut self, drafts: ConversationDrafts) {
+        self.drafts = drafts;
+        if let Some(Some(text)) = self.loading_editor.take() {
+            self.drafts.set_draft(DraftMode::Prompt, text);
+        }
     }
 
     pub(crate) fn set_active(&mut self, active: bool) {

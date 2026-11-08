@@ -1,4 +1,4 @@
-//! Real picker -> original preference receipt -> same-group session creation.
+//! Real picker -> one atomic creation receipt -> same-group session creation.
 mod late;
 use gpui_kit::component::dock::{DockArea, DockPlacement};
 
@@ -17,13 +17,23 @@ fn with_agents(backend: &ClosingBackend) {
     settings.agent = Some("first".into());
     settings.project_agent = Some("first".into());
     settings.project = Some(
-        octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new("/selected"))
-            .unwrap(),
+        octarium_domain::workspace::ProjectId::from_persisted_path(std::path::Path::new(
+            "/selected",
+        ))
+        .unwrap(),
     );
     settings.agents = ["first", "second"]
         .into_iter()
         .map(|key| octarium_api::snapshots::AgentOption::new(key, key, true, None))
         .collect();
+    octarium_service::project_settings_controls(
+        settings,
+        session.input_capabilities,
+        None,
+        &session.key,
+        session.generation.is_some(),
+    );
+    assert!(session.settings.controls.agent.is_some());
     backend
         .hub
         .replace_snapshot_and_require_resync(|cursor| {
@@ -34,7 +44,7 @@ fn with_agents(backend: &ClosingBackend) {
 }
 
 #[gpui_kit::test]
-fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebinding_source(
+fn agent_picker_waits_for_atomic_creation_then_opens_same_group_without_rebinding_source(
     cx: &mut TestAppContext,
 ) {
     let backend = ClosingBackend::new(false);
@@ -84,17 +94,31 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
         window.click("session-agent-option-second", cx);
     });
     visual.run_until_parked();
-    assert!(
-        spy.lock().unwrap().inputs.is_empty(),
-        "admission is not a successful preference receipt"
-    );
+    assert_eq!(spy.lock().unwrap().inputs.len(), 1);
+    root.read_with(&visual, |root, _| {
+        assert!(
+            root.selected
+                .as_ref()
+                .unwrap()
+                .sessions
+                .panel(&octarium_domain::SessionId::new("created"))
+                .is_none(),
+            "admission is not a successful atomic receipt"
+        );
+    });
     let pending = backend.next();
-    assert!(
-        matches!(&pending.payload, Command::SetProjectAgent { agent, .. } if agent == "second")
-    );
+    let workspace = match &pending.payload {
+        Command::CreateSessionWithProjectAgent { workspace, agent } if agent == "second" => {
+            workspace.clone()
+        }
+        command => panic!("expected one atomic creation command, got {command:?}"),
+    };
     pending
         .completion
-        .complete(Ok(CommandResult::Applied { revision: 1 }))
+        .complete(Ok(CommandResult::SessionCreated(SessionKey {
+            workspace,
+            session: octarium_domain::SessionId::new("created"),
+        })))
         .unwrap();
     visual.run_until_parked();
     poll_app(&root, &mut visual);
@@ -106,7 +130,9 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
             .initial_agents
             .lock()
             .unwrap()
-            .contains(&Some("second".into()))
+            .iter()
+            .all(Option::is_none),
+        "agent ownership is committed by the atomic intent, not a second opening write"
     );
     assert!(
         spy.lock()
@@ -143,7 +169,9 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
                 let created = state
                     .sessions
                     .iter_mut()
-                    .find(|session| session.summary.id == octarium_domain::SessionId::new("created"))
+                    .find(|session| {
+                        session.summary.id == octarium_domain::SessionId::new("created")
+                    })
                     .unwrap();
                 let snapshot = Arc::make_mut(created);
                 snapshot.revision = revision;
@@ -211,7 +239,9 @@ fn agent_picker_waits_for_original_success_then_opens_same_group_without_rebindi
 }
 
 #[gpui_kit::test]
-fn refused_agent_preference_never_opens_a_session_or_consumes_the_draft(cx: &mut TestAppContext) {
+fn refused_atomic_agent_creation_never_opens_a_session_or_consumes_the_draft(
+    cx: &mut TestAppContext,
+) {
     let backend = ClosingBackend::new(false);
     with_agents(&backend);
     let (root, _, spy, mut visual) = mounted_native_app(cx, backend.clone(), None);
@@ -236,17 +266,20 @@ fn refused_agent_preference_never_opens_a_session_or_consumes_the_draft(cx: &mut
         window.click("session-agent-option-second", cx);
     });
     visual.run_until_parked();
-    backend
-        .next()
+    let pending = backend.next();
+    assert!(
+        matches!(&pending.payload, Command::CreateSessionWithProjectAgent { agent, .. } if agent == "second")
+    );
+    pending
         .completion
         .complete(Err(BackendError::new(
             ErrorCode::WriteFailed,
-            "controlled preference refusal",
+            "controlled atomic creation refusal",
         )))
         .unwrap();
     visual.run_until_parked();
     poll_app(&root, &mut visual);
-    assert!(spy.lock().unwrap().inputs.is_empty());
+    assert_eq!(spy.lock().unwrap().inputs.len(), 1);
     assert_eq!(
         source.read_with(&visual, |panel, cx| panel.composer_snapshot(cx).text),
         "Still mine"

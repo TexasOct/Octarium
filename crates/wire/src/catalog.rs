@@ -77,6 +77,13 @@ pub struct WireCommandRequest {
     pub schema: u32,
     pub workspace: crate::WireWorkspaceKey,
     pub command: WireCommand,
+    /// Exact connection-owned responding epoch captured when a decision is
+    /// submitted, not when an asynchronous command worker sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_grant: Option<u64>,
+    /// Exact independent recovery consumer, captured at submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_grant: Option<u64>,
 }
 
 fn current_schema() -> u32 {
@@ -99,6 +106,8 @@ impl WireCommandRequest {
             schema: current_schema(),
             workspace,
             command,
+            permission_grant: None,
+            recovery_grant: None,
         }
     }
 
@@ -900,8 +909,12 @@ pub enum WireCommand {
         workspace: WireWorkspaceKey,
     },
     FlushPersistence,
+    ClaimQueueRecovery {
+        key: WireQueueRecoveryKey,
+    },
     AcknowledgeQueueRecovery {
         key: WireQueueRecoveryKey,
+        claim: WireRequestId,
     },
     OpenSessionAt {
         session: WireSessionKey,
@@ -918,7 +931,14 @@ pub enum WireCommand {
         workspace: WireWorkspaceKey,
         initial: crate::payload::WireSessionInitialState,
     },
+    CreateSessionWithProjectAgent {
+        workspace: WireWorkspaceKey,
+        agent: String,
+    },
     EnsureSessionRuntime {
+        session: WireSessionKey,
+    },
+    DiscoverSessionCommands {
         session: WireSessionKey,
     },
     Prompt {
@@ -1040,11 +1060,14 @@ impl WireCommand {
             Self::UpdateWorkspace { .. } => "update_workspace",
             Self::RemoveWorkspace { .. } => "remove_workspace",
             Self::FlushPersistence => "flush_persistence",
+            Self::ClaimQueueRecovery { .. } => "claim_queue_recovery",
             Self::AcknowledgeQueueRecovery { .. } => "acknowledge_queue_recovery",
             Self::OpenSessionAt { .. } => "open_session_at",
             Self::OpenSessionInitialized { .. } => "open_session_initialized",
             Self::CreateSessionInitialized { .. } => "create_session_initialized",
+            Self::CreateSessionWithProjectAgent { .. } => "create_session_with_project_agent",
             Self::EnsureSessionRuntime { .. } => "ensure_session_runtime",
+            Self::DiscoverSessionCommands { .. } => "discover_session_commands",
             Self::Prompt { .. } => "prompt",
             Self::PromptWithImages { .. } => "prompt_with_images",
             Self::Settings { .. } => "settings",
@@ -1154,9 +1177,13 @@ impl TryFrom<WireCommand> for api::Command {
                 workspace: workspace.to_api()?,
             },
             WireCommand::FlushPersistence => api::Command::FlushPersistence,
-            WireCommand::AcknowledgeQueueRecovery { key } => {
+            WireCommand::ClaimQueueRecovery { key } => api::Command::ClaimQueueRecovery {
+                key: key.try_into()?,
+            },
+            WireCommand::AcknowledgeQueueRecovery { key, claim } => {
                 api::Command::AcknowledgeQueueRecovery {
                     key: key.try_into()?,
+                    claim: claim.to_api()?,
                 }
             }
             WireCommand::OpenSessionAt {
@@ -1185,9 +1212,20 @@ impl TryFrom<WireCommand> for api::Command {
                     initial: initial.into(),
                 }
             }
+            WireCommand::CreateSessionWithProjectAgent { workspace, agent } => {
+                api::Command::CreateSessionWithProjectAgent {
+                    workspace: workspace.to_api()?,
+                    agent,
+                }
+            }
             WireCommand::EnsureSessionRuntime { session } => api::Command::EnsureSessionRuntime {
                 session: session.to_api()?,
             },
+            WireCommand::DiscoverSessionCommands { session } => {
+                api::Command::DiscoverSessionCommands {
+                    session: session.to_api()?,
+                }
+            }
             WireCommand::Prompt {
                 session,
                 text,
@@ -1414,9 +1452,15 @@ impl TryFrom<&api::Command> for WireCommand {
                 workspace: WireWorkspaceKey::from(workspace),
             },
             api::Command::FlushPersistence => Self::FlushPersistence,
-            api::Command::AcknowledgeQueueRecovery { key } => Self::AcknowledgeQueueRecovery {
+            api::Command::ClaimQueueRecovery { key } => Self::ClaimQueueRecovery {
                 key: WireQueueRecoveryKey::try_from(key)?,
             },
+            api::Command::AcknowledgeQueueRecovery { key, claim } => {
+                Self::AcknowledgeQueueRecovery {
+                    key: WireQueueRecoveryKey::try_from(key)?,
+                    claim: WireRequestId::from(claim),
+                }
+            }
             api::Command::OpenSessionAt {
                 session,
                 source,
@@ -1443,7 +1487,16 @@ impl TryFrom<&api::Command> for WireCommand {
                     initial: initial.into(),
                 }
             }
+            api::Command::CreateSessionWithProjectAgent { workspace, agent } => {
+                Self::CreateSessionWithProjectAgent {
+                    workspace: WireWorkspaceKey::from(workspace),
+                    agent: agent.clone(),
+                }
+            }
             api::Command::EnsureSessionRuntime { session } => Self::EnsureSessionRuntime {
+                session: WireSessionKey::from(session),
+            },
+            api::Command::DiscoverSessionCommands { session } => Self::DiscoverSessionCommands {
                 session: WireSessionKey::from(session),
             },
             api::Command::Prompt {
@@ -1647,12 +1700,23 @@ pub enum WireCommandResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<WireBackendError>,
     },
+    QueueRecoveryClaimed {
+        request: WireRequestId,
+        key: WireQueueRecoveryKey,
+        claim: WireRequestId,
+        payloads: Vec<crate::payload::WireQueuePayload>,
+    },
     QueueRecoveryAcknowledged {
         request: WireRequestId,
         key: WireQueueRecoveryKey,
+        claim: WireRequestId,
     },
     RuntimeAttached {
         lease: WireRuntimeLease,
+    },
+    SessionCommandsDiscovered {
+        lease: WireRuntimeLease,
+        commands: Vec<WireSessionCommand>,
     },
     Delivered(WireDeliveryReceipt),
     QueueControlled {
@@ -1724,15 +1788,35 @@ impl WireCommandResult {
                     .map(|result| result.map_err(|error| error.to_api())),
                 error: error.as_ref().map(|error| error.to_api()),
             },
-            Self::QueueRecoveryAcknowledged { request, key } => {
-                api::CommandResult::QueueRecoveryAcknowledged {
-                    request: request.to_api()?,
-                    key: key.clone().try_into()?,
-                }
-            }
+            Self::QueueRecoveryClaimed {
+                request,
+                key,
+                claim,
+                payloads,
+            } => api::CommandResult::QueueRecoveryClaimed {
+                request: request.to_api()?,
+                key: key.clone().try_into()?,
+                claim: claim.to_api()?,
+                payloads: payloads.iter().cloned().map(Into::into).collect(),
+            },
+            Self::QueueRecoveryAcknowledged {
+                request,
+                key,
+                claim,
+            } => api::CommandResult::QueueRecoveryAcknowledged {
+                request: request.to_api()?,
+                key: key.clone().try_into()?,
+                claim: claim.to_api()?,
+            },
             Self::RuntimeAttached { lease } => api::CommandResult::RuntimeAttached {
                 lease: lease.to_api()?,
             },
+            Self::SessionCommandsDiscovered { lease, commands } => {
+                api::CommandResult::SessionCommandsDiscovered {
+                    lease: lease.to_api()?,
+                    commands: commands.iter().map(WireSessionCommand::to_api).collect(),
+                }
+            }
             Self::Delivered(receipt) => api::CommandResult::Delivered(receipt.clone().try_into()?),
             Self::QueueControlled { receipt } => {
                 api::CommandResult::QueueControlled(receipt.clone().try_into()?)
@@ -1820,15 +1904,35 @@ impl TryFrom<&api::CommandResult> for WireCommandResult {
                     .map(|result| result.as_ref().map(|_| ()).map_err(WireBackendError::from)),
                 error: error.as_ref().map(WireBackendError::from),
             },
-            api::CommandResult::QueueRecoveryAcknowledged { request, key } => {
-                Self::QueueRecoveryAcknowledged {
-                    request: WireRequestId::from(request),
-                    key: WireQueueRecoveryKey::try_from(key)?,
-                }
-            }
+            api::CommandResult::QueueRecoveryClaimed {
+                request,
+                key,
+                claim,
+                payloads,
+            } => Self::QueueRecoveryClaimed {
+                request: WireRequestId::from(request),
+                key: WireQueueRecoveryKey::try_from(key)?,
+                claim: WireRequestId::from(claim),
+                payloads: payloads.iter().map(Into::into).collect(),
+            },
+            api::CommandResult::QueueRecoveryAcknowledged {
+                request,
+                key,
+                claim,
+            } => Self::QueueRecoveryAcknowledged {
+                request: WireRequestId::from(request),
+                key: WireQueueRecoveryKey::try_from(key)?,
+                claim: WireRequestId::from(claim),
+            },
             api::CommandResult::RuntimeAttached { lease } => Self::RuntimeAttached {
                 lease: WireRuntimeLease::from(lease),
             },
+            api::CommandResult::SessionCommandsDiscovered { lease, commands } => {
+                Self::SessionCommandsDiscovered {
+                    lease: WireRuntimeLease::from(lease),
+                    commands: commands.iter().map(WireSessionCommand::from).collect(),
+                }
+            }
             api::CommandResult::Delivered(receipt) => Self::Delivered(receipt.into()),
             api::CommandResult::QueueControlled(receipt) => Self::QueueControlled {
                 receipt: receipt.try_into()?,
@@ -2140,12 +2244,15 @@ pub const QUERY_CATALOG: &[&str] = &[
 /// Every command name this build serves, in catalog order.
 pub const COMMAND_CATALOG: &[&str] = &[
     "acknowledge_queue_recovery",
+    "claim_queue_recovery",
     "open_session",
     "open_session_at",
     "open_session_initialized",
     "create_session",
     "create_session_initialized",
+    "create_session_with_project_agent",
     "ensure_session_runtime",
+    "discover_session_commands",
     "prompt",
     "prompt_with_images",
     "rename_session",
@@ -2203,6 +2310,34 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), QUERY_CATALOG.len());
+    }
+
+    #[test]
+    fn command_envelope_retains_the_exact_permission_grant() {
+        let mut request = WireCommandRequest::new(
+            WireWorkspaceKey {
+                backend: "backend".into(),
+                workspace: "workspace".into(),
+            },
+            WireCommand::FlushPersistence,
+        );
+        let legacy = serde_json::to_value(&request).unwrap();
+        assert!(legacy.get("permission_grant").is_none());
+        assert_eq!(
+            serde_json::from_value::<WireCommandRequest>(legacy)
+                .unwrap()
+                .permission_grant,
+            None
+        );
+        request.permission_grant = Some(73);
+        let encoded = serde_json::to_value(&request).unwrap();
+        assert_eq!(encoded["permission_grant"], 73);
+        assert_eq!(
+            serde_json::from_value::<WireCommandRequest>(encoded)
+                .unwrap()
+                .permission_grant,
+            Some(73)
+        );
     }
 
     #[test]
@@ -2592,11 +2727,18 @@ mod tests {
                 workspace: workspace.clone(),
             },
             WireCommand::FlushPersistence,
+            WireCommand::ClaimQueueRecovery {
+                key: crate::session::WireQueueRecoveryKey {
+                    operation: wire_request(3),
+                    lease: lease.clone(),
+                },
+            },
             WireCommand::AcknowledgeQueueRecovery {
                 key: crate::session::WireQueueRecoveryKey {
                     operation: wire_request(3),
                     lease: lease.clone(),
                 },
+                claim: wire_request(4),
             },
             WireCommand::OpenSessionAt {
                 session: session.clone(),
@@ -2613,7 +2755,14 @@ mod tests {
                 workspace: workspace.clone(),
                 initial: wire_initial(),
             },
+            WireCommand::CreateSessionWithProjectAgent {
+                workspace: workspace.clone(),
+                agent: "chosen-agent".into(),
+            },
             WireCommand::EnsureSessionRuntime {
+                session: session.clone(),
+            },
+            WireCommand::DiscoverSessionCommands {
                 session: session.clone(),
             },
             WireCommand::Prompt {
@@ -2927,12 +3076,28 @@ mod tests {
                 abort: Some(Ok(())),
                 error: Some(WireBackendError::invalid("fixture refusal")),
             },
+            WireCommandResult::QueueRecoveryClaimed {
+                request: request.clone(),
+                key: key.clone(),
+                claim: wire_request(10),
+                payloads: vec![payload.clone()],
+            },
             WireCommandResult::QueueRecoveryAcknowledged {
                 request: request.clone(),
                 key,
+                claim: wire_request(10),
             },
             WireCommandResult::RuntimeAttached {
                 lease: lease.clone(),
+            },
+            WireCommandResult::SessionCommandsDiscovered {
+                lease: lease.clone(),
+                commands: vec![WireSessionCommand {
+                    name: "skill:fixture".into(),
+                    description: Some("Fixture command".into()),
+                    input_hint: Some("argument".into()),
+                    source: "prompt".into(),
+                }],
             },
             WireCommandResult::Delivered(crate::session::WireDeliveryReceipt {
                 lease: lease.clone(),
@@ -3025,7 +3190,7 @@ mod tests {
     #[test]
     fn every_command_result_has_a_deep_nonempty_fixture_and_roundtrips() {
         let results = deep_wire_results();
-        assert_eq!(results.len(), 18);
+        assert_eq!(results.len(), 20);
         for result in results {
             let json = serde_json::to_value(&result).expect("serializing a result fixture");
             assert!(

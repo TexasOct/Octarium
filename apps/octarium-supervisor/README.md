@@ -11,4 +11,4 @@ login service. Logout/reboot/service-restart guarantees and safe updates are not
 advertised; see `crates/daemon-manager/README.md` and the management proposal.
 
 Checks: `cargo ck -p octarium-supervisor`. Real isolated integration tests are
-owned by `apps/octarium-daemon/tests/management.rs`.
+owned by `crates/client-daemon-tests/tests/management.rs`.

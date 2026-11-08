@@ -31,7 +31,9 @@ fn finish_original_prompt(
         super::settle_backend(probe, cx);
         super::answer_settings(probe, id, cx);
         match request.try_poll().unwrap() {
-            octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) => {
+            octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(
+                receipt,
+            ))) => {
                 assert_eq!(&receipt.request, request.id());
                 assert_eq!(receipt.lease.session.session, *id);
                 return receipt;

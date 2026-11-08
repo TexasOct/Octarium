@@ -965,6 +965,22 @@ impl<A: RuntimeAdapter + 'static> RuntimeService<A> {
         Ok(())
     }
 
+    /// Commits a fresh session owner and its project preference together.
+    pub fn bind_new_with_project_agent(
+        &self,
+        id: &SessionId,
+        agent: &str,
+    ) -> Result<(), BackendError> {
+        let agents = self.agents.as_ref().ok_or_else(|| {
+            BackendError::new(
+                ErrorCode::Unsupported,
+                "atomic project agent creation unavailable",
+            )
+        })?;
+        agents.bind_new_with_project_agent(id, agent)?;
+        Ok(())
+    }
+
     /// Installs a coalescing wake for completed workers and newly enqueued
     /// runtime events. The callback must only schedule a later service drain;
     /// it runs on a worker thread and must never touch a UI entity.

@@ -19,6 +19,7 @@ serde_json.workspace              = true
 
 [dev-dependencies]
 anyhow.workspace   = true
+octarium-agents    = { workspace = true, features = ["test-support"] }
 octarium-pi        = { workspace = true, features = ["test-support"] }
 octarium-sessions  = { workspace = true, features = ["test-support"] }
 octarium-store     = { workspace = true, features = ["test-support"] }

@@ -10,8 +10,9 @@ Local process lifetime is composed through the [daemon manager](../../../crates/
 and independent [supervisor](../../../apps/octarium-supervisor/README.md);
 control/workspace reconnections share a captured connector. Remote management,
 platform login services and atomic stop/update remain deferred.
-The former desktop package is removed. In-process startup is retained only as an
-explicit client `legacy-test-support` fixture; it is not the production launch path.
+The former desktop package and client in-process startup fixtures are removed.
+Current cross-boundary controls use real daemon processes from the independent
+[client/daemon test package](../../../crates/client-daemon-tests/README.md).
 The test inventory and results below describe the original source version.
 
 ## 1. Scope / Trigger
@@ -196,8 +197,8 @@ Controls live in [host binding tests](../../../crates/backend/src/app/backend_ho
 and the former `crates/ui/src/ui/app/runtime_dependencies_tests.rs` from the
 retired package.
 Current related controls are in [UI startup controls](../../../crates/ui-app/src/app/tests/startup_controls.rs)
-and [client legacy startup fixtures](../../../apps/octarium-client/tests/startup.rs); these
-links do not imply preservation of the two original `stock_root_async_*` tests.
+and [remote client startup controls](../../../crates/client-daemon-tests/tests/client_startup.rs);
+these links do not imply preservation of the two original `stock_root_async_*` tests.
 The sole insertion in `binding/tests.rs::stepped_fixture` is the lazy
 `runtime_dependencies` field. Reversing only that insertion reconstructs the
 entire original binding test file, including the original 124-line helper,

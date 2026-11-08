@@ -51,6 +51,8 @@ pub struct DrainResult {
     pub deferred: usize,
     pub poll_scheduled: bool,
     pub needs_frame: bool,
+    /// Earliest recovery retry. Hosts may coalesce this with their regular tick.
+    pub next_retry: Option<Instant>,
 }
 
 struct OwnedSession {
@@ -71,6 +73,7 @@ pub(crate) struct SessionController {
     inspections: HashMap<(SessionId, String), inspection::PendingInspection>,
     typed_client: Option<typed_client::TypedSessionClient>,
     backend_authority: Option<authority::BackendAuthority>,
+    draft_persistence: Option<drafts::DraftPersistence>,
     sessions: HashMap<SessionId, OwnedSession>,
     focused: Option<SessionId>,
     locale: crate::domain::settings::locale::SupportedLocale,
@@ -90,6 +93,7 @@ struct ControllerPerformance {
 mod authority;
 pub use authority::{CloseDecisionStatus, CloseIntentKey};
 mod commands;
+mod drafts;
 mod inspection;
 pub use inspection::{InspectionDispatchState, SubagentInspectionSink};
 mod lifecycle;
@@ -114,6 +118,7 @@ impl SessionController {
             inspections: HashMap::new(),
             typed_client: None,
             backend_authority: None,
+            draft_persistence: None,
             sessions: HashMap::new(),
             focused: None,
             locale: Default::default(),
@@ -123,6 +128,17 @@ impl SessionController {
             performance: ControllerPerformance::default(),
         };
         controller.bind_backend_authority(backend, workspace, wake)?;
+        Ok(controller)
+    }
+
+    pub(crate) fn from_backend_with_drafts(
+        backend: octarium_api::BackendHandle,
+        workspace: octarium_api::WorkspaceKey,
+        wake: Option<octarium_api::Wake>,
+        drafts: std::sync::Arc<dyn octarium_api::SessionDraftPersistence>,
+    ) -> Result<Self, octarium_api::BackendError> {
+        let mut controller = Self::from_backend(backend, workspace, wake.clone())?;
+        controller.draft_persistence = Some(drafts::DraftPersistence::new(drafts, wake));
         Ok(controller)
     }
 

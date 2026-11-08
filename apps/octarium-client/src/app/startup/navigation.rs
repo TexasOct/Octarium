@@ -23,9 +23,6 @@ impl NativeStartupResources {
     fn navigation_registry_command(
         &self,
         command: octarium_api::Command,
-        _direct: impl FnOnce(
-            octarium_store::workspaces::WorkspaceRegistryAdapter,
-        ) -> Result<octarium_api::CommandResult, octarium_api::BackendError>,
     ) -> Result<octarium_api::CommandResult, String> {
         let owner = self.0.owner.as_ref().ok_or("backend owner unavailable")?;
         if let Some(scope) = &self.0.selected {
@@ -40,8 +37,6 @@ impl NativeStartupResources {
             return super::request_wait::wait(request, deadline, timeout);
         }
         match &owner.0 {
-            #[cfg(feature = "legacy-test-support")]
-            crate::workspaces::Owner::Local(local) => _direct(local.registry()),
             crate::workspaces::Owner::Remote { client, .. } => client
                 .control()
                 .registry_command(&command)
@@ -127,14 +122,11 @@ impl NativeStartupResources {
                 let root = project.id.as_path().to_path_buf();
                 let name = project.display_name.clone();
                 let description = project.description.clone();
-                self.navigation_registry_command(
-                    octarium_api::Command::RegisterProject {
-                        root: root.clone(),
-                        display_name: name.clone(),
-                        description: description.clone(),
-                    },
-                    |registry| registry.register_project(root, name, description),
-                )?;
+                self.navigation_registry_command(octarium_api::Command::RegisterProject {
+                    root: root.clone(),
+                    display_name: name.clone(),
+                    description: description.clone(),
+                })?;
                 self.merge_navigation_registry()?;
                 // Registration writes only the project row. Its first workspace
                 // is named and registered by the guided page, so nothing is
@@ -149,12 +141,9 @@ impl NativeStartupResources {
                     .create_workspace(&project, name)
                     .map_err(|e| e.to_string())?;
                 let definition = candidate.workspaces[&id].clone();
-                self.navigation_registry_command(
-                    octarium_api::Command::RegisterWorkspace {
-                        definition: definition.clone(),
-                    },
-                    |registry| registry.register_workspace(definition),
-                )?;
+                self.navigation_registry_command(octarium_api::Command::RegisterWorkspace {
+                    definition: definition.clone(),
+                })?;
                 // Adopt the exact admitted definition, including its snapshot and order.
                 self.0.writer.metadata = candidate;
                 Some(id)
@@ -174,24 +163,18 @@ impl NativeStartupResources {
                             .update_project(&id, name, description)
                             .map_err(|e| e.to_string())?;
                         let project = candidate.projects[&id].clone();
-                        self.navigation_registry_command(
-                            octarium_api::Command::UpdateProject {
-                                project: project.clone(),
-                            },
-                            |registry| registry.update_project(project),
-                        )?;
+                        self.navigation_registry_command(octarium_api::Command::UpdateProject {
+                            project: project.clone(),
+                        })?;
                     }
                     NavigationRenameTarget::Workspace(id) => {
                         candidate
                             .rename_workspace(&id, name)
                             .map_err(|e| e.to_string())?;
                         let definition = candidate.workspaces[&id].clone();
-                        self.navigation_registry_command(
-                            octarium_api::Command::UpdateWorkspace {
-                                definition: definition.clone(),
-                            },
-                            |registry| registry.update_workspace(definition),
-                        )?;
+                        self.navigation_registry_command(octarium_api::Command::UpdateWorkspace {
+                            definition: definition.clone(),
+                        })?;
                     }
                 }
                 self.0.writer.metadata = candidate;
@@ -243,18 +226,6 @@ impl NativeStartupResources {
         let owner = self.0.owner.as_mut().ok_or("backend owner unavailable")?;
         // Remote navigation must not inspect the workspace filesystem. Each
         // panel obtains a daemon-backed file capability after acquisition.
-        #[cfg(feature = "legacy-test-support")]
-        let service = if owner.0.local().is_some() {
-            Some(
-                octarium_store::files::WorkspaceService::for_workspace(&root, id.clone())
-                    .map_err(|e| e.to_string())?
-                    .with_logger(self.0.metadata.logger.clone()),
-            )
-        } else {
-            None
-        };
-        #[cfg(not(feature = "legacy-test-support"))]
-        let service = None;
         let workspace = octarium_api::WorkspaceKey {
             backend: owner.0.backend_id().clone(),
             workspace: id.clone(),
@@ -331,7 +302,7 @@ impl NativeStartupResources {
             workspace_root: root.clone(),
             session_root,
         });
-        self.0.metadata.file_service = service;
+        self.0.metadata.file_service = None;
         self.0.metadata.restored.insert(
             id.clone(),
             crate::loader::capture::restored_saved(
@@ -379,5 +350,3 @@ fn wait_acquired(
         }
     }
 }
-#[cfg(all(test, feature = "legacy-test-support"))]
-mod tests;

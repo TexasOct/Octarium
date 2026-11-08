@@ -2,8 +2,8 @@
 use std::collections::{HashMap, VecDeque};
 
 use octarium_api::{
-    BackendError, BackendHandle, Command, CommandResult, ErrorCode, RequestHandle, RequestId,
-    RequestPoll, ServiceId, SessionKey, Wake, WorkspaceKey,
+    BackendError, Command, CommandResult, ErrorCode, RequestHandle, RequestId, RequestPoll,
+    ServiceId, SessionKey, Wake, WorkspaceKey,
     identity::{PreparationToken, RuntimeLease},
 };
 
@@ -17,10 +17,12 @@ pub(in crate::controller) enum CommandOwner {
     Rename(SessionKey),
     Title(SessionKey),
     EnsureRuntime(SessionKey),
+    DiscoverCommands(SessionKey),
     Settings(SessionKey),
     ClearQueue(RuntimeLease),
     StopWork(RuntimeLease),
-    RecoveryAck(octarium_api::commands::QueueRecoveryKey),
+    RecoveryClaim(octarium_api::commands::QueueRecoveryKey),
+    RecoveryAck(octarium_api::commands::QueueRecoveryKey, RequestId),
     QueueItem {
         lease: RuntimeLease,
         item: octarium_api::identity::QueueItemId,
@@ -137,7 +139,7 @@ pub(super) struct CommandRequests {
 impl CommandRequests {
     pub(super) fn admit(
         &mut self,
-        backend: &BackendHandle,
+        submit: impl FnOnce(Command) -> Result<RequestHandle<CommandResult>, BackendError>,
         service: &ServiceId,
         workspace: &WorkspaceKey,
         command: Command,
@@ -171,7 +173,7 @@ impl CommandRequests {
                 "client close preparations are full",
             ));
         }
-        let handle = backend.command(command)?;
+        let handle = submit(command)?;
         // Retain even an invalid admitted handle: admission may already have had
         // effects. The terminal poll reports its identity failure without replay.
         let request = handle.id().clone();
@@ -313,19 +315,29 @@ impl CommandOwner {
             Command::OpenSession { session }
             | Command::OpenSessionAt { session, .. }
             | Command::OpenSessionInitialized { session, .. } => Self::Open(session.clone()),
-            Command::CreateSession { workspace } => Self::Create(workspace.clone()),
+            Command::CreateSession { workspace }
+            | Command::CreateSessionInitialized { workspace, .. }
+            | Command::CreateSessionWithProjectAgent { workspace, .. } => {
+                Self::Create(workspace.clone())
+            }
             Command::Prompt { session, .. } | Command::PromptWithImages { session, .. } => {
                 Self::Prompt(session.clone())
             }
             Command::RenameSession { session, .. } => Self::Rename(session.clone()),
             Command::SetSessionTitle { session, .. } => Self::Title(session.clone()),
             Command::EnsureSessionRuntime { session } => Self::EnsureRuntime(session.clone()),
+            Command::DiscoverSessionCommands { session } => Self::DiscoverCommands(session.clone()),
             Command::Settings { session, .. } => Self::Settings(session.clone()),
             Command::ClearQueue { lease } => Self::ClearQueue(lease.clone()),
             Command::StopWork { lease } => Self::StopWork(lease.clone()),
-            Command::AcknowledgeQueueRecovery { key } => {
+            Command::ClaimQueueRecovery { key } => {
                 validate_request(service, &key.operation)?;
-                Self::RecoveryAck(key.clone())
+                Self::RecoveryClaim(key.clone())
+            }
+            Command::AcknowledgeQueueRecovery { key, claim } => {
+                validate_request(service, &key.operation)?;
+                validate_request(service, claim)?;
+                Self::RecoveryAck(key.clone(), claim.clone())
             }
             Command::ChangeQueueItem {
                 lease,
@@ -420,13 +432,14 @@ impl CommandOwner {
             | Self::Rename(key)
             | Self::Title(key)
             | Self::EnsureRuntime(key)
+            | Self::DiscoverCommands(key)
             | Self::Settings(key)
             | Self::PrepareClose(key)
             | Self::PrepareCloseAt { session: key, .. }
             | Self::Archive(key)
             | Self::Restore(key) => &key.workspace,
             Self::Create(key) => key,
-            Self::RecoveryAck(key) => {
+            Self::RecoveryClaim(key) | Self::RecoveryAck(key, _) => {
                 validate_lease(service, &key.lease)?;
                 &key.lease.session.workspace
             }
@@ -469,12 +482,24 @@ impl CommandOwner {
     ) -> Result<(), BackendError> {
         match (self, result) {
             (
-                Self::RecoveryAck(expected),
+                Self::RecoveryClaim(expected),
+                CommandResult::QueueRecoveryClaimed {
+                    request: actual,
+                    key,
+                    claim,
+                    ..
+                },
+            ) if request == actual && expected == key => {
+                validate_request(service, claim)?;
+            }
+            (
+                Self::RecoveryAck(expected, expected_claim),
                 CommandResult::QueueRecoveryAcknowledged {
                     request: actual,
                     key,
+                    claim,
                 },
-            ) if request == actual && expected == key => {}
+            ) if request == actual && expected == key && expected_claim == claim => {}
             (
                 Self::StopWork(expected),
                 CommandResult::StopAfterQueueReconciliation {
@@ -530,7 +555,11 @@ impl CommandOwner {
             (Self::Open(expected), CommandResult::SessionOpened(actual)) if expected == actual => {}
             (Self::Create(expected), CommandResult::SessionCreated(actual))
                 if expected == &actual.workspace => {}
-            (Self::EnsureRuntime(expected), CommandResult::RuntimeAttached { lease })
+            (
+                Self::DiscoverCommands(expected),
+                CommandResult::SessionCommandsDiscovered { lease, .. },
+            )
+            | (Self::EnsureRuntime(expected), CommandResult::RuntimeAttached { lease })
                 if expected == &lease.session =>
             {
                 validate_lease(service, lease)?;

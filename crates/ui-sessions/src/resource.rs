@@ -35,6 +35,9 @@ pub struct SessionResource {
     presentation: ClientPresentation,
     typed_observation: Option<TypedObservation>,
     typed_close_phase: ClosePhase,
+    // Draft-owner lifetime receipts survive controller/consumer replacement.
+    adopted_queue_recoveries: Vec<octarium_api::commands::QueueRecoveryKey>,
+    draft_loading: bool,
     #[cfg(not(test))]
     active_renders: std::cell::Cell<usize>,
     #[cfg(test)]
@@ -61,6 +64,8 @@ impl SessionResource {
             presentation: ClientPresentation::new(summary, policy),
             typed_observation: None,
             typed_close_phase: ClosePhase::Open,
+            adopted_queue_recoveries: Vec::new(),
+            draft_loading: false,
             #[cfg(not(test))]
             active_renders: Default::default(),
             #[cfg(test)]
@@ -133,6 +138,60 @@ impl SessionResource {
 
     pub(crate) fn drafts_mut(&mut self) -> &mut ConversationDrafts {
         self.presentation.drafts_mut()
+    }
+
+    pub(crate) fn drafts_ready(&self) -> bool {
+        !self.draft_loading
+    }
+
+    pub(crate) fn begin_draft_loading(&mut self) {
+        self.draft_loading = true;
+        self.presentation.begin_draft_loading();
+    }
+
+    pub(crate) fn hydrate_drafts(&mut self, document: &octarium_api::SessionDraft) {
+        self.presentation.hydrate_drafts(document.drafts().clone());
+        self.adopted_queue_recoveries = document.imported().to_vec();
+        self.draft_loading = false;
+    }
+
+    pub(crate) fn draft_imports(&self) -> &[octarium_api::QueueRecoveryKey] {
+        &self.adopted_queue_recoveries
+    }
+
+    /// A commit can retain older proofs not present in its replacement. Adopt
+    /// their stable order without losing imports made while that IO was pending.
+    pub(crate) fn reconcile_draft_imports(
+        &mut self,
+        retained: &[octarium_api::QueueRecoveryKey],
+    ) -> bool {
+        let mut imported = retained.to_vec();
+        for receipt in &self.adopted_queue_recoveries {
+            if !imported.contains(receipt) {
+                imported.push(receipt.clone());
+            }
+        }
+        if imported == self.adopted_queue_recoveries {
+            return false;
+        }
+        self.adopted_queue_recoveries = imported;
+        true
+    }
+
+    pub(crate) fn has_adopted_queue_recovery(
+        &self,
+        key: &octarium_api::commands::QueueRecoveryKey,
+    ) -> bool {
+        self.adopted_queue_recoveries.contains(key)
+    }
+
+    pub(crate) fn record_adopted_queue_recovery(
+        &mut self,
+        key: octarium_api::commands::QueueRecoveryKey,
+    ) {
+        if !self.has_adopted_queue_recovery(&key) {
+            self.adopted_queue_recoveries.push(key);
+        }
     }
 
     pub(crate) fn draft_images(&self, mode: DraftMode) -> &[PromptImage] {
@@ -233,6 +292,7 @@ impl SessionResource {
                         .any(|item| item.mode == octarium_api::commands::PromptMode::FollowUp)
             }),
             self.is_read_only_history()
+                || !self.drafts_ready()
                 || self.transition_prepared()
                 || !matches!(self.close_phase(), ClosePhase::Open)
                 || settings_blocked,
@@ -315,6 +375,9 @@ impl SessionResource {
     }
 
     pub(crate) fn images_available(&self) -> bool {
+        if !self.drafts_ready() {
+            return false;
+        }
         let Some(settings) = self.settings() else {
             return true;
         };

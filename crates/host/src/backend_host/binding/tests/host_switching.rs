@@ -9,7 +9,6 @@ fn actual_host_two_workspaces_and_none_keep_split_and_drafts_and_retire_admissio
     let backend = std::fs::read(f.host.paths.backend_state_path(f.host.generation())).unwrap();
     let generation = f.host.generation.clone();
     let paths = f.host.paths.root().to_path_buf();
-    let drafts = f.host.session_drafts.clone();
     let rollback_draft = f._dir.path().join("drafts-v1/preserved-draft");
     std::fs::create_dir_all(rollback_draft.parent().unwrap()).unwrap();
     std::fs::write(&rollback_draft, b"unsubmitted rollback bytes").unwrap();
@@ -20,18 +19,6 @@ fn actual_host_two_workspaces_and_none_keep_split_and_drafts_and_retire_admissio
         .join("preserved-client-draft");
     std::fs::create_dir_all(client_draft.parent().unwrap()).unwrap();
     std::fs::write(&client_draft, b"independent client draft bytes").unwrap();
-    let session = octarium_api::SessionKey {
-        workspace: f.a.clone(),
-        session: crate::domain::SessionId::new("client-only-draft"),
-    };
-    let text = crate::domain::ConversationDrafts {
-        prompt: "later unsubmitted 🦀".into(),
-        ..Default::default()
-    };
-    f.host
-        .session_drafts()
-        .store_session(&session, text.clone())
-        .unwrap();
     let preference_store =
         crate::persistence::ClientPreferenceStore::new(f.host.paths.clone(), generation.clone());
     let preferences = preference_store.load().unwrap();
@@ -91,7 +78,6 @@ fn actual_host_two_workspaces_and_none_keep_split_and_drafts_and_retire_admissio
     switch(&mut f.host, Some(f.a));
     assert_eq!(f.host.generation(), generation);
     assert_eq!(f.host.paths.root(), paths);
-    assert!(Arc::ptr_eq(&f.host.session_drafts, &drafts));
     assert_eq!(
         std::fs::read(&rollback_draft).unwrap(),
         b"unsubmitted rollback bytes"
@@ -99,10 +85,6 @@ fn actual_host_two_workspaces_and_none_keep_split_and_drafts_and_retire_admissio
     assert_eq!(
         std::fs::read(&client_draft).unwrap(),
         b"independent client draft bytes"
-    );
-    assert_eq!(
-        f.host.session_drafts().load_session(&session).unwrap(),
-        Some(text)
     );
     assert_eq!(preference_store.load().unwrap(), preferences);
     assert_eq!(std::fs::read(f.metadata.path()).unwrap(), original);

@@ -220,30 +220,16 @@ impl SessionPanel {
         let Some((backend, session)) = self.completion_backend.clone() else {
             return;
         };
-        // Session-discovered catalogs require explicit connection or a prompt;
-        // merely typing `/` must not start an agent process.
-        if self.resource.read(cx).runtime_generation().is_none()
-            && self
-                .resource
-                .read(cx)
-                .settings()
-                .is_some_and(|settings| settings.session_settings_required)
-        {
-            return;
-        }
-        // Admission owns startup. Dropping this UI observer never cancels that work.
-        let ensure = if self.resource.read(cx).runtime_generation().is_none() {
-            match backend.command(octarium_api::Command::EnsureSessionRuntime {
-                session: session.clone(),
-            }) {
-                Ok(handle) => Some(handle),
-                Err(error) => {
-                    self.composer_state.completion.error = Some(error.to_string());
-                    return;
-                }
+        // One admitted intent owns startup and discovery. Dropping this UI
+        // observer cannot cancel the original backend operation.
+        let handle = match backend.command(octarium_api::Command::DiscoverSessionCommands {
+            session: session.clone(),
+        }) {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.composer_state.completion.error = Some(error.to_string());
+                return;
             }
-        } else {
-            None
         };
         self.composer_state.completion.catalog_generation =
             self.resource.read(cx).runtime_generation();
@@ -259,73 +245,44 @@ impl SessionPanel {
                     && panel.composer_state.completion.owner == owner
             };
             let result = async {
-                if let Some(handle) = ensure {
-                    loop {
-                        if !weak.update(cx, current).unwrap_or(false) {
-                            return None;
-                        }
-                        match handle.try_poll() {
-                            Ok(RequestPoll::Pending) => {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(30))
-                                    .await
-                            }
-                            Ok(RequestPoll::Ready(Ok(
-                                octarium_api::CommandResult::RuntimeAttached { lease },
-                            ))) => {
-                                let valid = weak
-                                    .update(cx, |panel, cx| {
-                                        if lease.service != backend.identity()
-                                            || lease.session != session
-                                            || !current(panel, cx)
-                                            || panel
-                                                .resource
-                                                .read(cx)
-                                                .runtime_generation()
-                                                .is_some_and(|generation| {
-                                                    generation != lease.generation
-                                                })
-                                        {
-                                            return false;
-                                        }
-                                        panel.composer_state.completion.catalog_generation =
-                                            Some(lease.generation);
-                                        true
-                                    })
-                                    .unwrap_or(false);
-                                if !valid {
-                                    return None;
-                                }
-                                break;
-                            }
-                            Ok(RequestPoll::Ready(Err(error))) | Err(error) => {
-                                return Some(Err(error.to_string()));
-                            }
-                            _ => return Some(Err("Unexpected runtime response".into())),
-                        }
-                    }
-                }
-                if !weak.update(cx, current).unwrap_or(false) {
-                    return None;
-                }
-                let handle = match backend.query(Query::SessionCommandCatalog { session }) {
-                    Ok(handle) => handle,
-                    Err(error) => return Some(Err(error.to_string())),
-                };
                 loop {
                     if !weak.update(cx, current).unwrap_or(false) {
                         return None;
                     }
                     match handle.try_poll() {
-                        Ok(RequestPoll::Pending) => {
+                        Ok(RequestPoll::Pending)
+                        | Err(octarium_api::BackendError {
+                            code: octarium_api::ErrorCode::Busy,
+                            ..
+                        }) => {
                             cx.background_executor()
                                 .timer(std::time::Duration::from_millis(30))
                                 .await
                         }
-                        Ok(RequestPoll::Ready(Ok(QueryResult::SessionCommandCatalog(
-                            commands,
-                        )))) => {
-                            return Some(Ok(commands));
+                        Ok(RequestPoll::Ready(Ok(
+                            octarium_api::CommandResult::SessionCommandsDiscovered {
+                                lease,
+                                commands,
+                            },
+                        ))) => {
+                            let valid = weak
+                                .update(cx, |panel, cx| {
+                                    if lease.service != backend.identity()
+                                        || lease.session != session
+                                        || lease.generation == 0
+                                        || !current(panel, cx)
+                                        || panel.resource.read(cx).runtime_generation().is_some_and(
+                                            |generation| generation != lease.generation,
+                                        )
+                                    {
+                                        return false;
+                                    }
+                                    panel.composer_state.completion.catalog_generation =
+                                        Some(lease.generation);
+                                    true
+                                })
+                                .unwrap_or(false);
+                            return valid.then_some(Ok(commands));
                         }
                         Ok(RequestPoll::Ready(Err(error))) | Err(error) => {
                             return Some(Err(error.to_string()));
@@ -492,6 +449,9 @@ impl SessionPanel {
     }
 
     fn accept_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.resource.read(cx).drafts_ready() {
+            return;
+        }
         let Some(value) = self
             .composer_state
             .completion

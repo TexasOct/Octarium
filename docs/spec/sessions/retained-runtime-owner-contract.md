@@ -7,7 +7,8 @@
 Use this contract when an asynchronous command must survive ordinary startup
 transitions of one retained session and reject a newly opened owner with an
 equal `SessionKey`. It covers the private canonical resource identity used by
-`EnsureSessionRuntime` and the runtime continuation of `RenameSession`. Broader B5, failure, timeout, replacement, publication,
+`EnsureSessionRuntime`, `RenameSession` and `DiscoverSessionCommands` continuations.
+Broader B5, failure, timeout, replacement, publication,
 UI and desktop acceptance are not established by the historical receipts below.
 The bounded attachment, failure,
 timeout and attached-close/reopen controls below do not accept those broader
@@ -22,6 +23,8 @@ Command::EnsureSessionRuntime { session: SessionKey }
 CommandResult::RuntimeAttached { lease: RuntimeLease }
 Command::RenameSession { session: SessionKey, name: String }
 CommandResult::Applied { revision: u64 }
+Command::DiscoverSessionCommands { session: SessionKey }
+CommandResult::SessionCommandsDiscovered { lease: RuntimeLease, commands: Vec<SessionCommand> }
 ```
 Persistent rename retains its original request through opening reads and exact
 runtime attachment; UI submits no follow-up command. Validate the name, scope,
@@ -33,6 +36,17 @@ retirement or deadline settles that original outcome; late startup cannot replay
 it. `Applied` means native transport admission and retained title publication,
 not durable native acknowledgment. Dormant unsaved display metadata continues to
 use `SetSessionTitle` without startup.
+
+Command discovery may start or join a dormant runtime. One original request owns
+opening reads, attachment and the correlated command-inventory response; attachment
+is not its terminal result. Its admission deadline spans both phases (the 60-second
+startup budget plus the 10-second discovery budget), without reset on handoff.
+Already-attached discovery does not require successful unrelated opening reads.
+Before transport admission and reply adoption, validate the exact lease and retained
+owner. Unsent mutex contention may retry within that original deadline; an accepted
+receipt is not resent. Timeout or service retirement settles the original retained
+outcome, and late replies cannot change it. Legacy catalog queries remain
+attached-runtime reads, not a client-side startup continuation.
 
 The Backend keeps identity private to its crate:
 

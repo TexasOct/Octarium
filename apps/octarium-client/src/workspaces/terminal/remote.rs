@@ -42,8 +42,6 @@ impl TerminalRuntime {
         let state = Arc::new(State {
             logger,
             log_context: context,
-            #[cfg(feature = "legacy-test-support")]
-            io_failure_logged: AtomicBool::new(false),
             cleanup_logged: AtomicBool::new(false),
             dirty: AtomicBool::new(true),
             closing: AtomicBool::new(false),
@@ -80,14 +78,18 @@ impl TerminalRuntime {
         let worker_state = state.clone();
         let worker_term = term.clone();
         let worker_replies = replies.clone();
-        let worker = thread::Builder::new().name(format!("terminal-observer-{}", remote.id()))
+        let worker = thread::Builder::new()
+            .name(format!("terminal-observer-{}", remote.id()))
             .spawn(move || {
                 let run = || -> Result<(), String> {
                     let mut parser: Processor = Processor::new();
                     let mut cursor = remote.mapped_cursor();
+                    let mut fresh_parser = true;
                     let mut close_sent = false;
                     loop {
-                        if detached.load(Ordering::Acquire) { return Ok(()); }
+                        if detached.load(Ordering::Acquire) {
+                            return Ok(());
+                        }
                         if worker_state.closing.load(Ordering::Acquire) && !close_sent {
                             // A failed close has an uncertain outcome. Do not replay it.
                             close_sent = true;
@@ -98,13 +100,19 @@ impl TerminalRuntime {
                                 match receive.try_recv() {
                                     Ok(Input::Write(bytes)) => {
                                         for chunk in bytes.chunks(16 * 1024) {
-                                            if detached.load(Ordering::Acquire) { return Ok(()); }
-                                            if worker_state.closing.load(Ordering::Acquire) { break; }
+                                            if detached.load(Ordering::Acquire) {
+                                                return Ok(());
+                                            }
+                                            if worker_state.closing.load(Ordering::Acquire) {
+                                                break;
+                                            }
                                             remote.write(chunk).map_err(|e| e.to_string())?;
                                         }
                                     }
                                     Ok(Input::Resize(size)) => {
-                                        remote.resize(size_on_wire(size)).map_err(|e| e.to_string())?;
+                                        remote
+                                            .resize(size_on_wire(size))
+                                            .map_err(|e| e.to_string())?;
                                         *worker_state.size.lock().unwrap() = size;
                                         worker_term.lock().unwrap().resize(size);
                                         worker_state.dirty.store(true, Ordering::Release);
@@ -126,9 +134,16 @@ impl TerminalRuntime {
                         if output.gap {
                             // Never feed a discontinuous byte stream into the old parser.
                             let size = *worker_state.size.lock().unwrap();
-                            *worker_term.lock().unwrap() = Term::new(Config::default(), &size,
-                                TerminalEvents { state: worker_state.clone(), replies: ReplySink::Buffered(worker_replies.clone()) });
+                            *worker_term.lock().unwrap() = Term::new(
+                                Config::default(),
+                                &size,
+                                TerminalEvents {
+                                    state: worker_state.clone(),
+                                    replies: ReplySink::Buffered(worker_replies.clone()),
+                                },
+                            );
                             parser = Processor::new();
+                            fresh_parser = true;
                             if let Some(logger) = &worker_state.logger {
                                 logger.emit(
                                     &crate::instrumentation::TERMINAL_REPLAY_RESET,
@@ -140,6 +155,12 @@ impl TerminalRuntime {
                             }
                             worker_state.dirty.store(true, Ordering::Release);
                         }
+                        if fresh_parser {
+                            parser
+                                .advance(&mut *worker_term.lock().unwrap(), &output.replay_prelude);
+                            fresh_parser = false;
+                            worker_state.dirty.store(true, Ordering::Release);
+                        }
                         cursor = output.next;
                         if !output.bytes.is_empty() {
                             // Drain replies outside the terminal lock and between bounded
@@ -149,7 +170,9 @@ impl TerminalRuntime {
                                 let replies = std::mem::take(&mut *worker_replies.lock().unwrap());
                                 if !close_sent && !worker_state.closing.load(Ordering::Acquire) {
                                     for reply in replies.chunks(16 * 1024) {
-                                        if detached.load(Ordering::Acquire) { return Ok(()); }
+                                        if detached.load(Ordering::Acquire) {
+                                            return Ok(());
+                                        }
                                         remote.write(reply).map_err(|e| e.to_string())?;
                                     }
                                 }
@@ -170,8 +193,15 @@ impl TerminalRuntime {
                             PtyStatus::Starting | PtyStatus::Running => {}
                         }
                         if output.bytes.len() < 64 * 1024 {
-                            readiness.wait(#[cfg(unix)] -1, false, false,
-                                Instant::now() + Duration::from_millis(20)).map_err(|e| e.to_string())?;
+                            readiness
+                                .wait(
+                                    #[cfg(unix)]
+                                    -1,
+                                    false,
+                                    false,
+                                    Instant::now() + Duration::from_millis(20),
+                                )
+                                .map_err(|e| e.to_string())?;
                         }
                     }
                 };
@@ -188,8 +218,6 @@ impl TerminalRuntime {
             input,
             worker: Mutex::new(Some(worker)),
             remote_observer: Some(observer),
-            #[cfg(feature = "legacy-test-support")]
-            process_id: 0,
         }))
     }
 }

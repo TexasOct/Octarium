@@ -22,6 +22,20 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
   validated when converted from the wire.
 - `TryFrom<Wire*>` validates; `From<&api::*>` is total. Unsupported API variants
   are named in the error instead of being mapped to a success.
+- The additive `discover_session_commands` and `create_session_with_project_agent`
+  commands preserve single original request custody. Their result DTOs include
+  the exact discovery lease or created session. Unsupported peers refuse unknown
+  operations; adapters never emulate discovery or atomic creation with split calls.
+- Schema 6 adds independent `recovery.acquire`/`recovery.release` custody and
+  `WireCommandRequest::recovery_grant` for claim/ACK commands. The authenticated
+  connection, workspace and exact live grant must match. Claims return stable
+  transfer/claim identities and authoritative payloads; ACK carries the matching
+  claim token. Only the observer request ID is translated, never the transfer or
+  claim token. Older peers must fail negotiation rather than use unowned ACKs.
+- Schema 5 binds permission decisions to the exact connection/workspace grant in
+  `WireCommandRequest::permission_grant`. Missing, released or foreign grants are
+  refused; a queued decision cannot borrow a newly acquired grant. Older peers
+  must fail schema negotiation rather than silently ignoring this authority.
 - Schema 4 adds daemon PTY mappings with the retained byte window used by a
   newly connected observer. Schema 3 adds backend-owned `SettingsControls` and exact `SettingAction` DTOs
   to the command/query/result catalog, streaming subscriptions and request

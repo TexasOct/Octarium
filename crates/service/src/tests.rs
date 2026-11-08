@@ -90,6 +90,7 @@ fn exact_progress(
     progress
 }
 
+mod agent_creation;
 mod attached_initialization;
 mod backend_operations;
 mod catalog_history;

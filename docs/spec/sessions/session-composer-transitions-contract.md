@@ -8,8 +8,9 @@ Use this contract when changing first-prompt runtime attachment, Stop/natural se
 
 The implementation uses existing settings and draft primitives. Typed queue item
 commands and observations extend the public API as described in
-[queue control](queue-control-contract.md#typed-queue-item-ownership). Wire
-formats, dependencies, persisted Pi JSONL and model defaults are unchanged. See
+[queue control](queue-control-contract.md#typed-queue-item-ownership). Wire schema 6
+also binds late recovery claim/ACK to independent consumer custody. Dependencies,
+persisted Pi JSONL and model defaults are unchanged. See
 [settings](session-settings-contract.md), [first-prompt delivery](first-prompt-delivery-contract.md)
 and [UI ownership](../ui/ui-module-guidelines.md).
 
@@ -77,6 +78,56 @@ settlement. Remember admitted item operations before Stop so its earlier
 Ordinary Stop retains its correlated once-only and visible error flow; late recovery after Prompt has already rebound must update that visible Prompt.
 No recovery transfers ownership of panel-held image jobs on its own; automatic
 slot adoption follows the pending-image rules below.
+
+### Late queue recovery custody
+
+Snapshots expose a stable `(operation, full lease)` transfer for discovery, not
+permission to import its payload. Each controller retains an independent recovery
+consumer. Only a correlated `QueueRecoveryClaimed` result authorizes import; its
+claim token remains stable when that consumer retries a claim. Another live
+consumer cannot claim or ACK the transfer. ACK must match transfer, consumer and
+token; successful ACK has bounded idempotency retention.
+
+Before import, flush the dirty editor with `prepare_queue_restoration`, then
+append exact captions and every image occurrence using the queue rules above.
+Record the imported transfer on the same `SessionResource` as its drafts in the
+same update, before requesting ACK. Rebuilding a controller around that retained
+resource skips a second import but still ACKs a fresh claim. Ordinary observation
+resynchronization preserves custody; observation failure/close, workspace release
+or consumer Drop withdraws it. Service maintenance makes an unacknowledged,
+withdrawn claim available again without relying on command-queue capacity.
+
+Claim/ACK failures use bounded retry scheduling, retaining exact original handles
+while pending and the same token for ACK retries. No unavailable subscription or
+missing session requests continuous frames. These operations do not submit a
+prompt, resume a queue, clear a draft, approve a permission or replay an unknown
+business mutation.
+
+Exclusivity is service-lifetime custody, not durable exactly-once import. The
+approved client-local persistence path injects `SessionDraftPersistence` from the
+shell, outside execution Backend state. It hydrates all draft slots, ordered image
+occurrences and import proofs before enabling editing or importing. New editor
+observations accepted during hydration preserve their latest text intent.
+
+Freeze the imported payload and proof in one revision-fenced document before
+subsequent editing; only its confirmed commit allows ACK. Retain the original
+pending handle and immutable transaction across uncertain write receipts, while
+newer edits queue afterward. Sending/clearing payload never deletes proofs.
+Merge retained store proofs back into the resource. A same-namespace reconstructed
+owner loads those proofs and skips repeat import while ACKing a fresh claim.
+
+Graceful close waits for durable draft settlement both before committing close
+and after the original terminal receipt, without replaying close. Buffered
+replacement observations defer final removal; closure withdraws pending claim
+custody so it cannot strand unimported payloads. Accepted disk commits outlive
+observer destruction. Pending IO exposes a completion wake and retry deadline;
+no foreground path waits for filesystem IO.
+
+Independent client namespaces do not share these proofs; an owner without one
+may still reimport after another owner disappears before ACK. Unimported Backend
+ledger entries remain service-lifetime state. Store process kill/restart and UI
+resource/worker reconstruction are separate evidence, not whole-desktop crash,
+shared cross-client exactly-once or native UI acceptance.
 
 ### Pending images
 
@@ -181,11 +232,31 @@ An admitted permission decision retains one original completion, retained owner,
 runtime lease, choice and absolute deadline. Internal runtime-poll mutex contention
 is bounded unsent work, not a terminal user-visible Busy result. Revalidate owner,
 lease, request membership and deadline before sending; only this mutex contention
-may defer delivery. Do not replace the completion or extend its deadline. A receipt
+may defer delivery. Capture the responding epoch at command admission, not when a
+worker eventually sends it. An authenticated remote decision additionally carries
+the exact connection/workspace grant captured at client submission; each grant has
+independent host-local revocation custody through publication and every unsent
+runtime attempt. Another client's continuing interest cannot authorize a departed
+grant's queued decision. Do not replace the completion or extend its deadline. A receipt
 marks downstream acceptance and forbids redispatch, including after unknown outcome.
 Ack is not request settlement: retain no-replay custody until the authoritative
 request disappears or the owner retires. A completed, settled tombstone is no longer
 semantic work and must not suppress the final parent-settlement idle origin.
+
+Responding authority follows explicit controller guards, never event subscription,
+focus or socket lifetime. Foreground registration retains a cancellable pending
+request; it must not wait for remote I/O or publish a guard before validation.
+A validated bootstrap continues observing while registration is pending so closure,
+workspace release or terminal observation failure can withdraw that interest.
+Dropping an unclaimed completion also releases its guard; ordinary resync retains
+pending or granted interest. Final guard destruction withdraws its epoch and queues
+remote release without blocking on I/O. A serial control lane must acknowledge
+withdrawal before registering the next epoch; registration/withdrawal uncertainty
+closes that connection, allowing daemon EOF to revoke its grants. Explicit release
+and EOF revoke each grant before reporting cleanup complete. A fresh grant cannot
+approve an old ACP request from a withdrawn aggregate epoch; withdrawal cancels
+that request rather than selecting an advertised approval. Already accepted
+receipts retain their original outcome/no-replay custody.
 
 A paused host-owned queue shows its reason and a guarded explicit Continue action
 for the exact head. Continue routes to the existing queue transaction, not Send,

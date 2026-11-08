@@ -19,9 +19,10 @@ use octarium_api::BackendId;
 use super::{
     activation::{ActivationV1, SplitStorePaths, valid_generation_name},
     backend_state::{BackendStateError, BackendStateV1},
-    client_drafts::{DraftScope, GenerationDraftStore, prepare_client_draft_dir},
     client_state::{ClientBackendState, ClientStateError, ClientStateV4},
+    draft_scope::DraftScope,
     drafts::DraftStore,
+    file_drafts::{GenerationDraftStore, copy_workspace_drafts, prepare_client_draft_dir},
     schema::UiStateV3,
     store::{MAX_METADATA_BYTES, UiMetadataStore},
 };
@@ -199,12 +200,8 @@ pub fn migrate(request: MigrationRequest<'_>) -> Result<MigrationOutcome, Migrat
             workspace_id.as_str(),
         )
         .map_err(|error| MigrationError::Draft(error.to_string()))?;
-        super::client_drafts::copy_workspace_drafts(
-            request.draft_store,
-            &destination,
-            workspace_id,
-        )
-        .map_err(|error| MigrationError::Draft(error.to_string()))?;
+        copy_workspace_drafts(request.draft_store, &destination, workspace_id)
+            .map_err(|error| MigrationError::Draft(error.to_string()))?;
     }
 
     write_new_document(

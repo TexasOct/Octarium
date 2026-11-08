@@ -1,8 +1,5 @@
-//! Concrete desktop terminal adapter: headless PTY ownership and the
-//! factory the view opens. A workspace view may disappear without stopping
-//! its shell.
-#[cfg(feature = "legacy-test-support")]
-use std::io::{Read, Write};
+//! Client terminal parser and daemon PTY observation adapter.
+//! A workspace view may disappear without stopping daemon-owned execution.
 use std::{
     path::Path,
     sync::{
@@ -21,40 +18,9 @@ use alacritty_terminal::{
     vte::ansi::{Processor, Rgb},
 };
 use octarium_ui_terminal::runtime::{TerminalFactory, TerminalSize};
-#[cfg(feature = "legacy-test-support")]
-use portable_pty::{CommandBuilder, PtySize};
-
-#[cfg(feature = "legacy-test-support")]
-mod environment;
 pub mod instrumentation;
-#[cfg(feature = "legacy-test-support")]
-mod managed;
-#[cfg(feature = "legacy-test-support")]
-mod process_fixture;
-#[cfg(all(test, feature = "legacy-test-support"))]
-use process_fixture::WorkerIoFaults;
-#[cfg(feature = "legacy-test-support")]
-use process_fixture::{PreparedAgent, start_failure_reason};
 mod remote;
 mod wait;
-#[cfg(feature = "legacy-test-support")]
-pub use environment::LoginEnvironment;
-#[cfg(feature = "legacy-test-support")]
-pub use managed::{ManagedTerminalAgent, PreparedTerminalAgent};
-#[cfg(all(test, feature = "legacy-test-support"))]
-mod test_support;
-#[cfg(all(test, feature = "legacy-test-support"))]
-mod tests;
-
-#[cfg(feature = "legacy-test-support")]
-fn pty_size(size: TerminalSize) -> PtySize {
-    PtySize {
-        rows: size.rows,
-        cols: size.columns,
-        pixel_width: size.columns.saturating_mul(size.cell_width),
-        pixel_height: size.rows.saturating_mul(size.cell_height),
-    }
-}
 
 enum Input {
     Write(Vec<u8>),
@@ -80,8 +46,6 @@ impl InputSender {
 struct State {
     logger: Option<octarium_logging::Logger>,
     log_context: octarium_logging::LogContext,
-    #[cfg(feature = "legacy-test-support")]
-    io_failure_logged: AtomicBool,
     cleanup_logged: AtomicBool,
     dirty: AtomicBool,
     closing: AtomicBool,
@@ -94,24 +58,6 @@ struct State {
 }
 
 impl State {
-    #[cfg(feature = "legacy-test-support")]
-    fn log_io_failure(&self, stage: &'static str, error: &std::io::Error) {
-        if !self.io_failure_logged.swap(true, Ordering::AcqRel)
-            && let Some(logger) = &self.logger
-        {
-            logger.emit(&instrumentation::IO_FAILED, &self.log_context, |f| {
-                f.label("stage", stage);
-                f.label(
-                    "reason",
-                    match error.kind() {
-                        std::io::ErrorKind::PermissionDenied => "denied",
-                        std::io::ErrorKind::NotFound => "missing",
-                        _ => "io",
-                    },
-                );
-            });
-        }
-    }
     fn log_cleanup(&self, result: &Result<(), String>, started: Instant, stage: &'static str) {
         if !self.cleanup_logged.swap(true, Ordering::AcqRel)
             && let Some(logger) = &self.logger
@@ -148,8 +94,6 @@ impl State {
 #[derive(Clone)]
 enum ReplySink {
     Buffered(Arc<Mutex<Vec<u8>>>),
-    #[cfg(feature = "legacy-test-support")]
-    Queued(InputSender),
 }
 impl ReplySink {
     fn send(&self, reply: String) -> Result<(), String> {
@@ -163,8 +107,6 @@ impl ReplySink {
                 buffer.extend_from_slice(reply.as_bytes());
                 Ok(())
             }
-            #[cfg(feature = "legacy-test-support")]
-            Self::Queued(input) => input.try_send(Input::Write(reply.into_bytes())),
         }
     }
 }
@@ -213,16 +155,13 @@ impl EventListener for TerminalEvents {
 }
 
 /// The application registry owns this handle; a panel holds another Arc to it.
-/// One worker owns the PTY, shell, parser and bounded nonblocking I/O.
+/// One worker owns the parser and bounded daemon observation I/O.
 pub struct TerminalRuntime {
     term: Arc<Mutex<Term<TerminalEvents>>>,
     state: Arc<State>,
     input: InputSender,
     worker: Mutex<Option<JoinHandle<()>>>,
     remote_observer: Option<remote::Observer>,
-    /// Only the PTY lifecycle tests observe the child identity.
-    #[cfg(feature = "legacy-test-support")]
-    process_id: u32,
 }
 
 /// Safe failure metadata alongside the original error, before UI String conversion.
@@ -265,11 +204,6 @@ impl TerminalRuntime {
 
     pub fn exited(&self) -> bool {
         self.state.exited.load(Ordering::Acquire)
-    }
-
-    #[cfg(feature = "legacy-test-support")]
-    pub fn exit_code(&self) -> Option<u32> {
-        *self.state.exit_code.lock().unwrap()
     }
 
     pub fn cleanup_finished(&self) -> bool {
@@ -402,23 +336,11 @@ pub fn default_color(index: usize, defaults: [Rgb; 2]) -> Rgb {
     }
 }
 
-/// Stateless factory the view opens; ownership lands in [`LocalTerminalRuntime`].
-#[cfg(feature = "legacy-test-support")]
-pub struct LocalTerminalFactory;
-pub struct LocalTerminalRuntime(
-    Arc<TerminalRuntime>,
-    #[cfg(feature = "legacy-test-support")] Option<ManagedTerminalAgent>,
-);
+/// Client-local parser handle for a daemon-owned terminal.
+pub struct LocalTerminalRuntime(Arc<TerminalRuntime>);
 impl LocalTerminalRuntime {
     fn observation(runtime: Arc<TerminalRuntime>) -> Self {
-        #[cfg(feature = "legacy-test-support")]
-        {
-            Self(runtime, None)
-        }
-        #[cfg(not(feature = "legacy-test-support"))]
-        {
-            Self(runtime)
-        }
+        Self(runtime)
     }
 }
 
@@ -428,16 +350,9 @@ pub struct ScopedTerminalFactory {
     root: std::path::PathBuf,
     workspace: octarium_api::WorkspaceKey,
     terminal: octarium_domain::workspace::WorkspaceTerminalId,
-    #[cfg(feature = "legacy-test-support")]
-    agent_admission: Option<octarium_service::TerminalAgentAdmission>,
     remote: Option<crate::PtyOpener>,
     remote_kind: Option<octarium_api::terminal_agents::TerminalAgentKind>,
     restore: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
-    #[cfg(feature = "legacy-test-support")]
-    agent: Option<(
-        octarium_api::terminal_agents::TerminalAgentKind,
-        octarium_service::TerminalAgentReporter,
-    )>,
 }
 impl ScopedTerminalFactory {
     pub fn workspace(&self) -> &octarium_api::WorkspaceKey {
@@ -478,24 +393,9 @@ impl crate::app::startup::NativeStartupResources {
             .map(|client| client.workspace_pty_opener(workspace))
             .transpose()
             .map_err(|error| error.to_string())?;
-        #[cfg(feature = "legacy-test-support")]
-        let agent_admission = if remote.is_none() {
-            Some(
-                owner
-                    .0
-                    .terminal_agent_admission(&scope.token)
-                    .map_err(|error| error.to_string())?,
-            )
-        } else {
-            None
-        };
         Ok(ScopedTerminalFactory {
-            #[cfg(feature = "legacy-test-support")]
-            agent_admission,
             remote,
             remote_kind: None,
-            #[cfg(feature = "legacy-test-support")]
-            agent: None,
             restore: None,
             logger: self.0.metadata.logger.clone(),
             root: scope.workspace_root.clone(),
@@ -513,18 +413,7 @@ impl TerminalFactory for ScopedTerminalFactory {
         if self.remote.is_some() {
             self.remote_kind = Some(kind);
         } else {
-            #[cfg(not(feature = "legacy-test-support"))]
             return Err("daemon terminal capability is unavailable".into());
-            #[cfg(feature = "legacy-test-support")]
-            {
-                let reporter = self
-                    .agent_admission
-                    .as_ref()
-                    .ok_or("terminal agent admission is unavailable")?
-                    .admit(self.terminal.clone(), kind)
-                    .map_err(|e| e.to_string())?;
-                self.agent = Some((kind, reporter));
-            }
         }
         Ok(self)
     }
@@ -615,68 +504,23 @@ impl ScopedTerminalFactory {
             return TerminalRuntime::observe_remote(pty, self.logger, context)
                 .map(|runtime| Arc::new(LocalTerminalRuntime::observation(runtime)));
         }
-        #[cfg(not(feature = "legacy-test-support"))]
-        return Err(anyhow::anyhow!("daemon terminal capability is unavailable"));
-        #[cfg(feature = "legacy-test-support")]
-        {
-            let Some((kind, reporter)) = self.agent else {
-                return TerminalRuntime::spawn_logged(&self.root, self.logger, context)
-                    .map(|runtime| Arc::new(LocalTerminalRuntime(runtime, None)));
-            };
-            let agent = ManagedTerminalAgent::spawn(
-                &self.root,
-                reporter,
-                || {
-                    let helper = std::env::current_exe().map_err(|e| e.to_string())?;
-                    let prepared = match &self.restore {
-                        Some(saved) => octarium_terminal_agents::PreparedAgent::restore(
-                            saved, &helper, &self.root,
-                        ),
-                        None => octarium_terminal_agents::PreparedAgent::prepare_in(
-                            kind, &helper, &self.root,
-                        ),
-                    }?;
-                    Ok(Box::new(PreparedAgent(prepared)))
-                },
-                self.logger,
-                context,
-            )?;
-            Ok(Arc::new(LocalTerminalRuntime(agent.runtime(), Some(agent))))
-        }
-    }
-}
-
-#[cfg(feature = "legacy-test-support")]
-impl TerminalFactory for LocalTerminalFactory {
-    type Runtime = LocalTerminalRuntime;
-    fn spawn(self, root: &Path) -> Result<Arc<Self::Runtime>, String> {
-        TerminalRuntime::spawn(root)
-            .map(|runtime| Arc::new(LocalTerminalRuntime(runtime, None)))
-            .map_err(|error| error.to_string())
+        Err(anyhow::anyhow!("daemon terminal capability is unavailable"))
     }
 }
 
 impl octarium_ui_terminal::runtime::TerminalRuntime for LocalTerminalRuntime {
     type Events = TerminalEvents;
     fn agent_snapshot(&self) -> Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>> {
-        let snapshot = self
-            .0
+        self.0
             .remote_observer
             .as_ref()
-            .and_then(remote::Observer::agent_snapshot);
-        #[cfg(feature = "legacy-test-support")]
-        let snapshot = snapshot.or_else(|| self.1.as_ref().map(|agent| agent.snapshot()));
-        snapshot
+            .and_then(remote::Observer::agent_snapshot)
     }
     fn with_term<T>(&self, read: impl FnOnce(&mut Term<Self::Events>) -> T) -> T {
         self.0.with_term(read)
     }
     fn take_changed(&self) -> bool {
-        #[cfg(feature = "legacy-test-support")]
-        let agent_changed = self.1.as_ref().is_some_and(|agent| agent.take_changed());
-        #[cfg(not(feature = "legacy-test-support"))]
-        let agent_changed = false;
-        self.0.take_changed() || agent_changed
+        self.0.take_changed()
     }
     fn title(&self) -> String {
         self.0.title()
@@ -694,10 +538,6 @@ impl octarium_ui_terminal::runtime::TerminalRuntime for LocalTerminalRuntime {
         self.0.exited()
     }
     fn cleanup_finished(&self) -> bool {
-        #[cfg(feature = "legacy-test-support")]
-        if let Some(agent) = &self.1 {
-            return agent.cleanup_finished();
-        }
         self.0.cleanup_finished()
     }
     fn write(&self, bytes: Vec<u8>) -> Result<(), String> {
@@ -707,18 +547,9 @@ impl octarium_ui_terminal::runtime::TerminalRuntime for LocalTerminalRuntime {
         self.0.resize(size)
     }
     fn request_shutdown(&self) {
-        #[cfg(feature = "legacy-test-support")]
-        if let Some(agent) = &self.1 {
-            agent.request_shutdown();
-            return;
-        }
         self.0.request_shutdown();
     }
     fn shutdown_until(&self, deadline: Instant) -> Result<(), String> {
-        #[cfg(feature = "legacy-test-support")]
-        if let Some(agent) = &self.1 {
-            return agent.shutdown_until(deadline);
-        }
         self.0.shutdown_until(deadline)
     }
 }

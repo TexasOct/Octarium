@@ -108,7 +108,8 @@ fn shared_registry_host_keeps_hidden_output_and_original_generation_until_explic
             .timeline
             .iter()
             .filter_map(|item| {
-                if let octarium_domain::session::conversation::TimelineItem::Message(message) = item {
+                if let octarium_domain::session::conversation::TimelineItem::Message(message) = item
+                {
                     Some(message.raw["content"].clone())
                 } else {
                     None
@@ -501,7 +502,6 @@ fn public_host_actual_preparation_freezes_grace_then_cancel_and_none_rebind_pres
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let handle = host.handle().unwrap();
         let first_service = handle.identity();
-        let drafts = host.session_drafts();
         let RequestPoll::Ready(Ok(CommandResult::SessionCreated(session))) = handle
             .command(Command::CreateSession {
                 workspace: f.workspace.clone(),
@@ -605,7 +605,6 @@ fn public_host_actual_preparation_freezes_grace_then_cancel_and_none_rebind_pres
         assert!(host.handle().is_none());
         assert!(host.worker.is_none());
         assert_eq!(host.session_root_override, Some(raw));
-        assert!(Arc::ptr_eq(&drafts, &host.session_drafts()));
         assert_eq!(count.load(Ordering::SeqCst), 1, "None creates no runtime");
         assert_eq!(handle.identity(), first_service);
         assert_eq!(

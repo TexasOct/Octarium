@@ -246,6 +246,24 @@ impl SessionPanel {
         self.prune_pending_settings(window, cx);
         self.sync_completion_runtime(cx);
         self.maybe_dispatch_queued_compact(window, cx);
+        if !self.resource.read(cx).drafts_ready() {
+            cx.notify();
+            return;
+        }
+        if !self.composer_state.drafts_ready {
+            // The empty loading editor never writes over hydrated payloads,
+            // even for an inactive/unfocused retained panel.
+            self.composer_state.drafts_ready = true;
+            let slot = Self::draft_slot(self.resource.read(cx));
+            let value = Self::draft_value(self.resource.read(cx), slot);
+            self.composer_state.draft_binding =
+                super::draft_binding::DraftBinding::new(slot, value.clone());
+            self.set_composer_value(value, window, cx);
+            self.sync_attachment_previews(cx);
+            if let Some((text, images)) = self.composer_state.initial_prompt.take() {
+                self.submit_initial_prompt(text, images, window, cx);
+            }
+        }
         let slot = Self::draft_slot(self.resource.read(cx));
         let composer_focus = self
             .composer_state

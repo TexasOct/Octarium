@@ -379,9 +379,21 @@ impl RemoteClient {
             invalidation,
             subscriptions,
         });
-        let bootstrap: WireBootstrap = client.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
-        bootstrap.check_schema()?;
-        Ok((client, bootstrap))
+        let bootstrap = (|| {
+            let bootstrap: WireBootstrap =
+                client.call(OPERATION_BOOTSTRAP, serde_json::json!({}))?;
+            bootstrap.check_schema()?;
+            Ok::<_, RemoteError>(bootstrap)
+        })();
+        match bootstrap {
+            Ok(bootstrap) => Ok((client, bootstrap)),
+            Err(error) => {
+                // The detached reader owns another socket clone. Dropping just
+                // this writer cannot terminate it after bootstrap refusal.
+                client.disconnect("backend bootstrap was refused");
+                Err(error)
+            }
+        }
     }
 
     pub fn session(&self) -> &octarium_transport::Session {
@@ -641,6 +653,18 @@ impl RemoteClient {
             writer.send(&frame).map_err(RemoteError::Transport)?;
         }
         Ok(())
+    }
+
+    /// Fail closed after an uncertain resource registration or withdrawal.
+    /// The daemon reclaims connection-owned interests on EOF; accepted business
+    /// work is not cancelled or replayed.
+    pub(crate) fn disconnect(&self, reason: &str) {
+        self.mark_invalidated(InvalidationReason::Transport, reason.to_owned());
+        let _ = self
+            .writer
+            .lock()
+            .expect("writer mutex poisoned")
+            .shutdown();
     }
 
     pub fn closed_reason(&self) -> Option<String> {

@@ -47,6 +47,12 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy)]
+enum AgentAdmission {
+    Bind,
+    BindAndSelectProject,
+}
+
 /// Maps an execution refusal onto the API error vocabulary. Refusals are typed
 /// and carry no fabricated receipt.
 pub(super) fn feedback_error(session: &SessionKey, feedback: ExecutionFeedback) -> BackendError {
@@ -159,7 +165,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         key: &SessionKey,
         summary: SessionSummary,
     ) -> Result<bool, BackendError> {
-        self.retain_session_initialized(key, summary, Default::default(), true)
+        self.retain_session_initialized(
+            key,
+            summary,
+            Default::default(),
+            true,
+            AgentAdmission::Bind,
+        )
     }
 
     fn retain_session_initialized(
@@ -168,6 +180,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         mut summary: SessionSummary,
         initial: octarium_api::commands::SessionInitialState,
         use_discovered: bool,
+        admission: AgentAdmission,
     ) -> Result<bool, BackendError> {
         if summary.name.is_none() {
             summary.name = initial.name;
@@ -282,9 +295,24 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     super::opening::session_error(key, ErrorCode::WriteFailed, error.to_string())
                 })?;
         }
-        self.state
-            .runtime
-            .bind_selected_agent(&key.session, agent.as_deref())?;
+        match admission {
+            AgentAdmission::Bind => self
+                .state
+                .runtime
+                .bind_selected_agent(&key.session, agent.as_deref())?,
+            AgentAdmission::BindAndSelectProject => {
+                let agent = agent.as_deref().ok_or_else(|| {
+                    super::opening::session_error(
+                        key,
+                        ErrorCode::InvalidInput,
+                        "project agent selection is required",
+                    )
+                })?;
+                self.state
+                    .runtime
+                    .bind_new_with_project_agent(&key.session, agent)?;
+            }
+        }
         if let Some(native) = &native {
             self.state
                 .opening
@@ -356,6 +384,30 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         workspace: WorkspaceKey,
         initial: octarium_api::commands::SessionInitialState,
     ) -> Result<CommandResult, BackendError> {
+        self.create_session_with_admission(workspace, initial, AgentAdmission::Bind)
+    }
+
+    pub(super) fn create_session_with_project_agent(
+        &mut self,
+        workspace: WorkspaceKey,
+        agent: String,
+    ) -> Result<CommandResult, BackendError> {
+        self.create_session_with_admission(
+            workspace,
+            octarium_api::commands::SessionInitialState {
+                agent: Some(agent),
+                ..Default::default()
+            },
+            AgentAdmission::BindAndSelectProject,
+        )
+    }
+
+    fn create_session_with_admission(
+        &mut self,
+        workspace: WorkspaceKey,
+        initial: octarium_api::commands::SessionInitialState,
+        admission: AgentAdmission,
+    ) -> Result<CommandResult, BackendError> {
         let key = SessionKey {
             workspace,
             session: SessionId::new_provisional(),
@@ -363,8 +415,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         self.validate_session(&key)?;
         self.ensure_opening_workspace(&key.workspace)?;
         let summary = self.dormant_summary(&key)?;
-        self.retain_session_initialized(&key, summary, initial, false)?;
+        self.retain_session_initialized(&key, summary, initial, false, admission)?;
         self.publish_registry()?;
+        if matches!(admission, AgentAdmission::BindAndSelectProject) {
+            for id in self.state.sessions.keys().cloned().collect::<Vec<_>>() {
+                self.publish_session(&id)?;
+            }
+        }
         Ok(CommandResult::SessionCreated(key))
     }
 
@@ -474,6 +531,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             discovered_summary.unwrap_or(summary),
             initial,
             use_discovered,
+            AgentAdmission::Bind,
         )?;
         Ok(CommandResult::SessionOpened(key))
     }

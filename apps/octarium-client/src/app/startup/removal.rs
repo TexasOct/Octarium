@@ -433,6 +433,3 @@ impl NativeStartupResources {
         Ok(())
     }
 }
-
-#[cfg(all(test, feature = "legacy-test-support"))]
-mod tests;

@@ -56,6 +56,7 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | Core | `octarium-logging` | [Safe events, client storage, diagnostics and health](../../crates/logging/README.md) |
 | Core | `octarium-paths` | [Shared `~/.octarium` data, session, runtime and log defaults](../../crates/paths/README.md) |
 | Core | `octarium-test-support` | [Shared headless and opt-in UI fixtures](../../crates/test-support/README.md) |
+| Integration tests | `octarium-client-daemon-tests` | [Public daemon/client controls and owned app processes](../../crates/client-daemon-tests/README.md) |
 | Core | `octarium-daemon-manager` | [Unified lifecycle port, captured local profiles, backend binding and local supervision](../../crates/daemon-manager/README.md) |
 | [Supervisor](../../apps/octarium-supervisor/README.md) | `octarium-supervisor` | [UI-independent local process owner and bounded diagnostics/recovery](../../apps/octarium-supervisor/README.md) |
 | [Daemon](../../apps/octarium-daemon/README.md) | `octarium-daemon` | [Local backend socket, business dispatch, workspace ownership and built-in agents](../../apps/octarium-daemon/README.md) |

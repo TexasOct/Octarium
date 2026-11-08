@@ -2,10 +2,10 @@
 
 [Core index](../../docs/code-index/core/README.md)
 
-Local state layer of the backend: UI metadata and draft persistence, workspace
-registry state, and contained workspace filesystem access. The three modules
-are mutually dependent and move together; nothing here knows about GPUI,
-sessions, agents or the desktop.
+Local state storage: UI metadata, client-owned draft persistence, workspace
+registry state, and contained workspace filesystem access. These modules contain
+no GPUI, agent runtime or desktop orchestration. A storage implementation does
+not make the execution Backend the owner of client drafts.
 
 | Entry | Purpose |
 | --- | --- |
@@ -19,7 +19,10 @@ sessions, agents or the desktop.
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [persistence](src/persistence.rs) | Metadata generations, legacy migration, drafts and preference receipts | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [persistence](src/persistence.rs) | Metadata generations, legacy migration and preference receipts | [Client preference](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [drafts](src/persistence/drafts.rs), [file_drafts](src/persistence/file_drafts.rs) | File editor draft format and scoped generation adapter; preserve migration/rollback input | [Workspace switch](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [session_drafts](src/persistence/session_drafts.rs) | Client-local composer payload plus import receipts through `api::SessionDraftPersistence`; not part of Backend metadata | [Late recovery custody](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
+| [draft_scope](src/persistence/draft_scope.rs) | Shared backend/workspace key validation for both draft domains | [Typed identities](../api/README.md) |
 | [workspaces](src/workspaces.rs) | Registry admission/removal and dock snapshot validation | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [switch](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [files](src/files.rs) | Contained reads/writes, revisions and watcher events | [File admission](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 
@@ -29,7 +32,29 @@ sessions, agents or the desktop.
 internally (`pub(crate) use octarium_store::persistence;`) and use the
 `octarium-store` paths directly; there is no public facade. Workspace state is
 owned by the local backend, so a module here may call another module in this
-crate, never back into backend orchestration.
+crate, never back into backend orchestration. Composer drafts use the single
+`octarium_api::SessionDraftPersistence` port injected by the client shell;
+`SessionDraftStore` implements it without a second Host-owned memory adapter.
+File drafts retain their separate format, baseline/conflict semantics and
+`FilesClientPersistence` adapter rather than sharing a generic draft store.
+
+`WorkspaceRegistryAdapter::bind_new_session_with_project_agent` commits a fresh
+session's membership, immutable owner and epoch together with its project default
+in one backend-document mutation. Existing legacy owners are frozen in that same
+transaction. Validation failure leaves the original document unchanged; ordinary
+session binding does not mutate the default. See
+[atomic registry tests](src/workspaces/api/tests.rs) and the composed
+[service tests](../service/src/tests/agent_creation.rs).
+
+Composer documents atomically replace all three text/image slots plus imported
+queue-transfer receipts in a private client-local namespace. The bounded worker
+performs IO off the caller; accepted commits survive observer/port destruction.
+Revision CAS uses a stable process lock, and an identical transaction can retry
+an uncertain post-rename receipt. Directory durability is retried even when mkdir
+already succeeded. Sending/clearing payloads retains import proofs. Independent
+client namespaces do not share proofs; non-Unix locking is currently unsupported.
+See [store regressions](src/persistence/session_drafts/tests.rs) for process-lock,
+kill/restart, retained-proof and directory-sync retry evidence.
 
 ## Checks
 

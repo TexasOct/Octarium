@@ -81,6 +81,9 @@ impl SessionPanel {
     /// Flushes only input that changed since the last resource synchronization.
     /// The write deliberately does not notify other observers on every keystroke.
     pub(super) fn store_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.resource.read(cx).drafts_ready() || !self.composer_state.drafts_ready {
+            return false;
+        }
         let value = self.composer_state.composer.read(cx).value().to_string();
         self.resource.update(cx, |resource, _| {
             self.composer_state
@@ -105,6 +108,9 @@ impl SessionPanel {
     /// Save the old slot before binding the textarea to the runtime's new slot.
     /// A pending user edit wins over an asynchronous update to the same slot.
     pub(super) fn load_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.resource.read(cx).drafts_ready() || !self.composer_state.drafts_ready {
+            return;
+        }
         let slot = Self::draft_slot(self.resource.read(cx));
         let source = self.composer_state.draft_binding.slot();
         let editor = self.composer_state.composer.read(cx).value().to_string();
@@ -128,7 +134,7 @@ impl SessionPanel {
     /// A refused prompt keeps the draft in both the composer and the resource,
     /// and surfaces the refusal instead of silently discarding the text.
     pub(crate) fn submit_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending_settings.is_some() {
+        if !self.resource.read(cx).drafts_ready() || self.pending_settings.is_some() {
             return;
         }
         self.store_draft(cx);
@@ -252,6 +258,10 @@ impl SessionPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.resource.read(cx).drafts_ready() || !self.composer_state.drafts_ready {
+            self.composer_state.initial_prompt = Some((text, images));
+            return;
+        }
         self.resource.update(cx, |resource, _| {
             resource.set_draft_images(octarium_domain::session::DraftMode::Prompt, images);
         });

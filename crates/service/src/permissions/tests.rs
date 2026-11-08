@@ -4,7 +4,9 @@ use octarium_agent_protocol::{
     SessionOperation,
 };
 use octarium_api::{CommandResult, identity::RuntimeLease};
-use octarium_domain::session::permission::{PermissionDecision, PermissionRequest};
+use octarium_domain::session::permission::{
+    PermissionConsumerGuard, PermissionDecision, PermissionRequest,
+};
 
 use super::*;
 
@@ -28,7 +30,7 @@ fn emit(h: &mut Harness, lease: &RuntimeLease, kind: AgentEvent) {
     });
     h.drain_runtime();
 }
-fn ready() -> (Harness, RuntimeLease) {
+fn ready() -> (Harness, RuntimeLease, PermissionConsumerGuard) {
     let mut h = harness_with_agent_policy(None, None, None, None, Arc::new(PermissionsProfile));
     let key = open_and_attach(&mut h, "permission-owner");
     let lease = h.worker.state.runtime.lease(&key.session).unwrap();
@@ -42,15 +44,20 @@ fn ready() -> (Harness, RuntimeLease) {
             vec![],
         )),
     );
-    (h, lease)
+    let interest = h
+        .backend
+        .permission_consumer(&lease.session.workspace)
+        .unwrap();
+    (h, lease, interest)
 }
 fn pending() -> (
     Harness,
     RuntimeLease,
     octarium_api::RequestHandle<CommandResult>,
     String,
+    PermissionConsumerGuard,
 ) {
-    let (mut h, lease) = ready();
+    let (mut h, lease, interest) = ready();
     let handle = h
         .backend
         .command(Command::DecidePermission {
@@ -62,7 +69,7 @@ fn pending() -> (
     h.worker.run_once();
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
     let receipt = h.issued("decide_permission");
-    (h, lease, handle, receipt)
+    (h, lease, handle, receipt, interest)
 }
 fn ack(h: &mut Harness, lease: &RuntimeLease, receipt: &str, operation: SessionOperation) {
     emit(
@@ -80,8 +87,149 @@ fn ack(h: &mut Harness, lease: &RuntimeLease, receipt: &str, operation: SessionO
     );
 }
 #[test]
+fn queued_or_unsent_permission_cannot_adopt_a_later_responding_epoch() {
+    for wait_for_runtime in [false, true] {
+        let (mut h, lease, interest) = ready();
+        let runtime = h.worker.state.runtime.test_runtime();
+        let held = runtime.lock().unwrap();
+        let handle = h
+            .backend
+            .command(Command::DecidePermission {
+                lease: lease.clone(),
+                request: "p".into(),
+                decision: PermissionDecision::Cancel,
+            })
+            .unwrap();
+        if wait_for_runtime {
+            h.worker.run_once();
+            assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+        }
+        drop(interest);
+        assert!(matches!(h.backend.command(Command::DecidePermission {
+            lease: lease.clone(), request: "p".into(), decision: PermissionDecision::Cancel,
+        }), Err(error) if error.code == ErrorCode::Rejected));
+        let _next = h
+            .backend
+            .permission_consumer(&lease.session.workspace)
+            .unwrap();
+        drop(held);
+        h.worker.run_once();
+        h.worker.expire_permission_decisions();
+        assert!(
+            matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Rejected)
+        );
+        assert_eq!(h.command_count("decide_permission"), 0);
+        assert!(h.worker.state.permission_decisions.is_empty());
+    }
+}
+
+#[test]
+fn another_responder_cannot_keep_a_withdrawn_grants_unsent_decision_alive() {
+    for wait_for_runtime in [false, true] {
+        let (mut h, lease, interest) = ready();
+        let _other = h
+            .backend
+            .permission_consumer(&lease.session.workspace)
+            .unwrap();
+        let epoch = h.backend.inner.permission_consumer.current();
+        let owner = octarium_api::PermissionDecisionOwner::default();
+        let command = Command::DecidePermission {
+            lease: lease.clone(),
+            request: "p".into(),
+            decision: PermissionDecision::Cancel,
+        };
+        let runtime = h.worker.state.runtime.test_runtime();
+        let held = runtime.lock().unwrap();
+        let handle = h
+            .backend
+            .permission_decision_command(command.clone(), owner.clone())
+            .unwrap();
+        if wait_for_runtime {
+            h.worker.run_once();
+            assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+        }
+        owner.revoke();
+        drop(interest);
+        assert_eq!(h.backend.inner.permission_consumer.current(), epoch);
+        assert!(
+            matches!(h.backend.permission_decision_command(command.clone(), owner),
+            Err(error) if error.code == ErrorCode::Rejected)
+        );
+        drop(held);
+        h.worker.run_once();
+        h.worker.expire_permission_decisions();
+        assert!(
+            matches!(handle.try_poll().unwrap(), RequestPoll::Ready(Err(error))
+            if error.code == ErrorCode::Rejected)
+        );
+        assert_eq!(h.command_count("decide_permission"), 0);
+        assert!(h.worker.state.permission_decisions.is_empty());
+        let other = h
+            .backend
+            .permission_decision_command(command, octarium_api::PermissionDecisionOwner::default())
+            .unwrap();
+        h.worker.run_once();
+        assert_eq!(h.command_count("decide_permission"), 1);
+        let receipt = h.issued("decide_permission");
+        ack(&mut h, &lease, &receipt, SessionOperation::DecidePermission);
+        assert!(matches!(
+            other.try_poll().unwrap(),
+            RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+        ));
+    }
+}
+
+#[test]
+fn a_withdrawn_grant_keeps_its_already_accepted_receipt_without_replay() {
+    let (mut h, lease, _interest) = ready();
+    let owner = octarium_api::PermissionDecisionOwner::default();
+    let handle = h
+        .backend
+        .permission_decision_command(
+            Command::DecidePermission {
+                lease: lease.clone(),
+                request: "p".into(),
+                decision: PermissionDecision::Cancel,
+            },
+            owner.clone(),
+        )
+        .unwrap();
+    h.worker.run_once();
+    let receipt = h.issued("decide_permission");
+    owner.revoke();
+    h.worker.expire_permission_decisions();
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(h.command_count("decide_permission"), 1);
+    ack(&mut h, &lease, &receipt, SessionOperation::DecidePermission);
+    assert!(matches!(
+        handle.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert_eq!(h.command_count("decide_permission"), 1);
+}
+
+#[test]
+fn accepted_permission_keeps_no_replay_custody_after_responders_leave() {
+    let (mut h, lease, handle, receipt, interest) = pending();
+    drop(interest);
+    let _next = h
+        .backend
+        .permission_consumer(&lease.session.workspace)
+        .unwrap();
+    h.worker.expire_permission_decisions();
+    assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
+    assert_eq!(h.command_count("decide_permission"), 1);
+    ack(&mut h, &lease, &receipt, SessionOperation::DecidePermission);
+    assert!(matches!(
+        handle.try_poll().unwrap(),
+        RequestPoll::Ready(Ok(CommandResult::Applied { .. }))
+    ));
+    assert_eq!(h.command_count("decide_permission"), 1);
+}
+
+#[test]
 fn permission_wrong_verb_never_consumes_the_original_receipt() {
-    let (mut h, lease, handle, receipt) = pending();
+    let (mut h, lease, handle, receipt, _interest) = pending();
     ack(&mut h, &lease, &receipt, SessionOperation::Prompt);
     assert!(matches!(handle.try_poll().unwrap(), RequestPoll::Pending));
     assert_eq!(h.worker.state.permission_decisions.len(), 1);
@@ -122,7 +270,7 @@ fn permission_wrong_verb_never_consumes_the_original_receipt() {
 }
 #[test]
 fn permission_deadline_retains_no_replay_custody_until_authoritative_settlement() {
-    let (mut h, lease, handle, receipt) = pending();
+    let (mut h, lease, handle, receipt, _interest) = pending();
     h.worker
         .expire_permission_decisions_at(std::time::Instant::now() + Duration::from_secs(31));
     assert!(
@@ -162,7 +310,7 @@ fn permission_deadline_retains_no_replay_custody_until_authoritative_settlement(
 }
 #[test]
 fn permission_mutex_contention_retains_original_completion_and_dispatches_once() {
-    let (mut h, lease) = ready();
+    let (mut h, lease, _interest) = ready();
     let runtime = h.worker.state.runtime.test_runtime();
     let held = runtime.lock().unwrap();
     let handle = h
@@ -239,7 +387,7 @@ fn permission_mutex_contention_retains_original_completion_and_dispatches_once()
 #[test]
 fn unsent_permission_deadline_or_retirement_never_dispatches_after_contention() {
     for retire in [false, true] {
-        let (mut h, lease) = ready();
+        let (mut h, lease, _interest) = ready();
         let runtime = h.worker.state.runtime.test_runtime();
         let held = runtime.lock().unwrap();
         let handle = h
@@ -277,7 +425,7 @@ fn unsent_permission_deadline_or_retirement_never_dispatches_after_contention() 
 #[test]
 fn unsent_permission_revalidates_owner_generation_and_request_before_dispatch() {
     for ending in ["close", "generation", "settled"] {
-        let (mut h, lease) = ready();
+        let (mut h, lease, _interest) = ready();
         let runtime = h.worker.state.runtime.test_runtime();
         let mut held = runtime.lock().unwrap();
         let handle = h
@@ -340,7 +488,7 @@ fn unsent_permission_revalidates_owner_generation_and_request_before_dispatch() 
 
 #[test]
 fn settled_permission_tombstone_does_not_lose_the_final_idle_origin() {
-    let (mut h, lease, handle, receipt) = pending();
+    let (mut h, lease, handle, receipt, _interest) = pending();
     // Attachment admits the startup prompt but the fake transport does not
     // acknowledge it automatically. Settle that separate command first.
     let startup = h.issued("prompt");
@@ -399,7 +547,7 @@ fn settled_permission_tombstone_does_not_lose_the_final_idle_origin() {
 
 #[test]
 fn permission_ack_cannot_win_after_the_owner_prepares_to_close() {
-    let (mut h, lease, handle, receipt) = pending();
+    let (mut h, lease, handle, receipt, _interest) = pending();
     let resource = h
         .worker
         .state

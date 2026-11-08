@@ -22,6 +22,7 @@ pub(super) fn project(
             &mut receipt.request
         }
         CommandResult::StopAfterQueueReconciliation { request, .. }
+        | CommandResult::QueueRecoveryClaimed { request, .. }
         | CommandResult::QueueRecoveryAcknowledged { request, .. } => request,
         _ => return Ok(()),
     };
@@ -58,6 +59,7 @@ fn project_nested(
                 CommandResult::QueueControlled(receipt) => &receipt.request,
                 CommandResult::QueueItemChanged(receipt) => &receipt.request,
                 CommandResult::StopAfterQueueReconciliation { request, .. }
+                | CommandResult::QueueRecoveryClaimed { request, .. }
                 | CommandResult::QueueRecoveryAcknowledged { request, .. } => request,
                 _ => return Ok(()),
             }

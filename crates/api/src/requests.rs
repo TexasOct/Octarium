@@ -300,6 +300,14 @@ pub struct RequestQueue<P, T> {
     sequence: RequestSequence,
     sender: mpsc::SyncSender<AdmittedRequest<P, T>>,
 }
+impl<P, T> Clone for RequestQueue<P, T> {
+    fn clone(&self) -> Self {
+        Self {
+            sequence: self.sequence.clone(),
+            sender: self.sender.clone(),
+        }
+    }
+}
 pub struct RequestReceiver<P, T>(mpsc::Receiver<AdmittedRequest<P, T>>);
 impl<P, T: Clone> RequestQueue<P, T> {
     pub fn bounded(service: ServiceId, capacity: NonZeroUsize) -> (Self, RequestReceiver<P, T>) {

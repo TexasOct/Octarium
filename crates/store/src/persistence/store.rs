@@ -421,7 +421,7 @@ impl UiMetadataStore {
     }
 }
 
-fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic_with_names(destination, bytes, || temporary_path(destination))
 }
 

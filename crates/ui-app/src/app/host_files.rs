@@ -160,7 +160,7 @@ impl<R: Send + 'static, T: octarium_ui_terminal::runtime::TerminalRuntime> AppVi
                             if !features.dock.is_mounted(registration,cx) { return Err("Source session is no longer mounted".into()); }
                             let area = features.dock.mount().downcast::<gpui_kit::component::dock::DockArea>().map_err(|_| "Session dock is unavailable")?;
                             let target = area.read(cx).layout(gpui_kit::component::dock::DockPlacement::Center).and_then(|tree| tree.find_panel_node(entity.into())).ok_or("Source session group is retired")?;
-                            root.native_create_at.ok_or("Session creation is unavailable")?(root,target,agent.map(|agent| octarium_api::commands::SessionInitialState { agent: Some(agent), ..Default::default() }),(source.clone(), entity),Box::new(move |result, window, cx| { if let Some(done) = completion.borrow_mut().take() { done(result, window, cx); } }),window,cx)
+                            root.native_create_at.ok_or("Session creation is unavailable")?(root,target,agent,(source.clone(), entity),Box::new(move |result, window, cx| { if let Some(done) = completion.borrow_mut().take() { done(result, window, cx); } }),window,cx)
                         }).unwrap_or_else(|_| Err("Session window is unavailable".into()));
                         if let Err(error) = result && let Some(done) = done.borrow_mut().take() { done(Err(error),window,cx); }
                     });

@@ -11,6 +11,8 @@ use crate::sessions::service::InspectionAttemptError;
 
 pub(super) struct PendingDecision {
     lease: RuntimeLease,
+    epoch: u64,
+    permission_owner: Option<octarium_api::PermissionDecisionOwner>,
     owner: crate::sessions::resource::RetainedOwner,
     // None is retained, not-yet-sent work waiting only for the poll mutex.
     // Once a receipt exists this decision must never be dispatched again.
@@ -21,6 +23,23 @@ pub(super) struct PendingDecision {
     // retirement. A timed-out command is not an unsent decision.
     completion: Option<CommandCompletion>,
 }
+pub(super) fn withdrawn() -> BackendError {
+    BackendError::new(
+        ErrorCode::Rejected,
+        "permission responding epoch was withdrawn",
+    )
+}
+
+fn with_permission_owner<T>(
+    owner: Option<&octarium_api::PermissionDecisionOwner>,
+    admission: impl FnOnce() -> Result<T, BackendError>,
+) -> Result<T, BackendError> {
+    match owner {
+        Some(owner) => owner.admit(admission).ok_or_else(withdrawn)?,
+        None => admission(),
+    }
+}
+
 impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     pub(super) fn admit_permission_decision(
         &mut self,
@@ -31,7 +50,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
     ) {
         let key = (lease.session.session.clone(), request.clone());
         let deadline = Instant::now() + Duration::from_secs(30);
+        let consumer = self.inner.permission_consumer.clone();
+        let epoch = completion.permission_epoch();
+        let permission_owner = completion.permission_owner().cloned();
         let result = self.validate_command_discovery(&lease).and_then(|()| {
+            let epoch = epoch.ok_or_else(withdrawn)?;
             if let Some(pending) = self.state.permission_decisions.get(&key) {
                 return Err(BackendError::new(
                     if pending.completion.is_some() {
@@ -59,18 +82,25 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     "permission request or option is no longer available",
                 ));
             }
-            match self.state.runtime.try_send_inspection_command(
-                &lease,
-                SessionIntent::DecidePermission {
-                    request,
-                    decision: decision.clone(),
-                },
-                deadline,
-            ) {
-                Ok(receipt) => Ok(Some(receipt)),
-                Err(InspectionAttemptError::MutexWouldBlock) => Ok(None),
-                Err(InspectionAttemptError::Refused(error)) => Err(error),
-            }
+            with_permission_owner(permission_owner.as_ref(), || {
+                match consumer
+                    .with_current(epoch, || {
+                        self.state.runtime.try_send_inspection_command(
+                            &lease,
+                            SessionIntent::DecidePermission {
+                                request,
+                                decision: decision.clone(),
+                            },
+                            deadline,
+                        )
+                    })
+                    .ok_or_else(withdrawn)?
+                {
+                    Ok(receipt) => Ok(Some(receipt)),
+                    Err(InspectionAttemptError::MutexWouldBlock) => Ok(None),
+                    Err(InspectionAttemptError::Refused(error)) => Err(error),
+                }
+            })
         });
         match result {
             Ok(receipt) => {
@@ -84,6 +114,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                     PendingDecision {
                         owner: self.state.sessions[&key.0].retained_owner(),
                         lease,
+                        epoch: epoch.expect("validated responding epoch"),
+                        permission_owner,
                         receipt,
                         decision,
                         deadline,
@@ -213,41 +245,51 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                 }
             });
             if p.receipt.is_none() {
+                let permission_owner = p.permission_owner.clone();
                 let result = owner.and_then(|()| {
-                    if now >= p.deadline {
-                        return Err(BackendError::new(
-                            ErrorCode::DeadlineExceeded,
-                            "unsent permission reply expired",
-                        ));
-                    }
-                    if !self.state.sessions[&key.0]
-                        .permissions()
-                        .iter()
-                        .any(|request| request.id == key.1 && request.accepts(&p.decision))
-                    {
-                        return Err(BackendError::new(
-                            ErrorCode::Rejected,
-                            "permission request or option is no longer available",
-                        ));
-                    }
-                    match self.state.runtime.try_send_inspection_command(
-                        &p.lease,
-                        SessionIntent::DecidePermission {
-                            request: key.1.clone(),
-                            decision: p.decision.clone(),
-                        },
-                        p.deadline,
-                    ) {
-                        Ok(receipt) => {
-                            p.receipt = Some(receipt);
-                            if let Some(completion) = &p.completion {
-                                let _ = completion.downstream_accepted();
-                            }
-                            Ok(())
+                    with_permission_owner(permission_owner.as_ref(), || {
+                        if now >= p.deadline {
+                            return Err(BackendError::new(
+                                ErrorCode::DeadlineExceeded,
+                                "unsent permission reply expired",
+                            ));
                         }
-                        Err(InspectionAttemptError::MutexWouldBlock) => Ok(()),
-                        Err(InspectionAttemptError::Refused(error)) => Err(error),
-                    }
+                        if !self.state.sessions[&key.0]
+                            .permissions()
+                            .iter()
+                            .any(|request| request.id == key.1 && request.accepts(&p.decision))
+                        {
+                            return Err(BackendError::new(
+                                ErrorCode::Rejected,
+                                "permission request or option is no longer available",
+                            ));
+                        }
+                        match self
+                            .inner
+                            .permission_consumer
+                            .with_current(p.epoch, || {
+                                self.state.runtime.try_send_inspection_command(
+                                    &p.lease,
+                                    SessionIntent::DecidePermission {
+                                        request: key.1.clone(),
+                                        decision: p.decision.clone(),
+                                    },
+                                    p.deadline,
+                                )
+                            })
+                            .ok_or_else(withdrawn)?
+                        {
+                            Ok(receipt) => {
+                                p.receipt = Some(receipt);
+                                if let Some(completion) = &p.completion {
+                                    let _ = completion.downstream_accepted();
+                                }
+                                Ok(())
+                            }
+                            Err(InspectionAttemptError::MutexWouldBlock) => Ok(()),
+                            Err(InspectionAttemptError::Refused(error)) => Err(error),
+                        }
+                    })
                 });
                 if let Err(error) = result {
                     if let Some(completion) = p.completion.take() {

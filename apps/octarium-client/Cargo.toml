@@ -26,19 +26,6 @@ ui = [
     "dep:octarium-ui-workspace",
     "dep:sys-locale",
 ]
-# Explicit migration harness only. Normal UI builds cannot compose a backend,
-# launch a local PTY, or instantiate an installed-agent adapter.
-legacy-test-support = [
-    "ui",
-    "dep:octarium-agents",
-    "dep:octarium-git",
-    "dep:octarium-host",
-    "dep:octarium-service",
-    "dep:octarium-sessions",
-    "dep:octarium-terminal-agents",
-    "dep:portable-pty",
-]
-
 [[bin]]
 name              = "octarium-ui"
 path              = "src/main.rs"
@@ -51,20 +38,14 @@ gpui-kit                          = { workspace = true, optional = true }
 libc.workspace                    = true
 markdown                          = { workspace = true, optional = true }
 octarium-agent-protocol           = { workspace = true, optional = true }
-octarium-agents                   = { workspace = true, optional = true }
 octarium-api.workspace            = true
 octarium-daemon-manager.workspace = true
 octarium-domain.workspace         = true
-octarium-git                      = { workspace = true, optional = true }
-octarium-host                     = { workspace = true, optional = true }
 octarium-i18n                     = { workspace = true, optional = true }
 octarium-logging                  = { workspace = true, optional = true }
 octarium-paths.workspace          = true
 octarium-protocol.workspace       = true
-octarium-service                  = { workspace = true, optional = true }
-octarium-sessions                 = { workspace = true, optional = true }
 octarium-store                    = { workspace = true, optional = true }
-octarium-terminal-agents          = { workspace = true, optional = true }
 octarium-transport.workspace      = true
 octarium-ui-app                   = { workspace = true, optional = true }
 octarium-ui-files                 = { workspace = true, optional = true }
@@ -77,47 +58,15 @@ octarium-ui-text                  = { workspace = true, optional = true }
 octarium-ui-theme                 = { workspace = true, optional = true }
 octarium-ui-workspace             = { workspace = true, optional = true }
 octarium-wire.workspace           = true
-portable-pty                      = { workspace = true, optional = true }
 serde.workspace                   = true
 serde_json.workspace              = true
 sys-locale                        = { workspace = true, optional = true }
 
 [dev-dependencies]
-gpui-kit                 = { workspace = true, features = ["test-support"] }
-octarium-codex.workspace = true
-octarium-pi              = { workspace = true, features = ["test-support"] }
-octarium-service         = { workspace = true, features = ["test-support"] }
-octarium-sessions        = { workspace = true, features = ["test-support"] }
-octarium-store           = { workspace = true, features = ["test-support"] }
-tempfile.workspace       = true
+gpui-kit           = { workspace = true, features = ["test-support"] }
+octarium-store     = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
 
 [[test]]
-name              = "capture"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "client_events"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "file_images"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "file_tree_watch"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "files"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "files_surface"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "project_validation"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "recovery"
-required-features = ["legacy-test-support"]
-[[test]]
-name              = "startup"
-required-features = ["legacy-test-support"]
-[[test]]
 name              = "writers"
-required-features = ["legacy-test-support"]
+required-features = ["ui"]

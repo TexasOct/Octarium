@@ -32,10 +32,9 @@ use crate::{
     backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
     files::{FileServiceAdapter, WorkspaceService},
     persistence::{
-        DraftScope, DraftStore, FilesClientPersistence, GenerationDraftStore, MemorySessionDrafts,
-        MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
-        SessionClientPersistence, SplitStorePaths, UiMetadataStore, load_activation, migrate,
-        paths_for_metadata_store, read_generation,
+        DraftScope, DraftStore, FilesClientPersistence, GenerationDraftStore, MigrationError,
+        MigrationOutcome, MigrationRequest, PublishedGeneration, SplitStorePaths, UiMetadataStore,
+        load_activation, migrate, paths_for_metadata_store, read_generation,
     },
     sessions::service::RuntimeService,
     workspaces::WorkspaceRegistryAdapter,
@@ -148,7 +147,6 @@ pub struct LocalBackendHost {
     paths: SplitStorePaths,
     generation: String,
     backend_id: BackendId,
-    session_drafts: std::sync::Arc<MemorySessionDrafts>,
     file_drafts: Option<GenerationDraftStore>,
     workspace: Option<octarium_api::WorkspaceKey>,
     session_root_override: Option<PathBuf>,
@@ -410,7 +408,6 @@ impl LocalBackendHost {
                 "workspace belongs to another backend".into(),
             ));
         }
-        let session_drafts = std::sync::Arc::new(MemorySessionDrafts::new());
         let file_drafts = workspace.as_ref().map(|key| {
             GenerationDraftStore::new(
                 paths.clone(),
@@ -430,7 +427,6 @@ impl LocalBackendHost {
                 paths,
                 generation: adopted.generation,
                 backend_id: adopted.backend_id,
-                session_drafts,
                 file_drafts,
                 workspace: None,
                 session_root_override: None,
@@ -562,7 +558,6 @@ impl LocalBackendHost {
             paths,
             generation: adopted.generation,
             backend_id: adopted.backend_id,
-            session_drafts,
             file_drafts,
             workspace: Some(workspace),
             session_root_override: None,
@@ -646,10 +641,6 @@ impl LocalBackendHost {
 
     pub fn workspace(&self) -> Option<&octarium_api::WorkspaceKey> {
         self.workspace.as_ref()
-    }
-
-    pub fn session_drafts(&self) -> std::sync::Arc<dyn SessionClientPersistence> {
-        self.session_drafts.clone()
     }
 
     pub fn file_drafts(&self) -> Option<std::sync::Arc<dyn FilesClientPersistence>> {

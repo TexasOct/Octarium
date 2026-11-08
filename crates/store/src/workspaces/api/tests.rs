@@ -73,6 +73,109 @@ fn native_launch_authority_survives_unrelated_writes_but_not_membership_aba() {
 }
 
 #[test]
+fn new_session_and_project_agent_share_one_durable_revision() {
+    use crate::persistence::BackendStateV1;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-atomic-agent");
+    let mut workspace = register_project_with_workspace(&adapter, root, "Project", None);
+    adapter
+        .set_project_agent(&workspace.project_id, "old".into(), "legacy")
+        .unwrap();
+    let bound = SessionId::new("bound-before-switch");
+    adapter
+        .bind_session_launch(&workspace.id, bound.clone(), Some("old"), "legacy")
+        .unwrap();
+    workspace = adapter
+        .snapshot()
+        .workspaces
+        .into_iter()
+        .find(|value| value.id == workspace.id)
+        .unwrap();
+    let legacy = SessionId::new("unbound-legacy-session");
+    workspace.session_ids.push(legacy.clone());
+    adapter.update_workspace(workspace.clone()).unwrap();
+    let path = paths.backend_state_path("gen-atomic-agent");
+    let before: BackendStateV1 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(!before.session_agents.contains_key(&legacy));
+    let created = SessionId::new("atomic-new-session");
+    let (agent, epoch) = adapter
+        .bind_new_session_with_project_agent(&workspace.id, created.clone(), "chosen", "legacy")
+        .unwrap();
+    let committed: BackendStateV1 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(committed.revision, before.revision + 1);
+    assert_eq!(agent, "chosen");
+    assert_eq!(epoch, committed.revision);
+    assert_eq!(committed.session_epochs[&created], epoch);
+    assert_eq!(committed.project_agents[&workspace.project_id], "chosen");
+    assert!(
+        committed.workspaces[&workspace.id]
+            .session_ids
+            .contains(&created)
+    );
+    assert_eq!(committed.session_agents[&created], "chosen");
+    assert_eq!(committed.session_agents[&bound], "old");
+    assert_eq!(committed.session_agents[&legacy], "legacy");
+    let reopened =
+        WorkspaceRegistryAdapter::open_published(paths, "gen-atomic-agent", backend_id()).unwrap();
+    assert_eq!(
+        reopened
+            .session_agent(&workspace.id, &created, "legacy")
+            .unwrap()
+            .as_deref(),
+        Some("chosen")
+    );
+    // Ordinary explicit creation never changes the project preference.
+    reopened
+        .bind_session_launch(
+            &workspace.id,
+            SessionId::new("ordinary"),
+            Some("other"),
+            "legacy",
+        )
+        .unwrap();
+    let ordinary: BackendStateV1 = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(ordinary.project_agents[&workspace.project_id], "chosen");
+}
+
+#[test]
+fn atomic_project_agent_creation_rejects_without_partial_registry_changes() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let (adapter, paths) = open(dir.path(), "gen-atomic-refusal");
+    let workspace = register_project_with_workspace(&adapter, root, "Project", None);
+    let existing = SessionId::new("existing");
+    adapter
+        .bind_session_launch(&workspace.id, existing.clone(), Some("old"), "legacy")
+        .unwrap();
+    let path = paths.backend_state_path("gen-atomic-refusal");
+    let before = fs::read(&path).unwrap();
+    for (scope, id, agent) in [
+        (workspace.id.clone(), existing, "chosen"),
+        (
+            WorkspaceId::new(),
+            SessionId::new("missing-workspace"),
+            "chosen",
+        ),
+        (
+            workspace.id.clone(),
+            SessionId::new("invalid-agent"),
+            "invalid agent",
+        ),
+    ] {
+        assert!(
+            adapter
+                .bind_new_session_with_project_agent(&scope, id, agent, "legacy")
+                .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
 fn registry_revision_exhaustion_refuses_aba_before_any_durable_mutation() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("project");

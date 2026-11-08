@@ -39,12 +39,20 @@ struct Discovery {
 pub(super) struct TypedSessionClient {
     backend: BackendHandle,
     permission_consumer: Option<octarium_domain::session::permission::PermissionConsumerGuard>,
+    permission_request: Option<octarium_api::PermissionConsumerRequest>,
+    // Controller-lifetime custody is independent of observation resync and
+    // permission responding. Drop releases all unacknowledged claims.
+    recovery_consumer: Option<octarium_api::QueueRecoveryConsumer>,
+    recovery_withdrawn: bool,
     workspace: WorkspaceKey,
     service: ServiceId,
     cursor: Option<EventCursor>,
     subscription: Option<Subscription<BackendEvent>>,
     resync: bool,
     closed: bool,
+    // Terminal observation failures withdraw custody without hiding the refusal
+    // or retrying bootstrap until an explicit refresh.
+    observation_error: Option<BackendError>,
     wake: Option<Wake>,
     // Stored callbacks retain only a weak interest, even after subscription drop.
     _interest: Arc<()>,
@@ -102,12 +110,16 @@ impl TypedSessionClient {
         Ok(Self {
             backend,
             permission_consumer,
+            permission_request: None,
+            recovery_consumer: None,
+            recovery_withdrawn: false,
             workspace,
             service,
             cursor: None,
             subscription: None,
             resync: true,
             closed: false,
+            observation_error: None,
             wake,
             _interest: interest,
             discovery: None,
@@ -139,13 +151,49 @@ impl TypedSessionClient {
         command: octarium_api::Command,
     ) -> Result<RequestId, BackendError> {
         self.service.validate_service(&self.backend.identity())?;
+        let recovery = matches!(
+            &command,
+            octarium_api::Command::ClaimQueueRecovery { .. }
+                | octarium_api::Command::AcknowledgeQueueRecovery { .. }
+        );
+        if recovery && !self.recovery_ready() {
+            return Err(BackendError::new(
+                ErrorCode::Closed,
+                "queue recovery observation is not usable",
+            ));
+        }
+        if recovery && self.recovery_consumer.is_none() {
+            self.recovery_consumer = Some(self.backend.queue_recovery_consumer(&self.workspace)?);
+        }
+        let backend = &self.backend;
+        let consumer = self.recovery_consumer.as_ref();
         self.commands.admit(
-            &self.backend,
+            |command| {
+                if recovery {
+                    consumer
+                        .expect("recovery consumer acquired")
+                        .command(command)
+                } else {
+                    backend.command(command)
+                }
+            },
             &self.service,
             &self.workspace,
             command,
             self.wake.as_ref(),
         )
+    }
+
+    pub(super) fn recovery_ready(&self) -> bool {
+        !self.closed && self.subscription.is_some()
+    }
+
+    pub(super) fn take_recovery_withdrawn(&mut self) -> bool {
+        std::mem::take(&mut self.recovery_withdrawn)
+    }
+
+    pub(super) fn withdraw_recovery(&mut self) {
+        self.recovery_withdrawn |= self.recovery_consumer.take().is_some();
     }
 
     pub(super) fn poll_commands(&mut self, quota: usize) -> bool {
@@ -163,15 +211,22 @@ impl TypedSessionClient {
         self.subscription = None;
         self.resync = true;
         self.closed = false;
+        self.observation_error = None;
     }
 
     pub(super) fn bootstrap(&mut self) -> Result<BackendSnapshot, BackendError> {
+        if let Some(error) = &self.observation_error {
+            return Err(error.clone());
+        }
         let result = self.bootstrap_inner();
-        if result
-            .as_ref()
-            .is_err_and(|error| error.code != ErrorCode::Busy)
+        if let Err(error) = &result
+            && error.code != ErrorCode::Busy
         {
+            self.permission_request = None;
             self.permission_consumer = None;
+            self.withdraw_recovery();
+            self.closed = true;
+            self.observation_error = Some(error.clone());
         }
         result
     }
@@ -216,22 +271,36 @@ impl TypedSessionClient {
                 ));
             }
         }
-        // Only a validated, usable observation channel may respond to tools.
-        // A temporary resync keeps its guard; recovery from closure gets a new
-        // epoch and can never revive requests from the withdrawn consumer.
-        if self.permission_consumer.is_none() {
-            self.permission_consumer = match self.backend.permission_consumer(&self.workspace) {
-                Ok(consumer) => Some(consumer),
+        // Start only after validation, but do not suspend observation while IO
+        // is pending: closure/workspace release must still cancel that interest.
+        // Temporary resync retains both pending interest and a granted epoch.
+        if self.permission_consumer.is_none() && self.permission_request.is_none() {
+            self.permission_request = match self
+                .backend
+                .request_permission_consumer(&self.workspace, self.wake.clone())
+            {
+                Ok(request) => Some(request),
                 Err(error) if error.code == ErrorCode::Unsupported => None,
                 Err(error) => return Err(error),
             };
         }
+        self.poll_permission_consumer()?;
         // Adopt the atomic pair only after validation; original requests survive.
         self.cursor = Some(snapshot.cursor.clone());
         self.subscription = Some(bootstrap.subscription);
         self.resync = false;
         self.closed = false;
         Ok(snapshot)
+    }
+
+    fn poll_permission_consumer(&mut self) -> Result<(), BackendError> {
+        if let Some(request) = &mut self.permission_request
+            && let Some(guard) = request.try_take()?
+        {
+            self.permission_consumer = Some(guard);
+            self.permission_request = None;
+        }
+        Ok(())
     }
 
     pub(super) fn discover(&mut self) -> Result<RequestHandle<QueryResult>, BackendError> {
@@ -379,12 +448,23 @@ impl TypedSessionClient {
     }
 
     pub(super) fn poll_observation(&mut self) -> Result<ClientObservation, BackendError> {
-        let result = self.poll_observation_inner();
-        if result
-            .as_ref()
-            .is_err_and(|error| error.code != ErrorCode::Busy)
+        if let Some(error) = &self.observation_error {
+            return Err(error.clone());
+        }
+        let result = self.poll_observation_inner().and_then(|observation| {
+            if !self.closed && self.subscription.is_some() {
+                self.poll_permission_consumer()?;
+            }
+            Ok(observation)
+        });
+        if let Err(error) = &result
+            && error.code != ErrorCode::Busy
         {
+            self.permission_request = None;
             self.permission_consumer = None;
+            self.withdraw_recovery();
+            self.closed = true;
+            self.observation_error = Some(error.clone());
         }
         result
     }
@@ -411,7 +491,9 @@ impl TypedSessionClient {
                 self.discovered.clear();
                 self.catalog_active = false;
                 self.closed = true;
+                self.permission_request = None;
                 self.permission_consumer = None;
+                self.withdraw_recovery();
                 Ok(ClientObservation::Closed)
             }
             SubscriptionPoll::ResyncRequired { cursor } => {
@@ -449,7 +531,9 @@ impl TypedSessionClient {
         {
             self.discovered.clear();
             self.catalog_active = false;
+            self.permission_request = None;
             self.permission_consumer = None;
+            self.withdraw_recovery();
             self.closed = true;
             self.subscription = None;
         }

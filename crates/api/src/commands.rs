@@ -108,9 +108,14 @@ pub struct SessionInitialState {
 
 #[derive(Clone, Debug)]
 pub enum Command {
-    /// Acknowledges only the immutable batch belonging to this original owner.
+    /// Claims the immutable batch for one live recovery consumer.
+    ClaimQueueRecovery {
+        key: QueueRecoveryKey,
+    },
+    /// Acknowledges only the exact claimed batch after client import.
     AcknowledgeQueueRecovery {
         key: QueueRecoveryKey,
+        claim: RequestId,
     },
     /// Registers/loads history and catalogs without starting Pi.
     OpenSession {
@@ -137,12 +142,24 @@ pub enum Command {
         workspace: WorkspaceKey,
         initial: SessionInitialState,
     },
+    /// Creates a fresh session and changes its project's default agent in the
+    /// same durable registry transaction. Existing sessions never change agents.
+    CreateSessionWithProjectAgent {
+        workspace: WorkspaceKey,
+        agent: String,
+    },
     /// Explicitly starts or joins the runtime of an already open session,
     /// without submitting a prompt or changing its native name. Admission does
     /// not establish attachment: the original request remains pending until
     /// `RuntimeAttached` or a terminal refusal. Opening selection is settled
     /// before a start is reserved; native settings confirmation is separate.
     EnsureSessionRuntime {
+        session: SessionKey,
+    },
+    /// Starts or joins the exact open runtime and discovers its command catalog
+    /// under one original request. Dropping the UI observer does not cancel the
+    /// admitted continuation; legacy catalog queries remain attached-only reads.
+    DiscoverSessionCommands {
         session: SessionKey,
     },
     Prompt {
@@ -311,7 +328,7 @@ pub enum Command {
     FlushPersistence,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct QueueRecoveryKey {
     pub operation: RequestId,
     pub lease: RuntimeLease,
@@ -452,9 +469,16 @@ pub enum CommandResult {
         abort: Option<Result<(), crate::BackendError>>,
         error: Option<crate::BackendError>,
     },
+    QueueRecoveryClaimed {
+        request: RequestId,
+        key: QueueRecoveryKey,
+        claim: RequestId,
+        payloads: Vec<QueuePayload>,
+    },
     QueueRecoveryAcknowledged {
         request: RequestId,
         key: QueueRecoveryKey,
+        claim: RequestId,
     },
     Applied {
         revision: u64,
@@ -465,6 +489,10 @@ pub enum CommandResult {
     /// receipt, not semantic Running, settings confirmation or agent completion.
     RuntimeAttached {
         lease: RuntimeLease,
+    },
+    SessionCommandsDiscovered {
+        lease: RuntimeLease,
+        commands: Vec<crate::queries::SessionCommand>,
     },
     Delivered(DeliveryReceipt),
     QueueControlled(QueueControlReceipt),

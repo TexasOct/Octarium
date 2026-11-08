@@ -83,31 +83,6 @@ impl Capability {
         Self::QueueResume,
     ];
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::StreamingDeltas => "streaming_deltas",
-            Self::ToolEvents => "tool_events",
-            Self::QueueSteering => "queue_steering",
-            Self::QueueFollowUp => "queue_follow_up",
-            Self::QueueControl => "queue_control",
-            Self::Compaction => "compaction",
-            Self::SessionRename => "session_rename",
-            Self::ModelSwitch => "model_switch",
-            Self::ThinkingLevels => "thinking_levels",
-            Self::ExtensionUi => "extension_ui",
-            Self::Bash => "bash",
-            Self::SavedHistory => "saved_history",
-            Self::OfflineModelCatalog => "offline_model_catalog",
-            Self::SubagentEvents => "subagent_events",
-            Self::SubagentControl => "subagent_control",
-            Self::Approvals => "approvals",
-            Self::UsageReporting => "usage_reporting",
-            Self::SessionOptions => "session_options",
-            Self::CommandTargets => "command_targets",
-            Self::QueueResume => "queue_resume",
-        }
-    }
-
     const fn bit(self) -> u64 {
         1 << (self as u32)
     }

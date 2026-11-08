@@ -904,6 +904,61 @@ impl WorkspaceRegistryAdapter {
         })?;
         Ok((bound.expect("successful session binding"), revision))
     }
+    /// Creates a fresh immutable session owner and updates its project's default
+    /// in one durable registry revision. Existing session ownership is unchanged.
+    pub fn bind_new_session_with_project_agent(
+        &self,
+        workspace: &WorkspaceId,
+        id: SessionId,
+        agent: &str,
+        legacy: &str,
+    ) -> Result<(String, u64), BackendError> {
+        let mut epoch = 0;
+        self.mutate(|state| {
+            state.mutate(|candidate| {
+                if candidate.session_owner(&id).is_some() {
+                    return Err(BackendStateError::DuplicateSessionOwner);
+                }
+                let project = candidate
+                    .workspaces
+                    .get(workspace)
+                    .ok_or(BackendStateError::MissingWorkspace)?
+                    .project_id
+                    .clone();
+                // Missing legacy owners must be frozen before changing any
+                // inherited project preference, never rebound to today's choice.
+                for session in candidate
+                    .workspaces
+                    .values()
+                    .flat_map(|definition| definition.session_ids.iter())
+                {
+                    candidate
+                        .session_agents
+                        .entry(session.clone())
+                        .or_insert_with(|| legacy.to_owned());
+                }
+                candidate.project_agents.insert(project, agent.to_owned());
+                candidate
+                    .workspaces
+                    .get_mut(workspace)
+                    .expect("validated workspace")
+                    .session_ids
+                    .push(id.clone());
+                candidate
+                    .session_agents
+                    .insert(id.clone(), agent.to_owned());
+                // BackendStateV1::mutate validates membership, capacity and
+                // agent identities before publishing this single candidate.
+                Ok(())
+            })?;
+            epoch = state.session_epochs[&id];
+            Ok(CommandResult::Applied {
+                revision: state.revision,
+            })
+        })?;
+        Ok((agent.to_owned(), epoch))
+    }
+
     pub fn find_native_binding(
         &self,
         agent: &octarium_agent_protocol::AgentKey,

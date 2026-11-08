@@ -126,10 +126,11 @@ fn provider_error_allows_model_choice_before_runtime_settlement(cx: &mut TestApp
         ),
         cx,
     );
-    let choice = octarium_api::commands::SettingsIntent::Model(octarium_api::commands::ModelChoice {
-        provider: "p".into(),
-        id: "b".into(),
-    });
+    let choice =
+        octarium_api::commands::SettingsIntent::Model(octarium_api::commands::ModelChoice {
+            provider: "p".into(),
+            id: "b".into(),
+        });
     let count = p.owner.runtime.lock().unwrap().commands.len();
     p.controller.borrow_mut().settings_intent(&id, choice, cx);
     p.owner.worker.borrow_mut().run_once();

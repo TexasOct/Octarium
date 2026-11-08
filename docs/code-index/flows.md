@@ -88,7 +88,7 @@ saved opening 走 [Backend opening](../../crates/service/src/opening.rs) 和
 规范：[workspace 索引](../spec/workspace/README.md)、[retained owner](../spec/sessions/retained-runtime-owner-contract.md)。
 状态：[当前 B3](../plans/current-status.md#后端当前完成到哪里)。
 验证：[App navigation controls](../../crates/ui-app/src/app/tests/selected_controls/navigation_controls.rs)、
-[Client/daemon navigation controls](../../apps/octarium-daemon/tests/client_startup.rs)、
+[Client/daemon navigation controls](../../crates/client-daemon-tests/tests/client_startup.rs)、
 [Backend host tests](../../crates/host/src/backend_host/tests.rs)。
 
 ## Dock 页面接入与恢复
@@ -125,5 +125,5 @@ host key 不是 Backend 操作权限。
 [Markdown/file links](../spec/ui/markdown-rendering-contract.md)、
 [file admission](../spec/architecture/pi-rpc-gui-contract.md)。
 验证：[Files controls](../../crates/ui-files/README.md#tests-and-scoped-checks)、
-[Daemon file integration](../../apps/octarium-daemon/tests/files.rs) / [production client controls](../../apps/octarium-daemon/tests/client_startup.rs)、
+[Daemon file integration](../../crates/client-daemon-tests/tests/files.rs) / [production client controls](../../crates/client-daemon-tests/tests/client_startup.rs)、
 [App file controls](../../crates/ui-app/src/app/tests/selected_controls/file_controls.rs)。

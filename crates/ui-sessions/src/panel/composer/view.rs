@@ -47,7 +47,9 @@ impl SessionPanel {
         let images = resource.draft_images(self.composer_state.draft_binding.slot().image_mode());
         let native_available = self.native_send_available(text.as_ref(), images, cx);
         let input_error = resource.validate_input(text.as_ref(), images).err();
-        let send_enabled = self.pending_settings.is_none()
+        let drafts_ready = resource.drafts_ready();
+        let send_enabled = drafts_ready
+            && self.pending_settings.is_none()
             && has_draft
             && !attachments_loading
             && native_available.unwrap_or(delivery.sendable)
@@ -138,6 +140,7 @@ impl SessionPanel {
                 stop_enabled,
                 has_draft,
                 send_enabled,
+                drafts_ready,
                 images_available,
                 input_error,
                 queue_busy: self.queue_busy,
@@ -170,6 +173,7 @@ struct ComposerRender<'a> {
     stop_enabled: bool,
     has_draft: bool,
     send_enabled: bool,
+    drafts_ready: bool,
     images_available: bool,
     input_error: Option<octarium_domain::session::prompt::PromptInputError>,
     queue_busy: bool,
@@ -196,6 +200,7 @@ fn render_composer(
         stop_enabled,
         has_draft,
         send_enabled,
+        drafts_ready,
         images_available,
         input_error,
         queue_busy,
@@ -378,6 +383,7 @@ fn render_composer(
                         .min_w_0()
                         .child(
                             octarium_ui_composer::composer::textarea(editor, cx)
+                                .readonly(!drafts_ready)
                                 .on_paste({
                                     let weak = events;
                                     move |item, _, cx| {

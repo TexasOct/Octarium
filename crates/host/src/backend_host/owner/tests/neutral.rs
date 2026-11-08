@@ -278,12 +278,16 @@ impl AgentRuntimeHost for MemoryHost {
     }
 }
 
-fn wait<T: Clone>(request: octarium_api::RequestHandle<T>) -> Result<T, octarium_api::BackendError> {
+fn wait<T: Clone>(
+    request: octarium_api::RequestHandle<T>,
+) -> Result<T, octarium_api::BackendError> {
     let until = Instant::now() + Duration::from_secs(3);
     loop {
-        match request.try_poll().unwrap() {
-            RequestPoll::Ready(result) => return result,
-            RequestPoll::Pending => {}
+        match request.try_poll() {
+            Ok(RequestPoll::Ready(result)) => return result,
+            Ok(RequestPoll::Pending) => {}
+            Err(error) if error.code == octarium_api::ErrorCode::Busy => {}
+            Err(error) => return Err(error),
         }
         assert!(Instant::now() < until, "original Backend request stalled");
         thread::sleep(Duration::from_millis(2));

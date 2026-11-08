@@ -20,6 +20,18 @@ pub trait Backend: Send + Sync {
             "permission response consumer unavailable",
         ))
     }
+    /// Begin response registration without waiting for remote IO. Pending
+    /// interest is owned by the returned request; dropping it withdraws any
+    /// unclaimed grant. Only a validated guard conveys responding authority.
+    /// Local backends adapt their immediate factory; remote backends override.
+    fn request_permission_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+        _wake: Option<Wake>,
+    ) -> Result<PermissionConsumerRequest, BackendError> {
+        self.permission_consumer(workspace)
+            .map(PermissionConsumerRequest::ready)
+    }
     /// Construct a validated typed request without admitting or executing it.
     /// The local producer owns protocol validation and identity allocation;
     /// clients never encode Pi commands. Remote adapters may refuse this seam.
@@ -85,6 +97,42 @@ pub trait Backend: Send + Sync {
         Err(BackendError::new(
             ErrorCode::Unsupported,
             "connection-owned session close unavailable",
+        ))
+    }
+    /// Host-local custody of one authenticated grant's permission decision.
+    /// Reject non-decision commands; never silently discard withdrawal custody.
+    fn permission_decision_command(
+        &self,
+        _command: Command,
+        _owner: crate::PermissionDecisionOwner,
+    ) -> Result<RequestHandle<CommandResult>, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "grant-owned permission decisions unavailable",
+        ))
+    }
+    /// Register a controller-lifetime recovery consumer for this workspace.
+    /// This call must not wait for remote IO. A backend may return a pending
+    /// consumer whose commands report `Busy` until registration completes.
+    fn queue_recovery_consumer(
+        &self,
+        _workspace: &WorkspaceKey,
+    ) -> Result<crate::QueueRecoveryConsumer, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "queue recovery consumer unavailable",
+        ))
+    }
+    /// Host-local custody of an authenticated recovery consumer. Never serialize
+    /// this owner or silently fall back to an unowned command.
+    fn queue_recovery_command(
+        &self,
+        _command: Command,
+        _owner: crate::QueueRecoveryOwner,
+    ) -> Result<RequestHandle<CommandResult>, BackendError> {
+        Err(BackendError::new(
+            ErrorCode::Unsupported,
+            "owned queue recovery unavailable",
         ))
     }
     /// Admit one query before observing it. The pre-admission `Busy` contract

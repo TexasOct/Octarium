@@ -2,6 +2,8 @@ use octarium_api::{CommandResult, SessionKey};
 
 use super::*;
 
+mod command_discovery;
+
 #[test]
 fn runtime_intent_public_close_reopen_never_attaches_old_observer_to_new_owner() {
     let opening: JobQueue = Arc::new(Mutex::new(VecDeque::new()));

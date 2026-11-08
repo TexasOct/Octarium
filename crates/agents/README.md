@@ -32,6 +32,10 @@ agents;`) and keeps the `crate::agents` spelling, while other consumers import
 `octarium_agents` paths directly. Bindings are durable and go through the
 workspace registry adapter passed in by the caller; this crate never opens a
 workspace, never persists state itself and never constructs a runtime.
+`bind_new_with_project_agent` validates the registered candidate, then delegates
+the fresh session plus project-default transaction to the scoped registry. It
+never substitutes separate preference and binding writes; an absent transaction
+port is unsupported. Existing session ownership remains immutable.
 
 The fakes live behind `test-support` because the owner test that composes them
 through `LocalBackendOwner` sits one layer up in `octarium-backend`; that

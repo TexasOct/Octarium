@@ -85,9 +85,16 @@ fn all_observer_receipts_translate_without_changing_stable_authority() {
             abort: None,
             error: None,
         },
+        CommandResult::QueueRecoveryClaimed {
+            request: internal.clone(),
+            key: key.clone(),
+            claim: internal.clone(),
+            payloads: vec![],
+        },
         CommandResult::QueueRecoveryAcknowledged {
             request: internal.clone(),
             key: key.clone(),
+            claim: internal.clone(),
         },
     ];
     for result in &mut results {
@@ -119,12 +126,20 @@ fn all_observer_receipts_translate_without_changing_stable_authority() {
                 assert_eq!(*operation, stable);
                 assert_eq!(*observed, key);
             }
-            CommandResult::QueueRecoveryAcknowledged {
+            CommandResult::QueueRecoveryClaimed {
                 request,
                 key: actual,
+                claim,
+                ..
+            }
+            | CommandResult::QueueRecoveryAcknowledged {
+                request,
+                key: actual,
+                claim,
             } => {
                 assert_eq!(*request, external);
                 assert_eq!(*actual, key);
+                assert_eq!(*claim, internal, "claim is stable, not an observer mapping");
             }
             _ => unreachable!(),
         }

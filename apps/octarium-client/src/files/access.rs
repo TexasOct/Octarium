@@ -11,46 +11,30 @@ use octarium_wire::*;
 
 #[derive(Clone)]
 pub enum FileAccess {
-    #[cfg(feature = "legacy-test-support")]
-    Local(WorkspaceService),
     Daemon {
         files: crate::RemoteFiles,
         root: PathBuf,
         logger: Option<octarium_logging::Logger>,
     },
 }
-#[cfg(feature = "legacy-test-support")]
-impl From<WorkspaceService> for FileAccess {
-    fn from(service: WorkspaceService) -> Self {
-        Self::Local(service)
-    }
-}
 impl FileAccess {
     pub fn root(&self) -> &Path {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(s) => s.root(),
             Self::Daemon { root, .. } => root,
         }
     }
     pub fn workspace_id(&self) -> Result<WorkspaceId, octarium_domain::workspace::IdentityError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(s) => s.workspace_id(),
             Self::Daemon { files, .. } => Ok(files.workspace().workspace.clone()),
         }
     }
     pub fn logger(&self) -> Option<&octarium_logging::Logger> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(s) => s.logger(),
             Self::Daemon { logger, .. } => logger.as_ref(),
         }
     }
     pub fn list_dir(&self, path: &Path) -> Result<Vec<WorkspaceNode>, WorkspaceError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(s) => s.list_dir(path),
             Self::Daemon { files, .. } => {
                 let path = if path.as_os_str().is_empty() {
                     None
@@ -78,21 +62,12 @@ impl FileAccess {
     }
     pub fn load_image(&self, file: &WorkspaceFileId) -> Result<FileImage, FileOperationError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(s) => s.load_image(
-                &s.workspace_id().map_err(|_| FileOperationError::Denied)?,
-                file,
-            ),
             Self::Daemon { files, .. } => image(files, file),
         }
     }
     /// Memory-only observer admission; native registrations live off-thread.
     pub fn directory_watch(&self) -> Result<Box<dyn octarium_ui_files::DirectoryWatch>, String> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(service) => StructureWatch::new(service.clone()).map(|watch| {
-                Box::new(LocalDirectoryWatch(watch)) as Box<dyn octarium_ui_files::DirectoryWatch>
-            }),
             Self::Daemon { files, .. } => super::watch::DaemonDirectoryWatch::new(files.clone())
                 .map(|watch| Box::new(watch) as Box<dyn octarium_ui_files::DirectoryWatch>),
         }
@@ -102,26 +77,6 @@ impl FileAccess {
             access: self.clone(),
             context: Default::default(),
         }
-    }
-}
-#[cfg(feature = "legacy-test-support")]
-struct LocalDirectoryWatch(StructureWatch);
-#[cfg(feature = "legacy-test-support")]
-impl octarium_ui_files::DirectoryWatch for LocalDirectoryWatch {
-    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
-        self.0.set_wake(wake);
-    }
-    fn set_directories(&mut self, directories: Vec<PathBuf>) {
-        self.0.set_directories(directories);
-    }
-    fn poll(&mut self) -> Option<octarium_ui_files::DirectoryChanges> {
-        self.0.take_changes().map(|changes| {
-            octarium_ui_files::DirectoryChanges::new(
-                changes.directories().map(Path::to_path_buf).collect(),
-                changes.is_full(),
-                changes.failure().map(str::to_owned),
-            )
-        })
     }
 }
 #[derive(Clone)]
@@ -140,12 +95,6 @@ impl EditorExecutor {
     pub fn run(&self, request: FileIoRequest) -> FileIoOutcome {
         let files = match &self.access {
             FileAccess::Daemon { files, .. } => files,
-            #[cfg(feature = "legacy-test-support")]
-            FileAccess::Local(service) => {
-                return FileIoExecutor::new(service.clone())
-                    .with_log_context(self.context.clone())
-                    .run(request);
-            }
         };
         match request {
             FileIoRequest::ResolveOpen(r) => FileIoOutcome::OpenResolved {

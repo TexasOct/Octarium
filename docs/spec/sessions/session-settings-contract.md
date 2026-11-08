@@ -95,9 +95,17 @@ Backend persists membership and agent ownership before the UI adopts metadata,
 mounts the tab or delivers the first prompt. A rejected source adaptation cannot
 claim ownership. Existing sessions ignore replacement initial settings.
 
-Choosing another agent from an existing session first confirms the original
-`SetProjectAgent` receipt, then opens a distinct session in the source Dock group.
-It never rebinds, restarts, closes, or clears the source session/history/draft.
+Choosing another agent from an existing session submits one
+`CreateSessionWithProjectAgent { workspace, agent }` intent. Backend validates the
+candidate before one durable transaction changes the project default and creates
+fresh membership, immutable agent ownership and a membership epoch. It freezes
+legacy ownership in that same transaction. Ordinary `CreateSessionInitialized`
+does not change the project default. There is no preliminary `SetProjectAgent`
+write, split fallback or compensating rollback after uncertain commit.
+
+Only the original successful `SessionCreated` result permits a distinct session
+in the source Dock group. This path never rebinds, restarts, closes, or clears the
+source session/history/draft, and creation itself does not start the new runtime.
 Failure or uncertain completion opens no new tab. Publication rechecks the exact
 source entity, open/unprepared state, mounted registration, group, workspace owner
 and navigation serial. Creation-page admission has its own cancellation token;

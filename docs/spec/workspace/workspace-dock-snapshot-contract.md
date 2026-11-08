@@ -357,7 +357,13 @@ byte range (`first`/`next`). A fresh client observer starts at the mapped
 beyond that mapped range before the first read, the client resets its VT parser
 and continues from the available tail. Initial attachment is not a terminal
 failure. A later discontinuous range remains an explicit replay gap and uses the
-same parser reset without replacing the daemon-owned process.
+same parser reset without replacing the daemon-owned process. The bounded replay
+window also carries a bounded VT protocol prelude at its evicted edge. Fresh or
+reset client parsers consume that prelude once, before retained bytes, to restore
+native mouse reporting, alternate-screen and input modes even when startup
+sequences are no longer retained. Continuing parsers never reapply it, and its
+synthetic bytes do not advance stream cursors. The daemon does not retain a
+rendered screen or an unbounded control-string payload.
 
 `ui::terminal::TerminalUiState` owns panels by `(WorkspaceId, WorkspaceTerminalId)`.
 A selected Dock mounts those retained entities. Replacing the Dock,
@@ -449,10 +455,16 @@ and waiting observer have settled.
 The title close control also handles the last tab. The stock menu follows the
 installed Dock group's closability constraints, which require a draggable group.
 
-Snapshots retain Terminal identities and layout. A fresh application process
-starts fresh shells for ordinary/legacy terminal leaves. Managed leaves restore
-only the exact adapter-owned locator saved with their agent intent. Never use a
-name, `Last`, a replayed prompt or shell/new-session fallback. Missing locators,
+Snapshots retain Terminal identities and layout. When a daemon PTY survives a
+client restart, ordinary leaves reattach the live shell. Saved managed leaves
+reattach only to the same product and currently observed exact native locator;
+the original launch intent alone cannot override a different observed selection.
+A closing PTY refuses attachment until physical cleanup finishes. Retained exited
+output stays readable but does not block a replacement with the same Dock identity.
+When no live PTY remains, ordinary/legacy terminal leaves start fresh shells and
+managed leaves restore only the exact adapter-owned locator saved with their
+agent intent. Never use a name, `Last`, a replayed prompt or shell/new-session
+fallback. Missing locators,
 changed workspace/executable/storage authority and unavailable native targets
 preserve an unavailable managed leaf; pending or failed startup retains its
 original saved payload. Restoring native history does not restore a PTY,

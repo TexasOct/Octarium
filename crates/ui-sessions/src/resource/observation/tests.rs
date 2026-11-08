@@ -159,6 +159,78 @@ fn observation_preserves_all_client_drafts_and_presentation_with_exact_transcrip
 }
 
 #[test]
+fn draft_hydration_preserves_the_latest_editor_intent_in_both_event_orders() {
+    use octarium_api::SessionDraft;
+    use octarium_domain::{ConversationDrafts, session::PromptImage};
+
+    for hydrate_first in [false, true] {
+        for latest in ["latest editor text", ""] {
+            let (cursor, mut observed) = snapshot(1);
+            let mut resource = SessionResource::new(observed.summary.clone());
+            resource.begin_draft_loading();
+            let image = PromptImage {
+                mime_type: "image/png".into(),
+                data: "YWJj".into(),
+                display_name: None,
+            };
+            let persisted = SessionDraft::new(
+                3,
+                ConversationDrafts {
+                    prompt: "persisted prompt".into(),
+                    steer: "persisted steer".into(),
+                    follow_up: "persisted follow-up".into(),
+                    prompt_images: vec![image.clone(), image.clone()],
+                    ..Default::default()
+                },
+                Vec::new(),
+            );
+            if hydrate_first {
+                resource.hydrate_drafts(&persisted);
+            }
+            for (version, text) in [(1, "first editor text"), (2, latest)] {
+                let cursor = EventCursor {
+                    revision: version,
+                    ..cursor.clone()
+                };
+                editor(&mut observed, &cursor, version, text);
+                resource
+                    .adopt_typed_observation(cursor, observed.clone())
+                    .unwrap();
+            }
+            if !hydrate_first {
+                resource.hydrate_drafts(&persisted);
+            }
+            assert_eq!(resource.drafts().prompt, latest);
+            assert_eq!(resource.drafts().steer, "persisted steer");
+            assert_eq!(resource.drafts().follow_up, "persisted follow-up");
+            assert_eq!(resource.drafts().prompt_images, vec![image.clone(), image]);
+            resource.set_draft(DraftMode::Prompt, "later local edit".into());
+            resource
+                .adopt_typed_observation(
+                    EventCursor {
+                        revision: 3,
+                        ..cursor.clone()
+                    },
+                    observed.clone(),
+                )
+                .unwrap();
+            assert_eq!(resource.drafts().prompt, "later local edit");
+            editor(&mut observed, &cursor, 1, "old editor text");
+            resource
+                .adopt_typed_observation(
+                    EventCursor {
+                        revision: 4,
+                        ..cursor.clone()
+                    },
+                    observed.clone(),
+                )
+                .unwrap();
+            assert_eq!(resource.drafts().prompt, "later local edit");
+        }
+    }
+}
+
+#[test]
 fn editor_intent_is_consumed_once_even_after_edits_and_observed_clear_is_exact() {
     let (cursor, mut initial) = snapshot(1);
     let mut resource = SessionResource::new(initial.summary.clone());

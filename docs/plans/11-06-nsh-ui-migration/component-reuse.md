@@ -49,7 +49,7 @@ A/B/C 可并存：大多数组件 **数据和规则复用，渲染重写**。
 | C16 附件插图／预览 | A 附件元信息，B 授权，C 预览 | 图片加载／解码／缓存适配；远端路径不是本地路径 | 点开全屏预览，取消不改草稿 |
 | C17 活动折叠组 | A producer facts，B disclosure，C 行 | 按稳定 block 身份保留展开，不从文本猜身份 | 触控展开，状态说明不依赖 tooltip |
 | C18 工具行 | A invocation，B 配对／执行语义，C 行 | exact invocation ID + name；T04 | 主要结果先显，长载荷详情页 |
-| C19 Working 状态条 | D 生产尚非同款结构 | 只由真实 pending／running 事实驱动，禁止重复或假进度 | 真状态才占位；与顶部状态避免重复 |
+| C19 Working 状态条 | B 真实 working 状态，C 视图重写 | 生产已有 WorkTimer／working_row 对应实现；另验预览完整结构差距，不新增重复或假进度 | 真状态才占位；与顶部状态避免重复 |
 | C20 代码／diff | A source，B 安全投影，C 排版 | Markdown／TextView／DiffView 候选；保留 source copy | 代码局部横滚，diff 默认 unified |
 | C21 composer | A draft schema，B draft binding，C 输入 | TextArea／输入适配；受控 revision；T01 | 贴合键盘且一次 inset，保留发送按钮 |
 | C22 输入动作 | B 同源 command，C toolbar | send／stop／attach 不由按钮私自决策 | 发送常显；Return 默认换行 |
@@ -118,8 +118,9 @@ Desktop persistence 适配与 store coordinator。
 
 ## 8. Git C59–C70（条件范围）
 
-所有行标记 D：待确认相关实现合入并满足既有 Git 计划，才接 A/B/C 适配。
-本轮只保存样式与接口占位，不提前注册，不新增提交、切分支、创建 worktree 权限。
+当前生产已通过 DaemonGit → FilesSurface 接入、Shell 条件挂载与 `git-commit.v1` 注册／打开，
+不再将全部行标记 D。按 [当前源码核对](source-registration-2026-11-08.md#3-git-的生产组合证据)
+区分已有 A/B/C 与仍开放的能力；保留 stage／unstage，不新增提交、切分支或创建 worktree 权限。
 
 | ID／对象 | 可复用边界与 NSH 候选 | 响应式规则／门禁 |
 | --- | --- | --- |
@@ -128,7 +129,7 @@ Desktop persistence 适配与 store coordinator。
 | C61 分支头 | 真实 branch／dirty 状态＋header | 长分支名可查全，不覆盖正文 |
 | C62 变更分组 | 分组事实／选择策略＋虚拟列表 | 单列分组／折叠 |
 | C63 变更行 | exact file resource／status＋row | 触控进入 diff，更多操作显式 |
-| C64 提交区 | 只有现有写入计划授权后才接命令 | 不用只读计划默许提交；键盘避让 |
+| C64 提交区 | 当前提交动作禁用；已有 stage／unstage 不等于可提交 | 不默许提交；commit 页 restore factory 仍缺；键盘避让 |
 | C65 历史列表 | revision identity／分页＋virtual list | 列表 → 提交详情 |
 | C66 分支列表 | branch identity／资格＋list | 切分支属于独立写入授权 |
 | C67 worktree 入口 | 精确 worktree 目标＋menu | 创建／删除另走功能门禁 |

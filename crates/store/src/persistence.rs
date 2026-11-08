@@ -1,14 +1,16 @@
 mod activation;
 mod backend_state;
-mod client_drafts;
 mod client_state;
 mod client_store;
 mod coordinator;
+mod draft_scope;
 mod drafts;
+mod file_drafts;
 mod finalization;
 pub mod instrumentation;
 mod migration;
 mod schema;
+mod session_drafts;
 mod store;
 mod validation;
 
@@ -18,10 +20,6 @@ pub use activation::{
     SplitStorePaths, hex_digest, valid_generation_name,
 };
 pub use backend_state::{BACKEND_STATE_VERSION, BackendStateError, BackendStateV1, SessionBinding};
-pub use client_drafts::{
-    DraftAdapterError, DraftScope, FilesClientPersistence, GenerationDraftStore,
-    MemorySessionDrafts, SessionClientPersistence, copy_workspace_drafts, prepare_client_draft_dir,
-};
 pub use client_state::{
     CLIENT_STATE_VERSION, ClientBackendState, ClientStateError, ClientStateV4,
     valid_workspace_reference,
@@ -35,7 +33,11 @@ pub use coordinator::{
     ClientRemovalReceipt, DEFAULT_PERSISTENCE_DEBOUNCE, DEFAULT_PERSISTENCE_SHUTDOWN_TIMEOUT,
     PersistenceCoordinator, PersistenceEvent, PersistenceFinalizeOutcome,
 };
+pub use draft_scope::{DraftAdapterError, DraftScope};
 pub use drafts::{DraftSourceState, DraftStore, FileDraft};
+pub use file_drafts::{
+    FilesClientPersistence, GenerationDraftStore, copy_workspace_drafts, prepare_client_draft_dir,
+};
 pub use finalization::{ClientPreferenceFinalization, PersistenceFinalization};
 pub use migration::{
     MigrationError, MigrationOutcome, MigrationRequest, PublishedGeneration,
@@ -43,6 +45,7 @@ pub use migration::{
     plan_generation, read_generation, write_backend_state_atomic, write_client_state_atomic,
 };
 pub use schema::{METADATA_VERSION, UiStateV3};
+pub use session_drafts::SessionDraftStore;
 pub use store::{
     MAX_METADATA_BYTES, RecoveryDiagnostic, RecoveryKind, SelectedWorkspaceRestore,
     UiMetadataStore, WorkspaceMetadataLoad, WorkspaceRestoreLoad,

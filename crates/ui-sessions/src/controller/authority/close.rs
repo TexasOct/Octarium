@@ -60,6 +60,8 @@ struct Intent {
     retryable: bool,
     retry_after_cancel: bool,
     admitted: bool,
+    // Correlated release succeeded; keep its identity until local drafts settle.
+    terminal_committed: bool,
     admission_query: Option<RequestHandle<QueryResult>>,
     commit_pending: bool,
 }
@@ -164,6 +166,11 @@ impl SessionController {
         if self.backend_close_key(id).is_some() {
             return Some(CloseRequest::AlreadyClosing);
         }
+        self.drive_draft_persistence(now, cx);
+        if !self.drafts_settled(id, cx) {
+            self.backend_failure(id, &CommandFeedback::Busy, false, cx);
+            return None;
+        }
         let session = self.backend_key(id).ok()?;
         let (binding, active) = resource.read_with(cx, |resource, _| {
             let binding = resource.typed_observation().and_then(|observation| {
@@ -215,6 +222,7 @@ impl SessionController {
                 retryable: false,
                 retry_after_cancel: false,
                 admitted: false,
+                terminal_committed: false,
                 admission_query: None,
                 commit_pending: false,
             },
@@ -408,7 +416,8 @@ impl SessionController {
     }
 
     pub(super) fn drive_backend_closes<C: AppContext>(&mut self, cx: &mut C) -> bool {
-        let mut changed = self.poll_close_admission(cx);
+        let mut changed = self.drive_draft_persistence(Instant::now(), cx);
+        changed |= self.poll_close_admission(cx);
         // Cancel the original queued owner; keep its completion and any token
         // returned after execution won, so exact existing token cancellation
         // settles it. Replacing an incarnation never closes its replacement.
@@ -458,12 +467,18 @@ impl SessionController {
             .closes
             .intents
             .values()
-            .filter(|intent| intent.pending.is_none() && intent.error.is_none())
+            .filter(|intent| !intent.terminal_committed && intent.pending.is_none() && intent.error.is_none())
             .take(super::super::LIFECYCLE_QUOTA)
             .map(|intent| intent.key.clone())
             .collect();
         for key in keys {
             let current = self.close_current(&key);
+            let commit_requested = self.backend_authority.as_ref().unwrap().closes.intents
+                .get(&key.sequence).is_some_and(|intent| intent.choice == Some(true) && intent.preparation.is_some());
+            if current && commit_requested && (!self.drafts_settled(&key.session.session, cx)
+                || self.close_draft_producers_pending(&key)) {
+                continue;
+            }
             let observed = current
                 .then(|| {
                     self.resource(&key.session.session)
@@ -595,6 +610,47 @@ impl SessionController {
                     changed = true;
                 }
             }
+        }
+        changed
+    }
+
+    fn close_draft_producers_pending(&self, key: &CloseIntentKey) -> bool {
+        self.backend_authority.as_ref().is_some_and(|authority| authority.requests.values().any(|pending| {
+            pending.session == key.session.session && pending.incarnation == key.incarnation
+                && matches!(pending.purpose, Purpose::Prompt { .. } | Purpose::QueueItem | Purpose::Queue { .. })
+        }))
+    }
+
+    /// Called after the bounded observation/receipt drain and draft IO pass.
+    /// A successful release is retained, not resubmitted while IO is pending.
+    pub(in crate::controller) fn finalize_backend_closes<C: AppContext>(&mut self, cx: &mut C) -> bool {
+        let Some(authority) = self.backend_authority.as_ref() else { return false; };
+        let keys: Vec<_> = authority.closes.intents.values()
+            .filter(|intent| intent.terminal_committed)
+            .map(|intent| intent.key.clone()).collect();
+        let mut changed = false;
+        for key in keys {
+            if self.close_current(&key) && (!self.drafts_settled(&key.session.session, cx)
+                || self.close_draft_producers_pending(&key)) {
+                continue;
+            }
+            let intent = self.backend_authority.as_mut().unwrap().closes.intents.remove(&key.sequence).unwrap();
+            let lease = intent.binding.as_ref().and_then(|(_, lease)| lease.as_ref());
+            if self.close_current(&key) {
+                let observed = self.backend_authority.as_ref().unwrap().leases.get(&key.session.session);
+                if observed.is_none() || observed == lease {
+                    let closes = &mut self.backend_authority.as_mut().unwrap().closes;
+                    if closes.closed.len() >= 256 && let Some(oldest) = closes.closed.keys().min().copied() {
+                        closes.closed.remove(&oldest);
+                    }
+                    closes.closed.insert(key.sequence, key.clone());
+                    self.remove_closed(&key.session.session);
+                } else {
+                    self.close_presentation(&key, ClosePhase::Open, cx);
+                    self.backend_failure(&key.session.session, &CommandFeedback::StartFailed("closed runtime was replaced".into()), false, cx);
+                }
+            }
+            changed = true;
         }
         changed
     }
@@ -767,11 +823,6 @@ impl SessionController {
                 if (commit && original_close_applied(intent, &result))
                     || (!commit && matches!(result, CommandResult::Applied { .. })) =>
             {
-                let lease = intent
-                    .binding
-                    .as_ref()
-                    .and_then(|(_, lease)| lease.as_ref())
-                    .cloned();
                 if !commit && intent.retry_after_cancel {
                     intent.retry_after_cancel = false;
                     intent.preparation = None;
@@ -782,6 +833,8 @@ impl SessionController {
                     return;
                 }
                 if commit {
+                    intent.terminal_committed = true;
+                    intent.admitted = true;
                     let closes = &mut self.backend_authority.as_mut().unwrap().closes;
                     if closes.settled.len() >= 256
                         && let Some(oldest) = closes.settled.keys().min().copied()
@@ -789,6 +842,9 @@ impl SessionController {
                         closes.settled.remove(&oldest);
                     }
                     closes.settled.insert(key.sequence, key.clone());
+                    // Finalize only after the entire receipt/observation drain
+                    // and local persistence, never from this outcome callback.
+                    return;
                 }
                 self.backend_authority
                     .as_mut()
@@ -796,39 +852,7 @@ impl SessionController {
                     .closes
                     .intents
                     .remove(&key.sequence);
-                if commit && current {
-                    let observed = self
-                        .backend_authority
-                        .as_ref()
-                        .unwrap()
-                        .leases
-                        .get(&key.session.session);
-                    if observed.is_none() || observed == lease.as_ref() {
-                        let closes = &mut self.backend_authority.as_mut().unwrap().closes;
-                        if closes.closed.len() >= 256
-                            && let Some(oldest) = closes.closed.keys().min().copied()
-                        {
-                            closes.closed.remove(&oldest);
-                        }
-                        closes.closed.insert(key.sequence, key.clone());
-                        self.remove_closed(&key.session.session);
-                        self.backend_authority
-                            .as_mut()
-                            .unwrap()
-                            .leases
-                            .remove(&key.session.session);
-                    } else {
-                        self.close_presentation(&key, ClosePhase::Open, cx);
-                        self.backend_failure(
-                            &key.session.session,
-                            &CommandFeedback::StartFailed("closed runtime was replaced".into()),
-                            false,
-                            cx,
-                        );
-                    }
-                } else {
-                    self.close_presentation(&key, ClosePhase::Open, cx);
-                }
+                self.close_presentation(&key, ClosePhase::Open, cx);
             }
             (_, Err(error)) => {
                 intent.error = Some(error.clone());

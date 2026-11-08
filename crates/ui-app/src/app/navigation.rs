@@ -460,7 +460,7 @@ where
         let callback_token = token.clone();
         let result = self.create_session_id_at(
             target,
-            payload.initial,
+            super::SessionCreationIntent::Ordinary(payload.initial),
             super::SessionCreationOrigin::Page(token),
             Box::new(move |root, result, window, cx| {
                 if !root
@@ -1132,7 +1132,10 @@ impl<R: RootStartupResources, T: octarium_ui_terminal::runtime::TerminalRuntime>
         let mut i18n = octarium_i18n::I18n::new(locale);
         let root = self.root.clone();
         octarium_ui_framework::center_placeholder_card(
-            i18n.tr(octarium_i18n::message::MessageId::NavigatorEmptyProjects, &[]),
+            i18n.tr(
+                octarium_i18n::message::MessageId::NavigatorEmptyProjects,
+                &[],
+            ),
             gpui_kit::div().w_full().child(
                 octarium_component::controls::button("workspace-empty-add-project")
                     .primary()

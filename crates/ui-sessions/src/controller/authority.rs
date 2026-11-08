@@ -33,11 +33,56 @@ pub(super) struct BackendAuthority {
     child_controls: HashMap<String, (SessionId, super::inspection::InspectionDispatchState)>,
     item_operations: Vec<(RequestId, octarium_api::identity::RuntimeLease)>,
     recovered: Vec<(RequestId, octarium_api::identity::RuntimeLease)>,
-    // Immutable late batches have an owner independent of the original
-    // observer's unsent-tail receipt. Keep adoption through ack retries.
-    late_adopted: Vec<octarium_api::commands::QueueRecoveryKey>,
-    recovery_acks: Vec<octarium_api::commands::QueueRecoveryKey>,
+    // Snapshots only discover transfers. Only correlated claims carry payload
+    // authority; ACK retries retain that original token. Draft-owner receipts
+    // live with SessionResource, not this replaceable controller authority.
+    late_claimed: Vec<(octarium_api::commands::QueueRecoverySnapshot, RequestId)>,
+    late_acknowledged: Vec<octarium_api::commands::QueueRecoveryKey>,
+    recovery_acks: Vec<(octarium_api::commands::QueueRecoveryKey, RequestId)>,
     late_pending: Vec<octarium_api::commands::QueueRecoverySnapshot>,
+    claim_retries: RecoveryRetries,
+    ack_retries: RecoveryRetries,
+    refused_acks: Vec<octarium_api::commands::QueueRecoveryKey>,
+}
+
+#[derive(Default)]
+struct RecoveryRetries(Vec<(octarium_api::commands::QueueRecoveryKey, u32, Instant)>);
+
+impl RecoveryRetries {
+    fn ready(&self, key: &octarium_api::commands::QueueRecoveryKey, now: Instant) -> bool {
+        self.0
+            .iter()
+            .find(|(actual, _, _)| actual == key)
+            .is_none_or(|(_, _, due)| *due <= now)
+    }
+
+    fn failed(
+        &mut self,
+        key: &octarium_api::commands::QueueRecoveryKey,
+        now: Instant,
+        immediate_first: bool,
+    ) {
+        let attempts = self
+            .0
+            .iter()
+            .find(|(actual, _, _)| actual == key)
+            .map_or(0, |(_, attempts, _)| *attempts);
+        let delay = if immediate_first && attempts == 0 {
+            0
+        } else {
+            100_u64 << attempts.min(5)
+        };
+        self.clear(key);
+        self.0.push((
+            key.clone(),
+            attempts.saturating_add(1),
+            now + super::Duration::from_millis(delay),
+        ));
+    }
+
+    fn clear(&mut self, key: &octarium_api::commands::QueueRecoveryKey) {
+        self.0.retain(|(actual, _, _)| actual != key);
+    }
 }
 
 impl BackendAuthority {
@@ -55,7 +100,8 @@ struct Pending {
 }
 
 enum Purpose {
-    RecoveryAck(octarium_api::commands::QueueRecoveryKey),
+    RecoveryClaim(octarium_api::commands::QueueRecoveryKey),
+    RecoveryAck(octarium_api::commands::QueueRecoveryKey, RequestId),
     Open,
     Prompt {
         text: String,
@@ -507,6 +553,9 @@ impl SessionController {
             return Err(CommandFeedback::InvalidCommand);
         }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
+        if !resource.read_with(cx, |resource, _| resource.drafts_ready()) {
+            return Err(CommandFeedback::Busy);
+        }
         // Open must precede Prompt in the command queue. Once admitted, the
         // Backend retains the payload while its own opening reads settle.
         if self
@@ -753,8 +802,9 @@ impl SessionController {
     ) -> bool {
         match observation {
             ClientObservation::Snapshot(snapshot) => {
-                self.backend_authority.as_mut().unwrap().snapshots.clear();
-                self.backend_authority.as_mut().unwrap().late_pending = snapshot
+                let authority = self.backend_authority.as_mut().unwrap();
+                authority.snapshots.clear();
+                authority.late_pending = snapshot
                     .queue_recoveries
                     .into_iter()
                     .filter(|r| r.key.lease.service == snapshot.cursor.service)
@@ -896,20 +946,105 @@ impl SessionController {
         }
     }
 
-    fn adopt_late_recoveries<C: AppContext>(&mut self, cx: &mut C) {
-        let recoveries = self
+    pub(super) fn synchronize_recovery_custody(&mut self) {
+        if self
+            .typed_client
+            .as_mut()
+            .is_some_and(|client| client.take_recovery_withdrawn())
+        {
+            let authority = self.backend_authority.as_mut().unwrap();
+            authority.requests.retain(|_, pending| {
+                !matches!(
+                    &pending.purpose,
+                    Purpose::RecoveryClaim(_) | Purpose::RecoveryAck(..)
+                )
+            });
+            authority.late_claimed.clear();
+            authority.recovery_acks.clear();
+            authority.refused_acks.clear();
+            authority.claim_retries = RecoveryRetries::default();
+            authority.ack_retries = RecoveryRetries::default();
+        }
+    }
+
+    fn drive_recovery_claims(&mut self, now: Instant) {
+        if !self
+            .typed_client
+            .as_ref()
+            .is_some_and(|client| client.recovery_ready())
+        {
+            return;
+        }
+        let pending = self
             .backend_authority
             .as_ref()
             .unwrap()
             .late_pending
             .clone();
-        for recovery in recoveries {
+        for recovery in pending {
+            let key = recovery.key;
+            let id = key.lease.session.session.clone();
+            if self.backend_key(&id).ok().as_ref() != Some(&key.lease.session)
+                || self.backend_close_key(&id).is_some()
+            {
+                continue;
+            }
+            let authority = self.backend_authority.as_ref().unwrap();
+            if authority.late_acknowledged.contains(&key)
+                || !authority.claim_retries.ready(&key, now)
+                || authority.late_claimed.iter().any(|(r, _)| r.key == key)
+                || authority.requests.values().any(|pending| matches!(&pending.purpose, Purpose::RecoveryClaim(actual) if actual == &key))
+            {
+                continue;
+            }
+            if self
+                .retain_backend_command(
+                    &id,
+                    Command::ClaimQueueRecovery { key: key.clone() },
+                    Purpose::RecoveryClaim(key.clone()),
+                )
+                .is_err()
+            {
+                self.backend_authority
+                    .as_mut()
+                    .unwrap()
+                    .claim_retries
+                    .failed(&key, now, false);
+            }
+        }
+    }
+
+    fn adopt_late_recoveries<C: AppContext>(&mut self, cx: &mut C) {
+        if !self
+            .typed_client
+            .as_ref()
+            .is_some_and(|client| client.recovery_ready())
+        {
+            return;
+        }
+        let recoveries = self
+            .backend_authority
+            .as_ref()
+            .unwrap()
+            .late_claimed
+            .clone();
+        for (recovery, claim) in recoveries {
             let id = recovery.key.lease.session.session.clone();
             if self.backend_key(&id).ok().as_ref() != Some(&recovery.key.lease.session) {
                 continue;
             }
-            let authority = self.backend_authority.as_mut().unwrap();
-            if !authority.late_adopted.contains(&recovery.key) {
+            let resource = self.resource(&id).expect("owned recovery session");
+            if !resource.read_with(cx, |resource, _| resource.drafts_ready()) {
+                continue;
+            }
+            if !resource.read_with(cx, |resource, _| {
+                resource.has_adopted_queue_recovery(&recovery.key)
+            }) {
+                // A close intent fences new imports. Already imported work can
+                // still commit and ACK, but unimported custody is not discarded.
+                if self.backend_close_key(&id).is_some() {
+                    continue;
+                }
                 // Flush the visible editor before appending independently
                 // returned text and every image occurrence.
                 self.sessions[&id]
@@ -958,47 +1093,72 @@ impl SessionController {
                         drafts.set_draft(slot, text);
                         drafts.set_draft_images(slot, images);
                     }
+                    resource.record_adopted_queue_recovery(recovery.key.clone());
                     cx.notify();
                 });
-                self.backend_authority
-                    .as_mut()
-                    .unwrap()
-                    .late_adopted
-                    .push(recovery.key.clone());
-            } else {
+                self.stage_draft_import(&id, cx);
+            }
+            if !self.draft_import_is_durable(&recovery.key) {
                 continue;
             }
             let authority = self.backend_authority.as_mut().unwrap();
-            if !authority.recovery_acks.contains(&recovery.key) {
-                authority.recovery_acks.push(recovery.key);
+            if !authority
+                .recovery_acks
+                .iter()
+                .any(|(key, _)| key == &recovery.key)
+            {
+                authority.recovery_acks.push((recovery.key, claim));
             }
         }
     }
 
-    fn drive_recovery_acks(&mut self) {
+    fn drive_recovery_acks(&mut self, now: Instant) {
+        if !self
+            .typed_client
+            .as_ref()
+            .is_some_and(|client| client.recovery_ready())
+        {
+            return;
+        }
         let pending = self
             .backend_authority
             .as_ref()
             .unwrap()
             .recovery_acks
             .clone();
-        for key in pending {
+        for (key, claim) in pending {
+            let authority = self.backend_authority.as_ref().unwrap();
+            if authority.refused_acks.contains(&key) || !authority.ack_retries.ready(&key, now) {
+                continue;
+            }
             if self
                 .backend_authority
                 .as_ref()
                 .unwrap()
                 .requests
                 .values()
-                .any(|p| matches!(&p.purpose, Purpose::RecoveryAck(actual) if actual == &key))
+                .any(|p| matches!(&p.purpose, Purpose::RecoveryAck(actual, _) if actual == &key))
             {
                 continue;
             }
-            // Admission refusal leaves the same key queued for a later drain.
-            let _ = self.retain_backend_command(
-                &key.lease.session.session.clone(),
-                Command::AcknowledgeQueueRecovery { key: key.clone() },
-                Purpose::RecoveryAck(key),
-            );
+            // Admission refusal keeps the original token, with bounded backoff.
+            if self
+                .retain_backend_command(
+                    &key.lease.session.session.clone(),
+                    Command::AcknowledgeQueueRecovery {
+                        key: key.clone(),
+                        claim: claim.clone(),
+                    },
+                    Purpose::RecoveryAck(key.clone(), claim),
+                )
+                .is_err()
+            {
+                self.backend_authority
+                    .as_mut()
+                    .unwrap()
+                    .ack_retries
+                    .failed(&key, now, false);
+            }
         }
     }
 
@@ -1044,14 +1204,59 @@ impl SessionController {
             else {
                 continue;
             };
-            if let Purpose::RecoveryAck(key) = &pending.purpose {
-                if matches!(&outcome.result, Ok(CommandResult::QueueRecoveryAcknowledged { request, key: actual }) if request == &outcome.request && actual == key)
+            if let Purpose::RecoveryClaim(key) = &pending.purpose {
+                let authority = self.backend_authority.as_mut().unwrap();
+                // Never erase current discovery because an older attempt was
+                // Busy or its response was lost. Same-consumer claims are
+                // idempotent and bounded retry is independent of publication.
+                authority.claim_retries.failed(key, started, false);
+                if outcome.correlated
+                    && let Ok(CommandResult::QueueRecoveryClaimed {
+                        request,
+                        key: actual,
+                        claim,
+                        payloads,
+                    }) = outcome.result
+                    && request == outcome.request
+                    && &actual == key
                 {
+                    authority.claim_retries.clear(key);
+                    authority.late_claimed.push((
+                        octarium_api::commands::QueueRecoverySnapshot {
+                            key: actual,
+                            payloads,
+                        },
+                        claim,
+                    ));
+                }
+                changed = true;
+                continue;
+            }
+            if let Purpose::RecoveryAck(key, claim) = &pending.purpose {
+                if outcome.correlated
+                    && matches!(&outcome.result, Ok(CommandResult::QueueRecoveryAcknowledged { request, key: actual, claim: actual_claim }) if request == &outcome.request && actual == key && actual_claim == claim)
+                {
+                    let authority = self.backend_authority.as_mut().unwrap();
+                    authority.ack_retries.clear(key);
+                    authority.recovery_acks.retain(|(k, _)| k != key);
+                    authority.late_claimed.retain(|(r, _)| &r.key != key);
+                    authority.late_acknowledged.push(key.clone());
+                } else if outcome.correlated
+                    && matches!(&outcome.result, Err(error) if matches!(error.code, ErrorCode::Denied | ErrorCode::NotFound | ErrorCode::InvalidInput | ErrorCode::Closed))
+                {
+                    // Keep the imported draft and its receipt, but do not spin
+                    // forever on a token the authority permanently refused.
                     self.backend_authority
                         .as_mut()
                         .unwrap()
-                        .recovery_acks
-                        .retain(|k| k != key);
+                        .refused_acks
+                        .push(key.clone());
+                } else {
+                    self.backend_authority
+                        .as_mut()
+                        .unwrap()
+                        .ack_retries
+                        .failed(key, started, true);
                 }
                 changed = true;
                 continue;
@@ -1349,12 +1554,49 @@ impl SessionController {
                 1
             }
         };
+        self.synchronize_recovery_custody();
+        self.drive_recovery_claims(started);
         self.adopt_late_recoveries(cx);
-        self.drive_recovery_acks();
+        self.drive_recovery_acks(started);
+        let authority = self.backend_authority.as_ref().unwrap();
+        let next_retry = authority
+            .claim_retries
+            .0
+            .iter()
+            .filter(|(key, _, _)| {
+                self.typed_client
+                    .as_ref()
+                    .is_some_and(|client| client.recovery_ready())
+                    && self.backend_key(&key.lease.session.session).ok().as_ref()
+                        == Some(&key.lease.session)
+                    && authority.late_pending.iter().any(|r| r.key == *key)
+                    && !authority.late_claimed.iter().any(|(r, _)| r.key == *key)
+                    && !authority.requests.values().any(
+                        |p| matches!(&p.purpose, Purpose::RecoveryClaim(actual) if actual == key),
+                    )
+            })
+            .chain(authority.ack_retries.0.iter().filter(|(key, _, _)| {
+                self.typed_client
+                    .as_ref()
+                    .is_some_and(|client| client.recovery_ready())
+                    && self.backend_key(&key.lease.session.session).ok().as_ref()
+                        == Some(&key.lease.session)
+                    && authority
+                        .recovery_acks
+                        .iter()
+                        .any(|(actual, _)| actual == key)
+                    && !authority.refused_acks.contains(key)
+                    && !authority.requests.values().any(
+                        |p| matches!(&p.purpose, Purpose::RecoveryAck(actual, _) if actual == key),
+                    )
+            }))
+            .map(|(_, _, due)| *due)
+            .min();
         DrainResult {
             processed,
             deferred,
             poll_scheduled: false,
+            next_retry,
             needs_frame: changed
                 || deferred > 0
                 || self
@@ -1363,7 +1605,14 @@ impl SessionController {
                     .unwrap()
                     .recovery_acks
                     .iter()
-                    .any(|key| self.sessions.contains_key(&key.lease.session.session)),
+                    .any(|(key, _)| {
+                        let authority = self.backend_authority.as_ref().unwrap();
+                        self.typed_client.as_ref().is_some_and(|client| client.recovery_ready())
+                            && self.sessions.contains_key(&key.lease.session.session)
+                            && !authority.refused_acks.contains(key)
+                            && authority.ack_retries.ready(key, started)
+                            && !authority.requests.values().any(|pending| matches!(&pending.purpose, Purpose::RecoveryAck(actual, _) if actual == key))
+                    }),
         }
     }
 }

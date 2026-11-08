@@ -167,14 +167,3 @@ impl Drop for SeedDiscovery {
         }
     }
 }
-
-/// Project defaults, not any previously selected session's local/history state.
-#[cfg(all(test, feature = "legacy-test-support"))]
-fn project_settings_snapshot(
-    settings: octarium_agent_protocol::ModelCatalog,
-) -> octarium_api::snapshots::SettingsSnapshot {
-    octarium_agents::settings_snapshot(&settings)
-}
-
-#[cfg(all(test, feature = "legacy-test-support"))]
-mod tests;

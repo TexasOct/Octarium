@@ -37,11 +37,12 @@ historical controller/reader evidence may describe predecessor runtime owners.
 | Retained controller orchestration | [controller.rs](src/controller.rs), [controller/opening.rs](src/controller/opening.rs), [controller/runtime.rs](src/controller/runtime.rs): session/panel registry, retained opening and bounded observation intake | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
 | Typed observation transport | [controller/typed_client.rs](src/controller/typed_client.rs): workspace/service identity, atomic bootstrap, cursor filtering, catalog query and resynchronization | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
 | Original command handles | [controller/typed_client/commands.rs](src/controller/typed_client/commands.rs): retained requests and terminal outcomes across observation replacement | [First-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
-| Backend request/receipt adoption | [controller/authority.rs](src/controller/authority.rs): opening/lease correlation, command purposes, prompt payload custody, queue recovery, extension and child-control dispatch | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md), [extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
+| Backend request/receipt adoption | [controller/authority.rs](src/controller/authority.rs): opening/lease correlation, command purposes, prompt payload custody, recovery claim/import/ACK with bounded retry deadlines, extension and child-control dispatch | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md), [extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
+| Client-local draft IO | [controller/drafts.rs](src/controller/drafts.rs): async hydration, immutable revision-fenced transactions, import proof gating, completion wakes and close durability | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
 | Exact close intent | [controller/authority/close.rs](src/controller/authority/close.rs), [controller/lifecycle.rs](src/controller/lifecycle.rs): preparation, decision, cancellation, commit and original close receipts | [Runtime owner](../../docs/spec/sessions/retained-runtime-owner-contract.md), [Dock closure](../../docs/spec/sessions/session-stream-controls-contract.md#dock-closure) |
 | Thin intent adapters | [controller/commands.rs](src/controller/commands.rs), [controller/queue.rs](src/controller/queue.rs), [controller/settings.rs](src/controller/settings.rs), [controller/projection.rs](src/controller/projection.rs): prompt/settings requests, exact queue targets, returned drafts and admission notices | [Queue items](../../docs/spec/sessions/queue-control-contract.md#typed-queue-item-ownership), [settings](../../docs/spec/sessions/session-settings-contract.md) |
 | Subagent inspection | [controller/inspection.rs](src/controller/inspection.rs): per-session/request read dispatch, result correlation and withdrawal | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
-| Retained presentation and adoption | [resource.rs](src/resource.rs), [resource/client.rs](src/resource/client.rs), [resource/observation.rs](src/resource/observation.rs): client state, snapshot fences and selected lease/opening/extension metadata | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| Retained presentation and adoption | [resource.rs](src/resource.rs), [resource/client.rs](src/resource/client.rs), [resource/observation.rs](src/resource/observation.rs): client state, snapshot fences, draft-local recovery import receipts and selected lease/opening/extension metadata | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Draft-image validation | [draft_image.rs](src/draft_image.rs): byte/dimension limits, clipboard source expansion and decoded previews shared by the composer and pre-session drafts | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
 
 For command bugs, follow handle → thin adapter → `authority.rs` →
@@ -57,6 +58,27 @@ continuation and its original outcome. Unattached unsaved title edits use
 For stale observations, start with
 `typed_client.rs` and `resource/client.rs`. Close sequencing has its own large
 implementation in `controller/authority/close.rs`.
+
+Late queue snapshots discover work; only a correlated claim result authorizes
+import. The typed client retains an independent recovery consumer across ordinary
+resynchronization and withdraws it on observation failure, close or workspace
+release. Adoption flushes the visible editor, appends exact text and every image
+occurrence, then records the transfer on the same `SessionResource` as its drafts
+before ACK. With shell-injected `SessionDraftPersistence`, hydration precedes
+editing and import, and a frozen payload/proof transaction must commit before
+ACK. Uncertain writes retry their immutable payload and revision; newer edits
+follow them. Rebuilding resources and the IO worker in the same local namespace
+hydrates proofs and does not reimport after a lost ACK. Close waits for draft
+settlement before commit and after the original terminal receipt; consumer
+withdrawal releases unimported/in-flight claims.
+Claims and ACKs retain original handles and use capped 100 ms–3.2 s retry backoff;
+`DrainResult::next_retry` exposes deadlines without requesting frames while idle.
+Without the injected port, a new draft owner has no durable import proof. Claim
+alone does not prevent sequential duplication across independent client
+namespaces, and the Backend's unimported in-memory ledger does not survive its
+own restart. Controlled IO and real-store lost-ACK/rebuild tests are in
+[controller/tests/drafts.rs](src/controller/tests/drafts.rs); store process-restart
+evidence is separate from whole-desktop or native acceptance.
 
 The typed controller remembers exact records only from its successful scoped
 catalog request. Retained opens of those records use
@@ -79,7 +101,7 @@ See [the actual-controller opaque-candidate regression](src/controller/tests/dis
 | Main transcript host adapter | [panel/transcript.rs](src/panel/transcript.rs), [panel/view_state.rs](src/panel/view_state.rs): shared-message events, frame scheduling, disclosure/scroll probes and exact Copy | [Borrowed reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
 | Composer and draft binding | [panel/composer.rs](src/panel/composer.rs), [panel/composer/view.rs](src/panel/composer/view.rs), [panel/draft_binding.rs](src/panel/draft_binding.rs): draft submission and exact editor synchronization, then the shared `octarium_ui_composer` region, attachment rail, round actions, trigger chrome and model/thinking `Picker` | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Image input | [panel/attachments.rs](src/panel/attachments.rs), [panel/image_viewer.rs](src/panel/image_viewer.rs): import jobs, previews and re-export of the shared viewer; resource retains draft payloads | [Pending images](../../docs/spec/sessions/session-composer-transitions-contract.md#pending-images) |
-| Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): backend completion reads, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
+| Completion and local commands | [panel/completion.rs](src/panel/completion.rs), [panel/native_commands.rs](src/panel/native_commands.rs): original `DiscoverSessionCommands` admission, draft insertion and native actions | [Pi GUI boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [composer contract](../../docs/spec/sessions/session-composer-transitions-contract.md) |
 | Extension widgets | [panel/extensions.rs](src/panel/extensions.rs), [panel/extension_binding.rs](src/panel/extension_binding.rs): retained answers and request-scoped cleanup | [Typed extension replies](../../docs/spec/sessions/extension-reply-contract.md) |
 | Model/thinking popup | [panel/settings.rs](src/panel/settings.rs): eligibility and admission; [panel/settings/picker.rs](src/panel/settings/picker.rs): retained picker construction; [model.rs](src/panel/settings/model.rs), [thinking.rs](src/panel/settings/thinking.rs), [context_usage.rs](src/panel/settings/context_usage.rs): trigger values and context ring | [Session settings](../../docs/spec/sessions/session-settings-contract.md), [component foundations](../../docs/spec/ui/ui-component-foundations-contract.md) |
 | Inline settings viewport | [panel/settings/toolbar.rs](src/panel/settings/toolbar.rs): retained horizontal overflow, visible-control indices and keyboard focus reveal without changing trigger chrome | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
@@ -90,10 +112,11 @@ See [the actual-controller opaque-candidate regression](src/controller/tests/dis
 | Generic host registration | [host.rs](src/host.rs): session PanelKey, codec and retained panel registration | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 
 The agent picker precedes the model and thinking controls. It displays immutable
-session ownership, not the mutable project default. Another agent requires an
-original confirmed preference receipt, then invokes the host's new-session sink;
-it never rebinds the source or consumes its draft. The actual source Dock group
-is revalidated after asynchronous Backend session admission. See
+session ownership, not the mutable project default. Another agent invokes the
+host's atomic `CreateSessionWithProjectAgent` sink; no preliminary preference
+write runs. Its original successful result permits new-session publication, never
+source rebinding or draft consumption. The actual source Dock group is revalidated
+after asynchronous Backend session admission. See
 [agent selection](src/panel/settings/agent.rs) and the
 [settings contract](../../docs/spec/sessions/session-settings-contract.md#project-agent-selection-and-immutable-session-ownership).
 
@@ -118,6 +141,12 @@ reserving a supporting-text row. Empty descriptions do not create tooltips.
 [Search-field tests](src/panel/tests/settings/search_field.rs) cover adoption and
 retained-query geometry; the other settings tests keep original commit/focus rules.
 
+Slash discovery submits one `DiscoverSessionCommands` command, which may start or
+join the session runtime. Its original handle spans attachment and catalog discovery;
+the UI never follows an attachment result with a second query. Completion rechecks
+service/session/generation and the retained editor target before adoption. Failed
+or uncertain outcomes do not replay the command.
+
 Live command metadata updates completion without another editor change. Explicit
 application/Agent collision choices retain target custody through draft, queue
 and recovery; editing invalidates it. Argument hints are bounded display-only
@@ -130,7 +159,11 @@ Session-discovered primary selectors retain advertised labels, descriptions and
 groups. Additional options require an inline session-only decision with Cancel
 focused by default. Apply retains the captured fence; Escape, stale authority,
 deactivation and closing cancel without a setter. This shelf and permission
-cards are distinct retained owners. Tests live in
+cards are distinct retained owners. The typed client retains cancellable pending
+permission registration after a validated bootstrap without blocking observation
+or granting early authority. Closure, workspace release, terminal observation
+failure and client Drop withdraw pending interest as well as granted guards;
+ordinary resync retains it. Tests live in
 [settings confirmation](src/panel/tests/settings/confirmation.rs) and
 [permissions](src/panel/tests/permissions.rs).
 

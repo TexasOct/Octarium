@@ -452,6 +452,16 @@ pub trait SessionRegistration {
         let result = self.register_new_session(workspace, occupied);
         Ok(Box::pin(async move { result }))
     }
+    /// Atomically creates a fresh session and changes its project's default
+    /// agent. Unsupported hosts must refuse, never fall back to separate writes.
+    fn begin_register_agent_session(
+        &mut self,
+        _workspace: &octarium_api::WorkspaceKey,
+        _occupied: &[octarium_domain::SessionId],
+        _agent: String,
+    ) -> Result<SessionRegistrationRead, String> {
+        Err("Atomic project agent creation is unavailable".into())
+    }
     fn register_new_session(
         &mut self,
         workspace: &octarium_api::WorkspaceKey,

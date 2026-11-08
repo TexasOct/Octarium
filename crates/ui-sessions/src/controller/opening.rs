@@ -68,7 +68,13 @@ impl SessionController {
                     })
                 });
             let opening_workspace_root = summary.workspace_root.clone();
-            let resource = cx.new(|_| SessionResource::new(summary));
+            let resource = cx.new(|_| {
+                let mut resource = SessionResource::new(summary);
+                if self.draft_persistence.is_some() {
+                    resource.begin_draft_loading();
+                }
+                resource
+            });
             let panel = cx.new(|cx| {
                 let mut panel = SessionPanel::new(id.clone(), resource.clone(), window, cx);
                 panel.set_locale(self.locale, window, cx);
@@ -89,6 +95,8 @@ impl SessionController {
                     open_log_scope,
                 },
             );
+            self.begin_draft_loading(&id, open_token);
+            self.drive_draft_persistence(std::time::Instant::now(), cx);
             self.open_backend_session(&id, cx);
             OpenResult::Opened
         }

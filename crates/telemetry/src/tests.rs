@@ -55,8 +55,10 @@ fn canonical_identity_keeps_scope_separation_and_old_observations_after_rebindin
             &logger,
             &service,
             Some(&octarium_api::WorkspaceKey {
-                workspace: octarium_domain::workspace::WorkspaceId::parse("PRIVATE_other_workspace")
-                    .unwrap(),
+                workspace: octarium_domain::workspace::WorkspaceId::parse(
+                    "PRIVATE_other_workspace",
+                )
+                .unwrap(),
                 ..workspace.clone()
             }),
             Some(session),

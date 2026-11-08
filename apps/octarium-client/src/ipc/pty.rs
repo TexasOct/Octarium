@@ -158,16 +158,7 @@ impl RemotePty {
                 .map_err(encode)?,
             )
             .map_err(remote_failed)?;
-        if output.schema != WIRE_SCHEMA_VERSION
-            || output.bytes.len() > 64 << 10
-            || output.gap != (cursor < output.first)
-            || output.next.checked_sub(output.bytes.len() as u64) != Some(cursor.max(output.first))
-        {
-            return Err(BackendError::new(
-                ErrorCode::InvalidInput,
-                "invalid PTY stream response",
-            ));
-        }
+        validate_output(&output, cursor)?;
         if let Some(agent) = &output.agent {
             let snapshot = agent.to_api().map_err(|e| e.to_api())?;
             if snapshot.workspace != self.target.workspace.to_api().map_err(|e| e.to_api())? {
@@ -241,9 +232,47 @@ fn mapped_target(
     Ok((mapping.target(), mapping.first))
 }
 
+fn validate_output(output: &PtyOutput, cursor: u64) -> Result<(), BackendError> {
+    if output.schema != WIRE_SCHEMA_VERSION
+        || output.bytes.len() > 64 << 10
+        || output.replay_prelude.len() > PTY_REPLAY_PRELUDE_BYTES
+        || (!output.replay_prelude.is_empty() && cursor > output.first)
+        || output.gap != (cursor < output.first)
+        || output.next.checked_sub(output.bytes.len() as u64) != Some(cursor.max(output.first))
+    {
+        return Err(BackendError::new(
+            ErrorCode::InvalidInput,
+            "invalid PTY stream response",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_prelude_is_bounded_and_never_counts_as_stream_bytes() {
+        let mut output: PtyOutput = serde_json::from_value(serde_json::json!({
+            "schema": WIRE_SCHEMA_VERSION, "first": 32, "next": 35,
+            "gap": false, "bytes": [97, 98, 99], "status": { "state": "running" }
+        }))
+        .unwrap();
+        output.replay_prelude = b"\x1b[?1002h".to_vec();
+        validate_output(&output, 32).unwrap();
+        output.gap = true;
+        validate_output(&output, 0).unwrap();
+        output.replay_prelude = vec![0; PTY_REPLAY_PRELUDE_BYTES + 1];
+        assert!(validate_output(&output, 0).is_err());
+        output.replay_prelude = b"\x1b[?1002h".to_vec();
+        output.gap = false;
+        output.next = 36;
+        assert!(
+            validate_output(&output, 33).is_err(),
+            "continuations must not carry a prelude"
+        );
+    }
 
     fn workspace() -> WorkspaceKey {
         WorkspaceKey {

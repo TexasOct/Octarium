@@ -727,26 +727,100 @@ fn d6_late_clear_publishes_original_payload_once_and_acknowledges_exact_owner() 
     let duplicate = h.backend.snapshot_subscribe(vec![], None).unwrap().snapshot;
     assert_eq!(duplicate.queue_recoveries.len(), 1);
     assert_eq!(duplicate.queue_recoveries[0].payloads, record.payloads);
+    let consumer = h.backend.queue_recovery_consumer(&key.workspace).unwrap();
+    let claim_request = consumer
+        .command(Command::ClaimQueueRecovery {
+            key: record.key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(CommandResult::QueueRecoveryClaimed {
+        claim, payloads, ..
+    })) = claim_request.try_poll().unwrap()
+    else {
+        panic!("resolved claim")
+    };
+    assert_eq!(payloads, record.payloads);
     let mut foreign = record.key.clone();
     foreign.lease.generation += 1;
-    let wrong = h
-        .backend
-        .command(Command::AcknowledgeQueueRecovery { key: foreign })
+    let wrong = consumer
+        .command(Command::AcknowledgeQueueRecovery {
+            key: foreign,
+            claim: claim.clone(),
+        })
         .unwrap();
     h.worker.inner.run_once();
     assert!(
         matches!(wrong.try_poll().unwrap(), RequestPoll::Ready(Err(e)) if e.code == ErrorCode::NotFound)
     );
+    let replacement = h.backend.queue_recovery_consumer(&key.workspace).unwrap();
+    let contested = replacement
+        .command(Command::ClaimQueueRecovery {
+            key: record.key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(contested.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Busy)
+    );
+
+    // Both commands were admitted with A's custody, but have not executed.
+    // B remaining alive must not let either command borrow replacement custody.
+    let withdrawn_claim = consumer
+        .command(Command::ClaimQueueRecovery {
+            key: record.key.clone(),
+        })
+        .unwrap();
+    let withdrawn_ack = consumer
+        .command(Command::AcknowledgeQueueRecovery {
+            key: record.key.clone(),
+            claim: claim.clone(),
+        })
+        .unwrap();
+    drop(consumer);
+    h.worker.inner.run_once();
+    for withdrawn in [&withdrawn_claim, &withdrawn_ack] {
+        assert!(
+            matches!(withdrawn.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Denied)
+        );
+    }
+    let reclaimed = replacement
+        .command(Command::ClaimQueueRecovery {
+            key: record.key.clone(),
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    let RequestPoll::Ready(Ok(CommandResult::QueueRecoveryClaimed {
+        claim: fresh,
+        payloads,
+        ..
+    })) = reclaimed.try_poll().unwrap()
+    else {
+        panic!("replacement claim")
+    };
+    assert_ne!(fresh, claim);
+    assert_eq!(payloads, record.payloads);
+    let stale_ack = replacement
+        .command(Command::AcknowledgeQueueRecovery {
+            key: record.key.clone(),
+            claim,
+        })
+        .unwrap();
+    h.worker.inner.run_once();
+    assert!(
+        matches!(stale_ack.try_poll().unwrap(), RequestPoll::Ready(Err(error)) if error.code == ErrorCode::Denied)
+    );
+    let claim = fresh;
     for _ in 0..2 {
-        let ack = h
-            .backend
+        let ack = replacement
             .command(Command::AcknowledgeQueueRecovery {
                 key: record.key.clone(),
+                claim: claim.clone(),
             })
             .unwrap();
         h.worker.inner.run_once();
         assert!(
-            matches!(ack.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::QueueRecoveryAcknowledged { request, key: actual })) if actual == record.key && request == *ack.id())
+            matches!(ack.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::QueueRecoveryAcknowledged { request, key: actual, claim: actual_claim })) if actual == record.key && request == *ack.id() && actual_claim == claim)
         );
     }
     assert!(

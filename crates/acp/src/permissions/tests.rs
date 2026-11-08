@@ -8,6 +8,15 @@ use super::*;
 
 #[test]
 fn expired_deadline_cancels_a_valid_selection_even_with_a_live_consumer() {
+    cancelled_selection(true);
+}
+
+#[test]
+fn a_new_responding_epoch_cannot_approve_the_old_request() {
+    cancelled_selection(false);
+}
+
+fn cancelled_selection(expired: bool) {
     futures_lite::future::block_on(async {
         let (events, _events_rx) = async_channel::bounded(1);
         let (fatal, _fatal_rx) = async_channel::bounded(1);
@@ -28,21 +37,27 @@ fn expired_deadline_cancels_a_valid_selection_even_with_a_live_consumer() {
         };
         let registry = Permissions::default();
         let consumer = PermissionConsumer::default();
-        let _guard = consumer.acquire();
+        let guard = Mutex::new(Some(consumer.acquire()));
         let (transport, mut peer) = Channel::duplex();
         UntypedRole.builder().on_receive_request(
             async move |request: RequestPermissionRequest, responder: Responder<RequestPermissionResponse>, _cx| {
                 let Registered { request, cancellation, done, .. } = registry.insert(request, responder, consumer.clone(), &shared)?.unwrap();
                 assert!(!cancellation.is_cancelled());
                 assert!(consumer.current().is_some());
-                registry.entries.lock().unwrap().get_mut(&request.id).unwrap().deadline = Instant::now() - Duration::from_secs(1);
+                let _replacement = if expired {
+                    registry.entries.lock().unwrap().get_mut(&request.id).unwrap().deadline = Instant::now() - Duration::from_secs(1);
+                    None
+                } else {
+                    drop(guard.lock().unwrap().take());
+                    Some(consumer.acquire())
+                };
                 assert!(!registry.settle(&request.id, PermissionDecision::Select("allow".into()), &shared)?);
                 assert!(registry.entries.lock().unwrap().is_empty());
                 assert_eq!(done.try_recv(), Ok(()));
                 assert!(!registry.settle(&request.id, PermissionDecision::Cancel, &shared)?);
                 let terminal = shared.permission_terminal.lock().unwrap();
                 assert_eq!(terminal.len(), 1);
-                assert!(matches!(&terminal[0].event, Event::PermissionSettled { request: id, timed_out: true } if id == &request.id));
+                assert!(matches!(&terminal[0].event, Event::PermissionSettled { request: id, timed_out } if id == &request.id && *timed_out == expired));
                 Ok(())
             }, agent_client_protocol::on_receive_request!(),
         ).connect_with(transport, async move |_cx| {

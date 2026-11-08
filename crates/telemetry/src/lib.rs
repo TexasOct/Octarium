@@ -194,15 +194,20 @@ pub const OPERATIONS: &[&str] = &[
     "cancel_workspace",
     "commit_workspace",
     "flush",
+    "claim_recovery",
     "acknowledge_recovery",
+    "discover_commands",
     "unknown",
 ];
 pub fn operation(command: &octarium_api::Command) -> &'static str {
     use octarium_api::Command::*;
     match command {
         OpenSession { .. } | OpenSessionAt { .. } | OpenSessionInitialized { .. } => "open_session",
-        CreateSession { .. } | CreateSessionInitialized { .. } => "create_session",
+        CreateSession { .. }
+        | CreateSessionInitialized { .. }
+        | CreateSessionWithProjectAgent { .. } => "create_session",
         EnsureSessionRuntime { .. } => "runtime_attachment",
+        DiscoverSessionCommands { .. } => "discover_commands",
         Prompt { .. } | PromptWithImages { .. } => "prompt",
         RenameSession { .. } | SetSessionTitle { .. } => "rename",
         Settings { .. } | SetProjectAgent { .. } => "settings",
@@ -236,6 +241,7 @@ pub fn operation(command: &octarium_api::Command) -> &'static str {
         CancelWorkspaceRelease { .. } => "cancel_workspace",
         CommitWorkspaceRelease { .. } => "commit_workspace",
         FlushPersistence => "flush",
+        ClaimQueueRecovery { .. } => "claim_recovery",
         AcknowledgeQueueRecovery { .. } => "acknowledge_recovery",
     }
 }
@@ -266,11 +272,13 @@ pub fn result_kind(result: &Result<octarium_api::CommandResult, BackendError>) -
         Err(_) => "failed",
         Ok(value) => match value {
             StopAfterQueueReconciliation { .. } => "reconciled",
+            QueueRecoveryClaimed { .. } => "claimed",
             QueueRecoveryAcknowledged { .. } => "acknowledged",
             Applied { .. } => "applied",
             SessionOpened(_) => "opened",
             SessionCreated(_) => "created",
             RuntimeAttached { .. } => "attached",
+            SessionCommandsDiscovered { .. } => "discovered",
             Delivered(_) => "delivered",
             QueueControlled(_) => "queue_controlled",
             QueueItemChanged(_) => "queue_item_changed",

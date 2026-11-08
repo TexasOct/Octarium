@@ -27,8 +27,11 @@
 | [design.md](design.md) | 统一样式、组件规则、桌面／平板／手机响应式规范 |
 | [component-reuse.md](component-reuse.md) | 全部 C01–C70 的 NSH 实现路径、复用与重写边界 |
 | [behavior-reuse.md](behavior-reuse.md) | 源码所有者、逻辑提取、不可退化的交互与数据语义 |
+| [behavior-evidence-2026-11-08.md](behavior-evidence-2026-11-08.md) | T01–T10 已执行的 22 项回归种子与 NSH／原生待验边界；不是完整覆盖率 |
 | [nsh-feasibility.md](nsh-feasibility.md) | 框架能力、平台差异、关键风险与公开证据 |
 | [implement.md](implement.md) | 依赖阶段、试验、回滚、测试与分平台发布门禁 |
+| [baseline-2026-11-08.md](baseline-2026-11-08.md) | 本机源码／工具链的历史采集、证据缺口；不是冻结构建 |
+| [source-registration-2026-11-08.md](source-registration-2026-11-08.md) | 当前生产组合与 C01–C70 源码核对；更正 Git／Working 的旧映射，不替代原生验收 |
 | [gpui-material-feasibility.md](gpui-material-feasibility.md) | 搬入保留的 11-04 GPUI 材质调查；仅作历史对照，不是第二条实施计划 |
 
 ## 已定方向与仍需试验的事项
@@ -41,18 +44,24 @@
 5. 保留现有分组导航、会话行为和 **760px 逻辑阅读宽度基线**；不自动采用预览的扁平列表、
    52rem 阅读宽度、全窗口桌面设置、额外 Working 行或演示场景路由。
    手机全屏设置是空间适配，不改变设置命令和保存语义。
-6. Git C59–C70 维持未注册门禁：先重新核对相关实现是否合入，再按其功能计划验收；
-   预览中出现提交／分支按钮不授权新增 Git 写操作。
+6. Git 已有生产适配、条件挂载与 commit Dock 页，按 C59–C70 的实际能力逐项迁移验收，
+   不再统一视为未注册。已有 stage／unstage 不代表 C64 提交动作已开放；切分支、worktree 创建和
+   commit 页恢复仍须各自的功能证据，不由预览按钮授权。
 7. 手机／Web 的网络传输、认证、凭据保存、后台恢复与宿主文件／终端协议必须另有实际交付，
    本计划引用现有远程规划，不复制一套服务端实现。
 
 ## 源码核对基线
 
 2026-11-06 主工作树以 `bd4529f` 为 HEAD，含尚未提交的远程重构及预览修改；
-这是静态核对范围，不是可复现的冻结构建或测试通过回执。实施前重新记录提交与 dirty diff。
+这是静态核对范围，不是可复现的冻结构建或测试通过回执。
+2026-11-08 已补 [当前部分基线](baseline-2026-11-08.md)：Octarium `574fde94` dirty，
+本地 NSH 仍为 `0.4.0`／`f8cfd1a6`，源码 clean；P0 性能与原生证据仍开放。
+另补 [当前生产源码注册核对](source-registration-2026-11-08.md)，纠正 Git 全未注册及 C19 完全预览专用的
+旧判断；这不是发布或原生验收。下列条目保留原静态核对语境。
 
 - `crates/api/src/backend.rs` 已提供 `BackendHandle = Arc<dyn Backend>` 边界。
-- 当前工作树 **已有** `apps/octarium-client/src/backend.rs` 的 `RemoteBackend` 及完整操作适配；
+- 当时工作树 **已有** `RemoteBackend` 及完整操作适配；当前路径为
+  `apps/octarium-client/src/ipc/backend.rs`，不再是原核对时的 `src/backend.rs`；
   不能继续按早期“只有 backend.info”描述安排重复开发。
 - 已核对传输仍以 memory／Unix／本机连接为主；未找到已交付 TCP TLS／QUIC 的依据。
   `RemoteBackend` 存在不等于手机、浏览器可安全联网。

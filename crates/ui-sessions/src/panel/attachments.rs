@@ -247,6 +247,9 @@ impl SessionPanel {
 
     /// Commit successful imports in selection order, including after an earlier removal.
     fn flush_image_jobs(&mut self, slot: DraftSlot, cx: &mut Context<Self>) {
+        if !self.resource.read(cx).drafts_ready() {
+            return;
+        }
         while let Some(index) = self
             .composer_state
             .attachments

@@ -415,10 +415,11 @@ re-admit Cancel after its original Applied result and validation timeout.
 
 Publication requires final owned background validation of the adopted pair,
 complete backend registry/revision and target root identity after successful
-outgoing join. Host-owned session draft Arc/data and SessionClientPersistence
-references survive candidates and publication; LocalBackendConfig has no client
-draft field. Scoped file draft references change only when publication succeeds.
-Preference paths/generation and rollback input bytes remain preserved.
+outgoing join. Session drafts belong to the client shell through
+`octarium_api::SessionDraftPersistence`, not to a workspace host or its rebind
+candidates; `LocalBackendConfig` has no client draft field. Scoped file draft
+references change only when publication succeeds. Preference paths/generation
+and rollback input bytes remain preserved.
 
 Recovery requires the exact current retained Failed token, unchanged retired
 source/provenance, actual original Applied/exact progress, successful outgoing

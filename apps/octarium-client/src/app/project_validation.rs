@@ -27,34 +27,9 @@ impl ProjectValidationJob {
                 .validate_project(&self.path)
                 .map_err(|error| error.to_string());
         }
-        #[cfg(feature = "legacy-test-support")]
-        return legacy_validate(self.path);
-        #[cfg(not(feature = "legacy-test-support"))]
         crate::ClientControl::connect_default("octarium-ui", env!("CARGO_PKG_VERSION"))
             .map_err(|error| error.to_string())?
             .validate_project(&self.path)
             .map_err(|error| error.to_string())
     }
-}
-
-#[cfg(feature = "legacy-test-support")]
-fn legacy_validate(path: PathBuf) -> Result<ProjectMetadata, String> {
-    use octarium_domain::workspace::ProjectId;
-    use octarium_store::workspaces::registry::ProjectIdExt as _;
-    let canonical = std::fs::canonicalize(&path).map_err(|error| error.to_string())?;
-    if !canonical.is_dir() {
-        return Err("selected path is not a directory".into());
-    }
-    let id = ProjectId::from_canonical_root(&canonical).map_err(|error| error.to_string())?;
-    let display_name = canonical
-        .file_name()
-        .unwrap_or(canonical.as_os_str())
-        .to_string_lossy()
-        .trim()
-        .to_owned();
-    Ok(ProjectMetadata {
-        id,
-        display_name,
-        description: None,
-    })
 }

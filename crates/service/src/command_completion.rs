@@ -50,6 +50,9 @@ pub(super) struct CommandCompletion {
     operation: &'static str,
     restore: bool,
     close_owner: Option<octarium_api::SessionCloseOwner>,
+    permission_epoch: Option<u64>,
+    permission_owner: Option<octarium_api::PermissionDecisionOwner>,
+    recovery_owner: Option<octarium_api::QueueRecoveryOwner>,
 }
 impl CommandCompletion {
     pub(super) fn new(
@@ -72,6 +75,9 @@ impl CommandCompletion {
             quiet,
             operation: "unknown",
             close_owner: None,
+            permission_epoch: None,
+            permission_owner: None,
+            recovery_owner: None,
             restore: octarium_logging::LogScope::capture()
                 .is_some_and(|scope| scope.origin() == octarium_logging::OperationOrigin::Restore),
             timing: Arc::new(Timing {
@@ -120,6 +126,33 @@ impl CommandCompletion {
     }
     pub(super) fn close_owner(&self) -> Option<&octarium_api::SessionCloseOwner> {
         self.close_owner.as_ref()
+    }
+    pub(super) fn with_permission_epoch(mut self, epoch: Option<u64>) -> Self {
+        self.permission_epoch = epoch;
+        self
+    }
+    pub(super) fn permission_epoch(&self) -> Option<u64> {
+        self.permission_epoch
+    }
+    pub(super) fn with_permission_owner(
+        mut self,
+        owner: Option<octarium_api::PermissionDecisionOwner>,
+    ) -> Self {
+        self.permission_owner = owner;
+        self
+    }
+    pub(super) fn permission_owner(&self) -> Option<&octarium_api::PermissionDecisionOwner> {
+        self.permission_owner.as_ref()
+    }
+    pub(super) fn with_recovery_owner(
+        mut self,
+        owner: Option<octarium_api::QueueRecoveryOwner>,
+    ) -> Self {
+        self.recovery_owner = owner;
+        self
+    }
+    pub(super) fn recovery_owner(&self) -> Option<&octarium_api::QueueRecoveryOwner> {
+        self.recovery_owner.as_ref()
     }
     pub(super) fn is_restore(&self) -> bool {
         self.restore

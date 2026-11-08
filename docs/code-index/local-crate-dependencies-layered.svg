@@ -1,0 +1,1033 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ns1="http://www.w3.org/1999/xlink" width="100%" height="100%" viewBox="0 0 1680 1000" role="img" aria-label="Octarium 本地 crate daemon、共享、client 三栏依赖图">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(0 1000)">
+<g class="architecture-lanes" pointer-events="none"><rect x="16" y="-984" width="520" height="842" rx="12" fill="#f5f2fc" stroke="#d8cee9" /><text x="40" y="-946" font-family="Helvetica, sans-serif" font-size="25" font-weight="600" fill="#24333f">daemon</text><text x="40" y="-921" font-family="Helvetica, sans-serif" font-size="14" fill="#526170">执行、存储与 agent 适配  /  13 crates</text><rect class="internal-scope" data-scope="daemon" x="28" y="-830" width="496" height="672" rx="9" fill="#ffffff" fill-opacity=".35" stroke="#d8cee9" stroke-dasharray="5 4" /><text x="42" y="-806" font-family="Helvetica, sans-serif" font-size="13" font-weight="600" fill="#526170">daemon scope · 内部复用  /  11 crates</text><rect x="552" y="-984" width="464" height="842" rx="12" fill="#f1f6f8" stroke="#c9d9df" /><text x="576" y="-946" font-family="Helvetica, sans-serif" font-size="25" font-weight="600" fill="#24333f">共享</text><text x="576" y="-921" font-family="Helvetica, sans-serif" font-size="14" fill="#526170">跨端契约、基础设施与进程管理  /  9 crates</text><rect x="1032" y="-984" width="632" height="842" rx="12" fill="#f0f7f1" stroke="#c9ddcc" /><text x="1056" y="-946" font-family="Helvetica, sans-serif" font-size="25" font-weight="600" fill="#24333f">client</text><text x="1056" y="-921" font-family="Helvetica, sans-serif" font-size="14" fill="#526170">原生 UI、交互与客户端适配  /  17 crates</text><rect class="internal-scope" data-scope="client" x="1044" y="-830" width="608" height="672" rx="9" fill="#ffffff" fill-opacity=".35" stroke="#c9ddcc" stroke-dasharray="5 4" /><text x="1058" y="-806" font-family="Helvetica, sans-serif" font-size="13" font-weight="600" fill="#526170">client scope · 内部复用  /  16 crates</text><rect x="16" y="-122" width="1648" height="106" rx="12" fill="#fcf2f7" stroke="#e8cddd" /><text x="40" y="-83" font-family="Helvetica, sans-serif" font-size="21" font-weight="600" fill="#713c59">公共测试</text><text x="40" y="-54" font-family="Helvetica, sans-serif" font-size="14" fill="#735d6b">独立测试包与可复用 fixture，不属于运行时链路</text></g><title>deps</title>
+
+<g id="edge-0" class="edge" data-from="acp" data-to="agent-protocol" data-kind="normal">
+<title>acp-&gt;agent-protocol</title>
+<g id="a_edge-0"><a ns1:title="acp -&gt; agent-protocol | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M368.49,-399.3C347.09,-387.38 321.45,-369.7 305.62,-347.08 287.46,-321.12 280.43,-284.7 277.72,-260.5" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="279.99,-260.39 277.09,-254.15 275.46,-260.84 279.99,-260.39" />
+</a>
+</g>
+</g>
+
+<g id="edge-1" class="edge" data-from="agent-protocol" data-to="domain" data-kind="normal">
+<title>agent-protocol-&gt;domain</title>
+<g id="a_edge-1"><a ns1:title="agent-protocol -&gt; domain | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M325.63,-252.78C420.29,-286.69 626.09,-360.42 726.53,-396.41" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="725.71,-398.53 732.6,-398.58 727.25,-394.25 725.71,-398.53" />
+</a>
+</g>
+</g>
+
+<g id="edge-2" class="edge" data-from="agent-protocol" data-to="logging" data-kind="normal">
+<title>agent-protocol-&gt;logging</title>
+<g id="a_edge-2"><a ns1:title="agent-protocol -&gt; logging | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M350.87,-244.16C446.64,-256.23 617.5,-279.02 762.67,-304.92 775.09,-307.14 788.34,-309.78 800.96,-312.42" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="800.26,-314.6 807.09,-313.72 801.21,-310.15 800.26,-314.6" />
+</a>
+</g>
+</g>
+
+<g id="edge-3" class="edge" data-from="agents" data-to="store" data-kind="normal">
+<title>agents-&gt;store</title>
+<g id="a_edge-3"><a ns1:title="agents -&gt; store | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M241.9,-521.4C254.36,-524.25 267.65,-527.01 280.1,-529.08 492.76,-564.39 549.7,-544.5 762.67,-577.92 775.06,-579.87 788.25,-582.37 800.81,-584.97" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="800.08,-587.15 806.91,-586.26 801.01,-582.69 800.08,-587.15" />
+</a>
+</g>
+</g>
+
+<g id="edge-4" class="edge" data-from="api" data-to="domain" data-kind="normal">
+<title>api-&gt;domain</title>
+<g id="a_edge-4"><a ns1:title="api -&gt; domain | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M784,-490.45C784,-476.95 784,-458.07 784,-442.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="786.28,-442.97 784,-436.47 781.73,-442.97 786.28,-442.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-5" class="edge" data-from="client" data-to="daemon-manager" data-kind="normal">
+<title>client-&gt;daemon-manager</title>
+<g id="a_edge-5"><a ns1:title="client -&gt; daemon-manager | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1295.45,-872C1197.07,-872 984.46,-872 866.7,-872" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="866.9,-869.73 860.4,-872 866.9,-874.28 866.9,-869.73" />
+</a>
+</g>
+</g>
+
+<g id="edge-6" class="edge" data-from="client" data-to="store" data-kind="normal">
+<title>client-&gt;store</title>
+<g id="a_edge-6"><a ns1:title="client -&gt; store | normal optional">
+<path fill="none" stroke="#a16207" stroke-width="1.1" stroke-dasharray="5,2" d="M1316.44,-854.3C1230.74,-806.22 993.81,-673.32 900.16,-620.78" />
+<polygon fill="#a16207" stroke="#a16207" stroke-width="1.1" points="901.37,-618.85 894.59,-617.65 899.14,-622.82 901.37,-618.85" />
+</a>
+</g>
+</g>
+
+<g id="edge-7" class="edge" data-from="client" data-to="transport" data-kind="normal">
+<title>client-&gt;transport</title>
+<g id="a_edge-7"><a ns1:title="client -&gt; transport | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1295.45,-863.52C1190.76,-846.63 956.71,-808.87 845.26,-790.88" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="845.87,-788.68 839.09,-789.89 845.15,-793.17 845.87,-788.68" />
+</a>
+</g>
+</g>
+
+<g id="edge-8" class="edge" data-from="client" data-to="ui-app" data-kind="normal">
+<title>client-&gt;ui-app</title>
+<g id="a_edge-8"><a ns1:title="client -&gt; ui-app | normal optional">
+<path fill="none" stroke="#a16207" stroke-width="1.1" stroke-dasharray="5,2" d="M1348,-854.45C1348,-840.95 1348,-822.07 1348,-806.83" />
+<polygon fill="#a16207" stroke="#a16207" stroke-width="1.1" points="1350.28,-806.97 1348,-800.47 1345.73,-806.97 1350.28,-806.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-9" class="edge" data-from="client" data-to="wire" data-kind="normal">
+<title>client-&gt;wire</title>
+<g id="a_edge-9"><a ns1:title="client -&gt; wire | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1306.41,-854.3C1192.91,-805.98 878.12,-671.98 755.99,-620" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="756.98,-617.94 750.11,-617.49 755.2,-622.13 756.98,-617.94" />
+</a>
+</g>
+</g>
+
+<g id="edge-10" class="edge" data-from="client-daemon-tests" data-to="ui-app" data-kind="normal">
+<title>client-daemon-tests-&gt;ui-app</title>
+<g id="a_edge-10"><a ns1:title="client-daemon-tests -&gt; ui-app | normal optional">
+<path fill="none" stroke="#a16207" stroke-width="1.1" stroke-dasharray="5,2" d="M914.42,-79.86C933.64,-154.35 1016.2,-444.47 1177.13,-620.08 1205.96,-651.54 1227.88,-640.59 1259.79,-668.92 1277.42,-684.58 1277.47,-692.51 1292,-711.08 1304.02,-726.45 1317.71,-743.55 1328.55,-756.99" />
+<polygon fill="#a16207" stroke="#a16207" stroke-width="1.1" points="1326.72,-758.35 1332.57,-761.98 1330.26,-755.49 1326.72,-758.35" />
+</a>
+</g>
+</g>
+
+<g id="edge-11" class="edge" data-from="codex" data-to="agent-protocol" data-kind="normal">
+<title>codex-&gt;agent-protocol</title>
+<g id="a_edge-11"><a ns1:title="codex -&gt; agent-protocol | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M276,-399.22C276,-366.87 276,-298.29 276,-260.8" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="278.28,-261.02 276,-254.52 273.73,-261.02 278.28,-261.02" />
+</a>
+</g>
+</g>
+
+<g id="edge-12" class="edge" data-from="component" data-to="ui-theme" data-kind="normal">
+<title>component-&gt;ui-theme</title>
+<g id="a_edge-12"><a ns1:title="component -&gt; ui-theme | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1242.67,-308.45C1242.67,-294.95 1242.67,-276.07 1242.67,-260.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1244.94,-260.97 1242.67,-254.47 1240.39,-260.97 1244.94,-260.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-13" class="edge" data-from="daemon" data-to="acp" data-kind="normal">
+<title>daemon-&gt;acp</title>
+<g id="a_edge-13"><a ns1:title="daemon -&gt; acp | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M188.31,-854.12C186.22,-807.23 184.36,-677.48 220,-577.92 228.17,-555.1 262.32,-503.39 280.1,-486.92 301.97,-466.66 330.78,-450.11 355.32,-438.2" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="356.05,-440.37 360.95,-435.53 354.1,-436.26 356.05,-440.37" />
+</a>
+</g>
+</g>
+
+<g id="edge-14" class="edge" data-from="daemon" data-to="codex" data-kind="normal">
+<title>daemon-&gt;codex</title>
+<g id="a_edge-14"><a ns1:title="daemon -&gt; codex | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M188.91,-854.32C188.28,-807.91 189.64,-679.21 220,-577.92 227.02,-554.5 236.43,-551.85 245.33,-529.08 256.59,-500.3 265.35,-465.83 270.58,-442.79" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="272.79,-443.31 271.98,-436.47 268.35,-442.32 272.79,-443.31" />
+</a>
+</g>
+</g>
+
+<g id="edge-15" class="edge" data-from="daemon" data-to="git" data-kind="normal">
+<title>daemon-&gt;git</title>
+<g id="a_edge-15"><a ns1:title="daemon -&gt; git | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M188.91,-854.32C188.28,-807.91 189.64,-679.21 220,-577.92 227.02,-554.5 239.54,-552.84 245.33,-529.08 249.77,-510.88 249.77,-505.12 245.33,-486.92 239.54,-463.16 228.91,-460.85 220,-438.08 208.74,-409.3 199.98,-374.83 194.75,-351.79" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="196.98,-351.32 193.35,-345.47 192.54,-352.31 196.98,-351.32" />
+</a>
+</g>
+</g>
+
+<g id="edge-16" class="edge" data-from="daemon" data-to="host" data-kind="normal">
+<title>daemon-&gt;host</title>
+<g id="a_edge-16"><a ns1:title="daemon -&gt; host | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M206.04,-854.45C219.62,-840.19 238.9,-819.95 253.78,-804.33" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="255.06,-806.28 257.9,-800.01 251.77,-803.15 255.06,-806.28" />
+</a>
+</g>
+</g>
+
+<g id="edge-17" class="edge" data-from="daemon" data-to="terminal-agents" data-kind="normal">
+<title>daemon-&gt;terminal-agents</title>
+<g id="a_edge-17"><a ns1:title="daemon -&gt; terminal-agents | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M189.62,-854.28C190.92,-830.16 196.63,-786.92 220,-759.92 255.53,-718.86 298.93,-754.16 332,-711.08 372.32,-658.56 370.28,-575.37 366.12,-533.65" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="368.39,-533.51 365.42,-527.29 363.87,-534 368.39,-533.51" />
+</a>
+</g>
+</g>
+
+<g id="edge-18" class="edge" data-from="daemon" data-to="transport" data-kind="normal">
+<title>daemon-&gt;transport</title>
+<g id="a_edge-18"><a ns1:title="daemon -&gt; transport | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M241.97,-861.62C260.7,-858.06 281.95,-854.15 301.37,-850.92 452.16,-825.82 630.32,-801.35 722.24,-789.1" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="722.53,-791.36 728.67,-788.24 721.93,-786.85 722.53,-791.36" />
+</a>
+</g>
+</g>
+
+<g id="edge-19" class="edge" data-from="daemon" data-to="wire" data-kind="normal">
+<title>daemon-&gt;wire</title>
+<g id="a_edge-19"><a ns1:title="daemon -&gt; wire | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M226.79,-854.16C255.69,-840.27 296.58,-820.35 332,-802.08 455.72,-738.27 599.96,-658.56 667.73,-620.79" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="668.8,-622.8 673.37,-617.64 666.59,-618.82 668.8,-622.8" />
+</a>
+</g>
+</g>
+
+<g id="edge-20" class="edge" data-from="git" data-to="api" data-kind="normal">
+<title>git-&gt;api</title>
+<g id="a_edge-20"><a ns1:title="git -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M241.97,-338.11C297.15,-351.13 386.21,-373.05 462,-395.92 556.89,-424.55 665.41,-463.67 729.13,-487.32" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="728.23,-489.41 735.11,-489.54 729.81,-485.15 728.23,-489.41" />
+</a>
+</g>
+</g>
+
+<g id="edge-21" class="edge" data-from="host" data-to="service" data-kind="normal">
+<title>host-&gt;service</title>
+<g id="a_edge-21"><a ns1:title="host -&gt; service | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M276,-763.45C276,-749.95 276,-731.07 276,-715.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="278.28,-715.97 276,-709.47 273.73,-715.97 278.28,-715.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-22" class="edge" data-from="i18n" data-to="domain" data-kind="normal">
+<title>i18n-&gt;domain</title>
+<g id="a_edge-22"><a ns1:title="i18n -&gt; domain | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1400.72,-333.24C1371.06,-337.32 1333.32,-342.5 1299.71,-347.08 1135.14,-369.53 940.99,-395.79 844.61,-408.81" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="844.5,-406.53 838.36,-409.66 845.11,-411.04 844.5,-406.53" />
+</a>
+</g>
+</g>
+
+<g id="edge-23" class="edge" data-from="i18n" data-to="logging" data-kind="normal">
+<title>i18n-&gt;logging</title>
+<g id="a_edge-23"><a ns1:title="i18n -&gt; logging | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1400.55,-316.95C1371,-312.33 1333.42,-307.22 1299.71,-304.92 1164.94,-295.72 1006.6,-309.37 921.96,-318.64" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="921.87,-316.36 915.66,-319.33 922.37,-320.88 921.87,-316.36" />
+</a>
+</g>
+</g>
+
+<g id="edge-24" class="edge" data-from="logging" data-to="paths" data-kind="normal">
+<title>logging-&gt;paths</title>
+<g id="a_edge-24"><a ns1:title="logging -&gt; paths | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M808.54,-326C795.22,-326 780.83,-326 767.17,-326" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="767.39,-323.73 760.89,-326 767.39,-328.28 767.39,-323.73" />
+</a>
+</g>
+</g>
+
+<g id="edge-25" class="edge" data-from="pi" data-to="agent-protocol" data-kind="normal">
+<title>pi-&gt;agent-protocol</title>
+<g id="a_edge-25"><a ns1:title="pi -&gt; agent-protocol | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M183.05,-399.16C204.21,-387.2 229.58,-369.52 245.33,-347.08 263.59,-321.09 270.99,-284.68 273.98,-260.49" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="276.23,-260.85 274.68,-254.14 271.71,-260.35 276.23,-260.85" />
+</a>
+</g>
+</g>
+
+<g id="edge-26" class="edge" data-from="service" data-to="sessions" data-kind="normal">
+<title>service-&gt;sessions</title>
+<g id="a_edge-26"><a ns1:title="service -&gt; sessions | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M276,-672.45C276,-658.95 276,-640.07 276,-624.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="278.28,-624.97 276,-618.47 273.73,-624.97 278.28,-624.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-27" class="edge" data-from="sessions" data-to="agents" data-kind="normal">
+<title>sessions-&gt;agents</title>
+<g id="a_edge-27"><a ns1:title="sessions -&gt; agents | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M259.29,-581.45C245.71,-567.19 226.43,-546.95 211.55,-531.33" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="213.57,-530.15 207.44,-527.01 210.27,-533.28 213.57,-530.15" />
+</a>
+</g>
+</g>
+
+<g id="edge-28" class="edge" data-from="sessions" data-to="pi" data-kind="normal">
+<title>sessions-&gt;pi</title>
+<g id="a_edge-28"><a ns1:title="sessions -&gt; pi | normal optional">
+<path fill="none" stroke="#a16207" stroke-width="1.1" stroke-dasharray="5,2" d="M274.87,-581.52C272.58,-558.06 265.74,-515.98 245.33,-486.92 231.24,-466.85 209.45,-450.59 189.87,-438.81" />
+<polygon fill="#a16207" stroke="#a16207" stroke-width="1.1" points="191.25,-436.98 184.49,-435.67 188.96,-440.91 191.25,-436.98" />
+</a>
+</g>
+</g>
+
+<g id="edge-29" class="edge" data-from="sessions" data-to="telemetry" data-kind="normal">
+<title>sessions-&gt;telemetry</title>
+<g id="a_edge-29"><a ns1:title="sessions -&gt; telemetry | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M272.68,-581.36C269.23,-558.46 266.09,-517.77 280.1,-486.92 293.19,-458.08 315.68,-465.22 332,-438.08 348.18,-411.17 356.02,-375.55 359.68,-351.76" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="361.91,-352.28 360.58,-345.52 357.4,-351.63 361.91,-352.28" />
+</a>
+</g>
+</g>
+
+<g id="edge-30" class="edge" data-from="store" data-to="agent-protocol" data-kind="normal">
+<title>store-&gt;agent-protocol</title>
+<g id="a_edge-30"><a ns1:title="store -&gt; agent-protocol | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M823.74,-581.12C796.57,-567.76 759.31,-548.53 728,-529.08 584.09,-439.69 564.95,-392.13 419.71,-304.92 389.14,-286.56 353.05,-269.02 324.68,-256.09" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="325.64,-254.03 318.78,-253.43 323.77,-258.18 325.64,-254.03" />
+</a>
+</g>
+</g>
+
+<g id="edge-31" class="edge" data-from="store" data-to="api" data-kind="normal">
+<title>store-&gt;api</title>
+<g id="a_edge-31"><a ns1:title="store -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M846.42,-581.45C834.41,-567.32 817.41,-547.31 804.18,-531.74" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="806.15,-530.55 800.21,-527.07 802.68,-533.5 806.15,-530.55" />
+</a>
+</g>
+</g>
+
+<g id="edge-32" class="edge" data-from="supervisor" data-to="daemon-manager" data-kind="normal">
+<title>supervisor-&gt;daemon-manager</title>
+<g id="a_edge-32"><a ns1:title="supervisor -&gt; daemon-manager | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M420.37,-872C493,-872 618.26,-872 701.13,-872" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="701.1,-874.28 707.6,-872 701.09,-869.73 701.1,-874.28" />
+</a>
+</g>
+</g>
+
+<g id="edge-33" class="edge" data-from="telemetry" data-to="api" data-kind="normal">
+<title>telemetry-&gt;api</title>
+<g id="a_edge-33"><a ns1:title="telemetry -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M403.83,-343.78C482.02,-377.56 651.66,-450.83 735.33,-486.98" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="734.27,-489 741.14,-489.49 736.07,-484.82 734.27,-489" />
+</a>
+</g>
+</g>
+
+<g id="edge-34" class="edge" data-from="telemetry" data-to="logging" data-kind="normal">
+<title>telemetry-&gt;logging</title>
+<g id="a_edge-34"><a ns1:title="telemetry -&gt; logging | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M416.51,-317.79C493.45,-307.27 639.22,-291.88 762.67,-304.92 775.14,-306.24 788.36,-308.47 800.93,-311" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="800.21,-313.17 807.04,-312.27 801.13,-308.72 800.21,-313.17" />
+</a>
+</g>
+</g>
+
+<g id="edge-35" class="edge" data-from="terminal-agents" data-to="api" data-kind="normal">
+<title>terminal-agents-&gt;api</title>
+<g id="a_edge-35"><a ns1:title="terminal-agents -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M441.92,-508C523.68,-508 649.42,-508 723.52,-508" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="723.24,-510.28 729.74,-508 723.24,-505.73 723.24,-510.28" />
+</a>
+</g>
+</g>
+
+<g id="edge-36" class="edge" data-from="test-support" data-to="component" data-kind="normal">
+<title>test-support-&gt;component</title>
+<g id="a_edge-36"><a ns1:title="test-support -&gt; component | normal optional">
+<path fill="none" stroke="#a16207" stroke-width="1.1" stroke-dasharray="5,2" d="M1202.72,-79.71C1189.5,-114.53 1164.86,-193.96 1186.67,-256.08 1192.82,-273.61 1205.42,-290 1217.12,-302.5" />
+<polygon fill="#a16207" stroke="#a16207" stroke-width="1.1" points="1215.44,-304.04 1221.6,-307.12 1218.7,-300.87 1215.44,-304.04" />
+</a>
+</g>
+</g>
+
+<g id="edge-37" class="edge" data-from="test-support" data-to="service" data-kind="normal">
+<title>test-support-&gt;service</title>
+<g id="a_edge-37"><a ns1:title="test-support -&gt; service | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1174.08,-79.83C1101.15,-116.83 931.88,-206.7 805.33,-304.92 784.27,-321.27 783.11,-329.97 762.67,-347.08 603.05,-480.61 393.47,-616.22 311.26,-668.04" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="310.33,-665.93 306.04,-671.32 312.75,-669.79 310.33,-665.93" />
+</a>
+</g>
+</g>
+
+<g id="edge-38" class="edge" data-from="transport" data-to="paths" data-kind="normal">
+<title>transport-&gt;paths</title>
+<g id="a_edge-38"><a ns1:title="transport -&gt; paths | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M764.09,-763.32C751.06,-750.34 735.16,-731.48 728,-711.08 721.79,-693.4 722.31,-686.77 728,-668.92 736.09,-643.56 754.58,-645.44 762.67,-620.08 768.36,-602.23 768.36,-595.77 762.67,-577.92 754.58,-552.56 737.4,-553.98 728,-529.08 705.15,-468.55 704.04,-391.1 705.28,-351.63" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="707.54,-352.05 705.51,-345.47 703,-351.88 707.54,-352.05" />
+</a>
+</g>
+</g>
+
+<g id="edge-39" class="edge" data-from="transport" data-to="protocol" data-kind="normal">
+<title>transport-&gt;protocol</title>
+<g id="a_edge-39"><a ns1:title="transport -&gt; protocol | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M784,-763.45C784,-749.95 784,-731.07 784,-715.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="786.28,-715.97 784,-709.47 781.73,-715.97 786.28,-715.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-40" class="edge" data-from="ui-app" data-to="ui-files" data-kind="normal">
+<title>ui-app-&gt;ui-files</title>
+<g id="a_edge-40"><a ns1:title="ui-app -&gt; ui-files | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1333.62,-763.27C1322.24,-749.19 1305.99,-728.96 1292,-711.08 1277.47,-692.51 1277.42,-684.58 1259.79,-668.92 1227.88,-640.59 1198.28,-657.14 1177.13,-620.08 1161.86,-593.33 1170.2,-557.16 1178.91,-533.23" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1181.03,-534.06 1181.25,-527.17 1176.79,-532.42 1181.03,-534.06" />
+</a>
+</g>
+</g>
+
+<g id="edge-41" class="edge" data-from="ui-app" data-to="ui-settings" data-kind="normal">
+<title>ui-app-&gt;ui-settings</title>
+<g id="a_edge-41"><a ns1:title="ui-app -&gt; ui-settings | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1378.84,-763.24C1404.42,-748.5 1440.9,-727.49 1468.23,-711.75" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1469.03,-713.92 1473.53,-708.7 1466.76,-709.98 1469.03,-713.92" />
+</a>
+</g>
+</g>
+
+<g id="edge-42" class="edge" data-from="ui-app" data-to="ui-shell" data-kind="normal">
+<title>ui-app-&gt;ui-shell</title>
+<g id="a_edge-42"><a ns1:title="ui-app -&gt; ui-shell | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1348,-763.45C1348,-749.95 1348,-731.07 1348,-715.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1350.28,-715.97 1348,-709.47 1345.73,-715.97 1350.28,-715.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-43" class="edge" data-from="ui-app" data-to="ui-subagents" data-kind="normal">
+<title>ui-app-&gt;ui-subagents</title>
+<g id="a_edge-43"><a ns1:title="ui-app -&gt; ui-subagents | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1317.16,-763.24C1291.58,-748.5 1255.1,-727.49 1227.77,-711.75" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1229.24,-709.98 1222.47,-708.7 1226.97,-713.92 1229.24,-709.98" />
+</a>
+</g>
+</g>
+
+<g id="edge-44" class="edge" data-from="ui-app" data-to="ui-terminal" data-kind="normal">
+<title>ui-app-&gt;ui-terminal</title>
+<g id="a_edge-44"><a ns1:title="ui-app -&gt; ui-terminal | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1361.82,-763.58C1385.32,-734.06 1431.4,-676.67 1440.46,-668.92 1472.89,-641.19 1501.97,-657.14 1523.12,-620.08 1538.53,-593.08 1528.41,-556.75 1518.4,-532.86" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1520.56,-532.13 1515.86,-527.1 1516.4,-533.96 1520.56,-532.13" />
+</a>
+</g>
+</g>
+
+<g id="edge-45" class="edge" data-from="ui-app" data-to="ui-workspace" data-kind="normal">
+<title>ui-app-&gt;ui-workspace</title>
+<g id="a_edge-45"><a ns1:title="ui-app -&gt; ui-workspace | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1364.36,-763.27C1376.35,-749.69 1392.47,-730.1 1404,-711.08 1421.13,-682.82 1435.64,-647.56 1444.41,-624.22" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1446.46,-625.23 1446.57,-618.35 1442.19,-623.66 1446.46,-625.23" />
+</a>
+</g>
+</g>
+
+<g id="edge-46" class="edge" data-from="ui-composer" data-to="component" data-kind="normal">
+<title>ui-composer-&gt;component</title>
+<g id="a_edge-46"><a ns1:title="ui-composer -&gt; component | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1200.15,-399.45C1208.19,-385.57 1219.51,-366.02 1228.44,-350.57" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1230.24,-352.01 1231.53,-345.24 1226.3,-349.73 1230.24,-352.01" />
+</a>
+</g>
+</g>
+
+<g id="edge-47" class="edge" data-from="ui-files" data-to="api" data-kind="normal">
+<title>ui-files-&gt;api</title>
+<g id="a_edge-47"><a ns1:title="ui-files -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1137.34,-508C1062.04,-508 923.96,-508 844.54,-508" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="844.73,-505.73 838.23,-508 844.73,-510.28 844.73,-505.73" />
+</a>
+</g>
+</g>
+
+<g id="edge-48" class="edge" data-from="ui-files" data-to="i18n" data-kind="normal">
+<title>ui-files-&gt;i18n</title>
+<g id="a_edge-48"><a ns1:title="ui-files -&gt; i18n | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1206.9,-490.36C1220.25,-476.34 1239.29,-456.13 1255.54,-438.08 1272.12,-419.67 1272.03,-410.58 1292,-395.92 1322.52,-373.51 1361.35,-356.4 1393.26,-344.71" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1393.88,-346.91 1399.23,-342.57 1392.35,-342.63 1393.88,-346.91" />
+</a>
+</g>
+</g>
+
+<g id="edge-49" class="edge" data-from="ui-files" data-to="ui-framework" data-kind="normal">
+<title>ui-files-&gt;ui-framework</title>
+<g id="a_edge-49"><a ns1:title="ui-files -&gt; ui-framework | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1242.54,-492.87C1295.61,-477.59 1377.91,-453.89 1436.39,-437.05" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1436.9,-439.27 1442.51,-435.28 1435.64,-434.9 1436.9,-439.27" />
+</a>
+</g>
+</g>
+
+<g id="edge-50" class="edge" data-from="ui-files" data-to="ui-text" data-kind="normal">
+<title>ui-files-&gt;ui-text</title>
+<g id="a_edge-50"><a ns1:title="ui-files -&gt; ui-text | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1220.84,-490.24C1246.42,-475.5 1282.9,-454.49 1310.23,-438.75" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1311.03,-440.92 1315.53,-435.7 1308.76,-436.98 1311.03,-440.92" />
+</a>
+</g>
+</g>
+
+<g id="edge-51" class="edge" data-from="ui-framework" data-to="component" data-kind="normal">
+<title>ui-framework-&gt;component</title>
+<g id="a_edge-51"><a ns1:title="ui-framework -&gt; component | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1454.29,-399.13C1410.45,-383.98 1347.57,-362.25 1301.75,-346.42" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1302.72,-344.35 1295.83,-344.37 1301.23,-348.65 1302.72,-344.35" />
+</a>
+</g>
+</g>
+
+<g id="edge-52" class="edge" data-from="ui-message" data-to="api" data-kind="normal">
+<title>ui-message-&gt;api</title>
+<g id="a_edge-52"><a ns1:title="ui-message -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1290.06,-493.9C1275.75,-491 1260.39,-488.39 1246,-486.92 1102.7,-472.27 933.36,-488.5 844.85,-499.53" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="844.62,-497.27 838.45,-500.34 845.19,-501.78 844.62,-497.27" />
+</a>
+</g>
+</g>
+
+<g id="edge-53" class="edge" data-from="ui-message" data-to="i18n" data-kind="normal">
+<title>ui-message-&gt;i18n</title>
+<g id="a_edge-53"><a ns1:title="ui-message -&gt; i18n | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1364.36,-490.27C1376.35,-476.69 1392.47,-457.1 1404,-438.08 1421.13,-409.82 1435.64,-374.56 1444.41,-351.22" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1446.46,-352.23 1446.57,-345.35 1442.19,-350.66 1446.46,-352.23" />
+</a>
+</g>
+</g>
+
+<g id="edge-54" class="edge" data-from="ui-message" data-to="ui-composer" data-kind="normal">
+<title>ui-message-&gt;ui-composer</title>
+<g id="a_edge-54"><a ns1:title="ui-message -&gt; ui-composer | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1317.16,-490.24C1291.58,-475.5 1255.1,-454.49 1227.77,-438.75" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1229.24,-436.98 1222.47,-435.7 1226.97,-440.92 1229.24,-436.98" />
+</a>
+</g>
+</g>
+
+<g id="edge-55" class="edge" data-from="ui-message" data-to="ui-text" data-kind="normal">
+<title>ui-message-&gt;ui-text</title>
+<g id="a_edge-55"><a ns1:title="ui-message -&gt; ui-text | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1348,-490.45C1348,-476.95 1348,-458.07 1348,-442.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1350.28,-442.97 1348,-436.47 1345.73,-442.97 1350.28,-442.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-56" class="edge" data-from="ui-sessions" data-to="ui-framework" data-kind="normal">
+<title>ui-sessions-&gt;ui-framework</title>
+<g id="a_edge-56"><a ns1:title="ui-sessions -&gt; ui-framework | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1304.68,-581.84C1338,-570.54 1378.45,-553.3 1409.29,-529.08 1427.62,-514.69 1425.54,-504.82 1440.46,-486.92 1453.76,-470.96 1469.68,-453.93 1482.5,-440.68" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1484.09,-442.31 1486.99,-436.06 1480.83,-439.14 1484.09,-442.31" />
+</a>
+</g>
+</g>
+
+<g id="edge-57" class="edge" data-from="ui-sessions" data-to="ui-message" data-kind="normal">
+<title>ui-sessions-&gt;ui-message</title>
+<g id="a_edge-57"><a ns1:title="ui-sessions -&gt; ui-message | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1263.23,-581.24C1279.9,-566.83 1303.52,-546.43 1321.59,-530.81" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1322.8,-532.78 1326.23,-526.81 1319.83,-529.33 1322.8,-532.78" />
+</a>
+</g>
+</g>
+
+<g id="edge-58" class="edge" data-from="ui-settings" data-to="component" data-kind="normal">
+<title>ui-settings-&gt;component</title>
+<g id="a_edge-58"><a ns1:title="ui-settings -&gt; component | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1463.59,-672.22C1411.95,-648.11 1326.71,-599.77 1286.71,-529.08 1278,-513.69 1256.79,-402.73 1247.34,-351.64" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1249.6,-351.3 1246.18,-345.32 1245.12,-352.13 1249.6,-351.3" />
+</a>
+</g>
+</g>
+
+<g id="edge-59" class="edge" data-from="ui-settings" data-to="i18n" data-kind="normal">
+<title>ui-settings-&gt;i18n</title>
+<g id="a_edge-59"><a ns1:title="ui-settings -&gt; i18n | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1515.19,-672.42C1525.92,-649.23 1540.19,-607.84 1523.12,-577.92 1501.97,-540.86 1462.47,-565.64 1440.46,-529.08 1406.72,-473.04 1428.52,-391.83 1443.17,-351.17" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1445.27,-352.05 1445.41,-345.16 1441.01,-350.46 1445.27,-352.05" />
+</a>
+</g>
+</g>
+
+<g id="edge-60" class="edge" data-from="ui-settings" data-to="ui-syntax" data-kind="normal">
+<title>ui-settings-&gt;ui-syntax</title>
+<g id="a_edge-60"><a ns1:title="ui-settings -&gt; ui-syntax | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1516.98,-672.15C1544.01,-625.87 1609.24,-498.43 1575.79,-395.92 1557.31,-339.29 1509.53,-287.03 1479.41,-258.23" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1481.13,-256.73 1474.84,-253.93 1478.01,-260.04 1481.13,-256.73" />
+</a>
+</g>
+</g>
+
+<g id="edge-61" class="edge" data-from="ui-shell" data-to="component" data-kind="normal">
+<title>ui-shell-&gt;component</title>
+<g id="a_edge-61"><a ns1:title="ui-shell -&gt; component | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1342.19,-672.38C1334.77,-650.18 1321.31,-610.93 1308.21,-577.92 1299.46,-555.88 1294.04,-551.64 1286.71,-529.08 1276.01,-496.15 1256.59,-398.4 1247.55,-351.57" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1249.81,-351.3 1246.35,-345.35 1245.34,-352.16 1249.81,-351.3" />
+</a>
+</g>
+</g>
+
+<g id="edge-62" class="edge" data-from="ui-subagents" data-to="ui-sessions" data-kind="normal">
+<title>ui-subagents-&gt;ui-sessions</title>
+<g id="a_edge-62"><a ns1:title="ui-subagents -&gt; ui-sessions | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1200.15,-672.45C1208.19,-658.57 1219.51,-639.02 1228.44,-623.57" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1230.24,-625.01 1231.53,-618.24 1226.3,-622.73 1230.24,-625.01" />
+</a>
+</g>
+</g>
+
+<g id="edge-63" class="edge" data-from="ui-terminal" data-to="api" data-kind="normal">
+<title>ui-terminal-&gt;api</title>
+<g id="a_edge-63"><a ns1:title="ui-terminal -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1443.9,-492.41C1432.46,-490.12 1420.57,-488.13 1409.29,-486.92 1202.85,-464.68 956.05,-487.41 844.29,-500.35" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="844.32,-498.05 838.13,-501.07 844.85,-502.57 844.32,-498.05" />
+</a>
+</g>
+</g>
+
+<g id="edge-64" class="edge" data-from="ui-terminal" data-to="i18n" data-kind="normal">
+<title>ui-terminal-&gt;i18n</title>
+<g id="a_edge-64"><a ns1:title="ui-terminal -&gt; i18n | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1479.9,-490.24C1463.99,-477.75 1445.06,-459.48 1436.21,-438.08 1424.52,-409.81 1433.33,-374.55 1442.07,-351.21" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1444.12,-352.21 1444.39,-345.33 1439.89,-350.54 1444.12,-352.21" />
+</a>
+</g>
+</g>
+
+<g id="edge-65" class="edge" data-from="ui-terminal" data-to="ui-framework" data-kind="normal">
+<title>ui-terminal-&gt;ui-framework</title>
+<g id="a_edge-65"><a ns1:title="ui-terminal -&gt; ui-framework | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1506,-490.45C1506,-476.95 1506,-458.07 1506,-442.83" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1508.28,-442.97 1506,-436.47 1503.73,-442.97 1508.28,-442.97" />
+</a>
+</g>
+</g>
+
+<g id="edge-66" class="edge" data-from="ui-text" data-to="component" data-kind="normal">
+<title>ui-text-&gt;component</title>
+<g id="a_edge-66"><a ns1:title="ui-text -&gt; component | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1327.44,-399.24C1310.77,-384.83 1287.15,-364.43 1269.07,-348.81" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1270.84,-347.33 1264.43,-344.81 1267.87,-350.78 1270.84,-347.33" />
+</a>
+</g>
+</g>
+
+<g id="edge-67" class="edge" data-from="ui-text" data-to="logging" data-kind="normal">
+<title>ui-text-&gt;logging</title>
+<g id="a_edge-67"><a ns1:title="ui-text -&gt; logging | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1295.29,-404.52C1282.32,-401.57 1268.45,-398.53 1255.54,-395.92 1137.81,-372.07 999.39,-348.56 921.86,-335.8" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="922.52,-333.6 915.73,-334.79 921.78,-338.09 922.52,-333.6" />
+</a>
+</g>
+</g>
+
+<g id="edge-68" class="edge" data-from="ui-text" data-to="ui-syntax" data-kind="normal">
+<title>ui-text-&gt;ui-syntax</title>
+<g id="a_edge-68"><a ns1:title="ui-text -&gt; ui-syntax | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1354.18,-399.21C1362.44,-376.5 1378.27,-336.37 1397.33,-304.92 1407.24,-288.58 1420.54,-271.81 1431.69,-258.8" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1433.33,-260.38 1435.88,-253.98 1429.9,-257.39 1433.33,-260.38" />
+</a>
+</g>
+</g>
+
+<g id="edge-69" class="edge" data-from="ui-theme" data-to="domain" data-kind="normal">
+<title>ui-theme-&gt;domain</title>
+<g id="a_edge-69"><a ns1:title="ui-theme -&gt; domain | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1197.85,-252.78C1112.56,-286.63 927.32,-360.13 836.43,-396.19" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="835.75,-394.02 830.54,-398.53 837.42,-398.25 835.75,-394.02" />
+</a>
+</g>
+</g>
+
+<g id="edge-70" class="edge" data-from="ui-workspace" data-to="i18n" data-kind="normal">
+<title>ui-workspace-&gt;i18n</title>
+<g id="a_edge-70"><a ns1:title="ui-workspace -&gt; i18n | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1449.42,-581.3C1442.13,-545.97 1427.97,-464.24 1436.21,-395.92 1438.02,-380.92 1441.94,-364.49 1445.57,-351.33" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1447.73,-352.08 1447.32,-345.2 1443.35,-350.83 1447.73,-352.08" />
+</a>
+</g>
+</g>
+
+<g id="edge-71" class="edge" data-from="ui-workspace" data-to="ui-framework" data-kind="normal">
+<title>ui-workspace-&gt;ui-framework</title>
+<g id="a_edge-71"><a ns1:title="ui-workspace -&gt; ui-framework | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M1446.22,-581.23C1438.26,-558.54 1428,-518.43 1440.46,-486.92 1447.68,-468.67 1462.15,-452.4 1475.67,-440.15" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="1477.13,-441.9 1480.53,-435.91 1474.14,-438.47 1477.13,-441.9" />
+</a>
+</g>
+</g>
+
+<g id="edge-72" class="edge" data-from="wire" data-to="api" data-kind="normal">
+<title>wire-&gt;api</title>
+<g id="a_edge-72"><a ns1:title="wire -&gt; api | normal">
+<path fill="none" stroke="#8d9eaa" stroke-width="1.1" d="M721.58,-581.45C733.59,-567.32 750.59,-547.31 763.82,-531.74" />
+<polygon fill="#8d9eaa" stroke="#8d9eaa" stroke-width="1.1" points="765.32,-533.5 767.79,-527.07 761.85,-530.55 765.32,-533.5" />
+</a>
+</g>
+</g>
+
+<g id="node-acp" class="node" data-node="acp" tabindex="0" role="button" aria-label="acp：查看依赖" data-x="406.0" data-y="583" data-scope="daemon" data-scope-role="内部复用">
+<title>acp</title>
+<g id="a_node-acp"><a ns1:title="octarium-acp | crates/acp">
+<path fill="#fef3c7" stroke="#854d0e" stroke-width="1.2" d="M446.68,-434.28C446.68,-434.28 365.32,-434.28 365.32,-434.28 359.56,-434.28 353.8,-428.52 353.8,-422.76 353.8,-422.76 353.8,-411.24 353.8,-411.24 353.8,-405.48 359.56,-399.72 365.32,-399.72 365.32,-399.72 446.68,-399.72 446.68,-399.72 452.44,-399.72 458.2,-405.48 458.2,-411.24 458.2,-411.24 458.2,-422.76 458.2,-422.76 458.2,-428.52 452.44,-434.28 446.68,-434.28" />
+<text xml:space="preserve" text-anchor="middle" x="406" y="-410.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#854d0e">acp</text>
+</a>
+</g>
+</g>
+
+<g id="node-agent-protocol" class="node" data-node="agent-protocol" tabindex="0" role="button" aria-label="agent-protocol：查看依赖" data-x="276.0" data-y="765" data-scope="daemon" data-scope-role="内部复用">
+<title>agent-protocol</title>
+<g id="a_node-agent-protocol"><a ns1:title="octarium-agent-protocol | crates/agent-protocol">
+<path fill="#fef3c7" stroke="#854d0e" stroke-width="1.2" d="M338.96,-252.28C338.96,-252.28 213.04,-252.28 213.04,-252.28 207.28,-252.28 201.52,-246.52 201.52,-240.76 201.52,-240.76 201.52,-229.24 201.52,-229.24 201.52,-223.48 207.28,-217.72 213.04,-217.72 213.04,-217.72 338.96,-217.72 338.96,-217.72 344.72,-217.72 350.48,-223.48 350.48,-229.24 350.48,-229.24 350.48,-240.76 350.48,-240.76 350.48,-246.52 344.72,-252.28 338.96,-252.28" />
+<text xml:space="preserve" text-anchor="middle" x="276" y="-228.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#854d0e">agent-protocol</text>
+</a>
+</g>
+</g>
+
+<g id="node-agents" class="node" data-node="agents" tabindex="0" role="button" aria-label="agents：查看依赖" data-x="189.33333333333334" data-y="492" data-scope="daemon" data-scope-role="内部复用">
+<title>agents</title>
+<g id="a_node-agents"><a ns1:title="octarium-agents | crates/agents">
+<path fill="#ede9fe" stroke="#5b21b6" stroke-width="1.2" d="M230.01,-525.28C230.01,-525.28 148.65,-525.28 148.65,-525.28 142.89,-525.28 137.13,-519.52 137.13,-513.76 137.13,-513.76 137.13,-502.24 137.13,-502.24 137.13,-496.48 142.89,-490.72 148.65,-490.72 148.65,-490.72 230.01,-490.72 230.01,-490.72 235.77,-490.72 241.53,-496.48 241.53,-502.24 241.53,-502.24 241.53,-513.76 241.53,-513.76 241.53,-519.52 235.77,-525.28 230.01,-525.28" />
+<text xml:space="preserve" text-anchor="middle" x="189.33" y="-501.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#5b21b6">agents</text>
+</a>
+</g>
+</g>
+
+<g id="node-api" class="node" data-node="api" tabindex="0" role="button" aria-label="api：查看依赖" data-x="784.0" data-y="492" data-scope="共享" data-scope-role="跨端共享">
+<title>api</title>
+<g id="a_node-api"><a ns1:title="octarium-api | crates/api">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M824.68,-525.28C824.68,-525.28 743.32,-525.28 743.32,-525.28 737.56,-525.28 731.8,-519.52 731.8,-513.76 731.8,-513.76 731.8,-502.24 731.8,-502.24 731.8,-496.48 737.56,-490.72 743.32,-490.72 743.32,-490.72 824.68,-490.72 824.68,-490.72 830.44,-490.72 836.2,-496.48 836.2,-502.24 836.2,-502.24 836.2,-513.76 836.2,-513.76 836.2,-519.52 830.44,-525.28 824.68,-525.28" />
+<text xml:space="preserve" text-anchor="middle" x="784" y="-501.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">api</text>
+</a>
+</g>
+</g>
+
+<g id="node-client" class="node" data-node="client" tabindex="0" role="button" aria-label="client：查看依赖" data-x="1348.0" data-y="128" data-scope="client" data-scope-role="入口">
+<title>client</title>
+<g id="a_node-client"><a ns1:title="octarium-client | apps/octarium-client">
+<path fill="#dbeafe" stroke="#1e40af" stroke-width="1.2" d="M1388.68,-889.28C1388.68,-889.28 1307.32,-889.28 1307.32,-889.28 1301.56,-889.28 1295.8,-883.52 1295.8,-877.76 1295.8,-877.76 1295.8,-866.24 1295.8,-866.24 1295.8,-860.48 1301.56,-854.72 1307.32,-854.72 1307.32,-854.72 1388.68,-854.72 1388.68,-854.72 1394.44,-854.72 1400.2,-860.48 1400.2,-866.24 1400.2,-866.24 1400.2,-877.76 1400.2,-877.76 1400.2,-883.52 1394.44,-889.28 1388.68,-889.28" />
+<text xml:space="preserve" text-anchor="middle" x="1348" y="-865.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#1e40af">client</text>
+</a>
+</g>
+</g>
+
+<g id="node-client-daemon-tests" class="node" data-node="client-daemon-tests" tabindex="0" role="button" aria-label="client-daemon-tests：查看依赖" data-x="910" data-y="938" data-scope="公共测试" data-scope-role="跨端测试">
+<title>client-daemon-tests</title>
+<g id="a_node-client-daemon-tests"><a ns1:title="octarium-client-daemon-tests | crates/client-daemon-tests">
+<path fill="#fce7f3" stroke="#9d174d" stroke-width="1.2" d="M994.24,-79.28C994.24,-79.28 825.76,-79.28 825.76,-79.28 820,-79.28 814.24,-73.52 814.24,-67.76 814.24,-67.76 814.24,-56.24 814.24,-56.24 814.24,-50.48 820,-44.72 825.76,-44.72 825.76,-44.72 994.24,-44.72 994.24,-44.72 1000,-44.72 1005.76,-50.48 1005.76,-56.24 1005.76,-56.24 1005.76,-67.76 1005.76,-67.76 1005.76,-73.52 1000,-79.28 994.24,-79.28" />
+<text xml:space="preserve" text-anchor="middle" x="910" y="-55.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#9d174d">client-daemon-tests</text>
+</a>
+</g>
+</g>
+
+<g id="node-codex" class="node" data-node="codex" tabindex="0" role="button" aria-label="codex：查看依赖" data-x="276.0" data-y="583" data-scope="daemon" data-scope-role="内部复用">
+<title>codex</title>
+<g id="a_node-codex"><a ns1:title="octarium-codex | crates/codex">
+<path fill="#fef3c7" stroke="#854d0e" stroke-width="1.2" d="M316.68,-434.28C316.68,-434.28 235.32,-434.28 235.32,-434.28 229.56,-434.28 223.8,-428.52 223.8,-422.76 223.8,-422.76 223.8,-411.24 223.8,-411.24 223.8,-405.48 229.56,-399.72 235.32,-399.72 235.32,-399.72 316.68,-399.72 316.68,-399.72 322.44,-399.72 328.2,-405.48 328.2,-411.24 328.2,-411.24 328.2,-422.76 328.2,-422.76 328.2,-428.52 322.44,-434.28 316.68,-434.28" />
+<text xml:space="preserve" text-anchor="middle" x="276" y="-410.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#854d0e">codex</text>
+</a>
+</g>
+</g>
+
+<g id="node-component" class="node" data-node="component" tabindex="0" role="button" aria-label="component：查看依赖" data-x="1242.6666666666667" data-y="674" data-scope="client" data-scope-role="内部复用">
+<title>component</title>
+<g id="a_node-component"><a ns1:title="octarium-component | crates/ui-component">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1284.39,-343.28C1284.39,-343.28 1200.94,-343.28 1200.94,-343.28 1195.18,-343.28 1189.42,-337.52 1189.42,-331.76 1189.42,-331.76 1189.42,-320.24 1189.42,-320.24 1189.42,-314.48 1195.18,-308.72 1200.94,-308.72 1200.94,-308.72 1284.39,-308.72 1284.39,-308.72 1290.15,-308.72 1295.91,-314.48 1295.91,-320.24 1295.91,-320.24 1295.91,-331.76 1295.91,-331.76 1295.91,-337.52 1290.15,-343.28 1284.39,-343.28" />
+<text xml:space="preserve" text-anchor="middle" x="1242.67" y="-319.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">component</text>
+</a>
+</g>
+</g>
+
+<g id="node-daemon" class="node" data-node="daemon" tabindex="0" role="button" aria-label="daemon：查看依赖" data-x="189.33333333333334" data-y="128" data-scope="daemon" data-scope-role="入口">
+<title>daemon</title>
+<g id="a_node-daemon"><a ns1:title="octarium-daemon | apps/octarium-daemon">
+<path fill="#dbeafe" stroke="#1e40af" stroke-width="1.2" d="M230.01,-889.28C230.01,-889.28 148.65,-889.28 148.65,-889.28 142.89,-889.28 137.13,-883.52 137.13,-877.76 137.13,-877.76 137.13,-866.24 137.13,-866.24 137.13,-860.48 142.89,-854.72 148.65,-854.72 148.65,-854.72 230.01,-854.72 230.01,-854.72 235.77,-854.72 241.53,-860.48 241.53,-866.24 241.53,-866.24 241.53,-877.76 241.53,-877.76 241.53,-883.52 235.77,-889.28 230.01,-889.28" />
+<text xml:space="preserve" text-anchor="middle" x="189.33" y="-865.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#1e40af">daemon</text>
+</a>
+</g>
+</g>
+
+<g id="node-daemon-manager" class="node" data-node="daemon-manager" tabindex="0" role="button" aria-label="daemon-manager：查看依赖" data-x="784.0" data-y="128" data-scope="共享" data-scope-role="跨端共享">
+<title>daemon-manager</title>
+<g id="a_node-daemon-manager"><a ns1:title="octarium-daemon-manager | crates/daemon-manager">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M846.96,-889.28C846.96,-889.28 721.04,-889.28 721.04,-889.28 715.28,-889.28 709.52,-883.52 709.52,-877.76 709.52,-877.76 709.52,-866.24 709.52,-866.24 709.52,-860.48 715.28,-854.72 721.04,-854.72 721.04,-854.72 846.96,-854.72 846.96,-854.72 852.72,-854.72 858.48,-860.48 858.48,-866.24 858.48,-866.24 858.48,-877.76 858.48,-877.76 858.48,-883.52 852.72,-889.28 846.96,-889.28" />
+<text xml:space="preserve" text-anchor="middle" x="784" y="-865.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">daemon-manager</text>
+</a>
+</g>
+</g>
+
+<g id="node-domain" class="node" data-node="domain" tabindex="0" role="button" aria-label="domain：查看依赖" data-x="784.0" data-y="583" data-scope="共享" data-scope-role="跨端共享">
+<title>domain</title>
+<g id="a_node-domain"><a ns1:title="octarium-domain | crates/domain">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M824.68,-434.28C824.68,-434.28 743.32,-434.28 743.32,-434.28 737.56,-434.28 731.8,-428.52 731.8,-422.76 731.8,-422.76 731.8,-411.24 731.8,-411.24 731.8,-405.48 737.56,-399.72 743.32,-399.72 743.32,-399.72 824.68,-399.72 824.68,-399.72 830.44,-399.72 836.2,-405.48 836.2,-411.24 836.2,-411.24 836.2,-422.76 836.2,-422.76 836.2,-428.52 830.44,-434.28 824.68,-434.28" />
+<text xml:space="preserve" text-anchor="middle" x="784" y="-410.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">domain</text>
+</a>
+</g>
+</g>
+
+<g id="node-git" class="node" data-node="git" tabindex="0" role="button" aria-label="git：查看依赖" data-x="189.33333333333334" data-y="674" data-scope="daemon" data-scope-role="内部复用">
+<title>git</title>
+<g id="a_node-git"><a ns1:title="octarium-git | crates/git">
+<path fill="#ede9fe" stroke="#5b21b6" stroke-width="1.2" d="M230.01,-343.28C230.01,-343.28 148.65,-343.28 148.65,-343.28 142.89,-343.28 137.13,-337.52 137.13,-331.76 137.13,-331.76 137.13,-320.24 137.13,-320.24 137.13,-314.48 142.89,-308.72 148.65,-308.72 148.65,-308.72 230.01,-308.72 230.01,-308.72 235.77,-308.72 241.53,-314.48 241.53,-320.24 241.53,-320.24 241.53,-331.76 241.53,-331.76 241.53,-337.52 235.77,-343.28 230.01,-343.28" />
+<text xml:space="preserve" text-anchor="middle" x="189.33" y="-319.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#5b21b6">git</text>
+</a>
+</g>
+</g>
+
+<g id="node-host" class="node" data-node="host" tabindex="0" role="button" aria-label="host：查看依赖" data-x="276.0" data-y="219" data-scope="daemon" data-scope-role="内部复用">
+<title>host</title>
+<g id="a_node-host"><a ns1:title="octarium-host | crates/host">
+<path fill="#ede9fe" stroke="#5b21b6" stroke-width="1.2" d="M316.68,-798.28C316.68,-798.28 235.32,-798.28 235.32,-798.28 229.56,-798.28 223.8,-792.52 223.8,-786.76 223.8,-786.76 223.8,-775.24 223.8,-775.24 223.8,-769.48 229.56,-763.72 235.32,-763.72 235.32,-763.72 316.68,-763.72 316.68,-763.72 322.44,-763.72 328.2,-769.48 328.2,-775.24 328.2,-775.24 328.2,-786.76 328.2,-786.76 328.2,-792.52 322.44,-798.28 316.68,-798.28" />
+<text xml:space="preserve" text-anchor="middle" x="276" y="-774.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#5b21b6">host</text>
+</a>
+</g>
+</g>
+
+<g id="node-i18n" class="node" data-node="i18n" tabindex="0" role="button" aria-label="i18n：查看依赖" data-x="1453.3333333333333" data-y="674" data-scope="client" data-scope-role="内部复用">
+<title>i18n</title>
+<g id="a_node-i18n"><a ns1:title="octarium-i18n | crates/i18n">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M1494.01,-343.28C1494.01,-343.28 1412.65,-343.28 1412.65,-343.28 1406.89,-343.28 1401.13,-337.52 1401.13,-331.76 1401.13,-331.76 1401.13,-320.24 1401.13,-320.24 1401.13,-314.48 1406.89,-308.72 1412.65,-308.72 1412.65,-308.72 1494.01,-308.72 1494.01,-308.72 1499.77,-308.72 1505.53,-314.48 1505.53,-320.24 1505.53,-320.24 1505.53,-331.76 1505.53,-331.76 1505.53,-337.52 1499.77,-343.28 1494.01,-343.28" />
+<text xml:space="preserve" text-anchor="middle" x="1453.33" y="-319.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">i18n</text>
+</a>
+</g>
+</g>
+
+<g id="node-logging" class="node" data-node="logging" tabindex="0" role="button" aria-label="logging：查看依赖" data-x="861.3333333333333" data-y="674" data-scope="共享" data-scope-role="跨端共享">
+<title>logging</title>
+<g id="a_node-logging"><a ns1:title="octarium-logging | crates/logging">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M902.01,-343.28C902.01,-343.28 820.65,-343.28 820.65,-343.28 814.89,-343.28 809.13,-337.52 809.13,-331.76 809.13,-331.76 809.13,-320.24 809.13,-320.24 809.13,-314.48 814.89,-308.72 820.65,-308.72 820.65,-308.72 902.01,-308.72 902.01,-308.72 907.77,-308.72 913.53,-314.48 913.53,-320.24 913.53,-320.24 913.53,-331.76 913.53,-331.76 913.53,-337.52 907.77,-343.28 902.01,-343.28" />
+<text xml:space="preserve" text-anchor="middle" x="861.33" y="-319.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">logging</text>
+</a>
+</g>
+</g>
+
+<g id="node-paths" class="node" data-node="paths" tabindex="0" role="button" aria-label="paths：查看依赖" data-x="706.6666666666666" data-y="674" data-scope="共享" data-scope-role="跨端共享">
+<title>paths</title>
+<g id="a_node-paths"><a ns1:title="octarium-paths | crates/paths">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M747.35,-343.28C747.35,-343.28 665.99,-343.28 665.99,-343.28 660.23,-343.28 654.47,-337.52 654.47,-331.76 654.47,-331.76 654.47,-320.24 654.47,-320.24 654.47,-314.48 660.23,-308.72 665.99,-308.72 665.99,-308.72 747.35,-308.72 747.35,-308.72 753.11,-308.72 758.87,-314.48 758.87,-320.24 758.87,-320.24 758.87,-331.76 758.87,-331.76 758.87,-337.52 753.11,-343.28 747.35,-343.28" />
+<text xml:space="preserve" text-anchor="middle" x="706.67" y="-319.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">paths</text>
+</a>
+</g>
+</g>
+
+<g id="node-pi" class="node" data-node="pi" tabindex="0" role="button" aria-label="pi：查看依赖" data-x="146.0" data-y="583" data-scope="daemon" data-scope-role="内部复用">
+<title>pi</title>
+<g id="a_node-pi"><a ns1:title="octarium-pi | crates/pi">
+<path fill="#fef3c7" stroke="#854d0e" stroke-width="1.2" d="M186.68,-434.28C186.68,-434.28 105.32,-434.28 105.32,-434.28 99.56,-434.28 93.8,-428.52 93.8,-422.76 93.8,-422.76 93.8,-411.24 93.8,-411.24 93.8,-405.48 99.56,-399.72 105.32,-399.72 105.32,-399.72 186.68,-399.72 186.68,-399.72 192.44,-399.72 198.2,-405.48 198.2,-411.24 198.2,-411.24 198.2,-422.76 198.2,-422.76 198.2,-428.52 192.44,-434.28 186.68,-434.28" />
+<text xml:space="preserve" text-anchor="middle" x="146" y="-410.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#854d0e">pi</text>
+</a>
+</g>
+</g>
+
+<g id="node-protocol" class="node" data-node="protocol" tabindex="0" role="button" aria-label="protocol：查看依赖" data-x="784.0" data-y="310" data-scope="共享" data-scope-role="跨端共享">
+<title>protocol</title>
+<g id="a_node-protocol"><a ns1:title="octarium-protocol | crates/protocol">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M824.68,-707.28C824.68,-707.28 743.32,-707.28 743.32,-707.28 737.56,-707.28 731.8,-701.52 731.8,-695.76 731.8,-695.76 731.8,-684.24 731.8,-684.24 731.8,-678.48 737.56,-672.72 743.32,-672.72 743.32,-672.72 824.68,-672.72 824.68,-672.72 830.44,-672.72 836.2,-678.48 836.2,-684.24 836.2,-684.24 836.2,-695.76 836.2,-695.76 836.2,-701.52 830.44,-707.28 824.68,-707.28" />
+<text xml:space="preserve" text-anchor="middle" x="784" y="-683.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">protocol</text>
+</a>
+</g>
+</g>
+
+<g id="node-service" class="node" data-node="service" tabindex="0" role="button" aria-label="service：查看依赖" data-x="276.0" data-y="310" data-scope="daemon" data-scope-role="内部复用">
+<title>service</title>
+<g id="a_node-service"><a ns1:title="octarium-service | crates/service">
+<path fill="#ede9fe" stroke="#5b21b6" stroke-width="1.2" d="M316.68,-707.28C316.68,-707.28 235.32,-707.28 235.32,-707.28 229.56,-707.28 223.8,-701.52 223.8,-695.76 223.8,-695.76 223.8,-684.24 223.8,-684.24 223.8,-678.48 229.56,-672.72 235.32,-672.72 235.32,-672.72 316.68,-672.72 316.68,-672.72 322.44,-672.72 328.2,-678.48 328.2,-684.24 328.2,-684.24 328.2,-695.76 328.2,-695.76 328.2,-701.52 322.44,-707.28 316.68,-707.28" />
+<text xml:space="preserve" text-anchor="middle" x="276" y="-683.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#5b21b6">service</text>
+</a>
+</g>
+</g>
+
+<g id="node-sessions" class="node" data-node="sessions" tabindex="0" role="button" aria-label="sessions：查看依赖" data-x="276.0" data-y="401" data-scope="daemon" data-scope-role="内部复用">
+<title>sessions</title>
+<g id="a_node-sessions"><a ns1:title="octarium-sessions | crates/sessions">
+<path fill="#ede9fe" stroke="#5b21b6" stroke-width="1.2" d="M316.68,-616.28C316.68,-616.28 235.32,-616.28 235.32,-616.28 229.56,-616.28 223.8,-610.52 223.8,-604.76 223.8,-604.76 223.8,-593.24 223.8,-593.24 223.8,-587.48 229.56,-581.72 235.32,-581.72 235.32,-581.72 316.68,-581.72 316.68,-581.72 322.44,-581.72 328.2,-587.48 328.2,-593.24 328.2,-593.24 328.2,-604.76 328.2,-604.76 328.2,-610.52 322.44,-616.28 316.68,-616.28" />
+<text xml:space="preserve" text-anchor="middle" x="276" y="-592.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#5b21b6">sessions</text>
+</a>
+</g>
+</g>
+
+<g id="node-store" class="node" data-node="store" tabindex="0" role="button" aria-label="store：查看依赖" data-x="861.3333333333333" data-y="401" data-scope="共享" data-scope-role="跨端共享">
+<title>store</title>
+<g id="a_node-store"><a ns1:title="octarium-store | crates/store">
+<path fill="#ede9fe" stroke="#5b21b6" stroke-width="1.2" d="M902.01,-616.28C902.01,-616.28 820.65,-616.28 820.65,-616.28 814.89,-616.28 809.13,-610.52 809.13,-604.76 809.13,-604.76 809.13,-593.24 809.13,-593.24 809.13,-587.48 814.89,-581.72 820.65,-581.72 820.65,-581.72 902.01,-581.72 902.01,-581.72 907.77,-581.72 913.53,-587.48 913.53,-593.24 913.53,-593.24 913.53,-604.76 913.53,-604.76 913.53,-610.52 907.77,-616.28 902.01,-616.28" />
+<text xml:space="preserve" text-anchor="middle" x="861.33" y="-592.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#5b21b6">store</text>
+</a>
+</g>
+</g>
+
+<g id="node-supervisor" class="node" data-node="supervisor" tabindex="0" role="button" aria-label="supervisor：查看依赖" data-x="362.6666666666667" data-y="128" data-scope="daemon" data-scope-role="入口">
+<title>supervisor</title>
+<g id="a_node-supervisor"><a ns1:title="octarium-supervisor | apps/octarium-supervisor">
+<path fill="#dbeafe" stroke="#1e40af" stroke-width="1.2" d="M408.64,-889.28C408.64,-889.28 316.69,-889.28 316.69,-889.28 310.93,-889.28 305.17,-883.52 305.17,-877.76 305.17,-877.76 305.17,-866.24 305.17,-866.24 305.17,-860.48 310.93,-854.72 316.69,-854.72 316.69,-854.72 408.64,-854.72 408.64,-854.72 414.4,-854.72 420.16,-860.48 420.16,-866.24 420.16,-866.24 420.16,-877.76 420.16,-877.76 420.16,-883.52 414.4,-889.28 408.64,-889.28" />
+<text xml:space="preserve" text-anchor="middle" x="362.67" y="-865.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#1e40af">supervisor</text>
+</a>
+</g>
+</g>
+
+<g id="node-telemetry" class="node" data-node="telemetry" tabindex="0" role="button" aria-label="telemetry：查看依赖" data-x="362.6666666666667" data-y="674" data-scope="daemon" data-scope-role="内部复用">
+<title>telemetry</title>
+<g id="a_node-telemetry"><a ns1:title="octarium-telemetry | crates/telemetry">
+<path fill="#ede9fe" stroke="#5b21b6" stroke-width="1.2" d="M404.39,-343.28C404.39,-343.28 320.94,-343.28 320.94,-343.28 315.18,-343.28 309.42,-337.52 309.42,-331.76 309.42,-331.76 309.42,-320.24 309.42,-320.24 309.42,-314.48 315.18,-308.72 320.94,-308.72 320.94,-308.72 404.39,-308.72 404.39,-308.72 410.15,-308.72 415.91,-314.48 415.91,-320.24 415.91,-320.24 415.91,-331.76 415.91,-331.76 415.91,-337.52 410.15,-343.28 404.39,-343.28" />
+<text xml:space="preserve" text-anchor="middle" x="362.67" y="-319.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#5b21b6">telemetry</text>
+</a>
+</g>
+</g>
+
+<g id="node-terminal-agents" class="node" data-node="terminal-agents" tabindex="0" role="button" aria-label="terminal-agents：查看依赖" data-x="362.6666666666667" data-y="492" data-scope="daemon" data-scope-role="内部复用">
+<title>terminal-agents</title>
+<g id="a_node-terminal-agents"><a ns1:title="octarium-terminal-agents | crates/terminal-agents">
+<path fill="#fef3c7" stroke="#854d0e" stroke-width="1.2" d="M429.91,-525.28C429.91,-525.28 295.42,-525.28 295.42,-525.28 289.66,-525.28 283.9,-519.52 283.9,-513.76 283.9,-513.76 283.9,-502.24 283.9,-502.24 283.9,-496.48 289.66,-490.72 295.42,-490.72 295.42,-490.72 429.91,-490.72 429.91,-490.72 435.67,-490.72 441.43,-496.48 441.43,-502.24 441.43,-502.24 441.43,-513.76 441.43,-513.76 441.43,-519.52 435.67,-525.28 429.91,-525.28" />
+<text xml:space="preserve" text-anchor="middle" x="362.67" y="-501.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#854d0e">terminal-agents</text>
+</a>
+</g>
+</g>
+
+<g id="node-test-support" class="node" data-node="test-support" tabindex="0" role="button" aria-label="test-support：查看依赖" data-x="1210" data-y="938" data-scope="公共测试" data-scope-role="跨端测试">
+<title>test-support</title>
+<g id="a_node-test-support"><a ns1:title="octarium-test-support | crates/test-support">
+<path fill="#fce7f3" stroke="#9d174d" stroke-width="1.2" d="M1264.47,-79.28C1264.47,-79.28 1155.53,-79.28 1155.53,-79.28 1149.77,-79.28 1144.01,-73.52 1144.01,-67.76 1144.01,-67.76 1144.01,-56.24 1144.01,-56.24 1144.01,-50.48 1149.77,-44.72 1155.53,-44.72 1155.53,-44.72 1264.47,-44.72 1264.47,-44.72 1270.23,-44.72 1275.99,-50.48 1275.99,-56.24 1275.99,-56.24 1275.99,-67.76 1275.99,-67.76 1275.99,-73.52 1270.23,-79.28 1264.47,-79.28" />
+<text xml:space="preserve" text-anchor="middle" x="1210" y="-55.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#9d174d">test-support</text>
+</a>
+</g>
+</g>
+
+<g id="node-transport" class="node" data-node="transport" tabindex="0" role="button" aria-label="transport：查看依赖" data-x="784.0" data-y="219" data-scope="共享" data-scope-role="跨端共享">
+<title>transport</title>
+<g id="a_node-transport"><a ns1:title="octarium-transport | crates/transport">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M825.72,-798.28C825.72,-798.28 742.28,-798.28 742.28,-798.28 736.52,-798.28 730.76,-792.52 730.76,-786.76 730.76,-786.76 730.76,-775.24 730.76,-775.24 730.76,-769.48 736.52,-763.72 742.28,-763.72 742.28,-763.72 825.72,-763.72 825.72,-763.72 831.48,-763.72 837.24,-769.48 837.24,-775.24 837.24,-775.24 837.24,-786.76 837.24,-786.76 837.24,-792.52 831.48,-798.28 825.72,-798.28" />
+<text xml:space="preserve" text-anchor="middle" x="784" y="-774.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">transport</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-app" class="node" data-node="ui-app" tabindex="0" role="button" aria-label="ui-app：查看依赖" data-x="1348.0" data-y="219" data-scope="client" data-scope-role="内部复用">
+<title>ui-app</title>
+<g id="a_node-ui-app"><a ns1:title="octarium-ui-app | crates/ui-app">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1388.68,-798.28C1388.68,-798.28 1307.32,-798.28 1307.32,-798.28 1301.56,-798.28 1295.8,-792.52 1295.8,-786.76 1295.8,-786.76 1295.8,-775.24 1295.8,-775.24 1295.8,-769.48 1301.56,-763.72 1307.32,-763.72 1307.32,-763.72 1388.68,-763.72 1388.68,-763.72 1394.44,-763.72 1400.2,-769.48 1400.2,-775.24 1400.2,-775.24 1400.2,-786.76 1400.2,-786.76 1400.2,-792.52 1394.44,-798.28 1388.68,-798.28" />
+<text xml:space="preserve" text-anchor="middle" x="1348" y="-774.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-app</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-composer" class="node" data-node="ui-composer" tabindex="0" role="button" aria-label="ui-composer：查看依赖" data-x="1190.0" data-y="583" data-scope="client" data-scope-role="内部复用">
+<title>ui-composer</title>
+<g id="a_node-ui-composer"><a ns1:title="octarium-ui-composer | crates/ui-composer">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1240.22,-434.28C1240.22,-434.28 1139.78,-434.28 1139.78,-434.28 1134.02,-434.28 1128.26,-428.52 1128.26,-422.76 1128.26,-422.76 1128.26,-411.24 1128.26,-411.24 1128.26,-405.48 1134.02,-399.72 1139.78,-399.72 1139.78,-399.72 1240.22,-399.72 1240.22,-399.72 1245.98,-399.72 1251.74,-405.48 1251.74,-411.24 1251.74,-411.24 1251.74,-422.76 1251.74,-422.76 1251.74,-428.52 1245.98,-434.28 1240.22,-434.28" />
+<text xml:space="preserve" text-anchor="middle" x="1190" y="-410.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-composer</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-files" class="node" data-node="ui-files" tabindex="0" role="button" aria-label="ui-files：查看依赖" data-x="1190.0" data-y="492" data-scope="client" data-scope-role="内部复用">
+<title>ui-files</title>
+<g id="a_node-ui-files"><a ns1:title="octarium-ui-files | crates/ui-files">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1230.68,-525.28C1230.68,-525.28 1149.32,-525.28 1149.32,-525.28 1143.56,-525.28 1137.8,-519.52 1137.8,-513.76 1137.8,-513.76 1137.8,-502.24 1137.8,-502.24 1137.8,-496.48 1143.56,-490.72 1149.32,-490.72 1149.32,-490.72 1230.68,-490.72 1230.68,-490.72 1236.44,-490.72 1242.2,-496.48 1242.2,-502.24 1242.2,-502.24 1242.2,-513.76 1242.2,-513.76 1242.2,-519.52 1236.44,-525.28 1230.68,-525.28" />
+<text xml:space="preserve" text-anchor="middle" x="1190" y="-501.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-files</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-framework" class="node" data-node="ui-framework" tabindex="0" role="button" aria-label="ui-framework：查看依赖" data-x="1506.0" data-y="583" data-scope="client" data-scope-role="内部复用">
+<title>ui-framework</title>
+<g id="a_node-ui-framework"><a ns1:title="octarium-ui-framework | crates/ui-framework">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1560.47,-434.28C1560.47,-434.28 1451.53,-434.28 1451.53,-434.28 1445.77,-434.28 1440.01,-428.52 1440.01,-422.76 1440.01,-422.76 1440.01,-411.24 1440.01,-411.24 1440.01,-405.48 1445.77,-399.72 1451.53,-399.72 1451.53,-399.72 1560.47,-399.72 1560.47,-399.72 1566.23,-399.72 1571.99,-405.48 1571.99,-411.24 1571.99,-411.24 1571.99,-422.76 1571.99,-422.76 1571.99,-428.52 1566.23,-434.28 1560.47,-434.28" />
+<text xml:space="preserve" text-anchor="middle" x="1506" y="-410.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-framework</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-message" class="node" data-node="ui-message" tabindex="0" role="button" aria-label="ui-message：查看依赖" data-x="1348.0" data-y="492" data-scope="client" data-scope-role="内部复用">
+<title>ui-message</title>
+<g id="a_node-ui-message"><a ns1:title="octarium-ui-message | crates/ui-message">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1393.97,-525.28C1393.97,-525.28 1302.03,-525.28 1302.03,-525.28 1296.27,-525.28 1290.51,-519.52 1290.51,-513.76 1290.51,-513.76 1290.51,-502.24 1290.51,-502.24 1290.51,-496.48 1296.27,-490.72 1302.03,-490.72 1302.03,-490.72 1393.97,-490.72 1393.97,-490.72 1399.73,-490.72 1405.49,-496.48 1405.49,-502.24 1405.49,-502.24 1405.49,-513.76 1405.49,-513.76 1405.49,-519.52 1399.73,-525.28 1393.97,-525.28" />
+<text xml:space="preserve" text-anchor="middle" x="1348" y="-501.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-message</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-sessions" class="node" data-node="ui-sessions" tabindex="0" role="button" aria-label="ui-sessions：查看依赖" data-x="1242.6666666666667" data-y="401" data-scope="client" data-scope-role="内部复用">
+<title>ui-sessions</title>
+<g id="a_node-ui-sessions"><a ns1:title="octarium-ui-sessions | crates/ui-sessions">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1292.89,-616.28C1292.89,-616.28 1192.45,-616.28 1192.45,-616.28 1186.69,-616.28 1180.93,-610.52 1180.93,-604.76 1180.93,-604.76 1180.93,-593.24 1180.93,-593.24 1180.93,-587.48 1186.69,-581.72 1192.45,-581.72 1192.45,-581.72 1292.89,-581.72 1292.89,-581.72 1298.65,-581.72 1304.41,-587.48 1304.41,-593.24 1304.41,-593.24 1304.41,-604.76 1304.41,-604.76 1304.41,-610.52 1298.65,-616.28 1292.89,-616.28" />
+<text xml:space="preserve" text-anchor="middle" x="1242.67" y="-592.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-sessions</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-settings" class="node" data-node="ui-settings" tabindex="0" role="button" aria-label="ui-settings：查看依赖" data-x="1506.0" data-y="310" data-scope="client" data-scope-role="内部复用">
+<title>ui-settings</title>
+<g id="a_node-ui-settings"><a ns1:title="octarium-ui-settings | crates/ui-settings">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1556.22,-707.28C1556.22,-707.28 1455.78,-707.28 1455.78,-707.28 1450.02,-707.28 1444.26,-701.52 1444.26,-695.76 1444.26,-695.76 1444.26,-684.24 1444.26,-684.24 1444.26,-678.48 1450.02,-672.72 1455.78,-672.72 1455.78,-672.72 1556.22,-672.72 1556.22,-672.72 1561.98,-672.72 1567.74,-678.48 1567.74,-684.24 1567.74,-684.24 1567.74,-695.76 1567.74,-695.76 1567.74,-701.52 1561.98,-707.28 1556.22,-707.28" />
+<text xml:space="preserve" text-anchor="middle" x="1506" y="-683.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-settings</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-shell" class="node" data-node="ui-shell" tabindex="0" role="button" aria-label="ui-shell：查看依赖" data-x="1348.0" data-y="310" data-scope="client" data-scope-role="内部复用">
+<title>ui-shell</title>
+<g id="a_node-ui-shell"><a ns1:title="octarium-ui-shell | crates/ui-shell">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1388.68,-707.28C1388.68,-707.28 1307.32,-707.28 1307.32,-707.28 1301.56,-707.28 1295.8,-701.52 1295.8,-695.76 1295.8,-695.76 1295.8,-684.24 1295.8,-684.24 1295.8,-678.48 1301.56,-672.72 1307.32,-672.72 1307.32,-672.72 1388.68,-672.72 1388.68,-672.72 1394.44,-672.72 1400.2,-678.48 1400.2,-684.24 1400.2,-684.24 1400.2,-695.76 1400.2,-695.76 1400.2,-701.52 1394.44,-707.28 1388.68,-707.28" />
+<text xml:space="preserve" text-anchor="middle" x="1348" y="-683.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-shell</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-subagents" class="node" data-node="ui-subagents" tabindex="0" role="button" aria-label="ui-subagents：查看依赖" data-x="1190.0" data-y="310" data-scope="client" data-scope-role="内部复用">
+<title>ui-subagents</title>
+<g id="a_node-ui-subagents"><a ns1:title="octarium-ui-subagents | crates/ui-subagents">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1244.47,-707.28C1244.47,-707.28 1135.53,-707.28 1135.53,-707.28 1129.77,-707.28 1124.01,-701.52 1124.01,-695.76 1124.01,-695.76 1124.01,-684.24 1124.01,-684.24 1124.01,-678.48 1129.77,-672.72 1135.53,-672.72 1135.53,-672.72 1244.47,-672.72 1244.47,-672.72 1250.23,-672.72 1255.99,-678.48 1255.99,-684.24 1255.99,-684.24 1255.99,-695.76 1255.99,-695.76 1255.99,-701.52 1250.23,-707.28 1244.47,-707.28" />
+<text xml:space="preserve" text-anchor="middle" x="1190" y="-683.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-subagents</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-syntax" class="node" data-node="ui-syntax" tabindex="0" role="button" aria-label="ui-syntax：查看依赖" data-x="1453.3333333333333" data-y="765" data-scope="client" data-scope-role="内部复用">
+<title>ui-syntax</title>
+<g id="a_node-ui-syntax"><a ns1:title="octarium-ui-syntax | crates/ui-syntax">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1495.06,-252.28C1495.06,-252.28 1411.61,-252.28 1411.61,-252.28 1405.85,-252.28 1400.09,-246.52 1400.09,-240.76 1400.09,-240.76 1400.09,-229.24 1400.09,-229.24 1400.09,-223.48 1405.85,-217.72 1411.61,-217.72 1411.61,-217.72 1495.06,-217.72 1495.06,-217.72 1500.82,-217.72 1506.58,-223.48 1506.58,-229.24 1506.58,-229.24 1506.58,-240.76 1506.58,-240.76 1506.58,-246.52 1500.82,-252.28 1495.06,-252.28" />
+<text xml:space="preserve" text-anchor="middle" x="1453.33" y="-228.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-syntax</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-terminal" class="node" data-node="ui-terminal" tabindex="0" role="button" aria-label="ui-terminal：查看依赖" data-x="1506.0" data-y="492" data-scope="client" data-scope-role="内部复用">
+<title>ui-terminal</title>
+<g id="a_node-ui-terminal"><a ns1:title="octarium-ui-terminal | crates/ui-terminal">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1556.22,-525.28C1556.22,-525.28 1455.78,-525.28 1455.78,-525.28 1450.02,-525.28 1444.26,-519.52 1444.26,-513.76 1444.26,-513.76 1444.26,-502.24 1444.26,-502.24 1444.26,-496.48 1450.02,-490.72 1455.78,-490.72 1455.78,-490.72 1556.22,-490.72 1556.22,-490.72 1561.98,-490.72 1567.74,-496.48 1567.74,-502.24 1567.74,-502.24 1567.74,-513.76 1567.74,-513.76 1567.74,-519.52 1561.98,-525.28 1556.22,-525.28" />
+<text xml:space="preserve" text-anchor="middle" x="1506" y="-501.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-terminal</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-text" class="node" data-node="ui-text" tabindex="0" role="button" aria-label="ui-text：查看依赖" data-x="1348.0" data-y="583" data-scope="client" data-scope-role="内部复用">
+<title>ui-text</title>
+<g id="a_node-ui-text"><a ns1:title="octarium-ui-text | crates/ui-text">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1388.68,-434.28C1388.68,-434.28 1307.32,-434.28 1307.32,-434.28 1301.56,-434.28 1295.8,-428.52 1295.8,-422.76 1295.8,-422.76 1295.8,-411.24 1295.8,-411.24 1295.8,-405.48 1301.56,-399.72 1307.32,-399.72 1307.32,-399.72 1388.68,-399.72 1388.68,-399.72 1394.44,-399.72 1400.2,-405.48 1400.2,-411.24 1400.2,-411.24 1400.2,-422.76 1400.2,-422.76 1400.2,-428.52 1394.44,-434.28 1388.68,-434.28" />
+<text xml:space="preserve" text-anchor="middle" x="1348" y="-410.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-text</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-theme" class="node" data-node="ui-theme" tabindex="0" role="button" aria-label="ui-theme：查看依赖" data-x="1242.6666666666667" data-y="765" data-scope="client" data-scope-role="内部复用">
+<title>ui-theme</title>
+<g id="a_node-ui-theme"><a ns1:title="octarium-ui-theme | crates/ui-theme">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1283.35,-252.28C1283.35,-252.28 1201.99,-252.28 1201.99,-252.28 1196.23,-252.28 1190.47,-246.52 1190.47,-240.76 1190.47,-240.76 1190.47,-229.24 1190.47,-229.24 1190.47,-223.48 1196.23,-217.72 1201.99,-217.72 1201.99,-217.72 1283.35,-217.72 1283.35,-217.72 1289.11,-217.72 1294.87,-223.48 1294.87,-229.24 1294.87,-229.24 1294.87,-240.76 1294.87,-240.76 1294.87,-246.52 1289.11,-252.28 1283.35,-252.28" />
+<text xml:space="preserve" text-anchor="middle" x="1242.67" y="-228.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-theme</text>
+</a>
+</g>
+</g>
+
+<g id="node-ui-workspace" class="node" data-node="ui-workspace" tabindex="0" role="button" aria-label="ui-workspace：查看依赖" data-x="1453.3333333333333" data-y="401" data-scope="client" data-scope-role="内部复用">
+<title>ui-workspace</title>
+<g id="a_node-ui-workspace"><a ns1:title="octarium-ui-workspace | crates/ui-workspace">
+<path fill="#dcfce7" stroke="#166534" stroke-width="1.2" d="M1507.8,-616.28C1507.8,-616.28 1398.87,-616.28 1398.87,-616.28 1393.11,-616.28 1387.35,-610.52 1387.35,-604.76 1387.35,-604.76 1387.35,-593.24 1387.35,-593.24 1387.35,-587.48 1393.11,-581.72 1398.87,-581.72 1398.87,-581.72 1507.8,-581.72 1507.8,-581.72 1513.56,-581.72 1519.32,-587.48 1519.32,-593.24 1519.32,-593.24 1519.32,-604.76 1519.32,-604.76 1519.32,-610.52 1513.56,-616.28 1507.8,-616.28" />
+<text xml:space="preserve" text-anchor="middle" x="1453.33" y="-592.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#166534">ui-workspace</text>
+</a>
+</g>
+</g>
+
+<g id="node-wire" class="node" data-node="wire" tabindex="0" role="button" aria-label="wire：查看依赖" data-x="706.6666666666666" data-y="401" data-scope="共享" data-scope-role="跨端共享">
+<title>wire</title>
+<g id="a_node-wire"><a ns1:title="octarium-wire | crates/wire">
+<path fill="#f1f5f9" stroke="#334155" stroke-width="1.2" d="M747.35,-616.28C747.35,-616.28 665.99,-616.28 665.99,-616.28 660.23,-616.28 654.47,-610.52 654.47,-604.76 654.47,-604.76 654.47,-593.24 654.47,-593.24 654.47,-587.48 660.23,-581.72 665.99,-581.72 665.99,-581.72 747.35,-581.72 747.35,-581.72 753.11,-581.72 758.87,-587.48 758.87,-593.24 758.87,-593.24 758.87,-604.76 758.87,-604.76 758.87,-610.52 753.11,-616.28 747.35,-616.28" />
+<text xml:space="preserve" text-anchor="middle" x="706.67" y="-592.05" font-family="Helvetica,sans-Serif" font-size="16.00" fill="#334155">wire</text>
+</a>
+</g>
+</g>
+
+
+</g>
+</svg>

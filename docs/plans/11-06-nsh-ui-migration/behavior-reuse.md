@@ -4,6 +4,8 @@
 关闭准备、恢复消费权、权限 consumer 与客户端状态分别归属；Backend 前置切片完成不代表 T01–T10 提取完成。
 主工作树正在远程重构，实施前重新核对符号和测试。
 路径中的 `crates/`、`apps/` 均相对仓库根目录。
+[2026-11-08 回归证据](behavior-evidence-2026-11-08.md) 已将 T01–T10 绑定到实际通过的 22 项代表性测试，
+并列出原生／NSH 缺口；这不是完整覆盖率，也不改变下列待迁移约束。
 
 ## 1. 分层与复用位置
 
@@ -197,7 +199,7 @@ Shift bypass、resize 和 Unicode 宽度必须回归。shutdown request 不等�
 
 ## T10. RemoteBackend、离线与移动生命周期
 
-**当前已有**：`apps/octarium-client/src/backend.rs::RemoteBackend`／RemoteWorkspace；
+**当前已有**：`apps/octarium-client/src/ipc/backend.rs::RemoteBackend`／RemoteWorkspace；
 当前 client 支持 command／query／snapshot／events／cancel／permission 和 typed subagent 适配。
 本机 owner-only socket／token、bounded pending、请求 origin + protocol ID 匹配已有实现依据。
 不是“从零补 RemoteBackend”，也不等于公网或浏览器链路已交付。

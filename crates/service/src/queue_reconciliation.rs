@@ -69,13 +69,20 @@ struct Reservation {
     /// Once Some, this batch cannot be extended or replaced.
     late: Option<Vec<QueuePayload>>,
     physical: Option<PhysicalPhase>,
+    claim: Option<(octarium_api::QueueRecoveryOwner, RequestId)>,
+}
+
+struct Acknowledged {
+    transfer: RecoveryOwner,
+    consumer: octarium_api::QueueRecoveryOwner,
+    claim: RequestId,
 }
 
 #[derive(Default)]
 pub(super) struct ReconciliationLedger {
     entries: HashMap<RecoveryOwner, Reservation>,
     bytes: usize,
-    acknowledged: VecDeque<RecoveryOwner>,
+    acknowledged: VecDeque<Acknowledged>,
 }
 
 impl ReconciliationLedger {
@@ -90,7 +97,9 @@ impl ReconciliationLedger {
             .lease
             .service
             .validate_workspace(&owner.lease.session.workspace)?;
-        if self.entries.contains_key(&owner) || self.acknowledged.contains(&owner) {
+        if self.entries.contains_key(&owner)
+            || self.acknowledged.iter().any(|ack| ack.transfer == owner)
+        {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
                 "queue recovery identity reused",
@@ -157,6 +166,7 @@ impl ReconciliationLedger {
                 returned: Vec::new(),
                 late: None,
                 physical: None,
+                claim: None,
             },
         );
         Ok(())
@@ -499,9 +509,66 @@ impl ReconciliationLedger {
         self.entries.get(owner).map(|entry| entry.deadline)
     }
 
-    pub fn acknowledge(&mut self, owner: &RecoveryOwner) -> Result<(), BackendError> {
-        if self.acknowledged.contains(owner) {
-            return Ok(());
+    /// Repeating a claim from the same live consumer returns the original
+    /// token, including when its first response was lost.
+    pub fn claim(
+        &mut self,
+        owner: &RecoveryOwner,
+        consumer: &octarium_api::QueueRecoveryOwner,
+        request: &RequestId,
+    ) -> Result<RequestId, BackendError> {
+        let entry = self.entries.get_mut(owner).ok_or_else(|| {
+            BackendError::new(ErrorCode::NotFound, "queue recovery record missing")
+        })?;
+        if entry.physical.is_some() || entry.late.is_none() {
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "queue effect remains unresolved",
+            ));
+        }
+        if let Some((current, token)) = &entry.claim {
+            if current.same_owner(consumer) {
+                return Ok(token.clone());
+            }
+            return Err(BackendError::new(
+                ErrorCode::Busy,
+                "queue recovery is claimed",
+            ));
+        }
+        entry.claim = Some((consumer.clone(), request.clone()));
+        Ok(request.clone())
+    }
+
+    pub fn reclaim_withdrawn(&mut self) -> bool {
+        let mut changed = false;
+        for entry in self.entries.values_mut() {
+            if entry
+                .claim
+                .as_ref()
+                .is_some_and(|(owner, _)| owner.is_revoked())
+            {
+                entry.claim = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn acknowledge(
+        &mut self,
+        owner: &RecoveryOwner,
+        consumer: &octarium_api::QueueRecoveryOwner,
+        claim: &RequestId,
+    ) -> Result<(), BackendError> {
+        if let Some(ack) = self.acknowledged.iter().find(|ack| ack.transfer == *owner) {
+            return if ack.consumer.same_owner(consumer) && ack.claim == *claim {
+                Ok(())
+            } else {
+                Err(BackendError::new(
+                    ErrorCode::Denied,
+                    "queue recovery acknowledgement does not match claim",
+                ))
+            };
         }
         let entry = self.entries.get(owner).ok_or_else(|| {
             BackendError::new(ErrorCode::NotFound, "queue recovery record missing")
@@ -512,9 +579,23 @@ impl ReconciliationLedger {
                 "queue effect remains unresolved",
             ));
         }
+        if !entry
+            .claim
+            .as_ref()
+            .is_some_and(|(current, token)| current.same_owner(consumer) && token == claim)
+        {
+            return Err(BackendError::new(
+                ErrorCode::Denied,
+                "queue recovery acknowledgement does not match claim",
+            ));
+        }
         let entry = self.entries.remove(owner).expect("validated record");
         self.bytes -= entry.bytes;
-        self.acknowledged.push_back(owner.clone());
+        self.acknowledged.push_back(Acknowledged {
+            transfer: owner.clone(),
+            consumer: consumer.clone(),
+            claim: claim.clone(),
+        });
         if self.acknowledged.len() > MAX_ACKNOWLEDGED {
             self.acknowledged.pop_front();
         }

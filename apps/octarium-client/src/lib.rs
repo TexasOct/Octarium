@@ -14,8 +14,8 @@
 //!   and after they leave it.
 mod ipc;
 
-// UI modules live in the client. The daemon uses the connection library with
-// default features disabled, so headless tests never pull in GPUI.
+// UI modules live in the client. The independent integration suite disables
+// default features for headless client controls; neither app imports the other.
 #[cfg(feature = "ui")]
 pub mod app;
 #[cfg(feature = "ui")]
@@ -45,7 +45,5 @@ pub use loader::{capture::dock_to_gpui, discovery};
 pub use logging as logging_lifetime;
 #[cfg(feature = "ui")]
 pub use windows as native;
-#[cfg(feature = "legacy-test-support")]
-pub use workspaces::LocalTerminalFactory;
 #[cfg(feature = "ui")]
 pub use workspaces::{LocalTerminalRuntime, ScopedTerminalFactory};

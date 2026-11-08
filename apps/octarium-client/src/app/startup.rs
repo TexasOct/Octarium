@@ -1,26 +1,16 @@
 //! Background startup retains rollback input and the activated writer pair.
 mod remote;
 mod request_wait;
-pub use remote::RemoteStartup;
-#[cfg(feature = "legacy-test-support")]
-mod legacy;
 use std::time::{Duration, Instant};
 
-#[cfg(all(test, feature = "legacy-test-support"))]
-use legacy::available_session_id;
-#[cfg(feature = "legacy-test-support")]
-pub use legacy::{LocalStartup, LocalStartupRecovery};
 use octarium_store::persistence::*;
 use octarium_ui_app::ports::{StartupResources, StartupScope};
+pub use remote::RemoteStartup;
 
 use crate::{app::persistence::LocalClientWriter, workspaces::LocalWorkspaces};
 
 pub struct StartupWriters {
-    #[cfg(feature = "legacy-test-support")]
-    activated_store: Option<(SplitStorePaths, String)>,
     pub(crate) metadata: UiStateV3,
-    #[cfg(feature = "legacy-test-support")]
-    layout_authority: Option<(SplitStorePaths, String)>,
     backend_id: Option<octarium_api::BackendId>,
     pub legacy: Option<LocalClientWriter>,
     pub activated: Option<ClientPreferenceCoordinator>,
@@ -56,10 +46,7 @@ impl StartupWriters {
         if owner.0.remote_client().is_some() {
             return remote::register_session(owner, key);
         }
-        #[cfg(not(feature = "legacy-test-support"))]
-        return Err("daemon workspace observation is unavailable".into());
-        #[cfg(feature = "legacy-test-support")]
-        self.register_local_session(owner, token, _occupied_catalog_ids)
+        Err("daemon workspace observation is unavailable".into())
     }
     pub fn retire_close_writers(
         self,
@@ -201,6 +188,42 @@ impl octarium_ui_app::client::SessionRegistration for NativeStartupResources {
         _occupied: &[octarium_domain::SessionId],
         initial: Option<octarium_api::commands::SessionInitialState>,
     ) -> Result<octarium_ui_app::client::SessionRegistrationRead, String> {
+        self.begin_register_command(
+            workspace,
+            octarium_api::Command::CreateSessionInitialized {
+                workspace: workspace.clone(),
+                initial: initial.unwrap_or_default(),
+            },
+        )
+    }
+    fn begin_register_agent_session(
+        &mut self,
+        workspace: &octarium_api::WorkspaceKey,
+        _occupied: &[octarium_domain::SessionId],
+        agent: String,
+    ) -> Result<octarium_ui_app::client::SessionRegistrationRead, String> {
+        self.begin_register_command(
+            workspace,
+            octarium_api::Command::CreateSessionWithProjectAgent {
+                workspace: workspace.clone(),
+                agent,
+            },
+        )
+    }
+    fn register_new_session(
+        &mut self,
+        workspace: &octarium_api::WorkspaceKey,
+        occupied: &[octarium_domain::SessionId],
+    ) -> Result<octarium_domain::SessionSummary, String> {
+        NativeStartupResources::register_new_session(self, workspace, occupied)
+    }
+}
+impl NativeStartupResources {
+    fn begin_register_command(
+        &self,
+        workspace: &octarium_api::WorkspaceKey,
+        command: octarium_api::Command,
+    ) -> Result<octarium_ui_app::client::SessionRegistrationRead, String> {
         let scope = self
             .0
             .selected
@@ -220,10 +243,6 @@ impl octarium_ui_app::client::SessionRegistration for NativeStartupResources {
             .map_err(|error| error.to_string())?;
         let workspace = workspace.clone();
         let service = backend.identity();
-        let command = octarium_api::Command::CreateSessionInitialized {
-            workspace: workspace.clone(),
-            initial: initial.unwrap_or_default(),
-        };
         Ok(Box::pin(async move {
             let handle = backend
                 .command(command)
@@ -264,15 +283,6 @@ impl octarium_ui_app::client::SessionRegistration for NativeStartupResources {
             }
         }))
     }
-    fn register_new_session(
-        &mut self,
-        workspace: &octarium_api::WorkspaceKey,
-        occupied: &[octarium_domain::SessionId],
-    ) -> Result<octarium_domain::SessionSummary, String> {
-        NativeStartupResources::register_new_session(self, workspace, occupied)
-    }
-}
-impl NativeStartupResources {
     pub fn new(resources: LocalStartupResources) -> Self {
         let mut native = Self(resources, None, None);
         match native.selected_descriptor() {
@@ -371,10 +381,6 @@ impl octarium_ui_app::client::WorkspaceCaptureWriter for StartupWriters {
         if self.backend_id.is_none() || self.activated.is_none() {
             return Err("activated workspace layout owner is unavailable".into());
         }
-        #[cfg(feature = "legacy-test-support")]
-        if self.legacy.is_some() && self.layout_authority.is_none() {
-            return Err("activated workspace layout owner is unavailable".into());
-        }
         let snapshot = crate::loader::capture::capture(&self.metadata, capture)?;
         let owned = self
             .metadata
@@ -466,6 +472,3 @@ impl octarium_ui_app::client::ClientPreferencesWriter for StartupWriters {
         Ok(revision)
     }
 }
-
-#[cfg(all(test, feature = "legacy-test-support"))]
-mod tests;

@@ -101,27 +101,7 @@ impl crate::app::startup::NativeStartupResources {
                 delivery: self.0.metadata.file_delivery.clone(),
             });
         }
-        #[cfg(not(feature = "legacy-test-support"))]
-        return Err("daemon file observation is unavailable".into());
-        #[cfg(feature = "legacy-test-support")]
-        {
-            let service = self
-                .0
-                .metadata
-                .file_service
-                .as_ref()
-                .ok_or("Original workspace file service is unavailable")?;
-            if service.root() != scope.workspace_root
-                || service.workspace_id().map_err(|error| error.to_string())? != workspace.workspace
-            {
-                return Err("workspace file service disagrees with current scope".into());
-            }
-            Ok(LocalFileFactory {
-                service: service.clone().into(),
-                drafts: self.0.drafts.clone(),
-                delivery: self.0.metadata.file_delivery.clone(),
-            })
-        }
+        Err("daemon file observation is unavailable".into())
     }
 }
 struct Resolve(EditorExecutor, FileOpenRequest);

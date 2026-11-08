@@ -277,6 +277,31 @@ impl AgentDirectory {
             .insert(id.clone(), key.clone());
         Ok(key)
     }
+    /// Atomically creates a new immutable owner and selects its project default.
+    /// Unlike `bind_selected`, this requires a durable scoped registry.
+    pub fn bind_new_with_project_agent(
+        &self,
+        id: &SessionId,
+        agent: &str,
+    ) -> Result<AgentKey, BackendError> {
+        let selected = self.candidate_key(id, Some(agent))?;
+        let (registry, workspace) = self.scope.as_ref().ok_or_else(|| {
+            BackendError::new(
+                ErrorCode::Unsupported,
+                "atomic project agent creation unavailable",
+            )
+        })?;
+        let (agent, _) = registry.bind_new_session_with_project_agent(
+            &workspace.workspace,
+            id.clone(),
+            selected.as_str(),
+            self.legacy.as_str(),
+        )?;
+        // The scoped reader resolves committed ownership from the registry;
+        // there is no second fallible publication after the durable commit.
+        Ok(AgentKey::new(agent))
+    }
+
     pub fn key(&self, id: &SessionId) -> Result<AgentKey, BackendError> {
         if let Some((registry, workspace)) = &self.scope {
             return registry

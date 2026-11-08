@@ -11,8 +11,6 @@ pub use owner::{
     AdmissionToken as OwnerAdmissionToken, Binding as HostBinding, Owner,
 };
 pub use registry::Registry;
-#[cfg(feature = "legacy-test-support")]
-pub use terminal::LocalTerminalFactory;
 pub use terminal::{LocalTerminalRuntime, ScopedTerminalFactory};
 
 use crate::OwnerShutdownPoll;

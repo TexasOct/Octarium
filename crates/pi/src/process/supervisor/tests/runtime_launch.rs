@@ -268,7 +268,8 @@ fn shared_node_launch_uses_only_public_extension_without_source_injection() {
     let entry = directory.path().join("sdk entry.js");
     std::fs::write(
         &node,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > launch-argv\ncat > /dev/null\n",
+        // The marker must publish complete argv, not the earlier redirection open.
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > launch-argv.pending\nmv launch-argv.pending launch-argv\ncat > /dev/null\n",
     )
     .unwrap();
     std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();

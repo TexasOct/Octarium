@@ -23,6 +23,8 @@ pub const OPERATION_REQUEST_OUTCOME: &str = "request.outcome";
 pub const OPERATION_REQUEST_CANCEL: &str = "request.cancel";
 pub const OPERATION_PERMISSION_ACQUIRE: &str = "permission.acquire";
 pub const OPERATION_PERMISSION_RELEASE: &str = "permission.release";
+pub const OPERATION_RECOVERY_ACQUIRE: &str = "recovery.acquire";
+pub const OPERATION_RECOVERY_RELEASE: &str = "recovery.release";
 pub const OPERATION_REGISTRY_SNAPSHOT: &str = "registry.snapshot";
 pub const OPERATION_PROJECT_SETTINGS: &str = "project.settings";
 pub const OPERATION_PROJECT_SELECT_AGENT: &str = "project.select_agent";
@@ -123,6 +125,31 @@ pub struct WirePermissionReleaseRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WirePermissionReleased {
+    pub grant: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireRecoveryAcquireRequest {
+    #[serde(default = "current_schema")]
+    pub schema: u32,
+    pub workspace: WireWorkspaceKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireRecoveryGrant {
+    pub grant: u64,
+    pub workspace: WireWorkspaceKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireRecoveryReleaseRequest {
+    #[serde(default = "current_schema")]
+    pub schema: u32,
+    pub grant: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireRecoveryReleased {
     pub grant: u64,
 }
 
@@ -440,6 +467,8 @@ schema_checked!(
     WireRequestCancelRequest,
     WirePermissionAcquireRequest,
     WirePermissionReleaseRequest,
+    WireRecoveryAcquireRequest,
+    WireRecoveryReleaseRequest,
     WireSubscribeRequest,
     WireUnsubscribeRequest,
 );

@@ -27,6 +27,7 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | --- | --- | --- |
 | `octarium-client` | `apps/octarium-client` | `octarium-ui` binary, GPUI/window wiring, editing state and client persistence; `src/ipc` owns the typed remote backend |
 | `octarium-daemon` | `apps/octarium-daemon` | Backend storage and execution owner; product agents, filesystem/watch resources, Git and physical PTYs behind authenticated IPC |
+| `octarium-client-daemon-tests` | `crates/client-daemon-tests` | Unpublished public-seam integration suite; owns cross-boundary fixtures and app processes without app-to-app test dependencies |
 | `octarium-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
 | `octarium-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `octarium-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
@@ -39,8 +40,9 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 
 The client is the sole default member. The former desktop package and shared
 builtin-agents composition crate have been removed. Production modules follow
-their physical filenames; local in-process compatibility fixtures are excluded
-from the default client and gated by `legacy-test-support`.
+their physical filenames. Cross-boundary tests use real app processes in the
+independent `octarium-client-daemon-tests` package; client in-process execution
+fixtures have been removed.
 Preserve these commands and entry points:
 
 ```sh
@@ -184,7 +186,7 @@ cargo metadata --locked --offline --no-deps --format-version 1
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked --offline
 cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
-cargo test --workspace --all-targets --locked --offline -- --test-threads=1
+python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --locked --offline -- --test-threads=1
 cargo check -p octarium-domain -p octarium-pi -p octarium-backend -p octarium-i18n --all-targets --locked --offline
 cargo test -p octarium-domain -p octarium-pi -p octarium-backend -p octarium-i18n --all-targets --locked --offline -- --test-threads=1
 cargo tree -p octarium-domain -e normal,build,dev --locked --offline
@@ -217,5 +219,5 @@ Correct: name the file `stream_owner.rs`, or rename the module to `owner` and
 update its callers; keep `#[path]` for test modules only.
 
 Wrong: run root `cargo test` and report a workspace pass.
-Correct: use `cargo test --workspace --all-targets` with the locked/offline,
-single-owner and serialized-test flags above.
+Correct: use the artifact runner with `cargo test --workspace --all-targets`
+and the locked/offline, single-owner and serialized-test flags above.

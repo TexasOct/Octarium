@@ -38,8 +38,9 @@ stores are left intact rather than moved while another daemon may own them.
 | [src/locale.rs](src/locale.rs) | UI locale resources and selection |
 
 `ui` is the default feature. `default-features = false` builds only IPC, without
-GPUI. The daemon uses that headless library in its integration tests. Public
-connection/backend types remain re-exported from the crate root.
+GPUI. The independent client/daemon integration suite uses that headless library;
+neither application imports the other for tests. Public connection/backend types
+remain re-exported from the crate root.
 
 ## Ownership rules
 
@@ -69,6 +70,9 @@ connection/backend types remain re-exported from the crate root.
   so reconnecting or replacing a client does not turn normal initial replay into
   a permanent terminal error. An actual replay gap resets the client VT parser
   and is logged; the daemon remains the process and configuration owner.
+  A fresh/reset parser consumes the bounded `replay_prelude` before the retained
+  bytes to restore native mouse, alternate-screen and input modes at `first`.
+  Continuing parsers never apply it again; synthetic bytes do not move cursors.
 - Remote VT parser replies use a bounded worker-local buffer, drained outside the
   terminal lock between parse turns. They never consume the foreground input queue.
 
@@ -76,9 +80,10 @@ connection/backend types remain re-exported from the crate root.
 
 The default `ui` build excludes host/service/session execution, concrete agent
 adapters, installed Git execution and physical PTY dependencies. It never falls
-back to an in-process backend. `legacy-test-support` explicitly enables the old
-in-process integration fixtures; their startup, Git and physical PTY code lives
-in named `legacy`/`process_fixture` modules and is not a production launch path.
+back to an in-process backend. Cross-boundary integration tests live in the
+independent [`octarium-client-daemon-tests`](../../crates/client-daemon-tests/README.md)
+package and use the production remote startup path; the client contains no local
+startup, Git executor or physical PTY fixture implementation.
 
 Files, save conflicts, path containment, image resources and native directory
 watches belong to the daemon. The client retains editing state, drafts, display
@@ -96,6 +101,49 @@ with a backend-identity check. Original request outcomes, subscriptions and perm
 grants stay bound to their original lane. A failed operation is never resubmitted.
 There is no invisible automatic UI rebind or infinite background reconnect loop.
 
+Permission interest follows the last responding controller guard, not the socket
+or backend object's lifetime. Foreground clients retain the nonblocking
+`Backend::request_permission_consumer` result and continue observing while it is
+pending; no local guard is published before the daemon validates registration.
+Dropping pending or completed-but-unclaimed interest withdraws its eventual grant.
+The synchronous factory remains only for explicit blocking compatibility callers.
+A serial control worker acknowledges the old grant's release before a new epoch
+can acquire another; guard destruction only enqueues cleanup. Failed registration or unacknowledged withdrawal closes the original
+connection so daemon EOF revokes authority. Decisions capture the exact grant
+when queued and never borrow a later epoch's grant. This does not cancel or replay
+an already accepted decision. Headless control-lane regressions live in
+[`permissions/tests.rs`](src/ipc/backend/permissions/tests.rs); authenticated
+multi-client/EOF tests live in the shared suite's `backend_events` target.
+
+Queue recovery has its own consumer and serial control lane, independent of
+permission responders and business-queue capacity. Registration returns a pending
+consumer without waiting for socket IO; commands report `Busy` until its grant is
+ready, using the controller's bounded retry schedule. Commands capture the exact
+recovery grant at submission. Final consumer Drop queues release; Drop during
+registration withdraws the eventual grant before a replacement can acquire.
+Invalid registration or a mismatched release ACK closes the original connection.
+A new consumer cannot borrow the old grant. Claim/ACK retries are explicit protocol
+operations in the typed session controller, not replay of unknown business
+mutations. Import receipts live with that controller's draft resource, not in
+the transport. Headless socket regressions are in
+[`recovery/tests.rs`](src/ipc/backend/recovery/tests.rs).
+
+The native shell injects `SessionDraftStore` through `SessionDraftPersistence`
+from the sibling `session-drafts-v1` client directory, separate from generation
+file drafts. Its worker hydrates and commits composer text/images with import
+proofs, off the foreground path. Only a confirmed local import transaction permits
+ACK; sending or clearing text does not erase proof. Same-namespace resource/worker
+recreation is covered by the UI real-store regression, not a cross-client sync or
+whole-desktop crash guarantee.
+
+Slash discovery submits `DiscoverSessionCommands` directly; the Backend retains
+startup and discovery under its original request. Agent-specific session creation
+submits `CreateSessionWithProjectAgent` through the same asynchronous registration
+path for local and remote workspaces. It does not write the project preference
+first. Only the original successful creation receipt, followed by the existing
+source/workspace/navigation checks, permits a new tab. Real-wire coverage lives in
+[`session_commands.rs`](../../crates/client-daemon-tests/tests/backend_events/session_commands.rs).
+
 ## Checks
 
 From the repository root:
@@ -104,17 +152,15 @@ From the repository root:
 cargo ck -p octarium-client
 cargo ckt -p octarium-client
 cargo nextest run -p octarium-client --lib
-cargo ckt -p octarium-client --features legacy-test-support
-cargo nextest run -p octarium-daemon --features ui-tests --test client_startup
-cargo build -p octarium-supervisor --locked --offline
-cargo nextest run -p octarium-daemon --test management --run-ignored only --locked --offline
+python3 scripts/test_client_daemon.py --features ui-tests --test client_startup --test client_ui
+python3 scripts/test_client_daemon.py --test management --run-ignored only
 ```
 
-`tests/` contains client surface and retained local-fixture tests. Actual socket,
-agent, filesystem, Git and PTY process tests live in
-[`octarium-daemon/tests`](../octarium-daemon/tests/), where the server binary and
-its disposable store can be owned by a cleanup guard. Never run ignored installed
-provider controls as part of an offline migration check.
+`tests/` retains client-only writer controls. Socket, startup, UI integration,
+agent, filesystem, Git and PTY process tests live in the independent
+[`shared suite`](../../crates/client-daemon-tests/README.md). Its runner builds
+both app companions and passes Cargo-reported executable paths to cleanup-owned
+fixtures. Never run ignored installed-provider controls as part of an offline check.
 
 See [the project documentation](../../docs/README.md),
 [code index](../../docs/code-index/README.md) and

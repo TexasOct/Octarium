@@ -141,10 +141,24 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
             .selected
             .as_ref()
             .ok_or("selected acquisition unavailable")?;
-        let sessions = octarium_ui_sessions::SessionsHandle::from_backend(
+        let drafts = octarium_store::persistence::SessionDraftStore::new(
+            resources
+                .0
+                .drafts
+                .root()
+                .with_file_name("session-drafts-v1"),
+            octarium_store::persistence::DraftScope::new(
+                scope.workspace.backend.clone(),
+                scope.workspace.workspace.clone(),
+            ),
+        )
+        .start()
+        .map_err(|error| error.to_string())?;
+        let sessions = octarium_ui_sessions::SessionsHandle::from_backend_with_drafts(
             scope.handle.clone(),
             scope.workspace.clone(),
             None,
+            drafts,
         )
         .map_err(|e| e.to_string())?;
         let files = octarium_ui_files::FilesSurface::new_inactive(
@@ -169,12 +183,6 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
                     .workspace_git(self.workspace())
                     .map_err(|e| e.to_string())?,
             )),
-            #[cfg(feature = "legacy-test-support")]
-            None => Arc::new(crate::files::git::LocalGit::new(
-                self.workspace().clone(),
-                self.workspace_root().to_path_buf(),
-            )),
-            #[cfg(not(feature = "legacy-test-support"))]
             None => return Err("daemon Git capability is unavailable".into()),
         };
         files.attach_git(self.workspace().clone(), git, window, cx);
@@ -220,7 +228,6 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
             cx,
         )?;
         if let Some(saved) = restored {
-            let service = self.file_factory(resources)?.service;
             let prior = resources
                 .0
                 .writer
@@ -233,19 +240,14 @@ impl SelectedBinding<NativeStartupResources> for NativeSelectedDescriptor {
                 |layout| {
                     let mut snapshot = prior.clone();
                     snapshot.dock = octarium_ui_framework::dock_from_gpui(layout);
-                    match &service {
-                        #[cfg(feature = "legacy-test-support")]
-                        crate::files::FileAccess::Local(service) => octarium_store::workspaces::dock::WorkspaceSnapshotAdapter::validate_for_restore(
-                            &snapshot,
-                            service,
-                            |id| resources.0.writer.metadata.session_owner(id) == Some(&self.workspace().workspace),
-                        ).map(|_| ()).map_err(|e| e.to_string()),
-                        // This callback runs on the UI thread. File identities
-                        // are resolved by each daemon-backed panel's background
-                        // job, not by synchronous client filesystem inspection.
-                        crate::files::FileAccess::Daemon { .. } => octarium_store::workspaces::dock::WorkspaceSnapshotAdapter::validate_structure(&snapshot)
-                            .map(|_| ()).map_err(|e| e.to_string()),
-                    }
+                    // This callback runs on the UI thread. File identities
+                    // are resolved by each daemon-backed panel's background
+                    // job, not by synchronous client filesystem inspection.
+                    octarium_store::workspaces::dock::WorkspaceSnapshotAdapter::validate_structure(
+                        &snapshot,
+                    )
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
                 },
                 window,
                 cx,

@@ -1,4 +1,5 @@
 mod discovered_opening;
+mod drafts;
 mod driver;
 mod no_prompt_fixture;
 mod owner;
@@ -366,6 +367,7 @@ fn settle_backend(probe: &Probe, cx: &mut VisualTestContext) -> DrainResult {
         total.deferred = next.deferred;
         total.needs_frame = next.needs_frame;
         total.poll_scheduled |= next.poll_scheduled;
+        total.next_retry = next.next_retry;
     }
     total
 }

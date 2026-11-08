@@ -44,7 +44,10 @@ directly; there is no public facade. The backend implements
 `RuntimeService::with_agent_directory`, so catalog and binding policy stays in
 the backend while the session scheduler only sees the seam. Test-only hooks are
 compiled under `cfg(test)` or the `test-support` feature; the production build
-never sees them.
+never sees them. `SessionAgentDirectory::bind_new_with_project_agent` is the
+explicit atomic fresh-session/default seam; its default implementation refuses
+unsupported composition rather than splitting the transaction. The runtime
+scheduler does not own project-preference persistence.
 
 ## Tests
 

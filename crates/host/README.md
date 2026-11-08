@@ -38,7 +38,10 @@ runs through retained background opening producers, never on the event pump.
 ## Rules
 
 `octarium-host` must not depend on `octarium-backend`, `octarium-ui-*`, the apps or
-GPUI, and it owns no PTY or Git behavior.
+GPUI, and it owns no PTY or Git behavior. The host composes scoped file-draft
+storage during generation activation/rebind, but does not own composer drafts
+or pass a session-draft adapter through replacement candidates. The client shell
+injects `octarium_api::SessionDraftPersistence` into its session controller.
 
 The state machine and the session cluster stay in their own crates: the host
 composes `octarium-service` and `octarium-sessions` and reaches them through their

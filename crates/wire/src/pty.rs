@@ -126,6 +126,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn output_prelude_is_additive_and_roundtrips_separately_from_cursors() {
+        let mut output: WirePtyOutput = serde_json::from_value(serde_json::json!({
+            "schema": crate::WIRE_SCHEMA_VERSION,
+            "first": 32, "next": 33, "gap": false,
+            "bytes": [120], "status": { "state": "running" }
+        }))
+        .unwrap();
+        assert!(output.replay_prelude.is_empty());
+        output.replay_prelude = b"\x1b[?1002h\x1b[?1006h".to_vec();
+        let encoded = serde_json::to_vec(&output).unwrap();
+        let decoded: WirePtyOutput = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded.replay_prelude, output.replay_prelude);
+        assert_eq!((decoded.first, decoded.next), (32, 33));
+        assert_eq!(decoded.bytes, [b'x']);
+    }
+
+    #[test]
     fn mapping_roundtrips_with_its_retained_cursor_range() {
         let workspace = octarium_api::WorkspaceKey {
             backend: octarium_api::BackendId::parse("mapping-backend").unwrap(),
@@ -167,6 +184,9 @@ pub enum WirePtyStatus {
     Exited { code: u32 },
     Failed { detail: String },
 }
+/// Maximum synthetic VT protocol prefix, independent of stream cursor bytes.
+pub const PTY_REPLAY_PRELUDE_BYTES: usize = 1024;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WirePtyOutput {
     pub schema: u32,
@@ -174,6 +194,11 @@ pub struct WirePtyOutput {
     pub first: u64,
     pub next: u64,
     pub gap: bool,
+    /// Protocol state at `first`, only when reading at/before that boundary.
+    /// A fresh/reset parser consumes this before `bytes`; existing parsers do not.
+    /// It is not PTY output and must not advance `next`.
+    #[serde(default)]
+    pub replay_prelude: Vec<u8>,
     pub bytes: Vec<u8>,
     pub status: WirePtyStatus,
     /// Semantic adapter evidence; ANSI output never supplies these states.

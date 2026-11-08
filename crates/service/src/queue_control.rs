@@ -461,7 +461,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             Command::PrepareWorkspaceRelease { workspace }
             | Command::PrepareWorkspaceReleaseBy { workspace, .. }
             | Command::RemoveWorkspace { workspace }
-            | Command::CreateSession { workspace } => self
+            | Command::CreateSession { workspace }
+            | Command::CreateSessionInitialized { workspace, .. }
+            | Command::CreateSessionWithProjectAgent { workspace, .. } => self
                 .state
                 .queue_controls
                 .values()

@@ -26,6 +26,8 @@ impl LocalBackend {
         &self,
         command: Command,
         owner: Option<SessionCloseOwner>,
+        permission_owner: Option<octarium_api::PermissionDecisionOwner>,
+        recovery_owner: Option<octarium_api::QueueRecoveryOwner>,
     ) -> Result<CommandRequest, BackendError> {
         let admission = self
             .inner
@@ -46,11 +48,26 @@ impl LocalBackend {
                 ..
             } | Command::RefreshSubagentObservation { .. }
         );
+        // Capture response authority before publication, not when the worker
+        // eventually drains the command after a later responder has arrived.
+        let permission_epoch = if matches!(&command, Command::DecidePermission { .. }) {
+            Some(
+                self.inner
+                    .permission_consumer
+                    .current()
+                    .ok_or_else(super::permissions::withdrawn)?,
+            )
+        } else {
+            None
+        };
         let operation = crate::instrumentation::operation(&command);
         let (handle, completion) = self.inner.requests.admit(command)?;
         let completion = CommandCompletion::new(completion, &self.inner.command_started, quiet)
             .with_operation(operation)
-            .with_close_owner(owner);
+            .with_close_owner(owner)
+            .with_permission_epoch(permission_epoch)
+            .with_permission_owner(permission_owner)
+            .with_recovery_owner(recovery_owner);
         completions.insert(handle.id().clone(), completion);
         Ok(handle)
     }

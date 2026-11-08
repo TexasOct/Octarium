@@ -323,8 +323,10 @@ It retains original release requests and exact stop/drain evidence, private
 candidate cleanup and validation workers through genuine join, and immutable
 absolute-deadline failures. Recovery requires original successful teardown and
 healthy cleanup; it sends no release replay and cannot revive a retired runtime.
-Session draft Arc/data remains client-host-owned. This accepts no production
-typed controller, composer, close/switch callback or native Pi/provider flow.
+Session drafts remain client-shell-owned through
+`octarium_api::SessionDraftPersistence`, not owned by `LocalBackendHost` or its
+replacement candidates. This accepts no production typed controller, composer,
+close/switch callback or native Pi/provider flow.
 
 - Canonicalize the workspace root.
 - `crates/domain/src/workspace/restore.rs` owns `WorkspaceRestoreResolver`; `WorkspaceService`
@@ -446,7 +448,7 @@ Run:
 ```bash
 cargo fmt --all -- --check
 cargo check --workspace --all-targets --locked --offline
-cargo test --workspace --all-targets --locked --offline -- --test-threads=1
+python3 scripts/test_client_daemon.py -- cargo test --workspace --all-targets --locked --offline -- --test-threads=1
 cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
 ```
 

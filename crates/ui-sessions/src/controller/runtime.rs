@@ -13,7 +13,19 @@ impl SessionController {
     ) -> DrainResult {
         #[cfg(test)]
         let measured = Instant::now();
-        let result = self.drain_backend(budget, now, cx);
+        let draft_changed = self.drive_draft_persistence(now(), cx);
+        let mut result = self.drain_backend(budget, &now, cx);
+        result.needs_frame |= draft_changed | self.drive_draft_persistence(now(), cx);
+        // A retained observation may replace the lease a terminal close owns.
+        // Adopt bounded lookahead before deciding whether to remove its panel.
+        if result.deferred == 0 {
+            result.needs_frame |= self.finalize_backend_closes(cx);
+        }
+        result.next_retry = result
+            .next_retry
+            .into_iter()
+            .chain(self.draft_retry())
+            .min();
         #[cfg(test)]
         {
             self.performance

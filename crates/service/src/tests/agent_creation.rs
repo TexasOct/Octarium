@@ -1,0 +1,264 @@
+//! Project preference and fresh-session ownership share the registry commit.
+use octarium_agent_protocol::AgentKey;
+use octarium_agents::{
+    AgentDirectory,
+    test_support::{Fixture, Trace, fixture, registry},
+};
+use octarium_store::persistence::BackendStateV1;
+
+use super::*;
+
+struct AgentCreationHarness {
+    fixture: Fixture,
+    backend: LocalBackend,
+    worker: FixtureWorker,
+    directory: AgentDirectory,
+    trace: Arc<Mutex<RuntimeTrace>>,
+    agent_trace: Arc<Trace>,
+}
+
+fn agent_creation_harness() -> AgentCreationHarness {
+    let fixture = fixture();
+    let agent_trace = Arc::new(Trace::default());
+    let directory = AgentDirectory::new(registry(&agent_trace, [&[], &[]]), AgentKey::new("first"))
+        .unwrap()
+        .scoped(fixture.registry.clone(), fixture.workspace.clone());
+    let catalog = directory.composite_catalog();
+    let jobs: JobQueue = Arc::new(Mutex::new(VecDeque::new()));
+    let trace = Arc::new(Mutex::new(RuntimeTrace::default()));
+    // Only runtime orchestration is fake. Agent selection, durable ownership,
+    // catalog routing and the registry use their production implementations.
+    let runtime = RuntimeService::with_catalog_runtime(
+        super::super::allocate_service_id(fixture.workspace.backend.clone()),
+        FakeRuntime {
+            trace: trace.clone(),
+            ..Default::default()
+        },
+        WorkerSpawner::queued(jobs.clone()),
+        fixture.root.clone(),
+        catalog.clone(),
+    )
+    .with_agent_directory(Some(Arc::new(directory.clone())))
+    .with_opening_executor(WorkerSpawner::queued(jobs.clone()))
+    .with_discovery_executor(WorkerSpawner::queued(jobs.clone()));
+    let files = FileServiceAdapter::new(
+        WorkspaceService::for_workspace(
+            fixture.project.as_path(),
+            fixture.workspace.workspace.clone(),
+        )
+        .unwrap(),
+        fixture.workspace.clone(),
+    );
+    let config = LocalBackendConfig {
+        backend_id: fixture.workspace.backend.clone(),
+        workspace: fixture.workspace.clone(),
+        offline_reader: Arc::new(move |workspace| {
+            catalog
+                .model_catalog(workspace)
+                .map_err(|error| error.to_string())
+        }),
+        capabilities: octarium_api::Capabilities {
+            sessions: true,
+            settings: true,
+            extensions: true,
+            files: true,
+            file_save: true,
+            workspace_registry: true,
+            request_capacity: std::num::NonZeroUsize::new(REQUEST_CAPACITY).unwrap(),
+            subscription_capacity: std::num::NonZeroUsize::new(256).unwrap(),
+            lifetime: octarium_api::LocalLifetimePolicy::desktop(),
+        },
+    };
+    let (backend, inner) = LocalBackend::new(config, runtime, files, fixture.registry.clone());
+    AgentCreationHarness {
+        fixture,
+        backend,
+        worker: FixtureWorker { inner, jobs },
+        directory,
+        trace,
+        agent_trace,
+    }
+}
+
+impl AgentCreationHarness {
+    fn registry_path(&self) -> PathBuf {
+        self.fixture
+            .paths
+            .backend_state_path(&self.fixture.registry.key().generation)
+    }
+
+    fn document(&self) -> BackendStateV1 {
+        serde_json::from_slice(&fs::read(self.registry_path()).unwrap()).unwrap()
+    }
+
+    fn assert_no_runtime_work(&self) {
+        let trace = self.trace.lock().unwrap();
+        assert_eq!(trace.start_calls, 0);
+        assert!(trace.starts.is_empty());
+        assert!(trace.commands.is_empty());
+        assert!(self.agent_trace.launches.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn atomic_agent_creation_commits_default_owner_and_membership_once_without_starting() {
+    let mut h = agent_creation_harness();
+    let old = SessionId::new("already-bound");
+    h.fixture
+        .registry
+        .bind_session_launch(
+            &h.fixture.workspace.workspace,
+            old.clone(),
+            Some("first"),
+            "first",
+        )
+        .unwrap();
+    let before = h.document();
+    let handle = h
+        .backend
+        .command(Command::CreateSessionWithProjectAgent {
+            workspace: h.fixture.workspace.clone(),
+            agent: "second".into(),
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(key))) =
+        handle.try_poll().unwrap()
+    else {
+        panic!(
+            "expected the original atomic creation receipt: {:?}",
+            handle.try_poll()
+        );
+    };
+    assert_eq!(key.workspace, h.fixture.workspace);
+    let committed = h.document();
+    assert_eq!(committed.revision, before.revision + 1);
+    assert_eq!(committed.project_agents[&h.fixture.project], "second");
+    assert_eq!(committed.session_agents[&key.session], "second");
+    assert_eq!(committed.session_agents[&old], "first");
+    assert_eq!(committed.session_epochs[&key.session], committed.revision);
+    assert!(
+        committed.workspaces[&h.fixture.workspace.workspace]
+            .session_ids
+            .contains(&key.session)
+    );
+    assert_eq!(h.directory.key(&key.session).unwrap().as_str(), "second");
+    let registry_key = h.fixture.registry.key();
+    let reopened = WorkspaceRegistryAdapter::open_published(
+        h.fixture.paths.clone(),
+        registry_key.generation.clone(),
+        registry_key.backend_id.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        reopened.project_agent(&h.fixture.project, "first").unwrap(),
+        "second"
+    );
+    assert_eq!(
+        reopened
+            .session_agent(&h.fixture.workspace.workspace, &key.session, "first")
+            .unwrap()
+            .as_deref(),
+        Some("second")
+    );
+    let snapshot = h
+        .backend
+        .snapshot_subscribe(
+            vec![octarium_api::identity::ResourceKey::Workspace(
+                h.fixture.workspace.clone(),
+            )],
+            None,
+        )
+        .unwrap()
+        .snapshot;
+    assert_eq!(
+        snapshot
+            .sessions
+            .iter()
+            .find(|session| session.key == key)
+            .unwrap()
+            .settings
+            .agent
+            .as_deref(),
+        Some("second")
+    );
+    h.assert_no_runtime_work();
+
+    // Ordinary initialized creation binds its agent without changing the default.
+    let ordinary = h
+        .backend
+        .command(Command::CreateSessionInitialized {
+            workspace: h.fixture.workspace.clone(),
+            initial: octarium_api::commands::SessionInitialState {
+                agent: Some("first".into()),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    h.worker.run_once();
+    let RequestPoll::Ready(Ok(octarium_api::CommandResult::SessionCreated(ordinary))) =
+        ordinary.try_poll().unwrap()
+    else {
+        panic!("ordinary creation");
+    };
+    assert_eq!(h.document().project_agents[&h.fixture.project], "second");
+    assert_eq!(
+        h.directory.key(&ordinary.session).unwrap().as_str(),
+        "first"
+    );
+    h.assert_no_runtime_work();
+}
+
+#[test]
+fn atomic_agent_creation_refuses_before_any_partial_default_or_session_publication() {
+    let mut h = agent_creation_harness();
+    for missing_workspace in [false, true] {
+        if missing_workspace {
+            h.fixture
+                .registry
+                .remove_workspace(&h.fixture.workspace.workspace)
+                .unwrap();
+        }
+        let before = fs::read(h.registry_path()).unwrap();
+        let handle = h
+            .backend
+            .command(Command::CreateSessionWithProjectAgent {
+                workspace: h.fixture.workspace.clone(),
+                agent: if missing_workspace {
+                    "second"
+                } else {
+                    "not-registered"
+                }
+                .into(),
+            })
+            .unwrap();
+        h.worker.run_once();
+        let RequestPoll::Ready(Err(error)) = handle.try_poll().unwrap() else {
+            panic!("creation must refuse");
+        };
+        assert_eq!(
+            error.code,
+            if missing_workspace {
+                ErrorCode::NotFound
+            } else {
+                ErrorCode::Unsupported
+            }
+        );
+        assert_eq!(fs::read(h.registry_path()).unwrap(), before);
+        assert!(
+            h.backend
+                .snapshot_subscribe(
+                    vec![octarium_api::identity::ResourceKey::Workspace(
+                        h.fixture.workspace.clone()
+                    )],
+                    None
+                )
+                .unwrap()
+                .snapshot
+                .sessions
+                .is_empty()
+        );
+        assert!(h.worker.state.sessions.is_empty());
+        h.assert_no_runtime_work();
+    }
+}

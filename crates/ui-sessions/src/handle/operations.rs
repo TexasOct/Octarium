@@ -2,7 +2,9 @@
 use std::time::Instant;
 
 use gpui_kit::{AppContext, Window};
-use octarium_domain::session::subagents::observation::{ObservationSteerRequest, ObservationTarget};
+use octarium_domain::session::subagents::observation::{
+    ObservationSteerRequest, ObservationTarget,
+};
 
 use super::{
     super::{
@@ -195,7 +197,10 @@ impl SessionsHandle {
     pub fn suspend_backend_observations(&self) {
         self.controller.borrow_mut().suspend_backend_observations();
     }
-    pub fn discover_typed_catalog(&self, generation: u64) -> Result<(), octarium_api::BackendError> {
+    pub fn discover_typed_catalog(
+        &self,
+        generation: u64,
+    ) -> Result<(), octarium_api::BackendError> {
         self.controller
             .borrow_mut()
             .discover_typed_catalog(generation)

@@ -1219,9 +1219,9 @@ fn async_snapshot(runs: serde_json::Value, omitted: serde_json::Value) -> PiEven
         "omitted":omitted,"runs":runs
     }))
     .unwrap();
-    PiEvent::Subagents(octarium_domain::session::subagents::SubagentEvent::Snapshot(
-        Some(Box::new(snapshot)),
-    ))
+    PiEvent::Subagents(
+        octarium_domain::session::subagents::SubagentEvent::Snapshot(Some(Box::new(snapshot))),
+    )
 }
 
 fn async_runs(runs: serde_json::Value) -> PiEvent {

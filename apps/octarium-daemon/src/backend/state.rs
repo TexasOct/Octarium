@@ -70,13 +70,25 @@ pub struct DaemonState {
     in_flight: AtomicUsize,
     grants: Mutex<HashMap<u64, PermissionGrant>>,
     next_grant: AtomicU64,
+    recovery_grants: Mutex<HashMap<u64, RecoveryGrant>>,
+    next_recovery_grant: AtomicU64,
     inflight: Mutex<HashMap<(u64, u64), InflightRequest>>,
     close_owners: Mutex<HashMap<u64, octarium_api::SessionCloseOwner>>,
+}
+
+mod recovery;
+
+struct RecoveryGrant {
+    origin: u64,
+    workspace: WorkspaceKey,
+    owner: octarium_api::QueueRecoveryOwner,
 }
 
 /// A permission consumer retained for one connected client.
 struct PermissionGrant {
     origin: u64,
+    workspace: WorkspaceKey,
+    owner: octarium_api::PermissionDecisionOwner,
     _guard: PermissionConsumerGuard,
 }
 
@@ -141,6 +153,8 @@ impl DaemonState {
             in_flight: AtomicUsize::new(0),
             grants: Mutex::new(HashMap::new()),
             next_grant: AtomicU64::new(0),
+            recovery_grants: Mutex::new(HashMap::new()),
+            next_recovery_grant: AtomicU64::new(0),
             inflight: Mutex::new(HashMap::new()),
             close_owners: Mutex::new(HashMap::new()),
         }
@@ -894,6 +908,8 @@ impl DaemonState {
             grant,
             PermissionGrant {
                 origin,
+                workspace: workspace.clone(),
+                owner: octarium_api::PermissionDecisionOwner::default(),
                 _guard: guard,
             },
         );
@@ -903,6 +919,24 @@ impl DaemonState {
         })
     }
 
+    /// Capture this authenticated grant's independent, host-local custody.
+    /// Release revokes it even if another client keeps the aggregate epoch live.
+    pub(crate) fn permission_owner(
+        &self,
+        origin: u64,
+        workspace: &WorkspaceKey,
+        grant: Option<u64>,
+    ) -> Result<octarium_api::PermissionDecisionOwner, octarium_api::BackendError> {
+        let grants = self.grants.lock().expect("permission mutex poisoned");
+        grant.and_then(|id| grants.get(&id))
+            .filter(|grant| grant.origin == origin && &grant.workspace == workspace)
+            .map(|grant| grant.owner.clone())
+            .ok_or_else(|| octarium_api::BackendError::new(
+                octarium_api::ErrorCode::Denied,
+                "this connection has no matching permission responding grant for this workspace",
+            ))
+    }
+
     /// Release one grant. Releasing an unknown grant is idempotent.
     pub fn release_permission(
         &self,
@@ -910,18 +944,24 @@ impl DaemonState {
         grant: u64,
     ) -> Result<WirePermissionReleased, WireBackendError> {
         let mut grants = self.grants.lock().expect("permission mutex poisoned");
-        match grants.get(&grant) {
-            Some(entry) if entry.origin != origin => {
-                return Err(WireBackendError::new(
-                    WireErrorCode::Denied,
-                    "this permission grant belongs to another connection",
-                ));
-            }
-            Some(_) => {
-                grants.remove(&grant);
-            }
-            None => {}
+        if grants
+            .get(&grant)
+            .is_some_and(|entry| entry.origin != origin)
+        {
+            return Err(WireBackendError::new(
+                WireErrorCode::Denied,
+                "this permission grant belongs to another connection",
+            ));
         }
+        // Keep the entry visible until revocation completes: a concurrent,
+        // idempotent release must not acknowledge an authority still in use.
+        if let Some(entry) = grants.get(&grant) {
+            entry.owner.revoke();
+        }
+        let released = grants.remove(&grant);
+        drop(grants);
+        // Guard destruction may wake observers; never do that under grants.
+        drop(released);
         Ok(WirePermissionReleased { grant })
     }
 
@@ -960,12 +1000,23 @@ impl DaemonState {
         {
             owner.revoke();
         }
+        self.release_recovery_origin(origin);
         self.git.release_origin(origin);
         self.files.release_origin(origin);
-        self.grants
-            .lock()
-            .expect("permission mutex poisoned")
-            .retain(|_, grant| grant.origin != origin);
+        let released = {
+            let mut grants = self.grants.lock().expect("permission mutex poisoned");
+            let ids: Vec<_> = grants
+                .iter()
+                .filter_map(|(id, grant)| (grant.origin == origin).then_some(*id))
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| grants.remove(&id))
+                .collect::<Vec<_>>()
+        };
+        for grant in released {
+            grant.owner.revoke();
+            drop(grant);
+        }
 
         {
             let mut workspaces = self.workspaces.lock().expect("workspace mutex poisoned");

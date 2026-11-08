@@ -79,7 +79,9 @@ fn delivered_prompt(
         match original.try_poll().unwrap() {
             octarium_api::RequestPoll::Pending => std::thread::yield_now(),
             octarium_api::RequestPoll::Ready(Err(error)) => return Err(error),
-            octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(receipt))) => {
+            octarium_api::RequestPoll::Ready(Ok(octarium_api::CommandResult::Delivered(
+                receipt,
+            ))) => {
                 assert_eq!(&receipt.request, original.id());
                 assert_eq!(receipt.lease.session.session, *id);
                 assert_eq!(receipt.lease.generation, generation(probe, id));

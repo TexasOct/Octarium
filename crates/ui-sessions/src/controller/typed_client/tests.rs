@@ -52,6 +52,86 @@ fn permission_response_interest_tracks_a_usable_shared_client_not_subscription_r
 }
 
 #[test]
+fn pending_permission_registration_keeps_observations_live_without_early_authority() {
+    let backend = CommandBackend::new(4);
+    backend.permission_pending.store(true, Ordering::SeqCst);
+    let mut client = backend.client();
+    client.bootstrap().unwrap();
+    assert_eq!(backend.permission_requests.load(Ordering::SeqCst), 1);
+    assert!(backend.permission_consumer.current().is_none());
+    backend.publish();
+    assert!(matches!(
+        client.poll_observation().unwrap(),
+        ClientObservation::Event(_)
+    ));
+    client.refresh_observations();
+    client.bootstrap().unwrap();
+    assert_eq!(backend.permission_requests.load(Ordering::SeqCst), 1);
+    assert!(backend.permission_consumer.current().is_none());
+    backend.permission_pending.store(false, Ordering::SeqCst);
+    client.poll_observation().unwrap();
+    assert!(backend.permission_consumer.current().is_some());
+    drop(client);
+    assert!(backend.permission_consumer.current().is_none());
+}
+
+#[test]
+fn terminal_observation_withdraws_pending_permission_registration_without_reopening_it() {
+    for termination in ["closed", "released", "refused", "dropped"] {
+        let backend = CommandBackend::new(4);
+        backend.permission_pending.store(true, Ordering::SeqCst);
+        let mut client = backend.client();
+        client.bootstrap().unwrap();
+        match termination {
+            "closed" => {
+                backend.close_observations();
+                assert!(matches!(
+                    client.poll_observation().unwrap(),
+                    ClientObservation::Closed
+                ));
+            }
+            "released" => {
+                backend.publish_event(BackendEvent::WorkspaceReleased(backend.workspace.clone()));
+                assert!(matches!(
+                    client.poll_observation().unwrap(),
+                    ClientObservation::Event(_)
+                ));
+            }
+            "refused" => {
+                backend
+                    .permission_poll_failure
+                    .store(true, Ordering::SeqCst);
+                assert_eq!(
+                    client.poll_observation().err().unwrap().code,
+                    ErrorCode::ReadFailed
+                );
+            }
+            "dropped" => {}
+            _ => unreachable!(),
+        }
+        if termination != "dropped" {
+            assert_eq!(backend.permission_withdrawals.load(Ordering::SeqCst), 1);
+            backend.permission_pending.store(false, Ordering::SeqCst);
+            let _ = client.poll_observation();
+            assert_eq!(backend.permission_requests.load(Ordering::SeqCst), 1);
+            assert!(backend.permission_consumer.current().is_none());
+        }
+        if termination == "released" || termination == "refused" {
+            backend
+                .permission_poll_failure
+                .store(false, Ordering::SeqCst);
+            client.refresh_observations();
+            client.bootstrap().unwrap();
+            assert_eq!(backend.permission_requests.load(Ordering::SeqCst), 2);
+            assert!(backend.permission_consumer.current().is_some());
+        }
+        drop(client);
+        assert_eq!(backend.permission_withdrawals.load(Ordering::SeqCst), 1);
+        assert!(backend.permission_consumer.current().is_none());
+    }
+}
+
+#[test]
 fn typed_command_completion_wakes_without_a_session_event() {
     let backend = CommandBackend::new(4);
     let wakes = Arc::new(AtomicUsize::new(0));
@@ -255,6 +335,11 @@ pub(crate) struct CommandBackend {
     pub(in crate::controller) admitted: AtomicUsize,
     busy_bootstrap: AtomicBool,
     permission_consumer: octarium_domain::session::permission::PermissionConsumer,
+    permission_pending: Arc<AtomicBool>,
+    permission_poll_failure: Arc<AtomicBool>,
+    permission_requests: AtomicUsize,
+    permission_withdrawals: Arc<AtomicUsize>,
+    pub(in crate::controller) recovery_owners: Mutex<Vec<octarium_api::QueueRecoveryOwner>>,
     pub(in crate::controller) command_scopes: Mutex<Vec<Option<octarium_logging::OperationOrigin>>>,
 }
 
@@ -344,6 +429,11 @@ impl CommandBackend {
             admitted: AtomicUsize::new(0),
             busy_bootstrap: AtomicBool::new(false),
             permission_consumer: Default::default(),
+            permission_pending: Arc::new(AtomicBool::new(false)),
+            permission_poll_failure: Arc::new(AtomicBool::new(false)),
+            permission_requests: AtomicUsize::new(0),
+            permission_withdrawals: Arc::new(AtomicUsize::new(0)),
+            recovery_owners: Mutex::new(Vec::new()),
             command_scopes: Mutex::new(Vec::new()),
         })
     }
@@ -462,12 +552,65 @@ impl CommandBackend {
     }
 }
 impl Backend for CommandBackend {
+    fn queue_recovery_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> Result<octarium_api::QueueRecoveryConsumer, BackendError> {
+        assert_eq!(workspace, &self.workspace);
+        let queue = self.queue.clone();
+        let owner = octarium_api::QueueRecoveryOwner::default();
+        self.recovery_owners.lock().unwrap().push(owner.clone());
+        let release = owner.clone();
+        Ok(octarium_api::QueueRecoveryConsumer::new(
+            move |command| {
+                assert!(matches!(
+                    &command,
+                    Command::ClaimQueueRecovery { .. } | Command::AcknowledgeQueueRecovery { .. }
+                ));
+                owner
+                    .admit(|| queue.submit(command))
+                    .expect("live fixture consumer")
+            },
+            move || release.revoke(),
+        ))
+    }
     fn permission_consumer(
         &self,
         workspace: &WorkspaceKey,
     ) -> Result<octarium_domain::session::permission::PermissionConsumerGuard, BackendError> {
         self.service.validate_workspace(workspace)?;
         Ok(self.permission_consumer.acquire())
+    }
+    fn request_permission_consumer(
+        &self,
+        workspace: &WorkspaceKey,
+        _wake: Option<Wake>,
+    ) -> Result<octarium_api::PermissionConsumerRequest, BackendError> {
+        self.service.validate_workspace(workspace)?;
+        self.permission_requests.fetch_add(1, Ordering::SeqCst);
+        if !self.permission_pending.load(Ordering::SeqCst) {
+            return Ok(octarium_api::PermissionConsumerRequest::ready(
+                self.permission_consumer.acquire(),
+            ));
+        }
+        let pending = self.permission_pending.clone();
+        let failure = self.permission_poll_failure.clone();
+        let consumer = self.permission_consumer.clone();
+        let withdrawals = self.permission_withdrawals.clone();
+        Ok(octarium_api::PermissionConsumerRequest::new(
+            move || {
+                if failure.load(Ordering::SeqCst) {
+                    return Err(BackendError::new(
+                        ErrorCode::ReadFailed,
+                        "permission registration refused",
+                    ));
+                }
+                Ok((!pending.load(Ordering::SeqCst)).then(|| consumer.acquire()))
+            },
+            move || {
+                withdrawals.fetch_add(1, Ordering::SeqCst);
+            },
+        ))
     }
     fn new_subagent_inspection(
         &self,
@@ -906,6 +1049,91 @@ fn a_delivery_for_another_request_or_session_cannot_clear_the_original_draft() {
         assert_eq!(outcome.request, original);
         assert_eq!(outcome.result.unwrap_err().code, ErrorCode::InvalidInput);
         assert_eq!(backend.admitted.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn command_discovery_retains_the_original_observer_and_rejects_foreign_results() {
+    for invalid in [
+        None,
+        Some("service"),
+        Some("session"),
+        Some("workspace"),
+        Some("generation"),
+        Some("result"),
+    ] {
+        let backend = CommandBackend::new(1);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let signal = wakes.clone();
+        let mut client = TypedSessionClient::new(
+            backend.clone(),
+            backend.workspace.clone(),
+            Some(Arc::new(move || {
+                signal.fetch_add(1, Ordering::SeqCst);
+            })),
+        )
+        .unwrap();
+        client.bootstrap().unwrap();
+        let session = backend.session("discovery-owner");
+        let request = client
+            .command(Command::DiscoverSessionCommands {
+                session: session.clone(),
+            })
+            .unwrap();
+        let admitted = backend.next();
+        assert_eq!(admitted.completion.id(), &request);
+        assert!(
+            matches!(admitted.payload, Command::DiscoverSessionCommands { session: actual } if actual == session)
+        );
+        assert!(!client.poll_commands(1));
+        client.refresh_observations();
+        assert!(matches!(
+            client.poll_observation().unwrap(),
+            ClientObservation::Snapshot(_)
+        ));
+        let mut lease = backend.lease("discovery-owner", 41);
+        match invalid {
+            Some("service") => lease.service.epoch += 1,
+            Some("session") => lease.session.session = SessionId::new("another-session"),
+            Some("workspace") => {
+                lease.session.workspace.workspace = WorkspaceId::parse("other").unwrap()
+            }
+            Some("generation") => lease.generation = 0,
+            Some("result") | None => {}
+            _ => unreachable!(),
+        }
+        let result = if invalid == Some("result") {
+            // An intermediate attachment is not the final discovery result.
+            CommandResult::RuntimeAttached {
+                lease: lease.clone(),
+            }
+        } else {
+            CommandResult::SessionCommandsDiscovered {
+                lease: lease.clone(),
+                commands: vec!["actual".into()],
+            }
+        };
+        let before = wakes.load(Ordering::SeqCst);
+        admitted.completion.complete(Ok(result)).unwrap();
+        assert_eq!(wakes.load(Ordering::SeqCst), before + 1);
+        assert!(client.poll_commands(1));
+        let outcome = client.take_command().unwrap();
+        assert_eq!(outcome.request, request);
+        assert!(
+            matches!(outcome.owner, CommandOwner::DiscoverCommands(actual) if actual == session)
+        );
+        assert_eq!(outcome.correlated, invalid.is_none(), "{invalid:?}");
+        if invalid.is_some() {
+            assert!(outcome.result.is_err());
+        } else {
+            assert!(
+                matches!(outcome.result.unwrap(), CommandResult::SessionCommandsDiscovered { lease: actual, commands } if actual == lease && commands.len() == 1)
+            );
+        }
+        assert!(!client.poll_commands(1));
+        assert!(client.take_command().is_none());
+        assert_eq!(backend.admitted.load(Ordering::SeqCst), 1);
+        assert!(backend.receiver.lock().unwrap().try_recv().is_err());
     }
 }
 

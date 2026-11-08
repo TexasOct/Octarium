@@ -131,7 +131,10 @@ impl octarium_ui_terminal::runtime::TerminalFactory for FixtureFactory {
         self.0.restore_requests.lock().unwrap().push(restore);
         Ok(self)
     }
-    fn with_agent(self, _: octarium_api::terminal_agents::TerminalAgentKind) -> Result<Self, String> {
+    fn with_agent(
+        self,
+        _: octarium_api::terminal_agents::TerminalAgentKind,
+    ) -> Result<Self, String> {
         Ok(self)
     }
     fn spawn(self, _: &std::path::Path) -> Result<Arc<Self::Runtime>, String> {
@@ -443,6 +446,42 @@ impl SessionRegistration for Resources {
             Ok(Box::pin(async move { result }))
         }
     }
+    fn begin_register_agent_session(
+        &mut self,
+        key: &WorkspaceKey,
+        ids: &[octarium_domain::SessionId],
+        agent: String,
+    ) -> Result<SessionRegistrationRead, String> {
+        let backend = {
+            let mut spy = self.spy.lock().unwrap();
+            spy.inputs.push((key.clone(), ids.to_vec()));
+            spy.backend
+                .clone()
+                .ok_or("atomic creation backend unavailable")?
+        };
+        let handle = backend
+            .command(Command::CreateSessionWithProjectAgent {
+                workspace: key.clone(),
+                agent,
+            })
+            .map_err(|error| error.to_string())?;
+        let key = key.clone();
+        Ok(Box::pin(async move {
+            match handle
+                .completed()
+                .await
+                .map_err(|error| error.to_string())?
+            {
+                CommandResult::SessionCreated(session)
+                    if session.workspace == key
+                        && session.session == octarium_domain::SessionId::new("created") =>
+                {
+                    Ok(summary("created"))
+                }
+                _ => Err("unexpected atomic creation receipt".into()),
+            }
+        }))
+    }
     fn register_new_session(
         &mut self,
         key: &WorkspaceKey,
@@ -714,8 +753,10 @@ impl Backend for ClosingBackend {
         &self,
         target: octarium_domain::session::subagents::observation::ObservationTarget,
         message: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
-    {
+    ) -> Result<
+        octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        BackendError,
+    > {
         static NEXT_CONTROL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Ok(
             octarium_domain::session::subagents::observation::ObservationSteerRequest {
@@ -765,8 +806,9 @@ impl Backend for ClosingBackend {
                     .find(|observed| &observed.key == session)
                     .cloned()
                 {
-                    self.hub
-                        .publish(|_| octarium_api::events::BackendEvent::SessionChanged(observed))?;
+                    self.hub.publish(|_| {
+                        octarium_api::events::BackendEvent::SessionChanged(observed)
+                    })?;
                 }
             }
             Command::Settings {
@@ -825,6 +867,7 @@ impl Backend for ClosingBackend {
                     .complete(Ok(CommandResult::Applied { revision: 0 }))?;
             }
             Command::SetProjectAgent { .. }
+            | Command::CreateSessionWithProjectAgent { .. }
             | Command::PrepareSessionCloseAtBy { .. }
             | Command::CancelSessionClose { .. }
             | Command::CommitSessionClose { .. }

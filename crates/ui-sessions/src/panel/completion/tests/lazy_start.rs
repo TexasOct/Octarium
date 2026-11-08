@@ -48,6 +48,20 @@ impl DiscoveryBackend {
     fn key(&self) -> SessionKey {
         self.key.clone()
     }
+    fn discovered(
+        &self,
+        generation: u64,
+        commands: Vec<octarium_api::queries::SessionCommand>,
+    ) -> CommandResult {
+        CommandResult::SessionCommandsDiscovered {
+            lease: octarium_api::identity::RuntimeLease {
+                service: self.service.clone(),
+                session: self.key(),
+                generation,
+            },
+            commands,
+        }
+    }
 }
 impl Backend for DiscoveryBackend {
     fn identity(&self) -> ServiceId {
@@ -163,49 +177,24 @@ fn dormant_slash_typing_coalesces_startup_and_filters_actual_catalog(
     for text in ["/", "a", "g"] {
         cx.update(|window, cx| window.input(text, cx));
     }
-    let ensure = backend
+    let discovery = backend
         .command_rx
         .lock()
         .unwrap()
         .try_recv()
-        .expect("first slash ensures runtime");
+        .expect("first slash admits one discovery intent");
     assert!(matches!(
-        ensure.payload,
-        Command::EnsureSessionRuntime { .. }
+        discovery.payload,
+        Command::DiscoverSessionCommands { .. }
     ));
     assert!(backend.command_rx.lock().unwrap().try_recv().is_err());
     assert!(backend.query_rx.lock().unwrap().try_recv().is_err());
-    assert!(ensure.completion.begin_execution().unwrap());
-    ensure
-        .completion
-        .complete(Ok(CommandResult::RuntimeAttached {
-            lease: octarium_api::identity::RuntimeLease {
-                service: backend.service.clone(),
-                session: backend.key(),
-                generation: 7,
-            },
-        }))
-        .unwrap();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(60));
-    cx.run_until_parked();
-    let discovery = backend
-        .query_rx
-        .lock()
-        .unwrap()
-        .try_recv()
-        .expect("discover after attach");
-    assert!(matches!(
-        discovery.payload,
-        Query::SessionCommandCatalog { .. }
-    ));
     assert!(discovery.completion.begin_execution().unwrap());
     discovery
         .completion
-        .complete(Ok(QueryResult::SessionCommandCatalog(vec![
-            "agent".into(),
-            "help".into(),
-        ])))
+        .complete(Ok(
+            backend.discovered(7, vec!["agent".into(), "help".into()])
+        ))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));
@@ -224,7 +213,7 @@ fn dormant_slash_typing_coalesces_startup_and_filters_actual_catalog(
     });
     assert!(
         backend.command_rx.lock().unwrap().try_recv().is_err(),
-        "no Prompt or redundant Ensure"
+        "no Prompt or redundant discovery intent"
     );
     assert!(
         backend.query_rx.lock().unwrap().try_recv().is_err(),
@@ -276,24 +265,7 @@ fn slash_failure_retry_and_dismissal_keep_owned_startup_without_late_popup(
     retry.completion.begin_execution().unwrap();
     retry
         .completion
-        .complete(Ok(CommandResult::RuntimeAttached {
-            lease: octarium_api::identity::RuntimeLease {
-                service: backend.service.clone(),
-                session: backend.key(),
-                generation: 7,
-            },
-        }))
-        .unwrap();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(60));
-    cx.run_until_parked();
-    let discovery = backend.query_rx.lock().unwrap().try_recv().unwrap();
-    discovery.completion.begin_execution().unwrap();
-    discovery
-        .completion
-        .complete(Ok(QueryResult::SessionCommandCatalog(vec![
-            "actual".into(),
-        ])))
+        .complete(Ok(backend.discovered(7, vec!["actual".into()])))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));
@@ -323,13 +295,7 @@ fn slash_target_replacement_rejects_late_startup_before_discovery(
     first.completion.begin_execution().unwrap();
     first
         .completion
-        .complete(Ok(CommandResult::RuntimeAttached {
-            lease: octarium_api::identity::RuntimeLease {
-                service: backend.service.clone(),
-                session: backend.key(),
-                generation: 7,
-            },
-        }))
+        .complete(Ok(backend.discovered(7, vec!["obsolete".into()])))
         .unwrap();
     cx.run_until_parked();
     cx.executor()
@@ -357,16 +323,18 @@ fn attached_catalog_is_direct_and_runtime_exit_rejects_late_discovery(
     use gpui_kit::test::TestWindowExt as _;
     cx.update(|window, cx| window.input("/", cx));
     cx.run_until_parked();
-    assert!(backend.command_rx.lock().unwrap().try_recv().is_err());
-    let discovery = backend.query_rx.lock().unwrap().try_recv().unwrap();
+    assert!(backend.query_rx.lock().unwrap().try_recv().is_err());
+    let discovery = backend.command_rx.lock().unwrap().try_recv().unwrap();
+    assert!(matches!(
+        discovery.payload,
+        Command::DiscoverSessionCommands { .. }
+    ));
     source.resource.note_exit(Some(0));
     source.publish(&resource, cx);
     discovery.completion.begin_execution().unwrap();
     discovery
         .completion
-        .complete(Ok(QueryResult::SessionCommandCatalog(vec![
-            "old-generation".into(),
-        ])))
+        .complete(Ok(backend.discovered(7, vec!["old-generation".into()])))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));
@@ -377,7 +345,7 @@ fn attached_catalog_is_direct_and_runtime_exit_rejects_late_discovery(
     });
 }
 #[gpui_kit::test]
-fn newer_runtime_before_ensure_receipt_cannot_leave_slash_loading(
+fn newer_runtime_before_discovery_receipt_cannot_leave_slash_loading(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
@@ -390,19 +358,13 @@ fn newer_runtime_before_ensure_receipt_cannot_leave_slash_loading(
     use gpui_kit::test::TestWindowExt as _;
     cx.update(|window, cx| window.input("/", cx));
     cx.run_until_parked();
-    let ensure = backend.command_rx.lock().unwrap().try_recv().unwrap();
-    ensure.completion.begin_execution().unwrap();
-    ensure
+    let discovery = backend.command_rx.lock().unwrap().try_recv().unwrap();
+    discovery.completion.begin_execution().unwrap();
+    discovery
         .completion
-        .complete(Ok(CommandResult::RuntimeAttached {
-            lease: octarium_api::identity::RuntimeLease {
-                service: backend.service.clone(),
-                session: backend.key(),
-                generation: 7,
-            },
-        }))
+        .complete(Ok(backend.discovered(7, vec!["obsolete".into()])))
         .unwrap();
-    // The newer runtime observation wins before the old Ensure receipt is polled.
+    // The newer runtime observation wins before the old discovery is polled.
     source.resource.attach_runtime(8).unwrap();
     source.publish(&resource, cx);
     cx.run_until_parked();
@@ -424,22 +386,21 @@ fn newer_runtime_before_ensure_receipt_cannot_leave_slash_loading(
     cx.update(|window, cx| window.input("a", cx));
     cx.run_until_parked();
     let discovery = backend
-        .query_rx
+        .command_rx
         .lock()
         .unwrap()
         .try_recv()
         .expect("next slash edit discovers the current generation");
     assert!(matches!(
         discovery.payload,
-        Query::SessionCommandCatalog { .. }
+        Command::DiscoverSessionCommands { .. }
     ));
     discovery.completion.begin_execution().unwrap();
     discovery
         .completion
-        .complete(Ok(QueryResult::SessionCommandCatalog(vec![
-            "actual".into(),
-            "help".into(),
-        ])))
+        .complete(Ok(
+            backend.discovered(8, vec!["actual".into(), "help".into()])
+        ))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));
@@ -457,12 +418,12 @@ fn newer_runtime_before_ensure_receipt_cannot_leave_slash_loading(
     });
     assert!(
         backend.command_rx.lock().unwrap().try_recv().is_err(),
-        "attached replacement needs no Ensure or Prompt"
+        "attached replacement needs no extra intent or Prompt"
     );
     assert!(backend.query_rx.lock().unwrap().try_recv().is_err());
 }
 #[gpui_kit::test]
-fn rejected_old_ensure_cannot_clear_a_newer_catalog_load(cx: &mut gpui_kit::TestAppContext) {
+fn rejected_old_discovery_cannot_clear_a_newer_catalog_load(cx: &mut gpui_kit::TestAppContext) {
     let (mut source, resource, panel, cx) = crate::panel::tests::setup_source(cx, 0);
     let backend = DiscoveryBackend::new();
     panel.update(cx, |p, _| {
@@ -473,17 +434,11 @@ fn rejected_old_ensure_cannot_clear_a_newer_catalog_load(cx: &mut gpui_kit::Test
     use gpui_kit::test::TestWindowExt as _;
     cx.update(|window, cx| window.input("/", cx));
     cx.run_until_parked();
-    let ensure = backend.command_rx.lock().unwrap().try_recv().unwrap();
-    ensure.completion.begin_execution().unwrap();
-    ensure
+    let discovery = backend.command_rx.lock().unwrap().try_recv().unwrap();
+    discovery.completion.begin_execution().unwrap();
+    discovery
         .completion
-        .complete(Ok(CommandResult::RuntimeAttached {
-            lease: octarium_api::identity::RuntimeLease {
-                service: backend.service.clone(),
-                session: backend.key(),
-                generation: 7,
-            },
-        }))
+        .complete(Ok(backend.discovered(7, vec!["obsolete".into()])))
         .unwrap();
     source.resource.attach_runtime(8).unwrap();
     source.publish(&resource, cx);
@@ -495,9 +450,9 @@ fn rejected_old_ensure_cannot_clear_a_newer_catalog_load(cx: &mut gpui_kit::Test
     cx.run_until_parked();
     cx.update(|window, cx| window.input("a", cx));
     cx.run_until_parked();
-    let discovery = backend.query_rx.lock().unwrap().try_recv().unwrap();
+    let discovery = backend.command_rx.lock().unwrap().try_recv().unwrap();
     let revision = panel.update(cx, |p, _| p.composer_state.completion.catalog_revision);
-    // The old task now wakes and rejects its receipt while the new query is pending.
+    // The old task cannot clear the pending slot of the newer intent.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));
     cx.run_until_parked();
@@ -509,14 +464,12 @@ fn rejected_old_ensure_cannot_clear_a_newer_catalog_load(cx: &mut gpui_kit::Test
     });
     assert!(matches!(
         discovery.payload,
-        Query::SessionCommandCatalog { .. }
+        Command::DiscoverSessionCommands { .. }
     ));
     discovery.completion.begin_execution().unwrap();
     discovery
         .completion
-        .complete(Ok(QueryResult::SessionCommandCatalog(vec![
-            "actual".into(),
-        ])))
+        .complete(Ok(backend.discovered(9, vec!["actual".into()])))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));
@@ -712,11 +665,11 @@ fn live_command_replacements_retire_late_queries_without_another_editor_change(
     cx.update(|window, cx| window.input("/", cx));
     cx.run_until_parked();
     let late = backend
-        .query_rx
+        .command_rx
         .lock()
         .unwrap()
         .try_recv()
-        .expect("initial discovery owns a real pending query");
+        .expect("initial discovery owns one original command");
     let inventory = |revision, name: Option<&str>| CommandInventory {
         revision: Some(revision),
         commands: name
@@ -752,14 +705,15 @@ fn live_command_replacements_retire_late_queries_without_another_editor_change(
     });
     late.completion.begin_execution().unwrap();
     late.completion
-        .complete(Ok(QueryResult::SessionCommandCatalog(vec![
-            octarium_api::queries::SessionCommand {
+        .complete(Ok(backend.discovered(
+            7,
+            vec![octarium_api::queries::SessionCommand {
                 name: "stale-command".into(),
                 description: None,
                 input_hint: None,
                 source: "agent".into(),
-            },
-        ])))
+            }],
+        )))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(60));

@@ -62,7 +62,10 @@ impl Default for WriterEvidence {
     }
 }
 impl WriterEvidence {
-    pub(super) fn context(&self, logger: &octarium_logging::Logger) -> octarium_logging::LogContext {
+    pub(super) fn context(
+        &self,
+        logger: &octarium_logging::Logger,
+    ) -> octarium_logging::LogContext {
         let reference = logger
             .reference(
                 octarium_logging::IdentityKind::Operation,

@@ -9,16 +9,12 @@ use octarium_api::{
     snapshots::RegistrySnapshot,
 };
 use octarium_domain::workspace::{ProjectMetadata, WorkspaceDefinition};
-#[cfg(feature = "legacy-test-support")]
-use octarium_store::workspaces::WorkspaceRegistryAdapter;
 use octarium_store::workspaces::{
     CapturedRegistryRemoval, RegistryRemovalFailure, RegistryRemovalReceipt,
 };
 
 #[derive(Clone)]
 pub enum Registry {
-    #[cfg(feature = "legacy-test-support")]
-    Local(WorkspaceRegistryAdapter),
     Remote {
         control: Box<crate::ClientControl>,
         authority: Arc<Mutex<CapturedRegistryAuthority>>,
@@ -34,20 +30,18 @@ impl Registry {
             authority: Arc::new(Mutex::new(authority)),
         })
     }
+
     pub fn capture_current_authority(&self) -> Result<CapturedRegistryAuthority, BackendError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(registry) => registry.capture_current_authority(),
             Self::Remote { authority, .. } => authority
                 .try_lock()
                 .map(|value| value.clone())
                 .map_err(|_| BackendError::new(ErrorCode::Busy, "registry projection unavailable")),
         }
     }
+
     pub fn capture_release_authority(&self) -> Result<CapturedRegistryAuthority, BackendError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(registry) => registry.capture_release_authority(),
             Self::Remote { control, authority } => {
                 let current = control
                     .registry_authority()
@@ -59,10 +53,9 @@ impl Registry {
             }
         }
     }
+
     pub fn snapshot(&self) -> RegistrySnapshot {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(registry) => registry.snapshot(),
             Self::Remote { authority, .. } => {
                 let authority = authority.lock().expect("registry projection");
                 RegistrySnapshot {
@@ -72,28 +65,9 @@ impl Registry {
             }
         }
     }
+
     pub fn command(&self, command: Command) -> Result<CommandResult, BackendError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(registry) => match command {
-                Command::RegisterProject {
-                    root,
-                    display_name,
-                    description,
-                } => registry.register_project(root, display_name, description),
-                Command::UpdateProject { project } => registry.update_project(project),
-                Command::RegisterWorkspace { definition } => {
-                    registry.register_workspace(definition)
-                }
-                Command::UpdateWorkspace { definition } => registry.update_workspace(definition),
-                Command::FlushPersistence => registry
-                    .flush()
-                    .map(|revision| CommandResult::Applied { revision }),
-                _ => Err(BackendError::new(
-                    ErrorCode::Unsupported,
-                    "operation is not a registry definition mutation",
-                )),
-            },
             Self::Remote { control, .. } => {
                 let result = control
                     .registry_command(&command)
@@ -103,15 +77,15 @@ impl Registry {
             }
         }
     }
+
     pub fn flush(&self) -> Result<u64, BackendError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(registry) => registry.flush(),
             Self::Remote { .. } => self
                 .capture_release_authority()
                 .map(|authority| authority.revision),
         }
     }
+
     pub fn register_project(
         &self,
         root: PathBuf,
@@ -124,35 +98,38 @@ impl Registry {
             description,
         })
     }
+
     pub fn update_project(&self, project: ProjectMetadata) -> Result<CommandResult, BackendError> {
         self.command(Command::UpdateProject { project })
     }
+
     pub fn register_workspace(
         &self,
         definition: WorkspaceDefinition,
     ) -> Result<CommandResult, BackendError> {
         self.command(Command::RegisterWorkspace { definition })
     }
+
     pub fn update_workspace(
         &self,
         definition: WorkspaceDefinition,
     ) -> Result<CommandResult, BackendError> {
         self.command(Command::UpdateWorkspace { definition })
     }
+
     pub fn remove_captured(
         &self,
         removal: CapturedRegistryRemoval,
     ) -> Result<RegistryRemovalReceipt, RegistryRemovalFailure> {
         self.remove_captured_released(removal, &[])
     }
+
     pub fn remove_captured_released(
         &self,
         removal: CapturedRegistryRemoval,
         releases: &[octarium_api::commands::ReleasePreparation],
     ) -> Result<RegistryRemovalReceipt, RegistryRemovalFailure> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(registry) => registry.remove_captured(removal),
             Self::Remote { control, .. } => {
                 let remaining = removal
                     .deadline
@@ -230,14 +207,13 @@ impl Registry {
             }
         }
     }
+
     pub fn with_removal_receipt<T>(
         &self,
         receipt: &RegistryRemovalReceipt,
         publish: impl FnOnce() -> T,
     ) -> Result<T, BackendError> {
         match self {
-            #[cfg(feature = "legacy-test-support")]
-            Self::Local(registry) => registry.with_removal_receipt(receipt, publish),
             Self::Remote { authority, .. } => {
                 let current = authority.try_lock().map_err(|_| {
                     BackendError::new(ErrorCode::Busy, "registry publication unavailable")

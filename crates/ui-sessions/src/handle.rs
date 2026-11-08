@@ -104,6 +104,9 @@ impl SessionsHandle {
             if !matches!(resource.close_phase(), super::ClosePhase::Open) {
                 return Err(CommandFeedback::Stopping);
             }
+            if !resource.drafts_ready() {
+                return Err(CommandFeedback::Busy);
+            }
             resource.set_draft(mode, text);
             cx.notify();
             Ok(())
@@ -118,6 +121,21 @@ impl SessionsHandle {
         SessionController::from_backend(backend, workspace, wake).map(|controller| Self {
             controller: Rc::new(RefCell::new(controller)),
         })
+    }
+
+    /// Bind client-local draft storage before retaining any panels. Registration
+    /// and polling do not wait for disk IO; loading gates composer mutation.
+    pub fn from_backend_with_drafts(
+        backend: octarium_api::BackendHandle,
+        workspace: octarium_api::WorkspaceKey,
+        wake: Option<octarium_api::Wake>,
+        drafts: std::sync::Arc<dyn octarium_api::SessionDraftPersistence>,
+    ) -> Result<Self, octarium_api::BackendError> {
+        SessionController::from_backend_with_drafts(backend, workspace, wake, drafts).map(
+            |controller| Self {
+                controller: Rc::new(RefCell::new(controller)),
+            },
+        )
     }
 
     pub fn same_owner(&self, other: &Self) -> bool {

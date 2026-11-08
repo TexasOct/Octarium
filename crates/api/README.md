@@ -19,8 +19,11 @@ this API.
 | --- | --- | --- |
 | [backend](src/backend.rs), [capabilities](src/capabilities.rs) | Service interface, supported operations and local lifetime policy | [Ownership](../../docs/spec/architecture/directory-structure.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | [session_close](src/session_close.rs) | Host-local connection custody/revocation, serialized with close execution admission; not a wire or persisted identity | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md) |
+| [permission_consumer](src/permission_consumer.rs), [permission_decision](src/permission_decision.rs) | Nonblocking, cancellable response registration and host-local grant custody through queued/unsent decisions | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
 | [identity](src/identity.rs) | Backend/service/resource keys, service-id allocation (time/pid prefix above a per-process sequence), runtime leases, cursors, preparation and version tokens | [Exact release](../../docs/spec/workspace/workspace-switch-contract.md), [extension versions](../../docs/spec/sessions/extension-reply-contract.md) |
-| [commands](src/commands.rs) | Typed mutations, preparation/results, delivery and queue-recovery receipts | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [commands](src/commands.rs) | Typed mutations, preparation/results, delivery and queue-recovery claim/ACK receipts | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
+| [queue_recovery](src/queue_recovery.rs) | Independent recovery consumers and host-local revocable claim/ACK custody | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
+| [session_drafts](src/session_drafts.rs) | Shell-injected nonblocking client-local load/commit port; atomic composer payload and import receipts, not Backend runtime state | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
 | [queries](src/queries.rs) | Registry/session/history/settings/file reads and retained outcome/progress reads | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [requests](src/requests.rs) | Bounded admission, shared request sequence, completion phases, cancellation and observer handles | [Queue sequence](../../docs/spec/sessions/queue-control-contract.md), [first-prompt ownership](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [events](src/events.rs) | Atomic bootstrap, bounded listener delivery, sticky resync and wake callbacks | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
@@ -40,12 +43,31 @@ are covered by the Backend publication test and UI observation tests.
 
 ## Session input authority
 
+`DiscoverSessionCommands` retains one original request through optional runtime
+attachment and correlated catalog discovery, returning `SessionCommandsDiscovered`
+with the exact lease. Clients do not synthesize an EnsureRuntime → query sequence.
+`CreateSessionWithProjectAgent` atomically commits a new session and the project
+agent default; its `SessionCreated` result is distinct from a preference receipt.
+Ordinary initialized creation does not change that default. Both commands cross
+the typed wire unchanged; unsupported peers must refuse, not emulate split writes.
+
 Settings snapshots carry optional session-discovered availability, original
 configuration revision, input policy and advertised selector/option metadata.
 Mutations retain exact runtime-lease/revision fences; these facts are not project
 preferences. Explicit connection uses the existing runtime-intent command and
 creates no prompt. Permission decisions have a separate exact-request API and
-consumer lifetime; they are not extension replies.
+consumer lifetime; they are not extension replies. Foreground clients retain a
+[`PermissionConsumerRequest`](src/permission_consumer.rs) from
+`Backend::request_permission_consumer`: polling and destruction do not wait for
+remote IO. Pending interest is not authority; only a validated guard may respond.
+Dropping an unclaimed result withdraws its custody, including a late registration.
+Authenticated hosts use
+[`PermissionDecisionOwner`](src/permission_decision.rs) and
+`Backend::permission_decision_command` to retain each grant's independent
+withdrawal custody through queued and unsent work. The owner is host-local,
+never a client-supplied wire identity; unsupported implementations reject this
+seam rather than discarding custody. Accepted decisions keep their original
+receipt after withdrawal.
 
 Prompt command targets preserve application versus Agent intent through draft,
 queue and recovery. Live command snapshots retain revision and optional
@@ -54,6 +76,21 @@ queue and recovery. Live command snapshots retain revision and optional
 transaction owner; it is neither a new Send nor saved-session resume. Surviving
 canonical queue IDs remain stable when transport receipts change during replay.
 Snapshot, query and bootstrap share these authority-bearing facts.
+
+Late queue snapshots discover stable `(operation, full lease)` transfers; they
+are not import authority. `Backend::queue_recovery_consumer` owns independent
+claim/ACK custody. A successful claim returns the authoritative payload and a
+stable claim token; ACK must match the transfer, consumer and token. Dropping
+the consumer withdraws unacknowledged custody, unlike dropping a request observer.
+Authenticated hosts use `QueueRecoveryOwner` and `queue_recovery_command` rather
+than admitting an unowned recovery command. Unsupported backends fail closed.
+Client draft owners retain import receipts; this service-lifetime protocol alone
+does not supply durable cross-client or crash-safe exactly-once import.
+`SessionDraftPersistence` is a separate shell-injected client-state port. Its
+original asynchronous load/commit handles retain revision-fenced payload plus
+import proofs; accepted writes survive observer destruction. Only a confirmed
+local commit permits recovery ACK. Backend registry/runtime persistence and
+independent client namespaces do not acquire this draft authority.
 
 ## Tests and check entrypoints
 
