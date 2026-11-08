@@ -602,11 +602,13 @@ impl AgentRuntimeHost for Host {
                 let content = if oversized {
                     // Above the chunked-object ceiling: the daemon must return a
                     // typed Oversized result rather than truncate a large result.
-                    "fixture oversized response ".repeat(700_000)
+                    let response = "fixture oversized response ";
+                    response
+                        .repeat(octarium_protocol::MAX_CHUNKED_BYTES as usize / response.len() + 1)
                 } else if large {
-                    // Deliberately above the control-frame limit so the E2E
-                    // exercises chunked event/result transport.
-                    "fixture large response ".repeat(70_000)
+                    // Content plus its raw copy exceeds the reported 35 MB
+                    // snapshot while remaining below the chunked-object ceiling.
+                    "fixture large response ".repeat(800_000)
                 } else if text.len() > 1_000_000 {
                     // Echo the exact large prompt so the E2E can read it back.
                     text.clone()

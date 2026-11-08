@@ -10,6 +10,10 @@ fn zeroed(field: LimitField) -> Limits {
             max_bulk_frame: 0,
             ..Limits::default()
         },
+        LimitField::ChunkedBytes => Limits {
+            max_chunked_bytes: 0,
+            ..Limits::default()
+        },
         LimitField::InFlight => Limits {
             max_in_flight: 0,
             ..Limits::default()
@@ -44,6 +48,7 @@ fn every_zero_field_is_refused() {
     for field in [
         LimitField::ControlFrame,
         LimitField::BulkFrame,
+        LimitField::ChunkedBytes,
         LimitField::InFlight,
         LimitField::EventBacklog,
         LimitField::ReplayEvents,
@@ -56,6 +61,18 @@ fn every_zero_field_is_refused() {
 
 #[test]
 fn values_above_the_ceiling_are_refused() {
+    assert_eq!(
+        Limits {
+            max_chunked_bytes: MAX_CHUNKED_BYTES as u32 + 1,
+            ..Limits::default()
+        }
+        .validate(),
+        Err(LimitsError::AboveCeiling {
+            field: LimitField::ChunkedBytes,
+            value: MAX_CHUNKED_BYTES + 1,
+            ceiling: MAX_CHUNKED_BYTES,
+        })
+    );
     assert_eq!(
         Limits {
             max_control_frame: MAX_CONTROL_FRAME + 1,
@@ -88,6 +105,7 @@ fn negotiation_takes_the_field_wise_minimum() {
     let client = Limits {
         max_in_flight: 8,
         max_bulk_frame: 1 << 20,
+        max_chunked_bytes: 32 << 20,
         ..Limits::default()
     };
     let server = Limits {
@@ -99,6 +117,7 @@ fn negotiation_takes_the_field_wise_minimum() {
     let agreed = negotiate(client, server).expect("negotiate");
     assert_eq!(agreed.max_in_flight, 8);
     assert_eq!(agreed.max_bulk_frame, 1 << 20);
+    assert_eq!(agreed.max_chunked_bytes, 32 << 20);
     assert_eq!(agreed.max_event_backlog, 16);
     assert_eq!(agreed.max_control_frame, MAX_CONTROL_FRAME);
 }

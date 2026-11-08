@@ -11,14 +11,15 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{limits::MAX_BULK_FRAME, operation::RequestId};
+use crate::{limits::Limits, operation::RequestId};
 
 /// Largest serialized byte slice carried by one chunk frame before JSON
 /// encoding. The encoded frame stays well below the control-frame limit.
 pub const CHUNK_BYTES: usize = 64 * 1024;
 
-/// Largest object this build will fragment or reassemble.
-pub const MAX_CHUNKED_BYTES: u64 = MAX_BULK_FRAME as u64;
+/// Largest object this build will fragment or reassemble. This is independent
+/// of the per-frame bound: a session snapshot may span many bulk-sized frames.
+pub const MAX_CHUNKED_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Most fragments one transfer may contain. `split` stays well below this.
 pub const MAX_CHUNKS: u32 = 4096;
@@ -27,9 +28,9 @@ pub const MAX_CHUNKS: u32 = 4096;
 pub const CHUNK_REASSEMBLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Aggregate memory reserved by partial objects on one connection. One
-/// object may use the full bulk ceiling, but a burst cannot reserve
+/// object may use the full chunked-object ceiling, but a burst cannot reserve
 /// `max_objects * MAX_CHUNKED_BYTES`.
-pub const MAX_PARTIAL_BYTES: u64 = 24 * 1024 * 1024;
+pub const MAX_PARTIAL_BYTES: u64 = 96 * 1024 * 1024;
 
 /// Which ordered lane a chunked object belongs to.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -80,7 +81,7 @@ pub enum ChunkError {
     /// Fragment's total length disagreed with the first fragment.
     TotalBytesChanged { expected: u64, received: u64 },
     /// Object exceeded the reassembly ceiling.
-    Oversized { total_bytes: u64 },
+    Oversized { total_bytes: u64, limit: u64 },
     /// Fragment sequence repeated, skipped, or arrived after completion.
     OutOfOrder { expected: u32, received: u32 },
     /// Fragment data would exceed the declared total.
@@ -104,10 +105,9 @@ impl std::fmt::Display for ChunkError {
                 formatter,
                 "chunk total changed from {expected} to {received} bytes"
             ),
-            Self::Oversized { total_bytes } => write!(
+            Self::Oversized { total_bytes, limit } => write!(
                 formatter,
-                "chunked object of {total_bytes} bytes exceeds the {} byte limit",
-                MAX_CHUNKED_BYTES
+                "chunked object of {total_bytes} bytes exceeds the {limit} byte limit"
             ),
             Self::OutOfOrder { expected, received } => {
                 write!(
@@ -142,6 +142,7 @@ pub fn validate_frame(frame: &ChunkFrame) -> Result<(), ChunkError> {
     if frame.total_bytes > MAX_CHUNKED_BYTES {
         return Err(ChunkError::Oversized {
             total_bytes: frame.total_bytes,
+            limit: MAX_CHUNKED_BYTES,
         });
     }
     if frame.data.len() as u64 > frame.total_bytes {
@@ -163,6 +164,7 @@ pub fn split(
     if bytes.len() as u64 > MAX_CHUNKED_BYTES {
         return Err(ChunkError::Oversized {
             total_bytes: bytes.len() as u64,
+            limit: MAX_CHUNKED_BYTES,
         });
     }
     if bytes.is_empty() {
@@ -207,6 +209,7 @@ pub struct ChunkAssembler {
     max_objects: usize,
     timeout: std::time::Duration,
     max_bytes: u64,
+    max_object_bytes: u64,
     reserved_bytes: u64,
     next_deadline_check: std::time::Instant,
 }
@@ -214,6 +217,18 @@ pub struct ChunkAssembler {
 impl ChunkAssembler {
     pub fn new(max_objects: usize, timeout: std::time::Duration) -> Self {
         Self::with_limits(max_objects, timeout, MAX_PARTIAL_BYTES)
+    }
+
+    /// Honor the object ceiling agreed during the connection handshake while
+    /// retaining the bounded aggregate reservation across interleaved targets.
+    pub fn for_connection(
+        max_objects: usize,
+        timeout: std::time::Duration,
+        limits: &Limits,
+    ) -> Self {
+        let mut assembler = Self::new(max_objects, timeout);
+        assembler.max_object_bytes = u64::from(limits.max_chunked_bytes).min(MAX_CHUNKED_BYTES);
+        assembler
     }
 
     /// Construct an assembler with an explicit aggregate byte budget. The
@@ -225,6 +240,7 @@ impl ChunkAssembler {
             max_objects,
             timeout,
             max_bytes,
+            max_object_bytes: MAX_CHUNKED_BYTES,
             reserved_bytes: 0,
             next_deadline_check: std::time::Instant::now(),
         }
@@ -276,6 +292,12 @@ impl ChunkAssembler {
         now: std::time::Instant,
     ) -> Result<Option<Reassembled>, ChunkError> {
         validate_frame(&frame)?;
+        if frame.total_bytes > self.max_object_bytes {
+            return Err(ChunkError::Oversized {
+                total_bytes: frame.total_bytes,
+                limit: self.max_object_bytes,
+            });
+        }
         let key = (frame.target.clone(), frame.transfer);
         if frame.index == 0 && !self.partial.contains_key(&key) {
             if self.partial.len() >= self.max_objects {

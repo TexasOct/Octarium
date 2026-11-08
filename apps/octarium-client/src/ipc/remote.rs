@@ -17,8 +17,8 @@ use std::{
 use octarium_api::{BackendError, ErrorCode};
 use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkFrame, ChunkTarget, CodecError,
-    ErrorBody, FrameKind, Hello, MAX_CHUNKED_BYTES, OperationName, OperationRequest,
-    OperationResult, Outcome, RequestId, ServerIdentity, deserialize, encode, serialize, split,
+    ErrorBody, FrameKind, Hello, OperationName, OperationRequest, OperationResult, Outcome,
+    RequestId, ServerIdentity, deserialize, encode, serialize, split,
 };
 use octarium_transport::{HandshakeError, Transport, TransportError};
 use octarium_wire::{
@@ -724,15 +724,20 @@ fn request_frames(
         Ok(frame) => Ok(vec![frame]),
         Err(CodecError::FrameTooLarge { .. }) => {
             let bytes = serialize(request)?;
+            if bytes.len() as u64 > u64::from(limits.max_chunked_bytes) {
+                return Err(RemoteError::Oversized {
+                    limit: u64::from(limits.max_chunked_bytes),
+                });
+            }
             let chunks = split(
                 ChunkTarget::Request(request.id.clone()),
                 request.id.sequence,
                 &bytes,
             )
             .map_err(|error| match error {
-                octarium_protocol::ChunkError::Oversized { .. } => RemoteError::Oversized {
-                    limit: MAX_CHUNKED_BYTES,
-                },
+                octarium_protocol::ChunkError::Oversized { limit, .. } => {
+                    RemoteError::Oversized { limit }
+                }
                 other => {
                     RemoteError::Unsupported(format!("the request could not be chunked: {other}"))
                 }
@@ -853,7 +858,8 @@ fn reader_loop(
     invalidation: Arc<Mutex<Option<Invalidation>>>,
     subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
 ) {
-    let mut chunks = ChunkAssembler::new(8, CHUNK_REASSEMBLY_TIMEOUT);
+    let mut chunks =
+        ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, connection.limits());
     loop {
         for target in chunks.expire(Instant::now()) {
             fail_chunked_target(
@@ -1116,6 +1122,23 @@ mod tests {
         let decoded: OperationRequest =
             octarium_protocol::deserialize(&bytes).expect("the reassembled request");
         assert_eq!(decoded, request);
+    }
+
+    #[test]
+    fn request_chunking_respects_a_smaller_negotiated_object_limit() {
+        let limits = octarium_protocol::Limits {
+            max_chunked_bytes: 1 << 20,
+            ..Default::default()
+        };
+        let request = OperationRequest::new(
+            RequestId::new("backend", octarium_protocol::Epoch(1), 7),
+            OperationName::new(octarium_wire::OPERATION_QUERY).expect("a valid operation"),
+        )
+        .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
+        assert!(matches!(
+            request_frames(&request, &limits),
+            Err(RemoteError::Oversized { limit }) if limit == 1 << 20
+        ));
     }
 
     #[test]

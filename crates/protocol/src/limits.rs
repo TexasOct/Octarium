@@ -11,7 +11,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::frame::ChannelId;
+use crate::{chunk::MAX_CHUNKED_BYTES, frame::ChannelId};
 
 /// Largest control-lane payload this build accepts.
 pub const MAX_CONTROL_FRAME: u32 = 1 << 20;
@@ -41,6 +41,8 @@ pub enum LimitField {
     ControlFrame,
     /// See [`MAX_BULK_FRAME`].
     BulkFrame,
+    /// See [`MAX_CHUNKED_BYTES`].
+    ChunkedBytes,
     /// See [`MAX_IN_FLIGHT`].
     InFlight,
     /// See [`MAX_EVENT_BACKLOG`].
@@ -59,6 +61,7 @@ impl LimitField {
         match self {
             Self::ControlFrame => "max_control_frame",
             Self::BulkFrame => "max_bulk_frame",
+            Self::ChunkedBytes => "max_chunked_bytes",
             Self::InFlight => "max_in_flight",
             Self::EventBacklog => "max_event_backlog",
             Self::ReplayEvents => "max_replay_events",
@@ -110,6 +113,10 @@ pub struct Limits {
     pub max_control_frame: u32,
     /// See [`MAX_BULK_FRAME`].
     pub max_bulk_frame: u32,
+    /// Largest reassembled object, independent of the per-frame limits. Peers
+    /// predating this field only support the original 16 MiB object ceiling.
+    #[serde(default = "legacy_chunked_bytes")]
+    pub max_chunked_bytes: u32,
     /// See [`MAX_IN_FLIGHT`].
     pub max_in_flight: u16,
     /// See [`MAX_EVENT_BACKLOG`].
@@ -127,6 +134,7 @@ impl Limits {
     pub const CEILING: Self = Self {
         max_control_frame: MAX_CONTROL_FRAME,
         max_bulk_frame: MAX_BULK_FRAME,
+        max_chunked_bytes: MAX_CHUNKED_BYTES as u32,
         max_in_flight: MAX_IN_FLIGHT,
         max_event_backlog: MAX_EVENT_BACKLOG,
         max_replay_events: MAX_REPLAY_EVENTS,
@@ -156,6 +164,11 @@ impl Limits {
             self.max_bulk_frame,
             ceiling.max_bulk_frame,
         )?;
+        check_u32(
+            LimitField::ChunkedBytes,
+            self.max_chunked_bytes,
+            ceiling.max_chunked_bytes,
+        )?;
         check_u16(
             LimitField::InFlight,
             self.max_in_flight,
@@ -182,6 +195,10 @@ impl Limits {
             ceiling.max_request_history,
         )
     }
+}
+
+const fn legacy_chunked_bytes() -> u32 {
+    16 * 1024 * 1024
 }
 
 impl Default for Limits {
@@ -221,6 +238,7 @@ pub fn negotiate(client: Limits, server: Limits) -> Result<Limits, LimitsError> 
     Ok(Limits {
         max_control_frame: client.max_control_frame.min(server.max_control_frame),
         max_bulk_frame: client.max_bulk_frame.min(server.max_bulk_frame),
+        max_chunked_bytes: client.max_chunked_bytes.min(server.max_chunked_bytes),
         max_in_flight: client.max_in_flight.min(server.max_in_flight),
         max_event_backlog: client.max_event_backlog.min(server.max_event_backlog),
         max_replay_events: client.max_replay_events.min(server.max_replay_events),

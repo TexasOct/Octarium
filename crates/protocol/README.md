@@ -38,6 +38,10 @@ Accepted decisions that this crate implements are recorded in the
 - Numeric limits are data, not constants at the call site: `negotiate` takes the
   field-wise minimum of both offers, and `Limits::validate` refuses zero and
   above-ceiling values before the handshake replies.
+- Chunked objects have their own negotiated `max_chunked_bytes` limit (64 MiB),
+  independent of the unchanged 1 MiB control / 16 MiB bulk frame limits. If a peer
+  omits this additive field, its object ceiling defaults to the legacy 16 MiB.
+  Reassembly reservations are bounded to 96 MiB total per connection.
 - Frames that belong to the connection itself (`Hello`, `Ready`, `Refuse`, `Ping`,
   `Pong`) travel on `ChannelId::CONTROL`; a stream lane refuses them.
 - The operation envelope carries lineage and outcome, not arguments: the schema

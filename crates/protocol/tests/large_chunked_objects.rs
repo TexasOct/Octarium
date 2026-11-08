@@ -1,0 +1,120 @@
+use std::time::Instant;
+
+use octarium_protocol::{
+    CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkError, ChunkFrame,
+    ChunkTarget, Epoch, FrameKind, Limits, MAX_CHUNKED_BYTES, RequestId, decode_payload,
+    deserialize, encode, negotiate, split,
+};
+
+#[test]
+fn session_sized_objects_round_trip_without_raising_frame_limits() {
+    // The reported daemon snapshot was 35,511,094 serialized bytes. Exercise
+    // uploads, terminal results and subscription events through real frames.
+    let bytes = vec![b'x'; 35_511_094];
+    let limits = Limits::default();
+    assert_eq!(limits.max_control_frame, 1 << 20);
+    assert_eq!(limits.max_bulk_frame, 16 << 20);
+    let request = RequestId::new("backend", Epoch(1), 1);
+    for target in [
+        ChunkTarget::Request(request.clone()),
+        ChunkTarget::Result(request),
+        ChunkTarget::Event(1),
+    ] {
+        let chunks = split(target.clone(), 1, &bytes)
+            .expect("a session snapshot larger than one bulk frame must still be chunkable");
+        let mut assembler = ChunkAssembler::for_connection(4, CHUNK_REASSEMBLY_TIMEOUT, &limits);
+        let mut completed = None;
+        for chunk in chunks {
+            let encoded = encode(FrameKind::Chunk, ChannelId::CONTROL, &chunk, &limits)
+                .expect("each chunk must fit the unchanged control-frame limit");
+            let (_, payload) = decode_payload(&encoded, &limits).expect("a bounded frame");
+            let chunk = deserialize(payload).expect("the chunk payload");
+            if let Some(done) = assembler.push(chunk, Instant::now()).expect("reassembly") {
+                assert!(completed.is_none(), "one completion per transfer");
+                completed = Some(done);
+            }
+        }
+        let completed = completed.expect("the complete session-sized object");
+        assert_eq!(completed.target, target);
+        assert_eq!(completed.bytes, bytes);
+    }
+}
+
+#[test]
+fn legacy_peers_keep_the_original_object_ceiling_in_both_directions() {
+    let mut legacy_json = serde_json::to_value(Limits::default()).expect("serialized limits");
+    legacy_json
+        .as_object_mut()
+        .expect("limits are an object")
+        .remove("max_chunked_bytes");
+    let legacy: Limits = serde_json::from_value(legacy_json).expect("legacy limits");
+    assert_eq!(legacy.max_chunked_bytes, 16 << 20);
+    for (client, server) in [(legacy, Limits::default()), (Limits::default(), legacy)] {
+        let agreed = negotiate(client, server).expect("legacy-compatible negotiation");
+        assert_eq!(agreed.max_chunked_bytes, 16 << 20);
+        let mut assembler = ChunkAssembler::for_connection(4, CHUNK_REASSEMBLY_TIMEOUT, &agreed);
+        let error = assembler
+            .push(first_chunk(1, 16 * 1024 * 1024 + 1), Instant::now())
+            .expect_err("the negotiated ceiling must be enforced before reserving memory");
+        assert_eq!(
+            error,
+            ChunkError::Oversized {
+                total_bytes: 16 * 1024 * 1024 + 1,
+                limit: 16 * 1024 * 1024,
+            }
+        );
+        assert!(assembler.push(first_chunk(2, 1), Instant::now()).is_ok());
+    }
+}
+
+fn first_chunk(subscription: u64, total_bytes: u64) -> ChunkFrame {
+    ChunkFrame {
+        target: ChunkTarget::Event(subscription),
+        transfer: subscription,
+        index: 0,
+        total: total_bytes.div_ceil(CHUNK_BYTES as u64) as u32,
+        total_bytes,
+        data: vec![0; (CHUNK_BYTES as u64).min(total_bytes) as usize],
+    }
+}
+
+#[test]
+fn aggregate_reservations_remain_bounded_for_large_objects() {
+    let now = Instant::now();
+    let mut assembler =
+        ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, &Limits::default());
+    let full = first_chunk(1, MAX_CHUNKED_BYTES);
+    assert!(
+        assembler
+            .push(full.clone(), now)
+            .expect("one maximum object")
+            .is_none()
+    );
+    assert_eq!(
+        assembler.push(first_chunk(2, MAX_CHUNKED_BYTES), now),
+        Err(ChunkError::Memory)
+    );
+    assert_eq!(
+        assembler.push(full, now),
+        Err(ChunkError::OutOfOrder {
+            expected: 1,
+            received: 0
+        })
+    );
+    assert!(
+        assembler
+            .push(first_chunk(2, MAX_CHUNKED_BYTES), now)
+            .is_ok(),
+        "discard must release the reservation"
+    );
+    assert_eq!(
+        assembler.expire(now + CHUNK_REASSEMBLY_TIMEOUT),
+        vec![ChunkTarget::Event(2)]
+    );
+    assert!(
+        assembler
+            .push(first_chunk(3, MAX_CHUNKED_BYTES), now)
+            .is_ok(),
+        "expiry must release the reservation"
+    );
+}

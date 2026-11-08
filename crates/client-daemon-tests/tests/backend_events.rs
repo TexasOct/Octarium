@@ -589,13 +589,34 @@ fn backend_transports_large_session_events_and_query_results() {
     )
     .expect("the prompt receipt");
 
-    let snapshot = wait_session(&backend, &mut subscription, &session, |conversation, _| {
-        format!("{conversation:?}").contains("fixture large response")
-    });
+    // Require a delivered event here: wait_session intentionally recovers via
+    // fresh snapshots on resync, which could conceal a broken large-event path.
+    let event_deadline = Instant::now() + Duration::from_secs(30);
+    let expected_large_text = "fixture large response ".repeat(800_000);
+    let snapshot = loop {
+        match subscription.subscription.try_poll() {
+            Ok(SubscriptionPoll::Event(event)) => {
+                if let BackendEvent::SessionChanged(snapshot) = event.value
+                    && snapshot.key == session
+                    && timeline_has_text(&snapshot.conversation, &expected_large_text)
+                {
+                    break snapshot;
+                }
+            }
+            Ok(SubscriptionPoll::Empty) => {}
+            Err(error) if error.code == ErrorCode::Busy => {}
+            other => panic!("expected a complete large session event, got {other:?}"),
+        }
+        assert!(
+            Instant::now() < event_deadline,
+            "the large event did not arrive"
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
     assert_eq!(snapshot.generation, Some(lease.generation));
     let large_event = format!("{:?}", snapshot.conversation);
     assert!(
-        large_event.len() > 1_000_000,
+        large_event.len() > 35_511_094,
         "the chunked event should carry the complete conversation, got {} bytes",
         large_event.len()
     );
@@ -614,7 +635,7 @@ fn backend_transports_large_session_events_and_query_results() {
     };
     observer_churn.join().expect("the observer thread");
     assert!(
-        large_result.len() > 1_000_000,
+        large_result.len() > 35_511_094,
         "the chunked query result should be complete, got {} bytes",
         large_result.len()
     );
@@ -629,7 +650,7 @@ fn backend_transports_large_session_events_and_query_results() {
         .expect("a snapshot subscription after the large result");
     let snapshot_bytes = format!("{:?}", large_snapshot.snapshot);
     assert!(
-        snapshot_bytes.len() > 1_000_000,
+        snapshot_bytes.len() > 35_511_094,
         "the chunked subscription snapshot should be complete, got {} bytes",
         snapshot_bytes.len()
     );
@@ -860,6 +881,54 @@ fn backend_reports_oversized_server_results_and_keeps_the_lane_usable() {
         ErrorCode::Oversized,
         "the server-side over-budget result must be typed: {oversized:?}"
     );
+
+    // Reusing the same subscription ID must fail for the payload size both
+    // times, never because the first undeliverable snapshot leaked its poller.
+    let mut connection = Connection::open(
+        connect_unix(&socket).expect("the raw daemon socket"),
+        &raw_hello(&socket),
+    )
+    .expect("the raw handshake");
+    let backend_id = connection.server().backend_id.clone();
+    let epoch = connection.server().epoch;
+    let acquisition = connection
+        .request(
+            RequestId::new(backend_id.clone(), epoch, 80_001),
+            OperationName::new(octarium_wire::OPERATION_WORKSPACE_ACQUIRE)
+                .expect("acquire operation"),
+            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": &workspace }),
+        )
+        .expect("raw workspace acquisition");
+    match acquisition.outcome {
+        Outcome::Completed { body } => assert!(matches!(
+            serde_json::from_value::<octarium_wire::WireWorkspacePoll>(body)
+                .expect("acquisition reply"),
+            octarium_wire::WireWorkspacePoll::Ready { .. }
+        )),
+        other => panic!("expected workspace acquisition, got {other:?}"),
+    }
+    for sequence in [80_002, 80_003] {
+        let refused = connection
+            .request(
+                RequestId::new(backend_id.clone(), epoch, sequence),
+                OperationName::new(octarium_wire::OPERATION_SUBSCRIBE)
+                    .expect("subscribe operation"),
+                serde_json::json!({
+                    "schema": WIRE_SCHEMA_VERSION,
+                    "workspace": &workspace,
+                    "subscription": 1,
+                    "resources": [octarium_wire::WireSubscriptionResource::Session(
+                        octarium_wire::WireSessionKey::from(&session)
+                    )],
+                }),
+            )
+            .expect("an oversized snapshot reply");
+        match refused.outcome {
+            Outcome::Failed { error } => assert_eq!(error.code, "oversized"),
+            other => panic!("expected a typed oversized snapshot, got {other:?}"),
+        }
+    }
+    drop(connection);
 
     let follow_up = wait(
         backend

@@ -19,9 +19,8 @@ use anyhow::{Context, Result, anyhow};
 use octarium_api::{ErrorCode, SubscriptionPoll, events::BackendEvent};
 use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, CancelRequest, ChannelId, ChunkAssembler, ChunkError, ChunkFrame,
-    ChunkTarget, CodecError, FrameKind, Limits, MAX_CHUNKED_BYTES, OperationRequest,
-    OperationResult, Outcome, RequestId, decode_payload, deserialize, encode, encode_payload,
-    serialize, split,
+    ChunkTarget, CodecError, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
+    RequestId, decode_payload, deserialize, encode, encode_payload, serialize, split,
 };
 use octarium_transport::{Session, Transport, TransportError, UnixTransport};
 use octarium_wire::{
@@ -72,13 +71,21 @@ struct Writer {
 
 impl Writer {
     fn send_result(&self, result: OperationResult) {
+        self.deliver_result(result);
+    }
+
+    /// Whether the original result was queued, rather than an Oversized
+    /// replacement. Subscription ownership is committed only after this succeeds.
+    fn deliver_result(&self, result: OperationResult) -> bool {
         match encode(FrameKind::Result, self.channel, &result, &self.limits) {
             Ok(frame) => {
-                if !self.enqueue(frame, RESULT_DELIVERY_TIMEOUT) {
+                let sent = self.enqueue(frame, RESULT_DELIVERY_TIMEOUT);
+                if !sent {
                     self.close(
                         "the peer stopped reading results; close the lane instead of fabricating one",
                     );
                 }
+                sent
             }
             Err(CodecError::FrameTooLarge { .. }) => {
                 let bytes = match serialize(&result) {
@@ -86,7 +93,7 @@ impl Writer {
                     Err(error) => {
                         eprintln!("serializing result for {}: {error}", result.id.sequence);
                         self.close("the daemon could not serialize a result");
-                        return;
+                        return false;
                     }
                 };
                 if !self.send_chunked(ChunkTarget::Result(result.id.clone()), &bytes) {
@@ -97,15 +104,18 @@ impl Writer {
                             format!(
                                 "result of {} bytes exceeds the {} byte chunk limit",
                                 bytes.len(),
-                                octarium_protocol::MAX_CHUNKED_BYTES
+                                self.limits.max_chunked_bytes
                             ),
                         ),
                     );
+                    return false;
                 }
+                true
             }
             Err(error) => {
                 eprintln!("encoding result for {}: {error}", result.id.sequence);
                 self.close("the daemon could not encode a result; the lane is unusable");
+                false
             }
         }
     }
@@ -151,6 +161,9 @@ impl Writer {
     /// the object is over the chunk ceiling or a fragment could not be queued;
     /// the caller decides whether that becomes a typed failure or a resync.
     fn send_chunked(&self, target: ChunkTarget, bytes: &[u8]) -> bool {
+        if bytes.len() as u64 > u64::from(self.limits.max_chunked_bytes) {
+            return false;
+        }
         let transfer = self.next_transfer.fetch_add(1, Ordering::Relaxed);
         let frames = match split(target, transfer, bytes) {
             Ok(frames) => frames,
@@ -272,7 +285,8 @@ pub fn serve(lane: UnixTransport, session: Session, state: Arc<DaemonState>) -> 
     state.files.register_origin(origin);
     let served = (|| -> Result<()> {
         let mut lane = lane;
-        let mut chunks = ChunkAssembler::new(8, CHUNK_REASSEMBLY_TIMEOUT);
+        let mut chunks =
+            ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, &session.limits);
         loop {
             for target in chunks.expire(Instant::now()) {
                 fail_abandoned_upload(
@@ -419,11 +433,9 @@ fn discard_cancelled_upload(request: &OperationRequest, chunks: &mut ChunkAssemb
 
 fn chunk_failure(error: &ChunkError) -> WireBackendError {
     match error {
-        ChunkError::Oversized { total_bytes } => WireBackendError::new(
+        ChunkError::Oversized { total_bytes, limit } => WireBackendError::new(
             WireErrorCode::Oversized,
-            format!(
-                "the {total_bytes}-byte request exceeds the {MAX_CHUNKED_BYTES}-byte chunk ceiling"
-            ),
+            format!("the {total_bytes}-byte request exceeds the {limit}-byte chunk ceiling"),
         ),
         ChunkError::Backlog | ChunkError::Memory => WireBackendError::new(
             WireErrorCode::Backpressure,
@@ -548,6 +560,22 @@ fn subscribe(
             encoded
         },
     };
+    let subscription_id = payload.subscription;
+    // The backend subscription already retains events after the snapshot cursor.
+    // Do not spawn/register its poller until the initial snapshot is deliverable:
+    // otherwise an oversized reply leaks an unseen subscription and keeps
+    // serializing/rejecting every subsequent session event.
+    if !writer.deliver_result(OperationResult::new(
+        id,
+        dispatch::completed(&WireSubscribeReply {
+            subscription: subscription_id,
+            result: WireSubscribeResult::Snapshot {
+                snapshot: Box::new(snapshot),
+            },
+        }),
+    )) {
+        return;
+    }
     let stop = Arc::new(AtomicBool::new(false));
     subscriptions
         .lock()
@@ -560,7 +588,6 @@ fn subscribe(
     let poller_limits = *limits;
     let resources = payload.resources.clone();
     let subscription = subscribed.subscription;
-    let subscription_id = payload.subscription;
     thread::Builder::new()
         .name(format!("octarium-daemon-subscription-{subscription_id}"))
         .spawn(move || {
@@ -575,15 +602,6 @@ fn subscribe(
             );
         })
         .expect("spawning a subscription poller");
-    writer.send_result(OperationResult::new(
-        id,
-        dispatch::completed(&WireSubscribeReply {
-            subscription: subscription_id,
-            result: WireSubscribeResult::Snapshot {
-                snapshot: Box::new(snapshot),
-            },
-        }),
-    ));
 }
 
 fn unsubscribe(request: OperationRequest, writer: &Writer, subscriptions: &Subscriptions) {
