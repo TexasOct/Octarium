@@ -62,9 +62,10 @@ pub(super) fn save_attempt(
     after: &Value,
     config: &Value,
 ) {
-    let output =
-        std::path::Path::new("/tmp/octarium-logging-instrumentation-dispatch/rework-r6-D12/attempts")
-            .join(run_id);
+    let output = std::path::Path::new(
+        "/tmp/octarium-logging-instrumentation-dispatch/rework-r6-D12/attempts",
+    )
+    .join(run_id);
     std::fs::create_dir_all(&output).unwrap();
     for entry in std::fs::read_dir(directory).unwrap().flatten() {
         if entry.file_type().unwrap().is_file() {
@@ -117,7 +118,8 @@ pub(super) fn feature_outcomes(
             octarium_logging::EmitOutcome::Submitted => {
                 assert_eq!(own.len(), 1, "Submitted feature missing")
             }
-            octarium_logging::EmitOutcome::NotAccepted | octarium_logging::EmitOutcome::Contended => {
+            octarium_logging::EmitOutcome::NotAccepted
+            | octarium_logging::EmitOutcome::Contended => {
                 assert!(own.is_empty());
                 missing = true;
             }

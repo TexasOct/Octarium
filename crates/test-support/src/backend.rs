@@ -302,8 +302,10 @@ impl Backend for ControlledBackend {
         &self,
         target: octarium_domain::session::subagents::observation::ObservationTarget,
         text: String,
-    ) -> Result<octarium_domain::session::subagents::observation::ObservationSteerRequest, BackendError>
-    {
+    ) -> Result<
+        octarium_domain::session::subagents::observation::ObservationSteerRequest,
+        BackendError,
+    > {
         Ok(
             octarium_domain::session::subagents::observation::ObservationSteerRequest {
                 request_id: next_fixture_request(),

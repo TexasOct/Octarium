@@ -64,7 +64,8 @@ pub(crate) fn messages_evidence(messages: &[InspectionMessage]) -> String {
 #[derive(Default)]
 pub(crate) struct ChildEvidenceCache {
     /// Live producer projections for the observed inspection, in adoption order.
-    pub(crate) live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
+    pub(crate) live:
+        Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
     /// Revision key for the canonical history plus those live projections; empty
     /// when neither source supplies a history batch.
     pub(crate) history_key: String,

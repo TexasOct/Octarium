@@ -71,7 +71,10 @@ impl NewWorkspacePage {
                 &MaterialTokens::current(cx),
                 label.clone(),
                 label,
-                octarium_ui_composer::composer::setting_value("workspace-create-agent-value", value),
+                octarium_ui_composer::composer::setting_value(
+                    "workspace-create-agent-value",
+                    value,
+                ),
                 !enabled,
                 None,
                 window,

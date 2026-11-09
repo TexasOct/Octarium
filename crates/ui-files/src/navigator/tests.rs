@@ -917,12 +917,13 @@ fn watcher_is_dropped_on_suspend_teardown_and_entity_release(cx: &mut TestAppCon
     cx.update(gpui_kit::init);
     let live = Arc::new(AtomicUsize::new(0));
     let counter = live.clone();
-    let service =
-        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
-            .with_watch(move || {
-                counter.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(Watch(counter.clone())))
-            });
+    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |_| {
+        Ok(vec![])
+    })
+    .with_watch(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Watch(counter.clone())))
+    });
     let (host, cx) = cx.add_window_view(|window, cx| Harness {
         navigator: cx.new(|cx| {
             FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
@@ -944,12 +945,13 @@ fn watcher_is_dropped_on_suspend_teardown_and_entity_release(cx: &mut TestAppCon
     assert_eq!(live.load(Ordering::SeqCst), 0);
     // A second retained entity is released without explicit teardown.
     let counter = live.clone();
-    let service =
-        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |_| Ok(vec![]))
-            .with_watch(move || {
-                counter.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(Watch(counter.clone())))
-            });
+    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), |_| {
+        Ok(vec![])
+    })
+    .with_watch(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Watch(counter.clone())))
+    });
     let detached = cx.update(|window, cx| {
         cx.new(|cx| {
             FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
@@ -1014,11 +1016,12 @@ fn idle_watch_mailbox_ticks_do_not_schedule_directory_io(cx: &mut TestAppContext
     cx.update(gpui_kit::init);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
-        count.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![])
-    })
-    .with_watch(|| Ok(Box::new(Quiet)));
+    let service =
+        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![])
+        })
+        .with_watch(|| Ok(Box::new(Quiet)));
     let (_, cx) = cx.add_window_view(|window, cx| Harness {
         navigator: cx.new(|cx| {
             FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()
@@ -1113,10 +1116,11 @@ fn bursts_during_real_dispatch_coalesce_without_restarting_io(cx: &mut TestAppCo
     cx.update(gpui_kit::init);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
-        count.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![file("retained.txt")])
-    });
+    let service =
+        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![file("retained.txt")])
+        });
     let (host, cx) = cx.add_window_view(|window, cx| {
         let navigator = cx.new(|cx| {
             FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()

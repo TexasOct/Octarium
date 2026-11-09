@@ -180,113 +180,110 @@ impl SubagentsSurface {
             }
         });
         header = header.child(
-            octarium_component::controls::button(SharedString::from(format!("sa-node-{}", row.key)))
-                // The outer row owns all fills; ghost buttons paint another
-                // hover/pressed surface in the pinned Kit implementation.
-                .custom(row_button)
-                .compact()
-                .tab_stop(true)
-                .flex_1()
-                .min_w_0()
-                .h(gpui_kit::rems(3.5))
-                .rounded(theme::spacing::XS)
-                .px_0()
-                .accessibility_label(label.clone())
-                .tooltip(tooltip)
-                .child(
-                    div()
-                        .h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .font_weight(gpui_kit::FontWeight::NORMAL)
-                        .child(
-                            div()
-                                .v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .id(format!("sa-node-title-{}", row.key))
-                                        .test_support()
-                                        .text_size(theme::typography::INTERFACE_TITLE.size)
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .line_height(
-                                            theme::typography::INTERFACE_PRIMARY.line_height,
-                                        )
-                                        .text_ellipsis()
-                                        .child(label),
-                                )
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .min_w_0()
-                                        .gap(theme::spacing::XS)
-                                        .text_size(theme::typography::INTERFACE_SECONDARY.size)
-                                        .line_height(
-                                            theme::typography::INTERFACE_SECONDARY.line_height,
-                                        )
-                                        .text_color(tokens.on_surface_variant)
-                                        .child(
+            octarium_component::controls::button(SharedString::from(format!(
+                "sa-node-{}",
+                row.key
+            )))
+            // The outer row owns all fills; ghost buttons paint another
+            // hover/pressed surface in the pinned Kit implementation.
+            .custom(row_button)
+            .compact()
+            .tab_stop(true)
+            .flex_1()
+            .min_w_0()
+            .h(gpui_kit::rems(3.5))
+            .rounded(theme::spacing::XS)
+            .px_0()
+            .accessibility_label(label.clone())
+            .tooltip(tooltip)
+            .child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id(format!("sa-node-title-{}", row.key))
+                                    .test_support()
+                                    .text_size(theme::typography::INTERFACE_TITLE.size)
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .line_height(theme::typography::INTERFACE_PRIMARY.line_height)
+                                    .text_ellipsis()
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .min_w_0()
+                                    .gap(theme::spacing::XS)
+                                    .text_size(theme::typography::INTERFACE_SECONDARY.size)
+                                    .line_height(theme::typography::INTERFACE_SECONDARY.line_height)
+                                    .text_color(tokens.on_surface_variant)
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "sa-node-status-{}",
+                                                row.key
+                                            )))
+                                            .test_support()
+                                            .h_flex()
+                                            .gap(theme::spacing::XS)
+                                            .flex_shrink_0()
+                                            .role(gpui_kit::Role::Label)
+                                            .aria_value(state.clone())
+                                            .child(status_icon)
+                                            .child(state),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "sa-node-metadata-{}",
+                                                row.key
+                                            )))
+                                            .test_support()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_ellipsis()
+                                            .role(gpui_kit::Role::Label)
+                                            .aria_value(metadata.clone())
+                                            .child(metadata),
+                                    )
+                                    .when_some(hint, |metadata, (text, color)| {
+                                        metadata.child(
                                             div()
                                                 .id(SharedString::from(format!(
-                                                    "sa-node-status-{}",
+                                                    "sa-activity-hint-{}",
                                                     row.key
                                                 )))
                                                 .test_support()
-                                                .h_flex()
-                                                .gap(theme::spacing::XS)
-                                                .flex_shrink_0()
-                                                .role(gpui_kit::Role::Label)
-                                                .aria_value(state.clone())
-                                                .child(status_icon)
-                                                .child(state),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!(
-                                                    "sa-node-metadata-{}",
-                                                    row.key
-                                                )))
-                                                .test_support()
-                                                .flex_1()
                                                 .min_w_0()
                                                 .text_ellipsis()
+                                                .text_color(color)
                                                 .role(gpui_kit::Role::Label)
-                                                .aria_value(metadata.clone())
-                                                .child(metadata),
+                                                .aria_value(text.clone())
+                                                .child(text),
                                         )
-                                        .when_some(hint, |metadata, (text, color)| {
-                                            metadata.child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "sa-activity-hint-{}",
-                                                        row.key
-                                                    )))
-                                                    .test_support()
-                                                    .min_w_0()
-                                                    .text_ellipsis()
-                                                    .text_color(color)
-                                                    .role(gpui_kit::Role::Label)
-                                                    .aria_value(text.clone())
-                                                    .child(text),
-                                            )
-                                        })
-                                        .children(elapsed.map(|text| {
-                                            div()
-                                                .id(format!("sa-node-elapsed-{}", row.key))
-                                                .test_support()
-                                                .aria_label(text.clone())
-                                                .flex_shrink_0()
-                                                .child(text)
-                                        })),
-                                ),
-                        ),
-                )
-                .on_click(
-                    cx.listener(move |surface, _, _, cx| surface.inspect(target.clone(), cx)),
-                ),
+                                    })
+                                    .children(elapsed.map(|text| {
+                                        div()
+                                            .id(format!("sa-node-elapsed-{}", row.key))
+                                            .test_support()
+                                            .aria_label(text.clone())
+                                            .flex_shrink_0()
+                                            .child(text)
+                                    })),
+                            ),
+                    ),
+            )
+            .on_click(cx.listener(move |surface, _, _, cx| surface.inspect(target.clone(), cx))),
         );
         let body = div()
             .id(SharedString::from(format!("sa-row-{}", row.key)))

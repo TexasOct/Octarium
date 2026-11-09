@@ -581,8 +581,10 @@ fn startup_fresh_route(cx: &mut TestAppContext, attempt: usize) -> bool {
             assert_eq!(
                 record["context"],
                 serde_json::to_value(
-                    octarium_logging::LogContext::new()
-                        .with_reference(octarium_logging::IdentityKind::Operation, operation.clone())
+                    octarium_logging::LogContext::new().with_reference(
+                        octarium_logging::IdentityKind::Operation,
+                        operation.clone()
+                    )
                 )
                 .unwrap()
             );

@@ -180,7 +180,8 @@ fn dock_shortcuts_use_selected_owner_and_stop_when_switching_or_closing(cx: &mut
     assert_eq!(runtime.writes.lock().unwrap().len(), written);
     root.read_with(&visual, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let key = octarium_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
+        let key =
+            octarium_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
         assert!(
             features
                 .dock

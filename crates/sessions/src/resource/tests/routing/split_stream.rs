@@ -1,6 +1,8 @@
 //! Canonical routing half of the original AppView split-stream case.
 //! UI observation waits separately exercise composition; they do not prove Applied.
-use octarium_domain::session::message::{ContentBlock, MessageDelta, MessageRole, NormalizedMessage};
+use octarium_domain::session::message::{
+    ContentBlock, MessageDelta, MessageRole, NormalizedMessage,
+};
 
 use super::{DecodedRecord, PiEvent, RoutedEvent, resource};
 use crate::{

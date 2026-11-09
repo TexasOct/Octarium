@@ -944,7 +944,9 @@ where
                         .map_err(|e| {
                             work.log_reason = match &e {
                                 octarium_ui_sessions::CommandFeedback::Busy => "busy",
-                                octarium_ui_sessions::CommandFeedback::Disconnected => "disconnected",
+                                octarium_ui_sessions::CommandFeedback::Disconnected => {
+                                    "disconnected"
+                                }
                                 octarium_ui_sessions::CommandFeedback::NotOpen => "unavailable",
                                 _ => "unknown",
                             };

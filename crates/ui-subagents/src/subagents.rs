@@ -44,6 +44,7 @@ mod model;
 #[cfg(test)]
 mod tests;
 mod tree;
+use model::{DetailTab, Row};
 #[cfg(test)]
 use octarium_domain::session::subagents::observation::ObservationIdentity;
 use octarium_domain::{
@@ -52,7 +53,6 @@ use octarium_domain::{
     },
     workspace::AgentIdentity,
 };
-use model::{DetailTab, Row};
 
 // Base-rem geometry shared by tree rows and grouped scroll reservation.
 const TREE_ADVANCE: f32 = 16.;

@@ -206,7 +206,9 @@ fn observed_settings(id: &str, snapshot: SettingsSnapshot) -> super::settings::S
             stage: match operation.stage {
                 octarium_api::snapshots::SettingsStage::Loading => SettingsStage::Loading,
                 octarium_api::snapshots::SettingsStage::Setting => SettingsStage::Setting,
-                octarium_api::snapshots::SettingsStage::Synchronizing => SettingsStage::Synchronizing,
+                octarium_api::snapshots::SettingsStage::Synchronizing => {
+                    SettingsStage::Synchronizing
+                }
             },
             // Backend owns the deadline. Presentation never expires this value.
             deadline: std::time::Instant::now(),

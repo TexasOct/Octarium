@@ -29,7 +29,8 @@ impl octarium_api::Backend for ColdBackend {
     fn query(
         &self,
         _: octarium_api::Query,
-    ) -> Result<octarium_api::RequestHandle<octarium_api::QueryResult>, octarium_api::BackendError> {
+    ) -> Result<octarium_api::RequestHandle<octarium_api::QueryResult>, octarium_api::BackendError>
+    {
         unreachable!()
     }
     fn snapshot_subscribe(

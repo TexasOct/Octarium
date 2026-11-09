@@ -24,7 +24,8 @@ fn profile_is_explicit_and_invalid_environment_is_not_echoed() {
 #[test]
 fn filters_are_bounded_target_levels_not_field_or_regex_expressions() {
     let filter =
-        Filter::parse("off,octarium=info,octarium::runtime=debug,octarium::runtime::wire=off").unwrap();
+        Filter::parse("off,octarium=info,octarium::runtime=debug,octarium::runtime::wire=off")
+            .unwrap();
     assert!(filter.enabled("octarium::runtime", Level::Debug));
     assert!(!filter.enabled("octarium::runtime::wire", Level::Error));
     assert!(!filter.enabled("third_party", Level::Error));

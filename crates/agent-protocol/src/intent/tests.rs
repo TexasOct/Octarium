@@ -77,9 +77,9 @@ fn intents_share_operation_identity_and_keep_compatibility_labels() {
             "set_thinking_level",
         ),
         (
-            SessionIntent::SetOption(octarium_domain::session::settings::SessionOptionChange::new(
-                "mode", "safe",
-            )),
+            SessionIntent::SetOption(
+                octarium_domain::session::settings::SessionOptionChange::new("mode", "safe"),
+            ),
             SessionOperation::SetOption,
             "set_option",
         ),
@@ -140,9 +140,9 @@ fn intents_share_operation_identity_and_keep_compatibility_labels() {
         assert_eq!(operation.as_str(), name);
     }
     assert_eq!(
-        SessionIntent::SetOption(octarium_domain::session::settings::SessionOptionChange::new(
-            "mode", "safe"
-        ))
+        SessionIntent::SetOption(
+            octarium_domain::session::settings::SessionOptionChange::new("mode", "safe")
+        )
         .required_capability(),
         Some(Capability::SessionOptions)
     );

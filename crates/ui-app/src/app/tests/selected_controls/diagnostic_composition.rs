@@ -603,7 +603,11 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         )
         .unwrap();
     let second_service = logger
-        .reference(octarium_logging::IdentityKind::Service, None, "8:composed:18")
+        .reference(
+            octarium_logging::IdentityKind::Service,
+            None,
+            "8:composed:18",
+        )
         .unwrap();
     let expected_owner = logger
         .reference(
@@ -816,7 +820,11 @@ fn composition_attempt(cx: &mut TestAppContext, attempt: usize) -> bool {
         expected_owner.as_str()
     );
     let other = logger
-        .reference(octarium_logging::IdentityKind::Service, None, "8:composed:18")
+        .reference(
+            octarium_logging::IdentityKind::Service,
+            None,
+            "8:composed:18",
+        )
         .unwrap();
     assert_ne!(owner["context"]["service_ref"], other.as_str());
     let allowners: Vec<_> = records

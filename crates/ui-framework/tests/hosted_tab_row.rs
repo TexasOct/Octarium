@@ -406,7 +406,8 @@ fn the_fade_is_title_area_not_an_expanded_close_target(cx: &mut TestAppContext) 
         window.hover(0usize, cx);
         let tab = window.within("dock-tab-strip").find(0usize).bounds();
         let close = window.find(("framework-tab-close", id)).bounds();
-        let fade_width = octarium_component::pane_tabs::PANE_CLOSE_FADE.to_pixels(window.rem_size());
+        let fade_width =
+            octarium_component::pane_tabs::PANE_CLOSE_FADE.to_pixels(window.rem_size());
         let offset = close.left() - tab.left() - fade_width / 2.;
         assert!(offset > px(0.));
         window.click_at(0usize, point(offset, tab.size.height / 2.), cx);

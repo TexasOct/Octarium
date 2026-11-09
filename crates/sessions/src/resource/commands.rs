@@ -21,7 +21,9 @@ use super::SessionResource;
 const MAX_PENDING_COMMANDS: usize = 32;
 
 impl SessionResource {
-    pub fn command_inventory(&self) -> Option<&octarium_agent_protocol::response::CommandInventory> {
+    pub fn command_inventory(
+        &self,
+    ) -> Option<&octarium_agent_protocol::response::CommandInventory> {
         self.runtime_generation()
             .and(self.command_inventory.as_ref())
     }

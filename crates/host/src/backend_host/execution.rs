@@ -222,7 +222,8 @@ fn execution_keys(
             id: session.clone(),
         }]
     };
-    if let Some(octarium_agent_protocol::catalog::ExecutionSource::Opaque { namespace, key }) = source
+    if let Some(octarium_agent_protocol::catalog::ExecutionSource::Opaque { namespace, key }) =
+        source
     {
         if namespace.is_empty() || key.is_empty() {
             bail!("empty native execution identity");
@@ -418,9 +419,11 @@ impl RuntimeAdapter for ReservedRuntime {
             let claim = self
                 .reservations
                 .reserve(&self.service, &session, keys)
-                .map_err(|e| octarium_agent_protocol::AgentStartError::InvalidResume {
-                    detail: e.to_string(),
-                })?;
+                .map_err(
+                    |e| octarium_agent_protocol::AgentStartError::InvalidResume {
+                        detail: e.to_string(),
+                    },
+                )?;
             self.claims.insert(session.clone(), claim);
         }
         let result = self.runtime.start(request);

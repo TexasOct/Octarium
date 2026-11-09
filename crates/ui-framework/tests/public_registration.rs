@@ -247,7 +247,10 @@ fn duplicate_and_bad_codec_preflight_construct_no_placeholder(cx: &mut TestAppCo
     });
     cx.update(|_, cx| {
         let before = area.read(cx).dump(cx);
-        let sample = leaf("SamplePage", json!({"kind":"octarium.sample.v1","id":"same"}));
+        let sample = leaf(
+            "SamplePage",
+            json!({"kind":"octarium.sample.v1","id":"same"}),
+        );
         let unknown = leaf(
             "Unregistered",
             json!({"kind":"unregistered.v1","id":"first"}),
@@ -296,7 +299,10 @@ fn registered_future_late_adoption_retains_live_unknown_instances(cx: &mut TestA
     let (area, cx) =
         cx.add_window_view(|window, cx| DockArea::new("future-live-adoption", Some(1), window, cx));
     let mut registry = registry();
-    let pending = leaf("SamplePage", json!({"kind":"octarium.sample.v1","id":"late"}));
+    let pending = leaf(
+        "SamplePage",
+        json!({"kind":"octarium.sample.v1","id":"late"}),
+    );
     let unknown = leaf(
         "Unregistered",
         json!({"kind":"unregistered.v1","id":"equal"}),

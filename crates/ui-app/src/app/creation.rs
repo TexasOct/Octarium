@@ -301,7 +301,11 @@ impl NewWorkspacePage {
         cx.notify();
     }
 
-    fn choose_project(&mut self, id: octarium_domain::workspace::ProjectId, cx: &mut Context<Self>) {
+    fn choose_project(
+        &mut self,
+        id: octarium_domain::workspace::ProjectId,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy || self.project_locked || self.projects.selected == id {
             return;
         }

@@ -404,7 +404,8 @@ fn incremental_user_history_is_a_boundary_for_an_already_observed_reply() {
                 json!({"role":"user","content":"request"}),
             );
             if blocks.is_empty() {
-                user.coverage = octarium_domain::session::message::PayloadCoverage::source_envelope();
+                user.coverage =
+                    octarium_domain::session::message::PayloadCoverage::source_envelope();
             }
             let mut reply = NormalizedMessage::new(
                 MessageRole::Assistant,

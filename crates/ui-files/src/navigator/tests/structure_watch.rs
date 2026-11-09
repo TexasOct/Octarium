@@ -10,10 +10,11 @@ fn inactive_candidate_does_no_listing_until_first_activation(cx: &mut TestAppCon
     cx.update(gpui_kit::init);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let service = WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
-        count.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![file("first.txt")])
-    });
+    let service =
+        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![file("first.txt")])
+        });
     let (host, cx) = cx.add_window_view(|window, cx| Harness {
         navigator: cx.new(|cx| {
             FilesNavigator::new_inactive(service, "root", [], Rc::new(|_, _, _| {}), window, cx)
@@ -146,16 +147,18 @@ fn mailbox_wakes_only_on_events_and_scope_follows_disclosure(cx: &mut TestAppCon
     let watched = mailbox.clone();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let service =
-        WorkspaceService::new(octarium_domain::workspace::WorkspaceId::new(), move |path| {
+    let service = WorkspaceService::new(
+        octarium_domain::workspace::WorkspaceId::new(),
+        move |path| {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(if path.as_os_str().is_empty() {
                 vec![directory("src"), directory("closed")]
             } else {
                 vec![]
             })
-        })
-        .with_watch(move || Ok(Box::new(Watch(watched.clone()))));
+        },
+    )
+    .with_watch(move || Ok(Box::new(Watch(watched.clone()))));
     let (host, cx) = cx.add_window_view(|window, cx| Harness {
         navigator: cx.new(|cx| {
             FilesNavigator::new(service, "root", [], Rc::new(|_, _, _| {}), window, cx).unwrap()

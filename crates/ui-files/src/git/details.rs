@@ -357,8 +357,10 @@ impl GitPane {
                                         .aria_label(branch.upstream.clone().unwrap_or_default())
                                         .when_some(branch.upstream.clone(), |label, upstream| {
                                             label.tooltip(move |window, cx| {
-                                                octarium_component::overlay::tooltip(upstream.clone())
-                                                    .build(window, cx)
+                                                octarium_component::overlay::tooltip(
+                                                    upstream.clone(),
+                                                )
+                                                .build(window, cx)
                                             })
                                         })
                                         .flex_1()

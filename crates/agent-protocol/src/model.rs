@@ -339,7 +339,10 @@ impl SessionSettingsFacts {
         self
     }
 
-    pub fn with_input(mut self, input: octarium_domain::session::prompt::PromptInputPolicy) -> Self {
+    pub fn with_input(
+        mut self,
+        input: octarium_domain::session::prompt::PromptInputPolicy,
+    ) -> Self {
         self.input = Some(input);
         self
     }

@@ -113,11 +113,13 @@ impl RuntimeAdapter for Adapter {
             Ok(73)
         })()
         .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
-        .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
-            detail: error.to_string(),
-            phase: "unknown",
-            reason: "unknown",
-        })
+        .map_err(
+            |error| octarium_agent_protocol::AgentStartError::Transport {
+                detail: error.to_string(),
+                phase: "unknown",
+                reason: "unknown",
+            },
+        )
     }
     fn send(
         &mut self,
@@ -127,7 +129,9 @@ impl RuntimeAdapter for Adapter {
         let command = crate::pi::agent::commands::encode_intent(command)?;
 
         self.trace.lock().unwrap().commands.push(command);
-        Ok(octarium_agent_protocol::Receipt::new("actual-owned-receipt"))
+        Ok(octarium_agent_protocol::Receipt::new(
+            "actual-owned-receipt",
+        ))
     }
     fn extension_response_typed(
         &mut self,

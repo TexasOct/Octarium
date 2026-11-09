@@ -72,7 +72,8 @@ fn dock_request_opens_the_subagents_card_beside_the_files_card(cx: &mut TestAppC
     poll_app(&root, cx);
     root.read_with(cx, |root, cx| {
         let features = root.selected.as_ref().unwrap();
-        let key = octarium_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
+        let key =
+            octarium_ui_subagents::host::browser_key(features.dock.registry().scope()).unwrap();
         let registration = features
             .registrations
             .get(&key)

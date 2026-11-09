@@ -100,8 +100,8 @@ fn filename_tones_follow_git_dimensions_and_conflicts_without_changing_markers()
 
 #[test]
 fn directory_tones_follow_unique_descendant_majorities_at_every_depth() {
-    use octarium_domain::workspace::WorkspaceFileId;
     use model::GitTone;
+    use octarium_domain::workspace::WorkspaceFileId;
 
     let mut observation = snapshot();
     observation.value.status.paths = vec![
@@ -142,8 +142,8 @@ fn directory_tones_follow_unique_descendant_majorities_at_every_depth() {
 
 #[test]
 fn directory_tones_count_operations_separately_with_stable_severity_ties() {
-    use octarium_domain::workspace::WorkspaceFileId;
     use model::GitTone;
+    use octarium_domain::workspace::WorkspaceFileId;
 
     let mut observation = snapshot();
     let folder = WorkspaceFileId::new("src").unwrap();
@@ -178,8 +178,8 @@ fn directory_tones_count_operations_separately_with_stable_severity_ties() {
 
 #[test]
 fn directory_conflicts_use_file_counts_and_never_escape_workspace_scope() {
-    use octarium_domain::workspace::WorkspaceFileId;
     use model::GitTone;
+    use octarium_domain::workspace::WorkspaceFileId;
 
     let mut observation = snapshot();
     observation.repository.workspace_root = "/repo/sub".into();

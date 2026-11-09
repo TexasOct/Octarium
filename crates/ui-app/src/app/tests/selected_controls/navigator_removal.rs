@@ -3,7 +3,9 @@ use super::*;
 fn navigator_removal_case(cx: &mut TestAppContext, remove_project: bool, failure: Option<bool>) {
     use std::rc::Rc;
 
-    use octarium_domain::workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId};
+    use octarium_domain::workspace::{
+        ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId,
+    };
     use octarium_ui_workspace::navigation::{Navigator, ProjectRow, WorkspaceRow};
     let backend = ClosingBackend::new(false);
     let (root, _, spy, mut visual) = mounted_native_app(cx, backend, None);

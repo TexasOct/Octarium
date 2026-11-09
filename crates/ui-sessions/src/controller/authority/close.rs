@@ -467,16 +467,27 @@ impl SessionController {
             .closes
             .intents
             .values()
-            .filter(|intent| !intent.terminal_committed && intent.pending.is_none() && intent.error.is_none())
+            .filter(|intent| {
+                !intent.terminal_committed && intent.pending.is_none() && intent.error.is_none()
+            })
             .take(super::super::LIFECYCLE_QUOTA)
             .map(|intent| intent.key.clone())
             .collect();
         for key in keys {
             let current = self.close_current(&key);
-            let commit_requested = self.backend_authority.as_ref().unwrap().closes.intents
-                .get(&key.sequence).is_some_and(|intent| intent.choice == Some(true) && intent.preparation.is_some());
-            if current && commit_requested && (!self.drafts_settled(&key.session.session, cx)
-                || self.close_draft_producers_pending(&key)) {
+            let commit_requested = self
+                .backend_authority
+                .as_ref()
+                .unwrap()
+                .closes
+                .intents
+                .get(&key.sequence)
+                .is_some_and(|intent| intent.choice == Some(true) && intent.preparation.is_some());
+            if current
+                && commit_requested
+                && (!self.drafts_settled(&key.session.session, cx)
+                    || self.close_draft_producers_pending(&key))
+            {
                 continue;
             }
             let observed = current
@@ -615,39 +626,78 @@ impl SessionController {
     }
 
     fn close_draft_producers_pending(&self, key: &CloseIntentKey) -> bool {
-        self.backend_authority.as_ref().is_some_and(|authority| authority.requests.values().any(|pending| {
-            pending.session == key.session.session && pending.incarnation == key.incarnation
-                && matches!(pending.purpose, Purpose::Prompt { .. } | Purpose::QueueItem | Purpose::Queue { .. })
-        }))
+        self.backend_authority.as_ref().is_some_and(|authority| {
+            authority.requests.values().any(|pending| {
+                pending.session == key.session.session
+                    && pending.incarnation == key.incarnation
+                    && matches!(
+                        pending.purpose,
+                        Purpose::Prompt { .. } | Purpose::QueueItem | Purpose::Queue { .. }
+                    )
+            })
+        })
     }
 
     /// Called after the bounded observation/receipt drain and draft IO pass.
     /// A successful release is retained, not resubmitted while IO is pending.
-    pub(in crate::controller) fn finalize_backend_closes<C: AppContext>(&mut self, cx: &mut C) -> bool {
-        let Some(authority) = self.backend_authority.as_ref() else { return false; };
-        let keys: Vec<_> = authority.closes.intents.values()
+    pub(in crate::controller) fn finalize_backend_closes<C: AppContext>(
+        &mut self,
+        cx: &mut C,
+    ) -> bool {
+        let Some(authority) = self.backend_authority.as_ref() else {
+            return false;
+        };
+        let keys: Vec<_> = authority
+            .closes
+            .intents
+            .values()
             .filter(|intent| intent.terminal_committed)
-            .map(|intent| intent.key.clone()).collect();
+            .map(|intent| intent.key.clone())
+            .collect();
         let mut changed = false;
         for key in keys {
-            if self.close_current(&key) && (!self.drafts_settled(&key.session.session, cx)
-                || self.close_draft_producers_pending(&key)) {
+            if self.close_current(&key)
+                && (!self.drafts_settled(&key.session.session, cx)
+                    || self.close_draft_producers_pending(&key))
+            {
                 continue;
             }
-            let intent = self.backend_authority.as_mut().unwrap().closes.intents.remove(&key.sequence).unwrap();
-            let lease = intent.binding.as_ref().and_then(|(_, lease)| lease.as_ref());
+            let intent = self
+                .backend_authority
+                .as_mut()
+                .unwrap()
+                .closes
+                .intents
+                .remove(&key.sequence)
+                .unwrap();
+            let lease = intent
+                .binding
+                .as_ref()
+                .and_then(|(_, lease)| lease.as_ref());
             if self.close_current(&key) {
-                let observed = self.backend_authority.as_ref().unwrap().leases.get(&key.session.session);
+                let observed = self
+                    .backend_authority
+                    .as_ref()
+                    .unwrap()
+                    .leases
+                    .get(&key.session.session);
                 if observed.is_none() || observed == lease {
                     let closes = &mut self.backend_authority.as_mut().unwrap().closes;
-                    if closes.closed.len() >= 256 && let Some(oldest) = closes.closed.keys().min().copied() {
+                    if closes.closed.len() >= 256
+                        && let Some(oldest) = closes.closed.keys().min().copied()
+                    {
                         closes.closed.remove(&oldest);
                     }
                     closes.closed.insert(key.sequence, key.clone());
                     self.remove_closed(&key.session.session);
                 } else {
                     self.close_presentation(&key, ClosePhase::Open, cx);
-                    self.backend_failure(&key.session.session, &CommandFeedback::StartFailed("closed runtime was replaced".into()), false, cx);
+                    self.backend_failure(
+                        &key.session.session,
+                        &CommandFeedback::StartFailed("closed runtime was replaced".into()),
+                        false,
+                        cx,
+                    );
                 }
             }
             changed = true;

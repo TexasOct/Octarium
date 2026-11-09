@@ -115,7 +115,9 @@ impl crate::git::GitReadJob<GitCommitChanges> for ReadJob {
         let cancel = self.cancel.clone();
         Arc::new(move || cancel.cancel())
     }
-    fn run(self: Box<Self>) -> Result<GitObservation<GitCommitChanges>, octarium_api::BackendError> {
+    fn run(
+        self: Box<Self>,
+    ) -> Result<GitObservation<GitCommitChanges>, octarium_api::BackendError> {
         self.controller
             .lock()
             .unwrap()

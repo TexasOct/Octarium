@@ -210,11 +210,13 @@ impl RuntimeAdapter for Adapter {
             }
         })()
         .map(|generation| octarium_agent_protocol::AgentStartResult::new(generation, native))
-        .map_err(|error| octarium_agent_protocol::AgentStartError::Transport {
-            detail: error.to_string(),
-            phase: "unknown",
-            reason: "unknown",
-        })
+        .map_err(
+            |error| octarium_agent_protocol::AgentStartError::Transport {
+                detail: error.to_string(),
+                phase: "unknown",
+                reason: "unknown",
+            },
+        )
     }
 
     fn send(

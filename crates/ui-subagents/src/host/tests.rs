@@ -141,7 +141,9 @@ fn host_adapter_overview_reuses_surface_across_dock_removal_and_return(
                 .unwrap();
         assert_eq!(
             registry.encode_key(registration.key()).unwrap(),
-            octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Subagents(id.clone()))
+            octarium_ui_framework::encode_panel_state(&WorkspacePanelPayload::Subagents(
+                id.clone()
+            ))
         );
         let mut host = DockHost::from_area(area.clone(), registry);
         assert!(host.open(registration.clone(), window, cx).unwrap());

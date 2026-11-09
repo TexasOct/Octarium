@@ -178,9 +178,11 @@ fn producer_identity_survives_slot_switches_but_never_crosses_messages() {
         message
     };
     let start = |r: &mut SessionResource, id| {
-        r.apply_session_event(octarium_domain::session::event::SessionEvent::MessageStart {
-            message: identified(id),
-        })
+        r.apply_session_event(
+            octarium_domain::session::event::SessionEvent::MessageStart {
+                message: identified(id),
+            },
+        )
     };
     start(&mut r, "a");
     let a = r.transcript_revision().active.as_ref().unwrap().epoch;

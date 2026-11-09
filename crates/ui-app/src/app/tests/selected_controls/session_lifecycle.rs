@@ -556,7 +556,10 @@ fn idle_session_tab_closes_while_original_preparation_is_still_pending(cx: &mut 
     root.update(cx, |root, _| root.switching = false);
 }
 
-fn omit_session(state: &mut gpui_kit::component::dock::PanelState, id: &octarium_domain::SessionId) {
+fn omit_session(
+    state: &mut gpui_kit::component::dock::PanelState,
+    id: &octarium_domain::SessionId,
+) {
     state.children.retain(|child| {
         let gpui_kit::component::dock::PanelInfo::Panel(value) = &child.info else {
             return true;

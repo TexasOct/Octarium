@@ -249,8 +249,9 @@ fn canonical_child_retains_paused_viewport_after_tail_refresh(cx: &mut TestAppCo
         octarium_component::selection::register(cx);
     });
     let entries = (0..80).map(|i| json!({"type":"message","id":format!("m{i}"),"parentId":if i == 0 { serde_json::Value::Null } else { json!(format!("m{}",i-1)) },"message":{"role":"user","content":format!("message {i}\n\nretained reading position")}})).collect::<Vec<_>>();
-    let batch =
-        octarium_pi::history::entry::decode_history_batch(json!({"entries":entries,"leafId":"m79"}));
+    let batch = octarium_pi::history::entry::decode_history_batch(
+        json!({"entries":entries,"leafId":"m79"}),
+    );
     let mut owner = None;
     let (_, window) = cx.add_window_view(|window, cx| {
         let view = cx.new(ChildTranscript::new);
@@ -584,8 +585,9 @@ fn child_legacy_missing_identity_stays_unpaired_and_progress_is_not_success(
             if let octarium_domain::session::conversation::TimelineItem::Message(message) = item {
                 assert!(message.tool_call_id.is_none());
                 for block in &message.blocks {
-                    if let octarium_domain::session::message::ContentBlock::ToolCall { id, .. } =
-                        block
+                    if let octarium_domain::session::message::ContentBlock::ToolCall {
+                        id, ..
+                    } = block
                     {
                         assert!(id.is_empty());
                     }

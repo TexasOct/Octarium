@@ -23,9 +23,9 @@ use gpui_kit::{
     px,
 };
 use icons::{FileTreeIcon, image as icon_image};
+pub use model::*;
 use octarium_domain::workspace::{IdentityError, WorkspaceFileId, WorkspaceId};
 use octarium_ui_theme::MaterialTokens;
-pub use model::*;
 pub use projection::{
     TreeProjectionItem, TreeProjectionKey, TreeProjectionKind, TreeProjectionModel,
 };

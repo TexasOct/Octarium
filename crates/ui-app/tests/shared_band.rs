@@ -147,7 +147,12 @@ fn production_dock_band_aligns_with_files_and_subagents_drawer(cx: &mut TestAppC
                     for choice in [DrawerPane::Files, DrawerPane::Subagents] {
                         shell.update(cx, |shell, cx| shell.select_drawer(choice, cx));
                         cx.update(|window, cx| {
-                            octarium_ui_theme::apply_theme(ThemePreset::Teal, appearance, window, cx);
+                            octarium_ui_theme::apply_theme(
+                                ThemePreset::Teal,
+                                appearance,
+                                window,
+                                cx,
+                            );
                             Theme::update(cx, |theme| theme.font_size = px(rem));
                             window.set_rem_size(px(rem));
                             window.render_frame(cx);

@@ -156,13 +156,15 @@ impl AttachmentRail {
                     }
                 }
             }
-            let remove =
-                octarium_component::controls::overlay_icon_action(item.remove_id, item.remove_label)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        (item.on_remove)(window, cx);
-                    })
-                    .child(Icon::new(IconName::Close).small());
+            let remove = octarium_component::controls::overlay_icon_action(
+                item.remove_id,
+                item.remove_label,
+            )
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                (item.on_remove)(window, cx);
+            })
+            .child(Icon::new(IconName::Close).small());
             rail = rail.child(tile.child(remove));
         }
         rail

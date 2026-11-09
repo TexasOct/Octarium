@@ -77,8 +77,10 @@ fn public_stream_updates_running_output_after_call_commits(cx: &mut TestAppConte
         Root::new(view, window, cx)
     });
     let view = capture.borrow_mut().take().unwrap();
-    let running = octarium_i18n::I18n::new(SupportedLocale::EnUs)
-        .tr(octarium_i18n::message::MessageId::SessionActivityRunning, &[]);
+    let running = octarium_i18n::I18n::new(SupportedLocale::EnUs).tr(
+        octarium_i18n::message::MessageId::SessionActivityRunning,
+        &[],
+    );
     draw(cx);
     let group_header = "session-display-9223372036854775810-header";
     cx.update(|window, cx| window.click(group_header, cx));

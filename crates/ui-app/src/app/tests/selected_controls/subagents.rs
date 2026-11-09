@@ -20,9 +20,12 @@ fn production_subagents_views_reuse_original_registration_and_restore_exact_owne
         let overview_key =
             octarium_ui_subagents::host::subagents_key(features.dock.registry().scope(), &id)
                 .unwrap();
-        let agent_key =
-            octarium_ui_subagents::host::agent_key(features.dock.registry().scope(), &id, &identity)
-                .unwrap();
+        let agent_key = octarium_ui_subagents::host::agent_key(
+            features.dock.registry().scope(),
+            &id,
+            &identity,
+        )
+        .unwrap();
         let overview = features.registrations[&overview_key].clone();
         let child = features.registrations[&agent_key].clone();
         let saved = features.dock.capture(cx);
