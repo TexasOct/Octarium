@@ -1,9 +1,14 @@
-//! Framed lanes between a Octarium client and a backend process.
+//! Framed lanes between an Octarium client and a backend process.
 //!
-//! A transport moves one complete frame per call. Framing, version and limits
-//! stay in `octarium-protocol`; a TCP or QUIC implementation only adds IO and
-//! credential checks. This crate adds the handshake every lane must complete
-//! before an operation frame is legal.
+//! The crate has two layers:
+//! - [`transport`] and [`session`] define the contract: one complete frame per call and the
+//!   `Hello`/`Ready` exchange every lane completes.
+//! - [`lanes`] contains the concrete implementations: the Unix-domain lane and the in-memory duplex
+//!   used by loopback tests.
+//!
+//! Framing, version and limits stay in `octarium-protocol`; a TCP or QUIC
+//! implementation only adds IO and credential checks. The local endpoint
+//! profile and token are owned by `octarium-bootstrap`, not this crate.
 //!
 //! Boundary rules:
 //! - Transports block. Callers run them off the UI thread and publish results through their own
@@ -12,14 +17,10 @@
 //!   queue work instead of stalling its thread.
 //! - The handshake is bounded by the transport, not by a timer here. A caller that needs a deadline
 //!   applies it to the transport.
-mod local;
-mod memory;
+mod lanes;
 mod session;
 mod transport;
-mod unix;
 
-pub use local::{LocalPaths, read_token, token_path};
-pub use memory::{MemoryTransport, duplex};
+pub use lanes::{MemoryTransport, UnixAcceptor, UnixTransport, connect_unix, duplex};
 pub use session::{HandshakeError, Session, accept, accept_with, connect, connect_with};
 pub use transport::{Transport, TransportError};
-pub use unix::{UnixAcceptor, UnixTransport, connect as connect_unix};

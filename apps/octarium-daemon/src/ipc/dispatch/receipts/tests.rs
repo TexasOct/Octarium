@@ -61,6 +61,7 @@ fn all_observer_receipts_translate_without_changing_stable_authority() {
         }),
         CommandResult::QueueControlled(QueueControlReceipt {
             kind: QueueControlKind::StopWork,
+            recovery: octarium_api::QueueControlRecovery::ControlClear,
             lease: lease.clone(),
             request: internal.clone(),
             operation: stable.clone(),
@@ -109,6 +110,10 @@ fn all_observer_receipts_translate_without_changing_stable_authority() {
                 assert_eq!(receipt.request, external);
                 assert_eq!(receipt.operation, stable);
                 assert_eq!(receipt.lease, lease);
+                assert_eq!(
+                    receipt.recovery,
+                    octarium_api::QueueControlRecovery::ControlClear
+                );
             }
             CommandResult::QueueItemChanged(receipt) => {
                 assert_eq!(receipt.request, external);

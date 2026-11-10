@@ -1,0 +1,15 @@
+[package]
+description       = "QUIC endpoint, identity pinning and framed lanes for Octarium"
+edition.workspace = true
+name              = "octarium-quic"
+version.workspace = true
+
+[dependencies]
+octarium-protocol.workspace  = true
+octarium-transport.workspace = true
+quinn.workspace              = true
+rcgen.workspace              = true
+rustls.workspace             = true
+sha2.workspace               = true
+tokio.workspace              = true
+x509-parser.workspace        = true

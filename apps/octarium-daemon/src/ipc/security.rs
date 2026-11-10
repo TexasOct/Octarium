@@ -17,7 +17,7 @@ use octarium_protocol::{Refusal, RefusalReason};
 
 /// Read the token the daemon published, creating it on first start.
 pub fn load_or_create(socket: &Path) -> std::io::Result<String> {
-    match octarium_transport::read_token(socket) {
+    match octarium_bootstrap::read_token(socket) {
         Ok(token) => Ok(token),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => create(socket),
         Err(error) => Err(error),
@@ -25,7 +25,7 @@ pub fn load_or_create(socket: &Path) -> std::io::Result<String> {
 }
 
 fn create(socket: &Path) -> std::io::Result<String> {
-    let path = octarium_transport::token_path(socket);
+    let path = octarium_bootstrap::token_path(socket);
     let mut bytes = [0u8; 32];
     let mut random = fs::File::open("/dev/urandom")?;
     random.read_exact(&mut bytes)?;
@@ -59,7 +59,7 @@ fn create(socket: &Path) -> std::io::Result<String> {
         Ok(()) => Ok(token),
         // Another process won the first-start race; it published the token.
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            octarium_transport::read_token(socket)
+            octarium_bootstrap::read_token(socket)
         }
         Err(error) => Err(error),
     }
@@ -74,6 +74,7 @@ pub fn authorize(expected: &str, presented: Option<&str>) -> Result<(), Refusal>
             message: Some(
                 "daemon token missing; read the owner-only token beside the socket".to_owned(),
             ),
+            wire_schema: None,
         });
     };
     if constant_time_eq(expected.as_bytes(), presented.as_bytes()) {
@@ -84,6 +85,7 @@ pub fn authorize(expected: &str, presented: Option<&str>) -> Result<(), Refusal>
             message: Some(
                 "daemon token rejected; remove a stale socket or restart the daemon".to_owned(),
             ),
+            wire_schema: None,
         })
     }
 }
@@ -116,7 +118,7 @@ mod tests {
         assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
 
         use std::os::unix::fs::PermissionsExt;
-        let path = octarium_transport::token_path(&socket);
+        let path = octarium_bootstrap::token_path(&socket);
         let mode = fs::metadata(&path)
             .expect("token metadata")
             .permissions()
@@ -155,7 +157,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().expect("a temporary directory");
         let socket = socket(directory.path());
-        let path = octarium_transport::token_path(&socket);
+        let path = octarium_bootstrap::token_path(&socket);
         fs::write(&path, "a".repeat(64)).expect("write token");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("loosen token");
         assert_eq!(

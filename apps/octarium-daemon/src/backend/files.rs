@@ -525,7 +525,7 @@ pub fn answer(
         Ok(p) => p,
         Err(e) => return failed(WireBackendError::invalid(format!("file request: {e}"))),
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             "file schema mismatch",

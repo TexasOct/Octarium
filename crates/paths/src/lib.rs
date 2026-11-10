@@ -11,6 +11,7 @@ pub struct UserPaths {
     root: PathBuf,
     data: PathBuf,
     sessions: PathBuf,
+    client: PathBuf,
 }
 
 impl UserPaths {
@@ -32,10 +33,14 @@ impl UserPaths {
         let sessions = get("OCTARIUM_SESSION_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| data.join("sessions"));
+        let client = get("OCTARIUM_CLIENT_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data.join("client"));
         Self {
             root,
             data,
             sessions,
+            client,
         }
     }
 
@@ -50,6 +55,9 @@ impl UserPaths {
     }
     pub fn sessions(&self) -> &Path {
         &self.sessions
+    }
+    pub fn client(&self) -> &Path {
+        &self.client
     }
     pub fn runtime(&self) -> PathBuf {
         self.data.join("run")
@@ -79,8 +87,21 @@ mod tests {
             paths.sessions(),
             Path::new("/users/example/.octarium/sessions")
         );
+        assert_eq!(paths.client(), Path::new("/users/example/.octarium/client"));
         assert_eq!(paths.runtime(), Path::new("/users/example/.octarium/run"));
         assert_eq!(paths.logs(), Path::new("/users/example/.octarium/logs"));
+    }
+
+    #[test]
+    fn explicit_client_root_overrides_data_client() {
+        let paths = UserPaths::from_environment(|name| match name {
+            "HOME" => Some("/users/example".into()),
+            "OCTARIUM_UI_DATA_DIR" => Some("/isolated/data".into()),
+            "OCTARIUM_CLIENT_DATA_DIR" => Some("/isolated/client".into()),
+            _ => None,
+        });
+        assert_eq!(paths.data(), Path::new("/isolated/data"));
+        assert_eq!(paths.client(), Path::new("/isolated/client"));
     }
 
     #[test]
@@ -106,6 +127,7 @@ mod tests {
             Path::new("/isolated/data/ui-metadata.json")
         );
         assert_eq!(paths.sessions(), Path::new("/isolated/history"));
+        assert_eq!(paths.client(), Path::new("/isolated/data/client"));
         assert_eq!(paths.runtime(), Path::new("/isolated/data/run"));
         let paths = UserPaths::from_environment(|name| match name {
             "USERPROFILE" => Some("/users/windows".into()),

@@ -434,17 +434,7 @@ fn current_schema() -> u32 {
 }
 
 fn check_schema(schema: u32) -> Result<(), WireBackendError> {
-    if schema == crate::WIRE_SCHEMA_VERSION {
-        Ok(())
-    } else {
-        Err(WireBackendError::new(
-            crate::WireErrorCode::Unsupported,
-            format!(
-                "wire schema {schema} is not supported; this build speaks {}",
-                crate::WIRE_SCHEMA_VERSION
-            ),
-        ))
-    }
+    crate::check_schema(schema)
 }
 
 macro_rules! schema_checked {

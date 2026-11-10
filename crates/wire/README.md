@@ -16,8 +16,11 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/subagents.rs](src/subagents.rs) | Owned subagent observations, inspections and requests |
 | [src/payload.rs](src/payload.rs) | Openings, settings, queue receipts, history previews and release authority |
 ## Rules
-- `WIRE_SCHEMA_VERSION` is checked on every request and on the bootstrap; a
-  mismatch is refused before the backend executes anything.
+- `MIN_WIRE_SCHEMA_VERSION..=WIRE_SCHEMA_VERSION` is checked on every request and on
+  the bootstrap; a schema outside the window is refused before the backend executes
+  anything. `Hello`/`Ready` negotiate the highest common schema.
+- `WireCapabilities` carries the host's schema window and non-operation `features`;
+  the client gates affordances on the served inventory.
 - Every enum is internally tagged (`kind`/`state`) and every string identity is
   validated when converted from the wire.
 - `TryFrom<Wire*>` validates; `From<&api::*>` is total. Unsupported API variants
@@ -26,6 +29,12 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
   commands preserve single original request custody. Their result DTOs include
   the exact discovery lease or created session. Unsupported peers refuse unknown
   operations; adapters never emulate discovery or atomic creation with split calls.
+- Schema 7 makes `WireQueueControlReceipt::recovery` required: `control_clear`
+  identifies the control receipt's recoverable payload; `queue_item` identifies
+  recovery owned by the original item receipt. Observer request translation does
+  not change this tag or the stable operation ID. Missing/unknown ownership is
+  rejected, not defaulted. Older peers fail schema negotiation before execution;
+  request/operation inequality is never used to guess recovery ownership.
 - Schema 6 adds independent `recovery.acquire`/`recovery.release` custody and
   `WireCommandRequest::recovery_grant` for claim/ACK commands. The authenticated
   connection, workspace and exact live grant must match. Claims return stable

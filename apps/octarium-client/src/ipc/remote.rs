@@ -404,6 +404,11 @@ impl RemoteClient {
         &self.session.server
     }
 
+    /// Highest payload schema both peers can decode.
+    pub fn schema(&self) -> u32 {
+        self.session.wire_schema
+    }
+
     /// Send one operation and return its completed body.
     pub fn call<T: serde::de::DeserializeOwned>(
         &self,
@@ -980,6 +985,8 @@ fn reader_loop(
 pub fn hello(client_name: &str, client_version: &str) -> Hello {
     Hello {
         version: octarium_protocol::PROTOCOL_VERSION,
+        wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
+        wire_schema_max: octarium_wire::WIRE_SCHEMA_VERSION,
         client: octarium_protocol::ClientIdentity {
             name: client_name.to_owned(),
             version: client_version.to_owned(),
@@ -997,7 +1004,7 @@ pub fn hello_for_socket(
     client_name: &str,
     client_version: &str,
 ) -> Result<Hello, RemoteError> {
-    let credential = octarium_transport::read_token(socket).map_err(|error| {
+    let credential = octarium_bootstrap::read_token(socket).map_err(|error| {
         RemoteError::Unauthorized(format!(
             "cannot read the daemon token beside {}: {error}; start the daemon or remove a stale socket",
             socket.display()
@@ -1150,6 +1157,7 @@ mod tests {
                 epoch: octarium_protocol::Epoch(1),
             },
             limits: octarium_protocol::Limits::default(),
+            wire_schema: 8,
         };
         let client = RemoteClient {
             writer: Mutex::new(Box::new(CapturedFrames(frames.clone()))),

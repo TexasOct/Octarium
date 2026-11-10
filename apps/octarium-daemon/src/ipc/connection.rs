@@ -24,12 +24,13 @@ use octarium_protocol::{
 };
 use octarium_transport::{Session, Transport, TransportError, UnixTransport};
 use octarium_wire::{
-    OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REQUEST_CANCEL, OPERATION_SUBSCRIBE,
-    OPERATION_UNSUBSCRIBE, WIRE_SCHEMA_VERSION, WireBackendError, WireErrorCode,
-    WireRegistrySnapshot, WireRequestCancelRequest, WireResync, WireServiceId, WireSessionKey,
-    WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult, WireSubscriptionEvent,
-    WireSubscriptionEventBody, WireSubscriptionResource, WireSubscriptionSnapshot,
-    WireTerminalAgentSnapshot, WireUnsubscribeRequest, WireUnsubscribed, WireWorkspaceKey,
+    MIN_WIRE_SCHEMA_VERSION, OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REQUEST_CANCEL,
+    OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, WIRE_SCHEMA_VERSION, WireBackendError,
+    WireErrorCode, WireRegistrySnapshot, WireRequestCancelRequest, WireResync, WireServiceId,
+    WireSessionKey, WireSubscribeReply, WireSubscribeRequest, WireSubscribeResult,
+    WireSubscriptionEvent, WireSubscriptionEventBody, WireSubscriptionResource,
+    WireSubscriptionSnapshot, WireTerminalAgentSnapshot, WireUnsubscribeRequest, WireUnsubscribed,
+    WireWorkspaceKey,
 };
 
 use super::{
@@ -421,7 +422,7 @@ fn discard_cancelled_upload(request: &OperationRequest, chunks: &mut ChunkAssemb
     else {
         return;
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return;
     }
     chunks.discard_target(&ChunkTarget::Request(RequestId::new(
@@ -479,7 +480,7 @@ fn subscribe(
             );
         }
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return writer.send_failed(id, schema_mismatch(payload.schema));
     }
     if payload.subscription == 0 {
@@ -615,7 +616,7 @@ fn unsubscribe(request: OperationRequest, writer: &Writer, subscriptions: &Subsc
             );
         }
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return writer.send_failed(id, schema_mismatch(payload.schema));
     }
     let removed = subscriptions
@@ -938,7 +939,9 @@ fn wire_event(event: BackendEvent) -> Result<WireSubscriptionEventBody, WireBack
 fn schema_mismatch(schema: u32) -> WireBackendError {
     WireBackendError::new(
         WireErrorCode::Unsupported,
-        format!("wire schema {schema} is not served; this daemon speaks {WIRE_SCHEMA_VERSION}"),
+        format!(
+            "wire schema {schema} is not served; this daemon speaks {MIN_WIRE_SCHEMA_VERSION}..={WIRE_SCHEMA_VERSION}"
+        ),
     )
 }
 

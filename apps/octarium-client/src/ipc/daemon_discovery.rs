@@ -5,7 +5,7 @@
 //! locates and connects; it never starts a daemon implicitly.
 use std::path::PathBuf;
 
-pub use octarium_transport::LocalPaths;
+pub use octarium_bootstrap::LocalPaths;
 
 /// The socket a daemon started without `--listen` binds.
 pub fn default_socket_path() -> PathBuf {

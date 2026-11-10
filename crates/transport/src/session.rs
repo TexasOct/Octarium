@@ -1,14 +1,20 @@
 //! The handshake every lane completes before an operation frame is legal.
 //!
-//! The client sends `Hello` with its limits; the server answers `Ready` with its
-//! identity, epoch and limits, or `Refuse`. Both sides then use the field-wise
-//! minimum. The server decides admission through a caller-supplied closure, so
-//! credential and workspace policy stay outside this crate.
+//! This is contract-level code: it works over any [`Transport`](crate::Transport)
+//! implementation and does not know whether the bytes travel over a Unix socket,
+//! TCP, an in-memory duplex or QUIC.
+//!
+//! The client sends `Hello` with its limits and payload-schema range; the server
+//! answers `Ready` with its identity, epoch, limits and range, or `Refuse`. Both
+//! sides then use the field-wise minimum and the highest common schema. The server
+//! decides admission through a caller-supplied closure, so credential and workspace
+//! policy stay outside this crate.
 use std::{error::Error, fmt};
 
 use octarium_protocol::{
     ChannelId, CodecError, FrameKind, Hello, Limits, PROTOCOL_VERSION, Ready, Refusal,
-    ServerIdentity, decode_payload, deserialize, encode, encode_payload, negotiate, serialize,
+    ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode, encode_payload,
+    negotiate, serialize,
 };
 
 use crate::{Transport, TransportError};
@@ -20,6 +26,8 @@ pub struct Session {
     pub server: ServerIdentity,
     /// Negotiated limits; the field-wise minimum of both offers.
     pub limits: Limits,
+    /// Highest payload schema both peers can decode.
+    pub wire_schema: u32,
 }
 
 /// Why a handshake did not complete.
@@ -101,9 +109,13 @@ pub fn connect_with<T: Transport>(
             let limits = ready
                 .check(&hello.limits)
                 .map_err(HandshakeError::Refused)?;
+            let wire_schema = ready
+                .negotiate_wire_schema(hello.wire_schema())
+                .map_err(HandshakeError::Refused)?;
             let session = Session {
                 server: ready.server,
                 limits,
+                wire_schema,
             };
             Ok((session, transport))
         }
@@ -124,9 +136,10 @@ pub fn accept(
     transport: impl Transport,
     server: ServerIdentity,
     offer: Limits,
+    wire_schema: WireSchemaRange,
     admission: impl FnOnce(&Hello) -> Result<(), Refusal>,
 ) -> Result<Session, HandshakeError> {
-    accept_with(transport, server, offer, admission).map(|(session, _)| session)
+    accept_with(transport, server, offer, wire_schema, admission).map(|(session, _)| session)
 }
 
 /// Server side of the handshake that keeps the lane open for operation frames.
@@ -134,9 +147,13 @@ pub fn accept_with<T: Transport>(
     mut transport: T,
     server: ServerIdentity,
     offer: Limits,
+    wire_schema: WireSchemaRange,
     admission: impl FnOnce(&Hello) -> Result<(), Refusal>,
 ) -> Result<(Session, T), HandshakeError> {
     offer
+        .validate()
+        .map_err(|error| HandshakeError::Refused(Refusal::invalid_request(error)))?;
+    wire_schema
         .validate()
         .map_err(|error| HandshakeError::Refused(Refusal::invalid_request(error)))?;
     let ceiling = Limits::default();
@@ -153,14 +170,23 @@ pub fn accept_with<T: Transport>(
     let decision = hello
         .check()
         .and_then(|()| admission(&hello))
-        .and_then(|()| negotiate(hello.limits, offer).map_err(Refusal::invalid_request));
+        .and_then(|()| {
+            let limits = negotiate(hello.limits, offer).map_err(Refusal::invalid_request)?;
+            let negotiated = hello
+                .wire_schema()
+                .negotiated(wire_schema)
+                .ok_or_else(|| Refusal::wire_schema_mismatch(hello.wire_schema(), wire_schema))?;
+            Ok((limits, negotiated))
+        });
 
     let reply = match &decision {
-        Ok(limits) => encode(
+        Ok((limits, _)) => encode(
             FrameKind::Ready,
             ChannelId::CONTROL,
             &Ready {
                 version: PROTOCOL_VERSION,
+                wire_schema_min: wire_schema.min,
+                wire_schema_max: wire_schema.max,
                 server: server.clone(),
                 limits: *limits,
             },
@@ -176,7 +202,16 @@ pub fn accept_with<T: Transport>(
     transport.send(&reply)?;
 
     decision
-        .map(|limits| (Session { server, limits }, transport))
+        .map(|(limits, wire_schema)| {
+            (
+                Session {
+                    server,
+                    limits,
+                    wire_schema,
+                },
+                transport,
+            )
+        })
         .map_err(HandshakeError::Refused)
 }
 

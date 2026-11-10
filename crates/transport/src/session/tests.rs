@@ -6,6 +6,8 @@ use crate::duplex;
 fn hello() -> Hello {
     Hello {
         version: PROTOCOL_VERSION,
+        wire_schema_min: 8,
+        wire_schema_max: 8,
         client: octarium_protocol::ClientIdentity {
             name: "octarium-desktop".to_owned(),
             version: "0.1.0".to_owned(),
@@ -34,8 +36,15 @@ fn handshake_agrees_on_the_same_session_for_both_sides() {
         ..Limits::default()
     };
 
-    let acceptor =
-        std::thread::spawn(move || accept(server_lane, server(), server_offer, |_| Ok(())));
+    let acceptor = std::thread::spawn(move || {
+        accept(
+            server_lane,
+            server(),
+            server_offer,
+            WireSchemaRange::new(8, 8),
+            |_| Ok(()),
+        )
+    });
     let mut greeting = hello();
     greeting.limits = client_offer;
     let session = connect(client_lane, &greeting).expect("client handshake");
@@ -45,6 +54,7 @@ fn handshake_agrees_on_the_same_session_for_both_sides() {
     assert_eq!(session.server, server());
     assert_eq!(session.limits.max_in_flight, 8);
     assert_eq!(session.limits.max_event_backlog, 16);
+    assert_eq!(session.wire_schema, 8);
 }
 
 #[test]
@@ -81,9 +91,13 @@ fn client_refuses_limits_it_cannot_honor() {
 fn server_refusal_reaches_the_client() {
     let (client_lane, server_lane) = duplex(8);
     let acceptor = std::thread::spawn(move || {
-        accept(server_lane, server(), Limits::default(), |_| {
-            Err(Refusal::busy())
-        })
+        accept(
+            server_lane,
+            server(),
+            Limits::default(),
+            WireSchemaRange::new(8, 8),
+            |_| Err(Refusal::busy()),
+        )
     });
 
     assert!(matches!(
@@ -112,7 +126,13 @@ fn the_first_frame_must_be_a_hello() {
     client_lane.send(&frame).expect("send");
 
     assert!(matches!(
-        accept(server_lane, server(), Limits::default(), |_| Ok(())),
+        accept(
+            server_lane,
+            server(),
+            Limits::default(),
+            WireSchemaRange::new(8, 8),
+            |_| Ok(()),
+        ),
         Err(HandshakeError::UnexpectedFrame {
             expected: FrameKind::Hello,
             received: FrameKind::Event
@@ -131,7 +151,64 @@ fn an_oversized_declared_frame_is_refused_before_its_payload() {
     client_lane.send(&header.encode()).expect("send");
 
     assert!(matches!(
-        accept(server_lane, server(), Limits::default(), |_| Ok(())),
+        accept(
+            server_lane,
+            server(),
+            Limits::default(),
+            WireSchemaRange::new(8, 8),
+            |_| Ok(()),
+        ),
         Err(HandshakeError::Protocol(CodecError::FrameTooLarge { .. }))
+    ));
+}
+
+#[test]
+fn handshake_negotiates_the_highest_common_wire_schema() {
+    let (client_lane, server_lane) = duplex(8);
+    let acceptor = std::thread::spawn(move || {
+        accept(
+            server_lane,
+            server(),
+            Limits::default(),
+            WireSchemaRange::new(8, 9),
+            |_| Ok(()),
+        )
+    });
+
+    let session = connect(client_lane, &hello()).expect("client handshake");
+    assert_eq!(session.wire_schema, 8);
+
+    let served = acceptor.join().expect("join").expect("server handshake");
+    assert_eq!(served.wire_schema, 8);
+}
+
+#[test]
+fn wire_schema_ranges_must_overlap() {
+    let (client_lane, server_lane) = duplex(8);
+    let acceptor = std::thread::spawn(move || {
+        accept(
+            server_lane,
+            server(),
+            Limits::default(),
+            WireSchemaRange::new(9, 9),
+            |_| Ok(()),
+        )
+    });
+
+    match connect(client_lane, &hello()).expect_err("disjoint schema") {
+        HandshakeError::Refused(Refusal {
+            wire_schema: Some(detail),
+            ..
+        }) => {
+            assert_eq!(detail.supported_min, 9);
+            assert_eq!(detail.supported_max, 9);
+            assert_eq!(detail.received_min, 8);
+            assert_eq!(detail.received_max, 8);
+        }
+        other => panic!("expected a wire-schema refusal, got {other:?}"),
+    }
+    assert!(matches!(
+        acceptor.join().expect("join"),
+        Err(HandshakeError::Refused(_))
     ));
 }

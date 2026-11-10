@@ -33,7 +33,7 @@ impl RemoteFiles {
         let reply: WireFileReply = self
             .client
             .call(OPERATION_FILE_ACCESS, serde_json::to_value(&request)?)?;
-        if reply.schema != WIRE_SCHEMA_VERSION
+        if !octarium_wire::schema_is_supported(reply.schema)
             || reply
                 .workspace
                 .to_api()

@@ -1,0 +1,10 @@
+//! Concrete `Transport` implementations shipped by this crate.
+//!
+//! The contract lives in [`crate::transport`] and [`crate::session`]. These
+//! modules add IO and credential handling only; they do not change framing,
+//! versioning or limits.
+mod memory;
+mod unix;
+
+pub use memory::{MemoryTransport, duplex};
+pub use unix::{UnixAcceptor, UnixTransport, connect as connect_unix};

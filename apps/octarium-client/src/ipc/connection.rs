@@ -92,6 +92,11 @@ impl Connection {
         &self.session.limits
     }
 
+    /// Highest payload schema both peers can decode.
+    pub fn schema(&self) -> u32 {
+        self.session.wire_schema
+    }
+
     /// Duplicate the transport so a reader thread can block on `receive` while
     /// the caller keeps sending. Transports that cannot split return `None`.
     pub(crate) fn try_clone_transport(&self) -> Option<Box<dyn Transport>> {

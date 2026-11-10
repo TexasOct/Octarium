@@ -6,8 +6,8 @@
 //! contract and is mapped by the client and server adapters instead.
 //!
 //! Boundary rules:
-//! - Payloads are JSON for version 1. The frame header is fixed-width binary, so a different
-//!   payload codec later changes `codec` only.
+//! - Payloads are JSON for the current protocol. The frame header is fixed-width binary, so a
+//!   different payload codec later changes `codec` only.
 //! - Nothing here carries host paths, `Instant` deadlines or `Arc` sharing. Those are mapped into
 //!   wire values before encoding.
 //! - Limits travel in the handshake and are negotiated field-wise to the smaller value. A peer
@@ -23,6 +23,7 @@ mod handshake;
 mod limits;
 mod operation;
 mod version;
+mod wire_schema;
 
 pub use backend::{BackendInfo, Capabilities, LifetimePolicy, OPERATION_BACKEND_INFO};
 pub use chunk::{
@@ -40,3 +41,4 @@ pub use operation::{
     RequestId,
 };
 pub use version::{ALPN, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, compatible};
+pub use wire_schema::{WireSchemaRange, WireSchemaRefusal, negotiate_wire_schema};

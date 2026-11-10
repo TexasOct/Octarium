@@ -1,4 +1,8 @@
-//! A lane that moves one complete frame per call.
+//! The lane contract: one complete frame per call.
+//!
+//! Concrete implementations live in [`crate::lanes`] (Unix and in-memory). This
+//! module defines only the trait and its error; it does not perform IO, own a
+//! runtime or know a credential store.
 use std::{error::Error, fmt, time::Duration};
 
 /// Why a frame could not move.

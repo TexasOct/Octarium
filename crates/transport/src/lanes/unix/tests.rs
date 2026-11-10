@@ -11,7 +11,7 @@ use octarium_protocol::{ChannelId, FrameKind, Limits, encode};
 
 use crate::{
     Transport,
-    unix::{UnixAcceptor, UnixTransport, connect},
+    lanes::unix::{UnixAcceptor, UnixTransport, connect},
 };
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);

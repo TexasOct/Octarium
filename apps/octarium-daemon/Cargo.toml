@@ -13,6 +13,7 @@ libc.workspace                     = true
 octarium-acp.workspace             = true
 octarium-agent-protocol.workspace  = true
 octarium-api.workspace             = true
+octarium-bootstrap.workspace       = true
 octarium-codex.workspace           = true
 octarium-domain.workspace          = true
 octarium-git.workspace             = true

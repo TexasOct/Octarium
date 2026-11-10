@@ -3,6 +3,12 @@
 Unified background-only lifecycle entrypoint. No GPUI, application-client,
 backend execution, business DTOs or agent dependencies.
 
+This is a **shared library**, not the supervisor executable. The client uses
+`DaemonManager`, `LocalProfile`, `LocalLaunch`, `FailureKind` and
+`ManagementError`; `apps/octarium-supervisor` is the thin host entrypoint that
+calls `serve_local`. Keep the library separate so the client never depends on a
+host application crate and the future remote manager can reuse the same API.
+
 - `src/lib.rs`: `DaemonManager<Connector>`, authenticated connection leases and
   change plans. Every new lane shares the same backend identity binding.
 - `src/model.rs`: captured local profile, rights, safe errors and read-only status.
@@ -30,6 +36,14 @@ minute); no failed business operation is replayed. This is **M1**, not a claim o
 login-service persistence, automatic updates or logout/reboot survival. Update,
 rollback and stop plans remain explicitly blocked until the backend provides an
 atomic idle/drain lease and quarantine/checkpoint guarantees. Remote is deferred.
+
+The target lifecycle is a resident, business-blind supervisor plus a task host
+and daemon generation handoff; see
+[11-07 design §9.1](../../docs/plans/11-07-unified-daemon-management/design.md#91-hot-generation-handoff).
+Remote administration is first-initialization SSH followed by paired management
+QUIC; SSH is not the normal post-init management path. This crate remains the
+client-side policy/API and does not become the process owner. The task host, hot
+handoff and paired admin endpoint are not implemented.
 
 Tests: `cargo ck -p octarium-daemon-manager`, `cargo ckt -p octarium-daemon-manager`,
 `cargo nextest run -p octarium-daemon-manager --lib`. Real daemon/socket lifecycle

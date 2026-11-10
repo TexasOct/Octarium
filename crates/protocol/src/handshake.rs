@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use crate::{
     limits::{Limits, LimitsError, negotiate},
     version::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, compatible},
+    wire_schema::{WireSchemaRange, WireSchemaRefusal},
 };
 
 /// A backend epoch wider than a JSON number can carry safely.
@@ -73,6 +74,10 @@ pub struct ClientIdentity {
 pub struct Hello {
     /// Wire version the client speaks.
     pub version: u16,
+    /// Lowest payload schema the client can decode.
+    pub wire_schema_min: u32,
+    /// Highest payload schema the client can decode.
+    pub wire_schema_max: u32,
     /// Client identity, for logs.
     pub client: ClientIdentity,
     /// Limits the client is willing to honor.
@@ -84,11 +89,19 @@ pub struct Hello {
 }
 
 impl Hello {
+    /// Payload-schema range this client offered.
+    pub const fn wire_schema(&self) -> WireSchemaRange {
+        WireSchemaRange::new(self.wire_schema_min, self.wire_schema_max)
+    }
+
     /// Refuse a version this build cannot speak or limits it cannot honor.
     pub fn check(&self) -> Result<(), Refusal> {
         if !compatible(self.version) {
             return Err(Refusal::version_mismatch(self.version));
         }
+        self.wire_schema()
+            .validate()
+            .map_err(Refusal::invalid_request)?;
         self.limits.validate().map_err(invalid_request)?;
         Ok(())
     }
@@ -108,6 +121,10 @@ pub struct ServerIdentity {
 pub struct Ready {
     /// Wire version the server speaks.
     pub version: u16,
+    /// Lowest payload schema the server can decode.
+    pub wire_schema_min: u32,
+    /// Highest payload schema the server can decode.
+    pub wire_schema_max: u32,
     /// Backend identity and epoch.
     pub server: ServerIdentity,
     /// Limits the server is willing to honor.
@@ -115,13 +132,28 @@ pub struct Ready {
 }
 
 impl Ready {
+    /// Payload-schema range this server offered.
+    pub const fn wire_schema(&self) -> WireSchemaRange {
+        WireSchemaRange::new(self.wire_schema_min, self.wire_schema_max)
+    }
+
     /// Validate the answer and return the limits both peers agreed on.
     pub fn check(&self, client: &Limits) -> Result<Limits, Refusal> {
         if !compatible(self.version) {
             return Err(Refusal::version_mismatch(self.version));
         }
+        self.wire_schema()
+            .validate()
+            .map_err(Refusal::invalid_request)?;
         self.limits.validate().map_err(invalid_request)?;
         negotiate(*client, self.limits).map_err(invalid_request)
+    }
+
+    /// The highest payload schema both peers can decode.
+    pub fn negotiate_wire_schema(&self, client: WireSchemaRange) -> Result<u32, Refusal> {
+        client
+            .negotiated(self.wire_schema())
+            .ok_or_else(|| Refusal::wire_schema_mismatch(client, self.wire_schema()))
     }
 }
 
@@ -156,6 +188,9 @@ pub struct Refusal {
     /// Human-readable detail; never parsed by the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Structured payload-schema detail for a range mismatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire_schema: Option<WireSchemaRefusal>,
 }
 
 impl Refusal {
@@ -170,6 +205,7 @@ impl Refusal {
             message: Some(format!(
                 "protocol version {received} is outside {MIN_PROTOCOL_VERSION}..={PROTOCOL_VERSION}"
             )),
+            wire_schema: None,
         }
     }
 
@@ -178,6 +214,19 @@ impl Refusal {
         Self {
             reason: RefusalReason::InvalidRequest,
             message: Some(error.to_string()),
+            wire_schema: None,
+        }
+    }
+
+    /// Refuse because the payload-schema ranges do not overlap.
+    pub fn wire_schema_mismatch(client: WireSchemaRange, server: WireSchemaRange) -> Self {
+        Self {
+            reason: RefusalReason::InvalidRequest,
+            message: Some(format!(
+                "wire schema {}..={} does not overlap {}..={}",
+                client.min, client.max, server.min, server.max
+            )),
+            wire_schema: Some(WireSchemaRefusal::new(server, client)),
         }
     }
 
@@ -186,6 +235,7 @@ impl Refusal {
         Self {
             reason: RefusalReason::Unauthorized,
             message: None,
+            wire_schema: None,
         }
     }
 
@@ -194,6 +244,7 @@ impl Refusal {
         Self {
             reason: RefusalReason::Busy,
             message: None,
+            wire_schema: None,
         }
     }
 
@@ -202,6 +253,7 @@ impl Refusal {
         Self {
             reason: RefusalReason::ShuttingDown,
             message: None,
+            wire_schema: None,
         }
     }
 }

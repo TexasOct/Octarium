@@ -10,6 +10,8 @@ mod daemon_discovery;
 mod files;
 mod git;
 mod managed;
+#[cfg(feature = "nsh")]
+pub(crate) mod preferences;
 mod pty;
 mod remote;
 mod workspace_client;
@@ -20,6 +22,7 @@ pub use control::{ClientControl, LocalDaemon, PermissionLease};
 pub use daemon_discovery::default_socket_path;
 pub use files::RemoteFiles;
 pub use git::{GitCancellation, RemoteGit, RemoteGitOperation, RemoteGitResult};
+pub use managed::managed_profile_from_environment;
 pub use pty::{PtyOpener, PtyOutput, PtySize, PtyStatus, RemotePty};
 pub use remote::{
     CALL_TIMEOUT, Invalidation, InvalidationReason, MAX_SUBSCRIPTION_EVENTS, RemoteClient,

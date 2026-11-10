@@ -10,7 +10,7 @@ their own DTOs, mapped from `octarium-api` rather than serialized straight off i
 so the wire stays free of host paths, `Instant` and `Arc` values.
 
 Accepted decisions that this crate implements are recorded in the
-[remote protocol decisions](../../docs/plans/10-04-define-remote-protocol/decisions.md).
+[remote protocol decisions](../../docs/plans/11-10-quic-direct-remote/reference/protocol-decisions.md).
 
 | Entry | Purpose |
 | --- | --- |
@@ -21,12 +21,13 @@ Accepted decisions that this crate implements are recorded in the
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium/2`, compatibility predicate | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
-| [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
-| [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/10-04-define-remote-protocol/design.md) |
-| [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../research/remote-contracts.md) |
-| [handshake](src/handshake.rs) | `Hello`, `Ready`, `Refusal`/`RefusalReason`, `Epoch` and `ServerIdentity` | [Remote contracts](../../research/remote-contracts.md) |
-| [operation](src/operation.rs) | `RequestId`, validated `OperationName`, `Outcome`/`ErrorBody`, `OperationResult` and `CancelRequest` | [Operation identity (D5)](../../docs/plans/10-04-define-remote-protocol/decisions.md#d5-operation-identity-retention-and-crash-outcomes) |
+| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium/3`, compatibility predicate | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [wire_schema](src/wire_schema.rs) | Payload-schema range, negotiation and structured refusal detail | [Wire schema compatibility](../../docs/plans/11-10-quic-direct-remote/wire-schema.md) |
+| [handshake](src/handshake.rs) | `Hello`, `Ready`, `Refusal`/`RefusalReason`, `Epoch` and `ServerIdentity` | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [operation](src/operation.rs) | `RequestId`, validated `OperationName`, `Outcome`/`ErrorBody`, `OperationResult` and `CancelRequest` | [Operation identity (D5)](../../docs/plans/11-10-quic-direct-remote/reference/protocol-decisions.md#d5-operation-identity-retention-and-crash-outcomes) |
 
 ## Rules
 
@@ -38,6 +39,9 @@ Accepted decisions that this crate implements are recorded in the
 - Numeric limits are data, not constants at the call site: `negotiate` takes the
   field-wise minimum of both offers, and `Limits::validate` refuses zero and
   above-ceiling values before the handshake replies.
+- The payload-schema range travels in `Hello`/`Ready`; `WireSchemaRange` rejects
+  inverted ranges and negotiates the highest common schema. A disjoint range is a
+  structured `Refusal` before any operation frame.
 - Chunked objects have their own negotiated `max_chunked_bytes` limit (64 MiB),
   independent of the unchanged 1 MiB control / 16 MiB bulk frame limits. If a peer
   omits this additive field, its object ceiling defaults to the legacy 16 MiB.

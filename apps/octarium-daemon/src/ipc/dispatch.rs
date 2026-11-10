@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use octarium_api::{BackendError, ErrorCode, RequestHandle, RequestPoll};
 use octarium_protocol::{ErrorBody, OPERATION_BACKEND_INFO, OperationRequest, Outcome};
 use octarium_wire::{
-    OPERATION_BOOTSTRAP, OPERATION_COMMAND, OPERATION_PERMISSION_ACQUIRE,
+    MIN_WIRE_SCHEMA_VERSION, OPERATION_BOOTSTRAP, OPERATION_COMMAND, OPERATION_PERMISSION_ACQUIRE,
     OPERATION_PERMISSION_RELEASE, OPERATION_PROJECT_SELECT_AGENT, OPERATION_PROJECT_SETTINGS,
     OPERATION_QUERY, OPERATION_REGISTRY_REGISTER_PROJECT, OPERATION_REGISTRY_REGISTER_WORKSPACE,
     OPERATION_REGISTRY_SNAPSHOT, OPERATION_REQUEST_CANCEL, OPERATION_REQUEST_OUTCOME,
@@ -104,11 +104,11 @@ fn query(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcom
         Ok(payload) => payload,
         Err(error) => return failed(WireBackendError::invalid(format!("query request: {error}"))),
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!(
-                "wire schema {} is not served; this daemon speaks {WIRE_SCHEMA_VERSION}",
+                "wire schema {} is not served; this daemon speaks {MIN_WIRE_SCHEMA_VERSION}..={WIRE_SCHEMA_VERSION}",
                 payload.schema
             ),
         ));
@@ -197,11 +197,11 @@ fn command(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outc
             )));
         }
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!(
-                "wire schema {} is not served; this daemon speaks {WIRE_SCHEMA_VERSION}",
+                "wire schema {} is not served; this daemon speaks {MIN_WIRE_SCHEMA_VERSION}..={WIRE_SCHEMA_VERSION}",
                 payload.schema
             ),
         ));
@@ -321,7 +321,7 @@ fn register_project(state: &DaemonState, request: &OperationRequest) -> Outcome 
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -347,7 +347,7 @@ fn register_workspace(state: &DaemonState, request: &OperationRequest) -> Outcom
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -369,7 +369,7 @@ fn resolve(state: &DaemonState, request: &OperationRequest) -> Outcome {
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -391,7 +391,7 @@ fn acquire(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outc
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -411,7 +411,7 @@ fn poll(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outcome
             return failed(WireBackendError::invalid(format!("poll request: {error}")));
         }
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -430,7 +430,7 @@ fn retire(state: &DaemonState, origin: u64, request: &OperationRequest) -> Outco
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::new(
             WireErrorCode::Unsupported,
             format!("wire schema {} is not served", payload.schema),
@@ -461,7 +461,7 @@ fn registry_command(state: &DaemonState, request: &OperationRequest) -> Outcome 
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     let command = match octarium_api::Command::try_from(payload.command) {
@@ -487,7 +487,7 @@ fn client_import(state: &DaemonState, request: &OperationRequest) -> Outcome {
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.client_import() {
@@ -506,7 +506,7 @@ fn validate_project(request: &OperationRequest) -> Outcome {
             )));
         }
     };
-    if payload.schema != octarium_wire::WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return failed(WireBackendError::invalid(
             "unsupported project validation schema",
         ));
@@ -527,7 +527,7 @@ fn registry_authority(state: &DaemonState, request: &OperationRequest) -> Outcom
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.registry_authority() {
@@ -546,7 +546,7 @@ fn registry_snapshot(state: &DaemonState, request: &OperationRequest) -> Outcome
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.registry_snapshot() {
@@ -565,7 +565,7 @@ fn project_settings(state: &DaemonState, request: &OperationRequest) -> Outcome 
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.project_settings(payload.project.as_path(), payload.agent) {
@@ -584,7 +584,7 @@ fn select_project_agent(state: &DaemonState, request: &OperationRequest) -> Outc
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.select_project_agent(payload.project.as_path(), payload.agent.clone()) {
@@ -606,7 +606,7 @@ fn request_outcome(state: &DaemonState, origin: u64, request: &OperationRequest)
             )));
         }
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     let probe = octarium_protocol::RequestId::new(
@@ -700,7 +700,7 @@ fn request_cancel(state: &DaemonState, origin: u64, request: &OperationRequest) 
             )));
         }
     };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     let probe = octarium_protocol::RequestId::new(
@@ -728,7 +728,7 @@ fn permission_acquire(state: &DaemonState, origin: u64, request: &OperationReque
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match payload.workspace.to_api() {
@@ -750,7 +750,7 @@ fn permission_release(state: &DaemonState, origin: u64, request: &OperationReque
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.release_permission(origin, payload.grant) {
@@ -769,7 +769,7 @@ fn recovery_acquire(state: &DaemonState, origin: u64, request: &OperationRequest
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match payload.workspace.to_api() {
@@ -791,7 +791,7 @@ fn recovery_release(state: &DaemonState, origin: u64, request: &OperationRequest
                 )));
             }
         };
-    if payload.schema != WIRE_SCHEMA_VERSION {
+    if !octarium_wire::schema_is_supported(payload.schema) {
         return schema_mismatch(payload.schema);
     }
     match state.release_recovery(origin, payload.grant) {
@@ -803,7 +803,9 @@ fn recovery_release(state: &DaemonState, origin: u64, request: &OperationRequest
 fn schema_mismatch(schema: u32) -> Outcome {
     failed(WireBackendError::new(
         WireErrorCode::Unsupported,
-        format!("wire schema {schema} is not served; this daemon speaks {WIRE_SCHEMA_VERSION}"),
+        format!(
+            "wire schema {schema} is not served; this daemon speaks {MIN_WIRE_SCHEMA_VERSION}..={WIRE_SCHEMA_VERSION}"
+        ),
     ))
 }
 

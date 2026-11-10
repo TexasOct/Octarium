@@ -258,6 +258,31 @@ impl From<WireQueueControlKind> for api::commands::QueueControlKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum WireQueueControlRecovery {
+    ControlClear,
+    QueueItem,
+}
+
+impl From<api::commands::QueueControlRecovery> for WireQueueControlRecovery {
+    fn from(value: api::commands::QueueControlRecovery) -> Self {
+        match value {
+            api::commands::QueueControlRecovery::ControlClear => Self::ControlClear,
+            api::commands::QueueControlRecovery::QueueItem => Self::QueueItem,
+        }
+    }
+}
+
+impl From<WireQueueControlRecovery> for api::commands::QueueControlRecovery {
+    fn from(value: WireQueueControlRecovery) -> Self {
+        match value {
+            WireQueueControlRecovery::ControlClear => Self::ControlClear,
+            WireQueueControlRecovery::QueueItem => Self::QueueItem,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WireQueueItemDisposition {
     Applied,
     Recovered,
@@ -344,6 +369,7 @@ impl From<WireQueuedText> for api::commands::QueuedText {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireQueueControlReceipt {
     pub kind: WireQueueControlKind,
+    pub recovery: WireQueueControlRecovery,
     pub lease: WireRuntimeLease,
     pub request: crate::ids::WireRequestId,
     pub operation: crate::ids::WireRequestId,
@@ -357,6 +383,7 @@ impl TryFrom<&api::commands::QueueControlReceipt> for WireQueueControlReceipt {
     fn try_from(value: &api::commands::QueueControlReceipt) -> Result<Self, Self::Error> {
         Ok(Self {
             kind: value.kind.into(),
+            recovery: value.recovery.into(),
             lease: (&value.lease).into(),
             request: (&value.request).into(),
             operation: (&value.operation).into(),
@@ -378,6 +405,7 @@ impl TryFrom<WireQueueControlReceipt> for api::commands::QueueControlReceipt {
     fn try_from(value: WireQueueControlReceipt) -> Result<Self, Self::Error> {
         Ok(Self {
             kind: value.kind.into(),
+            recovery: value.recovery.into(),
             lease: value.lease.to_api()?,
             request: value.request.to_api()?,
             operation: value.operation.to_api()?,
@@ -702,6 +730,54 @@ mod tests {
             mime_type: "image/png".into(),
             data: "AAAA".into(),
             display_name: Some("shot.png".into()),
+        }
+    }
+
+    #[test]
+    fn queue_control_recovery_owner_is_explicit_and_required() {
+        use api::commands::{
+            QueueControlKind, QueueControlReceipt, QueueControlRecovery, QueuedText,
+        };
+        let lease = test_lease();
+        let operation = api::RequestId {
+            service: lease.service.clone(),
+            sequence: 11,
+        };
+        let request = api::RequestId {
+            sequence: 12,
+            ..operation.clone()
+        };
+        for recovery in [
+            QueueControlRecovery::ControlClear,
+            QueueControlRecovery::QueueItem,
+        ] {
+            let receipt = QueueControlReceipt {
+                kind: QueueControlKind::StopWork,
+                recovery,
+                lease: lease.clone(),
+                request: request.clone(),
+                operation: operation.clone(),
+                clear: Ok(QueuedText {
+                    follow_up: vec![" exact 文 \n".into()],
+                    ..Default::default()
+                }),
+                abort: Some(Ok(())),
+            };
+            let wire = WireQueueControlReceipt::try_from(&receipt).unwrap();
+            let json = serde_json::to_value(&wire).unwrap();
+            let decoded: WireQueueControlReceipt = serde_json::from_value(json.clone()).unwrap();
+            let restored: QueueControlReceipt = decoded.try_into().unwrap();
+            assert_eq!(restored, receipt);
+            assert_ne!(
+                restored.request, restored.operation,
+                "ID inequality is not custody evidence"
+            );
+            let mut missing = json.clone();
+            missing.as_object_mut().unwrap().remove("recovery");
+            assert!(serde_json::from_value::<WireQueueControlReceipt>(missing).is_err());
+            let mut unknown = json;
+            unknown["recovery"] = serde_json::json!("unrecognized_owner");
+            assert!(serde_json::from_value::<WireQueueControlReceipt>(unknown).is_err());
         }
     }
 

@@ -1,0 +1,8 @@
+[package]
+description       = "Local and remote daemon bootstrap profiles for Octarium"
+edition.workspace = true
+name              = "octarium-bootstrap"
+version.workspace = true
+
+[dependencies]
+octarium-paths.workspace = true

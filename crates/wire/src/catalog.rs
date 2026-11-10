@@ -18,7 +18,7 @@ use octarium_domain::{
 };
 
 use crate::{
-    error::{WireBackendError, WireErrorCode},
+    error::WireBackendError,
     files::{
         WireDirectoryEntry, WireFileFingerprint, WireFileLoaded, WireFileStat, WireLineEnding,
         WirePreview, WireSaveTarget,
@@ -112,9 +112,7 @@ impl WireCommandRequest {
     }
 
     pub fn check_schema(&self) -> Result<(), WireBackendError> {
-        crate::WireEnvelope::new(())
-            .check_schema()
-            .and_then(|_| check(self.schema))
+        check(self.schema)
     }
 }
 
@@ -125,17 +123,7 @@ impl WireQueryRequest {
 }
 
 fn check(schema: u32) -> Result<(), WireBackendError> {
-    if schema == crate::WIRE_SCHEMA_VERSION {
-        Ok(())
-    } else {
-        Err(WireBackendError::new(
-            WireErrorCode::Unsupported,
-            format!(
-                "wire schema {schema} is not supported; this build speaks {}",
-                crate::WIRE_SCHEMA_VERSION
-            ),
-        ))
-    }
+    crate::check_schema(schema)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2093,6 +2081,12 @@ pub struct WireCapabilities {
     pub backend: crate::WireBackendId,
     #[serde(with = "crate::ids::u128_text")]
     pub epoch: u128,
+    /// Lowest payload schema this host can decode.
+    pub wire_schema_min: u32,
+    /// Highest payload schema this host can decode.
+    pub wire_schema_max: u32,
+    /// Non-operation capabilities such as `git`, `pty` or `file.watch`.
+    pub features: Vec<String>,
     pub sessions: bool,
     pub settings: bool,
     pub extensions: bool,
@@ -2129,6 +2123,9 @@ impl WireCapabilities {
         Self {
             backend,
             epoch,
+            wire_schema_min: crate::MIN_WIRE_SCHEMA_VERSION,
+            wire_schema_max: crate::WIRE_SCHEMA_VERSION,
+            features: Vec::new(),
             sessions: capabilities.sessions,
             settings: capabilities.settings,
             extensions: capabilities.extensions,
@@ -2295,6 +2292,7 @@ pub const COMMAND_CATALOG: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::WireErrorCode;
 
     fn sample_project() -> WireProjectMetadata {
         WireProjectMetadata {
@@ -3107,6 +3105,7 @@ mod tests {
             WireCommandResult::QueueControlled {
                 receipt: crate::payload::WireQueueControlReceipt {
                     kind: crate::payload::WireQueueControlKind::StopWork,
+                    recovery: crate::payload::WireQueueControlRecovery::ControlClear,
                     lease: lease.clone(),
                     request: request.clone(),
                     operation: wire_request(8),

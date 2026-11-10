@@ -11,6 +11,29 @@ use octarium_wire::WireBootstrap;
 
 use super::{RemoteClient, RemoteError, hello_for_socket};
 
+/// Capture the normal local launch policy without connecting or touching disk.
+/// Every toolkit uses this same profile; explicit external sockets use attach.
+pub fn managed_profile_from_environment() -> LocalProfile {
+    let paths = octarium_paths::UserPaths::discover();
+    let companion = |variable: &str, name: &str| {
+        std::env::var_os(variable)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::env::current_exe()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("octarium-ui"))
+                    .with_file_name(name)
+            })
+    };
+    let launch = octarium_daemon_manager::LocalLaunch::new(
+        companion("OCTARIUM_DAEMON_PATH", "octarium-daemon"),
+        companion("OCTARIUM_SUPERVISOR_PATH", "octarium-supervisor"),
+        paths.data(),
+        paths.sessions(),
+    )
+    .capture_environment();
+    LocalProfile::managed(crate::default_socket_path(), launch)
+}
+
 pub(crate) struct BusinessConnection {
     pub client: Arc<RemoteClient>,
     pub bootstrap: WireBootstrap,

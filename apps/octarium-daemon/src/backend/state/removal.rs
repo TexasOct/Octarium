@@ -80,7 +80,7 @@ impl DaemonState {
         &self,
         request: WireRegistryRemoval,
     ) -> Result<WireRegistryRemovalReceipt, WireBackendError> {
-        if request.schema != octarium_wire::WIRE_SCHEMA_VERSION
+        if !octarium_wire::schema_is_supported(request.schema)
             || request.timeout_ms == 0
             || request.timeout_ms > 10_000
             || !request.client_state_flushed

@@ -221,7 +221,7 @@ fn mapped_target(
     workspace: &WorkspaceKey,
 ) -> Result<(WirePtyTarget, u64), BackendError> {
     mapping.validate().map_err(|e| e.to_api())?;
-    if mapping.schema != WIRE_SCHEMA_VERSION
+    if !octarium_wire::schema_is_supported(mapping.schema)
         || mapping.workspace.to_api().map_err(|e| e.to_api())? != *workspace
     {
         return Err(BackendError::new(
@@ -233,7 +233,7 @@ fn mapped_target(
 }
 
 fn validate_output(output: &PtyOutput, cursor: u64) -> Result<(), BackendError> {
-    if output.schema != WIRE_SCHEMA_VERSION
+    if !octarium_wire::schema_is_supported(output.schema)
         || output.bytes.len() > 64 << 10
         || output.replay_prelude.len() > PTY_REPLAY_PRELUDE_BYTES
         || (!output.replay_prelude.is_empty() && cursor > output.first)

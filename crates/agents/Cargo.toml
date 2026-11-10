@@ -7,16 +7,16 @@ version.workspace = true
 test-support = ["dep:tempfile"]
 
 [dependencies]
-libc.workspace                  = true
+libc.workspace                    = true
 octarium-agent-protocol.workspace = true
 octarium-api.workspace            = true
 octarium-domain.workspace         = true
 octarium-logging.workspace        = true
 octarium-store.workspace          = true
-serde_json.workspace            = true
-tempfile                        = { workspace = true, optional = true }
+serde_json.workspace              = true
+tempfile                          = { workspace = true, optional = true }
 
 [dev-dependencies]
-octarium-pi          = { workspace = true }
-octarium-store       = { workspace = true, features = ["test-support"] }
+octarium-pi        = { workspace = true }
+octarium-store     = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

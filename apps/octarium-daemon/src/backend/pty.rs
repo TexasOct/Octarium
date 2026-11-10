@@ -864,7 +864,7 @@ pub fn answer(
     }
 }
 fn schema(value: u32) -> Result<(), WireBackendError> {
-    if value == WIRE_SCHEMA_VERSION {
+    if octarium_wire::schema_is_supported(value) {
         Ok(())
     } else {
         Err(WireBackendError::invalid("PTY schema mismatch"))

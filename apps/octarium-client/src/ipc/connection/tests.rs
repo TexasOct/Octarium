@@ -2,7 +2,7 @@ use std::{num::NonZeroU32, thread};
 
 use octarium_protocol::{
     ChannelId, CodecError, Epoch, FrameKind, Hello, Limits, PROTOCOL_VERSION, Refusal,
-    ServerIdentity, decode_payload, deserialize, encode,
+    ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{
     HandshakeError, MemoryTransport, Session, Transport, accept_with, duplex,
@@ -13,6 +13,8 @@ use crate::{Connection, ConnectionError};
 fn hello() -> Hello {
     Hello {
         version: PROTOCOL_VERSION,
+        wire_schema_min: 8,
+        wire_schema_max: 8,
         client: octarium_protocol::ClientIdentity {
             name: "octarium-client-tests".to_owned(),
             version: "0.0.0".to_owned(),
@@ -20,6 +22,10 @@ fn hello() -> Hello {
         limits: Limits::default(),
         credential: None,
     }
+}
+
+fn wire_schema() -> WireSchemaRange {
+    WireSchemaRange::new(8, 8)
 }
 
 fn server() -> ServerIdentity {
@@ -53,9 +59,13 @@ fn echo(lane: MemoryTransport, session: &Session) -> thread::JoinHandle<()> {
 fn handshake_opens_a_typed_lane() {
     let (client_lane, server_lane) = duplex(4);
     let opened = thread::spawn(move || {
-        accept_with(server_lane, server(), Limits::default(), |hello| {
-            hello.check()
-        })
+        accept_with(
+            server_lane,
+            server(),
+            Limits::default(),
+            wire_schema(),
+            |hello| hello.check(),
+        )
     });
 
     let mut connection = Connection::open(client_lane, &hello()).expect("the handshake");
@@ -84,8 +94,11 @@ fn an_oversized_frame_is_refused_before_it_reaches_the_lane() {
         max_bulk_frame: NonZeroU32::new(1024).expect("a nonzero bound").get(),
         ..Limits::default()
     };
-    let opened =
-        thread::spawn(move || accept_with(server_lane, server(), offer, |hello| hello.check()));
+    let opened = thread::spawn(move || {
+        accept_with(server_lane, server(), offer, wire_schema(), |hello| {
+            hello.check()
+        })
+    });
 
     let mut connection = Connection::open(client_lane, &hello()).expect("the handshake");
     assert_eq!(connection.limits().max_bulk_frame, 1024);
@@ -117,9 +130,13 @@ fn an_oversized_frame_is_refused_before_it_reaches_the_lane() {
 fn a_refusal_ends_the_handshake_without_a_session() {
     let (client_lane, server_lane) = duplex(4);
     let opened = thread::spawn(move || {
-        accept_with(server_lane, self::server(), Limits::default(), |_| {
-            Err(Refusal::busy())
-        })
+        accept_with(
+            server_lane,
+            self::server(),
+            Limits::default(),
+            wire_schema(),
+            |_| Err(Refusal::busy()),
+        )
     });
 
     let refused = Connection::open(client_lane, &hello());
@@ -135,9 +152,13 @@ fn a_refusal_ends_the_handshake_without_a_session() {
 fn a_plain_json_payload_round_trips() {
     let (client_lane, server_lane) = duplex(4);
     let opened = thread::spawn(move || {
-        accept_with(server_lane, server(), Limits::default(), |hello| {
-            hello.check()
-        })
+        accept_with(
+            server_lane,
+            server(),
+            Limits::default(),
+            wire_schema(),
+            |hello| hello.check(),
+        )
     });
     let mut connection = Connection::open(client_lane, &hello()).expect("the handshake");
     let accepted = opened
@@ -173,9 +194,13 @@ fn a_plain_json_payload_round_trips() {
 fn a_request_returns_its_result_and_skips_interleaved_events() {
     let (client_lane, server_lane) = duplex(8);
     let opened = thread::spawn(move || {
-        accept_with(server_lane, server(), Limits::default(), |hello| {
-            hello.check()
-        })
+        accept_with(
+            server_lane,
+            server(),
+            Limits::default(),
+            wire_schema(),
+            |hello| hello.check(),
+        )
     });
     let mut connection = Connection::open(client_lane, &hello()).expect("the handshake");
     let session = opened

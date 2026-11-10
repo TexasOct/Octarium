@@ -8,13 +8,14 @@ edition = "2024"
 version = "0.1.0"
 
 [workspace.dependencies]
+octarium-client = { path = "apps/octarium-client", default-features = false }
+
 octarium-acp             = { path = "crates/acp" }
 octarium-agent-protocol  = { path = "crates/agent-protocol" }
 octarium-agents          = { path = "crates/agents" }
 octarium-api             = { path = "crates/api" }
-octarium-client          = { path = "apps/octarium-client", default-features = false }
+octarium-bootstrap       = { path = "crates/bootstrap" }
 octarium-codex           = { path = "crates/codex" }
-octarium-component       = { path = "crates/ui-component" }
 octarium-daemon-manager  = { path = "crates/daemon-manager" }
 octarium-domain          = { path = "crates/domain" }
 octarium-git             = { path = "crates/git" }
@@ -31,42 +32,57 @@ octarium-telemetry       = { path = "crates/telemetry" }
 octarium-terminal-agents = { path = "crates/terminal-agents" }
 octarium-test-support    = { path = "crates/test-support" }
 octarium-transport       = { path = "crates/transport" }
-octarium-ui-app          = { path = "crates/ui-app" }
-octarium-ui-composer     = { path = "crates/ui-composer" }
-octarium-ui-files        = { path = "crates/ui-files" }
-octarium-ui-framework    = { path = "crates/ui-framework" }
-octarium-ui-message      = { path = "crates/ui-message" }
-octarium-ui-sessions     = { path = "crates/ui-sessions" }
-octarium-ui-settings     = { path = "crates/ui-settings" }
-octarium-ui-shell        = { path = "crates/ui-shell" }
-octarium-ui-subagents    = { path = "crates/ui-subagents" }
-octarium-ui-syntax       = { path = "crates/ui-syntax" }
-octarium-ui-terminal     = { path = "crates/ui-terminal" }
-octarium-ui-text         = { path = "crates/ui-text" }
-octarium-ui-theme        = { path = "crates/ui-theme" }
-octarium-ui-workspace    = { path = "crates/ui-workspace" }
-octarium-wire            = { path = "crates/wire" }
+# octarium-ui-app          = { path = "crates/ui-app" }
+octarium-ui-files = { path = "crates/ui-files" }
+# octarium-ui-framework    = { path = "crates/ui-framework" }
+octarium-ui-message = { path = "crates/ui-message" }
+# octarium-ui-sessions     = { path = "crates/ui-sessions" }
+octarium-ui-settings  = { path = "crates/ui-settings" }
+octarium-ui-subagents = { path = "crates/ui-subagents" }
+# octarium-ui-shell        = { path = "crates/ui-shell" }
+# octarium-ui-terminal     = { path = "crates/ui-terminal" }
+octarium-ui-text      = { path = "crates/ui-text" }
+octarium-ui-theme     = { path = "crates/ui-theme" }
+octarium-ui-workspace = { path = "crates/ui-workspace" }
+octarium-wire         = { path = "crates/wire" }
 
 alacritty_terminal = "=0.25.1"
-anyhow = "1.0"
-base64 = "=0.22.1"
-errno = "0.3"
-fluent-bundle = "=0.16.0"
-fluent-syntax = "=0.12.0"
-getrandom = "=0.3.4"
-gpui-kit = "0.8.1"
+anyhow             = "1.0"
+base64             = "=0.22.1"
+errno              = "0.3"
+fluent-bundle      = "=0.16.0"
+fluent-syntax      = "=0.12.0"
+getrandom          = "=0.3.4"
+# gpui-kit = "0.8.1"
 hmac = "=0.12.1"
 jiff = "=0.2.35"
 libc = "0.2"
 markdown = "=1.0.0"
-mermaid-rs-renderer = "=0.3.1"
+nsh-base = { version = "0.4.0", default-features = false }
+nsh-core = "0.4.0"
+nsh-platform-macos = { version = "0.4.0", default-features = false }
 portable-pty = "=0.9.0"
+quinn = { version = "=0.11.12", default-features = false, features = [
+    "runtime-tokio",
+    "rustls-ring",
+    "log",
+] }
+rcgen = { version = "=0.14.10", features = ["x509-parser"] }
 rusqlite = { version = "=0.40.2", features = ["bundled", "hooks", "limits"] }
+rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std", "logging"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 sha2 = "0.10"
-sys-locale = "=0.3.2"
+# sys-locale = "=0.3.2"
 tempfile = "3.15"
+tokio = { version = "=1.53.1", features = [
+    "rt-multi-thread",
+    "net",
+    "time",
+    "sync",
+    "macros",
+    "signal",
+] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = [
     "registry",
@@ -74,6 +90,7 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 ] }
 unic-langid = "=0.9.6"
 vte = "=0.15.0"
+x509-parser = "=0.18.1"
 
 # 本地迭代：保留行号信息，丢掉依赖的完整调试信息。
 # 调试信息是 target/ 体积和链接时间的大头。

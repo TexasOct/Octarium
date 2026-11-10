@@ -89,6 +89,11 @@ production composition entrypoints.
   behavior is not an atomic management drain lease: local manager stop/update
   plans remain blocked rather than risk active work.
 
+The target lifecycle in [11-07 design §9.1](../../docs/plans/11-07-unified-daemon-management/design.md#91-hot-generation-handoff)
+makes this daemon a replaceable generation: a task host keeps PTYs and agent
+children alive, and the client reacquires leases after the epoch changes. This
+README describes the current M1 behavior, not that target.
+
 ## Default owned paths
 
 [`octarium-paths`](../../crates/paths/README.md) supplies `$HOME/.octarium` for

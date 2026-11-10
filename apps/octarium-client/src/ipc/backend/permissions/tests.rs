@@ -3,7 +3,7 @@ use std::{os::unix::net::UnixStream, thread, time::Duration};
 use octarium_domain::session::permission::PermissionConsumer;
 use octarium_protocol::{
     ChannelId, Epoch, FrameKind, Hello, Limits, OperationRequest, OperationResult, Outcome,
-    PROTOCOL_VERSION, ServerIdentity, decode_payload, deserialize, encode,
+    PROTOCOL_VERSION, ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{Session, Transport, UnixTransport, accept_with};
 use octarium_wire::{OPERATION_BOOTSTRAP, WireBootstrap, WireCapabilities, WireServiceId};
@@ -63,6 +63,7 @@ fn bootstrap_pair(
                 epoch: Epoch(7),
             },
             Limits::default(),
+            WireSchemaRange::new(8, 8),
             |hello| hello.check(),
         )
         .expect("the server handshake");
@@ -88,6 +89,8 @@ fn bootstrap_pair(
     });
     let hello = Hello {
         version: PROTOCOL_VERSION,
+        wire_schema_min: 8,
+        wire_schema_max: 8,
         client: octarium_protocol::ClientIdentity {
             name: "permission-tests".into(),
             version: "0".into(),

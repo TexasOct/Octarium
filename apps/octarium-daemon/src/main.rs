@@ -24,9 +24,10 @@ mod ipc;
 use anyhow::{Context, Result, anyhow, bail};
 use backend::{host::Host, lock, state::DaemonState};
 use ipc::{connection, security};
+use octarium_bootstrap::LocalPaths;
 use octarium_host::StartupConfig;
 use octarium_protocol::{Epoch, Limits, PROTOCOL_VERSION, ServerIdentity};
-use octarium_transport::{LocalPaths, UnixAcceptor, accept_with};
+use octarium_transport::{UnixAcceptor, accept_with};
 
 fn main() -> Result<()> {
     // Native agent hooks run the daemon executable, never a UI entrypoint.
@@ -52,9 +53,10 @@ fn main() -> Result<()> {
     // connect, a stop request must drain rather than kill the process.
     install_signal_handlers();
     println!(
-        "octarium-daemon owns backend {} at epoch {} (wire schema {})",
+        "octarium-daemon owns backend {} at epoch {} (wire schema {}..={})",
         state.info().backend_id,
         state.info().epoch,
+        octarium_wire::MIN_WIRE_SCHEMA_VERSION,
         octarium_wire::WIRE_SCHEMA_VERSION
     );
 
@@ -96,11 +98,20 @@ fn main() -> Result<()> {
         let expected_token = expected_token.clone();
         thread::spawn(move || {
             let _slot = ConnectionSlot;
-            let (session, lane) = match accept_with(lane, identity, Limits::default(), |hello| {
-                hello.check().and_then(|()| {
-                    security::authorize(&expected_token, hello.credential.as_deref())
-                })
-            }) {
+            let (session, lane) = match accept_with(
+                lane,
+                identity,
+                Limits::default(),
+                octarium_protocol::WireSchemaRange::new(
+                    octarium_wire::MIN_WIRE_SCHEMA_VERSION,
+                    octarium_wire::WIRE_SCHEMA_VERSION,
+                ),
+                |hello| {
+                    hello.check().and_then(|()| {
+                        security::authorize(&expected_token, hello.credential.as_deref())
+                    })
+                },
+            ) {
                 Ok(accepted) => accepted,
                 Err(error) => {
                     eprintln!("handshake failed: {error}");

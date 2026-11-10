@@ -5,6 +5,8 @@ use super::*;
 fn hello(version: u16) -> Hello {
     Hello {
         version,
+        wire_schema_min: 8,
+        wire_schema_max: 8,
         client: ClientIdentity {
             name: "octarium-desktop".to_owned(),
             version: "0.1.0".to_owned(),
@@ -17,6 +19,8 @@ fn hello(version: u16) -> Hello {
 fn ready(version: u16, limits: Limits) -> Ready {
     Ready {
         version,
+        wire_schema_min: 8,
+        wire_schema_max: 8,
         server: ServerIdentity {
             backend_id: "local".to_owned(),
             epoch: Epoch(7),
@@ -97,6 +101,42 @@ fn ready_returns_the_negotiated_limits() {
 }
 
 #[test]
+fn wire_schema_negotiation_picks_the_highest_common_version() {
+    let mut server = ready(PROTOCOL_VERSION, Limits::default());
+    server.wire_schema_min = 8;
+    server.wire_schema_max = 9;
+
+    assert_eq!(
+        server.negotiate_wire_schema(WireSchemaRange::new(8, 8)),
+        Ok(8)
+    );
+    assert_eq!(
+        server.negotiate_wire_schema(WireSchemaRange::new(8, 10)),
+        Ok(9)
+    );
+
+    let refusal = server
+        .negotiate_wire_schema(WireSchemaRange::new(10, 10))
+        .expect_err("disjoint ranges");
+    assert_eq!(
+        refusal.wire_schema.expect("structured detail"),
+        WireSchemaRefusal::new(WireSchemaRange::new(8, 9), WireSchemaRange::new(10, 10))
+    );
+}
+
+#[test]
+fn inverted_wire_schema_ranges_are_invalid_requests() {
+    let mut greeting = hello(PROTOCOL_VERSION);
+    greeting.wire_schema_min = 9;
+    greeting.wire_schema_max = 8;
+
+    assert!(matches!(
+        greeting.check().expect_err("inverted range").reason,
+        RefusalReason::InvalidRequest
+    ));
+}
+
+#[test]
 fn epoch_travels_as_a_decimal_string() {
     let epoch = Epoch(u128::MAX);
     let encoded = serde_json::to_string(&epoch).expect("serialize");
@@ -121,6 +161,7 @@ fn refusal_keeps_a_stable_wire_shape() {
             received: 9,
         },
         message: None,
+        wire_schema: None,
     };
 
     assert_eq!(

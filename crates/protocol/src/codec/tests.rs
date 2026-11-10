@@ -9,6 +9,8 @@ use crate::{
 fn hello() -> Hello {
     Hello {
         version: crate::PROTOCOL_VERSION,
+        wire_schema_min: 8,
+        wire_schema_max: 8,
         client: ClientIdentity {
             name: "octarium-desktop".to_owned(),
             version: "0.1.0".to_owned(),
@@ -50,6 +52,8 @@ fn unknown_payload_fields_are_tolerated() {
     let limits = Limits::default();
     let payload = json!({
         "version": crate::PROTOCOL_VERSION,
+        "wire_schema_min": 8,
+        "wire_schema_max": 8,
         "client": { "name": "n", "version": "v", "channel": "future" },
         "limits": serde_json::to_value(limits).expect("limits"),
         "future_field": [1, 2, 3],

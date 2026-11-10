@@ -51,7 +51,7 @@ impl RemoteGit {
             },
         };
         let reservation: WireGitJob = self.client.call(OPERATION_GIT_BEGIN, serde_json::json!({"schema": WIRE_SCHEMA_VERSION, "workspace": WireWorkspaceKey::from(&self.workspace)})).map_err(remote_failed)?;
-        if reservation.schema != WIRE_SCHEMA_VERSION {
+        if !octarium_wire::schema_is_supported(reservation.schema) {
             return Err(BackendError::new(
                 ErrorCode::Unsupported,
                 "Git reservation schema mismatch",

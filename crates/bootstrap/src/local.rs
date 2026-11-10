@@ -1,4 +1,8 @@
-//! The private local runtime directory shared by the daemon and its clients.
+//! The local endpoint profile shared by the daemon and its clients.
+//!
+//! This crate owns the private runtime directory, the default daemon socket,
+//! and the owner-only token file. It performs filesystem I/O; `octarium-paths`
+//! remains a pure path-derivation crate.
 //!
 //! The daemon and client must derive exactly the same default socket without
 //! one of them trusting a world-writable shared directory. The default is
@@ -104,7 +108,7 @@ mod tests {
     #[test]
     fn ensuring_the_root_creates_it_private() {
         let root = env::temp_dir().join(format!(
-            "octarium-local-paths-{}-{}",
+            "octarium-bootstrap-paths-{}-{}",
             std::process::id(),
             std::thread::current().name().unwrap_or("test")
         ));
@@ -122,7 +126,7 @@ mod tests {
     #[test]
     fn token_is_adjacent_and_must_be_owner_only() {
         let root = env::temp_dir().join(format!(
-            "octarium-local-token-{}-{}",
+            "octarium-bootstrap-token-{}-{}",
             std::process::id(),
             std::thread::current().name().unwrap_or("test")
         ));

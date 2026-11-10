@@ -77,6 +77,11 @@ cargo ckt -p octarium-host
 cargo nextest run -p octarium-host
 ```
 
+The lib suite shares one durable registry inside the process: under plain
+`cargo test` it must run serially (`cargo test -p octarium-host --lib -- --
+--test-threads=1`). nextest's per-test process isolation needs no extra flag —
+that is why the two commands can disagree on the same tree.
+
 Feature and lint gates:
 
 ```sh

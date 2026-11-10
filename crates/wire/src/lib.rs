@@ -11,8 +11,9 @@
 //! - No `Arc`, `Instant`, `SystemTime`, `PathBuf` or owner token crosses the boundary. Paths are
 //!   [`WirePath`], tied to UTF-8 user-visible strings.
 //! - Conversions into the API validate. Conversions out of the API are total.
-//! - [`WIRE_SCHEMA_VERSION`] travels on every request; a peer refuses a version it does not know
-//!   instead of guessing.
+//! - The payload schema travels on every request and on the bootstrap. A peer refuses a schema
+//!   outside `MIN_WIRE_SCHEMA_VERSION..=WIRE_SCHEMA_VERSION` instead of guessing; `Hello`/`Ready`
+//!   negotiate the highest common schema.
 //!
 //! The catalog is intentionally a closed list. Adding a variant to
 //! `octarium_api::Query`/`Command` does not add it here; the daemon refuses it as
@@ -93,8 +94,38 @@ pub use session::{
 };
 pub use subagents::*;
 
-/// Schema of the payloads below. Independent of the transport version.
-pub const WIRE_SCHEMA_VERSION: u32 = 6;
+/// Lowest payload schema this build can decode.
+///
+/// There is no legacy schema support yet: the first release that carries the
+/// window starts at version 8. Raise this only when an older peer must be
+/// served after a future version bump.
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 8;
+
+/// Highest payload schema this build can decode.
+///
+/// Version 8 adds the schema window and feature inventory to
+/// [`WireCapabilities`].
+pub const WIRE_SCHEMA_VERSION: u32 = 8;
+
+/// Whether this build accepts `schema` as a payload schema.
+pub const fn schema_is_supported(schema: u32) -> bool {
+    schema >= MIN_WIRE_SCHEMA_VERSION && schema <= WIRE_SCHEMA_VERSION
+}
+
+/// Refuse a schema outside this build's window before decoding the payload.
+pub fn check_schema(schema: u32) -> Result<(), WireBackendError> {
+    if schema_is_supported(schema) {
+        Ok(())
+    } else {
+        Err(WireBackendError::new(
+            WireErrorCode::Unsupported,
+            format!(
+                "wire schema {schema} is not supported; this build speaks \
+                 {MIN_WIRE_SCHEMA_VERSION}..={WIRE_SCHEMA_VERSION}"
+            ),
+        ))
+    }
+}
 
 /// A request whose schema a peer must recognize before interpreting it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -113,16 +144,40 @@ impl<T> WireEnvelope<T> {
 
     /// Refuse a schema this build does not speak before decoding the payload.
     pub fn check_schema(&self) -> Result<(), WireBackendError> {
-        if self.schema == WIRE_SCHEMA_VERSION {
-            Ok(())
-        } else {
-            Err(WireBackendError::new(
-                WireErrorCode::Unsupported,
-                format!(
-                    "wire schema {} is not supported; this build speaks {WIRE_SCHEMA_VERSION}",
-                    self.schema
-                ),
-            ))
-        }
+        check_schema(self.schema)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_window_accepts_its_bounds_and_refuses_adjacent() {
+        assert!(schema_is_supported(MIN_WIRE_SCHEMA_VERSION));
+        assert!(schema_is_supported(WIRE_SCHEMA_VERSION));
+        assert!(!schema_is_supported(MIN_WIRE_SCHEMA_VERSION - 1));
+        assert!(!schema_is_supported(WIRE_SCHEMA_VERSION + 1));
+
+        assert!(check_schema(MIN_WIRE_SCHEMA_VERSION).is_ok());
+        assert!(check_schema(WIRE_SCHEMA_VERSION).is_ok());
+        assert_eq!(
+            check_schema(WIRE_SCHEMA_VERSION + 1)
+                .expect_err("future schema")
+                .code,
+            WireErrorCode::Unsupported
+        );
+    }
+
+    #[test]
+    fn capabilities_round_trip_the_schema_window() {
+        let capabilities = WireCapabilities::catalog();
+        assert_eq!(capabilities.wire_schema_min, MIN_WIRE_SCHEMA_VERSION);
+        assert_eq!(capabilities.wire_schema_max, WIRE_SCHEMA_VERSION);
+
+        let value = serde_json::to_value(&capabilities).expect("serialize capabilities");
+        let decoded: WireCapabilities =
+            serde_json::from_value(value).expect("deserialize capabilities");
+        assert_eq!(decoded, capabilities);
     }
 }

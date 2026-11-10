@@ -706,6 +706,25 @@ impl AgentRuntimeHost for Host {
             }
             SessionIntent::Abort => {
                 self.queued.remove(id);
+                if self.queue_hold.is_some() {
+                    // The opt-in queue fixture exercises the full typed Stop
+                    // operation. Settling is not an abort acknowledgement.
+                    let receipt = self.receipt();
+                    self.queue(
+                        id,
+                        AgentEvent::Response(Box::new(AgentResponse {
+                            id: Some(receipt.clone()),
+                            command: Some(SessionOperation::Abort),
+                            success: true,
+                            error: None,
+                            payload: ResponsePayload::Ack,
+                            selection_metadata: None,
+                            output: None,
+                        })),
+                    );
+                    self.settled(id);
+                    return Ok(Receipt::new(receipt));
+                }
                 self.settled(id);
             }
             _ => {}
