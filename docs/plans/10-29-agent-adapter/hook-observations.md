@@ -126,7 +126,7 @@ manufacture a hook outcome, invocation or tool-call relationship.
   terminal rolling, omission evidence and hook-injected context normalization.
 - [Domain replay tests](../../../crates/domain/src/session/projection/tests/hooks.rs):
   explicit outcomes, history freshness and independent observations.
-- [Backend routing test](../../../crates/backend/src/sessions/resource/tests/routing/hooks.rs):
+- [Backend routing test](../../../crates/sessions/src/resource/tests/routing/hooks.rs):
   generation admission and same-length source invalidation.
 - [UI projection tests](../../../crates/ui-message/src/presentation/tests/hooks.rs):
   one same-key observation row and preserved exact tool pairing.

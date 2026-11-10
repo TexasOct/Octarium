@@ -13,8 +13,8 @@ library uses neutral requests and requires an injected catalog.
 | --- | --- |
 | [agent-protocol](../../../crates/agent-protocol/README.md) | Semantic identity, capabilities, intents/results, launch, profile/registry/factory and ports |
 | [Pi adapter](../../../crates/pi/src/agent.rs) | Native wire/process/storage/version policy and actual registration |
-| [desktop](../../../apps/octarium-desktop/src/agents/registration.rs) | Assemble and inject concrete registrations; forward typed requests/data |
-| [Backend](../../../crates/backend/README.md#agent-dependency-boundary) | Original receipts, exact generations, saved openings, reservations and lifecycle scheduling |
+| [desktop](../../../apps/octarium-daemon/src/agents.rs) | Assemble and inject concrete registrations; forward typed requests/data |
+| [Backend](../../../crates/api/README.md) | Original receipts, exact generations, saved openings, reservations and lifecycle scheduling |
 | Domain / API / UI | Normalized product facts, public service requests and retained presentation |
 
 The Rust dependency direction is `Backend -> octarium-agent-protocol <- adapter`, with

@@ -9,19 +9,21 @@ PASS. This contract covers typed retained outcomes and headless execution only.
 The typed item extension below also covers production controller/composer
 restoration. Its integration verification and independent acceptance remain
 separate from the earlier bounded StopWork evidence. See
-[the evidence and next lease](../../../.archive/10-04-extract-backend-capabilities/research/verified-stop-work-and-next-ui.md).
+the evidence and next lease.
 
 ## Signatures
 
 ```rust
 CommandResult::QueueControlled(QueueControlReceipt)
 QueueControlReceipt {
-    kind: QueueControlKind, lease: RuntimeLease,
-    request: RequestId, operation: RequestId,
+    kind: QueueControlKind, recovery: QueueControlRecovery,
+    lease: RuntimeLease, request: RequestId, operation: RequestId,
     clear: Result<QueuedText, BackendError>,
     abort: Option<Result<(), BackendError>>,
 }
-QueuedText { steering: Vec<String>, follow_up: Vec<String> }
+QueueControlRecovery { ControlClear, QueueItem }
+QueuedText { steering: Vec<String>, follow_up: Vec<String>,
+    steering_images: Vec<PromptImage>, follow_up_images: Vec<PromptImage> }
 RequestSequence::new(service: ServiceId) -> RequestSequence
 RequestQueue::bounded_with_sequence(sequence: RequestSequence,
     capacity: NonZeroUsize) -> (RequestQueue<P, T>, RequestReceiver<P, T>)
@@ -79,6 +81,18 @@ None abort means none was issued/intended; an intended failed send is Some(Err).
 Repeated RequestOutcome lookups and observer clones retain text nondestructively.
 Future UI deduplicates restoration by operation/lease into client-owned drafts,
 joining lists with the existing two-newline behavior. Backend persists no drafts.
+
+Recovery ownership is explicit in `QueueControlReceipt::recovery`.
+`ControlClear` permits adopting the successful clear batch once by operation/full
+lease, independently of abort failure. `QueueItem` means the original
+`QueueItemReceipt.recovery` owns the canonical batch, including never-sent work;
+Stop observers must not additionally import their clear payload. The service
+sets this from actual item custody, not request-ID comparisons. Coalesced callers
+and IPC observer translation can produce `request != operation` for ordinary
+Stop too. Schema 7 requires this field on the wire; missing/unknown tags and older
+peer schemas fail closed. This tag does not grant a foreign observer access to
+an item receipt or create a new claim transfer. Late recovery continues through
+its independent claim/import/persist/ACK contract.
 
 Pending observers and terminal queue ownership each cap at 1024. Queue-only
 terminal-ID eviction removes expired backend completions and retains Expired
@@ -333,4 +347,4 @@ Correct: cards = accepted_typed_snapshot.queue; command(ChangeQueueItem)
 
 Never substitute a retry for a causal repair or infer native/provider acceptance
 from virtual/headless controls. Integration receipts live with the archived
-[composer task](../../evidence/archive/2026-10/10-15-composer-queue-input/prd.md).
+composer task.

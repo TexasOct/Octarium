@@ -501,8 +501,10 @@ crates/
 └── octarium-ui/                      # only actual shared components/theme
 ```
 
-The [parent target tree](../../docs/plans/10-04-workspace-remote-refactor/design.md#later-target-tree)
-expands the feature modules and desktop shell. All four added members own their
+The retired parent target tree was deleted with the old remote task. The current
+remote architecture is in
+[11-10 design](../../docs/plans/11-10-quic-direct-remote/design.md). It expands the
+feature modules and desktop shell. All four added members own their
 manifests and tests. Preserve `foo.rs` module entries and the root desktop target.
 
 ## Service requests, subscriptions and receipts
@@ -955,7 +957,7 @@ and strict UI lib/tests Clippy exit0. The
 [accepted reader record](./research/transcript-read-contract.md#independent-committed-reader-acceptance)
 retains report/log hashes, frozen-input accounting, original-test preservation,
 corrections and separate historical failures. The
-[executable UI contract](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader)
+[executable UI contract](../gpui-widget-kit/ui-module-guidelines-retired.md#accepted-borrowed-transcript-reader)
 defines the borrowed fields, signatures, validation limits and five controls.
 
 This acceptance supersedes pending/REWORK language above only for current read

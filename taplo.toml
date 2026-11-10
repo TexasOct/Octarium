@@ -7,7 +7,7 @@
 # dependencies in [workspace.dependencies]) keep their intended grouping and
 # only get sorted inside each group.
 
-exclude = ["target/**", "**/target/**", ".trellis/tasks/**"]
+exclude = ["target/**", "**/target/**", ".trellis/tasks/**", ".archive"]
 include = ["**/*.toml"]
 
 [formatting]

@@ -12,9 +12,8 @@ facade, meaningful module groups, behavioral contracts and verification owners.
 
 | Task | Crate page | Responsibility |
 | --- | --- | --- |
-| Change a shared visual role, palette, font resolution or product icon family | [ui-theme](../../../crates/ui-theme/README.md) | Material identity, tokens, theme application, icon family and font inheritance |
-| Change repeated controls or retained value selectors | [ui-component](../../../crates/ui-component/README.md) | Shared recipes and selector/selection behavior; package is `octarium-component` |
-| Change a field, composer surface, attachment rail or composer action | [ui-composer](../../../crates/ui-composer/README.md) | Shared fields, composer geometry, attachment presentation and round actions; package is `octarium-ui-composer` |
+| Change a shared visual role, palette, font resolution or product icon family | [ui-theme](../../../crates/ui-theme/README.md) | Material identity, tokens, Quiet palette data, icon family and the reading-family rule |
+| Change repeated controls, fields or composer surfaces | [nsh/ui/shell/style.rs](../../../apps/octarium-client/src/nsh/ui/shell/style.rs) | The NSH adapter owns the live recipes; the retired widget kit (`octarium-component`) and composer skin were removed on 2026-11-09 |
 | Register a page, adapt dock snapshots or fence close requests | [ui-framework](../../../crates/ui-framework/README.md) | Retained page registry, live dock and normal Root/window hosting |
 | Change file navigation, canonical editor lifetime, save or preview | [ui-files](../../../crates/ui-files/README.md) | Lazy tree, retained buffers, policy ports and Files host adapter |
 | Change appearance, font, language or syntax-resource settings | [ui-settings](../../../crates/ui-settings/README.md) | Retained preference state, dialog controls and typed change sink |

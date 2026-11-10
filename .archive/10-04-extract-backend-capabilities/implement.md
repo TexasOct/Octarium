@@ -691,7 +691,7 @@ its source path and read the complete file before B2/B3/B4 UI changes.
 
 ## Work packages
 
-Use the parent's [ownership contract](../../docs/plans/10-04-workspace-remote-refactor/research/parallel-work-map.md)
+Use the retained [ownership contract](reference/parallel-work-map.md)
 for exclusive writers. Its older monolithic/vendor observations are historical;
 the current child source review is authoritative for paths and dependencies.
 B0 freezes and verifies concrete signatures from the reviewed design before
@@ -1322,7 +1322,7 @@ are440 distinct passes from five serial Cargo gates, each exit0; UI check and
 strict Clippy are the other two gates. Fresh ten-path read-only formatting and
 tracked/cached whitespace pass at their recorded scopes. Follow
 [the accepted record](./research/transcript-read-contract.md#independent-committed-reader-acceptance)
-and [the executable UI contract](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader).
+and [the executable UI contract](../gpui-widget-kit/ui-module-guidelines-retired.md#accepted-borrowed-transcript-reader).
 Earlier writer plans and pending statements retain their historical inputs.
 
 This documentation stage leases exactly eight existing documents: design.md,

@@ -15,7 +15,7 @@ separate bounded independent evidence in
 [workspace switching](../workspace/workspace-switch-contract.md). StopWork/ClearQueue,
 production desktop ownership and full B2-L/L3/B3/B4/B5 remain open.
 Opening evidence and the historical next-prompt proposal
-are in [the acceptance record](../../../.archive/10-04-extract-backend-capabilities/research/verified-opening-history-and-next-prompt.md).
+are in the acceptance record.
 
 ## 2. Signatures
 
@@ -243,7 +243,7 @@ require their separate gates.
 Apply this ordering to all four private opening owners when producer accounting
 refuses admission. The independently consumed two-file candidate is accepted only
 at tree `85eadcd9e15c2ecf13f3c561e354d668d514b1f3`. See the
-[bounded acceptance record](../../../.archive/10-04-extract-backend-capabilities/research/verified-opening-producer-refusal.md).
+bounded acceptance record.
 
 ### 2. Actual signatures
 

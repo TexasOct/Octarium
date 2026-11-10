@@ -1,6 +1,6 @@
 # 现代工作区预览 · 组件与样式清单
 
-本文只盘点 [`modern.html`](modern.html)。它是 README 中单独列出的 **Rex 方向材质提案**：
+本文只盘点 [`modern.html`](modern.html)。它是 README 中单独列出的 **Modern 方向材质提案**：
 `docs/previews/README.md` 的正式 Quiet 入口仍是 `index.html`。本文把预览拆成可复用组件，
 逐项标注预览契约、生产实现位置和两者差异；浏览器通过不代表原生 GPUI 验收。
 
@@ -13,19 +13,19 @@
 - 状态标记：**✅ 对齐**＝语义和几何接近；**◐ 差异**＝同一角色但参数或结构
   有意不同；**○ 预览专有**＝生产中不存在，仅用于设计探索。
 
-采纳边界：[NSH 界面迁移与 Rex 响应式设计](../plans/11-06-nsh-ui-migration/README.md)；
+采纳边界：[NSH 界面迁移与 Modern 响应式设计](../plans/11-06-nsh-ui-migration/README.md)；
 逐项复用见 [C01–C70 矩阵](../plans/11-06-nsh-ui-migration/component-reuse.md)，
 手机／平板布局见[响应式规范](../plans/11-06-nsh-ui-migration/design.md)。这些均为提案，不代表预览或原生已验收。
 规定**功能跟随现有实现，样式以本预览为主要参考**。预览新增的工作区平铺、
 场景 Dock、工作状态行不自动成为产品行为；Git 为未注册样式组件。
 
-## Rex 材质迭代 · 2026-11-04
+## Modern 材质迭代 · 2026-11-04
 
-- 保留 Octarium 的工作区、双会话、标签、草稿、队列和辅助面板，不复制 Rex 的终端内容或品牌。
+- 保留 Octarium 的工作区、双会话、标签、草稿、队列和辅助面板，不复制 Modern 的终端内容或品牌。
 - 采用中性石墨深色与暖纸浅色：深色是石墨黑配蓝色强调，浅色是暖白纸面（`#fcfbf7`）配深蓝强调；41px 窗口栏、38px 面板头（15px 默认字号）。窗口 1px 细边框与大圆角；内容区以 6px 间隙与 1px 细边拆成独立面板卡片：会话分栏、辅助面板、场景页与设置页各自 12px 圆角、各自铺阅读底色。
 - 面板头与场景页头不铺底色，标签直接浮在面板卡片上：未选中标签只有文字，选中标签用 `--raised` 浅底与 6px 圆角；搜索、选择器、次级按钮等外壳控件默认无填充，悬停才浮出浅底，强调色只用于运行状态点、选中工作区的 2px 内嵌竖条与外框聚焦环。
 - 阅读区按编辑排版处理：15px／1.85 正文，二级标题 16px／600 并带 3px 强调色竖标，行内代码是 4px 圆角浅底小胶囊，链接带强调色下划线，引用左侧 2px 强调线；用户气泡加 1px 内嵌细线，运行状态是带细边的胶囊。
-- 按 [GPUI 历史能力调研](../plans/11-06-nsh-ui-migration/gpui-material-feasibility.md) 收敛为三档整窗背景：`?material=opaque|transparent|blurred`；默认 `blurred`，旧 `glass` 链接兼容为 `blurred`。透明保留背景细节，背景模糊柔化整窗后方；不模拟逐面板模糊、模糊半径或 Liquid Glass 折射。
+- 按 [GPUI 历史能力调研](../plans/11-06-nsh-ui-migration/research/gpui-material-feasibility.md) 收敛为三档整窗背景：`?material=opaque|transparent|blurred`；默认 `blurred`，旧 `glass` 链接兼容为 `blurred`。透明保留背景细节，背景模糊柔化整窗后方；不模拟逐面板模糊、模糊半径或 Liquid Glass 折射。
 - 单层外壳染色不透明度默认 72%，可调 50–95%，不设置父级文字透明度。工作区内容底色固定 92%／浅色 94%，由容器统一绘制；会话、场景、设置与右侧辅助内容不重复铺底。输入框与弹层使用实底，面板头保持透明；窄窗口覆盖式辅助面板也使用实底，避免内容穿透。
 - 背景为 `assets/modern-landscape.svg` 的本地静态绘图。`backdrop-filter` 仅在背景模糊模式作用于窗口容器；原生强度由系统决定，浏览器数值不作为原生承诺。
 - 通过 `data-material` 与 `data-effective-material` 分离所选材质和有效背景。「减少透明效果」仅模拟不透明降级，不读取系统设置；浏览器不支持模糊时也降级为不透明。降级不丢失所选模式和强度。
@@ -354,9 +354,9 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 - 验证减少透明效果和不支持模糊时的不透明降级，保留所选材质与强度；旧 `glass`／未知 URL 规范化、无运行时／资源错误。模拟不支持模糊通过注入能力检测结果，不等于已测试所有旧浏览器。
 - 截图核对深／浅色桌面与 390px 材质对话框；报告 `/tmp/octarium-gpui-material-check-report.json`、脚本 `/tmp/octarium-gpui-material-check.cjs`、截图 `/tmp/octarium-gpui-*.png`。内联脚本与九个 `.mjs` 语法检查、`git diff --check` 通过。
 - 本轮重跑 workspace 验证未通过，阻塞位于未改动的 Rust 文件：fmt 报告已有格式差异；check／test 遇到 `crates/ui-files/src/git/changes.rs:5` 缺失测试模块与 `crates/ui-files/src/git/tests/controls.rs:303` 引用不存在的 `GitPane.list`；clippy 遇到 `crates/backend/src/backend/prompt.rs:43–48` 的未使用字段／方法。结果见 `/tmp/octarium-gpui-material-workspace.json` 与同前缀日志；没有为通过检查而修改这些文件，也未证明其基线是否失败。
-- 该轮仅修改 HTML 与说明；原生 GPUI／macOS、系统减少透明效果、WebKit／Safari 与真实输入法仍未验收。首次 Rex 检查及其 workspace 结果同样仅作历史记录。
+- 该轮仅修改 HTML 与说明；原生 GPUI／macOS、系统减少透明效果、WebKit／Safari 与真实输入法仍未验收。首次 Modern 检查及其 workspace 结果同样仅作历史记录。
 
-### 2026-11-04 · 首次 Rex 材质预览（历史）
+### 2026-11-04 · 首次 Modern 材质预览（历史）
 
 - Chromium 本地 HTTP 检查 **173 项通过**，无运行时／资源加载错误：深浅色 × 通透／不透明 × 390／900／1600px，九个工作区／设置场景的页面溢出检查。
 - 验证了 42px 标题栏、39px 面板头、等宽双会话、6px 间隙与面板顶边对齐；对六张深浅色与窗口宽度截图做了目视检查。
@@ -367,7 +367,7 @@ worktree 合入后再逐项恢复；在此之前只保留 C59–C70 的样式与
 
 ### 历史行为检查
 
-下面 53 项为本轮 Rex 材质迭代之前的历史记录，不自动代表新材质通过：
+下面 53 项为本轮 Modern 材质迭代之前的历史记录，不自动代表新材质通过：
 
 - 三套浏览器检查共 53 项（场景 18、输入 19、设置 16）：原有场景、输入、设置与
   子代理检查，Enter／Shift+Enter、运行中入队与队列操作、发送＋停止双控件、

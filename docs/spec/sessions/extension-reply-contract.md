@@ -11,7 +11,7 @@ ordering seam. The approved eleven-path source expansion governs that delivery;
 the subsequent repair changes only extension.rs and additive Backend/service tests.
 These historical receipts do not establish production typed UI, editor drafts,
 host rebinding or full B2-L3/B3/B4/B5 acceptance. See
-[the accepted evidence](../../../.archive/10-04-extract-backend-capabilities/research/extension-reply-contract.md#independent-acceptance-after-expiry-order-repair).
+the accepted evidence.
 
 ## 2. Signatures
 
@@ -190,7 +190,7 @@ mutation. Active contention/poison preserves old observations; genuine retiremen
 invalidates once using the existing owner flag through retirement_started. Versions
 span ServiceId lifetime and stay independent of dialog/opening/transcript/cursor.
 Observation is nonmutating and owns no client draft or consumption state. See
-[the executable editor contract](../../../.archive/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance)
+the executable editor contract
 for lifecycle, successful/failed preparation, exhaustion, hashes, genuine red and
 original assertion evidence. Future editor adoption and versioned blocking reply
 UI remain separate open gates; this record changes no blocking-reply authority.

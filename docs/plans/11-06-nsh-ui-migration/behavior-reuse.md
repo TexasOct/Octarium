@@ -4,7 +4,7 @@
 关闭准备、恢复消费权、权限 consumer 与客户端状态分别归属；Backend 前置切片完成不代表 T01–T10 提取完成。
 主工作树正在远程重构，实施前重新核对符号和测试。
 路径中的 `crates/`、`apps/` 均相对仓库根目录。
-[2026-11-08 回归证据](behavior-evidence-2026-11-08.md) 已将 T01–T10 绑定到实际通过的 22 项代表性测试，
+[2026-11-08 回归证据](research/behavior-evidence-2026-11-08.md) 已将 T01–T10 绑定到实际通过的 22 项代表性测试，
 并列出原生／NSH 缺口；这不是完整覆盖率，也不改变下列待迁移约束。
 
 ## 1. 分层与复用位置
@@ -204,10 +204,11 @@ Shift bypass、resize 和 Unicode 宽度必须回归。shutdown request 不等�
 本机 owner-only socket／token、bounded pending、请求 origin + protocol ID 匹配已有实现依据。
 不是“从零补 RemoteBackend”，也不等于公网或浏览器链路已交付。
 
-复用客户端状态机和 wire 边界，验证移动／wasm 能用的依赖闭包。接续既有
-[TCP TLS](../10-04-implement-remote-tcp-host/prd.md)、
-[SSH](../10-04-ssh-host-bootstrap/prd.md)、[QUIC](../10-04-add-quic-recovery/prd.md)
-及[协议决策](../10-04-define-remote-protocol/decisions.md)，不在 UI 层另建一套协议。
+复用客户端状态机和 wire 边界，验证移动／wasm 能用的依赖闭包。接续
+[远程 daemon server](../11-10-quic-direct-remote/tasks/05-daemon-server.md)、
+[首次 SSH 初始化](../11-10-quic-direct-remote/tasks/03-first-init-ssh.md)、
+[客户端 link/recovery](../11-10-quic-direct-remote/tasks/06-client-link.md)
+及[协议契约](../11-10-quic-direct-remote/tasks/01-protocol-contract.md)，不在 UI 层另建一套协议。
 
 - 选择一个经过认证、加密且可撤销的网络 lane；Web 需要浏览器可用的 HTTPS／WebSocket 等适配，
   具体选择在远程计划中定稿。没有浏览器 transport 不能把 Unix 客户端直接编成网页。

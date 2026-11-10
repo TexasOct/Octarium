@@ -19,17 +19,21 @@ but is not yet a login service or safe update controller. Explicit external
 connections are attach-only. Remote management is deferred. There is no separate
 `octarium-desktop` or `builtin-agents` crate. The platform native width checks are
 `octarium-ui-theme`'s `harness = false` targets `native_markdown_width` and
-`native_input_width` in `crates/ui-theme/tests/`. Feature crates own the GPUI views
-and application composition: `octarium-ui-app`, `octarium-ui-shell`,
+`native_input_width` in `crates/ui-theme/tests/`. Feature crates still awaiting
+renderer migration include `octarium-ui-app`, `octarium-ui-shell`,
 `octarium-ui-workspace`, `octarium-ui-sessions`, `octarium-ui-subagents`,
-`octarium-ui-files`, `octarium-ui-settings`, `octarium-ui-terminal`, `octarium-ui-text`
-and `octarium-ui-message`. Shared libraries sit below them: `octarium_ui_theme` in
+`octarium-ui-files`, `octarium-ui-settings` and `octarium-ui-terminal`.
+`octarium-ui-message` retains the production transcript projection without GPUI;
+`octarium-ui-text` now paints selectable rich text and bounded images with NSH.
+Shared libraries sit below them: `octarium_ui_theme` in
 `crates/ui-theme` owns the Material theme identity and design tokens,
-`octarium_component` in `crates/ui-component` owns the shared widgets,
 `octarium_ui_framework` in `crates/ui-framework` owns docking and window hosting,
 and `octarium_ui_syntax` in `crates/ui-syntax` owns syntax resources with the retained
-editor highlight adapter. UI architecture checks live in
-`crates/ui-framework/tests/`.
+editor highlight adapter. Remaining GPUI modules live in each crate's `reference/`
+as migration inputs, not a supported rollback product. The NSH UI lives in `apps/octarium-client/src/nsh/`
+and reuses production behavior owners instead of maintaining a parallel message
+projection. Historical UI architecture checks remain in
+`crates/ui-framework/tests/`; they do not establish NSH acceptance.
 
 The other libraries own the capabilities used by the UI:
 
@@ -39,10 +43,21 @@ The other libraries own the capabilities used by the UI:
 - [`octarium-codex`](crates/codex/README.md): native App Server adapter, selectable through the project agent-first picker. Opaque native identity, public resume/history and fixture coverage exist; real-provider parity and native Desktop acceptance remain open.
 - [`octarium-daemon`](apps/octarium-daemon/README.md): authenticated IPC, store ownership and execution resources; `octarium-host`, `octarium-service`, `octarium-sessions` and `octarium-store` provide the underlying headless mechanisms.
 - [`octarium-daemon-manager`](crates/daemon-manager/README.md) and [`octarium-supervisor`](apps/octarium-supervisor/README.md): unified local lifecycle, process ownership, backend binding and bounded crash recovery; no remote management or unsafe automatic updates.
-- [`octarium-client`](apps/octarium-client/README.md): native UI plus a separately buildable headless IPC client. Its graph excludes local backend/agent/process executors.
-- [`octarium-client-daemon-tests`](crates/client-daemon-tests/README.md): unpublished integration suite that exercises both applications through public client APIs and owned daemon processes, without app-to-app test dependencies.
+- [`octarium-client`](apps/octarium-client/README.md): native UI plus a separately buildable headless IPC client. Its graph excludes local backend/agent/process executors. The `python3 scripts/test_client_daemon.py` wrapper builds both apps and runs the independent integration suite through public client APIs.
 - `octarium-i18n`: typed messages and embedded Fluent catalogs.
 - [`octarium-logging`](crates/logging/README.md): standalone safe client logging, paired text/JSONL storage, temporary diagnostics and health; injected into Desktop/Pi/Backend/UI owners. The [logging task is archived](.archive/unified-client-logging/archive-note.md) with logging-only acceptance and separate whole-product/native limits.
+
+`octarium-ui` now starts the NSH implementation in the existing client package;
+there is no separate NSH application or workspace. Default startup reuses the
+existing daemon manager and companion binaries; `--socket PATH` is attach-only.
+The current UI supports registered-workspace/session observation, structured
+transcript rows, local text drafts, explicit Send and permission responses, but
+is not yet full-session or native acceptance. It currently supports macOS only;
+Linux/mobile support must not be inferred from the former GPUI packaging pipeline.
+See the [NSH implementation boundary](apps/octarium-client/src/nsh/README.md).
+The GPUI rollback executable has been removed. Migrating its remaining feature
+owners must preserve their behavior using NSH equivalents; removing a toolkit
+dependency is not permission to discard functionality.
 
 Project contracts and design references are indexed in [docs/README.md](docs/README.md).
 
@@ -88,10 +103,8 @@ Build internal macOS arm64 `.app`/`.dmg` and Linux x86_64 `.deb`/`.AppImage` wit
 `python3 packaging/distribute.py` on the native target. Packages contain
 `octarium-ui` and its adjacent `octarium-daemon` and `octarium-supervisor` companions;
 users supply compatible Node, Pi agent newer than 1.2.0, and plugins. See the
-[packaging runbook](docs/plans/desktop-distribution/packaging.md) for prerequisites,
-manual upgrades, signing, artifact CI and outstanding native acceptance. Formal
-macOS arm64 tag builds use a separate protected workflow that creates a draft
-release only; see [release setup and native acceptance](docs/plans/desktop-distribution/macos-release.md).
+[packaging distribute script](packaging/distribute.py) for prerequisites and
+[macOS release setup and native acceptance](packaging/macos-release.md).
 
 Subagent observation runs as Octarium-owned Pi extensions, without rewriting a
 plugin's source, installing module-loader hooks, or pinning bundle filenames.

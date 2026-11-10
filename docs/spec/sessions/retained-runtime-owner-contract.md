@@ -205,8 +205,8 @@ Correct: Capture the actual resource's private marker, compare with
 captured attempt/token and exact attached lease. Keep normal opening counters
 unchanged.
 
-Sources: [resource marker](../../../crates/backend/src/sessions/resource.rs),
-[normal constructor](../../../crates/backend/src/sessions/resource/state.rs),
+Sources: [resource marker](../../../crates/sessions/src/resource.rs),
+[normal constructor](../../../crates/sessions/src/resource/state.rs),
 [canonical retain/remove](../../../crates/service/src/session.rs),
 [opening transitions](../../../crates/service/src/opening.rs),
 [pending runtime intent](../../../crates/service/src/runtime_intent.rs),

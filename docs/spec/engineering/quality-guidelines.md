@@ -238,7 +238,7 @@ failures and temporary format-diagnosis1 remain separate. Fresh independent full
 Backend431/API20/Pi protocol37/domain_projection23 establishes511 distinct passes
 once after repair, with strict Clippy and nine-path read-only format/preservation.
 Writer511 and focused4 overlap and do not add independent cases. Follow
-[the composed executable record](../../../.archive/10-04-extract-backend-capabilities/research/editor-text-observation-contract.md#independent-composed-editor-observation-and-retirement-acceptance).
+the composed executable record.
 
 Use actual shared admission, genuine queued batches and panic/unwind poison
 without clearing it. Require the acquired guard to stay alive through version and
@@ -286,7 +286,7 @@ two scaffold compile101 failures, original final413/1 and412/2, initial414/0 bef
 the final assertion, HTTP2/failed/missing report and recovered checked delivery
 as separate evidence. API19/0/strict/fmt0 and raw no-index1 also remain separate.
 
-Follow [the executable evidence record](../../../.archive/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+Follow the executable evidence record
 for original assertion inventories, current hashes and durable writer/check/docs
 receipts. Bounded165 inputs are not an exact compile graph. Preserve raw/text/NUL
 index/cached bytes;89 staged paths/473 entries means noStagedFiles=false. Validate
@@ -306,7 +306,7 @@ Poison, exhaustion, replacement, expiry and submitted work retain their actual
 terminal/no-replay semantics. Keep original bodies/assertions, the sole authorized
 fixture field and exact banner line-break exception separately inventoried.
 
-Use [the durable contract/evidence](../../../.archive/10-04-extract-backend-capabilities/research/typed-observer-discovery-contract.md)
+Use the durable contract/evidence
 for current log/source hashes and acceptance limits. Fresh complete checker logs
 establish distinct counts; the older writer packet's559 is attribution where its
 raw logs/manifests are missing. Preserve Connection/HTTP2/rejected/missing reports,
@@ -380,7 +380,7 @@ project/workspace and nested client-key rejection through the same validator.
 The accepted repair migrates exactly one original leakage block, preserves72
 of73 original assertion locations and all other original bodies, and adds two
 controls with114 negative cases. Details and separate historical failures are in
-[the verified record](../../../.archive/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
+the verified record.
 Fresh independent Backend337/API17 accepts this bounded prerequisite; it does
 not establish typed UI, native or whole-task acceptance.
 
@@ -439,8 +439,8 @@ cached whitespace exit0 retain their limited scopes. Both no-index source
 whitespace commands remain raw1/empty diagnostics with a separate passing
 trailing-space/newline validator. Retain the block v0.1.6 future-incompatibility
 dependency warning. Follow
-[the executable reader contract](../ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader)
-and [the actual evidence record](../../../.archive/10-04-extract-backend-capabilities/research/transcript-read-contract.md#independent-committed-reader-acceptance).
+[the executable reader contract](../../../.archive/gpui-widget-kit/ui-module-guidelines-retired.md#accepted-borrowed-transcript-reader)
+and the actual evidence record.
 
 Require all five actual typed_read controls: saved-history borrowing/cache reuse,
 public runtime sparse-token/completion correspondence, stock Root entity/key/Copy,

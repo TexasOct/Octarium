@@ -3,8 +3,8 @@
 [Architecture contracts](README.md) · [Spec index](../README.md)
 
 This document records a historical composition increment. Source ownership has
-since moved: current entry points are [AppView](../../../crates/ui-app/src/app.rs)
-and [client remote startup](../../../apps/octarium-client/src/app/startup/remote.rs),
+since moved: current entry points are [AppView](../../../crates/ui-app/reference/app.rs)
+and [client remote startup](../../../apps/octarium-client/reference/app/startup/remote.rs),
 with concrete runtime composition in [daemon agents](../../../apps/octarium-daemon/src/agents.rs).
 Local process lifetime is composed through the [daemon manager](../../../crates/daemon-manager/README.md)
 and independent [supervisor](../../../apps/octarium-supervisor/README.md);
@@ -12,7 +12,7 @@ control/workspace reconnections share a captured connector. Remote management,
 platform login services and atomic stop/update remain deferred.
 The former desktop package and client in-process startup fixtures are removed.
 Current cross-boundary controls use real daemon processes from the independent
-[client/daemon test package](../../../crates/client-daemon-tests/README.md).
+integration suite run by `python3 scripts/test_client_daemon.py`.
 The test inventory and results below describe the original source version.
 
 ## 1. Scope / Trigger
@@ -98,10 +98,10 @@ fn stop(&mut self, session_id: &SessionId, timeout: Duration) -> RuntimeStopOutc
 fn poll(&mut self) -> Vec<RuntimeEvent>;
 ```
 
-Source: [dependency value and delegate](../../../crates/backend/src/app/backend_host/runtime_dependencies.rs),
-[services](../../../crates/backend/src/app/services.rs),
-[host](../../../crates/backend/src/app/backend_host.rs), and
-[runtime trait](../../../crates/backend/src/sessions/service/adapter.rs).
+Source: [dependency value and delegate](../../../crates/host/src/backend_host/runtime_dependencies.rs),
+[services](../../../crates/host/src/services.rs),
+[host](../../../crates/host/src/backend_host.rs), and
+[runtime trait](../../../crates/sessions/src/service/adapter.rs).
 
 ## 3. Contracts
 
@@ -117,7 +117,9 @@ Existing default APIs continue to select this lazy production policy.
 session storage policy once at startup: `OCTARIUM_SESSION_DIR` when explicit,
 otherwise `<data>/sessions`. Shared `octarium-paths` defaults data to
 `$HOME/.octarium`; `OCTARIUM_UI_DATA_DIR` overrides that data directory.
-`metadata_path: PathBuf` selects `<data>/ui-metadata.json`. AppServices shares
+`metadata_path: PathBuf` selects `<data>/ui-metadata.json`. Client preference
+data uses `UserPaths::client()`: `OCTARIUM_CLIENT_DATA_DIR` when explicit,
+otherwise `<data>/client`. AppServices shares
 that actual store with its persistence coordinator and derives the legacy draft
 store from the same metadata path. `open_backend` forwards captured dependencies
 and the resolved root without rereading the environment.
@@ -192,12 +194,11 @@ The seven additive controls assert the production route and forwarding:
 | `stock_root_async_startup_forwards_dependencies_to_public_backend_catalog` | Initialized GPUI Kit stock Root, production asynchronous adoption, actual result metadata store and saved dependencies, public Backend catalog. |
 | `stock_root_async_none_invokes_neither_supplied_boundary` | Asynchronous None startup invokes neither supplied boundary. |
 
-Controls live in [host binding tests](../../../crates/backend/src/app/backend_host/binding/tests/runtime_dependencies.rs),
-[services tests](../../../crates/backend/src/app/services/tests/runtime_dependencies.rs),
-and the former `crates/ui/src/ui/app/runtime_dependencies_tests.rs` from the
-retired package.
-Current related controls are in [UI startup controls](../../../crates/ui-app/src/app/tests/startup_controls.rs)
-and [remote client startup controls](../../../crates/client-daemon-tests/tests/client_startup.rs);
+Controls live in [host binding tests](../../../crates/host/src/backend_host/binding/tests/runtime_dependencies.rs)
+and [services tests](../../../crates/host/src/services/tests/runtime_dependencies.rs);
+the `crates/ui/src/ui/app/runtime_dependencies_tests.rs` controls were retired with that package.
+Current related controls are in [UI startup controls](../../../crates/ui-app/reference/app/tests/startup_controls.rs)
+and the remote client startup controls in the `scripts/test_client_daemon.py` suite;
 these links do not imply preservation of the two original `stock_root_async_*` tests.
 The sole insertion in `binding/tests.rs::stepped_fixture` is the lazy
 `runtime_dependencies` field. Reversing only that insertion reconstructs the
@@ -215,7 +216,7 @@ Unchanged Python helper strings and tempfile callers retain exact hash/full-mode
 and body certificates, including supplemental setup coverage separate from the
 old incomplete range. This documentation stage authorizes no Python execution.
 Report identity and historical limits are recorded in the
-[task acceptance record](../../../.archive/10-04-extract-backend-capabilities/research/runtime-dependencies-composition-contract.md#independent-bounded-composition-acceptance).
+task acceptance record.
 
 ## 7. Wrong vs Correct
 

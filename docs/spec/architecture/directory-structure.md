@@ -17,7 +17,7 @@ Current B5 work supersedes that historical six-member inventory: actual Cargo
 and the historical [decomposition plan](../../../.archive/10-04-extract-backend-capabilities/prd.md)
 govern the feature split. The user-directed shared test library adds the eighteenth
 member after the seventeen-package feature extraction. Later registrations of
-`octarium-ui-framework`, `octarium-ui-theme` and `octarium-component` extend that historical
+`octarium-ui-framework` and `octarium-ui-theme` extend that historical
 inventory; re-read Cargo metadata rather than hard-coding a member count. Do not recreate historical
 UI facades below to repair intentionally deferred production Desktop assembly.
 
@@ -25,7 +25,7 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 
 | Package | Location | Responsibility |
 | --- | --- | --- |
-| `octarium-client` | `apps/octarium-client` | `octarium-ui` binary, GPUI/window wiring, editing state and client persistence; `src/ipc` owns the typed remote backend |
+| `octarium-client` | `apps/octarium-client` | Default NSH `octarium-ui` binary (`src/nsh.rs`, `src/nsh/`), editing state and client persistence; explicit temporary GPUI rollback binary; `src/ipc` owns the typed remote backend |
 | `octarium-daemon` | `apps/octarium-daemon` | Backend storage and execution owner; product agents, filesystem/watch resources, Git and physical PTYs behind authenticated IPC |
 | `octarium-client-daemon-tests` | `crates/client-daemon-tests` | Unpublished public-seam integration suite; owns cross-boundary fixtures and app processes without app-to-app test dependencies |
 | `octarium-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
@@ -33,7 +33,7 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 | `octarium-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
 | `octarium-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
 | `octarium-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences |
-| `octarium-component` | `crates/ui-component` | Shared widgets built on `gpui-kit` and `octarium-ui-theme` |
+| ~~`octarium-component`~~ | ~~`crates/ui-component`~~ | Deleted 2026-11-09 with the GPUI renderer; shortcuts moved to `octarium-domain::settings::shortcuts` |
 | `octarium-ui-framework` | `crates/ui-framework` | Dock hosting, panel registry, lossless layout adaptation, shared panel codec |
 | `octarium-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, retained editor highlight adapter |
 | `octarium-ui-files` | `crates/ui-files` | Retained file navigator/editor surfaces and the `SaveActiveFile` action |
@@ -82,7 +82,8 @@ not a cross-package API.
   and `crates/backend/src/files/editor/io.rs`.
 - Persisted `AppearancePreference` and `ThemePreset` identities live in
   `crates/domain/src/settings/appearance.rs`. The `octarium-ui-theme` traits supply
-  palette and presentation helpers, and `octarium-component` retains the shared
+  palette and presentation helpers. The shared widget kit this bullet used to name
+  (`octarium-component`) was deleted on 2026-11-09; **no** shared GPUI widget owner
   widgets; feature crates depend on both directly, with no re-export facade.
   Preserve their serde values, defaults and backend `UiStateV3`
   (`METADATA_VERSION = 3`). Dock wire types remain in backend and GPUI

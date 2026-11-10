@@ -1,18 +1,17 @@
 # 工程规范与工作方法
 
-[规范总览](../README.md) · [文档入口](../../README.md)
+[规范总览](../README.md) · [文档入口](../../README.md) · [代码索引](../../code-index/README.md)
 
 测试组织和验收边界是采用的约定；复用和跨层指南是按需阅读的方法参考。
-执行检查以[根 README](../../../README.md)为准，包内测试入口从
-[代码索引](../../code-index/README.md)进入。
+执行检查以[根 README](../../../README.md)为准。
 
-| 文档 | 使用时机 | 状态与边界 |
+| 文档 | 使用时机 | 状态 |
 | --- | --- | --- |
-| [Test organization](testing-guidelines.md) | 新增或迁移单元测试、集成目标、helper、fixture | 已采用；既有布局允许等待专门迁移 |
-| [Quality guidelines](quality-guidelines.md) | Rust/GPUI 验收、真实 action/frame、验证证据 | 当前约定；后附 reader/composition 次数和 PASS 属于原始版本的有限凭据 |
+| [Test organization](testing-guidelines.md) | 新增或迁移单元测试、集成目标、helper、fixture | 当前 |
+| [Quality guidelines](quality-guidelines.md) | Rust/GPUI 验收、真实 action/frame、验证证据 | 当前；后附计数属于原始版本的有限凭据 |
 | [Code reuse](code-reuse-thinking-guide.md) | 提取共享逻辑或新增 helper 前 | 方法参考：先定位已有 owner |
 | [Cross-layer data flow](cross-layer-thinking-guide.md) | 数据跨 producer、传输、持久化、投影、UI | 方法参考：跟踪类型、身份、错误与取消 |
-| [UI style system](../ui/ui-style-system.md) | 共享 token、组件 recipe、样式验证 | 当前实现指南；归属 UI 主题 |
+| [UI style system](../ui/ui-style-system.md) | 共享 token、组件 recipe、样式验证 | 当前；归属 UI 主题 |
 
 ## 未填模板
 

@@ -119,7 +119,7 @@ Desktop persistence 适配与 store coordinator。
 ## 8. Git C59–C70（条件范围）
 
 当前生产已通过 DaemonGit → FilesSurface 接入、Shell 条件挂载与 `git-commit.v1` 注册／打开，
-不再将全部行标记 D。按 [当前源码核对](source-registration-2026-11-08.md#3-git-的生产组合证据)
+不再将全部行标记 D。按 [当前源码核对](research/source-registration-2026-11-08.md#3-git-的生产组合证据)
 区分已有 A/B/C 与仍开放的能力；保留 stage／unstage，不新增提交、切分支或创建 worktree 权限。
 
 | ID／对象 | 可复用边界与 NSH 候选 | 响应式规则／门禁 |

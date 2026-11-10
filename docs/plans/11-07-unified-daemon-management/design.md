@@ -1,7 +1,8 @@
 # Unified daemon management
 
-Status: **local M1 implemented**; platform services, safe stop/update/adoption
-and remote management remain future work. Remote implementation is deferred.
+Status: **local M1 implemented**; platform services, hot generation handoff,
+task-host extraction and remote management remain future work. Remote
+implementation is deferred.
 
 The unified entrypoint is `crates/daemon-manager`; the independent local host
 is `apps/octarium-supervisor`. Client startup, new control lanes and workspace
@@ -13,11 +14,78 @@ Implemented acceptance: unit/security regressions, real concurrent startup,
 stale socket recovery, owned-worker crash diagnostics, exact workspace/service
 replacement and persisted crash-loop protection. Packaging includes all three
 executables. M1 survives UI exit, not logout/reboot. Stop/update/rollback plans
-are explicitly blocked until an atomic backend drain/checkpoint contract exists.
-See the [manager README](../../../crates/daemon-manager/README.md) for checks.
+remain explicitly blocked in the current implementation; the hot-update target is
+§9.1. See the [manager README](../../../crates/daemon-manager/README.md) for checks.
 
 The remaining sections retain the broader target design; descriptions of
 platform services, remote hosts and update transactions are not delivery claims.
+
+## Target update: business-blind supervisor and hot generation handoff
+
+The M1 text below treated update as restart-based: stop the daemon, activate the
+new artifact, restart, and let clients recover history. That remains the safe
+fallback, but it cannot preserve a live PTY or agent child process.
+
+The target is now:
+
+- `octarium-supervisor` is resident and **business-blind**. It owns process
+  lifetime, generation and artifact pointers, the update journal, the crash budget
+  and, when remote administration is enabled, a management-only QUIC endpoint.
+  "Lightweight" means a small dependency and responsibility surface, not a one-shot
+  lifetime; the remote-admin endpoint is feature-gated so local-only builds need not
+  link QUIC/Tokio.
+- `octarium-task-host` (name provisional) owns live PTY and agent child
+  processes, their pipes and bounded event buffers. It survives replacement of
+  the daemon generation.
+- `octarium-daemon` is a replaceable generation. It owns the store lock, business
+  protocol, client leases and subscriptions, and reattaches to the task host
+  after handoff.
+- The client is the primary control panel. When the epoch changes it
+  re-handshakes, refreshes capabilities, reacquires permission/workspace/control
+  leases and resubscribes from cursors.
+
+Without the task host, a deployment may still use an explicit idle-only restart,
+but it must not claim that live tasks survived. Section 9.1 is the normative
+hot-update target; the earlier restart sequence remains the fallback.
+
+```mermaid
+flowchart LR
+    subgraph client["Client host"]
+        ui["Client UI<br/>primary control panel"]
+        manager["octarium-daemon-manager<br/>profile + management API"]
+        ui --> manager
+    end
+
+    subgraph host["Managed host · local or remote"]
+        supervisor["octarium-supervisor<br/>resident · business-blind<br/>process + generation + admin endpoint"]
+        daemon["octarium-daemon generation N<br/>store lock · business protocol<br/>client leases · subscriptions"]
+        taskhost["octarium-task-host<br/>PTY / agent child custody<br/>bounded event buffers"]
+        store[("business store<br/>single writer")]
+        supervisor -->|"spawn / watch"| daemon
+        supervisor -->|"spawn / watch"| taskhost
+        daemon -->|"store lock"| store
+        daemon <-->|"private attach / replay"| taskhost
+    end
+
+    manager -->|"local management socket"| supervisor
+    manager -.->|"first init: SSH<br/>then paired admin QUIC"| supervisor
+    ui <-->|"business: Unix / QUIC"| daemon
+```
+
+The solid business path never enters the supervisor. The supervisor starts and
+watches processes, records the generation journal and crash budget, and exposes
+only deployment management. The task host is the only component that holds live
+PTY/agent children across a daemon generation change.
+
+The supervisor management surface is deployment-only: status, ensure, stage,
+activate, rollback and stop, plus management-client pair/renew/revoke. It never
+accepts session, file, workspace, permission, subscription or agent operations, and
+it does not expose the task-host protocol to the client. The client reaches it
+through an owner-only local socket locally. Remotely, first SSH initialization
+enrolls the initial administrator; subsequent connections auto-pair over a separate
+management QUIC endpoint with a management certificate and the pinned host SPKI.
+SSH is not the normal remote management path, and a business certificate is not
+accepted by the admin endpoint.
 
 ## 1. Problem and evidence
 
@@ -56,8 +124,8 @@ recovery, concurrent UI starters or production supervision.
 The design supports both ways a daemon can be local or remote:
 
 1. **Managed local:** installed and started through this application's manager.
-2. **Managed remote:** installed and started on a selected host through an
-   authenticated management channel, initially SSH bootstrap.
+2. **Managed remote:** initialized on a selected host through first SSH
+   initialization, then managed over the paired admin QUIC endpoint.
 3. **External attach:** already started by a user, script, administrator or
    another product. It can be local or remote.
 4. **Delegated external management:** an external owner explicitly grants a
@@ -70,7 +138,15 @@ Proposed product defaults:
 - Keep the daemon running when the last UI disconnects; no implicit stop at UI
   shutdown. Explicit idle-stop can be a separate opt-in deployment policy.
 - Start managed deployments on demand; login/autostart is opt-in.
-- Prefer safety over unattended updates while agent execution is active.
+- Default to hot generation handoff when the task host is available. If it is
+  absent or cannot preserve live work, fall back to an explicit idle-only drain;
+  never kill a live PTY or agent task to make an update succeed.
+- Run the supervisor as a resident, business-blind process owner. Do not move
+  its lifecycle logic into the client, a shell script or a service-manager
+  wrapper; those remain thin adapters around the same Rust management core.
+- Use SSH only for first initialization. After the initial administrator is
+  enrolled, management and upgrades use the paired admin QUIC endpoint; normal
+  operation never depends on an SSH process.
 - Start platform integration with macOS user services and Linux user services.
   Other platforms require their own process, transport and acceptance adapter;
   this proposal does not claim existing Windows daemon support.
@@ -87,6 +163,8 @@ These are proposed terms, not changes to an accepted glossary.
 | Node | An authenticated host-side management installation, independent of one worker process |
 | Deployment | A named daemon installation on a node, with one store binding and lifecycle policy |
 | Management authority | The verified operations a caller may perform on a deployment |
+| Management endpoint | The supervisor's separate, deployment-only QUIC listener; not a business dispatcher |
+| Paired admin profile | Client-owned admin endpoint, host pin and management credential reference |
 | Daemon instance | One running business daemon; existing `ServiceId` identifies its backend incarnation |
 | Artifact | An immutable executable bundle identified by build identity, target and content digest |
 | Update plan | An expiring, authority-bound description of an intended deployment change and its preconditions |
@@ -95,8 +173,8 @@ Keep identities distinct:
 
 - `ProfileId` is a local stable reference. Editing an address does not silently
   accept another backend.
-- `NodeId` is a pinned management identity. SSH hostname and socket path are
-  locators, not identities.
+- `NodeId` is a pinned management identity. SSH hostname, admin endpoint and socket
+  path are locators, not identities.
 - `DeploymentId` identifies one installation slot on that node. It binds the
   configured store to the expected existing `BackendId` after initial creation.
 - Existing `BackendId` belongs to durable backend state; existing `ServiceId`
@@ -104,9 +182,9 @@ Keep identities distinct:
 - A process-control handle is issued by the host supervisor. Never authorize
   stop/kill from a stale PID file, a reused PID, or a client-supplied PID alone.
 
-A valid first contact may establish a new binding only through the profile's
-explicit creation/enrollment flow. Rebinding to another store is a separate
-confirmed change, not reconnection.
+A valid first contact may establish a new binding only through first SSH
+initialization or an explicit admin pairing flow. Rebinding to another store is a
+separate confirmed change, not reconnection.
 
 ## 4. Architecture: one interface, host-owned execution
 
@@ -120,15 +198,18 @@ DaemonManager                 client-side lifecycle module, no GPUI
   |
   +---- LocalManagementChannel ----+
   |                                |
-  +---- VerifiedRemoteChannel -----+--> NodeSupervisor
-                                        | management journal / deployment lock
-                                        | platform process adapter
-                                        v
-                                  octarium-daemon
-                                        | existing StoreLock
-                                        | existing host + activation/store
-                                        v
-                                  authoritative business data
+  +---- VerifiedRemoteChannel -----+--> NodeSupervisor (business-blind)
+                                          | generation journal / deployment lock
+                                          | process handles / crash budget
+                                          |
+                                          +--> octarium-daemon generation
+                                          |      | StoreLock + business protocol
+                                          |      v
+                                          |   client business lane (Unix/QUIC)
+                                          |
+                                          +--> octarium-task-host
+                                                 | PTY / agent child custody
+                                                 | bounded event buffers
 ```
 
 ### DaemonManager
@@ -166,6 +247,12 @@ management available while the business daemon is absent or schema-incompatible.
 It owns deployment reconciliation, the update journal and process handles, not
 business state or native agent credentials.
 
+When remote administration is enabled, the supervisor also owns a management-only
+QUIC endpoint on a separate port and ALPN. It uses mTLS with a management-role
+client certificate and the pinned host SPKI, and accepts only deployment operations
+and bounded artifact uploads. It is feature-gated so a local-only supervisor does
+not link QUIC/Tokio, and it never carries business operations.
+
 A platform service launches the supervisor independently of the UI. The
 supervisor is the sole automatic restart owner for its daemon children; the
 platform service supervises the supervisor, not a competing copy of each worker.
@@ -181,13 +268,33 @@ any such host change requires its own authorization. A future detached-superviso
 adapter must prove the same lifetime, recovery and ownership guarantees before
 exposure; an untracked shell background job is not an acceptable fallback.
 
-Updating the supervisor itself is a separate installer/platform-service action,
-with its own compatibility and restart plan. Business-daemon update must not
-replace the executable currently executing its management transaction.
+Updating the supervisor itself is a separate two-slot/platform-service action with
+its own compatibility and restart plan. After first initialization it must be staged
+over the paired admin channel, not routine SSH; if safe self-replacement is not
+available, the plan reports blocked and requires the explicit break-glass recovery
+flow. Business-daemon update must not replace the executable currently executing its
+management transaction.
+
+### TaskHost
+
+A long-lived, per-deployment execution custodian separate from the replaceable
+daemon generation. It owns physical PTY masters, agent child processes, their
+stdio pipes and bounded event buffers. It does not open the metadata store,
+serve the client protocol, decide permissions or own UI state.
+
+The daemon attaches to it over a private, owner-only endpoint. On daemon
+replacement the task host keeps the children alive, fences the old attachment,
+grants a new attachment to the successor and replays output from the last
+acknowledged cursor. A full buffer applies backpressure to the child; it never
+silently drops task output.
+
+The supervisor starts and watches the task host but never speaks its protocol.
+A task-host crash is a process failure, not a successful update; it is reported
+separately and cannot be hidden by a daemon activation.
 
 ### Existing modules remain focused
 
-- Protocol/framing and local/TLS transport carry bytes and authenticated lanes.
+- Protocol/framing and Unix/QUIC transport carry bytes and authenticated lanes.
 - Existing remote client handles API request/receipt mapping, observations and
   workspace leases. Manager reconnection must preserve these contracts.
 - Daemon host and store remain the only business persistence/migration owners.
@@ -219,16 +326,18 @@ cannot accept this UI. Management protocol incompatibility requires its own
 installer/manual path; it is not bypassed by accepting older business DTOs.
 
 Local management uses a private endpoint, peer/user checks and scoped authority.
-Remote bootstrap uses verified OpenSSH host identity and explicit trust; later
-management/application channels authenticate the enrolled application identity.
-SSH access is not authorization to an arbitrary daemon endpoint. Management
-rights and business-API rights use separate credential scopes: management access
-cannot be exchanged silently for a workspace or business token. Enrollment must
-establish each needed scope explicitly, including for attach-only or partly
-delegated installations. If one scope is absent/revoked, only its operations
-fail; management diagnostics must remain usable when business wire is
-incompatible. Store credential references in profiles, not secrets. Do not copy
-native agent keys or forward a private SSH agent as part of deployment.
+Remote first initialization uses verified OpenSSH host identity and explicit trust;
+it enrolls separate management and business identities. After initialization,
+management uses the paired admin QUIC channel and business uses its own business
+identity; SSH is not a normal management path. SSH access is not authorization to an
+arbitrary daemon endpoint. Management rights and business-API rights use separate
+credential scopes: management access cannot be exchanged silently for a workspace or
+business token, and a business pairing code cannot enroll an administrator.
+Enrollment must establish each needed scope explicitly, including for attach-only or
+partly delegated installations. If one scope is absent/revoked, only its operations
+fail; management diagnostics must remain usable when business wire is incompatible.
+Store credential references in profiles, not secrets. Do not copy native agent keys
+or forward a private SSH agent as part of deployment.
 
 ## 6. State, health and error model
 
@@ -242,9 +351,11 @@ Expose separate dimensions rather than one ambiguous `connected` flag:
   validating, rolling back, blocked.
 - **Authority:** explicit permitted operations and the reason others are denied.
 
-A lost SSH tunnel means the link is unavailable; it does not prove the remote
-runtime stopped. Re-establishing a management connection starts by reconciling the
-journal and authenticated runtime identity, not issuing another start/update.
+A lost management connection (local socket, first-init SSH or paired admin QUIC)
+or a lost business QUIC connection means the link is unavailable; it does not prove
+the remote runtime stopped. Re-establishing a management connection starts by
+reconciling the journal and authenticated runtime identity, not issuing another
+start/update.
 
 Readiness requires authenticated identity, compatible business bootstrap and
 successful backend opening. A file, open port or process-exists check is not
@@ -279,7 +390,7 @@ all child stderr.
    ownership and current path identity; never unlink a symlink, ordinary file,
    another user's endpoint or an endpoint merely because permission was denied.
    Preserve the same safety in startup race windows. Repair this in the actual
-   `crates/transport/src/unix.rs` bind and drop paths: the listener may unlink
+   `crates/transport/src/lanes/unix.rs` bind and drop paths: the listener may unlink
    only the same socket incarnation it created, never a replacement at the same
    pathname. This transport hardening is required, not just a manager precheck.
 7. Wait for authenticated readiness and expected identity within a bounded
@@ -302,8 +413,10 @@ different policy from production UI disconnect and cannot leak into defaults.
 
 Persist profiles under the existing client-owned root, proposed
 `client/daemon-profiles-v1.json`, using schema validation, bounded input and atomic
-writes. Profiles contain endpoint/transport, expected node/deployment/backend,
-management policy, credential references and update preference.
+writes. Profiles contain business and management endpoint/transport, expected
+node/deployment/backend, management policy, credential references and update
+preference. Management credential references are separate from business credential
+references; SSH keys are never stored for normal post-initialization management.
 
 Scope layouts, drafts and other view state by the appropriate existing backend
 and workspace identities, not just display name or mutable address. Do not mix
@@ -315,8 +428,9 @@ Proposed additions under the target user's `.octarium` installation root:
 
 ```text
 manager/                    node identity references, deployment records, journals
+admin/                      management identity, client allowlist and audit journal
 releases/<artifact-id>/     verified immutable daemon bundles
-run/manager.sock            private local management endpoint
+run/manager.sock            private local management endpoint; remote admin uses paired QUIC
 run/daemon.sock             existing default deployment endpoint
 activation-v1.json          existing backend activation, unchanged ownership
 generations/               existing backend generations (no layout rewrite)
@@ -433,30 +547,154 @@ Rollback is not synonymous with switching a binary:
   Disconnect mid-update leaves the host journal authoritative; reconnect
   queries the original change handle instead of submitting another transaction.
 
-This is restart-based updating, not hot process migration. Current runtime
-processes cannot be promised to survive a daemon restart; saved history recovery
-is different from preserving a live tool, PTY or exactly-once provider action.
+### 9.1 Hot generation handoff
+
+The restart sequence above remains the safe fallback. It is not the target when
+a live PTY or agent task must continue. The hot path requires the task host from
+§4 and keeps the business daemon replaceable.
+
+Authority split:
+
+| Authority | Owner | Handoff rule |
+| --- | --- | --- |
+| Process lifetime | supervisor | Never transferred to a daemon; a daemon cannot self-replace or self-restart |
+| Artifact, generation pointer, journal | supervisor | Committed only after successor readiness and store revalidation |
+| Store lock | daemon generation | Released by the old generation, acquired and revalidated by the successor |
+| Task custody | task host | Attachment moves to the successor; children are not stopped |
+| Business control leases | client connection | Epoch-scoped; successor starts empty and the client reacquires |
+| Transport identity | business client certificate + host SPKI pin | Unchanged across generations |
+| Management authority | management client certificate + host SPKI pin | Owned by the supervisor endpoint; not transferred through the daemon handoff |
+
+Hot sequence:
+
+1. **Stage and verify.** The paired management channel stages an immutable artifact
+   and verifies its manifest and digest; the first-initialization SSH flow may stage
+   the initial artifact. The supervisor records the staged intent.
+2. **Start the successor in handoff mode.** The successor loads, checks the
+   management/business compatibility range and attaches to the task host for
+   validation, but does not publish a usable business endpoint yet.
+3. **Fence the old generation.** The old daemon stops admitting new mutations,
+   waits for in-flight operations to reach a checkpoint or a terminal outcome,
+   and stops consuming task-host events. Existing PTY/agent children keep
+   running.
+4. **Transfer the durable boundary.** The old daemon hands the listener to the
+   successor, releases the store lock, and remains available only for rollback
+   or exit bookkeeping. The successor acquires the store lock and revalidates
+   the store binding, revision and format while holding it.
+5. **Attach the successor.** The task host fences the old event attachment and
+   grants the successor a new attachment. Output buffered since the last
+   acknowledged cursor is replayed; a full buffer applies backpressure rather
+   than dropping task output.
+6. **Publish the new epoch.** The successor publishes readiness only after the
+   store lock, task-host attachment and business endpoint are all valid. A
+   socket that merely accepts connections is not readiness.
+7. **Reattach the client.** The client re-runs `Hello`/`Ready`, refreshes
+   capabilities and reacquires its control, permission, workspace and runtime
+   leases before resubscribing from cursors.
+8. **Commit and retire.** The supervisor commits the artifact/generation pointer
+   and journal; the old generation exits. The previous artifact is retained for
+   a rollback that satisfies the store-format rules above.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant S as Supervisor
+    participant O as Old daemon N
+    participant T as Task host
+    participant N as New daemon N+1
+    participant DB as Store
+
+    C->>S: stage + activate artifact
+    S->>N: start in handoff mode
+    N->>DB: validate store read-only
+    N->>T: validate attachment
+    S->>O: prepare handoff
+    O->>O: fence new mutations, checkpoint
+    O->>N: hand off listener
+    O->>DB: release store lock
+    N->>DB: acquire + revalidate
+    N->>T: attach and replay buffered output
+    T->>T: switch event custody to N+1
+    N->>C: new epoch ready
+    C->>N: Hello / Ready, reacquire leases
+    C->>N: resubscribe from cursors
+    S->>S: commit generation journal
+    O-->>S: exit
+```
+
+The prepare/ready exchange is a private lifecycle channel. It carries generation
+identity, store/lock readiness and process outcome only; no session, workspace,
+file, permission or task-host data crosses the supervisor.
+
+Failure rules:
+
+- A handoff deadline is not a kill deadline. If live work cannot be preserved and
+  the operator has not approved an interrupting plan, the update is blocked.
+- Before the store-lock commit, the old generation remains authoritative. The
+  supervisor stops the successor, the task host reattaches the old generation,
+  and the client reconnects to it. No task is killed.
+- After the store-lock commit, exactly one store writer is authoritative. The
+  supervisor must not start a second candidate against the same store; recovery
+  uses the journal and the store's migration/rollback preconditions.
+- An incompatible migration forbids automatic rollback. Live tasks may continue
+  in the task host, but business writes stay blocked until a compatible
+  generation is available; the plan reports recovery-required instead of
+  pretending the update succeeded.
+- A failed successor must never be reported ready because a port opened. The
+  timestamped handoff and readiness evidence must survive a supervisor restart.
+
+Client control handback:
+
+- `Ready`/`BackendInfo` carries a new epoch. Service identities, permission
+  grants, workspace/runtime/terminal leases and subscriptions from the old epoch
+  are invalid.
+- The successor starts with an empty lease table. It must not auto-adopt old
+  connections, replay old grants or silently redirect a stale lane as if the
+  client still held control.
+- A stale lane is closed with `SERVER_RESTART` or `GOING_AWAY`; the client is
+  responsible for reconnecting and explicitly reacquiring authority.
+- The supervisor records only generation/artifact identity and process outcome.
+  It never receives a business lease and never declares a client reattached on
+  its own.
+
+Request and task semantics:
+
+- Tasks continue in the task host across the generation boundary. Their process
+  identities and output streams are not recreated.
+- An individual request whose outcome crosses the handoff and was not
+  checkpointed resolves as `Unknown`; it is never silently retried.
+- New business requests are admitted only after store-lock revalidation and
+  task-host attachment. The client may show a reconnecting state while tasks
+  continue in the background.
 
 ## 10. Local, remote and external adapters
 
 | Concern | Managed local | Managed remote | External attach |
 | --- | --- | --- | --- |
 | Bootstrap | User-authorized local installation/service registration | Reviewed SSH destination, artifact and action preview | None |
+| Management channel | Owner-only local socket | First init: SSH; normal: paired management QUIC with mTLS | Owner tool or explicit grant |
+| Admin endpoint | Not applicable | Separate UDP port/ALPN, feature-gated, deployment operations only | External owner's concern |
 | Supervisor lifetime | Platform user service, independent of UI | Target's platform user service | External owner's concern |
-| Business transport | Private local lane | Existing remote TLS plan; SSH loopback tunnel optional | Explicit supported lane |
+| Task-host lifetime | Supervisor-owned, independent of UI and daemon generations | Same on target | External owner's concern |
+| Business transport | Private local Unix lane | QUIC direct; SSH is first-init only | Explicit supported lane |
 | Data/config expansion | On local host | On remote host | Advertised/owner-configured |
-| Update executor | Local node supervisor | Same supervisor on target | Owner tool, or explicitly delegated controller |
-| Disconnect behavior | Worker continues by policy | Worker continues; tunnel loss not process death | Never infer shutdown rights |
+| Update executor | Local supervisor + task host | Same supervisor + task host on target | Owner tool, or explicitly delegated controller |
+| Disconnect behavior | Worker continues by policy | Worker continues; transport loss is not process death | Never infer shutdown rights |
 
-SSH bootstrap reuses the existing plan's verified host keys, structured stdin,
-pinned artifacts and credential enrollment. Do not concatenate user-controlled
-paths/tokens into shell command text. A management retry must not blindly rerun
-an unknown install/update action. Fetch the original journaled operation.
+First SSH initialization reuses the existing plan's verified host keys, structured
+stdin, pinned artifacts and credential enrollment. After initialization, normal
+management and updates use the paired management QUIC endpoint; no SSH process is
+part of that path. Do not concatenate user-controlled paths/tokens into shell command
+text. A management retry must not blindly rerun an unknown install/update action.
+Fetch the original journaled operation.
 
-Direct remote connections use the existing TLS identity/enrollment design; an
-SSH tunnel does not replace application authentication. Ordinary SSH forwarding
-is TCP, not QUIC. Remote host contact/installation still needs a concrete reviewed
-destination and authorization; writing this proposal performs none.
+Direct remote connections use the QUIC identity/enrollment design in
+[11-10](../11-10-quic-direct-remote/design.md). SSH never tunnels application
+traffic and does not replace application authentication. Remote host
+contact/installation still needs a concrete reviewed destination and
+authorization; writing this proposal performs none. A client that holds only a
+pairing code has business access but no deployment/update authority.
 
 Adoption is explicit: inspect external installation/provenance, verify authority,
 preview its current store and service owner, safely transition supervision, then
@@ -478,14 +716,24 @@ Proposed placement, consistent with file-name module registration:
   connection/factory types supplied by the application adapter. Callers still
   use the same manager interface; the manager does not construct business DTOs.
 - `apps/octarium-supervisor/`: host deployment executor and journal; no UI or
-  agent execution rules. Share an internal management model/codec only where
-  both sides need it; do not put process policy in byte transport.
+  agent execution rules. Add the feature-gated paired management QUIC endpoint and
+  management credential/allowlist state; keep it deployment-only. Share an internal
+  management model/codec only where both sides need it; do not put process policy in
+  byte transport.
+- `apps/octarium-task-host/` (name provisional): long-lived PTY/agent child
+  custody and bounded event buffers. Private daemon protocol only; no store, no
+  client protocol and no network listener.
 - Existing `apps/octarium-daemon/`: add management-authenticated readiness and
-  drain/checkpoint hooks while retaining business-store ownership.
+  drain/checkpoint hooks while retaining business-store ownership; reattach to
+  the task host after handoff.
 - `apps/octarium-client/src/app/startup/remote.rs`: consume manager connection;
   remove file-existence/spawn policy from this call site.
-- `apps/octarium-client/src/ipc/control.rs`: keep business control and existing
-  child fixture helpers; production process ownership moves to management.
+- `apps/octarium-client/src/ipc/control.rs`: keep business control; remove the
+  production `LocalDaemon` spawn/kill path. Test fixtures may keep an explicit
+  child adapter, but production process ownership belongs to the supervisor.
+- `apps/octarium-client/src/ipc/admin.rs`: paired management QUIC connection,
+  `RemoteAdminProfile`, management credential references and automatic re-pairing.
+  It never stores or invokes an SSH key for normal management.
 - Provide the injected connector in the client integration module. Route initial
   connection, `ClientControl` control-lane reconnect and workspace lane creation
   in `src/ipc/workspace_client.rs` / `src/ipc/backend.rs` through its authenticated
@@ -493,8 +741,8 @@ Proposed placement, consistent with file-name module registration:
   an initial SSH connection alone does not make later lanes remote-capable.
   Each new lane must preserve the bound node/backend identity and its own
   application authentication. Preserve per-connection request/cancel authority.
-- Platform and SSH adapters implement the management seam. Do not preemptively
-  reorganize all remote client or store code to introduce them.
+- Platform, first-init SSH and paired admin adapters implement the management seam.
+  Do not preemptively reorganize all remote client or store code to introduce them.
 
 Suggested delivery order:
 
@@ -505,16 +753,22 @@ Suggested delivery order:
 2. **M2, persistence of supervision:** macOS/Linux user-service integration,
    surviving UI exit, supervisor restart reconciliation and crash budget.
    Expose "managed persistent" only once this gate passes.
-3. **M3, local safe update:** immutable artifact staging, independent management
-   compatibility, drain/journal/activation/rollback and migration gates.
+3. **M3, local hot update:** task-host extraction, immutable artifact staging,
+   independent management compatibility, generation handoff, client reattach,
+   journal/activation/rollback and migration gates. Idle-only restart remains
+   the fallback when task custody cannot be preserved.
 4. **M4, external adoption/delegation:** attach-only behavior first; explicit
    limited adoption workflow, revocation and owner-service interoperability.
-5. **M5, remote:** reuse TCP/TLS + SSH plans with the same host controller,
-   remote paths and journals; isolated-host install/update/reconnect evidence.
+5. **M5, remote:** reuse the QUIC-direct plan
+   ([11-10](../11-10-quic-direct-remote/design.md)) for business and paired
+   management, and the SSH plan for first initialization only, with the same host
+   controller, remote paths and journals; isolated-host first-init/auto-pair/update/
+   reconnect evidence.
 
 M1 must leave the interface ready for all authority/location combinations, but
-must not advertise SSH deployment before its prerequisites pass. An emergency
-stale-socket repair alone is not completion of this plan.
+must not advertise first SSH initialization or paired remote administration before
+their prerequisites pass. An emergency stale-socket repair alone is not completion
+of this plan.
 
 ## 12. Acceptance gates
 
@@ -539,8 +793,27 @@ nodes, stores and external processes isolated; never stop a developer's daemon.
       service ownership and headless/logged-out host constraints are respected.
 - [ ] Unknown mutation outcome and new daemon incarnation: no prompt/settings/
       file-write replay; observation and draft recovery are independently tested.
-- [ ] Active session or second client races an update: drain lease fences new
-      writes and idle-only policy does not silently interrupt work.
+- [ ] Active session or second client races an update: the old generation
+      fences new writes, the task host keeps PTY/agent children alive, and the
+      successor takes over without a duplicate store writer.
+- [ ] Hot generation handoff: a live PTY and a live agent run keep their process
+      identities and continue producing output across the daemon swap; the
+      client reconnects, reacquires leases and resubscribes from cursors.
+- [ ] Business-blind supervisor: its management surface accepts only deployment
+      operations, never business operations; it does not open the store, read
+      session/PTY data or speak the task-host protocol.
+- [ ] First-initialization-only SSH: after the initial administrator is enrolled,
+      SSH is disabled and status, artifact stage, update, rollback and admin pairing
+      still work over the paired management QUIC endpoint.
+- [ ] Management authority separation: a business certificate or business pairing
+      code is refused by the admin endpoint; a lost management credential requires
+      explicit break-glass recovery and never silently reopens SSH.
+- [ ] Supervisor self-update: staged over the paired admin channel, does not require
+      routine SSH and never replaces the executable serving the transaction.
+- [ ] Failed successor before store commit: the old generation resumes, the task
+      host reattaches it, no task is killed and no second writer is admitted.
+- [ ] No task host or incompatible migration: the update is reported blocked or
+      idle-only; it never silently kills live work or claims uninterrupted tasks.
 - [ ] Interrupted download/activation/controller: one recoverable journaled
       update, no duplicate installation or inconsistent active pointer.
 - [ ] Failed candidate readiness: compatible rollback works; incompatible or
@@ -549,8 +822,9 @@ nodes, stores and external processes isolated; never stop a developer's daemon.
       winner during handover invalidates stale recovery preconditions.
 - [ ] Standalone/UI/remote managed paths and overrides: exact store/session
       identity retained; long socket paths and aliased roots fail safely.
-- [ ] Actual macOS/Linux service lifetime and actual isolated SSH install,
-      reconnect, update and rollback are tested beyond fake process adapters.
+- [ ] Actual macOS/Linux service lifetime and actual isolated first SSH
+      initialization, auto-pair, reconnect, update and rollback are tested beyond
+      fake process adapters.
 - [ ] Real installed agent: repeated prompts, UI disconnect/reconnect,
       persistence/restart and update refusal while active; native window
       interaction remains a separate acceptance scope.
@@ -563,18 +837,31 @@ Review these defaults rather than treating them as already approved:
    supported OS/architecture matrix; establish its independent upgrade path.
 2. Accept on-demand start + survive UI exit, versus an explicit login-start
    option. Define resource limits and restart budget before automatic recovery.
-3. Accept idle-only updates by default and the exact explicit-interruption UX;
-   do not promise live execution survives restart.
+3. Accept hot generation handoff with a task host as the target. Idle-only
+   restart is the fallback when the task host is absent or a migration cannot
+   preserve live work. Define the exact explicit-interruption UX separately;
+   never infer consent from an update request.
 4. Establish release signing/trust roots, development trust and management
    credential enrollment/revocation before enabling unattended installation.
 5. Define permitted legacy-store adoption/migration. Preserve old directories
    and externally managed services until a separately confirmed plan acts.
+6. Accept a resident, business-blind supervisor. Do not reintroduce one-shot
+   lifecycle logic into the client or shell scripts; platform services and the
+   first SSH flow are thin adapters around the same Rust management core.
+7. Accept SSH only for first initialization. Normal management and upgrades use the
+   paired management QUIC endpoint with a management certificate. Define the
+   endpoint/firewall, management roles and break-glass recovery before enabling
+   remote administration.
 
 ## Related plans and contracts
 
-- [SSH bootstrap design](../10-04-ssh-host-bootstrap/design.md) and
-  [requirements](../10-04-ssh-host-bootstrap/prd.md).
-- [TCP/TLS remote host](../10-04-implement-remote-tcp-host/design.md).
+- [QUIC-direct remote](../11-10-quic-direct-remote/design.md): remote QUIC business
+  and management planes, SSH first-initialization channel and client reattach
+  semantics.
+- [First-initialization SSH](../11-10-quic-direct-remote/tasks/03-first-init-ssh.md).
+- [Paired management QUIC](../11-10-quic-direct-remote/tasks/04-paired-admin.md).
+- [Task host and hot generation handoff](../11-10-quic-direct-remote/tasks/07-task-host-hot-update.md).
+- [Protocol contract](../11-10-quic-direct-remote/tasks/01-protocol-contract.md).
 - [Runtime dependency composition](../../spec/architecture/runtime-dependency-composition-contract.md).
 - [Client preference persistence](../../spec/workspace/client-preference-persistence-contract.md).
 - [Paths owner](../../../crates/paths/README.md),

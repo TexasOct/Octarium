@@ -8,12 +8,12 @@ provider and native UI acceptance remain separate. See [final verification](veri
 | --- | --- |
 | Semantic contract and canonical host API | Implemented in [agent](../../../crates/agent-protocol/README.md); required start/send, typed responses, lossless launch/selection provenance |
 | Real Pi profile/runtime/catalog/optional ports | Implemented in [Pi adapter](../../../crates/pi/src/agent.rs); native codecs and storage remain in Pi |
-| Profile/factory/registry production composition | [Desktop registration](../../../apps/octarium-desktop/src/agents/registration.rs) captures the three real parts; Backend has no concrete default |
+| Profile/factory/registry production composition | [Desktop registration](../../../apps/octarium-daemon/src/agents.rs) captures the three real parts; Backend has no concrete default |
 | Backend/UI dependency boundary | Pi removed from normal/build dependencies; explicit Pi dev fixtures remain; neutral shared test-support no longer imports Pi |
 | Native admission policy | Catalog supplies file/opaque execution identities; generic shared claim/alias/inode/generation authority retained; legacy file scan delegated to Pi |
 | Public Pi compatibility entrances | Removed; resources accept AgentEnvelope or local SessionEvent, extension replies use neutral answers |
 | Locator and typed-selection rework | Unsupported SavedFile refused before opening/start; typed title/file projection retains stale/clear semantics |
-| Architecture + non-Pi proof | [Dependency test](../../../crates/agent-protocol/tests/architecture.rs) and [real Owner flow](../../../crates/backend/src/app/backend_host/owner/tests/neutral.rs) implemented |
+| Architecture + non-Pi proof | [Dependency test](../../../crates/agent-protocol/tests/architecture.rs) and [real Owner flow](../../../crates/host/src/backend_host/owner/tests/neutral.rs) implemented |
 | Experimental pull API cleanup | Removed public next_batch/EventWaiter and readiness-only tests; bounded condition-variable backpressure, synchronized reap notification and enqueue wake remain |
 | Child capture validation rework | Pi validates original native records before lossy hydration; malformed captures retain last-good history; complete 3502-entry ancestry remains supported |
 | Deterministic local test fixtures | Idle/rebind jobs use controlled sequencing; Desktop native-menu keeps real owner/store/watchers with a neutral fake runtime, without external provider inference |
@@ -26,7 +26,7 @@ physical stop/release and successful retry on another host. It also proves an
 unsupported explicit file cannot launch fresh while Pathless can. It sends only
 semantic intents/events/results; no Pi wire helpers or transcript JSON are used.
 
-[Typed projection](../../../crates/backend/src/backend/tests/projection_history/neutral_runtime.rs)
+[Typed projection](../../../crates/service/src/tests/projection_history/neutral_runtime.rs)
 checks a response with no supplemental metadata: public title/file adoption,
 stale generation/context rejection, explicit unnamed clear and absent-file
 retention. Supplemental identity still fences malformed foreign replies.
@@ -70,7 +70,7 @@ rendering, and static subagent support does not bypass fresh command discovery.
 
 ## Final integration
 
-The [attempt-stream repair](../../.archive/10-29-subagent-attempt-stream-fix/fix.md) is adapted
+The [attempt-stream repair](../../../.archive/10-29-subagent-attempt-stream-fix/fix.md) is adapted
 through the same neutral catalog and typed child evidence. Its optional exact
 execution leaf participates in captured reads and cache identity. Pi validates
 original native records before hydration at that leaf; Backend and UI do not

@@ -1,16 +1,22 @@
 # 分阶段实施、验证与发布门禁
 
-状态：NSH UI 各阶段待实施；现先实施 P0-B 的 Backend 职责收敛，不创建 NSH app、不升级依赖。
-Backend 前置工作不代表 NSH／原生／多端验收通过；每个切片分别记录实现与验证证据。
+状态：P0-B 的 Backend 前置切片已实施并记录定向证据；NSH 已迁回现有 client 并接管默认
+`octarium-ui` 入口，GPUI 回退 executable 已移除。当前按用户最新要求直接替换 GPUI 强耦合实现，
+保留原 UI 业务／阅读行为并用 NSH 等价抽象接替；不长期维护两套产品，也不以删功能代替移植。
+用户已批准改用 crates.io NSH `0.4.0`，版本／默认 feature 定义集中在根
+`[workspace.dependencies]`，client 与 `ui-text` 统一继承；此前 git revision 的记录保留为历史证据。
+用户已澄清视觉参考为原计划的
+Modern preview（`docs/previews/modern.html`）；统一 tokens 与 native 配方已进入实现。
+已实现切片不代表完整 NSH／原生／多端验收通过，每项分别记录实现与验证证据。
 各阶段是依赖顺序，不是工期承诺；原生终端、材质与多端打包结果未知，不能按组件数估算完成比例。
 
 ## 1. 阶段与退出条件
 
 ### P0 — 锁定基线与边界
 
-已补 [2026-11-08 部分基线](baseline-2026-11-08.md)：当前源码／工具链已实测，
-历史注册映射仅文档级核对；另补 [当前生产源码注册核对](source-registration-2026-11-08.md)，
-纠正 Git／Working 旧映射。[T01–T10 回归证据](behavior-evidence-2026-11-08.md) 已实际执行 22 项代表性测试，
+已补 [2026-11-08 部分基线](research/baseline-2026-11-08.md)：当前源码／工具链已实测，
+历史注册映射仅文档级核对；另补 [当前生产源码注册核对](research/source-registration-2026-11-08.md)，
+纠正 Git／Working 旧映射。[T01–T10 回归证据](research/behavior-evidence-2026-11-08.md) 已实际执行 22 项代表性测试，
 全部通过；不是完整覆盖率或 NSH 原生证明。性能、首发范围、完整测试与原生证据仍未齐备，以下不据此整项勾选。
 
 - [ ] 记录 Octarium commit／dirty diff、NSH 精确版本／源码、工具链和目标 OS；核对当前远程重构进展。
@@ -62,225 +68,20 @@ B02 中 flush editor、选择草稿槽和合并文本／每个图片 occurrence 
 
 批准不是验收证据；以上持久化及 B05 功能仍须分别完成故障、重启与真实连接验证。
 
-#### B01 实现与验证记录（2026-11-08）
-
-- `api::SessionCloseOwner` 是 host-local 撤销身份，不是新的 wire 字段；可选
-  `Backend::session_close_command` 默认拒绝不支持的 custody，不静默退回无所有者 admission。
-- daemon 在认证连接开始服务前登记 owner，EOF 时撤销；service 持有原始 completion、
-  preparation 和已提交 release 的 owner，在 worker 内清除未提交 fence。
-  无新增依赖、协议版本或持久化格式，GPUI 关闭确认与草稿仍留客户端。
-- 新增确定性测试：API 2 项、service 6 项、真实 socket 2 项，全部通过。
-  socket 测试显式关闭真实 Unix transport；`RemoteWorkspace::shutdown()` 只是释放观察，不能充当 EOF。
-- `cargo nextest run -p octarium-api --lib`：21 通过；
-  `cargo nextest run -p octarium-service --lib --no-fail-fast`：494 通过、2 失败；
-  `cargo nextest run -p octarium-daemon --no-fail-fast`：84 通过、2 失败、3 跳过。
-  新增 B01 测试均包含在这些运行中。
-- service 失败为原生 history watcher／refresh 通知超时；daemon 失败为两项 PTY 测试，
-  当前外层 dispatch 未注册已有的 `pty.mapping` handler。失败路径不在本切片改动范围，
-  未修改测试、静默跳过或据此声称原生 watcher／终端已验收；没有干净基线对照，不能宣称已证明历史基线失败。
-- 根 README 门禁已执行：`cargo check --workspace --all-targets --locked --offline` 与
-  `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` 通过。
-  `cargo fmt --all -- --check` 报告 65 个本切片外文件差异，未批量重排其他工作；本切片 Rust 文件已格式化。
-  `cargo test --workspace --all-targets --locked --offline -- --test-threads=1` 未通过：
-  daemon 的 `files::daemon_native_watch_reports_change_and_rejects_uncontained_directories`
-  报 `native daemon watch timed out`；此前 `backend_events` 16 项全部通过。
-- 源码入口：[API owner](../../../crates/api/src/session_close.rs)、
-  [service custody](../../../crates/service/src/close_ownership.rs)、
-  [service tests](../../../crates/service/src/tests/close_ownership.rs)、
-  [socket tests](../../../crates/client-daemon-tests/tests/backend_events/close_ownership.rs)。
-  [exact-release 契约](../../spec/workspace/workspace-switch-contract.md) 与 crate README／代码索引已同步。
-
-B01 的定向语义已验证，工作区全绿与 NSH UI／原生平台验收仍未达到。
-
-#### B03 实现与验证记录（2026-11-08）
-
-- `domain::PermissionConsumer` 将外部 lease 绑定到真实响应 guard 的最后退出；注册失败不发布
-  interest，撤销后旧 guard 不影响新 epoch。客户端串行控制 worker 等待旧 grant 的匹配 release ACK
-  后才获取新 grant；析构只入清理队列，注册／释放不确定时关闭连接，由 daemon EOF 回收。
-- command 入队时捕获精确 grant，daemon 验证认证 origin／workspace／grant。
-  `api::PermissionDecisionOwner` 是每个 grant 独立的 host-local 撤销身份，service 在 publication、
-  初次发送及未发送重试时验证；别的客户端保持 aggregate epoch 也不能延续已撤销 grant。
-  已取得 receipt 的决定保留原 completion 和 no-replay custody，不撤回、不重发、不自动批准。
-- wire schema 升至 5，阻止旧 daemon 静默忽略响应权限字段；schema／bootstrap 拒绝显式关闭
-  reader 的 socket clone。没有新增依赖、持久化格式或 NSH app。
-- 定向 nextest：API owner 1 项、domain consumer 5 项、service permission 11 项、ACP permission
-  2 项、headless client 4 项、wire envelope 1 项、daemon 真实 socket 3 项，全部通过。
-  socket 包括两客户端隔离、270 次最后 guard 释放（超过 256 grant 上限）、EOF／重连拒绝旧 token；
-  client 直接检查 release ACK 前无 acquire 帧。ACP 测试证明新 epoch 不批准旧请求。
-- 后续调用链审查发现同步权限注册仍会阻塞前台 bootstrap，已改为保留
-  `api::PermissionConsumerRequest` 的非阻塞路径；validated bootstrap 在注册 pending 时继续观察，
-  只有验证后的 guard 才提供响应资格。注册中取消、结果完成但未领取、关闭／workspace release／
-  terminal observation failure 均撤销 interest；普通 resync 保留 pending 或已获 guard。
-  同步工厂仅保留给明确允许阻塞的兼容调用，不再用于 UI。worker 的显式 Stop 结束自持 sender 生命周期。
-- 异步增量验证：API pending request 1 项、headless client permission socket 7 项、UI 生命周期／
-  bootstrap refusal 4 项通过；扩大回归为 API 全库 24 项、headless client 全库 28 项、typed client／
-  recovery／bootstrap 25 项、daemon permission socket 3 项通过。socket 直接验证注册等待时取消、
-  completed-but-unclaimed Drop、shutdown 迟到 grant，以及 release ACK 前无 replacement acquire 帧。
-  当前异步调用链只读复审无确认问题；LSP 无诊断，但 7 个路径仅 2 个确认 clean，5 个未确认。
-- 只读审查发现的 schema 拒绝 reader 泄漏和 ACK 排序测试证据不足均已修复并增加回归。
-  适用会话契约及 API／domain／service／wire／client／daemon／ui-sessions README 已同步。
-  最新 workspace check／全 feature clippy 通过；47 个本切片 Rust 文件定向 fmt check 与
-  `git diff --check` 通过。根 fmt 仍有 63 个范围外文件差异，未批量重排其他工作。
-  增量日志见 `/tmp/octarium-b02-validation/async-permission-*.log`。
-- 根 README 门禁：workspace check 和全 feature clippy（含 all-targets、locked、offline）通过。
-  `cargo fmt --all -- --check` 报告 64 个本切片外文件差异；本切片 21 个 Rust 文件定向格式化，
-  `git diff --check` 通过，未全量重排其他工作。
-- workspace test 首次运行 420 秒达到执行时限；后续完整运行取得失败结果，不能标绿：
-  `octarium-terminal-agents` 的 `node_tests::observer_javascript_regressions` 报
-  `Node observer tests failed (timed out: false)`，该 Rust binary 为 72 通过、1 失败。
-  内层 Node 测试为 7 通过、5 失败，报 `observer did not publish expected native state`；
-  没有干净基线对照，不能据此断言预存失败。原始日志：
-  `/tmp/octarium-b03-validation/{fmt,check,clippy,test,test-complete}.log`。
-- 源码入口：[API pending request](../../../crates/api/src/permission_consumer.rs)、
-  [API custody](../../../crates/api/src/permission_decision.rs)、
-  [domain guards](../../../crates/domain/src/session/permission/consumer.rs)、
-  [client control lane](../../../apps/octarium-client/src/ipc/backend/permissions.rs)、
-  [service tests](../../../crates/service/src/permissions/tests.rs)、
-  [socket tests](../../../crates/client-daemon-tests/tests/backend_events/permission_ownership.rs)。
-
-B03 定向语义已验证；B02 的持久导入证明与 B05 实现继续开放。B02／B05 产品决定已批准，
-不代表实现验收；NSH UI／原生验收仍未达到。
-
-#### B02-a 实现与验证记录（2026-11-08）
-
-- `api::QueueRecoveryConsumer` 独立于 permission responder；host-local
-  `QueueRecoveryOwner` 贯穿 admission／worker，普通无 owner 的恢复命令拒绝执行。
-  snapshot 只发现 transfer；correlated claim 返回权威载荷和稳定 token，ACK 精确匹配
-  transfer／consumer／token。同 consumer 重试沿用 token，其他存活 consumer 得到 `Busy`。
-- daemon 将消费权绑定到认证 origin／workspace／grant；显式 release 与 EOF 先撤销再确认，
-  service maintenance 回收未 ACK 的撤销 claim，不依赖公共 business queue 空位。
-  wire schema 升至 6，拒绝缺少 claim/token 语义的旧 peer；无新增依赖或持久化格式。
-- client 注册通过独立串行控制 lane 异步进行，立即返回 pending consumer，命令以 `Busy`
-  参与 controller 的有界退避，不在 UI drain 等待 socket IO。注册中 Drop 会撤销最终 grant，
-  旧 release ACK 前不能获取 replacement；错误 registration／release ACK 关闭原连接。
-- typed controller 保留原 request handle／correlation；claim 成功才 flush dirty editor，
-  按原规则选择 draft slot，保留精确文本、空 caption 和每个 image occurrence。
-  导入凭证在同一次 update 写入同一 `SessionResource`，围绕保留资源重建 controller 不重复导入；
-  observation failure／close、workspace release 和 Drop 撤销 custody，普通 resync 不撤销。
-  claim／ACK 使用 100ms 起、最大 3.2s 的退避；无订阅或无 session 不连续请求 frame。
-- 定向 nextest：API consumer 1 项、service ledger／D6 4 项、headless client recovery 4 项、
-  wire 深层 command／result roundtrip 等 4 项、UI recovery 6 项、daemon receipt projection
-  3 项、真实 daemon socket 3 项通过。真实 socket 使用 opt-in fixture，等待生产 30 秒 clear
-  deadline 后才释放原 receipt；验证重复 caption／3 个 image occurrence、两客户端争用、
-  显式释放与真实 transport EOF 后重领、稳定 claim token、旧 token 拒绝、匹配 ACK 幂等，
-  原 terminal receipt 不变，不重发 prompt／clear。注册中 Drop 的 socket 帧顺序另有 client 回归。
-- 只读审查发现的 UI 同步注册阻塞已改异步并补回归；当前异步注册复审无确认问题。
-  API／service／wire／client／daemon／ui-sessions README 与
-  [late recovery 契约](../../spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) 已同步。
-- 当前 workspace check（all-targets／locked／offline）与 clippy（再加 all-features、`-D warnings`）
-  通过。根 fmt check 报告 63 个本切片外文件差异；47 个本切片 Rust 文件定向 fmt check、
-  `git diff --check` 通过，未批量修改其他工作。
-- 前一轮完整 workspace test 在 service 取得 500 通过、1 失败：
-  `instrumentation_tests::direct_synthetic_application_keeps_local_detached_and_closing_semantics`
-  在 `crates/service/src/instrumentation_tests.rs:623` 预期 2 条 applied trace、实际 1 条；
-  单独 nextest stress 连续 8 次通过。该用例未运行 service maintenance，资源 timeline 断言已通过；
-  logging 使用非阻塞 admission，存在观测丢弃路径，但当次日志没有 health counters，具体原因未证实，
-  未修改断言或据此声称基线失败。日志为 `workspace-test-final.log`／`instrumentation-repro.log`。
-- 异步权限注册修复后的最新 workspace test 已跑过 service 全部 501 项，在第 52 个 test binary
-  `octarium-terminal-agents` 停止：72 通过、1 失败，失败为
-  `node_tests::observer_javascript_regressions`，`Node observer tests failed (timed out: false)`；
-  内层 Node 7 通过、5 失败，仍报 `observer did not publish expected native state`。
-  后续目标不算已跑完。最新日志：`workspace-test-after-async-permission.log`。
-- 另补跑 UI 全库 599 项：596 通过、3 失败，无跳过；失败为 transcript 的
-  `raw_unknown_and_long_diagnostics_are_complete_without_disclosure`（`diagnostics.rs:31`）、
-  `informational_rows_have_inline_content_without_standalone_title_lines`（`layout.rs:500`）、
-  `tools_and_direct_information_share_icon_and_text_columns`（`layout.rs:742`）。
-  已定位为 Unknown／Raw 信息行的 header／disclosure／icon slot 与测试预期不符，未修改无关呈现或测试；
-  没有干净基线对照，不能宣称这些失败预存。B02 新增的 terminal bootstrap refusal 回归已修复并通过。
-  wire 全库 31 项在此前补跑通过。日志目录：`/tmp/octarium-b02-validation/`，
-  UI 最新日志为 `ui-library-after-async-permission.log`。整工作区门禁仍未绿。
-- 源码入口：[API consumer](../../../crates/api/src/queue_recovery.rs)、
-  [service custody](../../../crates/service/src/queue_recovery.rs)、
-  [ledger tests](../../../crates/service/src/queue_reconciliation/tests.rs)、
-  [client control lane](../../../apps/octarium-client/src/ipc/backend/recovery.rs)、
-  [UI integration](../../../crates/ui-sessions/src/controller/authority.rs)、
-  [socket tests](../../../crates/client-daemon-tests/tests/backend_events/recovery_ownership.rs)。
-
-B02-a 只保证 service 存活期的独占 claim 与重领，不是整个 B02 完成。
-一个 draft owner 导入后、ACK 前退出，另一个 owner 仍可能重领并再次导入；即使没有进程崩溃也有此边界。
-独立客户端 namespace 之间仍无共享导入证明；未导入 payload 的 Backend 内存 ledger 也不保证跨 Backend 重启。
-用户批准的同一客户端本地原子 draft/import receipt 已按下述 B02-b 接入；这不等于跨客户端 exactly-once。
-此前瞬态草稿契约不授权新增落盘，本轮以用户已批准的客户端本地持久化决定为界。
-generation 文件 draft store 仍不是 composer 草稿存储，不修改其格式、迁移或回滚路径。
-采集时的调查与决策边界见 [部分基线](baseline-2026-11-08.md#6-继续实施前需明确的行为)。
-
-#### B02-b 草稿接口归并记录（2026-11-08）
-
-- 删除无生产 UI 消费者的旧同步 session port／内存实现，以及 `LocalBackendHost` 的
-  分配、导出、candidate 传递和只验证旧 Arc 身份的测试脚手架；保留真实 rebind／release／recovery 测试。
-- composer 只使用 [API 异步端口](../../../crates/api/src/session_drafts.rs)
-  `SessionDraftPersistence`，由 client shell 注入
-  [SessionDraftStore](../../../crates/store/src/persistence/session_drafts.rs)。
-  IO、revision CAS 与 payload／receipt 原子文档不归 execution Backend。
-- 原混合模块拆为 [共享 scope](../../../crates/store/src/persistence/draft_scope.rs) 与
-  [文件适配器](../../../crates/store/src/persistence/file_drafts.rs)；文件草稿继续复用
-  [DraftStore](../../../crates/store/src/persistence/drafts.rs)，不引入泛型统一存储或改变已有磁盘路径。
-- 包级 `ck`／`ckt` 均通过；store 全库 226 项与 host 全库 110 项通过，覆盖 generation 迁移、
-  回滚输入保留、重复启动、A→B→None→A、release／recovery，以及 durable store 的真实进程锁与 kill/restart。
-  两种 draft adapter 都补充错误 workspace 的拒绝断言。日志在 `/tmp/octarium-draft-consolidation/`。
-- UI 已接入后台 IO：启动先 hydrate，期间拒绝编辑／发送／附件变更；保留已接受的最新 editor intent，
-  不以空 editor 覆盖加载的三槽文本／images。pending handle 注册 completion wake，并提供 100 ms 检查期限。
-- import 冻结完整 payload 和 receipt 的同一事务，之前的 write 完成后再提交；不确定失败重试原 revision／
-  原 payload，不以之后的编辑替换。只有已确认落盘的证明允许 ACK；清空／发送保留证明。
-  store 返回的旧保留证明合并回资源，避免无变化重写和 close 永久等待。
-- close 在 commit 前及 terminal receipt 后都等待当前草稿持久完成；bounded intake 有 lookahead 时不终结，
-  替换 incarnation 不误删。关闭撤销含 in-flight claim 的 consumer，其他 session 以新 consumer 继续。
-- 新定向验证：store 8 项通过（真实进程锁、kill/restart、已接受 write 不随 observer／port Drop 消失、
-  mkdir 后目录及父目录 fsync 失败重试）；UI durable／hydration／typed-close 11 项通过，另真实磁盘 store
-  与 controller 重建场景 1 项通过。该场景丢弃 ACK、重建资源和 IO worker、重新领取后不重复 text／images，
-  ACK 前磁盘上已有 payload 与证明。受控 IO 测试还覆盖 earlier write／后续编辑、失败重试及 retained proof。
-- 以上是同一客户端 namespace 的本地持久恢复证据；真实进程 kill/restart 覆盖 store，UI 重建测试不是
-  整个桌面进程 kill 或原生 UI 验收。未声称独立客户端共享证明或 Backend 内存 ledger 跨重启。
-  最新日志：`/tmp/octarium-b02-validation/durable-boundaries-{check,store,ui}.log`、
-  `durable-real-store-{check,test}.log`；整工作区最新失败仍按前述记录，不因此标绿。
-
-#### B04 评估与验证记录（2026-11-08）
-
-- 保留 [`input_policy::resolve`](../../../crates/ui-sessions/src/input_policy.rs) 作为纯客户端策略。
-  mode、draft slot 和本地阻塞状态是 UI 状态；capabilities 是 Backend 观察事实，不能凭未知值授权 queue。
-  新增 Backend `sendable` projection 会重复组合这些事实，且不能替代最终命令的独立校验。
-- 暂不为尚不存在的第二个 UI consumer 预建中立 crate。NSH 实际接入需要相同策略时，再以同一纯函数／测试
-  抽取；不是复制草稿或 queue authority，也不移动编辑器、mode 选择或本地错误呈现。
-- 定向 nextest：3 项 `input_policy::tests`、composer mode 对应 draft slot、Enter 的
-  refusal／busy／empty／IME guard 共 5 项通过；service 的
-  `unsupported_mutations_refuse_before_startup_draft_or_settings_changes` 1 项通过。
-  这是现有策略与独立 Backend 校验的证据，不是 NSH 输入／原生 IME 验收。
-
-#### B05 实现与验证记录（2026-11-08）
-
-- 新 `DiscoverSessionCommands` 高层意图持有原始 completion、retained owner、完整 lease 与原始期限，
-  覆盖 opening reads、启动／共享 attachment 和匹配 command inventory。`RuntimeAttached` 不是中间成功回执；
-  UI 不再自行执行 EnsureRuntime → query。已 attached 的发现不依赖无关的 opening read 成功。
-  未发送 mutex 竞争可在原期限内重试，已获得 receipt 后不重发；超时／retirement 结算原 outcome。
-- 新 `CreateSessionWithProjectAgent` 在候选 agent、scope 和目录校验后，一次 backend document mutation
-  同时提交项目默认值、新 membership、immutable owner 与 epoch，并冻结旧 legacy owner。
-  普通 `CreateSessionInitialized` 不改项目默认；不存在先 `SetProjectAgent` 后创建或失败补偿路径。
-  `SessionAgentDirectory`／`SessionRegistration` 的新增能力默认拒绝不支持的原子化，不静默降级。
-- picker 直接调用异步原子创建入口；仅原始成功结果允许后续 metadata／Dock publication。
-  source entity、group、workspace／service、navigation serial 和 closing fences 保留；晚到成功不复活已移动的源，
-  也不重绑源会话或消费其文本／图片。local／remote 使用同一 production registration 入口。
-- 定向 nextest：service 单意图发现 3 项、typed observer 1 项、UI 补全 15 项、wire 深 fixture 3 项通过；
-  store 原子 registry 2 项、composed service 原子创建 2 项、真实 picker／晚到结果 4 项通过。
-  service 验证原始 request／retained outcome、期限、foreign receipt／generation、retirement、零重复发送；
-  原子创建验证一次 revision、旧 owner 不变、拒绝无 partial state、零 runtime startup。
-- 真实认证 socket 1 项通过：创建 fresh dormant session 后，不发送 EnsureRuntime，直接用单发现请求启动并
-  返回 exact lease；unknown agent 拒绝后 registry／默认值未变。fixture 补齐 `SessionIntent::DiscoverCommands`
-  的响应路由；其原有 subagent discovery port 不等于该 session intent，首轮超时未混写成生产通过。
-  日志为 `/tmp/octarium-b02-validation/b05-socket-tests.log`；其余 `b05-*.log` 保存编译与定向结果。
-- wire 新命令是 additive vocabulary，沿用 schema 6；旧 peer 对未知命令必须拒绝，不退回 split calls。
-  唯一新增依赖边是 service 的 `octarium-agents/test-support` dev dependency，用于真实 registry／directory 组合测试；
-  未升级依赖版本、改变 backend document version 或创建 NSH app。原生／多端／性能验收仍开放。
-- 源码：[发现 continuation](../../../crates/service/src/runtime_intent.rs)、
-  [发现 receipt](../../../crates/service/src/inspection.rs)、
-  [原子 registry](../../../crates/store/src/workspaces/api.rs)、
-  [service 创建测试](../../../crates/service/src/tests/agent_creation.rs)、
-  [真实 picker](../../../crates/ui-app/src/app/tests/selected_controls/agent_selection.rs)、
-  [socket 测试](../../../crates/client-daemon-tests/tests/backend_events/session_commands.rs)。
+实现与验证记录（B01–B05，含日期、证据与当时未完成项）见 [records.md](records.md)；
+本节只保留阶段范围、边界与退出条件。
 
 ### P1 — 高风险试验与响应式原型
 
-隔离 NSH 原生入口，不导入整个 GPUI UI 依赖；锁定版本。
-新 app／crate 的正式名称和 feature 切分在可运行最小依赖闭包后确定，不先把所有 UI crate 改名。
+NSH 固定版本，正式入口不启用 GPUI UI feature。早期隔离脚手架已搬入现有 client，
+[`src/nsh.rs`](../../../apps/octarium-client/src/nsh.rs) 与
+[`src/nsh/`](../../../apps/octarium-client/src/nsh/README.md) 是当前实现 owner，
+不再保留 `octarium-ui-nsh` package、独立 workspace 或第二个应用。`crates/<crate>/` 扁平原则不变。
+默认 `octarium-ui` 启动 NSH；`octarium-ui-gpui` 只作为显式、临时回退，不自动启动。
+原生入口／文本／权限／transcript 的逐切片记录已移入 [records.md](records.md)，保留各切片交付时的
+历史状态；其中独立 lockfile、attach-only、旧文件路径和 GPUI 默认入口的结论已由正式入口迁移取代。
+
+各 P1 切片的实现与验证记录见 [records.md](records.md)；下列门禁仍以实际证据为准。
 
 - [ ] 真实 Backend 会话：可变高虚拟 transcript、streamed Markdown／工具行、composer。
 - [ ] 输入／IME：中日文 composition、Enter／Shift+Enter、触屏 Return、硬件键盘、拒绝／busy。
@@ -300,14 +101,18 @@ generation 文件 draft store 仍不是 composer 草稿存储，不修改其格�
 
 ### P2 — 中立策略与 tokens 提取
 
+首批抽象分离的实现与验证记录见 [records.md](records.md)。
+
 - [ ] 按 T01–T10 逐项补纯测试，抽出 draft／input policy、panel identity／close、message projection、
   settings state 等；保留 feature 边界和单一所有者。
-- [ ] palette／语义 tokens／布局快照与 NSH 样式适配分开；生产 GPUI 继续按现有契约运行。
+- [ ] palette／语义 tokens／布局快照与 NSH 样式适配分开；迁移对应 renderer 时直接替换 GPUI 强耦合，
+  保留同一行为 owner，不以兼容旧 painter 为目标。
 - [ ] 中立客户端依赖闭包分别检查桌面、移动、wasm；无 GPUI 不等于跨目标已编译。
 - [ ] `ui-syntax` Rope／Point、message SharedString 等工具包类型显式转换，不能隐藏在所谓中立 API 中。
 - [ ] 同一 PR 更新适用契约／crate README／代码索引；不批量重写现有 view。
 
-退出：GPUI 和 NSH 共享策略回归通过，没有第二个 draft／queue／setting／close authority。
+退出：原有策略经 NSH 等价适配验证，没有第二个 draft／queue／setting／close authority；
+不要求维持 GPUI 兼容 renderer，也不据此批准行为降级。
 
 ### P3 — Shell、导航与会话首个完整切片
 
@@ -347,7 +152,8 @@ P5 可晚于首个手机会话版本；但不得让 UI 导航出现无功能承�
 - [ ] 手机后台被杀／重连、Web 刷新／缓存版本、host 不同版本／capability 缺失的兼容验证。
 - [ ] 发布隐私／权限／远程执行说明；按产品实际形态复核商店政策，完成所需商店产物。
 - [ ] 只有相应端通过门禁才声明该端 beta／可发布；不能一个端通过就称“多端已就绪”。
-- [ ] 完整桌面替代通过后才修改默认入口、移除 GPUI UI 依赖；保留数据／偏好回滚验证。
+- [ ] 默认入口已接管；按用户批准直接替换 GPUI 强耦合实现，逐项验证原行为和数据／偏好安全。
+  GPUI 兼容不是退出条件，完整桌面功能与各端发布门禁仍须独立通过。
 
 ## 2. 关键试验的失败处理
 
@@ -356,7 +162,7 @@ P5 可晚于首个手机会话版本；但不得让 UI 导航出现无功能承�
 | IME／提交 | composition 不发送，事件只触发一次，不丢新编辑 | 修输入适配／上游；不能以更换快捷键掩盖桌面回退 |
 | Dock 关闭 | application close 在移除前决定，旧事务不影响新实例 | 受控 tab／layout 或上游扩展；不足则阻止完整替代 |
 | 流式列表 | 暂停阅读、prepend、换宽、重测、复制正确 | 自定义 transcript renderer；不能退为全量重建／强制滚底 |
-| 文件保存 | edit revision、canonical alias、冲突与 stale 完整 | 保留 GPUI 入口或延后文件端范围，不能删掉冲突合同 |
+| 文件保存 | edit revision、canonical alias、冲突与 stale 完整 | 完成 NSH 等价适配或延后该端发布，不能删掉冲突合同或恢复双产品作为完成依据 |
 | 原生材质 | 减少透明效果、深浅色、失活、resize 下可读 | 实底；真实桌面穿透需求未达时明确记录，不声称等价 |
 | 终端 | 真实 PTY、IME、控制键、cleanup 正确 | 独立 native renderer／明确不开放手机终端；桌面替代仍被阻塞 |
 | 移动后台／网络 | cursor 恢复、未知结果不重发、draft 不丢 | 暂缓该端发布，不伪装为一直在线 |

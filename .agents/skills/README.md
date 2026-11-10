@@ -31,13 +31,11 @@ code before applying them.
 ## Project usage
 
 Pi discovers project `.agents/skills/` directories by default. The local
-`.pi/pi-lean` launcher disables automatic skill discovery, so it also explicitly
-loads these two repository paths. That launcher remains an ignored local file;
-its configuration is not distributed by Git. Other launchers using `--no-skills`
-must explicitly pass both `SKILL.md` paths with `--skill`.
-
-In Pi, run `/reload` after adding the skills, or start a new session. To request a
-skill explicitly, use `/skill:gpui-kit` or `/skill:gpui-kit-design-guides`.
+`.pi/pi-lean` launcher disables automatic skill discovery, so it explicitly loads
+these two repository paths; that launcher is an ignored local file, not
+distributed by Git. Launchers using `--no-skills` must pass both `SKILL.md` paths
+with `--skill`. Run `/reload` after adding the skills, or start a new session;
+request one explicitly with `/skill:gpui-kit` or `/skill:gpui-kit-design-guides`.
 
 Use the official skills for toolkit behavior and desktop design guidance. Use
 Octarium's [documentation entry point](../../docs/README.md) for the relevant
@@ -47,6 +45,6 @@ application changes; importing these guides does not request an architecture
 migration or a visual redesign.
 
 Reuse Octarium's shared controls and retained state patterns before adding another
-implementation. Follow the relevant package checks in the [README](../../README.md).
+implementation. Follow the package checks in the [README](../../README.md).
 Headless UI integration tests provide state, focus, and layout evidence; native
 window interactions still need native verification when affected.

@@ -71,7 +71,7 @@ The [2026-10-15 task review](../../docs/plans/maintenance-2026-10-15.md) predate
 B1–B4 acceptance above. Its bounded runtime/storage/retention receipts and limits
 remain historical evidence. B5 is now accepted under the current typed contracts;
 historical failed commands retain their actual outcomes. Further logic/UI crates and multi-Agent
-drivers are recorded in [the parent planning supplement](../../docs/plans/10-04-workspace-remote-refactor/research/modular-multi-agent-direction.md);
+drivers are recorded in [the retained planning supplement](reference/modular-multi-agent-direction.md);
 they do not expand this task's existing implementation authority.
 The application-retention design and acceptance mapping are in
 [workspace agent retention](./research/workspace-agent-retention-design.md).

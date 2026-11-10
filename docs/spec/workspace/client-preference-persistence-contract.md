@@ -169,7 +169,7 @@ serialized field keys recursively, preserving canonical registry identity keys
 and arbitrary string values. Production schema/migration/preference code is
 unchanged. Preserve all existing owner/value/equality assertions; the sole
 authorized original leakage-block migration and two additive controls are in
-[the verified ownership record](../../../.archive/10-04-extract-backend-capabilities/research/verified-ownership-and-snapshot-prerequisite.md).
+the verified ownership record.
 Its adversarial full Backend337/API17 PASS is a separate headless prerequisite
 and does not broaden the preference/UI56 acceptance scope below.
 

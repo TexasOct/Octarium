@@ -157,7 +157,7 @@ distinct tests: controller 142, composer 9, selected shell composer 1 and UI
 architecture 12. All-target check, strict production library Clippy, scoped
 formatting and whitespace passed on 346 unchanged captured source/build
 inputs. Receipts are recorded in
-[the task evidence](../../../.archive/10-04-extract-backend-capabilities/research/continue-message-recovery.md#verified-recovery-delivery).
+the task evidence.
 
 The maintenance lifetime repair has a separate independent cutoff with 188
 distinct passing identities: controller 152, composer 9, shell 2, background 12,
@@ -175,7 +175,7 @@ all-target compile both passed after test-only wrapper/import cleanup, with
 Evidence lives under `/tmp/parent-liveness-evidence/independent-review` and
 `/tmp/parent-liveness-evidence/parent-lint-closure`; the requirement and remaining
 workspace boundary are recorded in
-[the lifetime task research](../../../.archive/10-04-extract-backend-capabilities/research/subagent-parent-idle-liveness.md).
+the lifetime task research.
 These are affected-suite and controlled-child receipts. They do not prove native
 installed-extension delivery or cross-workspace resident ownership.
 

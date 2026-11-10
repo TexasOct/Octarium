@@ -338,7 +338,7 @@ Bad: rebind idle input to an old Prompt without adopting the visible queue paylo
 Historical pre-Quiet accepted bounded evidence (including the former 92px minimum,
 not acceptance of the current styling): Backend22 + UI sessions553 + architecture12 + Pi fake-subprocess argv1 = 588 distinct passing cases, with one overlapping Backend control counted once. Frozen integration all-target check, strict Clippy and the exact18 task-source formatting checks pass. The earlier Backend555 suite is separate component-cutoff coverage.
 
-Label source/shared-primitive evidence accurately: same-caption settlement, the full typed empty/nonempty plus dirty-editor combinations, and retained-job settlement exclusion were not separately executed as new painted end-to-end cases. Controlled runtime, fake subprocess and GPUI TestPlatform receipts do not establish installed SDK/provider or native desktop acceptance. Task receipts and source cutoffs are in [final acceptance](../../evidence/archive/2026-10/10-13-session-composer-transitions/research/acceptance.md).
+Label source/shared-primitive evidence accurately: same-caption settlement, the full typed empty/nonempty plus dirty-editor combinations, and retained-job settlement exclusion were not separately executed as new painted end-to-end cases. Controlled runtime, fake subprocess and GPUI TestPlatform receipts do not establish installed SDK/provider or native desktop acceptance. Task receipts and source cutoffs are in final acceptance.
 
 ## 7. Wrong versus correct
 

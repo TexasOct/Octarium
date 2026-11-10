@@ -19,6 +19,7 @@
 | Subagent attempt 历史隔离与 stream 诊断恢复 | 按用户要求归档；修复已随 `32903ba` 进入主工作区并适配中性 agent 接口，真实运行时采用与原生验收仍开放 | [归档说明](10-29-subagent-attempt-stream-fix/archive-note.md)、[修复与集成记录](10-29-subagent-attempt-stream-fix/fix.md) |
 | 终端 Agent 适配与工作状态观察 | 2026-11-06 按用户要求归档；中立 API／PTY／四个 CLI adapter 与状态展示有交付记录，原生及完整权限／并行验收保持开放 | [归档说明](11-02-terminal-agent-adaptation/archive-note.md)、[原计划](11-02-terminal-agent-adaptation/README.md)、[时延调查](11-02-terminal-agent-adaptation/scroll-latency.md) |
 | 测试简化 | 2026-11-06 按用户要求归档；机械整理、审计与 GPUI／fixture 试点记录保留，剩余阶段和历史验证限制不改写 | [归档说明](11-04-test-simplification/archive-note.md)、[原计划](11-04-test-simplification/README.md)、[Phase 3](11-04-test-simplification/phase3.md) |
+| GPUI 控件包退役 | 2026-11-09 随 GPUI 渲染器移除删除 `octarium-component`；控件使用点清单仅作追溯 | [归档说明](gpui-widget-kit/archive-note.md) |
 
 本次 Backend 计划的研究过程资料按用户要求排除，不纳入归档或提交。
 计划原文的研究引用和旧 `archive-note.md` 保留历史含义，不代表附件仍随归档提供。

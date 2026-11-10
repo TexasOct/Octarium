@@ -277,7 +277,7 @@ was corrected to source-owned Rejected without changing prior assertions.
 Original REWORK, HTTP/2 interruption/missing report, failed formatter/broad
 comparisons and documentation staged-index rejection remain unchanged.
 Detailed evidence and the next bounded release brief are in
-[the acceptance record](../../../.archive/10-04-extract-backend-capabilities/research/verified-first-prompt-and-next-release.md).
+the acceptance record.
 Documentation runs no Rust/Cargo checks. UI521/18, workspace fmt exit1, native,
 installed SDK and actual provider execution remain unresolved or unverified.
 

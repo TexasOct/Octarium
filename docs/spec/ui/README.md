@@ -1,26 +1,44 @@
 # UI、内容呈现与资源契约
 
-[规范总览](../README.md) · [Shared UI and surfaces](../../code-index/surfaces/README.md) · [Conversation owners](../../code-index/conversation/README.md)
+[规范总览](../README.md) · [NSH 实现](../../../apps/octarium-client/src/nsh/README.md) · [Surfaces owners](../../code-index/surfaces/README.md) · [项目设计](../../../DESIGN.md)
 
-先确定共享 owner 与 feature owner，再读对应行为约束；本目录不复制模块清单或 Kit API。
+UI 方向是 **Modern + NSH**：一个 Rust 客户端，一套设计取值，跨桌面／平板／手机。
+本轮迭代把已采用的 Modern 规则从[迁移计划](../../plans/11-06-nsh-ui-migration/design.md)
+提升为规范，并退役只描述 GPUI 控件包的章节。
 
-| 契约 / 指南 | 使用时机 | 状态与边界 |
+## 当前契约
+
+| 契约 | 约束什么 | 唯一取值来源 |
 | --- | --- | --- |
-| [UI module guidelines](ui-module-guidelines.md) | 包与模块职责、复用、retained view、window callback | 当前结构约定；reader/composition 章节保留历史增量凭据 |
-| [UI component foundations](ui-component-foundations-contract.md) | 共享接口、retained selector、调用方策略与生产迁移 | 当前约定；迁移和 native appearance 的证据范围各自保留 |
-| [UI style system](ui-style-system.md) | token、recipe、共享 control 和外观调整 | 当前实现指南；与[项目设计](../../../DESIGN.md)配合 |
-| [生产 UI 组件清单](ui-component-inventory.md) | 实际使用点、采用状态、重复统计与 inline 提炼 | AST 静态源码口径；不等同于运行时实例或性能测量 |
-| [GPUI window chrome](gpui-window-chrome.md) | 原生窗口选项、拖动区、Shell header 与控件 | 当前边界；原生输入需相应平台证据 |
-| [Conversational Markdown](markdown-rendering-contract.md) | 原文、富文本选择、安全链接、文件打开与预览 | 当前契约；Message → Text、Files → Text 有不同 host |
-| [Syntax resources and Files binding](syntax-resource-binding-contract.md) | 语法资源、retained highlighter、language/theme 偏好 | 已实现边界；完整语言任务验收不由该增量证明 |
-| [Typed i18n keys](i18n-key-contract.md) | MessageId、双语 catalog、变量与 fallback | 当前契约；Pi/extension/file 正文不变为 UI 自有 copy |
+| [Modern visual contract](ui-style-system.md) | 颜色角色、字号／行高、间距、圆角、边界、材质与降级 | [`octarium_ui_theme::design`](../../../crates/ui-theme/src/design.rs) |
+| [Modern layout contract](ui-layout-contract.md) | 断点、面板预算、短屏、各尺寸任务路径、布局切换时的状态保留 | `design::breakpoint` / `design::dimension` |
+| [Modern controls contract](ui-controls-contract.md) | 共享控件配方、状态矩阵、触控目标、输入法、覆盖层 | [`nsh/ui/shell/style.rs`](../../../apps/octarium-client/src/nsh/ui/shell/style.rs) |
+| [UI module guidelines](ui-module-guidelines.md) | 模块职责、可见性、文件内聚、测试位置、禁止模式 | 各 crate README + [目录结构](../architecture/directory-structure.md) |
+| [Conversational Markdown](markdown-rendering-contract.md) | 原文、富文本选择、安全链接、文件打开与预览 | `ui-text` + NSH 阅读层 |
+| [Syntax resources and Files binding](syntax-resource-binding-contract.md) | 语法资源、retained highlighter、language/theme 偏好 | `ui-syntax` |
+| [Typed i18n keys](i18n-key-contract.md) | MessageId、双语 catalog、变量与 fallback | `i18n` |
 
-源码和测试分别从 [Theme](../../../crates/ui-theme/README.md)、[Components](../../../crates/ui-component/README.md)、
-[Message](../../../crates/ui-message/README.md)、[Text](../../../crates/ui-text/README.md)、
-[Files](../../../crates/ui-files/README.md)、[Syntax](../../../crates/ui-syntax/README.md)、
-[Settings](../../../crates/ui-settings/README.md)、[i18n](../../../crates/i18n/README.md)进入。
-验证选择见[验证入口](../../code-index/verification.md)。
+Modern 规则已采用，但**未完成全端验收**：响应式、触控、IME／焦点、动态字体、
+移动安全区和原生材质仍须各自接入并验收。源码存在与编译通过不关闭这些门禁。
 
-GPUI 实现按 [GPUI Kit skill](../../../.agents/skills/gpui-kit/SKILL.md)执行；
-布局、样式、交互状态和 UI review 另读[设计 guides skill](../../../.agents/skills/gpui-kit-design-guides/SKILL.md)。
-虚拟窗口验证只证明执行过的路径和几何断言，不能代替原生 compositor、系统输入或 accessibility 验收。
+## 已退役
+
+GPUI 控件包与 GPUI 窗口外壳已随渲染器移除。相关契约移入
+[`.archive/gpui-widget-kit/`](../../../.archive/gpui-widget-kit/archive-note.md)：
+组件基础与生产采用、窗口 chrome、以及只适用于 `octarium-component` 的配方章节。
+它们不是可运行的备选产品，也不再定义当前行为。
+
+未迁移的功能视图在 `apps/octarium-client/src/nsh/ui/` 中是空声明，
+其 GPUI 实现放在对应 crate 的 `reference/`，作为行为迁移输入。
+
+## 改 UI 时怎么读
+
+1. 先确定改的是**取值**（`ui-theme::design`）、**配方**（`nsh/ui/shell/style.rs`）、
+   **几何**（`nsh/ui/shell/layout.rs`）、**材质**（`nsh/ui/shell/material.rs`）
+   还是**功能内容**（feature 模块）。含义不同即 owner 不同，不要因为数值偶合而借用。
+2. 只读涉及的那一条契约，再读[NSH 实现边界](../../../apps/octarium-client/src/nsh/README.md)。
+3. 布局、样式、交互状态和 UI review 读[设计 guides skill](../../../.agents/skills/gpui-kit-design-guides/SKILL.md)。
+   [GPUI Kit skill](../../../.agents/skills/gpui-kit/SKILL.md) 只用于 `reference/` 里残留的 GPUI 源码；
+   GPUI 已不在默认构建内。
+4. 验证看[验证入口](../../code-index/verification.md)；虚拟窗口与 headless 断言
+   不覆盖原生 compositor、系统输入或 accessibility。

@@ -36,7 +36,7 @@ metadata 不编译也不运行测试；源码扫描的架构测试不等于完�
 
 | 改动 | 包 / 测试入口 |
 | --- | --- |
-| 请求 admission、prompt、release、history/inspection | [Backend tests](../../crates/backend/README.md#tests-and-scoped-checks)，包 `octarium-backend` |
+| 请求 admission、prompt、release、history/inspection | [Service tests](../../crates/service/README.md#tests)、[API](../../crates/api/README.md) |
 | 客户端请求回执、草稿、队列、真实 panel controls | [Sessions tests](../../crates/ui-sessions/README.md#tests-and-scoped-verification)，包 `octarium-ui-sessions`；public target `retained_sessions` 使用 `--features test-support` |
 | 子树、child transcript、steer、host codec | [Subagents tests](../../crates/ui-subagents/README.md#tests-and-scoped-verification)，包 `octarium-ui-subagents`；target `subagent_stream` |
 | JSONL、历史回放、bridge | [Pi tests](../../crates/pi/README.md#tests-and-non-rust-resources)，包 `octarium-pi`；target `domain_projection` |
@@ -55,8 +55,8 @@ provider、逆境生命周期和 native 有独立验收边界；不要将 helper
 | 改动 | 包 / 测试入口 |
 | --- | --- |
 | 资源发布、residents、navigation、窗口最终 close | [App tests](../../crates/ui-app/README.md#tests-and-checks)，包 `octarium-ui-app` |
-| 生产启动、client-only writer、文件/Git/PTY IPC | [公共集成测试](../../crates/client-daemon-tests/README.md)，通过 `python3 scripts/test_client_daemon.py` 运行；startup/UI controls 另加 `--features ui-tests` |
-| workspace owner、持久化 writer、注册/移除 | [Host](../../crates/host/README.md)、[Store](../../crates/store/README.md)、[公共 daemon/client controls](../../crates/client-daemon-tests/README.md)；两端内部单元测试保留在各自包中 |
+| 生产启动、client-only writer、文件/Git/PTY IPC | 经 `python3 scripts/test_client_daemon.py` 运行公共集成测试；startup/UI controls 另加 `--features ui-tests` |
+| workspace owner、持久化 writer、注册/移除 | [Host](../../crates/host/README.md)、[Store](../../crates/store/README.md)；两端内部单元测试保留在各自包中 |
 | generic page registry/restore/close/window | [Framework tests](../../crates/ui-framework/README.md#tests-and-scoped-checks)，包 `octarium-ui-framework`；guide 另有 `--doc` |
 | mounted layout/navigation、pane header | [Workspace](../../crates/ui-workspace/README.md)、[Shell](../../crates/ui-shell/README.md)的测试入口 |
 
@@ -73,7 +73,7 @@ provider、逆境生命周期和 native 有独立验收边界；不要将 helper
 
 | 改动 | 包 / 测试入口 |
 | --- | --- |
-| 共享 widget/selector/menu/input recipe | [Components](../../crates/ui-component/README.md)，包 `octarium-component`，以及受影响的 feature controls |
+| 共享 widget/selector/menu/input recipe | 旧 `octarium-component` 控件包已于 2026-11-09 删除；现由 [NSH style adapter](../../apps/octarium-client/src/nsh/ui/shell/style.rs) 与受影响 feature 的 `reference/` 源码承接 |
 | token/font/theme/frame geometry | [Theme](../../crates/ui-theme/README.md)，包 `octarium-ui-theme`，以及使用该 role 的 consumer |
 | appearance/locale/syntax settings | [Settings](../../crates/ui-settings/README.md)，包 `octarium-ui-settings`；持久化再查 Backend/App |
 | MessageId、catalog、变量 | [i18n](../../crates/i18n/README.md)，包 `octarium-i18n`，以及使用 key 的 view |

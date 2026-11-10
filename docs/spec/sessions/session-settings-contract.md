@@ -358,7 +358,7 @@ stays None. Actual correlated get_state, explicit local refresh, retained used
 context_tokens123 and Session/Settings query/event/bootstrap/overflow agreement
 are checked without changing work/send/start/completion/deadlines. No fallback,
 percentage arithmetic, new runtime/UI authority or persistence/wire change occurs.
-See [the executable capacity and fixture record](../../../.archive/10-04-extract-backend-capabilities/research/context-window-projection-contract.md#independent-composed-capacity-and-fixture-acceptance)
+See the executable capacity and fixture record
 for the seven-section contract, current hashes and separate failure chronology.
 This scope accepts no production typed UI/editor/composer/close or whole task.
 

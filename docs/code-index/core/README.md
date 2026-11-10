@@ -52,23 +52,10 @@ Shared test support has a
 headless default and an explicitly selected `ui` feature for consumer tests.
 
 The [sessions crate](../../../crates/sessions/README.md) owns retained headless
-session resources; the typed Backend composes it and
+session resources; the typed backend composes it and
 [Sessions](../../../crates/ui-sessions/README.md) keeps separate client presentation.
 Follow the specific facade and caller before changing execution or close ownership.
-[Legacy continuation](../../spec/sessions/legacy-session-continuation-contract.md)
-is historical and superseded for typed continuation by the successor contracts
-linked on the crate pages. For implemented workspace selection retention, follow
-[current B3 status](../../plans/current-status.md#后端当前完成到哪里),
-[application residents](../../../crates/ui-app/src/app/navigation.rs) and
-[client retained selection](../../../apps/octarium-client/src/app/startup/navigation.rs).
-The [workspace-switch contract](../../spec/workspace/workspace-switch-contract.md)
-records the older proposal and stop-before-mount/rebind evidence; its pending-policy
-wording predates the implemented selection route.
-
-These pages describe source presence and navigation, not acceptance. Contracts
-retain their own bounded evidence, planned work and native/provider/UI limits.
-The [contract index](../../spec/README.md) and
-[test organization](../../spec/engineering/testing-guidelines.md) provide further routes.
-The [root README](../../../README.md) is command authority; crate pages show
-package-scoped forms of those checks. Documentation-only index validation does
-not execute or accept the Rust, Node or native behavior described there.
+For implemented workspace selection retention, follow
+[current B3 status](../../plans/current-status.md#后端当前完成到哪里) and the
+[workspace-switch contract](../../spec/workspace/workspace-switch-contract.md);
+that contract's pending-policy wording predates the implemented selection route.
