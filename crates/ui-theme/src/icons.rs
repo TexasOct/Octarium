@@ -10,14 +10,15 @@
 //! Filled drawings such as `resources/icons/star-fill.svg` carry state, not
 //! decoration.
 //!
-//! The Files tree keeps its own Atom Material artwork in `octarium-ui-files`;
-//! nothing here replaces file-type or folder artwork in that tree. A feature
+//! The Files tree's Atom Material artwork (7 tracked SVGs under
+//! `octarium-ui-files/resources/atom-material-icons/`) is separate from this
+//! family and currently has no code consumer; nothing here replaces it. A feature
 //! that starts rendering a Kit icon absent from [`DRAWINGS`] adds its drawing
 //! here instead of accepting the Kit artwork's heavier stroke.
-
-use std::borrow::Cow;
-
-use gpui_kit::{AssetSource, Result, SharedString};
+//!
+//! This module is neutral data: the family grid, the embedded drawings and the
+//! path lookup carry no renderer type. A renderer adapter owns installation
+//! (asset source, image decode) and maps [`drawing`] into its own asset API.
 
 /// One embedded drawing: the icon name and its SVG source.
 ///
@@ -33,7 +34,7 @@ macro_rules! drawings {
     };
 }
 
-const DRAWINGS: &[(&str, &[u8])] = drawings![
+pub const DRAWINGS: &[(&str, &[u8])] = drawings![
     "arrow-down",
     "arrow-right",
     "arrow-up",
@@ -120,34 +121,12 @@ const DRAWINGS: &[(&str, &[u8])] = drawings![
 ];
 
 /// The family drawing for the asset path Kit asks for, if this family owns it.
-fn drawing(path: &str) -> Option<&'static [u8]> {
+pub fn drawing(path: &str) -> Option<&'static [u8]> {
     let name = path.strip_prefix("icons/")?.strip_suffix(".svg")?;
     DRAWINGS
         .binary_search_by(|(candidate, _)| (*candidate).cmp(name))
         .ok()
         .map(|index| DRAWINGS[index].1)
-}
-
-/// Application asset source: the Octarium family over the Kit icon catalog.
-///
-/// Install it at the executable boundary with `application().with_assets(..)`.
-/// Paths this family owns keep their Kit name and change only their artwork;
-/// every other Kit asset, including icons a feature has not adopted yet, keeps
-/// loading from [`gpui_kit::assets::AllAssets`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Assets;
-
-impl AssetSource for Assets {
-    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match drawing(path) {
-            Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
-            None => gpui_kit::assets::AllAssets.load(path),
-        }
-    }
-
-    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        gpui_kit::assets::AllAssets.list(path)
-    }
 }
 
 #[cfg(test)]
@@ -205,54 +184,5 @@ mod tests {
                 "{path} must stay tintable instead of naming a color"
             );
         }
-    }
-
-    #[test]
-    fn drawings_rasterize_through_the_gpui_renderer() {
-        use std::sync::Arc;
-
-        let renderer = gpui_kit::SvgRenderer::new(Arc::new(Assets));
-        for (name, bytes) in DRAWINGS {
-            let image = renderer
-                .render_single_frame(bytes, 1.)
-                .unwrap_or_else(|error| panic!("{name} does not rasterize: {error}"));
-            let pixels = image.as_bytes(0).expect("one frame");
-            let lit = pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|pixel| pixel[3] > 0)
-                .count();
-            assert!(lit >= 4, "{name} paints {lit} pixels; drawing is empty");
-        }
-    }
-
-    #[test]
-    fn assets_replace_family_paths_and_keep_the_kit_catalog() {
-        let assets = Assets;
-        let plus = assets
-            .load("icons/plus.svg")
-            .expect("family path loads")
-            .expect("family path exists");
-        assert_eq!(plus.as_ref(), drawing("icons/plus.svg").expect("owned"));
-
-        let activity = assets
-            .load("icons/activity.svg")
-            .expect("Kit path loads")
-            .expect("Kit path exists");
-        let kit = gpui_kit::assets::AllAssets
-            .load("icons/activity.svg")
-            .expect("Kit load")
-            .expect("Kit path exists");
-        assert_eq!(activity, kit, "unowned paths keep the Kit artwork");
-
-        let listed = assets.list("icons/").expect("catalog listing");
-        assert!(listed.iter().any(|name| name.as_ref() == "icons/plus.svg"));
-        assert!(
-            listed
-                .iter()
-                .any(|name| name.as_ref() == "icons/activity.svg"),
-            "listing still exposes icons the family does not own"
-        );
     }
 }

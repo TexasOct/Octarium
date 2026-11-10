@@ -1,9 +1,11 @@
 use std::{path::Path, sync::Arc};
 
-use gpui_kit::base::input::Rope;
 use syntect::highlighting::Highlighter;
 
-use super::{ResourceKind, ResourceRegistry, parsing::parse};
+use super::{
+    ResourceKind, ResourceRegistry,
+    parsing::{SourceText, parse},
+};
 
 mod bundled;
 
@@ -31,7 +33,7 @@ fn bundled_resources_link_and_cover_first_languages() {
             "{filename}"
         );
     }
-    let source = Rope::from("fn main() { /* 中文\n comment */ let s = \"🎉\"; }\n");
+    let source = SourceText::from("fn main() { /* 中文\n comment */ let s = \"🎉\"; }\n");
     let cache = parse(
         source.clone(),
         "source.rust".into(),
@@ -51,6 +53,37 @@ fn bundled_resources_link_and_cover_first_languages() {
 #[test]
 fn actual_language_samples_have_scopes_colors_and_exact_unicode_ranges() {
     let registry = ResourceRegistry::bundled().unwrap();
+    // LF indexing matches the editor boundary without normalizing CRLF or
+    // treating other Unicode separators as newlines. Empty/final lines count.
+    for (source, starts) in [
+        ("", vec![0]),
+        ("\n", vec![0, 1]),
+        ("中文🎉", vec![0]),
+        ("中文🎉\n", vec![0, 11]),
+        ("a\r\n🎉\n\n", vec![0, 3, 8, 9]),
+        ("a\rb\u{2028}c", vec![0]),
+    ] {
+        let parsed = parse(
+            source.into(),
+            "text.plain".into(),
+            registry.snapshot(),
+            None,
+            || true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.display.source.as_str(), source);
+        assert_eq!(parsed.display.starts.as_ref(), starts.as_slice());
+        assert_eq!(parsed.display.parsed_lines, starts.len());
+        let mut end = 0;
+        for run in parsed.display.runs(&(0..source.len())) {
+            assert_eq!(run.range.start, end);
+            assert!(source.is_char_boundary(run.range.start));
+            assert!(source.is_char_boundary(run.range.end));
+            end = run.range.end;
+        }
+        assert_eq!(end, source.len());
+    }
     for (name, source) in [
         (
             "sample.rs",
@@ -104,7 +137,7 @@ fn actual_language_samples_have_scopes_colors_and_exact_unicode_ranges() {
     ] {
         let language = registry.detect(Path::new(name), source.lines().next().unwrap());
         let parsed = parse(
-            Rope::from(source),
+            SourceText::from(source),
             language,
             registry.snapshot(),
             None,
@@ -186,7 +219,7 @@ fn runtime_unknown_import_updates_rules_independently_and_recovers_dependencies(
     let old = registry.snapshot();
     let text = "hello 中文\n";
     let parsed = parse(
-        Rope::from(text),
+        SourceText::from(text),
         "source.fixturelang".into(),
         old.clone(),
         None,
@@ -218,7 +251,7 @@ fn runtime_unknown_import_updates_rules_independently_and_recovers_dependencies(
     assert!(registry.status().diagnostics.is_empty());
     assert!(registry.status().syntax_revision > old.syntax_revision);
     let new = parse(
-        Rope::from(text),
+        SourceText::from(text),
         "source.fixturelang".into(),
         registry.snapshot(),
         Some(parsed),
@@ -291,7 +324,7 @@ fn checkpoints_reuse_unchanged_suffix_and_match_full_parse_after_multiline_edit(
         .map(|i| format!("let x{i} = \"中文🎉\";\n"))
         .collect::<String>();
     let old = parse(
-        Rope::from(source.as_str()),
+        SourceText::from(source.as_str()),
         "source.rust".into(),
         registry.snapshot(),
         None,
@@ -301,7 +334,7 @@ fn checkpoints_reuse_unchanged_suffix_and_match_full_parse_after_multiline_edit(
     .unwrap();
     let edited = source.replacen("let x100", "let y100", 1);
     let incremental = parse(
-        Rope::from(edited.as_str()),
+        SourceText::from(edited.as_str()),
         "source.rust".into(),
         registry.snapshot(),
         Some(old.clone()),
@@ -311,9 +344,75 @@ fn checkpoints_reuse_unchanged_suffix_and_match_full_parse_after_multiline_edit(
     .unwrap();
     assert_eq!(incremental.display.parsed_lines, 1);
     assert!(incremental.display.reused_lines >= 199);
+    // Insertion/deletion shifts suffix rows and byte offsets, not checkpoints.
+    for edited in [
+        source.replacen("let x100", "// 🎉 inserted\nlet x100", 1),
+        source.replacen("let x100 = \"中文🎉\";\n", "", 1),
+        source.trim_end_matches('\n').to_owned(),
+    ] {
+        let incremental = parse(
+            edited.as_str().into(),
+            "source.rust".into(),
+            registry.snapshot(),
+            Some(old.clone()),
+            || true,
+        )
+        .unwrap()
+        .unwrap();
+        let fresh = parse(
+            edited.as_str().into(),
+            "source.rust".into(),
+            registry.snapshot(),
+            None,
+            || true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            incremental.display.runs(&(0..edited.len())),
+            fresh.display.runs(&(0..edited.len()))
+        );
+        assert!(incremental.display.reused_lines >= 199);
+    }
+    // Equal revision numbers from another accepted allocation cannot authorize
+    // checkpoint reuse. Theme-only changes keep the original syntax allocation.
+    let snapshot = registry.snapshot();
+    let other = Arc::new(super::registry::Snapshot {
+        syntaxes: Arc::new(snapshot.syntaxes.as_ref().clone()),
+        themes: snapshot.themes.clone(),
+        syntax_revision: snapshot.syntax_revision,
+        theme_revision: snapshot.theme_revision,
+    });
+    let reparsed = parse(
+        source.as_str().into(),
+        "source.rust".into(),
+        other,
+        Some(old.clone()),
+        || true,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(reparsed.display.reused_lines, 0);
+    assert_eq!(reparsed.display.parsed_lines, old.display.starts.len());
+    let checks = std::cell::Cell::new(0);
+    assert!(
+        parse(
+            source.as_str().into(),
+            "source.rust".into(),
+            registry.snapshot(),
+            None,
+            || {
+                checks.set(checks.get() + 1);
+                checks.get() < 4
+            },
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(checks.get(), 4, "cancel between actual parsed lines");
     let changed = source.replacen("let x100", "/* multiline\n let x100", 1);
     let incremental = parse(
-        Rope::from(changed.as_str()),
+        SourceText::from(changed.as_str()),
         "source.rust".into(),
         registry.snapshot(),
         Some(old),
@@ -322,7 +421,7 @@ fn checkpoints_reuse_unchanged_suffix_and_match_full_parse_after_multiline_edit(
     .unwrap()
     .unwrap();
     let fresh = parse(
-        Rope::from(changed.as_str()),
+        SourceText::from(changed.as_str()),
         "source.rust".into(),
         registry.snapshot(),
         None,
@@ -336,7 +435,7 @@ fn checkpoints_reuse_unchanged_suffix_and_match_full_parse_after_multiline_edit(
     );
     assert!(
         parse(
-            Rope::from(changed.as_str()),
+            SourceText::from(changed.as_str()),
             "source.rust".into(),
             registry.snapshot(),
             None,
@@ -386,7 +485,7 @@ fn actual_upstream_override_is_adopted_and_invalid_upstream_is_rejected() {
     ));
     let source = "--- before\n+++ after\n@@ -1 +1 @@\n-中文\n+🎉\n";
     let parsed = parse(
-        Rope::from(source),
+        SourceText::from(source),
         "source.diff".into(),
         registry.snapshot(),
         None,

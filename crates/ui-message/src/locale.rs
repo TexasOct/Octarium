@@ -100,6 +100,60 @@ pub fn role(role: &MessageRole) -> Option<MessageId> {
     })
 }
 
+/// Original information-kind label, independent of native icons or painting.
+/// Keep result-only tools distinct from invocations and preserve reported hook
+/// and notification semantics instead of substituting generic native titles.
+pub fn information(info: &crate::presentation::InformationModel, locale: &SessionLocale) -> String {
+    use octarium_domain::session::message::ExtensionNotificationLevel as Level;
+
+    use crate::presentation::{InformationKind as K, SectionKind};
+    match &info.kind {
+        K::ExecutionCode | K::CodePreview => locale.text(MessageId::SessionPayloadCode),
+        K::Tool => locale.text(
+            if info
+                .sections
+                .iter()
+                .any(|section| section.kind == SectionKind::Input)
+            {
+                MessageId::SessionKindTool
+            } else {
+                MessageId::SessionRoleToolResult
+            },
+        ),
+        K::Terminal => locale.text(MessageId::SessionRoleBash),
+        K::Hook { state, live } => format!(
+            "{} · {}",
+            locale.text(MessageId::SessionHook),
+            locale.text(hook_state(*state, *live))
+        ),
+        K::HookRetention { omitted } => locale.tr(
+            MessageId::SessionHookRetention,
+            &[("count", UiValue::Text(omitted.to_string()))],
+        ),
+        K::Compaction => locale.text(if info.state == Some(ActivityState::Running) {
+            MessageId::SessionCompactionRunning
+        } else {
+            MessageId::SessionCompactionTitle
+        }),
+        K::Thinking => "Thinking".to_owned(),
+        K::Notice(Level::Info) => locale.text(MessageId::SessionNotificationInfo),
+        K::Notice(Level::Warning) => locale.text(MessageId::SessionNotificationWarning),
+        K::Notice(Level::Error) => locale.text(MessageId::SessionNotificationError),
+        K::Notice(Level::Unknown(level)) => locale.tr(
+            MessageId::SessionNotificationUnknown,
+            &[("level", UiValue::Text(level.clone()))],
+        ),
+        K::Diagnostic(_) => locale.text(MessageId::SessionDiagnostic),
+        K::MessageError => locale.text(MessageId::SessionMessageError),
+        K::Marker(_) => info.label.clone().unwrap_or_default(),
+        K::Image => locale.text(MessageId::SessionImageUnknownType),
+        K::Raw => locale.text(MessageId::SessionRawRecord),
+        K::Message(message_role) => role(message_role)
+            .map(|id| locale.text(id))
+            .unwrap_or_else(|| message_role.label().to_owned()),
+    }
+}
+
 pub fn extension_method(method: &ExtensionMethod) -> MessageId {
     match method {
         ExtensionMethod::Select => MessageId::SessionExtensionSelect,

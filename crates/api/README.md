@@ -24,6 +24,7 @@ this API.
 | [commands](src/commands.rs) | Typed mutations, preparation/results, delivery and queue-recovery claim/ACK receipts | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [queue_recovery](src/queue_recovery.rs) | Independent recovery consumers and host-local revocable claim/ACK custody | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
 | [session_drafts](src/session_drafts.rs) | Shell-injected nonblocking client-local load/commit port; atomic composer payload and import receipts, not Backend runtime state | [Composer restoration](../../docs/spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) |
+| [session_input](src/session_input.rs) | Pure capability-aware editor slot, delivery mode and sendability policy shared by GPUI and NSH; not execution admission | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
 | [queries](src/queries.rs) | Registry/session/history/settings/file reads and retained outcome/progress reads | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [requests](src/requests.rs) | Bounded admission, shared request sequence, completion phases, cancellation and observer handles | [Queue sequence](../../docs/spec/sessions/queue-control-contract.md), [first-prompt ownership](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [events](src/events.rs) | Atomic bootstrap, bounded listener delivery, sticky resync and wake callbacks | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#backend-observer-snapshot-prerequisite) |
@@ -42,6 +43,12 @@ Query projections remain owned values. Pointer identity and version separation
 are covered by the Backend publication test and UI observation tests.
 
 ## Session input authority
+
+`session_delivery` resolves draft slot, available prompt mode and presentation
+sendability from observed runtime/capability facts plus the caller's blocked flag.
+Unknown capabilities do not authorize optional queue operations. GPUI's existing
+input-policy wrapper and the isolated NSH adapter use the same pure resolver;
+localized errors, editor state and execution admission remain with their owners.
 
 `DiscoverSessionCommands` retains one original request through optional runtime
 attachment and correlated catalog discovery, returning `SessionCommandsDiscovered`
@@ -76,6 +83,13 @@ queue and recovery. Live command snapshots retain revision and optional
 transaction owner; it is neither a new Send nor saved-session resume. Surviving
 canonical queue IDs remain stable when transport receipts change during replay.
 Snapshot, query and bootstrap share these authority-bearing facts.
+
+`QueueControlReceipt::recovery` explicitly identifies `ControlClear` versus
+`QueueItem` recovery ownership. Ordinary control clear payloads may be restored
+once by stable operation/full lease; item-owned Stop receipts must not duplicate
+the canonical `QueueItemReceipt.recovery`. Observer request IDs can differ from
+stable operation IDs even without takeover, so ID inequality is not ownership
+metadata. Each clear/abort phase result remains independently meaningful.
 
 Late queue snapshots discover stable `(operation, full lease)` transfers; they
 are not import authority. `Backend::queue_recovery_consumer` owns independent

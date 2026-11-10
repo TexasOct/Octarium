@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, Level, LogScope, OperationOrigin};
 
 use super::{SessionController, SessionId};
+use crate::host::SessionHost;
 
 static SUMMARY: EventSpec = EventSpec::new(
     "octarium::workspace",
@@ -47,7 +48,7 @@ impl RestoreBatch {
     }
 }
 
-impl SessionController {
+impl<H: SessionHost + 'static> SessionController<H> {
     pub(crate) fn begin_restore_logging(&mut self, scope: LogScope) {
         if let Some(batch) = &mut self.restore_batch {
             // A new explicit restore can arrive while original receipts from

@@ -9,6 +9,9 @@ use std::{fs, path::Path};
 
 use octarium_domain::workspace::{WorkspaceFileId, WorkspaceId};
 
+#[cfg(test)]
+mod tests;
+
 use super::{
     activation::SplitStorePaths,
     draft_scope::{DraftAdapterError, DraftScope},
@@ -22,6 +25,18 @@ use super::{
 /// a feature. Composer payloads and import receipts use the separate
 /// `octarium_api::SessionDraftPersistence` port.
 pub trait FilesClientPersistence: Send + Sync {
+    /// Enumerate retained drafts in the exact captured workspace. Invalid
+    /// records are reported independently so one corrupt file cannot hide the
+    /// remaining recoverable buffers. Older adapters must opt into restoration.
+    fn load_workspace(
+        &self,
+        _workspace: &octarium_api::WorkspaceKey,
+    ) -> Result<(Vec<FileDraft>, Vec<String>), DraftAdapterError> {
+        Err(DraftAdapterError::Storage(
+            "Workspace draft restoration is unavailable".into(),
+        ))
+    }
+
     /// Load one scoped file draft, if the client namespace has one.
     fn load_file(
         &self,
@@ -94,6 +109,14 @@ impl GenerationDraftStore {
 }
 
 impl FilesClientPersistence for GenerationDraftStore {
+    fn load_workspace(
+        &self,
+        workspace: &octarium_api::WorkspaceKey,
+    ) -> Result<(Vec<FileDraft>, Vec<String>), DraftAdapterError> {
+        self.scope.validate_workspace_key(workspace)?;
+        Ok(self.draft_store().load_workspace(&workspace.workspace))
+    }
+
     fn load_file(
         &self,
         key: &octarium_api::identity::FileKey,

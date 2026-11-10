@@ -82,7 +82,9 @@ impl WorkspaceService {
         self.watch = Some(std::sync::Arc::new(watch));
         self
     }
-    pub(crate) fn watch(&self) -> Result<Option<Box<dyn DirectoryWatch>>, String> {
+    /// Obtain the workspace's directory watch, if this service was built with one.
+    /// The caller owns the watch; this crate never polls or spawns on its own.
+    pub fn watch(&self) -> Result<Option<Box<dyn DirectoryWatch>>, String> {
         self.watch.as_ref().map(|watch| watch()).transpose()
     }
     pub fn workspace_id(

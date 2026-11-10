@@ -4,20 +4,4 @@ name              = "octarium-ui-theme"
 version.workspace = true
 
 [dependencies]
-gpui-kit.workspace      = true
 octarium-domain.workspace = true
-serde.workspace         = true
-serde_json.workspace    = true
-
-[dev-dependencies]
-gpui-kit = { workspace = true, features = ["test-support"] }
-
-[[test]]
-harness = false
-name    = "native_markdown_width"
-path    = "tests/native_markdown_width.rs"
-
-[[test]]
-harness = false
-name    = "native_input_width"
-path    = "tests/native_input_width.rs"

@@ -1,49 +1,41 @@
 //! Retained panel creation; Backend owns history and offline settings loading.
-use super::{AppContext, OpenResult, OwnedSession, SessionController, SessionSummary, Window};
-use crate::{panel::SessionPanel, resource::SessionResource};
+use super::{OpenResult, OwnedSession, SessionController, SessionSummary};
+use crate::{
+    host::{SessionHost, SessionPanelPort},
+    resource::SessionResource,
+};
 
-impl SessionController {
+impl<H: SessionHost + 'static> SessionController<H> {
     /// Retains a dock-managed session without overriding its group's activation.
-    pub(crate) fn open_retained<C: AppContext>(
-        &mut self,
-        summary: SessionSummary,
-        window: &mut Window,
-        cx: &mut C,
-    ) -> OpenResult {
-        self.open_retained_initialized(summary, None, window, cx)
+    pub(crate) fn open_retained(&mut self, summary: SessionSummary) -> OpenResult {
+        self.open_retained_initialized(summary, None)
     }
 
-    pub(crate) fn open_retained_initialized<C: AppContext>(
+    pub(crate) fn open_retained_initialized(
         &mut self,
         summary: SessionSummary,
         initial: Option<octarium_api::commands::SessionInitialState>,
-        window: &mut Window,
-        cx: &mut C,
     ) -> OpenResult {
-        self.retain_initialized(summary, initial, false, window, cx)
+        self.retain_initialized(summary, initial, false)
     }
 
-    pub(crate) fn restore_retained<C: AppContext>(
+    pub(crate) fn restore_retained(
         &mut self,
         summary: SessionSummary,
         initial: Option<octarium_api::commands::SessionInitialState>,
         scope: Option<octarium_logging::LogScope>,
-        window: &mut Window,
-        cx: &mut C,
     ) -> OpenResult {
         if let Some(scope) = scope {
             self.begin_restore_logging(scope);
         }
-        self.retain_initialized(summary, initial, true, window, cx)
+        self.retain_initialized(summary, initial, true)
     }
 
-    fn retain_initialized<C: AppContext>(
+    fn retain_initialized(
         &mut self,
         summary: SessionSummary,
         initial: Option<octarium_api::commands::SessionInitialState>,
         restoring: bool,
-        window: &mut Window,
-        cx: &mut C,
     ) -> OpenResult {
         let id = summary.id.clone();
         if self.sessions.contains_key(&id) {
@@ -68,18 +60,15 @@ impl SessionController {
                     })
                 });
             let opening_workspace_root = summary.workspace_root.clone();
-            let resource = cx.new(|_| {
+            let resource = self.host.create_resource(|slot| {
                 let mut resource = SessionResource::new(summary);
                 if self.draft_persistence.is_some() {
                     resource.begin_draft_loading();
                 }
-                resource
+                *slot = resource;
             });
-            let panel = cx.new(|cx| {
-                let mut panel = SessionPanel::new(id.clone(), resource.clone(), window, cx);
-                panel.set_locale(self.locale, window, cx);
-                panel
-            });
+            let locale = self.locale;
+            let panel = self.host.create_panel(|panel| panel.set_locale(locale));
             self.sessions.insert(
                 id.clone(),
                 OwnedSession {
@@ -96,8 +85,8 @@ impl SessionController {
                 },
             );
             self.begin_draft_loading(&id, open_token);
-            self.drive_draft_persistence(std::time::Instant::now(), cx);
-            self.open_backend_session(&id, cx);
+            self.drive_draft_persistence(std::time::Instant::now());
+            self.open_backend_session(&id);
             OpenResult::Opened
         }
     }

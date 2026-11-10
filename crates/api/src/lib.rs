@@ -15,14 +15,15 @@ mod queue_recovery;
 pub mod requests;
 mod session_close;
 mod session_drafts;
+mod session_input;
 pub mod snapshots;
 pub mod terminal_agents;
 
 pub use backend::{Backend, BackendHandle};
 pub use capabilities::{Capabilities, LocalLifetimePolicy};
 pub use commands::{
-    Command, CommandResult, QueueControlKind, QueueControlReceipt, QueueRecoveryKey,
-    QueueRecoverySnapshot, QueuedText,
+    Command, CommandResult, QueueControlKind, QueueControlReceipt, QueueControlRecovery,
+    QueueRecoveryKey, QueueRecoverySnapshot, QueuedText,
 };
 pub use error::{BackendError, ErrorCode};
 pub use events::{Subscription, SubscriptionPoll, Wake};
@@ -34,4 +35,5 @@ pub use queue_recovery::{QueueRecoveryConsumer, QueueRecoveryOwner};
 pub use requests::{Cancellation, RequestHandle, RequestPoll};
 pub use session_close::SessionCloseOwner;
 pub use session_drafts::{SessionDraft, SessionDraftPersistence};
+pub use session_input::{SessionDelivery, session_delivery};
 pub use snapshots::{BackendSnapshot, SnapshotSubscription};

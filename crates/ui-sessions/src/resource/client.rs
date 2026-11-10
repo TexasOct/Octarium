@@ -13,32 +13,32 @@ use octarium_domain::{ConversationDrafts, SessionSummary, session::DraftMode};
 use super::{SessionsViewPolicy, TranscriptRead};
 
 #[derive(Debug)]
-struct HistoryPreview {
-    request: octarium_api::RequestId,
-    value: std::sync::Arc<octarium_api::history_preview::SessionHistoryPreview>,
+pub struct HistoryPreview {
+    pub request: octarium_api::RequestId,
+    pub value: std::sync::Arc<octarium_api::history_preview::SessionHistoryPreview>,
 }
 
 #[derive(Debug)]
-pub(crate) struct ClientPresentation {
-    initial_summary: SessionSummary,
-    snapshot: Option<Arc<SessionSnapshot>>,
-    cursor: Option<EventCursor>,
-    latest_generation: u64,
-    editor_version: Option<EditorTextVersion>,
+pub struct ClientPresentation {
+    pub initial_summary: SessionSummary,
+    pub snapshot: Option<Arc<SessionSnapshot>>,
+    pub cursor: Option<EventCursor>,
+    pub latest_generation: u64,
+    pub editor_version: Option<EditorTextVersion>,
     // Outer Some means hydration is pending; inner Some is the newest
     // accepted editor intent, including an explicit empty-text clear.
-    loading_editor: Option<Option<String>>,
-    initial_ready: bool,
-    drafts: ConversationDrafts,
-    active: bool,
-    composer_mode: DraftMode,
-    expanded: HashSet<String>,
-    view_policy: SessionsViewPolicy,
-    preview: Option<Result<HistoryPreview, BackendError>>,
+    pub loading_editor: Option<Option<String>>,
+    pub initial_ready: bool,
+    pub drafts: ConversationDrafts,
+    pub active: bool,
+    pub composer_mode: DraftMode,
+    pub expanded: HashSet<String>,
+    pub view_policy: SessionsViewPolicy,
+    pub preview: Option<Result<HistoryPreview, BackendError>>,
 }
 
 impl ClientPresentation {
-    pub(crate) fn new(mut summary: SessionSummary, view_policy: SessionsViewPolicy) -> Self {
+    pub fn new(mut summary: SessionSummary, view_policy: SessionsViewPolicy) -> Self {
         summary.name = octarium_domain::session::catalog::explicit_name(summary.name.as_deref());
         summary.name_display = summary.name.as_deref().map(|name| {
             std::sync::Arc::from(octarium_domain::session::catalog::display_title(name))
@@ -62,7 +62,7 @@ impl ClientPresentation {
 
     /// Validate every fallible fence before changing either observations or drafts.
     /// Retain the shared immutable version; local summary state never mutates it.
-    pub(crate) fn adopt_typed_observation(
+    pub fn adopt_typed_observation(
         &mut self,
         cursor: EventCursor,
         snapshot: impl Into<Arc<SessionSnapshot>>,
@@ -165,23 +165,23 @@ impl ClientPresentation {
         Ok(true)
     }
 
-    pub(crate) fn summary(&self) -> &SessionSummary {
+    pub fn summary(&self) -> &SessionSummary {
         &self.initial_summary
     }
 
-    pub(crate) fn snapshot(&self) -> Option<&SessionSnapshot> {
+    pub fn snapshot(&self) -> Option<&SessionSnapshot> {
         self.snapshot.as_deref()
     }
 
-    pub(crate) fn cursor(&self) -> Option<&EventCursor> {
+    pub fn cursor(&self) -> Option<&EventCursor> {
         self.cursor.as_ref()
     }
 
-    pub(crate) fn initial_ready(&self) -> bool {
+    pub fn initial_ready(&self) -> bool {
         self.initial_ready
     }
 
-    pub(crate) fn transcript_read(&self) -> Option<TranscriptRead<'_>> {
+    pub fn transcript_read(&self) -> Option<TranscriptRead<'_>> {
         if let Some(Ok(preview)) = &self.preview {
             return Some(TranscriptRead::from_preview(
                 &preview.request,
@@ -192,9 +192,7 @@ impl ClientPresentation {
     }
 
     /// Split immutable observations from the actual mutable disclosure owner.
-    pub(crate) fn transcript_parts_mut(
-        &mut self,
-    ) -> Option<(TranscriptRead<'_>, &mut HashSet<String>)> {
+    pub fn transcript_parts_mut(&mut self) -> Option<(TranscriptRead<'_>, &mut HashSet<String>)> {
         let read = if let Some(Ok(preview)) = &self.preview {
             TranscriptRead::from_preview(&preview.request, &preview.value)
         } else {
@@ -203,7 +201,7 @@ impl ClientPresentation {
         Some((read, &mut self.expanded))
     }
 
-    pub(crate) fn conversation(&self) -> Option<&octarium_domain::ConversationSnapshot> {
+    pub fn conversation(&self) -> Option<&octarium_domain::ConversationSnapshot> {
         if let Some(Ok(preview)) = &self.preview {
             return Some(&preview.value.conversation);
         }
@@ -212,49 +210,49 @@ impl ClientPresentation {
             .map(|snapshot| &snapshot.conversation)
     }
 
-    pub(crate) fn is_read_only_history(&self) -> bool {
+    pub fn is_read_only_history(&self) -> bool {
         self.view_policy == SessionsViewPolicy::ReadOnlySavedHistory
     }
 
-    pub(crate) fn drafts(&self) -> &ConversationDrafts {
+    pub fn drafts(&self) -> &ConversationDrafts {
         &self.drafts
     }
 
-    pub(crate) fn drafts_mut(&mut self) -> &mut ConversationDrafts {
+    pub fn drafts_mut(&mut self) -> &mut ConversationDrafts {
         &mut self.drafts
     }
 
-    pub(crate) fn begin_draft_loading(&mut self) {
+    pub fn begin_draft_loading(&mut self) {
         self.loading_editor = Some(None);
     }
 
-    pub(crate) fn hydrate_drafts(&mut self, drafts: ConversationDrafts) {
+    pub fn hydrate_drafts(&mut self, drafts: ConversationDrafts) {
         self.drafts = drafts;
         if let Some(Some(text)) = self.loading_editor.take() {
             self.drafts.set_draft(DraftMode::Prompt, text);
         }
     }
 
-    pub(crate) fn set_active(&mut self, active: bool) {
+    pub fn set_active(&mut self, active: bool) {
         self.active = active;
         if active {
             self.initial_summary.unread_activity = false;
         }
     }
 
-    pub(crate) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.active
     }
 
-    pub(crate) fn set_composer_mode(&mut self, mode: DraftMode) {
+    pub fn set_composer_mode(&mut self, mode: DraftMode) {
         self.composer_mode = mode;
     }
 
-    pub(crate) fn composer_mode(&self) -> DraftMode {
+    pub fn composer_mode(&self) -> DraftMode {
         self.composer_mode
     }
 
-    pub(crate) fn set_expanded(&mut self, item: impl Into<String>, expanded: bool) {
+    pub fn set_expanded(&mut self, item: impl Into<String>, expanded: bool) {
         let item = item.into();
         if expanded {
             self.expanded.insert(item);
@@ -263,7 +261,7 @@ impl ClientPresentation {
         }
     }
 
-    pub(crate) fn is_expanded(&self, item: &str) -> bool {
+    pub fn is_expanded(&self, item: &str) -> bool {
         self.expanded.contains(item)
     }
 }

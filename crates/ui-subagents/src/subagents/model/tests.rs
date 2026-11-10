@@ -1,3 +1,4 @@
+//! Row/folding/detail projection tests for the neutral subagent model.
 use super::*;
 
 #[test]

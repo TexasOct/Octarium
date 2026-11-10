@@ -117,6 +117,57 @@ fn reordered_sources_still_respect_a_genuinely_hidden_record() {
 }
 
 #[test]
+fn active_group_labels_keep_original_semantic_fallbacks() {
+    use crate::{
+        locale::SessionLocale,
+        presentation::{InformationKind, SectionKind},
+    };
+    let locale = SessionLocale::new(crate::domain::settings::locale::SupportedLocale::EnUs);
+    for (kind, producer, expected_action) in [
+        (InformationKind::ExecutionCode, None, "Code"),
+        (InformationKind::Tool, None, "Tool result"),
+        (InformationKind::Terminal, None, "Bash"),
+        (
+            InformationKind::ExecutionCode,
+            Some("producer label"),
+            "producer label",
+        ),
+        (InformationKind::Thinking, None, ""),
+    ] {
+        let mut row = canonical(&[thinking("payload")]).remove(0);
+        let DisplayBody::Information(info) = &mut row.body else {
+            panic!("information row")
+        };
+        info.kind = kind.clone();
+        info.label = producer.map(str::to_owned);
+        info.state = Some(ActivityState::Running);
+        info.summary.preview = "preview".into();
+        info.summary.target = None;
+        for section in &mut info.sections {
+            section.kind = SectionKind::Output;
+        }
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&[row], |_| false);
+        let group = groups
+            .headers
+            .values()
+            .next()
+            .expect("one original action chain");
+        let summary = if kind.is_code() {
+            "Code · preview".to_owned()
+        } else {
+            group.summary(&locale)
+        };
+        let expected = if expected_action.is_empty() {
+            format!("{summary} · preview")
+        } else {
+            format!("{summary} · {expected_action} · preview")
+        };
+        assert_eq!(group.label(&locale), expected, "{kind:?} / {producer:?}");
+    }
+}
+
+#[test]
 fn genuine_hidden_records_and_visible_prose_still_separate_action_chains() {
     for boundary in [
         thinking(""),

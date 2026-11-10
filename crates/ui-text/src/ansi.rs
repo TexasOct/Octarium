@@ -1,33 +1,32 @@
-//! Safe, source-preserving terminal display, not a terminal emulator.
-//!
-//! Only real control characters introduce escapes. Unsupported commands are
-//! consumed, never executed; unterminated control strings consume the remainder.
-//! Selection geometry uses projected UTF-8 bytes; explicit SelectAll copies the
-//! original source. Each cumulative source is parsed from a fresh default state.
-use std::{borrow::Cow, ops::Range};
+//! Safe, source-preserving terminal projection, never a terminal emulator.
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
-use gpui_kit::{App, HighlightStyle, SharedString, Window, rgb};
-use octarium_ui_syntax::ForegroundHighlights;
-
+use nsh_core::{color::rgb, element::SharedString};
 mod contrast;
-use contrast::Appearance;
+pub use contrast::Appearance;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForegroundStyle {
+    pub color: Option<nsh_core::color::Hsla>,
+}
+type ForegroundHighlights = Arc<[(Range<usize>, ForegroundStyle)]>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-struct Style {
-    foreground: Option<u32>,
-    dim: bool,
+pub(crate) struct Style {
+    pub(crate) foreground: Option<u32>,
+    pub(crate) dim: bool,
 }
 
 #[derive(Clone, Debug)]
-struct Span {
-    range: Range<usize>,
-    style: Style,
+pub(crate) struct Span {
+    pub(crate) range: Range<usize>,
+    pub(crate) style: Style,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Projection {
-    pub(crate) visible: SharedString,
-    spans: Vec<Span>,
+pub struct Projection {
+    pub visible: SharedString,
+    pub(crate) spans: Vec<Span>,
 }
 
 /// Plain display text for summaries. Strip controls before whitespace folding
@@ -45,7 +44,7 @@ fn needs_projection(source: &str) -> bool {
         .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t'))
 }
 
-fn project(source: &str) -> Option<Projection> {
+pub fn project(source: &str) -> Option<Projection> {
     if !needs_projection(source) {
         return None;
     }
@@ -233,8 +232,7 @@ fn palette(index: u8) -> u32 {
 }
 
 impl Projection {
-    fn highlights(&self, appearance: Appearance) -> ForegroundHighlights {
-        // Resolve repeated styles once per palette update, not once per span.
+    pub fn highlights(&self, appearance: Appearance) -> ForegroundHighlights {
         let mut resolved = std::collections::HashMap::new();
         self.spans
             .iter()
@@ -248,21 +246,16 @@ impl Projection {
                         span.style.dim,
                     )
                 });
-                (
-                    span.range.clone(),
-                    HighlightStyle {
-                        color: Some(color),
-                        ..Default::default()
-                    },
-                )
+                (span.range.clone(), ForegroundStyle { color: Some(color) })
             })
             .collect::<Vec<_>>()
             .into()
     }
 }
 
+/// Exact-source cache; palette/surface changes recolor without reparsing.
 #[derive(Default)]
-struct Cache {
+pub struct Cache {
     source: Option<SharedString>,
     projection: Option<Projection>,
     colors: Option<(Appearance, ForegroundHighlights)>,
@@ -270,7 +263,7 @@ struct Cache {
     parses: usize,
 }
 impl Cache {
-    fn update(
+    pub fn update(
         &mut self,
         source: SharedString,
         appearance: Appearance,
@@ -295,28 +288,6 @@ impl Cache {
         }
         Some((projection.visible.clone(), colors.1.clone()))
     }
-}
-
-pub(crate) fn cached_projection(
-    key: &str,
-    source: SharedString,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<(SharedString, ForegroundHighlights)> {
-    let state = window.use_keyed_state(format!("{key}-ansi"), cx, |_, _| Cache::default());
-    let appearance = Appearance::current(window.text_style().color, cx);
-    state.update(cx, |cache, _| cache.update(source, appearance))
-}
-
-#[cfg(test)]
-pub(crate) fn test_highlights(
-    source: &str,
-    default: gpui_kit::Hsla,
-    cx: &App,
-) -> ForegroundHighlights {
-    project(source)
-        .expect("ANSI test source")
-        .highlights(Appearance::current(default, cx))
 }
 
 #[cfg(test)]

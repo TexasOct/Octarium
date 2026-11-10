@@ -1,7 +1,7 @@
 //! Foreground authority, separate from resolver and window facts.
 use octarium_logging::{EventSpec, FieldKind, FieldSpec, IdentityKind, Level, LogContext, Logger};
-static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-pub(crate) struct Evidence {
+pub static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+pub struct Evidence {
     pub logger: Option<Logger>,
     owner: u64,
     next: u64,
@@ -123,28 +123,28 @@ const STARTUP_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("rejected_restore_count", FieldKind::Unsigned),
     FieldSpec::new("restore_admission_error_count", FieldKind::Unsigned),
 ];
-pub(crate) static STARTUP_READY: EventSpec = EventSpec::new(
+pub static STARTUP_READY: EventSpec = EventSpec::new(
     "octarium::app",
     Level::Info,
     "app.startup.ready",
     "Foreground startup mounted",
     STARTUP_FIELDS,
 );
-pub(crate) static STARTUP_DEGRADED: EventSpec = EventSpec::new(
+pub static STARTUP_DEGRADED: EventSpec = EventSpec::new(
     "octarium::app",
     Level::Warn,
     "app.startup.degraded",
     "Foreground startup degraded",
     STARTUP_FIELDS,
 );
-pub(crate) static STARTUP_DISCARDED: EventSpec = EventSpec::new(
+pub static STARTUP_DISCARDED: EventSpec = EventSpec::new(
     "octarium::app",
     Level::Debug,
     "app.startup.discarded",
     "Startup publication discarded",
     FIELDS,
 );
-pub(crate) static SWITCH_DISPOSITION: EventSpec = EventSpec::new(
+pub static SWITCH_DISPOSITION: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Debug,
     "workspace.switch.disposition",
@@ -168,70 +168,70 @@ const SWITCH_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("from_workspace_ref", FieldKind::Reference),
     FieldSpec::new("to_workspace_ref", FieldKind::Reference),
 ];
-pub(crate) static SWITCH_REQUESTED: EventSpec = EventSpec::new(
+pub static SWITCH_REQUESTED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Debug,
     "workspace.switch.requested",
     "Workspace selection operation admitted",
     SWITCH_FIELDS,
 );
-pub(crate) static SWITCH_COMPLETED: EventSpec = EventSpec::new(
+pub static SWITCH_COMPLETED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Info,
     "workspace.switch.completed",
     "Changed workspace selection mounted",
     SWITCH_FIELDS,
 );
-pub(crate) static SWITCH_FAILED: EventSpec = EventSpec::new(
+pub static SWITCH_FAILED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Error,
     "workspace.switch.failed",
     "Workspace selection failed",
     SWITCH_FIELDS,
 );
-pub(crate) static REMOVAL_CANCELLED: EventSpec = EventSpec::new(
+pub static REMOVAL_CANCELLED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Info,
     "workspace.removal.cancelled",
     "User declined workspace removal",
     FIELDS,
 );
-pub(crate) static CLOSE_REQUESTED: EventSpec = EventSpec::new(
+pub static CLOSE_REQUESTED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Info,
     "app.close.requested",
     "Original native close admitted",
     FIELDS,
 );
-pub(crate) static CLOSE_CANCELLED: EventSpec = EventSpec::new(
+pub static CLOSE_CANCELLED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Info,
     "app.close.cancelled",
     "User cancelled native close",
     FIELDS,
 );
-pub(crate) static CLOSE_REFUSED: EventSpec = EventSpec::new(
+pub static CLOSE_REFUSED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Warn,
     "app.close.refused",
     "Native close refused before commit",
     FIELDS,
 );
-pub(crate) static CLOSE_COMPLETED: EventSpec = EventSpec::new(
+pub static CLOSE_COMPLETED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Info,
     "app.close.completed",
     "Native close cleanup resolved",
     FIELDS,
 );
-pub(crate) static CLOSE_FAILED: EventSpec = EventSpec::new(
+pub static CLOSE_FAILED: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Error,
     "app.close.failed",
     "Native close failed after commit",
     FIELDS,
 );
-pub(crate) static CLOSE_DISPOSITION: EventSpec = EventSpec::new(
+pub static CLOSE_DISPOSITION: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Debug,
     "app.close.disposition",
@@ -289,42 +289,42 @@ const SNAPSHOT_FIELDS: &[FieldSpec] = &[
     FieldSpec::new("closing", FieldKind::Boolean),
     FieldSpec::new("switching", FieldKind::Boolean),
 ];
-pub(crate) static SNAPSHOT_STARTUP: EventSpec = EventSpec::new(
+pub static SNAPSHOT_STARTUP: EventSpec = EventSpec::new(
     "octarium::app",
     Level::Debug,
     "diagnostic.startup.snapshot",
     "Current foreground startup state",
     SNAPSHOT_FIELDS,
 );
-pub(crate) static SNAPSHOT_SESSIONS: EventSpec = EventSpec::new(
+pub static SNAPSHOT_SESSIONS: EventSpec = EventSpec::new(
     "octarium::runtime",
     Level::Debug,
     "diagnostic.sessions.snapshot",
     "Current retained session counts",
     SNAPSHOT_FIELDS,
 );
-pub(crate) static SNAPSHOT_WIRE: EventSpec = EventSpec::new(
+pub static SNAPSHOT_WIRE: EventSpec = EventSpec::new(
     "octarium::runtime::wire",
     Level::Debug,
     "diagnostic.wire.snapshot",
     "Detailed capture begins now",
     SNAPSHOT_FIELDS,
 );
-pub(crate) static SNAPSHOT_WORKSPACE: EventSpec = EventSpec::new(
+pub static SNAPSHOT_WORKSPACE: EventSpec = EventSpec::new(
     "octarium::workspace",
     Level::Debug,
     "diagnostic.workspace.snapshot",
     "Current workspace transition state",
     SNAPSHOT_FIELDS,
 );
-pub(crate) static SNAPSHOT_FILES_TERMINAL: EventSpec = EventSpec::new(
+pub static SNAPSHOT_FILES_TERMINAL: EventSpec = EventSpec::new(
     "octarium::files",
     Level::Debug,
     "diagnostic.files_terminal.snapshot",
     "Current retained terminal count",
     SNAPSHOT_FIELDS,
 );
-pub(crate) static SNAPSHOT_UI: EventSpec = EventSpec::new(
+pub static SNAPSHOT_UI: EventSpec = EventSpec::new(
     "octarium::ui::performance",
     Level::Debug,
     "diagnostic.ui_performance.snapshot",
@@ -332,7 +332,7 @@ pub(crate) static SNAPSHOT_UI: EventSpec = EventSpec::new(
     SNAPSHOT_FIELDS,
 );
 
-pub(crate) fn state_label(state: &octarium_domain::RuntimeState) -> &'static str {
+pub fn state_label(state: &octarium_domain::RuntimeState) -> &'static str {
     use octarium_domain::RuntimeState::*;
     match state {
         Dormant => "dormant",
@@ -346,7 +346,7 @@ pub(crate) fn state_label(state: &octarium_domain::RuntimeState) -> &'static str
         Crashed { .. } => "crashed",
     }
 }
-pub(crate) static SNAPSHOT_FEATURES: EventSpec = EventSpec::new(
+pub static SNAPSHOT_FEATURES: EventSpec = EventSpec::new(
     "octarium::files",
     Level::Debug,
     "diagnostic.features.snapshot",
@@ -363,7 +363,7 @@ pub(crate) static SNAPSHOT_FEATURES: EventSpec = EventSpec::new(
         FieldSpec::new("terminal_cleanup_pending_count", FieldKind::Unsigned),
     ],
 );
-pub(crate) static SNAPSHOT_SESSION: EventSpec = EventSpec::new(
+pub static SNAPSHOT_SESSION: EventSpec = EventSpec::new(
     "octarium::runtime",
     Level::Debug,
     "diagnostic.session.snapshot",

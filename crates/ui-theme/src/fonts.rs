@@ -1,82 +1,64 @@
-//! App-owned font preferences shared by retained UI surfaces.
-use gpui_kit::{App, Global, SharedString, component::Theme};
+//! Toolkit-independent font facts and the reading-family compatibility rule.
+//!
+//! Persistence, validation and per-target resolution live in
+//! [`octarium_domain::settings::fonts`]. What survives here is the measured
+//! constraint the retired GPUI renderer discovered: on macOS the system UI font
+//! exposes a *virtual* family (`.SystemUIFont`) whose contextual CoreText runs a
+//! per-character wrapper undermeasures, so editing and Markdown text substitute
+//! a concrete installed family. A renderer adapter applies preferences itself;
+//! this module only answers which family text must be laid out in.
+
 pub use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
 
-struct Fonts {
-    preferences: FontPreferences,
-    system_ui: SharedString,
-    system_mono: SharedString,
-}
-impl Global for Fonts {}
+/// The virtual system-UI family name, not an installed font.
+pub const SYSTEM_UI_DEFAULT: &str = ".SystemUIFont";
 
-pub(super) fn init(cx: &mut App) {
-    if !cx.has_global::<Fonts>() {
-        let theme = Theme::global(cx);
-        cx.set_global(Fonts {
-            preferences: FontPreferences::default(),
-            system_ui: theme.font_family.clone(),
-            system_mono: theme.mono_font_family.clone(),
-        });
-    }
-}
+/// Installed family substituted for [`SYSTEM_UI_DEFAULT`] where editing and
+/// Markdown text must share one family for wrapping and paint.
+pub const MACOS_READING_FAMILY: &str = "Helvetica Neue";
 
-pub fn apply(preferences: FontPreferences, cx: &mut App) {
-    init(cx);
-    cx.global_mut::<Fonts>().preferences = preferences;
-    reapply(cx);
-    cx.refresh_windows();
-}
-
-pub(super) fn reapply(cx: &mut App) {
-    init(cx);
-    let ui = family(FontTarget::Ui, cx);
-    Theme::global_mut(cx).font_family = ui;
-}
-
-fn resolve_family(
-    preferences: &FontPreferences,
-    system_ui: &SharedString,
-    system_mono: &SharedString,
-    target: FontTarget,
-) -> SharedString {
-    preferences
-        .resolve(target)
-        .map(|name| name.to_owned().into())
-        .unwrap_or_else(|| match target {
-            FontTarget::Unified | FontTarget::Ui => system_ui.clone(),
-            FontTarget::Terminal | FontTarget::File => system_mono.clone(),
-        })
-}
-
-pub fn family(target: FontTarget, cx: &App) -> SharedString {
-    if let Some(fonts) = cx.try_global::<Fonts>() {
-        resolve_family(
-            &fonts.preferences,
-            &fonts.system_ui,
-            &fonts.system_mono,
-            target,
-        )
-    } else {
-        let theme = Theme::global(cx);
-        match target {
-            FontTarget::Unified | FontTarget::Ui => theme.font_family.clone(),
-            FontTarget::Terminal | FontTarget::File => theme.mono_font_family.clone(),
-        }
-    }
-}
-
-/// Editable and Markdown text must use the same family for wrapping and paint.
-/// On macOS the pinned Kit's per-character wrapper undermeasures CoreText's
-/// contextual `.SystemUIFont` runs. Keep the existing Markdown compatibility
-/// family for this virtual default; explicit installed font choices are retained.
-pub fn reading_family(cx: &App) -> SharedString {
-    let family = family(FontTarget::Ui, cx);
-    if cfg!(target_os = "macos") && family.as_ref() == ".SystemUIFont" {
-        super::typography::MARKDOWN_FONT_FAMILY.into()
+/// The family reading/editing text must use for an already resolved preference.
+/// Only the virtual system default is substituted; explicit choices are kept.
+pub fn reading_family_for(family: &str) -> &str {
+    if cfg!(target_os = "macos") && family == SYSTEM_UI_DEFAULT {
+        MACOS_READING_FAMILY
     } else {
         family
     }
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_virtual_system_default_is_substituted() {
+        for explicit in ["Menlo", ".SF NS Text", "JetBrains Mono"] {
+            assert_eq!(
+                reading_family_for(explicit),
+                explicit,
+                "explicit families must be kept"
+            );
+        }
+        if cfg!(target_os = "macos") {
+            assert_eq!(reading_family_for(SYSTEM_UI_DEFAULT), MACOS_READING_FAMILY);
+        } else {
+            assert_eq!(reading_family_for(SYSTEM_UI_DEFAULT), SYSTEM_UI_DEFAULT);
+        }
+    }
+
+    #[test]
+    fn substitutions_name_installed_families_not_paths() {
+        assert_eq!(SYSTEM_UI_DEFAULT, ".SystemUIFont");
+        assert_eq!(MACOS_READING_FAMILY, "Helvetica Neue");
+        assert!(!MACOS_READING_FAMILY.starts_with('.'));
+    }
+
+    #[test]
+    fn domain_preferences_stay_the_single_resolution_owner() {
+        let mut preferences = FontPreferences::default();
+        preferences.set(FontTarget::Ui, Some("Inter".to_owned()));
+        assert_eq!(preferences.resolve(FontTarget::Ui), Some("Inter"));
+        assert_eq!(reading_family_for("Inter"), "Inter");
+    }
+}

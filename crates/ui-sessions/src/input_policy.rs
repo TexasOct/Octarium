@@ -4,52 +4,30 @@ use octarium_api::{commands::PromptMode, snapshots::InputCapabilities};
 use octarium_domain::{RuntimeState, session::DraftMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Delivery {
-    pub(crate) slot: DraftMode,
+pub struct Delivery {
+    pub slot: DraftMode,
     /// Implemented operation; original request ownership is still Backend's.
-    pub(crate) mode: Option<PromptMode>,
-    pub(crate) sendable: bool,
+    pub mode: Option<PromptMode>,
+    pub sendable: bool,
 }
 
-pub(crate) fn resolve(
+pub fn resolve(
     state: &RuntimeState,
     requested: DraftMode,
     capabilities: Option<InputCapabilities>,
     pending_follow_up: bool,
     blocked: bool,
 ) -> Delivery {
-    let active = state.blocks_archive() && !matches!(state, RuntimeState::Starting);
-    let capabilities = capabilities.unwrap_or_default();
-    let slot = if pending_follow_up && capabilities.queue_follow_up {
-        DraftMode::FollowUp
-    } else if !active {
-        DraftMode::Prompt
-    } else {
-        match requested {
-            DraftMode::FollowUp if capabilities.queue_follow_up => DraftMode::FollowUp,
-            DraftMode::Steer if capabilities.queue_steering => DraftMode::Steer,
-            _ if capabilities.queue_follow_up => DraftMode::FollowUp,
-            _ if capabilities.queue_steering => DraftMode::Steer,
-            _ => DraftMode::Prompt,
-        }
-    };
-    let mode = if active && slot == DraftMode::Prompt {
-        None
-    } else {
-        Some(match slot {
-            DraftMode::Prompt => PromptMode::Prompt,
-            DraftMode::Steer => PromptMode::Steer,
-            DraftMode::FollowUp => PromptMode::FollowUp,
-        })
-    };
+    let delivery =
+        octarium_api::session_delivery(state, requested, capabilities, pending_follow_up, blocked);
     Delivery {
-        slot,
-        mode,
-        sendable: mode.is_some() && !blocked && !matches!(state, RuntimeState::Stopping),
+        slot: delivery.slot(),
+        mode: delivery.mode(),
+        sendable: delivery.sendable(),
     }
 }
 
-pub(crate) fn input_error_message(
+pub fn input_error_message(
     error: octarium_domain::session::prompt::PromptInputError,
 ) -> crate::i18n::message::MessageId {
     use octarium_domain::session::prompt::PromptInputError;

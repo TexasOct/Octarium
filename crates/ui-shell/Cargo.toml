@@ -2,11 +2,3 @@
 edition.workspace = true
 name              = "octarium-ui-shell"
 version.workspace = true
-
-[dependencies]
-gpui-kit.workspace         = true
-octarium-component.workspace = true
-octarium-ui-theme.workspace  = true
-
-[dev-dependencies]
-gpui-kit = { workspace = true, features = ["test-support"] }

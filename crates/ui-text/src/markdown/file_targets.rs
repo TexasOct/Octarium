@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use gpui_kit::{App, SharedString, Window};
+use nsh_core::element::SharedString;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileTarget {
@@ -10,17 +10,15 @@ pub struct FileTarget {
     pub column: Option<usize>,
 }
 
-pub type FileOpenSink = Arc<dyn Fn(&FileTarget, &mut Window, &mut App) -> bool + Send + Sync>;
+pub type FileOpenSink = Arc<dyn Fn(&FileTarget) -> bool + Send + Sync>;
 
-pub type AnchorOpenSink = Arc<dyn Fn(&str, &mut App) -> bool + Send + Sync>;
+pub type AnchorOpenSink = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 #[derive(Clone)]
 pub struct FileOpenHost {
     pub label: SharedString,
     pub open: FileOpenSink,
     pub anchor: Option<AnchorOpenSink>,
-    /// Background-only reader; absent hosts retain literal image source.
-    pub images: Option<crate::image::ImageLoader>,
 }
 
 pub fn parse_file_target(target: &str) -> Option<FileTarget> {

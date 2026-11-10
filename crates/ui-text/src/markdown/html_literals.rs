@@ -1,35 +1,11 @@
-//! Source-mapped inline HTML fallback for affected Markdown blocks only.
-//!
-//! mdast retains HTML delimiters before Base groups formatting tags. This
-//! adapter projects those blocks through public StyledText and TextSelection
-//! APIs. The original document and each leaf's source positions stay intact.
+//! Toolkit-free literal HTML fallback, decoded byte maps and native block adaptation.
 use std::{
-    cell::Cell,
     ops::Range,
-    rc::Rc,
     sync::{Arc, OnceLock},
 };
 
-use gpui_kit::{
-    App, Bounds, Context, Element, ElementId, Entity, FocusHandle, FontStyle, FontWeight,
-    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StrikethroughStyle, Styled as _, StyledText, TestSupportExt as _, TextLayout, Window,
-    base::{
-        MarkdownNode, MarkdownParseContext, SelectionFormat, TextSelectionHandle,
-        TextSelectionRegistration, TextSelectionRun, markdown_ast::Node,
-    },
-    div, fill, px, rems,
-};
-
-use crate::theme;
-
-#[cfg(test)]
-#[path = "html_literals/tests.rs"]
-mod tests;
-
-pub(super) const NAME: &str = "octarium-html-literals";
+use ::markdown::mdast::Node;
+use nsh_core::element::SharedString;
 
 type ReferenceLookup = dyn Fn(&str) -> Option<SharedString> + Send + Sync;
 
@@ -124,12 +100,12 @@ pub(super) struct LiteralBlock {
     syntax: Vec<SourcePiece>,
     runs: Vec<Run>,
     heading: Option<u8>,
-    pub(super) observed: Option<(String, String)>,
     references: ReferenceTargets,
 }
 
 impl LiteralBlock {
-    fn source_range(&self, selected: Range<usize>) -> Option<Range<usize>> {
+    pub(crate) fn source_range(&self, selected: Range<usize>) -> Option<Range<usize>> {
+        self.text.get(selected.clone())?;
         if selected == (0..self.text.len()) {
             return Some(0..self.source.len());
         }
@@ -338,7 +314,7 @@ fn incomplete_tag(text: &str) -> bool {
 
 pub(super) fn parse(
     node: &Node,
-    cx: &MarkdownParseContext<'_>,
+    cx: &super::SourceContext<'_>,
     references: &ReferenceTargets,
 ) -> Option<LiteralBlock> {
     let heading = match node {
@@ -390,442 +366,63 @@ pub(super) fn parse(
         syntax: projection.syntax,
         runs: projection.runs,
         heading,
-        observed: None,
         references: references.clone(),
     })
 }
 
-struct SelectionState {
-    block: LiteralBlock,
-    format: SelectionFormat,
-    handle: TextSelectionHandle,
-    focus: FocusHandle,
-    geometry: Option<(TextLayout, Bounds<Pixels>)>,
-    link_down: Rc<Cell<Option<LinkPress>>>,
-}
-
-#[derive(Clone, Copy)]
-struct LinkPress {
-    position: Point<Pixels>,
-    button: MouseButton,
-    index: usize,
-}
-
-impl SelectionState {
-    fn new(
-        block: LiteralBlock,
-        format: SelectionFormat,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let focus = cx.focus_handle();
-        let handle = Self::new_handle(&block.source, &focus, window, cx);
-        Self {
-            block,
-            format,
-            handle,
-            focus,
-            geometry: None,
-            link_down: Rc::default(),
-        }
-    }
-
-    fn new_handle(
-        source: &str,
-        focus: &FocusHandle,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> TextSelectionHandle {
-        let handle = TextSelectionHandle::new(source.to_owned(), cx);
-        let participant = handle.entity_id();
-        let participant_focus = focus.clone();
-        handle.focus_with(move |window, cx| participant_focus.focus(window, cx), cx);
-        handle.refresh_window_on_change(window, cx).detach();
-        let owner = cx.entity().downgrade();
-        handle.copy_with(
-            move |cx| {
-                let Some(owner) = owner.upgrade() else {
-                    return String::new();
-                };
-                let (block, handle, geometry, format) = owner.read_with(cx, |state, _| {
-                    (
-                        state.block.clone(),
-                        state.handle.clone(),
-                        state.geometry.clone(),
-                        state.format,
-                    )
-                });
-                // A replaced source retires this participant's lease. An old
-                // frame may still hold its handle until the frame sweep.
-                if handle.entity_id() != participant {
-                    return String::new();
-                }
-                if handle.has_local_selection(cx) {
-                    return if format == SelectionFormat::Plain {
-                        block.text.to_string()
-                    } else {
-                        block.source.to_string()
+impl LiteralBlock {
+    pub(super) fn native_block(&self) -> nsh_base::text_view::Block {
+        let content = self
+            .runs
+            .iter()
+            .map(|run| {
+                let mut inline =
+                    nsh_base::text_view::Inline::text(self.text[run.display.clone()].to_owned());
+                if run.marks.code {
+                    inline = nsh_base::text_view::Inline::Code {
+                        code: self.text[run.display.clone()].to_owned(),
                     };
                 }
-                let Some((layout, bounds)) = geometry else {
-                    return String::new();
-                };
-                let selected = handle.update_runs(
-                    &[TextSelectionRun::new(block.text.clone(), layout, bounds)],
-                    cx,
-                );
-                let selected = selected.ranges().first().cloned().flatten();
-                if format == SelectionFormat::Plain {
-                    selected
-                        .and_then(|range| block.text.get(range).map(str::to_owned))
-                        .unwrap_or_default()
-                } else {
-                    selected
-                        .and_then(|range| block.source_range(range))
-                        .and_then(|range| block.source.get(range).map(str::to_owned))
-                        .unwrap_or_default()
+                if run.marks.strong {
+                    inline = nsh_base::text_view::Inline::Strong {
+                        content: vec![inline],
+                    };
                 }
-            },
-            cx,
-        );
-        handle
-    }
-}
-
-pub(super) fn render(
-    node: &MarkdownNode,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    format: SelectionFormat,
-    typography: theme::TypeToken,
-) -> impl IntoElement + use<> {
-    render_with_file_host(node, tokens, mono, format, typography, None)
-}
-
-pub(super) fn render_with_file_host(
-    node: &MarkdownNode,
-    tokens: &theme::MaterialTokens,
-    mono: SharedString,
-    format: SelectionFormat,
-    typography: theme::TypeToken,
-    file_host: Option<super::FileOpenHost>,
-) -> impl IntoElement + use<> {
-    #[cfg(test)]
-    super::BLOCK_RENDER_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Flow {
-        id: format!(
-            "html-literals-{}",
-            node.source_range().map_or(0, |range| range.start)
-        ),
-        block: node
-            .data::<LiteralBlock>()
-            .expect("HTML literal parser data")
-            .clone(),
-        tokens: *tokens,
-        typography,
-        mono,
-        format,
-        file_host,
-    }
-}
-
-#[derive(IntoElement)]
-struct Flow {
-    id: String,
-    block: LiteralBlock,
-    tokens: theme::MaterialTokens,
-    typography: theme::TypeToken,
-    mono: SharedString,
-    format: SelectionFormat,
-    file_host: Option<super::FileOpenHost>,
-}
-
-impl RenderOnce for Flow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let block = self.block.clone();
-        let state = window.use_keyed_state(format!("{}-selection", self.id), cx, |window, cx| {
-            SelectionState::new(block, self.format, window, cx)
-        });
-        let focus = state.update(cx, |state, cx| {
-            if state.block.source != self.block.source {
-                state.geometry = None;
-                state.link_down.set(None);
-                state.handle =
-                    SelectionState::new_handle(&self.block.source, &state.focus, window, cx);
-            }
-            state.block = self.block.clone();
-            state.format = self.format;
-            state.focus.clone()
-        });
-        let highlights = self.block.runs.iter().map(|run| {
-            (
-                run.display.clone(),
-                HighlightStyle {
-                    color: run
-                        .marks
-                        .link
-                        .as_ref()
-                        .and_then(|link| self.block.references.target(link))
-                        .map(|_| self.tokens.primary),
-                    font_weight: run.marks.strong.then_some(FontWeight::BOLD),
-                    font_style: run.marks.emphasis.then_some(FontStyle::Italic),
-                    strikethrough: run.marks.strike.then_some(StrikethroughStyle {
-                        thickness: px(1.),
-                        color: None,
-                    }),
-                    background_color: run.marks.code.then_some(self.tokens.surface_container_low),
-                    ..Default::default()
-                },
-            )
-        });
-        let families = self
-            .block
-            .runs
-            .iter()
-            .filter(|run| run.marks.code)
-            .map(|run| (run.display.clone(), self.mono.clone()));
-        let styled = StyledText::new(self.block.text.clone())
-            .with_highlights(highlights)
-            .with_font_family_overrides(families);
-        let observed = self.block.observed.as_ref();
-        // Observed headings keep their established block selector. The parent
-        // document's id remains in the current element scope.
-        let mut scope = div()
-            .id(observed.map_or_else(|| self.id.clone(), |(id, _)| id.clone()))
-            .test_support()
-            .min_w_0()
-            .w_full()
-            .track_focus(&focus)
-            .key_context("TextView")
-            .capture_action(super::copy_selection);
-        if let Some((_, label)) = observed {
-            scope = scope.aria_label(label.clone());
-        }
-        if let Some(depth) = self.block.heading {
-            let heading = super::heading_typography(self.typography, depth);
-            let weight = match depth {
-                1 => FontWeight::BOLD,
-                2..=5 => FontWeight::SEMIBOLD,
-                _ => FontWeight::MEDIUM,
-            };
-            scope = scope
-                .font_weight(weight)
-                .pb(rems(0.3))
-                .text_size(heading.size)
-                .line_height(heading.line_height);
-        }
-        scope.child(MappedText {
-            styled,
-            state,
-            block: self.block,
-            color: self.tokens.primary.alpha(0.22),
-            file_host: self.file_host,
-        })
-    }
-}
-
-struct MappedText {
-    styled: StyledText,
-    state: Entity<SelectionState>,
-    block: LiteralBlock,
-    color: gpui_kit::Hsla,
-    file_host: Option<super::FileOpenHost>,
-}
-
-impl IntoElement for MappedText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl Element for MappedText {
-    type RequestLayoutState = ();
-    type PrepaintState = Hitbox;
-    fn id(&self) -> Option<ElementId> {
-        Some("mapped-html-text".into())
-    }
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-    fn request_layout(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        self.styled.request_layout(id, inspector, window, cx)
-    }
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Hitbox {
-        self.styled
-            .prepaint(id, inspector, bounds, &mut (), window, cx);
-        #[cfg(test)]
-        super::text_layout::record(super::text_layout::TextRoot {
-            content_width: bounds.size.width,
-            rem_size: window.rem_size(),
-            text_style: window.text_style(),
-        });
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let layout = self.styled.layout().clone();
-        let handle = self.state.update(cx, |state, _| {
-            state.geometry = Some((layout, bounds));
-            state.handle.clone()
-        });
-        handle.register(
-            TextSelectionRegistration::new(hitbox.clone(), bounds)
-                .with_text_bounds(vec![bounds])
-                .with_rendered_element(&handle, window, cx),
-            window,
-            cx,
-        );
-        hitbox
-    }
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        hitbox: &mut Hitbox,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let (handle, down) = self.state.read_with(cx, |state, _| {
-            (state.handle.clone(), state.link_down.clone())
-        });
-        let layout = self.styled.layout().clone();
-        let selected = handle.update_runs(
-            &[TextSelectionRun::new(
-                self.block.text.clone(),
-                layout.clone(),
-                bounds,
-            )],
-            cx,
-        );
-        // Opaque inline-code backgrounds belong below selection, glyphs above.
-        // StyledText::paint combines both passes and would hide selected code.
-        layout
-            .paint_background(window, cx)
-            .expect("prepainted Markdown background");
-        for range in selected.ranges().iter().flatten() {
-            paint_selection(&layout, range.clone(), self.color, window);
-        }
-        layout
-            .paint_foreground(window, cx)
-            .expect("prepainted Markdown foreground");
-        #[cfg(test)]
-        tests::record(
-            self.state.clone(),
-            self.block.clone(),
-            layout.clone(),
-            bounds,
-        );
-        let links: Vec<_> = self
-            .block
-            .runs
-            .iter()
-            .filter_map(|run| {
-                run.marks
+                if run.marks.emphasis {
+                    inline = nsh_base::text_view::Inline::Emphasis {
+                        content: vec![inline],
+                    };
+                }
+                if run.marks.strike {
+                    inline = nsh_base::text_view::Inline::Strikethrough {
+                        content: vec![inline],
+                    };
+                }
+                if let Some(url) = run
+                    .marks
                     .link
-                    .clone()
-                    .map(|link| (run.display.clone(), link))
+                    .as_ref()
+                    .and_then(|link| self.references.target(link))
+                {
+                    inline = nsh_base::text_view::Inline::Link {
+                        url: url.to_string(),
+                        title: None,
+                        content: vec![inline],
+                    };
+                }
+                inline
             })
             .collect();
-        let link_layout = layout.clone();
-        let link_hitbox = hitbox.clone();
-        let references = self.block.references.clone();
-        let link_down = down.clone();
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-            if phase.bubble()
-                && link_hitbox.is_hovered(window)
-                && matches!(event.button, MouseButton::Left | MouseButton::Middle)
-                && let Ok(index) = link_layout.index_for_position(event.position)
-            {
-                link_down.set(Some(LinkPress {
-                    position: event.position,
-                    button: event.button,
-                    index,
-                }));
-            }
-        });
-        let link_hitbox = hitbox.clone();
-        let file_host = self.file_host.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.bubble() {
-                return;
-            }
-            let Some(LinkPress {
-                position,
-                button,
-                index,
-            }) = down.take()
-            else {
-                return;
-            };
-            if button != event.button
-                || !link_hitbox.is_hovered(window)
-                || (position.x - event.position.x).abs() > px(3.)
-                || (position.y - event.position.y).abs() > px(3.)
-            {
-                return;
-            }
-            let Ok(end) = layout.index_for_position(event.position) else {
-                return;
-            };
-            if let Some((_, link)) = links
-                .iter()
-                .find(|(range, _)| range.contains(&index) && range.contains(&end))
-                && let Some(target) = references.target(link)
-            {
-                super::activate_target_with_file_host(&target, file_host.clone(), window, cx);
-            }
-        });
+        match self.heading {
+            Some(level) => nsh_base::text_view::Block::Heading {
+                level,
+                content,
+                anchor: None,
+            },
+            None => nsh_base::text_view::Block::paragraph(content),
+        }
     }
 }
 
-fn paint_selection(
-    layout: &TextLayout,
-    selected: Range<usize>,
-    color: gpui_kit::Hsla,
-    window: &mut Window,
-) {
-    let (Some(start), Some(end)) = (
-        layout.position_for_index(selected.start),
-        layout.position_for_index(selected.end),
-    ) else {
-        return;
-    };
-    let line_height = layout.line_height();
-    let mut top = start.y;
-    while top <= end.y {
-        let left = if top == start.y {
-            start.x
-        } else {
-            layout.bounds().left()
-        };
-        let right = if top == end.y {
-            end.x
-        } else {
-            layout.bounds().right()
-        };
-        if right > left {
-            window.paint_quad(fill(
-                Bounds::from_corners(Point::new(left, top), Point::new(right, top + line_height)),
-                color,
-            ));
-        }
-        if line_height <= Pixels::ZERO {
-            break;
-        }
-        top += line_height;
-    }
-}
+#[cfg(test)]
+mod tests;

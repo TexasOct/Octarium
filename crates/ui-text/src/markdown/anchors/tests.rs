@@ -1,8 +1,6 @@
 //! Fragment decoding and heading destinations behind anchor jumps.
 use super::{decode_fragment, destinations};
 
-mod rendered;
-
 #[test]
 fn fragments_decode_once_with_strict_utf8_and_percent_validation() {
     assert_eq!(

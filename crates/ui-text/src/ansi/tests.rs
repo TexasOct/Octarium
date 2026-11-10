@@ -59,8 +59,8 @@ fn ansi_colors_and_dim_text_remain_readable_on_dark_and_light_surfaces() {
     }
 }
 
-fn test_contrast(a: gpui_kit::Rgba, b: gpui_kit::Rgba) -> f64 {
-    let luminance = |color: gpui_kit::Rgba| {
+fn test_contrast(a: nsh_core::color::Rgba, b: nsh_core::color::Rgba) -> f64 {
+    let luminance = |color: nsh_core::color::Rgba| {
         let linear = |v: f32| {
             let v = f64::from(v);
             if v <= 0.04045 {

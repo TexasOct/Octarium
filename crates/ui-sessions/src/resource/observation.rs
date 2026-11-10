@@ -7,7 +7,7 @@ use octarium_api::{
 use super::SessionResource;
 
 #[derive(Debug)]
-pub(crate) struct TypedObservation {
+pub struct TypedObservation {
     pub lease: Option<RuntimeLease>,
     pub opening_incarnation: Option<u64>,
     pub extension_version: Option<ExtensionRequestVersion>,
@@ -15,11 +15,11 @@ pub(crate) struct TypedObservation {
 }
 
 impl SessionResource {
-    pub(crate) fn typed_observation(&self) -> Option<&TypedObservation> {
+    pub fn typed_observation(&self) -> Option<&TypedObservation> {
         self.typed_observation.as_ref()
     }
 
-    pub(crate) fn adopt_typed_observation(
+    pub fn adopt_typed_observation(
         &mut self,
         cursor: EventCursor,
         snapshot: impl Into<std::sync::Arc<SessionSnapshot>>,

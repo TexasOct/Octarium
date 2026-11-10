@@ -4,14 +4,4 @@ name              = "octarium-ui-workspace"
 version.workspace = true
 
 [dependencies]
-gpui-kit.workspace            = true
-octarium-component.workspace    = true
-octarium-domain.workspace       = true
-octarium-i18n.workspace         = true
-octarium-ui-framework.workspace = true
-octarium-ui-theme.workspace     = true
-serde_json.workspace          = true
-
-[dev-dependencies]
-gpui-kit           = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
+octarium-domain.workspace = true

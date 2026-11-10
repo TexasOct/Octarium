@@ -22,10 +22,10 @@ application/Backend owners.
 
 | Responsibility | Current source | Contract routing |
 | --- | --- | --- |
-| Retained slots, label/title hydration and supplied center tabs | [view.rs](src/view.rs) | [UI ownership and presentation](../../docs/spec/ui/ui-module-guidelines.md), [window placement](../../docs/spec/ui/gpui-window-chrome.md) |
-| Drawer choice, host Subagents content and emitted shell actions | [view.rs](src/view.rs) | [Window chrome](../../docs/spec/ui/gpui-window-chrome.md), [Subagents host semantics](../../docs/spec/sessions/subagent-observation-contract.md) |
-| Live resizable columns, divider state and preference adoption/projection | [view.rs](src/view.rs), [geometry.rs](src/geometry.rs) | [Shell drawer widths](../../docs/spec/ui/gpui-window-chrome.md), [preference persistence ownership](../../docs/spec/workspace/client-preference-persistence-contract.md) |
-| Platform window options, traffic-light clearance, titlebar spacer and native controls | [chrome.rs](src/chrome.rs) | [GPUI window chrome](../../docs/spec/ui/gpui-window-chrome.md) |
+| Retained slots, label/title hydration and supplied center tabs | [view.rs](src/view.rs) | [UI ownership and presentation](../../docs/spec/ui/ui-module-guidelines.md), [window placement](../../.archive/gpui-widget-kit/window-chrome.md) |
+| Drawer choice, host Subagents content and emitted shell actions | [view.rs](src/view.rs) | [Window chrome](../../.archive/gpui-widget-kit/window-chrome.md), [Subagents host semantics](../../docs/spec/sessions/subagent-observation-contract.md) |
+| Live resizable columns, divider state and preference adoption/projection | [view.rs](src/view.rs), [geometry.rs](src/geometry.rs) | [Shell drawer widths](../../.archive/gpui-widget-kit/window-chrome.md), [preference persistence ownership](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| Platform window options, traffic-light clearance, titlebar spacer and native controls | [chrome.rs](src/chrome.rs) | [GPUI window chrome](../../.archive/gpui-widget-kit/window-chrome.md) |
 | Ordered notice storage, severity, duplicate suppression and dismissal | [notices.rs](src/notices.rs), [view.rs](src/view.rs) | [Floating notice presentation](../../docs/spec/ui/ui-module-guidelines.md) |
 
 `ShellView::set_workspace_context_visible(false)` omits workspace breadcrumbs,
@@ -84,7 +84,7 @@ cargo test -p octarium-ui-shell --all-targets --locked --offline -- --test-threa
 ```
 
 For platform chrome changes also follow the native checks in the
-[chrome contract](../../docs/spec/ui/gpui-window-chrome.md). Virtual geometry and
+[chrome contract](../../.archive/gpui-widget-kit/window-chrome.md). Virtual geometry and
 current-platform option tests do not prove another OS build, native dragging,
 traffic-light interaction or compositor output.
 

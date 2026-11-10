@@ -11,7 +11,7 @@ use octarium_domain::session::subagents::{
 };
 
 #[derive(Clone, Debug)]
-pub(super) struct Row {
+pub struct Row {
     pub key: String,
     pub run: String,
     pub child: Option<String>,
@@ -28,7 +28,7 @@ pub(super) struct Row {
     pub elapsed: Option<std::time::Duration>,
 }
 
-fn folded_step(node: &SubagentNode) -> Option<&SubagentNode> {
+pub fn folded_step(node: &SubagentNode) -> Option<&SubagentNode> {
     if let [child] = node.children.as_slice()
         && child.kind == SubagentNodeKind::Step
         && child.label == node.label
@@ -42,10 +42,10 @@ fn folded_step(node: &SubagentNode) -> Option<&SubagentNode> {
         None
     }
 }
-fn children(node: &SubagentNode) -> &[SubagentNode] {
+pub fn children(node: &SubagentNode) -> &[SubagentNode] {
     folded_step(node).map_or(&node.children, |step| &step.children)
 }
-fn activity(node: &SubagentNode) -> Option<SubagentActivity> {
+pub fn activity(node: &SubagentNode) -> Option<SubagentActivity> {
     let child = folded_step(node).and_then(|step| step.activity.clone());
     match (node.activity.clone(), child) {
         (Some(mut parent), Some(child)) => {
@@ -63,11 +63,11 @@ fn activity(node: &SubagentNode) -> Option<SubagentActivity> {
     }
 }
 
-pub(super) fn rows(snapshot: &SubagentSnapshot, collapsed: &HashSet<String>) -> Vec<Row> {
+pub fn rows(snapshot: &SubagentSnapshot, collapsed: &HashSet<String>) -> Vec<Row> {
     legacy_rows(snapshot, collapsed, false)
 }
 
-fn legacy_rows(
+pub fn legacy_rows(
     snapshot: &SubagentSnapshot,
     collapsed: &HashSet<String>,
     full_tree: bool,
@@ -128,7 +128,7 @@ fn legacy_rows(
 
 /// The full tree owns inventory. Only exact, currently advertised links grant
 /// companion detail; foreground captures absent from that tree may be appended.
-pub(super) fn inventory_rows(
+pub fn inventory_rows(
     inventory: Option<&SubagentSnapshot>,
     observed: Option<&ObservationSnapshot>,
     collapsed: &HashSet<String>,
@@ -136,11 +136,11 @@ pub(super) fn inventory_rows(
     inventory_rows_with_tree(inventory, observed, collapsed, false)
 }
 
-pub(super) fn independent(snapshot: Option<&ObservationSnapshot>) -> bool {
+pub fn independent(snapshot: Option<&ObservationSnapshot>) -> bool {
     snapshot.is_some_and(|s| s.inventory_mode.as_deref() == Some("independent-companion"))
 }
 
-pub(super) fn inventory_rows_with_tree(
+pub fn inventory_rows_with_tree(
     inventory: Option<&SubagentSnapshot>,
     observed: Option<&ObservationSnapshot>,
     collapsed: &HashSet<String>,
@@ -248,14 +248,11 @@ pub(super) fn inventory_rows_with_tree(
     result
 }
 
-pub(super) fn observed_rows(
-    snapshot: &ObservationSnapshot,
-    collapsed: &HashSet<String>,
-) -> Vec<Row> {
+pub fn observed_rows(snapshot: &ObservationSnapshot, collapsed: &HashSet<String>) -> Vec<Row> {
     observation_rows(snapshot, collapsed, false)
 }
 
-fn observation_rows(
+pub fn observation_rows(
     snapshot: &ObservationSnapshot,
     collapsed: &HashSet<String>,
     full_tree: bool,
@@ -339,7 +336,7 @@ fn observation_rows(
 /// One child conversation is one card: a producer that reconnects reports the
 /// same `run_id` under a new capture node id, so the freshest connection
 /// replaces the stale one instead of repeating the child.
-fn presented_captures(roots: &[ObservationNode]) -> Vec<&ObservationNode> {
+pub fn presented_captures(roots: &[ObservationNode]) -> Vec<&ObservationNode> {
     fn rank(node: &ObservationNode) -> u8 {
         match node.freshness {
             Some(ObservationFreshness::Live) => 3,
@@ -364,7 +361,7 @@ fn presented_captures(roots: &[ObservationNode]) -> Vec<&ObservationNode> {
     kept
 }
 
-pub(super) fn adapt_inspection(inspection: &ObservationInspection) -> SubagentInspection {
+pub fn adapt_inspection(inspection: &ObservationInspection) -> SubagentInspection {
     use octarium_domain::session::subagents::{InspectionTruncated, SubagentInspectReply};
     let reply = &inspection.reply;
     SubagentInspection {
@@ -395,7 +392,7 @@ pub(super) fn adapt_inspection(inspection: &ObservationInspection) -> SubagentIn
     }
 }
 
-pub(super) fn saved_inspection(
+pub fn saved_inspection(
     detail: &octarium_domain::session::subagents::observation::ObservationSavedDetail,
     target: ObservationTarget,
 ) -> ObservationInspection {
@@ -449,10 +446,7 @@ pub(super) fn saved_inspection(
     }
 }
 
-pub(super) fn observation_source(
-    inspection: &ObservationInspection,
-    tab: DetailTab,
-) -> Option<String> {
+pub fn observation_source(inspection: &ObservationInspection, tab: DetailTab) -> Option<String> {
     // An explicit plugin reply describes status only; its preview blocks never
     // stand in for this child's transcript. Unmarked legacy replies keep the
     // documented literal fallback.
@@ -496,7 +490,7 @@ pub(super) fn observation_source(
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum DetailTab {
+pub enum DetailTab {
     #[default]
     Task,
     Transcript,
@@ -506,13 +500,13 @@ pub(super) enum DetailTab {
 /// Count executions with no nested execution in the complete inventory. Host
 /// evidence below an agent does not turn that agent into a structural wrapper.
 /// Workflow/run containers and host evidence are not additional task entries.
-pub(super) fn task_count(rows: &[Row]) -> usize {
+pub fn task_count(rows: &[Row]) -> usize {
     (0..rows.len())
         .filter(|index| is_task_card(rows, *index))
         .count()
 }
 
-fn is_task_card(rows: &[Row], index: usize) -> bool {
+pub fn is_task_card(rows: &[Row], index: usize) -> bool {
     let row = &rows[index];
     matches!(
         row.kind,
@@ -531,7 +525,7 @@ fn is_task_card(rows: &[Row], index: usize) -> bool {
 
 /// Default task cards omit structural containers; the full tree keeps every
 /// original key, target and host record available for inspection.
-pub(super) fn task_rows(rows: Vec<Row>) -> Vec<Row> {
+pub fn task_rows(rows: Vec<Row>) -> Vec<Row> {
     let visible = (0..rows.len())
         .map(|index| is_task_card(&rows, index))
         .collect::<Vec<_>>();
@@ -546,7 +540,7 @@ pub(super) fn task_rows(rows: Vec<Row>) -> Vec<Row> {
         .collect()
 }
 
-fn finished_elapsed(
+pub fn finished_elapsed(
     state: SubagentState,
     start: Option<f64>,
     end: Option<f64>,
@@ -569,14 +563,14 @@ fn finished_elapsed(
 /// Last recorded facts from the exact child's active ancestry, not live runtime
 /// settings. Missing history never inherits the parent session's settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ChildObservables {
+pub struct ChildObservables {
     pub model: Option<String>,
     pub provider: Option<String>,
     pub thinking: Option<String>,
     pub context_tokens: Option<u64>,
 }
 
-pub(super) fn child_observables(inspection: &SubagentInspection) -> ChildObservables {
+pub fn child_observables(inspection: &SubagentInspection) -> ChildObservables {
     use octarium_domain::{
         HistoryApplyMode,
         session::{history::SessionEntryKind, message::MessageRole, projection::ConversationState},
@@ -621,7 +615,7 @@ pub(super) fn child_observables(inspection: &SubagentInspection) -> ChildObserva
     }
 }
 
-pub(super) fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<String> {
+pub fn source(inspection: &SubagentInspection, tab: DetailTab) -> Option<String> {
     match tab {
         DetailTab::Task => inspection.reply.task.clone().or_else(|| {
             use octarium_domain::session::{history::SessionEntryKind, message::MessageRole};

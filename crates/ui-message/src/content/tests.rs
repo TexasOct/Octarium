@@ -174,7 +174,7 @@ fn image(mime_type: Option<&str>, data: Option<&str>) -> ContentBlock {
 
 #[test]
 fn oversized_wire_image_is_not_decoded_into_another_large_buffer() {
-    let data = "A".repeat(crate::image_memory::MAX_ENCODED.div_ceil(3) * 4 + 4);
+    let data = "A".repeat(super::MAX_ENCODED_IMAGE.div_ceil(3) * 4 + 4);
     assert!(super::decode_image(Some("image/png"), &data).is_none());
 }
 
@@ -188,13 +188,13 @@ fn image_payload_prepares_bytes_and_keeps_the_placeholder_when_unusable() {
     // collapsed preview, the accessible label and Copy keep their wording.
     assert_eq!(contents[0].text.as_ref(), "[image: image/png]");
     let prepared = contents[0].image_payload().expect("prepared image");
-    assert_eq!(prepared.format(), gpui_kit::ImageFormat::Png);
+    assert_eq!(prepared.format(), super::PreparedImageFormat::Png);
     assert_eq!(&prepared.bytes()[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(super::image_decodes(), decoded + 1);
     assert!(contents[0].has_surface());
 
     // Absent data never reaches the decoder; malformed base64 and a format
-    // GPUI cannot read keep the same text placeholder as before this change.
+    // the native reader cannot read keep the same text placeholder.
     let absent = Content::blocks(&[image(Some("image/png"), None)], false);
     assert_eq!(super::image_decodes(), decoded + 1);
     for (mime_type, data, placeholder) in [

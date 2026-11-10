@@ -5,17 +5,20 @@ pub enum NoticeKind {
     Info,
 }
 
-/// One dismissible shell toast.
+/// One dismissible shell toast. `id` is monotonic per state, so a renderer keys
+/// rows by it instead of by message text.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ShellNotice {
+pub struct ShellNotice {
     pub id: u64,
     pub kind: NoticeKind,
     pub message: String,
 }
 
+/// Toast stack. Deduplicates by `(kind, message)` so a retry loop cannot bury
+/// the window in copies; dismissal is by exact id.
 #[derive(Default)]
-pub(crate) struct ShellState {
-    pub(crate) notices: Vec<ShellNotice>,
+pub struct ShellState {
+    pub notices: Vec<ShellNotice>,
     notice_seq: u64,
 }
 impl ShellState {

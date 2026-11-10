@@ -4,14 +4,14 @@ use octarium_domain::session::subagents::{
     observation::{ObservationNode, ObservationTarget},
 };
 
-use super::{AppContext, ClosePhase, CommandFeedback, Instant, SessionController, SessionId};
+use super::{ClosePhase, CommandFeedback, Instant, SessionController, SessionId};
+use crate::host::{SessionHost, SessionResourceHandle};
 
 pub type SubagentInspectionSink = std::rc::Rc<
     dyn Fn(
         &SessionId,
         &SubagentInspectionTarget,
         usize,
-        &mut gpui_kit::App,
     ) -> Result<SubagentInspectionRequest, CommandFeedback>,
 >;
 
@@ -28,31 +28,30 @@ pub(super) struct PendingInspection {
     pub(super) state: InspectionDispatchState,
 }
 
-impl SessionController {
+impl<H: SessionHost + 'static + 'static> SessionController<H> {
     pub(crate) fn inspection_sink(
         controller: std::rc::Weak<std::cell::RefCell<Self>>,
     ) -> SubagentInspectionSink {
-        std::rc::Rc::new(move |id, target, lines, cx| {
+        std::rc::Rc::new(move |id, target, lines| {
             let controller = controller.upgrade().ok_or(CommandFeedback::NotOpen)?;
             controller
                 .try_borrow_mut()
                 .map_err(|_| CommandFeedback::Busy)?
-                .begin_subagent_inspection(id, target, lines, cx)
+                .begin_subagent_inspection(id, target, lines)
         })
     }
 
-    pub(crate) fn begin_subagent_inspection<C: AppContext>(
+    pub(crate) fn begin_subagent_inspection(
         &mut self,
         id: &SessionId,
         target: &SubagentInspectionTarget,
         lines: usize,
-        cx: &mut C,
     ) -> Result<SubagentInspectionRequest, CommandFeedback> {
         self.backend_authority
             .as_ref()
             .ok_or(CommandFeedback::Disconnected)?;
         let resource = self.resource(id).ok_or(CommandFeedback::NotOpen)?;
-        let generation = resource.read_with(cx, |resource, _| {
+        let generation = resource.read(|resource| {
             if !matches!(resource.close_phase(), ClosePhase::Open) {
                 return Err(CommandFeedback::Stopping);
             }
@@ -60,7 +59,7 @@ impl SessionController {
                 .runtime_generation()
                 .ok_or(CommandFeedback::NotRunning)
         })?;
-        self.query_target(id, target, cx)?;
+        self.query_target(id, target)?;
         let request = self
             .typed_backend_handle()
             .ok_or(CommandFeedback::Disconnected)?
@@ -147,24 +146,20 @@ impl SessionController {
         }
     }
 
-    fn query_target<C: AppContext>(
+    fn query_target(
         &self,
         id: &SessionId,
         target: &SubagentInspectionTarget,
-        cx: &mut C,
     ) -> Result<(), CommandFeedback> {
         match target {
-            SubagentInspectionTarget::Observation(target) => {
-                self.observation_target(id, target, cx)
-            }
+            SubagentInspectionTarget::Observation(target) => self.observation_target(id, target),
         }
     }
 
-    fn observation_target<C: AppContext>(
+    fn observation_target(
         &self,
         id: &SessionId,
         target: &ObservationTarget,
-        cx: &mut C,
     ) -> Result<(), CommandFeedback> {
         fn contains(nodes: &[ObservationNode], target: &ObservationTarget) -> bool {
             nodes
@@ -173,7 +168,7 @@ impl SessionController {
         }
         self.resource(id)
             .ok_or(CommandFeedback::NotOpen)?
-            .read_with(cx, |resource, _| {
+            .read(|resource| {
                 let observed = &resource
                     .snapshot()
                     .ok_or(CommandFeedback::NotRunning)?

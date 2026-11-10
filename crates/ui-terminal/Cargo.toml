@@ -1,25 +1,15 @@
 [package]
+autoexamples      = false
+autotests         = false
 edition.workspace = true
 name              = "octarium-ui-terminal"
 version.workspace = true
 
 [dependencies]
-alacritty_terminal.workspace  = true
-gpui-kit.workspace            = true
-octarium-api.workspace          = true
-octarium-component.workspace    = true
-octarium-domain.workspace       = true
-octarium-i18n.workspace         = true
-octarium-logging.workspace      = true
-octarium-ui-framework.workspace = true
-octarium-ui-theme.workspace     = true
-
-[[test]]
-harness = false
-name    = "native_cell_paint"
+alacritty_terminal.workspace = true
+octarium-api.workspace       = true
+octarium-logging.workspace   = true
 
 [dev-dependencies]
-gpui-kit                      = { workspace = true, features = ["test-support"] }
-octarium-ui-workspace.workspace = true
-serde_json.workspace          = true
-tempfile.workspace            = true
+serde_json.workspace = true
+tempfile.workspace   = true

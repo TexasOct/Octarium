@@ -1,146 +1,141 @@
-# ui-text — original-source text and Markdown rendering
+# ui-text — original-source text on NSH
 
-[Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
+`octarium-ui-text` retains immutable source requests and prepares selectable native
+rich text. It inherits crates.io `nsh-core` and `nsh-base` `0.4.0` from the root
+`[workspace.dependencies]`, sharing one dependency source with the client.
+Base's `highlight` feature supplies native syntax highlighting. There is no GPUI feature, compatibility renderer or
+plain-text replacement for Markdown.
 
-`octarium-ui-text` owns retained literal text, immutable document requests and
-Markdown adaptation over the locked public GPUI APIs. It keeps source-byte Copy,
-selection, link routing, reference/literal compensation and document geometry.
-Conversation provenance and file/runtime authorization remain with callers.
+## Public rendering API
 
-Read here for malformed/incremental Markdown, reference targets, literal fallback,
-selection/Copy, chunk layout, text containment or Files preview anchors.
+All rendering functions run inside an NSH owner. Import `IntoElement`, `Styled`
+and other builder traits from `nsh_core::prelude` when composing returned values.
+`SharedString` is re-exported from NSH, not a GPUI alias.
 
-- [Manifest](Cargo.toml)
-- [Facade](src/lib.rs): `TextDocument`, `markdown` and
-  `render_plain`, plus a local theme alias.
-- [Markdown contract](../../docs/spec/ui/markdown-rendering-contract.md)
+```rust
+TextDocument::new(key: impl Into<String>, source: SharedString) -> TextDocument
+TextDocument::new_fragment(key: impl Into<String>, source: SharedString, context: &TextDocument)
+    -> TextDocument
+TextDocument::key(&self) -> &str
+TextDocument::source(&self) -> &SharedString
+TextDocument::same_document(&self, other: &Self) -> bool
+TextDocument::copy_source(&self) // exact source; call from an NSH event/owner
+TextDocument::render_plain(&self) -> nsh_core::element::AnyElement
+TextDocument::render_terminal(&self) -> nsh_core::element::AnyElement
+TextDocument::render_code(&self, language: Option<&str>) -> nsh_core::element::AnyElement
+TextDocument::render_markdown(&self, host: Option<markdown::FileOpenHost>)
+    -> nsh_core::element::AnyElement
+TextDocument::prepared_markdown(&self) -> &markdown::PreparedMarkdown
 
-## Module groups
-
-| Group / source | Responsibility | Contract route |
-| --- | --- | --- |
-| [document.rs](src/document.rs) | Immutable source request identity shared by caller-prepared payloads | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
-| [ansi.rs](src/ansi.rs) | Cached source-to-visible terminal projection and foreground/dim spans shared by literal/code/Markdown leaves; `visible_text` cleans summaries | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
-| [retained_text.rs](src/retained_text.rs), [commands](src/retained_text/commands.rs) | Independent retained plain-text leases, original-source fallback Copy and scoped desktop commands | [UI text ownership](../../docs/spec/ui/ui-module-guidelines.md) |
-| [viewport](src/retained_text/viewport.rs), [index](src/retained_text/viewport/index.rs) | Complete shaped selection geometry, constraint caching and current-mask glyph painting | [Text/source geometry](../../docs/spec/ui/markdown-rendering-contract.md) |
-| [markdown.rs](src/markdown.rs), [updates](src/markdown/updates.rs) | Retained rich renderer, cumulative source/definition freshness, shared and preview render entrypoints | [Markdown contract](../../docs/spec/ui/markdown-rendering-contract.md) |
-| [references](src/markdown/references.rs), [flow](src/markdown/references/flow.rs) | Whole-document typed definitions and source-mapped reference blocks | [Reference compensation](../../docs/spec/ui/markdown-rendering-contract.md#application-owned-document-reference-compensation) |
-| [selection_bridge](src/markdown/selection_bridge.rs) | Paint-only inheritance for fully covered list text; source/range selection remains with its original participant | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
-| [table_copy](src/markdown/table_copy.rs) | Table-local drag and word-selection Copy over stock rendering/source mapping; document/source Copy stays exact | [Source identity](../../docs/spec/ui/markdown-rendering-contract.md) |
-| [html_literals](src/markdown/html_literals.rs), [mapped_view](src/markdown/mapped_view.rs) | Scoped literal fallback and shared mapped selection/Copy actions | [Public extension boundary](../../docs/spec/ui/markdown-rendering-contract.md#pinned-registry-markdown-extension-boundary) |
-| [chunk_layout](src/markdown/chunk_layout.rs), [text_layout](src/markdown/text_layout.rs) | Layout-keyed chunk measurements/estimates and observation of actual width/typography | [Styling/geometry](../../docs/spec/ui/markdown-rendering-contract.md#styling-and-geometry) |
-| [file_targets](src/markdown/file_targets.rs), [anchors](src/markdown/anchors.rs) | Typed local targets, host callbacks, AST heading destinations and document-scoped navigation | [File opening](../../docs/spec/ui/markdown-rendering-contract.md#stream-file-opening-host) and [preview anchors](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
-| [readonly code](src/readonly_code.rs), [Markdown bridge](src/markdown/code.rs) | Shared direct/AST-code leaf, `TextDocument::render_code`, owner-scoped `ui-syntax` foreground cache and plain fallback | [Syntax resources](../ui-syntax/README.md) |
-| [image.rs](src/image.rs), [Markdown images](src/markdown/images.rs) | Bounded background raster decoding, owner-local pixel leases and responsive standalone local images | [Verified images](../../docs/spec/ui/markdown-rendering-contract.md#verified-local-markdown-images) |
-| [preview](src/markdown/preview.rs) | Immutable Files-only prepared diagram capability | [Preview ownership](../../docs/spec/ui/markdown-rendering-contract.md#markdown-file-preview-navigation) |
-
-Retained-text SelectAll consumes the shared
-`octarium_component::shortcuts::RETAINED_TEXT_CONTEXT`; key definitions and
-idempotent binding installation live in that registry. Original-source selection
-and Copy behavior remain here.
-
-## Follow a change
-
-[ui-message](../ui-message/README.md) routes conversational bodies here;
-[ui-sessions](../ui-sessions/README.md) retains source/projection and scroll
-ownership. [ui-files](../ui-files/README.md) owns preview jobs and rasterization;
-[ui-app](../ui-app/README.md) validates file-opening host requests.
-[ui-theme](../ui-theme/README.md) owns font resolution and shared reading-column tokens.
-
-Use the [style contract](../../docs/spec/ui/ui-style-system.md) for appearance and
-the [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) for public extension
-APIs. The active Markdown contract governs pinned dependency constraints and
-source mapping; this index grants no dependency replacement or parser fork.
-
-Direct readonly code requests and Markdown code blocks (including nested lists/quotes and unfinished fences) reuse the
-application's accepted `ui-syntax` registry and selected syntax themes. Only
-foreground changes; the retained original-source selection/Copy and indexed
-viewport geometry stay authoritative. Unknown/absent languages and failed or
-pending parses remain plain text. Failed Mermaid previews use the same leaf;
-Ready/Pending diagram behavior is unchanged. Parsing runs on an owner-local
-worker only for code/language/accepted syntax changes; palette changes reuse
-scopes. No syntax resource discovery, file I/O or network work is added here.
-
-## ANSI-bearing payloads
-
-Actual ESC/C1 controls select a safe literal retained leaf, including through
-Markdown entrypoints; ANSI-free Markdown (including CRLF, brackets and textual
-`\\x1b` escapes) keeps the existing rich renderer. SGR supports reset/default,
-standard/bright foreground, dim/normal intensity and semicolon-form indexed/RGB
-foreground. Colors are payload data, not semantic status tokens. Background,
-bold, cursor movement and other terminal operations are not emulated. OSC
-(including hyperlinks/clipboard), DCS and other control strings are consumed,
-never executed. Truncated strings withhold their remaining bytes until a
-cumulative source update completes them; malformed controls use UTF-8 boundaries.
-
-Each owner caches the projection by exact source. Foreground and payload-surface
-changes recolor cached spans without reparsing text. [Contrast correction](src/ansi/contrast.rs)
-keeps ANSI foregrounds and dim text at a 4.5:1 contrast floor against the active
-product pane, sidebar, nested, chrome, question and outer-canvas surfaces in both
-light and dark modes. Already-readable colors remain unchanged; otherwise paint
-moves minimally toward white/black and raises dim opacity only as needed. Parsed
-palette values and original bytes do not change. Conflicting custom surfaces
-that have no common readable foreground use the better black/white endpoint,
-without claiming that floor. Parsing starts in default state for each source, so
-unrelated rows never inherit terminal state. Geometry and drag/word Copy use
-visible UTF-8 text, while document SelectAll/Copy and explicit caller Source Copy
-preserve the exact original source, including controls. ANSI colors replace syntax
-colors on ANSI-bearing code leaves; ANSI-free syntax highlighting is unchanged.
-This is safe display, not a terminal emulator or a Markdown+ANSI span compositor.
-
-## Tests and scoped checks
-
-Locked Base 0.8.1 emits a two-newline structural terminator for a table-cell drag;
-`table_copy` strips that exact suffix without trimming selected whitespace.
-Formatted single-cell, word, nested-cell and whole-document Source Copy controls
-pass. Cross-cell drags remain an open failing regression: Base confines gestures
-to the anchor cell, and the public API has no opt-out. Preserve the original
-cross-row assertion until a reviewed table-selection integration restores it;
-changing the expected result to the truncated cell would hide the defect.
-
-- [ANSI projection tests](src/ansi/tests.rs) cover palettes, resets, hostile and
-  truncated controls, Unicode/cumulative updates, source/theme cache reuse and
-  basic/indexed/RGB plus dim contrast. Retained controls test all eight product
-  presets in both appearance modes across the six payload surfaces, and a mounted
-  text leaf recoloring through a dark/light switch. ANSI cases in
-  [retained controls](src/controls/retained_text.rs) and
-  [Markdown tests](src/markdown/tests.rs) exercise real visible drag Copy, exact
-  source SelectAll and indexed/selection-fallback foreground painting.
-- [Markdown tests](src/markdown/tests.rs),
-  [reference tests](src/markdown/references/tests.rs),
-  [HTML literal tests](src/markdown/html_literals/tests.rs)
-  [list selection paint tests](src/markdown/tests/selection_lists.rs),
-  [table range/word Copy tests](src/markdown/tests/table_copy.rs)
-  and [update tests](src/markdown/updates/tests.rs) cover
-  rendered structure, exact source Copy and cumulative/definition changes.
-- [Rendered anchor tests](src/markdown/anchors/tests/rendered.rs)
-  exercise short/chunked previews, encoded fragments and file/browser routing.
-- [Control tests](src/controls) are wired explicitly by
-  the facade: retained literal/Markdown state, real text width, viewport work and
-  chunk geometry. [Document tests](src/document/tests.rs)
-  cover immutable request identity.
-- [Viewport index tests](src/retained_text/viewport/index/tests.rs)
-  and [constraint tests](src/retained_text/viewport/tests.rs)
-  cover original bytes and shaped geometry. Native font containment belongs to
-  [ui-theme's targets](../ui-theme/README.md), not these virtual fixtures.
-
-The [root README](../../README.md) is command authority:
-
-```sh
-cargo check -p octarium-ui-text --all-targets --locked --offline
-cargo test -p octarium-ui-text --lib --locked --offline -- --test-threads=1
+render_plain(key: impl Into<String>, source: SharedString)
+    -> nsh_core::element::AnyElement
+markdown::render(key: impl Into<String>, source: &str, host: Option<FileOpenHost>)
+    -> nsh_core::element::AnyElement
+markdown::render_shared(key: impl Into<String>, source: SharedString, host: Option<FileOpenHost>)
+    -> nsh_core::element::AnyElement
+markdown::prepare(source: SharedString) -> markdown::PreparedMarkdown
 ```
 
-Historical Markdown receipts apply to their recorded source only. Current preview
-navigation explicitly leaves quote-contained heading observation and cross-file
-fragments outside its accepted path; preserve the exact-target fallback. Virtual
-Copy/layout/work counters do not prove system clipboard, compositor pixels or
-native frame rate. Preview archive status is not complete preview acceptance.
+Retain `TextDocument` in caller-prepared payloads. Clones share `Rc` identity,
+source, and lazy ANSI/Markdown preparation. A new request remains a distinct
+identity even with equal key/source. The mounted NSH leaf owns selection; source
+updates create a new immutable request. No transcript matching algorithm lives
+here. Native roots are keyed by the caller's document key; the caller still owns
+row identity and reactive replacement when payloads change. `native::reading`
+binds cumulative requests to the same native TextView/document property; plain
+text stays in one reactive Text leaf. Fragment requests take definitions from
+the original message while Source Copy still addresses only the fragment.
 
-## Safe paint diagnostics
+`PreparedMarkdown::{source, document}` expose the retained source and NSH rich
+`Document`. `PreparedMarkdown::render(&self, key: &str, host: Option<FileOpenHost>)`
+returns `nsh_base::text_view::TextViewElement`, allowing further native styling.
+`mapped_source_range(&self, block_start: usize, selected: Range<usize>) ->
+Option<Range<usize>>` retains original reference/HTML-compensated source maps.
+Its inputs are original block-start bytes and UTF-8 display bytes, **not** text
+matched from clipboard contents.
 
-`instrumentation::install_logger` explicitly installs an optional GPUI Global.
-`Prepared::new` captures its clone with `try_global`; paint uses that retained
-handle and does not invent a Window-to-App lookup. Missing injection is safe.
-Actual glyph/emoji failures are counted and emitted through an advisory-limited
-owner schema, never glyph identity/text/error strings or successful frame INFO.
+## Owners and preserved semantics
+
+- Markdown renders native headings, lists/tasks, quotes, tables, inline marks,
+  links and fenced/indented code through NSH's parser and default `text_view`.
+  Direct code uses a native `Document` code block. Both expose the built-in Copy
+  code action. Ancestors may provide NSH's `CodeHighlighter` for custom coloring;
+  this crate does not depend on GPUI `ui-syntax`.
+- Existing whole-document typed definitions, first-target/title semantics,
+  canonical-reference compensation, HTML-literal projection, entity/escape
+  mapping, code container suffix mapping and source-copy decisions remain in
+  toolkit-neutral models. Native rich blocks consume those projections, not
+  flattened text. Original and normalized CRLF offsets are reconciled by AST
+  byte ranges. HTML, images and unsupported math remain literal; no remote image
+  loads, executable HTML or terminal actions are introduced. Streaming repair
+  is disabled so incomplete source is not silently rewritten.
+- `markdown::DocumentUpdates::{new, update, source}` retains exact cumulative
+  definition freshness, revision and top-level chunk-range planning.
+  `fragment_with_definitions(&self, source: &str) -> String` prepares nested
+  fragments with the whole document's definitions. Chunk planning is source data;
+  native NSH owns layout, not the removed GPUI chunk/viewport geometry cache.
+- Native links use `TextViewLinks::Report`. Only validated HTTP(S)/mailto targets
+  reach NSH `open_url`. `FileOpenHost { label, open, anchor }` uses
+  `Arc<dyn Fn(&FileTarget) -> bool + Send + Sync>` and optional
+  `Arc<dyn Fn(&str) -> bool + Send + Sync>` callbacks. File authorization and
+  actual anchor scrolling remain host-owned. Unhandled/unsafe targets are copied
+  unchanged via NSH `set_clipboard`; no automatic scheme fallback is enabled.
+  `parse_file_target`, strict `decode_fragment` and AST `destinations` remain.
+- Plain and terminal display use selectable native text. ANSI spans remain in
+  one native paragraph. The safe parser consumes ESC/C1/OSC/DCS controls, never
+  executes them, retains SGR foreground/dim metadata and exact source, and uses
+  the original 4.5:1 contrast algorithm over six adaptive NSH theme surfaces.
+  `ansi::{project, visible_text, Cache, Appearance}` expose preparation. ANSI
+  payloads select this safe literal leaf even through code/Markdown entrypoints.
+- `image::{decode, prepare}` retain the original sniffed-format, 32 MiB encoded,
+  16 megapixel and 32768-per-edge limits, orientation and static first-frame
+  decoding. Thumbnail preparation never upscales and is bounded to 512 pixels.
+  Exactly two decoder permits span thumbnail and full preparation; independent
+  128 MiB resident RGBA pools use RAII reservations. Synchronous preparation is
+  background-only. `image::mount(key, ImageRequest)` mounts native thumbnails
+  and an explicit full-image modal with loading/error fallback and Close/Escape.
+  Only admitted oriented pixels are reencoded to bounded PNG data URIs; original
+  source bytes never bypass admission. Native caches, encoded transport and codec
+  scratch are not claimed to fit inside resident RGBA budgets.
+
+## Explicit remaining gaps — not parity claims
+
+Native selection copies **visible text** across its selectable document/group.
+Pinned NSH exposes no GPUI-equivalent selected original-source range/Source
+selection-format hook on `TextView`. Consequently formatted drag/word Copy and
+SelectAll do not automatically serialize original Markdown/ANSI controls.
+Exact immutable payload Copy is available through `TextDocument::copy_source`;
+callers must retain their Source Copy command/control. Original mapped range
+algorithms remain callable, but are not falsely attached to native selection.
+`markdown::table_copy::copy_text(source, range, plain)` preserves old known
+serializer-envelope decisions; NSH already copies plain text, so those GPUI
+serializer corrections are **not** applied to its clipboard.
+
+The old custom GPUI painter, selection registration/list coverage bridge,
+indexed viewport metrics, mask painting instrumentation and chunk measurements
+are removed. Native selection containment, cross-cell drag, compositor pixels,
+keyboard focus and scroll/performance need parent/native validation.
+
+Verified local-image asynchronous reader leases and Files-only prepared Mermaid
+image previews have no mounted adapter in this slice. Decoding remains, but all
+Markdown image syntax is currently literal and Mermaid remains readable code.
+The former link-target dialog is replaced by safe direct target Copy, without
+its old dialog feedback. Compensated headings carry no native anchor id; hosts
+can use the retained AST destination offsets for explicit navigation. Native
+Base syntax palettes replace the old accepted `ui-syntax` resource/palette cache.
+The application supplies its shared Modern semantic `TextViewParts` and native theme;
+this crate does not introduce a second product palette.
+
+## Validation boundary
+
+Existing semantic assertions remain in ANSI, document identity, reference
+compensation, HTML/source mapping, cumulative updates, routing, anchors, table
+serialization and bounded image preparation. GPUI-mounted fixtures are not
+relabeled as native coverage. Targeted source-map assertions (3) and image
+preparation/resource/PNG assertions (8) pass; the migrated source controls compile.
+The default client and these migrated owners pass scoped checks and Clippy.
+Official pinned NSH tooling has opened an actual retained session and captured
+light/dark, wide/narrow/short layouts. This does not establish native clipboard,
+image-modal focus/resource reclamation, live-provider streaming, cross-cell
+selection or complete UI behavior parity. Broad regression/performance work
+remains paused by the operator.

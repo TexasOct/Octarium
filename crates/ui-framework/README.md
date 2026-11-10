@@ -27,7 +27,7 @@ restore or stale close controls, or host the center tab row in window chrome.
 | [skin](src/dock/skin.rs), [empty](src/dock/empty.rs), [strip](src/dock/strip.rs) | Material Dock actions, empty-center controls and host-rendered root tab strip | [Dock/UI guidelines](../../docs/spec/ui/ui-module-guidelines.md) |
 | [close.rs](src/close.rs) | Captured panel requests and Pending/Accepted/Cancelled/Refused settlement | [Page close ownership](docs/adding-a-page.md) |
 | [snapshot.rs](src/snapshot.rs) | Lossless neutral Dock wire conversion and resource-leaf encoding | [Snapshot contract](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
-| [window.rs](src/window.rs), [window/close](src/window/close.rs) | Normal Root installation and window-local request fences | [Window chrome](../../docs/spec/ui/gpui-window-chrome.md) and [Root callbacks](../../docs/spec/ui/ui-module-guidelines.md) |
+| [window.rs](src/window.rs), [window/close](src/window/close.rs) | Normal Root installation and window-local request fences | [Window chrome](../../.archive/gpui-widget-kit/window-chrome.md) and [Root callbacks](../../docs/spec/ui/ui-module-guidelines.md) |
 
 A `HostScope`/`PanelKey` identifies a host binding; it grants no resource authority.
 A plain page uses its existing Render/Focusable entity through registration.

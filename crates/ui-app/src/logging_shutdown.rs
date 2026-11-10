@@ -14,17 +14,17 @@ pub enum LoggingShutdownStatus {
     WorkerFailed,
 }
 
-pub(crate) type ShutdownCallback = Box<dyn FnOnce() -> LoggingShutdownStatus + Send>;
-pub(crate) const SHUTDOWN_BUDGET: Duration = Duration::from_millis(500);
+pub type ShutdownCallback = Box<dyn FnOnce() -> LoggingShutdownStatus + Send>;
+pub const SHUTDOWN_BUDGET: Duration = Duration::from_millis(500);
 
-pub(crate) struct LoggingShutdown {
+pub struct LoggingShutdown {
     receiver: Receiver<LoggingShutdownStatus>,
     deadline: Instant,
     status: Option<LoggingShutdownStatus>,
 }
 
 impl LoggingShutdown {
-    pub(crate) fn start(callback: ShutdownCallback) -> Self {
+    pub fn start(callback: ShutdownCallback) -> Self {
         Self::start_with(callback, |job| {
             std::thread::Builder::new()
                 .name("logging-final-shutdown".into())
@@ -33,7 +33,7 @@ impl LoggingShutdown {
         })
     }
 
-    fn start_with(
+    pub fn start_with(
         callback: ShutdownCallback,
         spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
     ) -> Self {
@@ -52,11 +52,11 @@ impl LoggingShutdown {
         }
     }
 
-    pub(crate) fn poll(&mut self) -> Option<LoggingShutdownStatus> {
+    pub fn poll(&mut self) -> Option<LoggingShutdownStatus> {
         self.poll_at(Instant::now())
     }
 
-    fn poll_at(&mut self, now: Instant) -> Option<LoggingShutdownStatus> {
+    pub fn poll_at(&mut self, now: Instant) -> Option<LoggingShutdownStatus> {
         if self.status.is_none() {
             // A late callback result is not evidence of timely logging retirement.
             self.status = if now >= self.deadline {
@@ -83,7 +83,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spawn_failure_and_callback_disconnect_are_not_success() {
+    pub fn spawn_failure_and_callback_disconnect_are_not_success() {
         let mut unavailable =
             LoggingShutdown::start_with(Box::new(|| panic!("unspawned callback")), |_| {
                 Err(std::io::ErrorKind::Other.into())
@@ -104,7 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn deadline_is_independent_of_callback_and_late_result_stays_timed_out() {
+    pub fn deadline_is_independent_of_callback_and_late_result_stays_timed_out() {
         let (release, held) = mpsc::channel();
         let (finished, done) = mpsc::channel();
         let calls = Arc::new(AtomicUsize::new(0));

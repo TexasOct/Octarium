@@ -195,10 +195,10 @@ pub trait ResolveFileJob: Send + 'static {
 }
 
 pub trait FilePolicyFactory: Send + Sync {
-    /// Optional verified local-image reader. No synchronous UI filesystem work.
-    fn image_loader(&self) -> Option<octarium_ui_text::image::ImageLoader> {
-        None
-    }
+    // Image reading is not part of this port: the retired view resolved pictures
+    // through `octarium_ui_text::image`, which now exposes only the neutral
+    // `ImageRequest`/`PreparedImage` values. A new surface supplies its own
+    // verified reader instead of inheriting a re-exported loader type.
     fn resolve(
         &self,
         workspace: &WorkspaceId,

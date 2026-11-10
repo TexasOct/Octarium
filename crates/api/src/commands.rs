@@ -444,10 +444,23 @@ pub struct QueuedText {
     pub follow_up_images: Vec<octarium_domain::session::PromptImage>,
 }
 
+/// Which original receipt owns client draft recovery. Observer request IDs can
+/// differ from the stable operation even without a queue-item takeover.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueControlRecovery {
+    /// `clear` is the control operation's recoverable batch. Import once per
+    /// operation/full lease, independently of an abort error.
+    ControlClear,
+    /// The original QueueItemReceipt owns the canonical batch, including any
+    /// never-sent work. Stop observers must not also import their clear payload.
+    QueueItem,
+}
+
 /// Terminal operation evidence. Inspect each phase: this result can contain errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueueControlReceipt {
     pub kind: QueueControlKind,
+    pub recovery: QueueControlRecovery,
     pub lease: RuntimeLease,
     pub request: RequestId,
     /// First admitted original request, shared by coalesced observers.

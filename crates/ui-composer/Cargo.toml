@@ -1,9 +1,0 @@
-[package]
-edition.workspace = true
-name              = "octarium-ui-composer"
-version.workspace = true
-
-[dependencies]
-gpui-kit.workspace         = true
-octarium-component.workspace = true
-octarium-ui-theme.workspace  = true

@@ -37,6 +37,10 @@ crate, never back into backend orchestration. Composer drafts use the single
 `SessionDraftStore` implements it without a second Host-owned memory adapter.
 File drafts retain their separate format, baseline/conflict semantics and
 `FilesClientPersistence` adapter rather than sharing a generic draft store.
+`ClientPreferenceStore::file_drafts` constructs that adapter from the existing
+client paths/generation. Scoped workspace enumeration restores retained buffers
+without requiring a live file-tree row; it does not import legacy host drafts
+or move them into a different client namespace.
 
 `WorkspaceRegistryAdapter::bind_new_session_with_project_agent` commits a fresh
 session's membership, immutable owner and epoch together with its project default

@@ -1,5 +1,30 @@
 # octarium-ui-subagents
 
+## Current compiled boundary
+
+The current facade compiles the neutral `subagents::model` and `stream` APIs;
+retained GPUI surfaces described below are historical reference, not current
+exports. The client projects actual `SessionSnapshot` facts into
+`SessionRow.subagents` via `nsh/controller/session/subagents.rs`. The current
+[`ui/subagents/panel.rs`](../../apps/octarium-client/src/nsh/ui/subagents/panel.rs)
+calls shared `inventory_rows` directly inside the current Modern pane, following
+actual selected-session changes and exact scoped disclosure. The client also
+mounts explicit Inspect/Refresh through its worker-owned
+`controller/session/child_inspection.rs`, using the existing Backend factory,
+original handle and exact target/epoch correlation. Returned details distinguish
+bounded live/source evidence, typed history errors/loss and unavailable facts;
+canonical hydration does not suppress readable evidence when no canonical
+renderer is mounted. Terminal Busy retains original no-replay custody, not a
+fresh admission grant. There is no steering, runtime control or complete
+canonical child-conversation renderer. Current acceptance is production source
+review/compile evidence; tests are paused and native behavior remains open.
+
+Scoped neutral verification is `cargo ck -p octarium-ui-subagents` and
+`cargo nextest run -p octarium-ui-subagents --lib`. Historical renderer tests and
+exports below are not an instruction to restore GPUI or run broad validation.
+
+## Historical renderer reference
+
 [Conversation features](../../docs/code-index/conversation/README.md) · [Code index](../../docs/code-index/README.md)
 
 Owns retained subagent trees, inspectors, workspace conversation browsing and
@@ -19,7 +44,7 @@ module for generic panel registration.
 | Concern | Current source and responsibility | Normative routing |
 | --- | --- | --- |
 | Retained per-session surface | [subagents.rs](src/subagents.rs): observes the session resource, correlates selected inspection/reply, retains child transcript and exposes exact open-agent callbacks | [Observation ownership and admission](../../docs/spec/sessions/subagent-observation-contract.md#owners-and-data-flow) |
-| Tree and display model | [subagents/tree.rs](src/subagents/tree.rs), [subagents/model.rs](src/subagents/model.rs): legacy/observed rows, nesting, labels, identity projection and source Copy choices | [Wire identity](../../docs/spec/sessions/subagent-observation-contract.md#wire-identity-and-compatibility), [retained rows](../../docs/spec/ui/ui-module-guidelines.md#retained-subagents-rows-and-material-3-preview) |
+| Tree and display model | [subagents/tree.rs](src/subagents/tree.rs), [subagents/model.rs](src/subagents/model.rs): legacy/observed rows, nesting, labels, identity projection and source Copy choices | [Wire identity](../../docs/spec/sessions/subagent-observation-contract.md#wire-identity-and-compatibility), [retained rows](../../.archive/gpui-widget-kit/ui-module-guidelines-retired.md#retained-subagents-rows-and-material-3-preview) |
 | Task inspector | [subagents/details.rs](src/subagents/details.rs): fixed child model/provider/thinking/context rows with unavailable values, no prompt preview/expansion, retained refresh facts, freshness-gated step motion, Refresh/original-task Copy and exact Open conversation action | [Simplified inspector](../../docs/spec/sessions/subagent-observation-contract.md#scenario-simplified-inspector-and-child-conversation) |
 | Child control and view lifetime | [subagents/control.rs](src/subagents/control.rs): independent editor, exact steering request, producer receipt/uncertainty, read polling, activation and child body/toolbar | [Exact Agent Dock control](../../docs/spec/sessions/subagent-observation-contract.md#scenario-workspace-browser-and-exact-agent-dock-control) |
 | Finished presentation window | [subagents.rs](src/subagents.rs), [subagents/control.rs](src/subagents/control.rs): the `FINISHED_LINGER` filter that releases terminal rows and the exact Agent view, keeps the inspected row and any view the Dock still mounts, and states a shown child's outcome | [Finished presentation release](../../docs/spec/sessions/subagent-observation-contract.md#finished-presentation-release) |
@@ -27,7 +52,7 @@ module for generic panel registration.
 | Dock presentation | [panel.rs](src/panel.rs): `SubagentDockPanel` and `WorkspaceBrowserPanel`, card composition, active/read withdrawal and retained-surface payload validation | [Dock controls](../../docs/spec/sessions/session-stream-controls-contract.md#dock-closure), [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Host keys and registration | [host.rs](src/host.rs): overview/Agent/browser codecs and registrations; Agent keys preserve full identity, browser keys carry workspace scope | [Agent identities](../../docs/spec/sessions/subagent-observation-contract.md#scenario-workspace-browser-and-exact-agent-dock-control), [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Producer evidence fallback | [stream.rs](src/stream.rs): public observed and private legacy adapters, structured messages, literal transcript fallback and separate task/output evidence | [Child conversation](../../docs/spec/sessions/subagent-observation-contract.md#scenario-simplified-inspector-and-child-conversation), [Markdown](../../docs/spec/ui/markdown-rendering-contract.md) |
-| Canonical child transcript | [stream/canonical.rs](src/stream/canonical.rs): validated active-ancestry history replay, retained shared transcript state, disclosures, image overlay and viewport restoration | [Complete local child conversations](../../docs/spec/sessions/subagent-observation-contract.md#complete-local-child-conversations), [shared reader](../../docs/spec/ui/ui-module-guidelines.md#accepted-borrowed-transcript-reader) |
+| Canonical child transcript | [stream/canonical.rs](src/stream/canonical.rs): validated active-ancestry history replay, retained shared transcript state, disclosures, image overlay and viewport restoration | [Complete local child conversations](../../docs/spec/sessions/subagent-observation-contract.md#complete-local-child-conversations), [shared reader](../../.archive/gpui-widget-kit/ui-module-guidelines-retired.md#accepted-borrowed-transcript-reader) |
 | Shared local controls/empty state | [controls.rs](src/controls.rs), [empty.rs](src/empty.rs): placement/close controls and quiet empty presentation | [UI modules](../../docs/spec/ui/ui-module-guidelines.md), [browser scenario](../../docs/spec/sessions/subagent-observation-contract.md#scenario-workspace-browser-and-exact-agent-dock-control) |
 
 ## Follow the cross-owner seams

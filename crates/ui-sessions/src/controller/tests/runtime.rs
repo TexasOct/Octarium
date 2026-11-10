@@ -27,7 +27,7 @@ pub(super) struct StartAttempt {
 
 /// Records transport effects and returns caller-controlled events and outcomes.
 #[derive(Default)]
-pub(super) struct FakeRuntime {
+pub(crate) struct FakeRuntime {
     pub(super) running: HashMap<SessionId, u64>,
     pub(super) reserved: HashMap<SessionId, u64>,
     next_generation: u64,

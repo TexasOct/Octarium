@@ -2,18 +2,15 @@
 //! Backend owns execution, history, reducers, leases, deadlines and release.
 //! This controller retains GPUI entities, client drafts and bounded observation
 //! intake; dropping a view or an observation cannot release backend execution.
-
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
 
-use gpui_kit::{AppContext, Entity, Window};
-
 use crate::{
     domain::{SessionId, SessionSummary},
-    panel::SessionPanel,
-    resource::{ClosePhase, CloseRequest, ComposerMode, SessionResource, StopDirective},
+    host::{SessionHost, SessionResourceHandle},
+    resource::{ClosePhase, CloseRequest, ComposerMode, StopDirective},
 };
 
 const EVENT_BUDGET: Duration = Duration::from_millis(4);
@@ -55,9 +52,26 @@ pub struct DrainResult {
     pub next_retry: Option<Instant>,
 }
 
-struct OwnedSession {
-    resource: Entity<SessionResource>,
-    panel: Entity<SessionPanel>,
+/// Receipt for one requested subagent-observation refresh.
+///
+/// Moved here from the retired `handle` module: it is plain data plus the shared
+/// outcome slot, with no renderer type.
+pub struct ObservationRefreshReceipt {
+    pub(crate) request: octarium_api::RequestId,
+    pub(crate) lease: octarium_api::identity::RuntimeLease,
+    pub(crate) outcome:
+        std::rc::Rc<std::cell::RefCell<Option<Result<(), octarium_api::BackendError>>>>,
+}
+
+impl ObservationRefreshReceipt {
+    pub fn request_id(&self) -> &octarium_api::RequestId {
+        &self.request
+    }
+}
+
+struct OwnedSession<H: SessionHost + 'static> {
+    resource: H::Resource,
+    panel: H::Panel,
     feedback: Option<CommandFeedback>,
     open_token: u64,
     initial_state: Option<octarium_api::commands::SessionInitialState>,
@@ -69,12 +83,13 @@ struct OwnedSession {
     open_log_scope: Option<octarium_logging::LogScope>,
 }
 
-pub(crate) struct SessionController {
+pub(crate) struct SessionController<H: SessionHost + 'static> {
+    host: H,
     inspections: HashMap<(SessionId, String), inspection::PendingInspection>,
     typed_client: Option<typed_client::TypedSessionClient>,
     backend_authority: Option<authority::BackendAuthority>,
     draft_persistence: Option<drafts::DraftPersistence>,
-    sessions: HashMap<SessionId, OwnedSession>,
+    sessions: HashMap<SessionId, OwnedSession<H>>,
     focused: Option<SessionId>,
     locale: crate::domain::settings::locale::SupportedLocale,
     next_load_token: u64,
@@ -101,20 +116,22 @@ mod opening;
 mod projection;
 mod queue;
 mod restoration;
-pub(crate) use queue::{QueueAction, QueueCard, QueueTarget};
+pub(crate) use crate::host::{QueueAction, QueueCard, QueueTarget};
 mod runtime;
 mod settings;
 pub(crate) mod typed_client;
 pub use typed_client::TypedCatalogOutcome;
 
-impl SessionController {
+impl<H: SessionHost + 'static> SessionController<H> {
     /// Bind real authority before retaining any presentation entities.
     pub(crate) fn from_backend(
+        host: H,
         backend: octarium_api::BackendHandle,
         workspace: octarium_api::WorkspaceKey,
         wake: Option<octarium_api::Wake>,
     ) -> Result<Self, octarium_api::BackendError> {
         let mut controller = Self {
+            host,
             inspections: HashMap::new(),
             typed_client: None,
             backend_authority: None,
@@ -132,12 +149,13 @@ impl SessionController {
     }
 
     pub(crate) fn from_backend_with_drafts(
+        host: H,
         backend: octarium_api::BackendHandle,
         workspace: octarium_api::WorkspaceKey,
         wake: Option<octarium_api::Wake>,
         drafts: std::sync::Arc<dyn octarium_api::SessionDraftPersistence>,
     ) -> Result<Self, octarium_api::BackendError> {
-        let mut controller = Self::from_backend(backend, workspace, wake.clone())?;
+        let mut controller = Self::from_backend(host, backend, workspace, wake.clone())?;
         controller.draft_persistence = Some(drafts::DraftPersistence::new(drafts, wake));
         Ok(controller)
     }
@@ -157,12 +175,11 @@ impl SessionController {
             .values()
             .all(|owned| owned.history_loaded && !owned.history_loading)
     }
-    pub(crate) fn opening_binding<C: AppContext>(
+    pub(crate) fn opening_binding(
         &self,
         id: &SessionId,
-        cx: &C,
     ) -> Option<(u64, Option<octarium_api::identity::RuntimeLease>)> {
-        self.resource(id)?.read_with(cx, |resource, _| {
+        self.resource(id)?.read(|resource| {
             resource.typed_observation().and_then(|observation| {
                 observation
                     .opening_incarnation
@@ -170,7 +187,7 @@ impl SessionController {
             })
         })
     }
-    pub(crate) fn readiness_diagnostic<C: AppContext>(&self, cx: &C) -> String {
+    pub(crate) fn readiness_diagnostic(&self) -> String {
         format!(
             "{:?}",
             self.sessions
@@ -182,22 +199,20 @@ impl SessionController {
                     &owned.feedback,
                     owned
                         .resource
-                        .read_with(cx, |resource, _| resource.typed_observation().map(
-                            |observation| {
-                                (
-                                    observation.lease.clone(),
-                                    observation.opening_incarnation,
-                                    observation.initial_ready,
-                                )
-                            }
-                        ))
+                        .read(|resource| resource.typed_observation().map(|observation| {
+                            (
+                                observation.lease.clone(),
+                                observation.opening_incarnation,
+                                observation.initial_ready,
+                            )
+                        }))
                 ))
                 .collect::<Vec<_>>()
         )
     }
-    pub(crate) fn opening_binding_observed<C: AppContext>(&self, id: &SessionId, cx: &C) -> bool {
+    pub(crate) fn opening_binding_observed(&self, id: &SessionId) -> bool {
         self.resource(id).is_some_and(|resource| {
-            resource.read_with(cx, |resource, _| resource.typed_observation().is_some())
+            resource.read(|resource| resource.typed_observation().is_some())
         })
     }
     pub(crate) fn suspend_backend_observations(&mut self) {
@@ -225,21 +240,16 @@ impl SessionController {
     pub(crate) fn focused(&self) -> Option<&SessionId> {
         self.focused.as_ref()
     }
-    pub(crate) fn resource(&self, id: &SessionId) -> Option<&Entity<SessionResource>> {
+    pub(crate) fn resource(&self, id: &SessionId) -> Option<&H::Resource> {
         self.sessions.get(id).map(|owned| &owned.resource)
     }
     /// Last observed settings from a retained session. Pi owns the model
     /// catalog, so a fresh client without sessions has none; the focused
     /// session wins over any resident fallback.
-    pub(crate) fn known_settings<C: AppContext>(
-        &self,
-        cx: &C,
-    ) -> Option<octarium_api::snapshots::SettingsSnapshot> {
+    pub(crate) fn known_settings(&self) -> Option<octarium_api::snapshots::SettingsSnapshot> {
         let mut fallback = None;
         for (id, owned) in &self.sessions {
-            let Some(settings) = owned
-                .resource
-                .read_with(cx, |resource, _| resource.settings().cloned())
+            let Some(settings) = owned.resource.read(|resource| resource.settings().cloned())
             else {
                 continue;
             };
@@ -255,7 +265,7 @@ impl SessionController {
         }
         fallback
     }
-    pub(crate) fn panel(&self, id: &SessionId) -> Option<&Entity<SessionPanel>> {
+    pub(crate) fn panel(&self, id: &SessionId) -> Option<&H::Panel> {
         self.sessions.get(id).map(|owned| &owned.panel)
     }
     pub(crate) fn set_locale(&mut self, locale: crate::domain::settings::locale::SupportedLocale) {
@@ -264,7 +274,7 @@ impl SessionController {
 
     /// Retained panels in stable open order, cloned so a caller can re-localize
     /// them after dropping this controller borrow.
-    pub(crate) fn panels(&self) -> Vec<Entity<SessionPanel>> {
+    pub(crate) fn panels(&self) -> Vec<H::Panel> {
         let mut ids = self.open_ids();
         ids.sort_by(|left, right| left.0.cmp(&right.0));
         ids.iter()
@@ -284,24 +294,17 @@ impl SessionController {
     pub(crate) fn open_ids(&self) -> Vec<SessionId> {
         self.sessions.keys().cloned().collect()
     }
-    pub(crate) fn open_or_focus<C: AppContext>(
-        &mut self,
-        summary: SessionSummary,
-        window: &mut Window,
-        cx: &mut C,
-    ) -> OpenResult {
-        self.open_or_focus_initialized(summary, None, window, cx)
+    pub(crate) fn open_or_focus(&mut self, summary: SessionSummary) -> OpenResult {
+        self.open_or_focus_initialized(summary, None)
     }
-    pub(crate) fn open_or_focus_initialized<C: AppContext>(
+    pub(crate) fn open_or_focus_initialized(
         &mut self,
         summary: SessionSummary,
         initial: Option<octarium_api::commands::SessionInitialState>,
-        window: &mut Window,
-        cx: &mut C,
     ) -> OpenResult {
         let id = summary.id.clone();
-        let result = self.open_retained_initialized(summary, initial, window, cx);
-        self.focus(&id, cx);
+        let result = self.open_retained_initialized(summary, initial);
+        self.focus(&id);
         result
     }
     pub(crate) fn focus_docked(&mut self, id: &SessionId) -> bool {
@@ -316,28 +319,23 @@ impl SessionController {
             .get(id)
             .is_some_and(|owned| owned.history_loading)
     }
-    pub(crate) fn focus<C: AppContext>(&mut self, id: &SessionId, cx: &mut C) -> bool {
+    pub(crate) fn focus(&mut self, id: &SessionId) -> bool {
         if !self.sessions.contains_key(id) {
             return false;
         }
         if self.focused.as_ref() != Some(id)
-            && let Some(previous) = self.focused.clone().and_then(|previous| {
-                self.sessions
-                    .get(&previous)
-                    .map(|owned| owned.resource.clone())
-            })
+            && let Some(previous) = self
+                .focused
+                .clone()
+                .and_then(|previous| self.sessions.get(&previous).map(|owned| owned.resource))
         {
-            previous.update(cx, |resource, cx| {
-                resource.set_active(false);
-                cx.notify();
-            });
+            previous.update(|resource| resource.set_active(false));
+            self.host.notify();
         }
         self.focused = Some(id.clone());
-        if let Some(resource) = self.sessions.get(id).map(|owned| owned.resource.clone()) {
-            resource.update(cx, |resource, cx| {
-                resource.set_active(true);
-                cx.notify();
-            });
+        if let Some(resource) = self.sessions.get(id).map(|owned| owned.resource) {
+            resource.update(|resource| resource.set_active(true));
+            self.host.notify();
         }
         true
     }

@@ -1,47 +1,38 @@
 //! Exact close intents use Backend preparations and original receipts.
-use super::{
-    AppContext, CloseRequest, CommandFeedback, Instant, SessionController, SessionId, StopDirective,
-};
+use super::{CloseRequest, CommandFeedback, Instant, SessionController, SessionId, StopDirective};
+use crate::host::SessionHost;
 
-impl SessionController {
-    pub(crate) fn request_close<C: AppContext>(
-        &mut self,
-        id: &SessionId,
-        now: Instant,
-        cx: &mut C,
-    ) -> Option<CloseRequest> {
-        self.request_backend_close(id, now, None, false, cx)
+impl<H: SessionHost + 'static> SessionController<H> {
+    pub(crate) fn request_close(&mut self, id: &SessionId, now: Instant) -> Option<CloseRequest> {
+        self.request_backend_close(id, now, None, false)
     }
-    pub(crate) fn request_close_until<C: AppContext>(
+    pub(crate) fn request_close_until(
         &mut self,
         id: &SessionId,
         now: Instant,
         lifecycle_deadline: Option<Instant>,
-        cx: &mut C,
     ) -> Option<CloseRequest> {
-        self.request_backend_close(id, now, lifecycle_deadline, false, cx)
+        self.request_backend_close(id, now, lifecycle_deadline, false)
     }
-    pub(crate) fn prepare_native_close<C: AppContext>(
+    pub(crate) fn prepare_native_close(
         &mut self,
         id: &SessionId,
         now: Instant,
         deadline: Instant,
-        cx: &mut C,
     ) -> Option<CloseRequest> {
-        self.request_backend_close(id, now, Some(deadline), true, cx)
+        self.request_backend_close(id, now, Some(deadline), true)
     }
-    pub(crate) fn cancel_close<C: AppContext>(&mut self, id: &SessionId, cx: &mut C) -> bool {
+    pub(crate) fn cancel_close(&mut self, id: &SessionId) -> bool {
         self.backend_close_key(id)
-            .is_some_and(|key| self.cancel_close_intent(&key, cx))
+            .is_some_and(|key| self.cancel_close_intent(&key))
     }
-    pub(crate) fn confirm_stop_and_close<C: AppContext>(
+    pub(crate) fn confirm_stop_and_close(
         &mut self,
         id: &SessionId,
         now: Instant,
-        cx: &mut C,
     ) -> Result<StopDirective, CommandFeedback> {
         let key = self.backend_close_key(id).ok_or(CommandFeedback::NotOpen)?;
-        self.commit_close_intent(&key, now, cx)
+        self.commit_close_intent(&key, now)
     }
     pub(super) fn remove_closed(&mut self, id: &SessionId) {
         self.invalidate_inspection(id);

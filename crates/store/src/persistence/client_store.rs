@@ -363,6 +363,13 @@ impl ClientPreferenceStore {
         )
     }
 
+    /// File drafts in this client's existing generation and namespace. The
+    /// caller supplies its captured backend/workspace scope; no source-file IO
+    /// or store activation occurs while constructing this adapter.
+    pub fn file_drafts(&self, scope: super::DraftScope) -> super::GenerationDraftStore {
+        super::GenerationDraftStore::new(self.paths.clone(), self.generation.clone(), scope)
+    }
+
     /// Load and validate the activated client preferences.
     ///
     /// This reads the pair and rejects an unsupported version, a generation

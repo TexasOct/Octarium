@@ -1,36 +1,11 @@
-pub use octarium_ui_theme as theme;
+//! Immutable original-source requests with native NSH rich text and selection.
 pub mod ansi;
 mod document;
-pub use document::TextDocument;
 pub mod image;
-pub mod instrumentation;
 pub mod markdown;
-mod readonly_code;
+pub mod native;
+pub mod prose;
 mod retained_text;
+pub use document::TextDocument;
+pub use nsh_core::element::SharedString;
 pub use retained_text::render as render_plain;
-#[cfg(test)]
-fn init_themed_app(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        octarium_component::settings::init(cx);
-        theme::register_themes(cx);
-        octarium_component::selection::register(cx);
-    });
-}
-
-#[cfg(test)]
-#[path = "controls/markdown_chunk_layout.rs"]
-mod chunk_controls;
-#[cfg(test)]
-#[path = "controls/retained_text.rs"]
-mod retained_controls;
-#[cfg(test)]
-#[path = "controls/markdown_retention.rs"]
-mod retention_controls;
-
-#[cfg(test)]
-#[path = "controls/text_layout.rs"]
-mod layout_controls;
-#[cfg(test)]
-#[path = "controls/viewport_text.rs"]
-mod viewport_controls;

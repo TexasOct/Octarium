@@ -1,36 +1,20 @@
 //! ANSI colors are payload data, but their raw terminal palette may be illegible
 //! on a pane or nested payload surface. Correct only painted foregrounds; never
 //! rewrite the parsed palette, visible bytes, or original-source Copy.
-use gpui_kit::{App, Hsla, Rgba};
-use octarium_ui_theme::MaterialTokens;
+use nsh_core::color::{Hsla, Rgba};
 
 // Normal-sized text, including dim metadata, keeps the same readability floor.
 // A small margin covers f32 color conversion and compositing round-off.
 const MIN_CONTRAST: f64 = 4.51;
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Appearance {
-    pub(super) default: Hsla,
+pub struct Appearance {
+    pub default: Hsla,
     surfaces: [Rgba; 6],
 }
 
 impl Appearance {
-    pub(super) fn current(default: Hsla, cx: &App) -> Self {
-        let tokens = MaterialTokens::current(cx);
-        Self::new(
-            default,
-            [
-                tokens.surface,
-                tokens.surface_container_low,
-                tokens.surface_container,
-                tokens.surface_container_high,
-                tokens.question_surface,
-                tokens.outer_canvas,
-            ],
-        )
-    }
-
-    pub(super) fn new(default: Hsla, surfaces: [Hsla; 6]) -> Self {
+    pub fn new(default: Hsla, surfaces: [Hsla; 6]) -> Self {
         Self {
             default,
             // Product surfaces are opaque. Do not guess the leaf's inherited
@@ -54,7 +38,7 @@ impl Appearance {
             .fold(f64::INFINITY, f64::min)
     }
 
-    pub(super) fn foreground(&self, color: Hsla, dim: bool) -> Hsla {
+    pub fn foreground(&self, color: Hsla, dim: bool) -> Hsla {
         let mut color = color.to_rgb();
         if dim {
             color.a *= 0.55;

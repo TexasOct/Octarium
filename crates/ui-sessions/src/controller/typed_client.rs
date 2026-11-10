@@ -10,11 +10,11 @@ use octarium_api::{
 };
 
 mod commands;
-pub(super) use commands::CommandOutcome;
+pub use commands::CommandOutcome;
 #[cfg(test)]
-pub(super) use commands::CommandOwner;
+pub use commands::CommandOwner;
 
-pub(super) enum ClientObservation {
+pub enum ClientObservation {
     Empty,
     Ignored,
     Snapshot(BackendSnapshot),
@@ -30,43 +30,43 @@ pub struct TypedCatalogOutcome {
     pub result: Result<Vec<SessionRecord>, BackendError>,
 }
 
-struct Discovery {
-    generation: u64,
-    handle: RequestHandle<QueryResult>,
-    notified: bool,
+pub struct Discovery {
+    pub generation: u64,
+    pub handle: RequestHandle<QueryResult>,
+    pub notified: bool,
 }
 
-pub(super) struct TypedSessionClient {
-    backend: BackendHandle,
-    permission_consumer: Option<octarium_domain::session::permission::PermissionConsumerGuard>,
-    permission_request: Option<octarium_api::PermissionConsumerRequest>,
+pub struct TypedSessionClient {
+    pub backend: BackendHandle,
+    pub permission_consumer: Option<octarium_domain::session::permission::PermissionConsumerGuard>,
+    pub permission_request: Option<octarium_api::PermissionConsumerRequest>,
     // Controller-lifetime custody is independent of observation resync and
     // permission responding. Drop releases all unacknowledged claims.
-    recovery_consumer: Option<octarium_api::QueueRecoveryConsumer>,
-    recovery_withdrawn: bool,
-    workspace: WorkspaceKey,
-    service: ServiceId,
-    cursor: Option<EventCursor>,
-    subscription: Option<Subscription<BackendEvent>>,
-    resync: bool,
-    closed: bool,
+    pub recovery_consumer: Option<octarium_api::QueueRecoveryConsumer>,
+    pub recovery_withdrawn: bool,
+    pub workspace: WorkspaceKey,
+    pub service: ServiceId,
+    pub cursor: Option<EventCursor>,
+    pub subscription: Option<Subscription<BackendEvent>>,
+    pub resync: bool,
+    pub closed: bool,
     // Terminal observation failures withdraw custody without hiding the refusal
     // or retrying bootstrap until an explicit refresh.
-    observation_error: Option<BackendError>,
-    wake: Option<Wake>,
+    pub observation_error: Option<BackendError>,
+    pub wake: Option<Wake>,
     // Stored callbacks retain only a weak interest, even after subscription drop.
-    _interest: Arc<()>,
-    discovery: Option<Discovery>,
-    outcome: Option<TypedCatalogOutcome>,
-    discovered: Vec<SessionRecord>,
-    catalog_generation: Option<u64>,
-    catalog_active: bool,
-    buffered: Option<ClientObservation>,
-    commands: commands::CommandRequests,
+    pub _interest: Arc<()>,
+    pub discovery: Option<Discovery>,
+    pub outcome: Option<TypedCatalogOutcome>,
+    pub discovered: Vec<SessionRecord>,
+    pub catalog_generation: Option<u64>,
+    pub catalog_active: bool,
+    pub buffered: Option<ClientObservation>,
+    pub commands: commands::CommandRequests,
 }
 
 impl TypedSessionClient {
-    pub(super) fn cancel_close_request(
+    pub fn cancel_close_request(
         &self,
         request: &RequestId,
     ) -> Result<octarium_api::Cancellation, BackendError> {
@@ -74,7 +74,7 @@ impl TypedSessionClient {
         self.backend.cancel(request)
     }
 
-    pub(super) fn close_request_outcome(
+    pub fn close_request_outcome(
         &self,
         request: &RequestId,
     ) -> Result<octarium_api::RequestHandle<QueryResult>, BackendError> {
@@ -83,7 +83,7 @@ impl TypedSessionClient {
             request: request.clone(),
         })
     }
-    pub(super) fn new(
+    pub fn new(
         backend: BackendHandle,
         workspace: WorkspaceKey,
         wake: Option<Wake>,
@@ -132,24 +132,21 @@ impl TypedSessionClient {
         })
     }
 
-    pub(super) fn service(&self) -> &ServiceId {
+    pub fn service(&self) -> &ServiceId {
         &self.service
     }
 
-    pub(super) fn backend(&self) -> octarium_api::BackendHandle {
+    pub fn backend(&self) -> octarium_api::BackendHandle {
         self.backend.clone()
     }
 
-    pub(super) fn workspace(&self) -> &WorkspaceKey {
+    pub fn workspace(&self) -> &WorkspaceKey {
         &self.workspace
     }
 
     /// Admission retains the original request until its terminal result is read.
     /// Subscription replacement and workspace presentation changes do not replay it.
-    pub(super) fn command(
-        &mut self,
-        command: octarium_api::Command,
-    ) -> Result<RequestId, BackendError> {
+    pub fn command(&mut self, command: octarium_api::Command) -> Result<RequestId, BackendError> {
         self.service.validate_service(&self.backend.identity())?;
         let recovery = matches!(
             &command,
@@ -184,29 +181,29 @@ impl TypedSessionClient {
         )
     }
 
-    pub(super) fn recovery_ready(&self) -> bool {
+    pub fn recovery_ready(&self) -> bool {
         !self.closed && self.subscription.is_some()
     }
 
-    pub(super) fn take_recovery_withdrawn(&mut self) -> bool {
+    pub fn take_recovery_withdrawn(&mut self) -> bool {
         std::mem::take(&mut self.recovery_withdrawn)
     }
 
-    pub(super) fn withdraw_recovery(&mut self) {
+    pub fn withdraw_recovery(&mut self) {
         self.recovery_withdrawn |= self.recovery_consumer.take().is_some();
     }
 
-    pub(super) fn poll_commands(&mut self, quota: usize) -> bool {
+    pub fn poll_commands(&mut self, quota: usize) -> bool {
         self.commands.poll(&self.service, quota, self.wake.as_ref())
     }
 
-    pub(super) fn take_command(&mut self) -> Option<CommandOutcome> {
+    pub fn take_command(&mut self) -> Option<CommandOutcome> {
         self.commands.take_outcome()
     }
 
     /// A fresh presentation opening must not consume lookahead from its
     /// predecessor. Replace observations without touching original requests.
-    pub(super) fn refresh_observations(&mut self) {
+    pub fn refresh_observations(&mut self) {
         self.buffered = None;
         self.subscription = None;
         self.resync = true;
@@ -214,7 +211,7 @@ impl TypedSessionClient {
         self.observation_error = None;
     }
 
-    pub(super) fn bootstrap(&mut self) -> Result<BackendSnapshot, BackendError> {
+    pub fn bootstrap(&mut self) -> Result<BackendSnapshot, BackendError> {
         if let Some(error) = &self.observation_error {
             return Err(error.clone());
         }
@@ -303,14 +300,14 @@ impl TypedSessionClient {
         Ok(())
     }
 
-    pub(super) fn discover(&mut self) -> Result<RequestHandle<QueryResult>, BackendError> {
+    pub fn discover(&mut self) -> Result<RequestHandle<QueryResult>, BackendError> {
         self.service.validate_service(&self.backend.identity())?;
         self.backend.query(Query::DiscoverSessions {
             workspace: self.workspace.clone(),
         })
     }
 
-    pub(super) fn start_catalog(&mut self, generation: u64) -> Result<(), BackendError> {
+    pub fn start_catalog(&mut self, generation: u64) -> Result<(), BackendError> {
         if self.discovery.is_some() || self.outcome.is_some() {
             return Err(BackendError::new(
                 ErrorCode::Busy,
@@ -343,7 +340,7 @@ impl TypedSessionClient {
     }
 
     /// One poll is reserved independently of event traffic. Pending never wakes.
-    pub(super) fn poll_catalog_completion(&mut self) -> bool {
+    pub fn poll_catalog_completion(&mut self) -> bool {
         let Some(discovery) = &mut self.discovery else {
             return false;
         };
@@ -391,7 +388,7 @@ impl TypedSessionClient {
         true
     }
 
-    pub(super) fn discovered_source(
+    pub fn discovered_source(
         &self,
         summary: &octarium_domain::SessionSummary,
     ) -> Result<Option<octarium_api::commands::SessionOpenSource>, BackendError> {
@@ -418,7 +415,7 @@ impl TypedSessionClient {
     }
 
     #[cfg(test)]
-    pub(super) fn is_discovered(&self, summary: &octarium_domain::SessionSummary) -> bool {
+    pub fn is_discovered(&self, summary: &octarium_domain::SessionSummary) -> bool {
         self.discovered_source(summary)
             .is_ok_and(|source| source.is_some())
     }
@@ -443,11 +440,11 @@ impl TypedSessionClient {
         Ok(())
     }
 
-    pub(super) fn take_catalog(&mut self) -> Option<TypedCatalogOutcome> {
+    pub fn take_catalog(&mut self) -> Option<TypedCatalogOutcome> {
         self.outcome.take()
     }
 
-    pub(super) fn poll_observation(&mut self) -> Result<ClientObservation, BackendError> {
+    pub fn poll_observation(&mut self) -> Result<ClientObservation, BackendError> {
         if let Some(error) = &self.observation_error {
             return Err(error.clone());
         }
@@ -505,11 +502,11 @@ impl TypedSessionClient {
         }
     }
 
-    pub(super) fn retain_observation(&mut self, observation: ClientObservation) {
+    pub fn retain_observation(&mut self, observation: ClientObservation) {
         self.buffered = Some(observation);
     }
 
-    pub(super) fn accept_event(
+    pub fn accept_event(
         &mut self,
         event: Event<BackendEvent>,
     ) -> Result<ClientObservation, BackendError> {
@@ -563,4 +560,4 @@ impl TypedSessionClient {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub mod tests;

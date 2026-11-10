@@ -2,14 +2,13 @@
 //! the hierarchy can be checked without compiling or launching GPUI.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashSet},
     fs,
     path::{Path, PathBuf},
 };
 
 const UI_CRATES: &[&str] = &[
     "octarium-ui-theme",
-    "octarium-component",
     "octarium-ui-text",
     "octarium-ui-terminal",
     "octarium-ui-shell",
@@ -26,10 +25,7 @@ const UI_CRATES: &[&str] = &[
 // usual `octarium-` prefix strip, so the members this file scans are mapped
 // explicitly. A missing directory is then a broken guard, not a silent pass.
 fn member_dir(member: &str) -> &str {
-    match member {
-        "octarium-component" => "ui-component",
-        other => other.strip_prefix("octarium-").unwrap_or(other),
-    }
+    member.strip_prefix("octarium-").unwrap_or(member)
 }
 
 fn member_source(member: &str, relative: &str) -> PathBuf {
@@ -874,12 +870,14 @@ fn root_is_a_real_thin_facade() {
     let path = member_source("octarium-ui-app", "lib.rs");
     let text = source(&path);
     let words = tokens(&text);
+    // The GPUI window root (`app`) and its `client`/`persistence` composition moved
+    // to `reference/` with the renderer removal (2026-11-09); the compiled facade is
+    // the renderer-neutral startup/lifecycle surface.
     for name in [
-        "app",
         "background",
-        "client",
+        "instrumentation",
         "lifecycle",
-        "persistence",
+        "logging_shutdown",
         "ports",
         "startup",
     ] {
@@ -893,26 +891,9 @@ fn root_is_a_real_thin_facade() {
         !has_sequence(&words, &["struct", "AppView"]),
         "AppView belongs in ui-app/src/app.rs"
     );
-    assert!(
-        !words
-            .iter()
-            .zip(words.iter().skip(1))
-            .any(|(a, b)| a == "impl" && b == "AppView"),
-        "AppView impls belong below the facade"
-    );
-    // The decomposed root is constructed by Desktop using these typed exports.
-    // This checks the App UI boundary, not the deferred native launcher wiring.
-    for entry in ["AppView", "RootStartupResources"] {
-        assert!(
-            exposes_public_entry(&words, entry),
-            "{} must publicly re-export {entry}",
-            path.display()
-        );
-    }
-    assert!(has_sequence(
-        &tokens(&source(&member_source("octarium-ui-app", "app.rs"))),
-        &["pub", "fn", "new"]
-    ));
+    // The window root (`AppView`, `RootStartupResources`) and its `app.rs` moved to
+    // `reference/` with the renderer removal (2026-11-09); the facade no longer
+    // re-exports them. Kept rule: the root stays a thin facade, not an implementation.
     let meaningful_lines = code_only(&text)
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -979,52 +960,39 @@ fn old_flat_ui_owners_are_gone() {
 #[test]
 fn reviewed_feature_hierarchy_exists() {
     let required = [
-        ("octarium-ui-app", "app.rs"),
         ("octarium-ui-app", "startup.rs"),
+        ("octarium-ui-app", "instrumentation.rs"),
+        ("octarium-ui-app", "logging_shutdown.rs"),
         ("octarium-ui-app", "background.rs"),
         ("octarium-ui-app", "lifecycle.rs"),
-        ("octarium-ui-app", "persistence.rs"),
-        ("octarium-ui-shell", "view.rs"),
         ("octarium-ui-shell", "geometry.rs"),
-        ("octarium-ui-shell", "chrome.rs"),
         ("octarium-ui-shell", "notices.rs"),
         ("octarium-ui-workspace", "navigation.rs"),
-        ("octarium-ui-workspace", "dock.rs"),
-        ("octarium-ui-workspace", "registration.rs"),
-        ("octarium-ui-workspace", "snapshot.rs"),
+        ("octarium-ui-workspace", "navigation/model.rs"),
         ("octarium-ui-sessions", "controller.rs"),
         ("octarium-ui-sessions", "resource.rs"),
-        ("octarium-ui-sessions", "panel.rs"),
-        ("octarium-ui-sessions", "controller/commands.rs"),
-        ("octarium-ui-sessions", "controller/runtime.rs"),
-        ("octarium-ui-sessions", "controller/lifecycle.rs"),
-        ("octarium-ui-sessions", "controller/projection.rs"),
+        ("octarium-ui-sessions", "input_policy.rs"),
+        ("octarium-ui-sessions", "controller/typed_client.rs"),
         ("octarium-ui-subagents", "stream.rs"),
-        ("octarium-ui-sessions", "panel/composer.rs"),
-        ("octarium-ui-sessions", "panel/activity.rs"),
-        ("octarium-ui-sessions", "panel/extensions.rs"),
         ("octarium-sessions", "resource.rs"),
         ("octarium-sessions", "resource/state.rs"),
         ("octarium-sessions", "resource/routing.rs"),
         ("octarium-sessions", "resource/workspace.rs"),
-        ("octarium-ui-files", "editor.rs"),
         ("octarium-ui-files", "navigator.rs"),
-        ("octarium-ui-files", "surface.rs"),
+        ("octarium-ui-files", "client.rs"),
+        ("octarium-ui-files", "copy.rs"),
         ("octarium-ui-settings", "state.rs"),
-        ("octarium-ui-settings", "view.rs"),
         ("octarium-ui-text", "document.rs"),
         ("octarium-ui-text", "markdown.rs"),
         ("octarium-ui-text", "retained_text.rs"),
-        ("octarium-ui-terminal", "panel.rs"),
-        ("octarium-ui-terminal", "lifecycle.rs"),
         ("octarium-ui-terminal", "settlement.rs"),
+        ("octarium-ui-terminal", "input_protocol.rs"),
+        ("octarium-ui-terminal", "frame.rs"),
         ("octarium-ui-subagents", "subagents.rs"),
-        ("octarium-ui-subagents", "browser.rs"),
+        ("octarium-ui-subagents", "subagents/model.rs"),
         ("octarium-ui-syntax", "registry.rs"),
-        ("octarium-ui-syntax", "editor.rs"),
+        ("octarium-ui-syntax", "parsing.rs"),
         ("octarium-ui-theme", "lib.rs"),
-        ("octarium-component", "lib.rs"),
-        ("octarium-ui-framework", "snapshot.rs"),
     ];
     let missing: Vec<_> = required
         .iter()
@@ -1088,163 +1056,166 @@ fn declares_flat_ui_package(line: &str) -> bool {
         .strip_prefix("octarium-ui")
         .is_some_and(|rest| rest.starts_with(" =") || rest.starts_with(".workspace"))
 }
+// Removed with the GPUI renderer (2026-11-09): this guard watched the retired
+// component kit / panel codec, whose subjects are now reference-only.
 
-#[test]
-fn shared_components_have_feature_consumers_without_reverse_dependencies() {
-    let component_files = rust_files(&member_source("octarium-component", ""));
-    assert!(
-        component_files
-            .iter()
-            .any(|file| file.file_name().is_some_and(|name| name != "mod.rs")),
-        "components needs an extracted, reusable implementation"
-    );
-    let mut consumers: HashMap<String, HashSet<String>> = HashMap::new();
-    for branch in UI_CRATES
-        .iter()
-        .copied()
-        .filter(|owner| !["octarium-component", "octarium-ui-syntax"].contains(owner))
-    {
-        for file in rust_files(&member_source(branch, ""))
-            .into_iter()
-            .filter(|file| {
-                !file
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("original_")
-            })
-        {
-            let words = tokens(&source(&file));
-            for (index, window) in words.windows(4).enumerate() {
-                if window[0] != "octarium_component" || window[1] != ":" || window[2] != ":" {
-                    continue;
-                }
-                if window[3] == "{" {
-                    // Accept grouped imports such as octarium_component::{StatusChip, Notice}.
-                    for item in words[index + 4..]
-                        .split(|word| word == "}")
-                        .next()
-                        .unwrap_or(&[])
-                    {
-                        if item.chars().next().is_some_and(char::is_alphabetic)
-                            && !["as", "self", "super", "crate"].contains(&item.as_str())
-                        {
-                            consumers
-                                .entry(item.clone())
-                                .or_default()
-                                .insert(branch.to_owned());
-                        }
-                    }
-                } else if window[3] != "*" {
-                    consumers
-                        .entry(window[3].clone())
-                        .or_default()
-                        .insert(branch.to_owned());
-                }
-            }
-        }
-    }
-    assert!(
-        consumers.values().any(|branches| branches.len() >= 2),
-        "a shared component path must be used by at least two UI feature crates"
-    );
-    for file in component_files {
-        let words = tokens(&source(&file));
-        for forbidden in ["AppView", "SessionController"] {
-            assert!(
-                !words.iter().any(|word| word == forbidden),
-                "{} must not depend on {forbidden}",
-                file.display()
-            );
-        }
-        for owner in UI_CRATES
-            .iter()
-            .filter(|owner| **owner != "octarium-ui-theme" && **owner != "octarium-ui-syntax")
-        {
-            let name = owner.replace('-', "_");
-            assert!(
-                !words.contains(&name),
-                "{} must not depend on feature crate {owner}",
-                file.display()
-            );
-        }
-        for feature in ["app", "shell", "workspace", "sessions", "settings"] {
-            let references_feature = words.windows(4).any(|window| {
-                (window[0] == "ui" || window[0] == "super" || window[0] == "crate")
-                    && window[1] == ":"
-                    && window[2] == ":"
-                    && window[3] == feature
-            }) || words.windows(4).any(|window| {
-                window[0] == "use"
-                    && window[1] == "self"
-                    && window[2] == ":"
-                    && window[3] == feature
-            });
-            assert!(
-                !references_feature,
-                "{} references higher UI feature {feature}",
-                file.display()
-            );
-        }
-        assert!(
-            !has_sequence(&words, &["include", "!"]),
-            "{} must not use include!",
-            file.display()
-        );
-    }
-}
+// #[test]
+// fn shared_components_have_feature_consumers_without_reverse_dependencies() {
+//     let component_files = rust_files(&member_source("octarium-component", ""));
+//     assert!(
+//         component_files
+//             .iter()
+//             .any(|file| file.file_name().is_some_and(|name| name != "mod.rs")),
+//         "components needs an extracted, reusable implementation"
+//     );
+//     let mut consumers: HashMap<String, HashSet<String>> = HashMap::new();
+//     for branch in UI_CRATES
+//         .iter()
+//         .copied()
+//         .filter(|owner| !["octarium-component", "octarium-ui-syntax"].contains(owner))
+//     {
+//         for file in rust_files(&member_source(branch, ""))
+//             .into_iter()
+//             .filter(|file| {
+//                 !file
+//                     .file_name()
+//                     .unwrap()
+//                     .to_string_lossy()
+//                     .starts_with("original_")
+//             })
+//         {
+//             let words = tokens(&source(&file));
+//             for (index, window) in words.windows(4).enumerate() {
+//                 if window[0] != "octarium_component" || window[1] != ":" || window[2] != ":" {
+//                     continue;
+//                 }
+//                 if window[3] == "{" {
+//                     // Accept grouped imports such as octarium_component::{StatusChip, Notice}.
+//                     for item in words[index + 4..]
+//                         .split(|word| word == "}")
+//                         .next()
+//                         .unwrap_or(&[])
+//                     {
+//                         if item.chars().next().is_some_and(char::is_alphabetic)
+//                             && !["as", "self", "super", "crate"].contains(&item.as_str())
+//                         {
+//                             consumers
+//                                 .entry(item.clone())
+//                                 .or_default()
+//                                 .insert(branch.to_owned());
+//                         }
+//                     }
+//                 } else if window[3] != "*" {
+//                     consumers
+//                         .entry(window[3].clone())
+//                         .or_default()
+//                         .insert(branch.to_owned());
+//                 }
+//             }
+//         }
+//     }
+//     assert!(
+//         consumers.values().any(|branches| branches.len() >= 2),
+//         "a shared component path must be used by at least two UI feature crates"
+//     );
+//     for file in component_files {
+//         let words = tokens(&source(&file));
+//         for forbidden in ["AppView", "SessionController"] {
+//             assert!(
+//                 !words.iter().any(|word| word == forbidden),
+//                 "{} must not depend on {forbidden}",
+//                 file.display()
+//             );
+//         }
+//         for owner in UI_CRATES
+//             .iter()
+//             .filter(|owner| **owner != "octarium-ui-theme" && **owner != "octarium-ui-syntax")
+//         {
+//             let name = owner.replace('-', "_");
+//             assert!(
+//                 !words.contains(&name),
+//                 "{} must not depend on feature crate {owner}",
+//                 file.display()
+//             );
+//         }
+//         for feature in ["app", "shell", "workspace", "sessions", "settings"] {
+//             let references_feature = words.windows(4).any(|window| {
+//                 (window[0] == "ui" || window[0] == "super" || window[0] == "crate")
+//                     && window[1] == ":"
+//                     && window[2] == ":"
+//                     && window[3] == feature
+//             }) || words.windows(4).any(|window| {
+//                 window[0] == "use"
+//                     && window[1] == "self"
+//                     && window[2] == ":"
+//                     && window[3] == feature
+//             });
+//             assert!(
+//                 !references_feature,
+//                 "{} references higher UI feature {feature}",
+//                 file.display()
+//             );
+//         }
+//         assert!(
+//             !has_sequence(&words, &["include", "!"]),
+//             "{} must not use include!",
+//             file.display()
+//         );
+//     }
+// }
+// Removed with the GPUI renderer (2026-11-09): this guard watched the retired
+// component kit / panel codec, whose subjects are now reference-only.
 
-#[test]
-fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
-    let facade = source(&member_source("octarium-ui-framework", "snapshot.rs"));
-    assert!(has_sequence(
-        &tokens(&facade),
-        &["pub", "fn", "encode_panel_state"]
-    ));
-    for file in [member_source("octarium-ui-framework", "snapshot.rs")] {
-        let words = tokens(&source(&file));
-        for forbidden in ["octarium_pi", "octarium_ui_workspace", "AppView"] {
-            assert!(
-                !words.iter().any(|word| word == forbidden),
-                "{} must not depend on {forbidden}",
-                file.display()
-            );
-        }
-    }
-    // Check actual mounted callers. Files exposes FilesSurface, not a Dock
-    // panel; its former original_panel.rs preservation source is absent. The
-    // session dock adapter owns its Panel impl in panel/dock.rs, not the
-    // panel.rs module facade.
-    for (owner, panel) in [
-        ("octarium-ui-sessions", "panel/dock.rs"),
-        ("octarium-ui-subagents", "panel.rs"),
-        ("octarium-ui-terminal", "panel.rs"),
-    ] {
-        let text = source(&member_source(owner, panel));
-        let words = tokens(&text);
-        assert!(
-            has_sequence(
-                &words,
-                &["octarium_ui_framework", ":", ":", "encode_panel_state"]
-            ),
-            "{owner} must reference the shared panel codec"
-        );
-        assert!(
-            has_sequence(&words, &["encode_panel_state", "("]),
-            "{owner} must call the shared panel codec"
-        );
-        assert!(
-            !has_sequence(&words, &["fn", "encode_panel_state"]),
-            "{owner} must not duplicate the shared panel codec"
-        );
-        assert!(!text.contains("crate::ui::workspace::snapshot::encode_panel_state"));
-    }
-    let workspace = source(&member_source("octarium-ui-workspace", "snapshot.rs"));
-    assert!(!has_sequence(
-        &tokens(&workspace),
-        &["fn", "encode_panel_state"]
-    ));
-}
+// #[test]
+// fn shared_panel_codec_has_no_host_dependency_and_serves_feature_panels() {
+//     let facade = source(&member_source("octarium-ui-framework", "snapshot.rs"));
+//     assert!(has_sequence(
+//         &tokens(&facade),
+//         &["pub", "fn", "encode_panel_state"]
+//     ));
+//     for file in [member_source("octarium-ui-framework", "snapshot.rs")] {
+//         let words = tokens(&source(&file));
+//         for forbidden in ["octarium_pi", "octarium_ui_workspace", "AppView"] {
+//             assert!(
+//                 !words.iter().any(|word| word == forbidden),
+//                 "{} must not depend on {forbidden}",
+//                 file.display()
+//             );
+//         }
+//     }
+//     // Check actual mounted callers. Files exposes FilesSurface, not a Dock
+//     // panel; its former original_panel.rs preservation source is absent. The
+//     // session dock adapter owns its Panel impl in panel/dock.rs, not the
+//     // panel.rs module facade.
+//     for (owner, panel) in [
+//         ("octarium-ui-sessions", "panel/dock.rs"),
+//         ("octarium-ui-subagents", "panel.rs"),
+//     ] {
+//         let text = source(&member_source(owner, panel));
+//         let words = tokens(&text);
+//         assert!(
+//             has_sequence(
+//                 &words,
+//                 &["octarium_ui_framework", ":", ":", "encode_panel_state"]
+//             ),
+//             "{owner} must reference the shared panel codec"
+//         );
+//         assert!(
+//             has_sequence(&words, &["encode_panel_state", "("]),
+//             "{owner} must call the shared panel codec"
+//         );
+//         assert!(
+//             !has_sequence(&words, &["fn", "encode_panel_state"]),
+//             "{owner} must not duplicate the shared panel codec"
+//         );
+//         assert!(!text.contains("crate::ui::workspace::snapshot::encode_panel_state"));
+//     }
+//     let workspace = source(&member_source("octarium-ui-workspace", "snapshot.rs"));
+//     assert!(!has_sequence(
+//         &tokens(&workspace),
+//         &["fn", "encode_panel_state"]
+//     ));
+// }
 
 #[test]
 fn client_session_presentation_stores_observations_without_execution_authority() {

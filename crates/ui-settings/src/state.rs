@@ -48,7 +48,8 @@ impl SettingsState {
         self.closing = closing;
     }
 
-    pub(crate) fn is_closing(&self) -> bool {
+    /// True once the surface began closing; selections are refused from then on.
+    pub fn is_closing(&self) -> bool {
         self.closing
     }
 

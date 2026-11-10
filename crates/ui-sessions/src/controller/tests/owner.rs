@@ -9,7 +9,7 @@ use octarium_store::{
     workspaces::WorkspaceRegistryAdapter,
 };
 
-use super::{Arc, Duration, FakeRuntime, Mutex, Path, SessionId};
+use super::{Arc, Duration, Mutex, Path, SessionId, runtime::FakeRuntime};
 
 pub(super) type StartPause = (
     std::sync::mpsc::SyncSender<()>,
@@ -232,7 +232,7 @@ impl WorkerCell for Arc<Mutex<LocalBackendWorker<Runtime>>> {
     }
 }
 
-pub(super) struct FixtureOwner {
+pub(crate) struct FixtureOwner {
     pub(super) start_pause: Arc<Mutex<Option<StartPause>>>,
     pub(super) start_dispatch: Arc<Mutex<Option<StartDispatch>>>,
     pub(super) backend: LocalBackend,

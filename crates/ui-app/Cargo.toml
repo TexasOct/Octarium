@@ -1,35 +1,15 @@
 [package]
+autotests         = false
 edition.workspace = true
 name              = "octarium-ui-app"
 version.workspace = true
 
 [dependencies]
-gpui-kit.workspace            = true
-octarium-api.workspace          = true
-octarium-component.workspace    = true
-octarium-domain.workspace       = true
-octarium-i18n.workspace         = true
-octarium-logging.workspace      = true
-octarium-ui-composer.workspace  = true
-octarium-ui-files.workspace     = true
-octarium-ui-framework.workspace = true
-octarium-ui-sessions.workspace  = true
-octarium-ui-settings.workspace  = true
-octarium-ui-shell.workspace     = true
-octarium-ui-subagents.workspace = true
-octarium-ui-syntax.workspace    = true
-octarium-ui-terminal.workspace  = true
-octarium-ui-theme.workspace     = true
-octarium-ui-workspace.workspace = true
+octarium-api.workspace     = true
+octarium-domain.workspace  = true
+octarium-logging.workspace = true
 
-[dev-dependencies]
-alacritty_terminal.workspace = true
-anyhow.workspace             = true
-gpui-kit                     = { workspace = true, features = ["test-support"] }
-octarium-agent-protocol.workspace       = true
-octarium-service.workspace     = true
-octarium-sessions.workspace    = true
-octarium-store.workspace = true
-octarium-pi.workspace          = true
-serde_json.workspace         = true
-tempfile.workspace           = true
+# Restoring any disabled module needs its deps back: `gpui-kit`, `octarium-i18n`,
+# `octarium-pi`, `octarium-service`, `octarium-sessions`, `octarium-store` and
+# `octarium-ui-{files,framework,sessions,settings,shell,subagents,syntax,terminal,theme,workspace}`,
+# plus `autotests = true` for `tests/shared_band.rs`.

@@ -1397,6 +1397,10 @@ fn typed_item_stop_takes_pending_clear_once_and_returns_exact_whitespace_and_ima
     let abort = h.issued("abort");
     h.reply(&key, lease.generation, &abort, true, None);
     let returned = queue_receipt(&stop);
+    assert_eq!(
+        returned.recovery,
+        octarium_api::QueueControlRecovery::QueueItem
+    );
     let exact = returned.clear.unwrap();
     assert_eq!(exact.steering, vec![" \nsame\n\t"]);
     assert_eq!(exact.follow_up, vec![" \nsame\n\t", " \nsame\n\t"]);

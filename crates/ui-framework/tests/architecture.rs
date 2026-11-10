@@ -1,12 +1,8 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
-// The component package directory does not follow the `octarium-` prefix strip,
-// so every manifest this file reads maps through here explicitly.
+// Every local package name strips the `octarium-` prefix to reach its directory.
 fn member_dir(member: &str) -> &str {
-    match member {
-        "octarium-component" => "ui-component",
-        other => other.strip_prefix("octarium-").unwrap_or(other),
-    }
+    member.strip_prefix("octarium-").unwrap_or(member)
 }
 
 /// Guard this crate's direct production declarations. The acceptance metadata
@@ -14,13 +10,9 @@ fn member_dir(member: &str) -> &str {
 /// fixtures do not expand the framework's production boundary.
 #[test]
 fn framework_declares_only_shared_production_layers() {
-    let allowed = BTreeSet::from([
-        "gpui-kit",
-        "octarium-component",
-        "octarium-domain",
-        "octarium-ui-theme",
-        "serde_json",
-    ]);
+    // The retained-hosting views were removed with the GPUI renderer (2026-11-09);
+    // this crate now declares only renderer-neutral identity types.
+    let allowed = BTreeSet::new();
     let mut declared = BTreeSet::new();
     let mut section = "";
     for line in include_str!("../Cargo.toml").lines().map(str::trim) {
@@ -97,23 +89,19 @@ fn shared_production_paths_cannot_point_back_to_framework_or_features() {
     // Follow the current local production closure, including octarium-ui-syntax
     // behind shared UI. Dev-only backend fixtures intentionally stay outside.
     let owners: &[(&str, &[&str])] = &[
+        ("octarium-ui-framework", &[]),
+        ("octarium-ui-theme", &["octarium-domain"]),
+        ("octarium-domain", &["serde", "serde_json"]),
+        ("octarium-ui-syntax", &["syntect"]),
         (
-            "octarium-ui-framework",
+            "octarium-ui-sessions",
             &[
-                "gpui-kit",
-                "octarium-component",
+                "octarium-api",
                 "octarium-domain",
-                "octarium-ui-theme",
-                "serde_json",
+                "octarium-i18n",
+                "octarium-ui-message",
             ],
         ),
-        (
-            "octarium-ui-theme",
-            &["gpui-kit", "octarium-domain", "serde", "serde_json"],
-        ),
-        ("octarium-component", &["gpui-kit", "octarium-ui-theme"]),
-        ("octarium-domain", &["serde", "serde_json"]),
-        ("octarium-ui-syntax", &["gpui-kit", "syntect"]),
     ];
     for (owner, allowed) in owners {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

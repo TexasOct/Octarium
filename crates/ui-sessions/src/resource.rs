@@ -12,12 +12,12 @@ use crate::domain::{
     ConversationDrafts, ConversationSnapshot, RuntimeState, SessionId, SessionSummary,
 };
 
-pub(super) mod client;
+pub mod client;
 #[cfg(test)]
-pub(crate) use crate::transcript_input::StoredRevision;
-pub(crate) use crate::transcript_input::TranscriptRead;
+pub use crate::transcript_input::StoredRevision;
+pub use crate::transcript_input::TranscriptRead;
 mod observation;
-pub(crate) use observation::TypedObservation;
+pub use observation::TypedObservation;
 
 /// Selects retained view behavior without changing Backend execution ownership.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,39 +27,39 @@ pub enum SessionsViewPolicy {
     ReadOnlySavedHistory,
 }
 
-#[cfg(test)]
-pub(crate) mod fixture;
+// The GPUI test fixture is reference-only (`reference/resource/fixture.rs`), so
+// this module no longer declares `mod fixture;`.
 
 #[derive(Debug)]
 pub struct SessionResource {
-    presentation: ClientPresentation,
-    typed_observation: Option<TypedObservation>,
-    typed_close_phase: ClosePhase,
+    pub presentation: ClientPresentation,
+    pub typed_observation: Option<TypedObservation>,
+    pub typed_close_phase: ClosePhase,
     // Draft-owner lifetime receipts survive controller/consumer replacement.
-    adopted_queue_recoveries: Vec<octarium_api::commands::QueueRecoveryKey>,
-    draft_loading: bool,
+    pub adopted_queue_recoveries: Vec<octarium_api::commands::QueueRecoveryKey>,
+    pub draft_loading: bool,
     #[cfg(not(test))]
-    active_renders: std::cell::Cell<usize>,
+    pub active_renders: std::cell::Cell<usize>,
     #[cfg(test)]
-    performance: std::rc::Rc<crate::test_support::performance::PerformanceCounters>,
+    pub performance: std::rc::Rc<crate::test_support::performance::PerformanceCounters>,
 }
 
 impl SessionResource {
-    pub(crate) fn transcript_read(&self) -> Option<TranscriptRead<'_>> {
+    pub fn transcript_read(&self) -> Option<TranscriptRead<'_>> {
         self.presentation.transcript_read()
     }
 
-    pub(crate) fn transcript_parts_mut(
+    pub fn transcript_parts_mut(
         &mut self,
     ) -> Option<(TranscriptRead<'_>, &mut std::collections::HashSet<String>)> {
         self.presentation.transcript_parts_mut()
     }
 
-    pub(crate) fn new(summary: SessionSummary) -> Self {
+    pub fn new(summary: SessionSummary) -> Self {
         Self::with_view_policy(summary, SessionsViewPolicy::Live)
     }
 
-    pub(crate) fn with_view_policy(summary: SessionSummary, policy: SessionsViewPolicy) -> Self {
+    pub fn with_view_policy(summary: SessionSummary, policy: SessionsViewPolicy) -> Self {
         Self {
             presentation: ClientPresentation::new(summary, policy),
             typed_observation: None,
@@ -85,7 +85,7 @@ impl SessionResource {
         }
     }
 
-    pub(crate) fn record_active_render(&self) {
+    pub fn record_active_render(&self) {
         let next = self.active_render_count() + 1;
         #[cfg(test)]
         self.performance.active_renders.set(next);
@@ -98,11 +98,11 @@ impl SessionResource {
     }
 
     /// Local close presentation; this schedules no execution or release.
-    pub(crate) fn present_backend_close(&mut self, phase: ClosePhase) {
+    pub fn present_backend_close(&mut self, phase: ClosePhase) {
         self.typed_close_phase = phase;
     }
 
-    pub(crate) fn session_id(&self) -> &SessionId {
+    pub fn session_id(&self) -> &SessionId {
         &self.summary().id
     }
 
@@ -110,7 +110,7 @@ impl SessionResource {
         self.presentation.summary()
     }
 
-    pub(crate) fn snapshot(&self) -> Option<&SessionSnapshot> {
+    pub fn snapshot(&self) -> Option<&SessionSnapshot> {
         self.presentation.snapshot()
     }
 
@@ -127,7 +127,7 @@ impl SessionResource {
         self.snapshot().map(|snapshot| &snapshot.settings)
     }
 
-    pub(crate) fn permissions(&self) -> &[octarium_domain::session::permission::PermissionRequest] {
+    pub fn permissions(&self) -> &[octarium_domain::session::permission::PermissionRequest] {
         self.snapshot()
             .map_or(&[], |snapshot| snapshot.permissions.as_slice())
     }
@@ -136,35 +136,32 @@ impl SessionResource {
         self.presentation.drafts()
     }
 
-    pub(crate) fn drafts_mut(&mut self) -> &mut ConversationDrafts {
+    pub fn drafts_mut(&mut self) -> &mut ConversationDrafts {
         self.presentation.drafts_mut()
     }
 
-    pub(crate) fn drafts_ready(&self) -> bool {
+    pub fn drafts_ready(&self) -> bool {
         !self.draft_loading
     }
 
-    pub(crate) fn begin_draft_loading(&mut self) {
+    pub fn begin_draft_loading(&mut self) {
         self.draft_loading = true;
         self.presentation.begin_draft_loading();
     }
 
-    pub(crate) fn hydrate_drafts(&mut self, document: &octarium_api::SessionDraft) {
+    pub fn hydrate_drafts(&mut self, document: &octarium_api::SessionDraft) {
         self.presentation.hydrate_drafts(document.drafts().clone());
         self.adopted_queue_recoveries = document.imported().to_vec();
         self.draft_loading = false;
     }
 
-    pub(crate) fn draft_imports(&self) -> &[octarium_api::QueueRecoveryKey] {
+    pub fn draft_imports(&self) -> &[octarium_api::QueueRecoveryKey] {
         &self.adopted_queue_recoveries
     }
 
     /// A commit can retain older proofs not present in its replacement. Adopt
     /// their stable order without losing imports made while that IO was pending.
-    pub(crate) fn reconcile_draft_imports(
-        &mut self,
-        retained: &[octarium_api::QueueRecoveryKey],
-    ) -> bool {
+    pub fn reconcile_draft_imports(&mut self, retained: &[octarium_api::QueueRecoveryKey]) -> bool {
         let mut imported = retained.to_vec();
         for receipt in &self.adopted_queue_recoveries {
             if !imported.contains(receipt) {
@@ -178,27 +175,24 @@ impl SessionResource {
         true
     }
 
-    pub(crate) fn has_adopted_queue_recovery(
+    pub fn has_adopted_queue_recovery(
         &self,
         key: &octarium_api::commands::QueueRecoveryKey,
     ) -> bool {
         self.adopted_queue_recoveries.contains(key)
     }
 
-    pub(crate) fn record_adopted_queue_recovery(
-        &mut self,
-        key: octarium_api::commands::QueueRecoveryKey,
-    ) {
+    pub fn record_adopted_queue_recovery(&mut self, key: octarium_api::commands::QueueRecoveryKey) {
         if !self.has_adopted_queue_recovery(&key) {
             self.adopted_queue_recoveries.push(key);
         }
     }
 
-    pub(crate) fn draft_images(&self, mode: DraftMode) -> &[PromptImage] {
+    pub fn draft_images(&self, mode: DraftMode) -> &[PromptImage] {
         self.drafts().draft_images(mode)
     }
 
-    pub(crate) fn set_draft_images(&mut self, mode: DraftMode, images: Vec<PromptImage>) {
+    pub fn set_draft_images(&mut self, mode: DraftMode, images: Vec<PromptImage>) {
         self.drafts_mut().set_draft_images(mode, images);
     }
 
@@ -206,7 +200,7 @@ impl SessionResource {
         self.drafts_mut().set_draft(mode, text);
     }
 
-    pub(crate) fn set_active(&mut self, active: bool) {
+    pub fn set_active(&mut self, active: bool) {
         self.presentation.set_active(active);
     }
 
@@ -214,25 +208,25 @@ impl SessionResource {
         self.presentation.is_active()
     }
 
-    pub(crate) fn composer_mode(&self) -> ComposerMode {
+    pub fn composer_mode(&self) -> ComposerMode {
         match self.presentation.composer_mode() {
             DraftMode::FollowUp => ComposerMode::FollowUp,
             DraftMode::Prompt | DraftMode::Steer => ComposerMode::Steer,
         }
     }
 
-    pub(crate) fn set_composer_mode(&mut self, mode: ComposerMode) {
+    pub fn set_composer_mode(&mut self, mode: ComposerMode) {
         self.presentation.set_composer_mode(match mode {
             ComposerMode::Steer => DraftMode::Steer,
             ComposerMode::FollowUp => DraftMode::FollowUp,
         });
     }
 
-    pub(crate) fn is_expanded(&self, item: &str) -> bool {
+    pub fn is_expanded(&self, item: &str) -> bool {
         self.presentation.is_expanded(item)
     }
 
-    pub(crate) fn set_expanded(&mut self, item: impl Into<String>, expanded: bool) {
+    pub fn set_expanded(&mut self, item: impl Into<String>, expanded: bool) {
         self.presentation.set_expanded(item, expanded);
     }
 
@@ -251,7 +245,7 @@ impl SessionResource {
     }
 
     #[cfg(test)]
-    pub(crate) fn has_runtime(&self) -> bool {
+    pub fn has_runtime(&self) -> bool {
         self.runtime_generation().is_some()
     }
 
@@ -261,11 +255,11 @@ impl SessionResource {
             .is_some_and(|snapshot| snapshot.transition_prepared)
     }
 
-    pub(crate) fn runtime_state(&self) -> &RuntimeState {
+    pub fn runtime_state(&self) -> &RuntimeState {
         &self.summary().runtime_state
     }
 
-    pub(crate) fn delivery(&self) -> crate::input_policy::Delivery {
+    pub fn delivery(&self) -> crate::input_policy::Delivery {
         let settings_blocked = self.settings().is_some_and(|settings| {
             settings.operation.is_some()
                 || settings.failure.as_ref().is_some_and(|failure| {
@@ -303,7 +297,7 @@ impl SessionResource {
     /// can stage images for the original input's automatic connection; Backend
     /// must discover and validate them before sending. An attached session with
     /// a missing policy still fails closed, never using a retired observation.
-    pub(crate) fn validate_input(
+    pub fn validate_input(
         &self,
         text: &str,
         images: &[octarium_domain::session::PromptImage],
@@ -362,19 +356,19 @@ impl SessionResource {
         }
     }
 
-    pub(crate) fn supports_command_targets(&self) -> bool {
+    pub fn supports_command_targets(&self) -> bool {
         self.snapshot()
             .and_then(|snapshot| snapshot.input_capabilities)
             .is_some_and(|capabilities| capabilities.command_targets)
     }
 
-    pub(crate) fn supports_compaction(&self) -> bool {
+    pub fn supports_compaction(&self) -> bool {
         self.snapshot()
             .and_then(|snapshot| snapshot.input_capabilities)
             .is_some_and(|capabilities| capabilities.compaction)
     }
 
-    pub(crate) fn images_available(&self) -> bool {
+    pub fn images_available(&self) -> bool {
         if !self.drafts_ready() {
             return false;
         }
@@ -392,7 +386,7 @@ impl SessionResource {
             )
     }
 
-    pub(crate) fn uses_queue_drafts(&self) -> bool {
+    pub fn uses_queue_drafts(&self) -> bool {
         self.delivery().slot != DraftMode::Prompt
     }
 
@@ -405,7 +399,7 @@ impl SessionResource {
     }
 
     /// Read-only catalog/history loading does not require approval to stop a turn.
-    pub(crate) fn has_work_to_stop(&self) -> bool {
+    pub fn has_work_to_stop(&self) -> bool {
         if self.is_read_only_history() {
             return false;
         }
@@ -428,12 +422,12 @@ impl SessionResource {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_disposed(&self) -> bool {
+    pub fn is_disposed(&self) -> bool {
         matches!(self.close_phase(), ClosePhase::Closed)
     }
 
     #[cfg(test)]
-    pub(crate) fn performance(
+    pub fn performance(
         &self,
     ) -> std::rc::Rc<crate::test_support::performance::PerformanceCounters> {
         self.performance.clone()
@@ -441,7 +435,7 @@ impl SessionResource {
 }
 
 #[cfg(test)]
-pub(crate) use crate::test_support::performance::RenderSample;
+pub use crate::test_support::performance::RenderSample;
 
 /// Read-only presentation probes for dependent feature crates' tests.
 #[cfg(any(test, feature = "test-support"))]

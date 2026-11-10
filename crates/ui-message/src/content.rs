@@ -1,8 +1,12 @@
 //! Complete detail payloads, formatted once during presentation projection.
-use std::sync::Arc;
-
 use base64::Engine as _;
-use gpui_kit::{IntoElement, SharedString};
+
+use crate::SharedString;
+mod image;
+use image::ImageFormat;
+pub use image::{ImageFormat as PreparedImageFormat, PreparedImage};
+
+pub(crate) const MAX_ENCODED_IMAGE: usize = 32 * 1024 * 1024;
 use serde_json::Value;
 
 use crate::domain::{MarkerKind, session::message::ContentBlock};
@@ -20,7 +24,6 @@ pub fn image_decodes() -> usize {
 mod json;
 #[cfg(test)]
 mod tests;
-mod view;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentKind {
@@ -33,43 +36,7 @@ pub enum ContentKind {
     Image,
 }
 
-/// One prepared in-memory image, keyed on GPUI's own asset identity.
-///
-/// `Image::id` is a hash of the payload bytes and is exactly what GPUI uses to
-/// cache the decoded frames, so equality here is the same identity the renderer
-/// resolves; comparing whole byte vectors again on every cached-row comparison
-/// would walk the payload instead.
-#[derive(Clone)]
-pub struct PreparedImage(Arc<gpui_kit::Image>);
-
-impl std::fmt::Debug for PreparedImage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never dump the payload bytes into row/debug output.
-        f.debug_struct("PreparedImage")
-            .field("format", &self.0.format())
-            .field("id", &self.0.id())
-            .field("bytes", &self.0.bytes().len())
-            .finish()
-    }
-}
-
-impl PartialEq for PreparedImage {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.format() == other.0.format() && self.0.id() == other.0.id()
-    }
-}
-
-impl PreparedImage {
-    pub fn from_bytes(format: gpui_kit::ImageFormat, bytes: Vec<u8>) -> Self {
-        Self(Arc::new(gpui_kit::Image::from_bytes(format, bytes)))
-    }
-
-    pub fn image(&self) -> &Arc<gpui_kit::Image> {
-        &self.0
-    }
-}
-
-/// Decode one wire image payload into the in-memory form GPUI renders.
+/// Prepare encoded image bytes once for the native renderer.
 ///
 /// Called only while a payload is prepared for a source revision; the result is
 /// retained by the cached [`Content`], so ordinary wheel redraws and repeated
@@ -79,27 +46,24 @@ impl PreparedImage {
 fn decode_image(mime_type: Option<&str>, data: &str) -> Option<PreparedImage> {
     #[cfg(any(test, feature = "test-support"))]
     IMAGE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let format = gpui_kit::ImageFormat::from_mime_type(mime_type?)?;
+    let format = ImageFormat::from_mime_type(mime_type?)?;
     // Reject before allocating the decoded byte vector. The original wire data
     // remains retained in the domain even when presentation cannot load it.
-    if data.len() > crate::image_memory::MAX_ENCODED.div_ceil(3) * 4 {
+    if data.len() > MAX_ENCODED_IMAGE.div_ceil(3) * 4 {
         return None;
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .ok()?;
-    if bytes.len() > crate::image_memory::MAX_ENCODED {
+    if bytes.len() > MAX_ENCODED_IMAGE {
         return None;
     }
-    Some(PreparedImage(Arc::new(gpui_kit::Image::from_bytes(
-        format, bytes,
-    ))))
+    Some(PreparedImage::from_bytes(format, bytes))
 }
 
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Content {
-    document: super::document::DocumentSlot,
     pub kind: ContentKind,
     pub text: SharedString,
     /// Presentation language hint, never a parser object or source protocol key.
@@ -116,40 +80,15 @@ pub struct Content {
 }
 
 impl Content {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn rendered_style(&self) -> Option<(gpui_kit::Pixels, gpui_kit::Hsla)> {
-        self.document.rendered_style()
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn prepared_document(&self) -> Option<octarium_ui_text::TextDocument> {
-        self.document.prepared()
-    }
-    pub(crate) fn render_rich(
-        &self,
-        id: String,
-        tokens: &crate::theme::MaterialTokens,
-        mono: SharedString,
-        host: Option<octarium_ui_text::markdown::FileOpenHost>,
-        typography: crate::theme::TypeToken,
-    ) -> impl IntoElement {
-        self.document.render_markdown(
-            self.document.document(id, self.text.clone()),
-            tokens,
-            mono,
-            host,
-            typography,
-        )
-    }
     fn new(kind: ContentKind, text: SharedString) -> Self {
         let markdown =
-            kind == ContentKind::Text && octarium_ui_text::markdown::has_markdown_structure(&text);
+            kind == ContentKind::Text && octarium_ui_text::prose::has_markdown_structure(&text);
         let formatted = (kind == ContentKind::Json)
             .then(|| json::formatted(&text))
             .flatten()
             .filter(|formatted| formatted.as_str() != text.as_ref())
             .map(SharedString::from);
         Self {
-            document: Default::default(),
             kind,
             text,
             formatted,
@@ -169,7 +108,6 @@ impl Content {
         let placeholder = format!("[image: {}]", mime_type.unwrap_or("unknown"));
         match data.and_then(|data| decode_image(mime_type, data)) {
             Some(prepared) => Self {
-                document: Default::default(),
                 kind: ContentKind::Image,
                 text: SharedString::from(placeholder),
                 language: None,
@@ -179,14 +117,6 @@ impl Content {
             },
             None => Self::text(placeholder),
         }
-    }
-    pub(crate) fn reading(
-        &self,
-    ) -> std::rc::Rc<std::cell::RefCell<super::document::ReadingPreferences>> {
-        self.document.reading()
-    }
-    pub fn image_payload(&self) -> Option<&Arc<gpui_kit::Image>> {
-        self.image.as_ref().map(PreparedImage::image)
     }
     pub(crate) fn json(value: &Value) -> Self {
         Self::new(
@@ -291,10 +221,21 @@ impl Content {
             })
             .collect()
     }
-    pub(crate) fn has_surface(&self) -> bool {
+    /// Original language hint, prepared by the existing source classifier.
+    pub fn language(&self) -> Option<&str> {
+        self.language.as_deref()
+    }
+    /// Optional readable JSON. `text` remains the exact original Copy source.
+    pub fn formatted(&self) -> Option<&str> {
+        self.formatted.as_deref()
+    }
+    /// Payloads that use the inset reading surface in the native adapter.
+    pub fn has_surface(&self) -> bool {
         !matches!(self.kind, ContentKind::Text | ContentKind::Thinking)
     }
-
+    pub fn image_payload(&self) -> Option<&PreparedImage> {
+        self.image.as_ref()
+    }
     pub(crate) fn read_output(&mut self, reading: bool, target: Option<&str>) {
         let source = reading
             && target
@@ -332,35 +273,6 @@ impl Content {
                 .map(|extension| SharedString::from(extension.to_owned()));
             self.markdown = false;
         }
-    }
-
-    pub(crate) fn reading_controls(
-        &self,
-        id: String,
-        locale: super::locale::SessionLocale,
-        resized: Option<super::stream_render::PayloadResized>,
-    ) -> impl IntoElement {
-        view::ReadingControls::new(id, self.clone(), locale, resized)
-    }
-    pub(crate) fn has_reading_controls(&self) -> bool {
-        self.formatted.is_some()
-            || matches!(
-                self.kind,
-                ContentKind::Code
-                    | ContentKind::Json
-                    | ContentKind::IncompleteJson
-                    | ContentKind::Terminal
-            )
-    }
-    pub(crate) fn render(
-        &self,
-        id: String,
-        mono: gpui_kit::SharedString,
-        dark: bool,
-        locale: super::locale::SessionLocale,
-        resized: Option<super::stream_render::PayloadResized>,
-    ) -> view::PayloadView {
-        view::PayloadView::new(id, self.clone(), mono, dark, locale, resized)
     }
 }
 

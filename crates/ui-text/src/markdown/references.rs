@@ -1,16 +1,14 @@
 //! Shared typed targets from the maintained whole-document Definition walk.
 use std::collections::BTreeMap;
 
-use gpui_kit::{SharedString, base::markdown_ast::Definition};
+use ::markdown::mdast::Definition;
+use nsh_core::element::SharedString;
 
-use super::Definitions;
-mod flow;
+pub(super) mod flow;
 #[cfg(test)]
 #[path = "references/tests.rs"]
 pub(super) mod tests;
-pub(super) use flow::{
-    NAME, ResolvedReference, mapped_text, parse, render, render_with_file_host, resolved_references,
-};
+pub(super) use flow::{ResolvedReference, mapped_text, parse, resolved_references};
 
 fn canonical_label(label: &str) -> String {
     label

@@ -181,6 +181,14 @@ fn queue_control_preexecution_cancel_foreign_lease_and_inverse_mixed_operation_h
     assert_eq!(second.operation, *clear.id());
     assert_eq!(second.request, *duplicate.id());
     assert_eq!(second.clear, first.clear);
+    assert_eq!(
+        first.recovery,
+        octarium_api::QueueControlRecovery::ControlClear
+    );
+    assert_eq!(
+        second.recovery,
+        octarium_api::QueueControlRecovery::ControlClear
+    );
     assert_eq!(second.abort, None);
     assert_eq!(h.command_count("clear_queue"), 1);
     assert_eq!(h.command_count("abort"), 0);
@@ -384,6 +392,10 @@ fn queue_control_matching_clear_success_or_rejection_precedes_one_acknowledged_a
         assert_eq!(receipt.operation, *stop.id());
         assert_eq!(receipt.request, *stop.id());
         assert_eq!(receipt.kind, octarium_api::QueueControlKind::StopWork);
+        assert_eq!(
+            receipt.recovery,
+            octarium_api::QueueControlRecovery::ControlClear
+        );
         assert_eq!(receipt.abort, Some(Ok(())));
         if success {
             assert_eq!(

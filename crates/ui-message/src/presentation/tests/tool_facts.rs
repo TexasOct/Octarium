@@ -315,7 +315,7 @@ fn review_facts_keep_one_exact_tool_with_ordinary_disclosure_and_result_state() 
                 && section
                     .contents
                     .iter()
-                    .any(|content| content.text == "result")
+                    .any(|content| content.text.as_ref() == "result")
         }));
         assert!(!presentation.update_read(read(&timeline, &BTreeMap::new()), |_, _| true));
     }

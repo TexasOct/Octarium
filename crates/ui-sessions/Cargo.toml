@@ -1,44 +1,30 @@
 [package]
+autotests         = false
 edition.workspace = true
 name              = "octarium-ui-sessions"
 version.workspace = true
 
 [features]
-# Exposes retained-view test probes to dependent feature crates under `cfg(test)`.
-test-support = ["octarium-ui-message/test-support"]
+default = []
+# Renders performance counters for retained-view tests; no production effect.
+test-support = []
 
 [dependencies]
-base64.workspace = true
-gpui-kit.workspace = true
-image = { version = "=0.25.10", default-features = false, features = [
-    "png",
-    "jpeg",
-    "webp",
-    "gif",
-    "bmp",
-    "tiff",
-] }
-octarium-api.workspace = true
-octarium-component.workspace = true
-octarium-domain.workspace = true
-octarium-i18n.workspace = true
-octarium-logging.workspace = true
-octarium-ui-composer.workspace = true
-octarium-ui-framework.workspace = true
+octarium-api.workspace        = true
+octarium-domain.workspace     = true
+octarium-i18n.workspace       = true
+octarium-logging.workspace    = true
 octarium-ui-message.workspace = true
-octarium-ui-text.workspace = true
-octarium-ui-theme.workspace = true
-serde_json.workspace = true
 
 [dev-dependencies]
 anyhow.workspace                  = true
-gpui-kit                          = { workspace = true, features = ["test-support"] }
 octarium-agent-protocol.workspace = true
-octarium-host                     = { workspace = true }
+octarium-host.workspace           = true
+octarium-logging.workspace        = true
 octarium-pi                       = { workspace = true, features = ["test-support"] }
-octarium-service                  = { workspace = true, features = ["test-support"] }
-octarium-sessions                 = { workspace = true, features = ["test-support"] }
+octarium-service.workspace        = true
+octarium-sessions.workspace       = true
 octarium-store.workspace          = true
-octarium-test-support             = { workspace = true, features = ["ui"] }
-octarium-ui-message               = { workspace = true, features = ["test-support"] }
+octarium-test-support.workspace   = true
+serde_json.workspace              = true
 tempfile.workspace                = true

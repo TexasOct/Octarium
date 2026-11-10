@@ -1,34 +1,228 @@
-//! Shared raster decoding and sizing. Call `decode` only on a background executor.
+//! Bounded, toolkit-neutral first-frame raster decoding.
+//!
+//! Synchronous entrypoints must run off the UI thread. Mounted native views use
+//! owner-scoped asynchronous admission; requests retain only original bytes.
 use std::{
     io::Cursor,
-    path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 
-use gpui_kit::{App, ParentElement as _, Styled as _, StyledImage as _};
+use image::ImageDecoder as _;
+
+mod native;
+pub use native::mount;
 
 const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 32_768;
+const THUMBNAIL_EDGE: u32 = 512;
+// Independent pools prevent history thumbnails from starving the viewer.
+// These bound resident RGBA pixels, not codec scratch, PNG/URI or platform caches.
+const RESIDENT_BUDGET: usize = 128 * 1024 * 1024;
+const MAX_DECODERS: usize = 2;
 
+/// Immutable original payload; never retains full decoded pixels in a transcript.
 #[derive(Clone)]
-#[non_exhaustive]
-pub struct PreparedImage {
-    pub image: Arc<gpui_kit::RenderImage>,
-    pub width: u32,
-    pub height: u32,
-    pub bytes: usize,
-    pub format: &'static str,
+pub struct ImageRequest {
+    bytes: Arc<[u8]>,
+    mime: Arc<str>,
+    label: Arc<str>,
 }
 
-pub fn decode(bytes: &[u8]) -> Result<PreparedImage, String> {
-    if bytes.len() > MAX_ENCODED_BYTES {
-        return Err("Image exceeds the 32 MiB limit".into());
+impl ImageRequest {
+    /// MIME is display metadata only. Admission always sniffs the original bytes.
+    pub fn new(bytes: Arc<[u8]>, mime: impl Into<Arc<str>>, label: impl Into<Arc<str>>) -> Self {
+        Self {
+            bytes,
+            mime: mime.into(),
+            label: label.into(),
+        }
     }
-    let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
+
+    pub fn bytes(&self) -> &Arc<[u8]> {
+        &self.bytes
+    }
+
+    pub fn mime(&self) -> &str {
+        &self.mime
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Resolution {
+    Thumbnail,
+    Full,
+}
+
+impl Resolution {
+    fn reservation(self) -> usize {
+        match self {
+            Self::Thumbnail => THUMBNAIL_EDGE as usize * THUMBNAIL_EDGE as usize * 4,
+            Self::Full => MAX_PIXELS as usize * 4,
+        }
+    }
+}
+
+struct Budget {
+    bytes: AtomicUsize,
+    limit: usize,
+}
+
+impl Budget {
+    fn reserve(self: &Arc<Self>, bytes: usize) -> Option<Reservation> {
+        self.bytes
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
+                used.checked_add(bytes).filter(|next| *next <= self.limit)
+            })
+            .ok()?;
+        Some(Reservation {
+            budget: self.clone(),
+            bytes,
+        })
+    }
+}
+
+struct Reservation {
+    budget: Arc<Budget>,
+    bytes: usize,
+}
+
+impl Reservation {
+    fn shrink(&mut self, bytes: usize) {
+        assert!(bytes <= self.bytes);
+        self.budget
+            .bytes
+            .fetch_sub(self.bytes - bytes, Ordering::AcqRel);
+        self.bytes = bytes;
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.budget.bytes.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+
+// One counter across BOTH resolutions, not two permits per resident pool.
+static DECODERS: AtomicUsize = AtomicUsize::new(0);
+struct DecoderPermit;
+
+impl DecoderPermit {
+    fn acquire() -> Option<Self> {
+        DECODERS
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
+                (used < MAX_DECODERS).then_some(used + 1)
+            })
+            .ok()?;
+        Some(Self)
+    }
+}
+
+impl Drop for DecoderPermit {
+    fn drop(&mut self) {
+        DECODERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn budget(resolution: Resolution) -> Arc<Budget> {
+    static THUMBNAILS: OnceLock<Arc<Budget>> = OnceLock::new();
+    static VIEWERS: OnceLock<Arc<Budget>> = OnceLock::new();
+    let pool = match resolution {
+        Resolution::Thumbnail => &THUMBNAILS,
+        Resolution::Full => &VIEWERS,
+    };
+    pool.get_or_init(|| {
+        Arc::new(Budget {
+            bytes: AtomicUsize::new(0),
+            limit: RESIDENT_BUDGET,
+        })
+    })
+    .clone()
+}
+
+struct Decoded {
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    bytes: usize,
+    format: &'static str,
+    reservation: Reservation,
+}
+
+/// Oriented static RGBA pixels. Clones share the resident reservation; the last
+/// clone's drop releases it. There is no GPUI or platform resource in this type.
+#[derive(Clone)]
+pub struct PreparedImage(Arc<Decoded>);
+
+impl PreparedImage {
+    pub fn pixels(&self) -> &[u8] {
+        &self.0.pixels
+    }
+
+    pub fn width(&self) -> u32 {
+        self.0.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.0.height
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.0.bytes
+    }
+
+    pub fn format(&self) -> &'static str {
+        self.0.format
+    }
+
+    pub fn metadata(&self) -> String {
+        metadata(self.width(), self.height(), self.bytes(), self.format())
+    }
+}
+
+fn metadata(width: u32, height: u32, bytes: usize, format: &str) -> String {
+    format!(
+        "{width} × {height} · {:.1} MiB · {format}",
+        bytes as f64 / (1024. * 1024.)
+    )
+}
+
+/// Full resolution, with the same admission as the mounted viewer. A busy
+/// decoder returns a readable error; native mounting instead waits asynchronously.
+pub fn decode(bytes: &[u8]) -> Result<PreparedImage, String> {
+    prepare(bytes, Resolution::Full)
+}
+
+pub fn prepare(bytes: &[u8], resolution: Resolution) -> Result<PreparedImage, String> {
+    let permit = DecoderPermit::acquire().ok_or("Image decoders are busy")?;
+    decode_admitted(bytes, resolution, &permit).map(|decoded| PreparedImage(Arc::new(decoded)))
+}
+
+fn decode_admitted(
+    bytes: &[u8],
+    resolution: Resolution,
+    _permit: &DecoderPermit,
+) -> Result<Decoded, String> {
+    let (_, width, height) = dimensions(bytes)?;
+    let bytes_needed = (u64::from(width) * u64::from(height) * 4) as usize;
+    let reservation = budget(resolution)
+        .reserve(bytes_needed.min(resolution.reservation()))
+        .ok_or_else(|| "Image memory budget exhausted".to_owned())?;
+    decode_reserved(bytes, resolution, reservation)
+}
+
+fn dimensions(bytes: &[u8]) -> Result<(image::ImageFormat, u32, u32), String> {
+    if bytes.len() > MAX_ENCODED_BYTES {
+        return Err("Image exceeds the 32 MiB encoded byte limit".into());
+    }
+    let format = image::guess_format(bytes).map_err(|error| error.to_string())?;
     if !matches!(
         format,
         image::ImageFormat::Png
@@ -38,125 +232,56 @@ pub fn decode(bytes: &[u8]) -> Result<PreparedImage, String> {
             | image::ImageFormat::Bmp
             | image::ImageFormat::Tiff
     ) {
-        return Err("Unsupported image format".into());
+        return Err("Unsupported raster format".into());
     }
-    let reader = || image::ImageReader::with_format(Cursor::new(bytes), format);
-    let (width, height) = reader().into_dimensions().map_err(|e| e.to_string())?;
+    let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
     if width == 0
         || height == 0
         || width > MAX_DIMENSION
         || height > MAX_DIMENSION
         || u64::from(width) * u64::from(height) > MAX_PIXELS
     {
-        return Err("Image exceeds the 16 megapixel limit".into());
+        return Err("Image exceeds the decoded pixel limit (16 megapixels, 32768 per edge)".into());
     }
+    Ok((format, width, height))
+}
+
+fn decode_reserved(
+    bytes: &[u8],
+    resolution: Resolution,
+    mut reservation: Reservation,
+) -> Result<Decoded, String> {
+    let (format, _, _) = dimensions(bytes)?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
     limits.max_alloc = Some(128 * 1024 * 1024);
-    let mut reader = reader();
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
-    // Static first frame only: never allocate an unbounded animation frame list.
-    let mut pixels = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
+    let mut decoder = reader.into_decoder().map_err(|error| error.to_string())?;
+    let orientation = decoder.orientation().map_err(|error| error.to_string())?;
+    // Original algorithm: one frame, orient before thumbnailing; no animation list.
+    let mut raster =
+        image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    raster.apply_orientation(orientation);
+    if matches!(resolution, Resolution::Thumbnail)
+        && (raster.width() > THUMBNAIL_EDGE || raster.height() > THUMBNAIL_EDGE)
+    {
+        raster = raster.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
     }
-    Ok(PreparedImage {
-        image: Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(pixels)])),
-        width,
-        height,
+    let pixels = raster.into_rgba8();
+    reservation.shrink(pixels.as_raw().len());
+    Ok(Decoded {
+        width: pixels.width(),
+        height: pixels.height(),
+        pixels: pixels.into_raw(),
         bytes: bytes.len(),
         format: format.to_mime_type(),
+        reservation,
     })
 }
 
-impl PreparedImage {
-    pub fn metadata(&self) -> String {
-        format!(
-            "{} × {} · {:.1} MiB · {}",
-            self.width,
-            self.height,
-            self.bytes as f64 / (1024. * 1024.),
-            self.format
-        )
-    }
-    /// The wrapper owns responsive geometry; Contain preserves the raster when
-    /// the height cap wins. Intrinsic pixels prevent upscaling tiny images.
-    pub fn render_inline(&self) -> gpui_kit::Div {
-        gpui_kit::div()
-            .relative()
-            .w_full()
-            .min_w_0()
-            .max_w(gpui_kit::px(self.width as f32)) // intrinsic raster boundary
-            .aspect_ratio(self.width as f32 / self.height as f32)
-            .max_h(gpui_kit::rems(32.))
-            .child(
-                gpui_kit::img(self.image.clone())
-                    .absolute()
-                    .size_full()
-                    .object_fit(gpui_kit::ObjectFit::Contain),
-            )
-    }
-}
-
-type ReadImage = dyn Fn(&Path) -> Result<Arc<[u8]>, String> + Send + Sync;
-/// An injected background-only byte reader. Identity prevents a cached result
-/// from one workspace capability being adopted by another.
-#[derive(Clone)]
-pub struct ImageLoader {
-    read: Arc<ReadImage>,
-    identity: u64,
-}
-impl ImageLoader {
-    pub fn new(read: impl Fn(&Path) -> Result<Arc<[u8]>, String> + Send + Sync + 'static) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let identity = NEXT
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .expect("image loader identity exhausted");
-        Self {
-            read: Arc::new(read),
-            identity,
-        }
-    }
-    pub fn relative_to(&self, base: PathBuf) -> Self {
-        let read = self.read.clone();
-        Self::new(move |path| read(&base.join(path)))
-    }
-    /// The keyed lease owns decoded pixels and cancellation, not App's permanent
-    /// asset cache. Dropping a document/visible block releases its decoded raster.
-    pub fn load(
-        &self,
-        id: &str,
-        path: &Path,
-        window: &mut gpui_kit::Window,
-        cx: &mut App,
-    ) -> Option<Result<PreparedImage, String>> {
-        let path = path.to_owned();
-        let read = self.read.clone();
-        let key = format!("{id}-image-{}-{}", self.identity, path.display());
-        let state = window.use_keyed_state(key, cx, move |_, cx| {
-            let read = cx
-                .background_executor()
-                .spawn(async move { decode(&read(&path)?) });
-            let task = cx.spawn(async move |this, cx| {
-                let result = read.await;
-                let _ = this.update(cx, |this: &mut ImageLoad, cx| {
-                    this.result = Some(result);
-                    cx.notify();
-                });
-            });
-            ImageLoad {
-                result: None,
-                _task: task,
-            }
-        });
-        state.read(cx).result.clone()
-    }
-}
-struct ImageLoad {
-    result: Option<Result<PreparedImage, String>>,
-    _task: gpui_kit::Task<()>,
-}
-
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

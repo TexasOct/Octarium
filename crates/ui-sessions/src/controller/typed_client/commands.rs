@@ -7,10 +7,10 @@ use octarium_api::{
     identity::{PreparationToken, RuntimeLease},
 };
 
-const MAX_RETAINED_COMMANDS: usize = 256;
+pub const MAX_RETAINED_COMMANDS: usize = 256;
 
 #[derive(Clone, Debug)]
-pub(in crate::controller) enum CommandOwner {
+pub enum CommandOwner {
     Open(SessionKey),
     Create(WorkspaceKey),
     Prompt(SessionKey),
@@ -53,13 +53,13 @@ pub(in crate::controller) enum CommandOwner {
 }
 
 #[derive(Clone, Debug)]
-pub(in crate::controller) struct CloseOwner {
+pub struct CloseOwner {
     pub token: PreparationToken,
     pub session: SessionKey,
     pub lease: Option<RuntimeLease>,
 }
 
-pub(in crate::controller) struct CommandOutcome {
+pub struct CommandOutcome {
     pub request: RequestId,
     pub owner: CommandOwner,
     /// False for invalid identity, an unreadable handle or an invalid result.
@@ -68,16 +68,16 @@ pub(in crate::controller) struct CommandOutcome {
     pub result: Result<CommandResult, BackendError>,
 }
 
-struct Pending {
-    owner: CommandOwner,
-    handle: RequestHandle<CommandResult>,
-    notified: bool,
+pub struct Pending {
+    pub owner: CommandOwner,
+    pub handle: RequestHandle<CommandResult>,
+    pub notified: bool,
 }
 
 #[cfg(test)]
 impl super::TypedSessionClient {
     /// Observe the exact admitted preparation without issuing another request.
-    pub(in crate::controller) fn original_prepare_close_handle(
+    pub fn original_prepare_close_handle(
         &self,
         session: &crate::domain::SessionId,
     ) -> RequestHandle<CommandResult> {
@@ -89,7 +89,7 @@ impl super::TypedSessionClient {
         original.handle.clone()
     }
 
-    pub(in crate::controller) fn hold_request_poll(&mut self, request: RequestId, held: bool) {
+    pub fn hold_request_poll(&mut self, request: RequestId, held: bool) {
         if held {
             assert!(
                 self.commands
@@ -104,7 +104,7 @@ impl super::TypedSessionClient {
     }
     /// Select the exact newest admitted observer before any polling can rotate
     /// the pending queue. Used only by multi-observer admission fixtures.
-    pub(in crate::controller) fn latest_prompt_handle(
+    pub fn latest_prompt_handle(
         &self,
         session: &crate::domain::SessionId,
     ) -> RequestHandle<CommandResult> {
@@ -114,7 +114,7 @@ impl super::TypedSessionClient {
     }
 
     /// Private fixture access to the original immutable receipt, without resubmission.
-    pub(in crate::controller) fn original_prompt_handle(
+    pub fn original_prompt_handle(
         &self,
         session: &crate::domain::SessionId,
     ) -> RequestHandle<CommandResult> {
@@ -128,16 +128,16 @@ impl super::TypedSessionClient {
 }
 
 #[derive(Default)]
-pub(super) struct CommandRequests {
+pub struct CommandRequests {
     #[cfg(test)]
-    held_polls: std::collections::HashSet<RequestId>,
-    pending: VecDeque<Pending>,
-    outcomes: VecDeque<CommandOutcome>,
-    preparations: HashMap<u64, CloseOwner>,
+    pub held_polls: std::collections::HashSet<RequestId>,
+    pub pending: VecDeque<Pending>,
+    pub outcomes: VecDeque<CommandOutcome>,
+    pub preparations: HashMap<u64, CloseOwner>,
 }
 
 impl CommandRequests {
-    pub(super) fn admit(
+    pub fn admit(
         &mut self,
         submit: impl FnOnce(Command) -> Result<RequestHandle<CommandResult>, BackendError>,
         service: &ServiceId,
@@ -191,7 +191,7 @@ impl CommandRequests {
 
     /// Rotate pending handles so one slow opening cannot starve a later result.
     /// Pending and Busy retain the handle and schedule no additional UI frame.
-    pub(super) fn poll(&mut self, service: &ServiceId, quota: usize, wake: Option<&Wake>) -> bool {
+    pub fn poll(&mut self, service: &ServiceId, quota: usize, wake: Option<&Wake>) -> bool {
         let mut changed = false;
         for _ in 0..quota.min(self.pending.len()) {
             let mut pending = self.pending.pop_front().expect("bounded by queue length");
@@ -265,7 +265,7 @@ impl CommandRequests {
         changed
     }
 
-    pub(super) fn take_outcome(&mut self) -> Option<CommandOutcome> {
+    pub fn take_outcome(&mut self) -> Option<CommandOutcome> {
         self.outcomes.pop_front()
     }
 }

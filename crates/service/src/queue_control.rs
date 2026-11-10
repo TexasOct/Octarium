@@ -1558,6 +1558,11 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             }
             let receipt = QueueControlReceipt {
                 kind: slot.kind,
+                recovery: if slot.item.is_some() {
+                    octarium_api::QueueControlRecovery::QueueItem
+                } else {
+                    octarium_api::QueueControlRecovery::ControlClear
+                },
                 lease: slot.lease.clone(),
                 request: observer.id().clone(),
                 operation: slot.operation.clone(),

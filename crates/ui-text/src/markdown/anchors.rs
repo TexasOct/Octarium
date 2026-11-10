@@ -1,16 +1,7 @@
-//! Document-scoped heading destinations; offsets also identify virtualized chunks.
-use std::sync::{Arc, Mutex};
+//! Source-byte heading destinations; native scrolling remains the host's.
+use super::{Node, inline_label};
 
-use super::*;
-
-#[derive(Clone)]
-pub(super) struct Anchors {
-    pub pending: Arc<Mutex<Option<usize>>>,
-    pub scroll: gpui_kit::WeakEntity<gpui_kit::ScrollHandle>,
-    pub offset: usize,
-}
-
-pub(super) fn decode_fragment(fragment: &str) -> Option<String> {
+pub fn decode_fragment(fragment: &str) -> Option<String> {
     let mut bytes = fragment.bytes();
     let mut decoded = Vec::with_capacity(fragment.len());
     while let Some(byte) = bytes.next() {
@@ -26,7 +17,7 @@ pub(super) fn decode_fragment(fragment: &str) -> Option<String> {
     (!decoded.chars().any(char::is_control)).then_some(decoded)
 }
 
-pub(super) fn destinations(source: &str) -> std::collections::HashMap<String, usize> {
+pub fn destinations(source: &str) -> std::collections::HashMap<String, usize> {
     fn collect(node: &Node, out: &mut std::collections::HashMap<String, usize>) {
         if let Node::Heading(_) = node {
             let slug = inline_label(node)
@@ -66,22 +57,6 @@ pub(super) fn destinations(source: &str) -> std::collections::HashMap<String, us
         collect(&root, &mut out);
     }
     out
-}
-
-impl Anchors {
-    pub fn prepaint(&self, index: usize, bounds: Bounds<gpui_kit::Pixels>, cx: &mut App) {
-        let Some(scroll) = self.scroll.upgrade() else {
-            return;
-        };
-        let mut pending = self.pending.lock().unwrap();
-        if *pending == Some(self.offset + index) {
-            let mut offset = scroll.read(cx).offset();
-            offset.y += scroll.read(cx).bounds().origin.y - bounds.origin.y;
-            scroll.read(cx).set_offset(offset);
-            *pending = None;
-            cx.refresh_windows();
-        }
-    }
 }
 
 #[cfg(test)]

@@ -1,31 +1,30 @@
+//! Typed extension answers keep observed authority; Backend owns compatibility.
+
 use std::num::NonZeroU64;
 
 use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, commands::ExtensionAnswer,
     identity::ExtensionRequestVersion,
 };
+use octarium_domain::session::message::ExtensionRequest;
 
-use super::{
-    CommandFeedback, ExtensionMethod, SessionId, TestAppContext, drain_all, open, resource_entity,
-};
-use crate::controller::typed_client::tests::CommandBackend;
+use super::{CommandFeedback, ExtensionMethod, Probe, SessionId, drain_all, open, resource_entity};
+use crate::{controller::typed_client::tests::CommandBackend, host::SessionResourceHandle};
 
-#[gpui_kit::test]
-fn typed_extension_answers_preserve_observed_authority_and_backend_refusals(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn typed_extension_answers_preserve_observed_authority_and_backend_refusals() {
     let backend = CommandBackend::new(16);
-    let (probe, cx) = super::probe_with_backend(cx, backend.clone(), backend.workspace.clone());
+    let probe = Probe::with_backend(backend.clone(), backend.workspace.clone());
     let id = SessionId::new("typed-extension");
-    open(&probe, cx, &id.0);
+    open(&probe, &id.0);
     backend
         .next()
         .completion
         .complete(Ok(CommandResult::SessionOpened(backend.session(&id.0))))
         .unwrap();
-    let summary = resource_entity(&probe, &id).read_with(cx, |r, _| r.summary().clone());
+    let summary = resource_entity(&probe, &id).read(|r| r.summary().clone());
     backend.publish_session(summary, false, None);
-    drain_all(&probe, cx);
+    drain_all(&probe);
     let entity = resource_entity(&probe, &id);
     let cases = [
         (ExtensionMethod::Input, ExtensionAnswer::Text(String::new())),
@@ -52,7 +51,7 @@ fn typed_extension_answers_preserve_observed_authority_and_backend_refusals(
         let version = ExtensionRequestVersion::new(NonZeroU64::new(index as u64 + 1).unwrap());
         backend.mutate_session(&id, |snapshot| {
             snapshot.extension_request_version = Some(version);
-            snapshot.conversation.pending_extension_request = Some(super::ExtensionRequest {
+            snapshot.conversation.pending_extension_request = Some(ExtensionRequest {
                 id: request_id.clone(),
                 method,
                 title: None,
@@ -64,11 +63,11 @@ fn typed_extension_answers_preserve_observed_authority_and_backend_refusals(
                 raw: serde_json::json!({}),
             });
         });
-        drain_all(&probe, cx);
+        drain_all(&probe);
         probe
             .controller
             .borrow_mut()
-            .respond_to_extension(&id, answer.clone(), cx)
+            .respond_to_extension(&id, answer.clone())
             .unwrap();
         let original = backend.next();
         assert!(matches!(original.payload, Command::RespondToExtension {
@@ -79,7 +78,7 @@ fn typed_extension_answers_preserve_observed_authority_and_backend_refusals(
             probe
                 .controller
                 .borrow_mut()
-                .respond_to_extension(&id, ExtensionAnswer::Cancel, cx),
+                .respond_to_extension(&id, ExtensionAnswer::Cancel),
             Err(CommandFeedback::Busy)
         );
         assert!(backend.try_next().is_none());
@@ -90,8 +89,8 @@ fn typed_extension_answers_preserve_observed_authority_and_backend_refusals(
                 "controlled backend refusal",
             )))
             .unwrap();
-        drain_all(&probe, cx);
-        entity.read_with(cx, |resource, _| {
+        drain_all(&probe);
+        entity.read(|resource| {
             assert_eq!(
                 resource.typed_observation().unwrap().extension_version,
                 Some(version)

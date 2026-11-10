@@ -1,5 +1,5 @@
 //! A second disclosure level over canonical rows. Children keep their original
-//! identities and document slots, and expanded chains remain virtual list items.
+//! identities and prepared payloads, and expanded chains remain virtual list items.
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -24,9 +24,76 @@ pub struct Group {
     pub range: Range<usize>,
     pub(super) summary: summary::Summary,
     pub children: Vec<DisplayRow>,
-    pub scroll: gpui_kit::ListState,
-    pub anchor_source: Option<super::presentation::SourceKey>,
+    /// Logical source anchor. NSH owns measured viewport and scroll offsets.
+    pub anchor: Option<ReadingAnchor>,
     errors: HashSet<usize>,
+}
+
+impl Group {
+    pub fn summary(&self, locale: &super::locale::SessionLocale) -> String {
+        self.summary.text(locale)
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.summary.is_active()
+    }
+
+    /// Original secondary-disclosure summary; native adapters paint this value
+    /// rather than infer a new action-chain label from payload strings.
+    pub fn label(&self, locale: &super::locale::SessionLocale) -> String {
+        use super::presentation::InformationKind;
+        use crate::i18n::message::MessageId;
+        let summary = self
+            .children
+            .iter()
+            .find_map(|row| match &row.body {
+                DisplayBody::Information(info) if info.kind.is_code() => Some(format!(
+                    "{} · {}",
+                    locale.text(MessageId::SessionPayloadCode),
+                    info.summary.preview,
+                )),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.summary(locale));
+        let Some(DisplayRow {
+            body: DisplayBody::Information(info),
+            ..
+        }) = self.children.last()
+        else {
+            return summary;
+        };
+        let semantic = super::locale::information(info, locale);
+        let action = if matches!(info.kind, InformationKind::Thinking) {
+            ""
+        } else {
+            info.label
+                .as_deref()
+                .filter(|label| !label.is_empty())
+                .unwrap_or(&semantic)
+        };
+        let detail = [
+            action,
+            info.summary.target.as_deref().unwrap_or_default(),
+            &info.summary.preview,
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        if self.is_active() && !detail.is_empty() {
+            format!("{summary} · {detail}")
+        } else {
+            summary
+        }
+    }
+
+    pub fn operations_label(&self, locale: &super::locale::SessionLocale) -> String {
+        use crate::i18n::message::{MessageId, UiValue};
+        locale.tr(
+            MessageId::SessionOperationsCount,
+            &[("count", UiValue::Unsigned(self.children.len() as u64))],
+        )
+    }
 }
 
 impl ActivityGroups {
@@ -147,16 +214,14 @@ impl ActivityGroups {
             }
             let children = canonical[start..index].to_vec();
             let child_keys = children.iter().map(|row| row.key).collect::<HashSet<_>>();
-            // A split chain must not lend one mutable ListState to two new
-            // viewports. Transfer it only to the chain containing its reader.
+            // A split chain transfers its logical reader only to the chain
+            // containing that row. Mounted NSH lists retain their own geometry.
             let previous_key = old_groups
                 .iter()
                 .find_map(|(old_key, group)| {
-                    let anchor = group
-                        .children
-                        .get(group.scroll.logical_scroll_top().item_ix);
-                    anchor
-                        .is_some_and(|row| child_keys.contains(&row.key))
+                    group
+                        .anchor
+                        .is_some_and(|anchor| child_keys.contains(&anchor.row))
                         .then_some(*old_key)
                 })
                 .or_else(|| {
@@ -164,72 +229,24 @@ impl ActivityGroups {
                         .get(&key)
                         .filter(|group| {
                             group
-                                .children
-                                .get(group.scroll.logical_scroll_top().item_ix)
-                                .is_none_or(|row| !surviving_keys.contains(&row.key))
+                                .anchor
+                                .is_none_or(|anchor| !surviving_keys.contains(&anchor.row))
                         })
                         .map(|_| key)
                 });
             let previous = previous_key.and_then(|key| old_groups.remove(&key));
-            let scroll = previous
-                .as_ref()
-                .map(|group| group.scroll.clone())
-                .unwrap_or_else(|| {
-                    gpui_kit::ListState::new(
-                        children.len(),
-                        gpui_kit::ListAlignment::Top,
-                        gpui_kit::px(160.),
-                    )
-                });
-            if let Some(previous) = previous {
-                let offset = scroll.logical_scroll_top();
-                let restored = super::restored_anchor(
-                    &previous.children,
-                    &children,
-                    offset,
-                    previous.anchor_source,
-                );
-                let mut prefix = 0;
-                while prefix < previous.children.len().min(children.len())
-                    && previous.children[prefix].key == children[prefix].key
-                {
-                    prefix += 1;
-                }
-                let mut suffix = 0;
-                while suffix < previous.children.len().min(children.len()) - prefix
-                    && previous.children[previous.children.len() - 1 - suffix].key
-                        == children[children.len() - 1 - suffix].key
-                {
-                    suffix += 1;
-                }
-                if prefix != previous.children.len() || prefix != children.len() {
-                    scroll.splice(
-                        prefix..previous.children.len() - suffix,
-                        children.len() - prefix - suffix,
-                    );
-                }
-                let old_rows = previous
-                    .children
-                    .iter()
-                    .map(|row| (row.key, row))
-                    .collect::<HashMap<_, _>>();
-                for (child, row) in children.iter().enumerate() {
-                    if old_rows.get(&row.key).is_some_and(|old| *old != row) {
-                        scroll.remeasure_items(child..child + 1);
-                    }
-                }
-                if let Some(restored) = restored {
-                    scroll.scroll_to(restored);
-                }
-            }
+            let anchor = previous.as_ref().and_then(|previous| {
+                previous
+                    .anchor
+                    .and_then(|anchor| restore_anchor(&previous.children, &children, anchor))
+            });
             self.headers.insert(
                 key,
                 Group {
                     range: start..index,
                     summary,
                     children,
-                    scroll,
-                    anchor_source: None,
+                    anchor,
                     errors,
                 },
             );
@@ -249,7 +266,6 @@ impl ActivityGroups {
                     group.summary.update(child, &canonical[child]);
                     let nested = child - group.range.start;
                     group.children[nested] = canonical[child].clone();
-                    group.scroll.remeasure_items(nested..nested + 1);
                     if failed(&canonical[child]) {
                         group.errors.insert(child);
                     } else {
@@ -276,22 +292,64 @@ fn failed(row: &DisplayRow) -> bool {
         if info.error || info.state == Some(crate::domain::ActivityState::Failed))
 }
 
-pub(crate) fn viewport_height(
-    scroll: &gpui_kit::ListState,
-    count: usize,
-    limit: gpui_kit::Pixels,
-) -> gpui_kit::Pixels {
-    let mut height = gpui_kit::px(0.);
-    for index in 0..count {
-        height += scroll
-            .bounds_for_item(index)
-            .map(|bounds| bounds.size.height)
-            .unwrap_or(super::information::DISCLOSURE_HEADER_HEIGHT + crate::theme::spacing::XS);
-        if height >= limit {
-            return limit;
+/// Reading identity passed to and from the native scroll adapter, not a
+/// replacement for the native list's measurements or mutable viewport state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadingAnchor {
+    pub row: DisplayKey,
+    pub source: Option<super::presentation::SourceKey>,
+    pub offset: f32,
+}
+
+fn restore_anchor(
+    old: &[DisplayRow],
+    new: &[DisplayRow],
+    anchor: ReadingAnchor,
+) -> Option<ReadingAnchor> {
+    let at = old.iter().position(|row| row.key == anchor.row)?;
+    let row = &old[at];
+    if let Some(exact) = new.iter().find(|candidate| {
+        candidate.key == row.key
+            && (ActivityGroups::is_header(row.key)
+                || (candidate.sources.len() == row.sources.len()
+                    && candidate
+                        .sources
+                        .iter()
+                        .zip(&row.sources)
+                        .all(|(a, b)| a.key == b.key && a.block_index == b.block_index)))
+    }) {
+        return Some(ReadingAnchor {
+            row: exact.key,
+            ..anchor
+        });
+    }
+    let intended = anchor
+        .source
+        .or_else(|| row.sources.first().map(|source| source.key));
+    if let Some(row) = intended.and_then(|source| {
+        new.iter()
+            .rfind(|row| row.sources.iter().any(|s| s.key == source))
+    }) {
+        return Some(ReadingAnchor {
+            row: row.key,
+            source: intended,
+            offset: 0.0,
+        });
+    }
+    for neighbor in old.iter().skip(at + 1).chain(old[..at].iter().rev()) {
+        if let Some(row) = new.iter().rfind(|row| {
+            row.sources
+                .iter()
+                .any(|source| neighbor.sources.iter().any(|old| old.key == source.key))
+        }) {
+            return Some(ReadingAnchor {
+                row: row.key,
+                source: row.sources.first().map(|source| source.key),
+                offset: 0.0,
+            });
         }
     }
-    height
+    None
 }
 
 fn source_span(row: &DisplayRow) -> Option<(usize, usize)> {

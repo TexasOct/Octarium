@@ -198,6 +198,7 @@ fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_d
         request.completion.downstream_accepted().unwrap();
         let result = QueueControlReceipt {
             kind: QueueControlKind::StopWork,
+            recovery: octarium_api::QueueControlRecovery::ControlClear,
             lease: lease.clone(),
             request: request.completion.id().clone(),
             operation: original.clone(),
@@ -224,6 +225,10 @@ fn queue_receipts_keep_original_api_identity_and_partial_text_through_observer_d
             assert_eq!(receipt.request, *handle.id());
             assert_eq!(receipt.operation, original);
             assert_eq!(receipt.lease, lease);
+            assert_eq!(
+                receipt.recovery,
+                octarium_api::QueueControlRecovery::ControlClear
+            );
             assert_eq!(receipt.clear.unwrap(), text);
             assert_eq!(
                 receipt.abort.unwrap().unwrap_err().code,
@@ -683,8 +688,9 @@ fn context_window_capacity_and_usage_remain_independent_through_atomic_rebootstr
             local_explicit: true,
             ..Default::default()
         };
-        let mut conversation =
-            octarium_domain::ConversationSnapshot::from(&octarium_domain::ConversationState::default());
+        let mut conversation = octarium_domain::ConversationSnapshot::from(
+            &octarium_domain::ConversationState::default(),
+        );
         conversation.context_tokens = Some(0);
         let hub = EventHub::new(service(92), (settings, conversation));
         let slow = hub.snapshot_subscribe(capacity(1), None).unwrap();

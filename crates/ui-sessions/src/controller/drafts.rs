@@ -6,13 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::AppContext;
 use octarium_api::{
     BackendError, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
     SessionDraftPersistence, SessionKey, requests::RequestPoll,
 };
 
 use super::{SessionController, SessionId};
+use crate::host::{SessionHost, SessionPanelPort, SessionResourceHandle};
 
 pub(super) struct DraftPersistence {
     port: Arc<dyn SessionDraftPersistence>,
@@ -55,7 +55,7 @@ impl DraftPersistence {
     }
 }
 
-impl SessionController {
+impl<H: SessionHost + 'static> SessionController<H> {
     pub(super) fn begin_draft_loading(&mut self, id: &SessionId, incarnation: u64) {
         let Ok(key) = self.backend_key(id) else {
             return;
@@ -96,7 +96,7 @@ impl SessionController {
 
     /// Freeze the payload and proof in the same transaction before allowing
     /// subsequent editor changes. An earlier write may still be in flight.
-    pub(super) fn stage_draft_import<C: AppContext>(&mut self, id: &SessionId, cx: &C) {
+    pub(super) fn stage_draft_import(&mut self, id: &SessionId) {
         let Some(persistence) = &mut self.draft_persistence else {
             return;
         };
@@ -110,7 +110,7 @@ impl SessionController {
         else {
             return;
         };
-        let snapshot = owned.resource.read_with(cx, |resource, _| {
+        let snapshot = owned.resource.read(|resource| {
             SessionDraft::new(
                 0,
                 resource.drafts().clone(),
@@ -122,11 +122,7 @@ impl SessionController {
 
     /// Poll original handles, then capture all silent editor/resource changes.
     /// Accepted commits remain owned by the IO worker if this controller drops.
-    pub(super) fn drive_draft_persistence<C: AppContext>(
-        &mut self,
-        now: Instant,
-        cx: &mut C,
-    ) -> bool {
+    pub(super) fn drive_draft_persistence(&mut self, now: Instant) -> bool {
         let Some(persistence) = &mut self.draft_persistence else {
             return false;
         };
@@ -171,16 +167,15 @@ impl SessionController {
                     match outcome {
                         Ok(document) => {
                             if state.document.is_none() {
-                                owned.resource.update(cx, |resource, cx| {
+                                owned.resource.update(|resource| {
                                     resource.hydrate_drafts(&document);
-                                    cx.notify();
                                 });
+                                self.host.notify();
                             } else {
-                                owned.resource.update(cx, |resource, cx| {
-                                    if resource.reconcile_draft_imports(document.imported()) {
-                                        cx.notify();
-                                    }
+                                owned.resource.update(|resource| {
+                                    if resource.reconcile_draft_imports(document.imported()) {}
                                 });
+                                self.host.notify();
                             }
                             state.document = Some(document);
                             state.transaction = None;
@@ -203,12 +198,10 @@ impl SessionController {
                 continue;
             }
             let admission = if let Some(document) = &state.document {
-                owned.panel.update(cx, |panel, cx| {
-                    panel.prepare_queue_restoration(cx);
-                });
+                owned.panel.prepare_queue_restoration();
                 if state.transaction.is_none() {
                     let desired = state.staged.pop_front().unwrap_or_else(|| {
-                        owned.resource.read_with(cx, |resource, _| {
+                        owned.resource.read(|resource| {
                             SessionDraft::new(
                                 0,
                                 resource.drafts().clone(),
@@ -272,7 +265,7 @@ impl SessionController {
             }
         }
         for (id, error) in notices {
-            self.diagnostic(&id, error.to_string(), cx);
+            self.diagnostic(&id, error.to_string());
         }
         changed
     }
@@ -298,7 +291,7 @@ impl SessionController {
         })
     }
 
-    pub(super) fn drafts_settled<C: AppContext>(&self, id: &SessionId, cx: &C) -> bool {
+    pub(super) fn drafts_settled(&self, id: &SessionId) -> bool {
         self.draft_persistence.as_ref().is_none_or(|persistence| {
             persistence.sessions.get(id).is_some_and(|state| {
                 state.pending.is_none()
@@ -308,7 +301,7 @@ impl SessionController {
                     && state.document.as_ref().is_some_and(|document| {
                         self.sessions.get(id).is_some_and(|owned| {
                             owned.open_token == state.incarnation
-                                && owned.resource.read_with(cx, |resource, _| {
+                                && owned.resource.read(|resource| {
                                     resource.drafts_ready()
                                         && resource.drafts() == document.drafts()
                                         && resource.draft_imports() == document.imported()

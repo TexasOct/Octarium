@@ -181,13 +181,15 @@ impl FilesTreeModel {
         self.expanded_paths.iter().cloned().collect()
     }
 
-    pub(super) fn projection_revision(&self) -> u64 {
+    /// Monotonic revision of the tree's *projection* (visible rows, order,
+    /// decoration inputs). A renderer re-projects only when this changes.
+    pub fn projection_revision(&self) -> u64 {
         self.projection_revision
     }
 
     /// Includes root and only directories whose complete ancestor chain is
     /// expanded/current. No filesystem enumeration is involved.
-    pub(super) fn watch_directories(&self) -> Vec<std::path::PathBuf> {
+    pub fn watch_directories(&self) -> Vec<std::path::PathBuf> {
         self.nodes
             .iter()
             .filter(|(path, node)| {

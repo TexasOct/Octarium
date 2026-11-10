@@ -5,4 +5,4 @@ version.workspace = true
 
 [dependencies]
 octarium-domain.workspace = true
-serde.workspace         = true
+serde.workspace           = true

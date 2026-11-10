@@ -1,25 +1,25 @@
 //! Bounded adoption of genuine Backend observations; no runtime worker ownership.
-use super::{AppContext, DrainResult, Duration, EVENT_BUDGET, Instant, SessionController};
+use super::{DrainResult, Duration, EVENT_BUDGET, Instant, SessionController};
+use crate::host::SessionHost;
 
-impl SessionController {
-    pub(crate) fn drain<C: AppContext>(&mut self, cx: &mut C) -> DrainResult {
-        self.drain_with_budget(EVENT_BUDGET, Instant::now, cx)
+impl<H: SessionHost + 'static> SessionController<H> {
+    pub(crate) fn drain(&mut self) -> DrainResult {
+        self.drain_with_budget(EVENT_BUDGET, Instant::now)
     }
-    pub(super) fn drain_with_budget<C: AppContext>(
+    pub(super) fn drain_with_budget(
         &mut self,
         budget: Duration,
         now: impl Fn() -> Instant,
-        cx: &mut C,
     ) -> DrainResult {
         #[cfg(test)]
         let measured = Instant::now();
-        let draft_changed = self.drive_draft_persistence(now(), cx);
-        let mut result = self.drain_backend(budget, &now, cx);
-        result.needs_frame |= draft_changed | self.drive_draft_persistence(now(), cx);
+        let draft_changed = self.drive_draft_persistence(now());
+        let mut result = self.drain_backend(budget, &now);
+        result.needs_frame |= draft_changed | self.drive_draft_persistence(now());
         // A retained observation may replace the lease a terminal close owns.
         // Adopt bounded lookahead before deciding whether to remove its panel.
         if result.deferred == 0 {
-            result.needs_frame |= self.finalize_backend_closes(cx);
+            result.needs_frame |= self.finalize_backend_closes();
         }
         result.next_retry = result
             .next_retry

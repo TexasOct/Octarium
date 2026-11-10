@@ -16,11 +16,11 @@ use alacritty_terminal::{
 
 use crate::runtime::{TerminalRuntime, TerminalSize};
 
-pub(crate) struct Events;
+pub struct Events;
 impl EventListener for Events {
     fn send_event(&self, _: Event) {}
 }
-pub(crate) struct Fixture {
+pub struct Fixture {
     term: Mutex<Term<Events>>,
     closing: AtomicBool,
     exited: AtomicBool,
@@ -33,8 +33,14 @@ pub(crate) struct Fixture {
     writes: Mutex<Vec<Vec<u8>>>,
     agent: Mutex<Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
 }
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Fixture {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             term: Mutex::new(Term::new(
                 Config::default(),
@@ -53,37 +59,37 @@ impl Fixture {
             agent: Mutex::new(None),
         }
     }
-    pub(crate) fn reap(&self) {
+    pub fn reap(&self) {
         self.reaped.store(true, Ordering::SeqCst);
     }
-    pub(crate) fn mark_exited(&self) {
+    pub fn mark_exited(&self) {
         self.exited.store(true, Ordering::SeqCst);
     }
-    pub(crate) fn closing(&self) -> bool {
+    pub fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
     }
-    pub(crate) fn requests(&self) -> usize {
+    pub fn requests(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
     }
-    pub(crate) fn take_term_time(&self) -> std::time::Duration {
+    pub fn take_term_time(&self) -> std::time::Duration {
         std::time::Duration::from_nanos(self.term_time.swap(0, Ordering::SeqCst))
     }
-    pub(crate) fn mark_changed(&self) {
+    pub fn mark_changed(&self) {
         self.changed.store(true, Ordering::SeqCst);
     }
-    pub(crate) fn shutdown_deadlines(&self) -> Vec<Instant> {
+    pub fn shutdown_deadlines(&self) -> Vec<Instant> {
         self.shutdown_deadlines.lock().unwrap().clone()
     }
-    pub(crate) fn writes(&self) -> Vec<Vec<u8>> {
+    pub fn writes(&self) -> Vec<Vec<u8>> {
         self.writes.lock().unwrap().clone()
     }
-    pub(crate) fn set_agent_snapshot(
+    pub fn set_agent_snapshot(
         &self,
         snapshot: octarium_api::terminal_agents::TerminalAgentSnapshot,
     ) {
         *self.agent.lock().unwrap() = Some(Arc::new(snapshot));
     }
-    pub(crate) fn fail_shutdown(&self, failure: &str) {
+    pub fn fail_shutdown(&self, failure: &str) {
         *self.shutdown_failure.lock().unwrap() = Some(failure.into());
     }
 }

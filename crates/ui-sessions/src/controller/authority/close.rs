@@ -9,10 +9,13 @@ use octarium_api::{
 };
 
 use super::{
-    super::typed_client::CommandOutcome, AppContext, ClosePhase, CommandFeedback, Pending, Purpose,
+    super::typed_client::CommandOutcome, ClosePhase, CommandFeedback, Pending, Purpose,
     SessionController, SessionId, feedback,
 };
-use crate::resource::{CloseRequest, StopDirective};
+use crate::{
+    host::{SessionHost, SessionResourceHandle},
+    resource::{CloseRequest, StopDirective},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CloseIntentKey {
@@ -66,7 +69,7 @@ struct Intent {
     commit_pending: bool,
 }
 
-impl SessionController {
+impl<H: SessionHost + 'static> SessionController<H> {
     pub(crate) fn backend_close_completed(&self, key: &CloseIntentKey) -> bool {
         self.backend_authority
             .as_ref()
@@ -138,41 +141,35 @@ impl SessionController {
             .is_some_and(|owned| owned.open_token == key.incarnation)
     }
 
-    fn close_presentation<C: AppContext>(
-        &mut self,
-        key: &CloseIntentKey,
-        phase: ClosePhase,
-        cx: &mut C,
-    ) {
+    fn close_presentation(&mut self, key: &CloseIntentKey, phase: ClosePhase) {
         if self.close_current(key)
             && let Some(resource) = self.resource(&key.session.session)
         {
-            resource.update(cx, |resource, cx| {
+            resource.update(|resource| {
                 resource.present_backend_close(phase);
-                cx.notify();
             });
+            self.host.notify();
         }
     }
 
-    pub(in crate::controller) fn request_backend_close<C: AppContext>(
+    pub(in crate::controller) fn request_backend_close(
         &mut self,
         id: &SessionId,
         now: Instant,
         lifecycle_deadline: Option<Instant>,
         prepare_only: bool,
-        cx: &mut C,
     ) -> Option<CloseRequest> {
-        let resource = self.resource(id)?.clone();
+        let resource = *self.resource(id)?;
         if self.backend_close_key(id).is_some() {
             return Some(CloseRequest::AlreadyClosing);
         }
-        self.drive_draft_persistence(now, cx);
-        if !self.drafts_settled(id, cx) {
-            self.backend_failure(id, &CommandFeedback::Busy, false, cx);
+        self.drive_draft_persistence(now);
+        if !self.drafts_settled(id) {
+            self.backend_failure(id, &CommandFeedback::Busy, false);
             return None;
         }
         let session = self.backend_key(id).ok()?;
-        let (binding, active) = resource.read_with(cx, |resource, _| {
+        let (binding, active) = resource.read(|resource| {
             let binding = resource.typed_observation().and_then(|observation| {
                 observation
                     .opening_incarnation
@@ -182,7 +179,7 @@ impl SessionController {
         });
         let authority = self.backend_authority.as_mut()?;
         if authority.closes.intents.len() >= 256 {
-            self.backend_failure(id, &CommandFeedback::Backpressure, false, cx);
+            self.backend_failure(id, &CommandFeedback::Backpressure, false);
             return None;
         }
         let Some(sequence) = authority.closes.sequence.checked_add(1) else {
@@ -190,7 +187,6 @@ impl SessionController {
                 id,
                 &CommandFeedback::StartFailed("close identity exhausted".into()),
                 false,
-                cx,
             );
             return None;
         };
@@ -235,9 +231,8 @@ impl SessionController {
             } else {
                 phase(generation, now)
             },
-            cx,
         );
-        self.drive_backend_closes(cx);
+        self.drive_backend_closes();
         Some(if active {
             CloseRequest::AwaitDecision
         } else if let Some(generation) = generation {
@@ -247,11 +242,7 @@ impl SessionController {
         })
     }
 
-    pub(crate) fn cancel_close_intent<C: AppContext>(
-        &mut self,
-        key: &CloseIntentKey,
-        cx: &mut C,
-    ) -> bool {
+    pub(crate) fn cancel_close_intent(&mut self, key: &CloseIntentKey) -> bool {
         let Some(intent) = self
             .backend_authority
             .as_mut()
@@ -271,17 +262,13 @@ impl SessionController {
         intent.retryable = false;
         intent.retry_after_cancel = false;
         intent.choice = Some(false);
-        self.drive_backend_closes(cx);
+        self.drive_backend_closes();
         true
     }
 
-    pub(crate) fn withdraw_native_preparation<C: AppContext>(
-        &mut self,
-        id: &SessionId,
-        cx: &mut C,
-    ) -> bool {
+    pub(crate) fn withdraw_native_preparation(&mut self, id: &SessionId) -> bool {
         let Some(key) = self.backend_close_key(id) else {
-            return self.cancel_close(id, cx);
+            return self.cancel_close(id);
         };
         let intent = self
             .backend_authority
@@ -301,21 +288,20 @@ impl SessionController {
         intent.error = None;
         intent.retryable = false;
         intent.retry_after_cancel = false;
-        self.drive_backend_closes(cx);
+        self.drive_backend_closes();
         true
     }
 
-    pub(crate) fn commit_close_intent<C: AppContext>(
+    pub(crate) fn commit_close_intent(
         &mut self,
         key: &CloseIntentKey,
         now: Instant,
-        cx: &mut C,
     ) -> Result<StopDirective, CommandFeedback> {
         if !self.close_current(key) {
             return Err(CommandFeedback::NotOpen);
         }
         let observed = self.resource(&key.session.session).and_then(|resource| {
-            resource.read_with(cx, |resource, _| {
+            resource.read(|resource| {
                 resource.typed_observation().and_then(|observation| {
                     observation
                         .opening_incarnation
@@ -345,7 +331,7 @@ impl SessionController {
             intent.retryable = false;
             intent.retry_after_cancel = intent.preparation.is_some();
             intent.choice = intent.preparation.as_ref().map(|_| false);
-            self.drive_backend_closes(cx);
+            self.drive_backend_closes();
             return Err(CommandFeedback::Busy);
         }
         if intent.choice == Some(true) {
@@ -356,20 +342,19 @@ impl SessionController {
             .binding
             .as_ref()
             .and_then(|(_, lease)| lease.as_ref().map(|lease| lease.generation));
-        self.close_presentation(key, phase(generation, now), cx);
-        self.drive_backend_closes(cx);
+        self.close_presentation(key, phase(generation, now));
+        self.drive_backend_closes();
         Ok(generation
             .map(|generation| StopDirective::Stop { generation })
             .unwrap_or(StopDirective::AlreadyStopping))
     }
 
-    pub(crate) fn commit_prepared_close<C: AppContext>(
+    pub(crate) fn commit_prepared_close(
         &mut self,
         key: &CloseIntentKey,
         token: &PreparationToken,
         lease: &Option<RuntimeLease>,
         now: Instant,
-        cx: &mut C,
     ) -> Result<StopDirective, CommandFeedback> {
         let current = self.backend_close_status(key);
         if !matches!(current, Some(CloseDecisionStatus::Prepared { token: ref original, lease: ref bound }) if original == token && bound == lease)
@@ -377,7 +362,7 @@ impl SessionController {
             return Err(CommandFeedback::Busy);
         }
         let observed = self.resource(&key.session.session).and_then(|resource| {
-            resource.read_with(cx, |resource, _| {
+            resource.read(|resource| {
                 resource
                     .typed_observation()
                     .map(|observation| observation.lease.clone())
@@ -386,7 +371,7 @@ impl SessionController {
         if observed.as_ref() != Some(lease) {
             return Err(CommandFeedback::NotOpen);
         }
-        self.commit_close_intent(key, now, cx)
+        self.commit_close_intent(key, now)
     }
 
     fn admit_close(
@@ -415,9 +400,9 @@ impl SessionController {
         Ok(request)
     }
 
-    pub(super) fn drive_backend_closes<C: AppContext>(&mut self, cx: &mut C) -> bool {
-        let mut changed = self.drive_draft_persistence(Instant::now(), cx);
-        changed |= self.poll_close_admission(cx);
+    pub(super) fn drive_backend_closes(&mut self) -> bool {
+        let mut changed = self.drive_draft_persistence(Instant::now());
+        changed |= self.poll_close_admission();
         // Cancel the original queued owner; keep its completion and any token
         // returned after execution won, so exact existing token cancellation
         // settles it. Replacing an incarnation never closes its replacement.
@@ -485,7 +470,7 @@ impl SessionController {
                 .is_some_and(|intent| intent.choice == Some(true) && intent.preparation.is_some());
             if current
                 && commit_requested
-                && (!self.drafts_settled(&key.session.session, cx)
+                && (!self.drafts_settled(&key.session.session)
                     || self.close_draft_producers_pending(&key))
             {
                 continue;
@@ -494,7 +479,7 @@ impl SessionController {
                 .then(|| {
                     self.resource(&key.session.session)
                         .unwrap()
-                        .read_with(cx, |resource, _| {
+                        .read(|resource| {
                             resource.typed_observation().and_then(|observation| {
                                 observation
                                     .opening_incarnation
@@ -521,7 +506,7 @@ impl SessionController {
                     .closes
                     .intents
                     .remove(&key.sequence);
-                self.close_presentation(&key, ClosePhase::Open, cx);
+                self.close_presentation(&key, ClosePhase::Open);
                 changed = true;
                 continue;
             }
@@ -558,8 +543,8 @@ impl SessionController {
                         .as_ref()
                         .and_then(|(_, lease)| lease.as_ref().map(|lease| lease.generation));
                     if current {
-                        self.backend_failure(&key.session.session, &feedback(error), false, cx);
-                        self.close_presentation(&key, ClosePhase::Decision { generation }, cx);
+                        self.backend_failure(&key.session.session, &feedback(error), false);
+                        self.close_presentation(&key, ClosePhase::Decision { generation });
                     }
                     changed = true;
                     continue;
@@ -613,10 +598,10 @@ impl SessionController {
                         .as_ref()
                         .and_then(|(_, lease)| lease.as_ref().map(|lease| lease.generation));
                     if current {
-                        self.backend_failure(&key.session.session, &feedback(error), false, cx);
+                        self.backend_failure(&key.session.session, &feedback(error), false);
                         // A stop approval must not replay automatically after
                         // an admission refusal, including queue contention.
-                        self.close_presentation(&key, ClosePhase::Decision { generation }, cx);
+                        self.close_presentation(&key, ClosePhase::Decision { generation });
                     }
                     changed = true;
                 }
@@ -640,10 +625,7 @@ impl SessionController {
 
     /// Called after the bounded observation/receipt drain and draft IO pass.
     /// A successful release is retained, not resubmitted while IO is pending.
-    pub(in crate::controller) fn finalize_backend_closes<C: AppContext>(
-        &mut self,
-        cx: &mut C,
-    ) -> bool {
+    pub(in crate::controller) fn finalize_backend_closes(&mut self) -> bool {
         let Some(authority) = self.backend_authority.as_ref() else {
             return false;
         };
@@ -657,7 +639,7 @@ impl SessionController {
         let mut changed = false;
         for key in keys {
             if self.close_current(&key)
-                && (!self.drafts_settled(&key.session.session, cx)
+                && (!self.drafts_settled(&key.session.session)
                     || self.close_draft_producers_pending(&key))
             {
                 continue;
@@ -691,12 +673,11 @@ impl SessionController {
                     closes.closed.insert(key.sequence, key.clone());
                     self.remove_closed(&key.session.session);
                 } else {
-                    self.close_presentation(&key, ClosePhase::Open, cx);
+                    self.close_presentation(&key, ClosePhase::Open);
                     self.backend_failure(
                         &key.session.session,
                         &CommandFeedback::StartFailed("closed runtime was replaced".into()),
                         false,
-                        cx,
                     );
                 }
             }
@@ -705,7 +686,7 @@ impl SessionController {
         changed
     }
 
-    fn poll_close_admission<C: AppContext>(&mut self, cx: &mut C) -> bool {
+    fn poll_close_admission(&mut self) -> bool {
         let Some(authority) = self.backend_authority.as_ref() else {
             return false;
         };
@@ -799,18 +780,17 @@ impl SessionController {
                     .binding
                     .as_ref()
                     .and_then(|(_, lease)| lease.as_ref().map(|lease| lease.generation));
-                self.close_presentation(&key, phase(generation, Instant::now()), cx);
+                self.close_presentation(&key, phase(generation, Instant::now()));
             }
         }
         changed
     }
 
-    pub(super) fn complete_backend_close<C: AppContext>(
+    pub(super) fn complete_backend_close(
         &mut self,
         key: CloseIntentKey,
         step: CloseStep,
         outcome: CommandOutcome,
-        cx: &mut C,
     ) {
         let current = self.close_current(&key);
         let Some(intent) = self
@@ -850,7 +830,7 @@ impl SessionController {
                     .intents
                     .remove(&key.sequence);
                 let observed = self.resource(&key.session.session).and_then(|resource| {
-                    resource.read_with(cx, |resource, _| {
+                    resource.read(|resource| {
                         resource.typed_observation().and_then(|observation| {
                             observation
                                 .opening_incarnation
@@ -859,8 +839,8 @@ impl SessionController {
                     })
                 });
                 if current && observed == binding {
-                    self.backend_failure(&key.session.session, &feedback(error), false, cx);
-                    self.close_presentation(&key, ClosePhase::Open, cx);
+                    self.backend_failure(&key.session.session, &feedback(error), false);
+                    self.close_presentation(&key, ClosePhase::Open);
                 }
             }
             (CloseStep::Prepare, Ok(CommandResult::SessionClosePrepared { token, .. })) => {
@@ -879,7 +859,7 @@ impl SessionController {
                     intent.choice = None;
                     intent.error = None;
                     intent.retryable = false;
-                    self.drive_backend_closes(cx);
+                    self.drive_backend_closes();
                     return;
                 }
                 if commit {
@@ -902,7 +882,7 @@ impl SessionController {
                     .closes
                     .intents
                     .remove(&key.sequence);
-                self.close_presentation(&key, ClosePhase::Open, cx);
+                self.close_presentation(&key, ClosePhase::Open);
             }
             (_, Err(error)) => {
                 intent.error = Some(error.clone());
@@ -939,7 +919,7 @@ impl SessionController {
                     }
                 }
                 if current {
-                    self.backend_failure(&key.session.session, &feedback(error), false, cx);
+                    self.backend_failure(&key.session.session, &feedback(error), false);
                     let refused =
                         self.backend_authority
                             .as_ref()
@@ -954,7 +934,7 @@ impl SessionController {
                                 })
                             });
                     if let Some(generation) = refused {
-                        self.close_presentation(&key, ClosePhase::Decision { generation }, cx);
+                        self.close_presentation(&key, ClosePhase::Decision { generation });
                     }
                 }
             }
@@ -968,7 +948,7 @@ impl SessionController {
                 intent.retryable = false;
             }
         }
-        self.drive_backend_closes(cx);
+        self.drive_backend_closes();
     }
 }
 

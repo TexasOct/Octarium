@@ -343,6 +343,10 @@ pub(crate) struct CommandBackend {
     pub(in crate::controller) command_scopes: Mutex<Vec<Option<octarium_logging::OperationOrigin>>>,
 }
 
+#[allow(
+    dead_code,
+    reason = "harness for the reference-only controller tests; the compiled subset uses a smaller surface"
+)]
 impl CommandBackend {
     pub(in crate::controller) fn publish_recoveries(
         &self,

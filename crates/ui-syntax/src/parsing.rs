@@ -1,10 +1,88 @@
-//! Color-independent line checkpoints, parsed only by background jobs.
-use std::{ops::Range, rc::Rc, sync::Arc};
+//! Toolkit-neutral UTF-8 source and color-independent worker-local checkpoints.
+use std::{fmt, ops::Range, rc::Rc, sync::Arc};
 
-use gpui_kit::base::input::{Point, Rope, RopeExt};
-use syntect::parsing::{ParseState, Scope, ScopeStack};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
 use super::registry::Snapshot;
+
+/// Immutable UTF-8 source with LF-based byte offsets. Empty source has one
+/// line; a final LF adds an empty final line. CR and all other bytes are kept.
+/// Clones share both text and index. Convert toolkit storage only when submitting
+/// changed source, not when requesting painted ranges or recoloring scopes.
+#[derive(Clone, Debug, Eq)]
+pub struct SourceText {
+    text: Arc<str>,
+    starts: Arc<[usize]>,
+}
+
+impl SourceText {
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    fn line(&self, row: usize) -> &str {
+        let start = self.starts[row];
+        let end = self.starts.get(row + 1).copied().unwrap_or(self.len());
+        &self.text[start..end]
+    }
+}
+
+impl PartialEq for SourceText {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.text, &other.text) || self.text == other.text
+    }
+}
+
+impl From<Arc<str>> for SourceText {
+    fn from(text: Arc<str>) -> Self {
+        let starts = std::iter::once(0)
+            .chain(
+                text.bytes()
+                    .enumerate()
+                    .filter_map(|(offset, byte)| (byte == b'\n').then_some(offset + 1)),
+            )
+            .collect();
+        Self { text, starts }
+    }
+}
+
+impl From<&str> for SourceText {
+    fn from(text: &str) -> Self {
+        Self::from(Arc::<str>::from(text))
+    }
+}
+
+impl From<String> for SourceText {
+    fn from(text: String) -> Self {
+        Self::from(Arc::<str>::from(text))
+    }
+}
+
+impl AsRef<str> for SourceText {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<&str> for SourceText {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl fmt::Display for SourceText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeRun {
@@ -23,19 +101,22 @@ struct ScopedLine {
     runs: Vec<ScopeRun>,
 }
 
+/// Worker-local checkpoints. Never transfer this value between threads; transfer
+/// only `display`. Reuse requires the same accepted syntax allocation/revision.
 pub struct ParsedDocument {
     pub display: Arc<ScopeDocument>,
+    syntaxes: Arc<SyntaxSet>,
     lines: Vec<Rc<Line>>,
 }
 
-/// Safe to transfer between the parser owner thread and GPUI. Oniguruma's
+/// Safe to transfer between the parser owner thread and any UI. Oniguruma's
 /// capture-bearing ParseState remains exclusively inside ParsedDocument.
 pub struct ScopeDocument {
     pub syntax_revision: u64,
     pub language: String,
-    pub source: Rope,
+    pub source: SourceText,
     lines: Vec<Arc<ScopedLine>>,
-    pub starts: Vec<usize>,
+    pub starts: Arc<[usize]>,
     pub parsed_lines: usize,
     pub reused_lines: usize,
 }
@@ -72,20 +153,12 @@ impl ScopeDocument {
     }
 }
 
-fn line_range(source: &Rope, row: usize) -> Range<usize> {
-    let start = source.point_to_offset(Point::new(row, 0));
-    let end = if row + 1 < source.lines_len() {
-        source.point_to_offset(Point::new(row + 1, 0))
-    } else {
-        source.len()
-    };
-    start..end
-}
-
 /// `current` is checked between lines; superseded buffers stop consuming parser
-/// work. It is also checked by the foreground owner before publication.
+/// work. It must also be checked by the foreground owner before publication.
+/// Ranges are UTF-8 byte offsets in exactly `source`; LF stays in its preceding
+/// line. Previous checkpoints must have been created on this same worker thread.
 pub fn parse(
-    source: Rope,
+    source: SourceText,
     language: String,
     resources: Arc<Snapshot>,
     previous: Option<Rc<ParsedDocument>>,
@@ -93,27 +166,22 @@ pub fn parse(
 ) -> Result<Option<Rc<ParsedDocument>>, String> {
     let previous = previous.filter(|cache| {
         cache.display.syntax_revision == resources.syntax_revision
+            && Arc::ptr_eq(&cache.syntaxes, &resources.syntaxes)
             && cache.display.language == language
     });
-    let count = source.lines_len();
-    let starts: Vec<_> = (0..count)
-        .map(|row| line_range(&source, row).start)
-        .collect();
+    let count = source.starts.len();
+    let starts = source.starts.clone();
     let mut prefix = 0;
     let mut suffix = 0;
     if let Some(old) = &previous {
         while prefix < count.min(old.lines.len())
-            && source
-                .slice(line_range(&source, prefix))
-                .to_string()
-                .as_str()
-                == old.lines[prefix].scopes.source.as_ref()
+            && source.line(prefix) == old.lines[prefix].scopes.source.as_ref()
         {
             prefix += 1;
         }
         while suffix < count.min(old.lines.len()).saturating_sub(prefix) {
             let row = count - suffix - 1;
-            if source.slice(line_range(&source, row)).to_string().as_str()
+            if source.line(row)
                 != old.lines[old.lines.len() - suffix - 1]
                     .scopes
                     .source
@@ -162,9 +230,9 @@ pub fn parse(
                 break;
             }
         }
-        let text = source.slice(line_range(&source, row)).to_string();
+        let text = source.line(row);
         let operations = parser
-            .parse_line(&text, &resources.syntaxes)
+            .parse_line(text, &resources.syntaxes)
             .map_err(|e| format!("Line {}: {e}", row + 1))?;
         let mut runs = Vec::new();
         let mut offset = 0;
@@ -210,5 +278,9 @@ pub fn parse(
         parsed_lines,
         reused_lines,
     });
-    Ok(Some(Rc::new(ParsedDocument { display, lines })))
+    Ok(Some(Rc::new(ParsedDocument {
+        display,
+        syntaxes: resources.syntaxes.clone(),
+        lines,
+    })))
 }

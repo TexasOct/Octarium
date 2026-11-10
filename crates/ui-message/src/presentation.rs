@@ -101,13 +101,13 @@ pub enum InformationKind {
     Message(MessageRole),
 }
 impl InformationKind {
-    pub(crate) fn is_code(&self) -> bool {
+    pub fn is_code(&self) -> bool {
         matches!(self, Self::ExecutionCode | Self::CodePreview)
     }
     pub fn is_tool(&self) -> bool {
         matches!(self, Self::Tool | Self::Terminal)
     }
-    pub(crate) fn supports_disclosure(&self) -> bool {
+    pub fn supports_disclosure(&self) -> bool {
         self.is_tool()
             || matches!(
                 self,
@@ -157,13 +157,12 @@ pub enum DisplayBody {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ProseBlock {
-    pub document: super::document::DocumentSlot,
     /// The block's own text, already shared. A repaint then clones a refcount
     /// instead of copying the payload, and one tool result in this workspace can
     /// hold tens of kilobytes. `None` for a block kind this row does not render.
-    pub text: Option<gpui_kit::SharedString>,
+    pub text: Option<Arc<str>>,
     pub literal_json: bool,
-    pub markdown_context: Option<gpui_kit::SharedString>,
+    pub markdown_context: Option<Arc<str>>,
     pub image: Option<content::PreparedImage>,
 }
 
@@ -174,16 +173,14 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
         .map(|block| match block {
             ContentBlock::Text(text) => ProseBlock {
                 markdown_context: None,
-                document: Default::default(),
                 literal_json: serde_json::from_str::<serde_json::Value>(text).is_ok(),
-                text: Some(gpui_kit::SharedString::from(text.as_str())),
+                text: Some(Arc::from(text.as_str())),
                 image: None,
             },
             ContentBlock::Image { .. } => {
                 let prepared = Content::blocks(std::slice::from_ref(block), false).remove(0);
                 ProseBlock {
                     markdown_context: None,
-                    document: Default::default(),
                     literal_json: false,
                     text: Some(prepared.text),
                     image: prepared.image,
@@ -191,7 +188,6 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
             }
             _ => ProseBlock {
                 markdown_context: None,
-                document: Default::default(),
                 literal_json: false,
                 text: None,
                 image: None,

@@ -1,21 +1,26 @@
 //! Read-only child conversation rendering, without a SessionResource or submit path.
-pub(crate) mod canonical;
-use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    base::SelectableText,
-    component::{ActiveTheme as _, StyledExt as _},
-    div,
-    prelude::FluentBuilder as _,
-};
+// Removed with the GPUI renderer (2026-11-09): the canonical child-transcript
+// view module is kept as reference source (`stream/canonical.rs`), not compiled.
+//
+// pub(crate) mod canonical;
+// ---- gpui_kit imports (removed with the GPUI renderer, 2026-11-09) ----
+// use gpui_kit::{
+//     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+//     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+//     base::SelectableText,
+//     component::{ActiveTheme as _, StyledExt as _},
+//     div,
+//     prelude::FluentBuilder as _,
+// };
 use octarium_domain::session::subagents::{
     InspectionMessage,
     observation::{InspectProducer, ObservationInspection},
 };
-use octarium_ui_text::markdown;
+// ---- markdown view helper (removed with the GPUI renderer, 2026-11-09) ----
+// use octarium_ui_text::markdown;
 
 /// Streams `Debug` output directly into a hasher.
-struct DebugDigest<'a, H>(&'a mut H);
+pub struct DebugDigest<'a, H>(&'a mut H);
 impl<H: std::hash::Hasher> std::fmt::Write for DebugDigest<'_, H> {
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
         self.0.write(text.as_bytes());
@@ -31,7 +36,7 @@ impl<H: std::hash::Hasher> std::fmt::Write for DebugDigest<'_, H> {
 /// independent hashers: equal content still yields an equal key, while the
 /// retained key is 32 hex characters and the temporary is never materialized.
 /// Two hashers make an undetected content change practically impossible.
-fn evidence_key(value: &impl std::fmt::Debug) -> String {
+pub fn evidence_key(value: &impl std::fmt::Debug) -> String {
     use std::{fmt::Write as _, hash::Hasher as _};
     let mut first = std::collections::hash_map::DefaultHasher::new();
     let mut second = std::collections::hash_map::DefaultHasher::new();
@@ -43,7 +48,7 @@ fn evidence_key(value: &impl std::fmt::Debug) -> String {
 }
 
 /// Canonical history plus live producer projections, as one content key.
-pub(crate) fn history_evidence(
+pub fn history_evidence(
     batch: &octarium_domain::session::history::HistoryBatch,
     live: &[octarium_domain::session::subagents::observation::ObservationStreamMessage],
 ) -> String {
@@ -51,7 +56,7 @@ pub(crate) fn history_evidence(
 }
 
 /// Bounded producer messages used by the non-canonical fallback.
-pub(crate) fn messages_evidence(messages: &[InspectionMessage]) -> String {
+pub fn messages_evidence(messages: &[InspectionMessage]) -> String {
     evidence_key(&messages)
 }
 
@@ -62,29 +67,28 @@ pub(crate) fn messages_evidence(messages: &[InspectionMessage]) -> String {
 /// re-cloned the live messages and re-hashed the entire history. Both are pure
 /// functions of the adopted inspections, so they are computed here instead.
 #[derive(Default)]
-pub(crate) struct ChildEvidenceCache {
+pub struct ChildEvidenceCache {
     /// Live producer projections for the observed inspection, in adoption order.
-    pub(crate) live:
-        Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
+    pub live: Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage>,
     /// Revision key for the canonical history plus those live projections; empty
     /// when neither source supplies a history batch.
-    pub(crate) history_key: String,
+    pub history_key: String,
     /// Canonical-only revision; token updates must not replay history.
-    pub(crate) canonical_key: String,
-    pub(crate) task_entry_id: Option<String>,
+    pub canonical_key: String,
+    pub task_entry_id: Option<String>,
     /// The same live projections as bounded producer messages, used when the
     /// conversation renders without canonical history.
-    pub(crate) messages: Vec<InspectionMessage>,
+    pub messages: Vec<InspectionMessage>,
     /// Revision key includes the full live identities and commit receipts.
-    pub(crate) messages_key: String,
+    pub messages_key: String,
     /// Revision key for the reply's own message list (no live stream).
-    pub(crate) reply_messages_key: String,
-    pub(crate) unrecovered_content_loss: bool,
+    pub reply_messages_key: String,
+    pub unrecovered_content_loss: bool,
 }
 
 impl ChildEvidenceCache {
     /// Derive canonical history and live projections from the observed inspection.
-    pub(crate) fn derive(observed: Option<&ObservationInspection>) -> Self {
+    pub fn derive(observed: Option<&ObservationInspection>) -> Self {
         let live = observed.map(live_projections).unwrap_or_default();
         let messages = observed.map(live_messages).unwrap_or_default();
         let batch = observed
@@ -117,181 +121,182 @@ impl ChildEvidenceCache {
     }
 }
 
-use crate::{
-    domain::settings::locale::SupportedLocale,
-    i18n::{I18n, message::MessageId},
-    theme,
-};
+// ---- view imports + render_subagent_stream/render_uncaptured_body/render_observed_body (removed
+// with the GPUI renderer, 2026-11-09) ---- use crate::{
+//     domain::settings::locale::SupportedLocale,
+//     i18n::{I18n, message::MessageId},
+//     theme,
+// };
 
-/// Render only producer-returned child evidence using the conversation's Markdown
-/// implementation. The caller owns scrolling, freshness, refresh and exact steering.
-/// Plain transcript fallbacks stay literal; they are never inferred message JSON.
-pub fn render_subagent_stream(
-    id: &str,
-    inspection: &ObservationInspection,
-    locale: SupportedLocale,
-    cx: &App,
-) -> AnyElement {
-    let mut i18n = I18n::new(locale);
-    let errors = [
-        ("execution-error", inspection.reply.execution_error.clone()),
-        (
-            "content-loss",
-            has_unrecovered_content_loss(inspection)
-                .then(|| i18n.tr(MessageId::SubagentsTranscriptLoss, &[])),
-        ),
-        (
-            "inspection-error",
-            inspection.reply.error.as_ref().map(|e| e.message.clone()),
-        ),
-        (
-            "transcript-error",
-            inspection
-                .reply
-                .field_errors
-                .as_ref()
-                .and_then(|e| e.transcript.clone()),
-        ),
-        (
-            "output-error",
-            inspection
-                .reply
-                .field_errors
-                .as_ref()
-                .and_then(|e| e.output.clone()),
-        ),
-        (
-            "history-error",
-            inspection
-                .reply
-                .history
-                .as_ref()
-                .and_then(|h| h.error.clone()),
-        ),
-    ];
-    div()
-        .v_flex()
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
-        .children(errors.into_iter().filter_map(|(kind, error)| {
-            error.map(|error| {
-                div()
-                    .id(format!("{id}-{kind}"))
-                    .test_support()
-                    .min_w_0()
-                    .flex_shrink_0()
-                    .text_sm()
-                    .text_color(theme::MaterialTokens::current(cx).error)
-                    .aria_label(error.clone())
-                    .child(error)
-            })
-        }))
-        .child(render_observed_body(id, inspection, locale, cx))
-        .into_any_element()
-}
+// /// Render only producer-returned child evidence using the conversation's Markdown
+// /// implementation. The caller owns scrolling, freshness, refresh and exact steering.
+// /// Plain transcript fallbacks stay literal; they are never inferred message JSON.
+// pub fn render_subagent_stream(
+//     id: &str,
+//     inspection: &ObservationInspection,
+//     locale: SupportedLocale,
+//     cx: &App,
+// ) -> AnyElement {
+//     let mut i18n = I18n::new(locale);
+//     let errors = [
+//         ("execution-error", inspection.reply.execution_error.clone()),
+//         (
+//             "content-loss",
+//             has_unrecovered_content_loss(inspection)
+//                 .then(|| i18n.tr(MessageId::SubagentsTranscriptLoss, &[])),
+//         ),
+//         (
+//             "inspection-error",
+//             inspection.reply.error.as_ref().map(|e| e.message.clone()),
+//         ),
+//         (
+//             "transcript-error",
+//             inspection
+//                 .reply
+//                 .field_errors
+//                 .as_ref()
+//                 .and_then(|e| e.transcript.clone()),
+//         ),
+//         (
+//             "output-error",
+//             inspection
+//                 .reply
+//                 .field_errors
+//                 .as_ref()
+//                 .and_then(|e| e.output.clone()),
+//         ),
+//         (
+//             "history-error",
+//             inspection
+//                 .reply
+//                 .history
+//                 .as_ref()
+//                 .and_then(|h| h.error.clone()),
+//         ),
+//     ];
+//     div()
+//         .v_flex()
+//         .flex_1()
+//         .min_h_0()
+//         .min_w_0()
+//         .children(errors.into_iter().filter_map(|(kind, error)| {
+//             error.map(|error| {
+//                 div()
+//                     .id(format!("{id}-{kind}"))
+//                     .test_support()
+//                     .min_w_0()
+//                     .flex_shrink_0()
+//                     .text_sm()
+//                     .text_color(theme::MaterialTokens::current(cx).error)
+//                     .aria_label(error.clone())
+//                     .child(error)
+//             })
+//         }))
+//         .child(render_observed_body(id, inspection, locale, cx))
+//         .into_any_element()
+// }
 
-/// Plugin previews are not conversation evidence. Without capture or typed history there is no
-/// conversation to render, and its preview text is never mirrored as one.
-fn render_uncaptured_body(id: &str, locale: SupportedLocale, cx: &App) -> AnyElement {
-    let tokens = theme::MaterialTokens::current(cx);
-    div()
-        .id(format!("{id}-uncaptured"))
-        .test_support()
-        .v_flex()
-        .w_full()
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
-        .text_sm()
-        .text_color(tokens.on_surface_variant)
-        .child(I18n::new(locale).tr(MessageId::SubagentsCaptureUnavailable, &[]))
-        .into_any_element()
-}
+// /// Plugin previews are not conversation evidence. Without capture or typed history there is no
+// /// conversation to render, and its preview text is never mirrored as one.
+// fn render_uncaptured_body(id: &str, locale: SupportedLocale, cx: &App) -> AnyElement {
+//     let tokens = theme::MaterialTokens::current(cx);
+//     div()
+//         .id(format!("{id}-uncaptured"))
+//         .test_support()
+//         .v_flex()
+//         .w_full()
+//         .flex_1()
+//         .min_h_0()
+//         .min_w_0()
+//         .text_sm()
+//         .text_color(tokens.on_surface_variant)
+//         .child(I18n::new(locale).tr(MessageId::SubagentsCaptureUnavailable, &[]))
+//         .into_any_element()
+// }
 
-/// Retained agent windows own their error chrome separately.
-pub(crate) fn render_observed_body(
-    id: &str,
-    inspection: &ObservationInspection,
-    locale: SupportedLocale,
-    cx: &App,
-) -> AnyElement {
-    // A plugin reply describes status unless it carries typed child records.
-    // Its preview blocks are never a conversation, so a plugin reply without
-    // records shows the explicit unavailable state instead.
-    let captured = inspection.reply.evidence_producer() == InspectProducer::Capture;
-    if !captured && inspection.reply.history.is_none() {
-        return render_uncaptured_body(id, locale, cx);
-    }
-    if let Some(batch) = &inspection.history {
-        let live = live_projections(inspection);
-        return canonical::ChildEvidence {
-            id: format!("{id}:{:?}", inspection.reply.target),
-            batch: batch.clone(),
-            evidence: history_evidence(batch, &live),
-            history_key: evidence_key(&(
-                batch,
-                inspection
-                    .reply
-                    .stream
-                    .as_ref()
-                    .and_then(|stream| stream.task_entry_id.as_ref()),
-            )),
-            task_entry_id: inspection
-                .reply
-                .stream
-                .as_ref()
-                .and_then(|stream| stream.task_entry_id.clone()),
-            live,
-            locale,
-        }
-        .into_any_element();
-    }
-    if inspection.reply.stream.is_some() {
-        let batch = octarium_domain::session::history::HistoryBatch {
-            entries: vec![],
-            leaf_id: None,
-            usage: None,
-            hooks: vec![],
-            hook_retention: None,
-        };
-        let live = live_projections(inspection);
-        return canonical::ChildEvidence {
-            id: format!("{id}:{:?}", inspection.reply.target),
-            evidence: history_evidence(&batch, &live),
-            history_key: history_evidence(&batch, &[]),
-            task_entry_id: inspection
-                .reply
-                .stream
-                .as_ref()
-                .and_then(|stream| stream.task_entry_id.clone()),
-            batch,
-            live,
-            locale,
-        }
-        .into_any_element();
-    }
-    let live = live_messages(inspection);
-    render_stream(
-        id,
-        StreamEvidence {
-            messages: if inspection.reply.stream.is_some() {
-                &live
-            } else {
-                &inspection.reply.messages
-            },
-            transcript: inspection.reply.transcript.as_deref(),
-            task: inspection.reply.task.as_deref(),
-            final_output: inspection.reply.final_output.as_deref(),
-        },
-        locale,
-        cx,
-    )
-}
+// /// Retained agent windows own their error chrome separately.
+// pub(crate) fn render_observed_body(
+//     id: &str,
+//     inspection: &ObservationInspection,
+//     locale: SupportedLocale,
+//     cx: &App,
+// ) -> AnyElement {
+//     // A plugin reply describes status unless it carries typed child records.
+//     // Its preview blocks are never a conversation, so a plugin reply without
+//     // records shows the explicit unavailable state instead.
+//     let captured = inspection.reply.evidence_producer() == InspectProducer::Capture;
+//     if !captured && inspection.reply.history.is_none() {
+//         return render_uncaptured_body(id, locale, cx);
+//     }
+//     if let Some(batch) = &inspection.history {
+//         let live = live_projections(inspection);
+//         return canonical::ChildEvidence {
+//             id: format!("{id}:{:?}", inspection.reply.target),
+//             batch: batch.clone(),
+//             evidence: history_evidence(batch, &live),
+//             history_key: evidence_key(&(
+//                 batch,
+//                 inspection
+//                     .reply
+//                     .stream
+//                     .as_ref()
+//                     .and_then(|stream| stream.task_entry_id.as_ref()),
+//             )),
+//             task_entry_id: inspection
+//                 .reply
+//                 .stream
+//                 .as_ref()
+//                 .and_then(|stream| stream.task_entry_id.clone()),
+//             live,
+//             locale,
+//         }
+//         .into_any_element();
+//     }
+//     if inspection.reply.stream.is_some() {
+//         let batch = octarium_domain::session::history::HistoryBatch {
+//             entries: vec![],
+//             leaf_id: None,
+//             usage: None,
+//             hooks: vec![],
+//             hook_retention: None,
+//         };
+//         let live = live_projections(inspection);
+//         return canonical::ChildEvidence {
+//             id: format!("{id}:{:?}", inspection.reply.target),
+//             evidence: history_evidence(&batch, &live),
+//             history_key: history_evidence(&batch, &[]),
+//             task_entry_id: inspection
+//                 .reply
+//                 .stream
+//                 .as_ref()
+//                 .and_then(|stream| stream.task_entry_id.clone()),
+//             batch,
+//             live,
+//             locale,
+//         }
+//         .into_any_element();
+//     }
+//     let live = live_messages(inspection);
+//     render_stream(
+//         id,
+//         StreamEvidence {
+//             messages: if inspection.reply.stream.is_some() {
+//                 &live
+//             } else {
+//                 &inspection.reply.messages
+//             },
+//             transcript: inspection.reply.transcript.as_deref(),
+//             task: inspection.reply.task.as_deref(),
+//             final_output: inspection.reply.final_output.as_deref(),
+//         },
+//         locale,
+//         cx,
+//     )
+// }
 
 /// Canonical record IDs alone reconcile temporary messages. Completion and the
 /// advisory cursor do not prove a message has appeared in the adopted batch.
-pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<InspectionMessage> {
+pub fn live_messages(inspection: &ObservationInspection) -> Vec<InspectionMessage> {
     live_projections(inspection)
         .iter()
         .filter(|message| {
@@ -320,7 +325,7 @@ pub(crate) fn live_messages(inspection: &ObservationInspection) -> Vec<Inspectio
         .collect()
 }
 
-pub(crate) fn live_projections(
+pub fn live_projections(
     inspection: &ObservationInspection,
 ) -> Vec<octarium_domain::session::subagents::observation::ObservationStreamMessage> {
     if inspection.reply.evidence_producer() == InspectProducer::Plugin {
@@ -339,7 +344,7 @@ pub(crate) fn live_projections(
 /// A native history read can win the race with the producer's commit adapter.
 /// Keep the last coherent batch until a newer capture receipt supplies record
 /// identities. Never infer a join from content, completion, or the cursor.
-pub(crate) fn coherent_inspection(
+pub fn coherent_inspection(
     previous: Option<&ObservationInspection>,
     incoming: &ObservationInspection,
 ) -> ObservationInspection {
@@ -391,7 +396,7 @@ pub(crate) fn coherent_inspection(
 
 /// Loss is a property of unrepresented evidence, not a historical sticky flag.
 /// Only the adopted batch's real IDs (never the advisory cursor) recover it.
-pub(crate) fn has_unrecovered_content_loss(inspection: &ObservationInspection) -> bool {
+pub fn has_unrecovered_content_loss(inspection: &ObservationInspection) -> bool {
     let Some(loss) = inspection
         .reply
         .stream
@@ -409,7 +414,7 @@ pub(crate) fn has_unrecovered_content_loss(inspection: &ObservationInspection) -
         .any(|id| !adopted.contains(id.as_str()))
 }
 
-fn active_history_ids(
+pub fn active_history_ids(
     batch: Option<&octarium_domain::session::history::HistoryBatch>,
 ) -> std::collections::HashSet<&str> {
     let mut adopted = std::collections::HashSet::new();
@@ -433,263 +438,265 @@ fn active_history_ids(
     adopted
 }
 
-struct StreamEvidence<'a> {
-    messages: &'a [InspectionMessage],
-    transcript: Option<&'a str>,
-    task: Option<&'a str>,
-    final_output: Option<&'a str>,
-}
+// ---- StreamEvidence / render_stream / TaskEvidence (removed with the GPUI renderer, 2026-11-09)
+// ---- struct StreamEvidence<'a> {
+//     messages: &'a [InspectionMessage],
+//     transcript: Option<&'a str>,
+//     task: Option<&'a str>,
+//     final_output: Option<&'a str>,
+// }
 
-fn render_stream(
-    id: &str,
-    reply: StreamEvidence<'_>,
-    locale: SupportedLocale,
-    cx: &App,
-) -> AnyElement {
-    if !reply.messages.is_empty() {
-        return div()
-            .id("agent-stream-content")
-            .test_support()
-            .v_flex()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .child(canonical::ChildMessages {
-                id: id.to_owned(),
-                messages: reply.messages.to_vec(),
-                locale,
-            })
-            .into_any_element();
-    }
-    let tokens = theme::MaterialTokens::current(cx);
-    let mono = cx.theme().mono_font_family.clone();
-    let mut i18n = I18n::new(locale);
-    let mut stream = div()
-        .id("agent-stream-content")
-        .test_support()
-        .v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(theme::spacing::MD);
-    if reply.messages.is_empty() {
-        if let Some(transcript) = &reply.transcript {
-            stream = stream.child(SelectableText::new(
-                SharedString::from(format!("{id}-transcript")),
-                (*transcript).to_owned(),
-            ));
-        } else {
-            stream = stream.child(
-                div()
-                    .text_color(tokens.on_surface_variant)
-                    .child(i18n.tr(MessageId::SubagentsStreamUnavailable, &[])),
-            );
-            for (label, text) in [
-                (MessageId::SubagentsTask, &reply.task),
-                (MessageId::SubagentsOutput, &reply.final_output),
-            ] {
-                if let Some(text) = text {
-                    if label == MessageId::SubagentsTask {
-                        stream = stream.child(TaskEvidence {
-                            id: format!("{id}-task"),
-                            text: (*text).to_owned(),
-                            locale,
-                        });
-                        continue;
-                    }
-                    stream = stream
-                        .child(
-                            div()
-                                .text_size(theme::typography::LABEL_MEDIUM.size)
-                                .text_color(tokens.on_surface_variant)
-                                .child(i18n.tr(label, &[])),
-                        )
-                        .child(markdown::render_shared(
-                            format!("{id}-{}", label.key()),
-                            (*text).into(),
-                            &tokens,
-                            mono.clone(),
-                        ));
-                }
-            }
-        }
-    }
-    stream.into_any_element()
-}
+// fn render_stream(
+//     id: &str,
+//     reply: StreamEvidence<'_>,
+//     locale: SupportedLocale,
+//     cx: &App,
+// ) -> AnyElement {
+//     if !reply.messages.is_empty() {
+//         return div()
+//             .id("agent-stream-content")
+//             .test_support()
+//             .v_flex()
+//             .w_full()
+//             .flex_1()
+//             .min_h_0()
+//             .min_w_0()
+//             .child(canonical::ChildMessages {
+//                 id: id.to_owned(),
+//                 messages: reply.messages.to_vec(),
+//                 locale,
+//             })
+//             .into_any_element();
+//     }
+//     let tokens = theme::MaterialTokens::current(cx);
+//     let mono = cx.theme().mono_font_family.clone();
+//     let mut i18n = I18n::new(locale);
+//     let mut stream = div()
+//         .id("agent-stream-content")
+//         .test_support()
+//         .v_flex()
+//         .w_full()
+//         .min_w_0()
+//         .gap(theme::spacing::MD);
+//     if reply.messages.is_empty() {
+//         if let Some(transcript) = &reply.transcript {
+//             stream = stream.child(SelectableText::new(
+//                 SharedString::from(format!("{id}-transcript")),
+//                 (*transcript).to_owned(),
+//             ));
+//         } else {
+//             stream = stream.child(
+//                 div()
+//                     .text_color(tokens.on_surface_variant)
+//                     .child(i18n.tr(MessageId::SubagentsStreamUnavailable, &[])),
+//             );
+//             for (label, text) in [
+//                 (MessageId::SubagentsTask, &reply.task),
+//                 (MessageId::SubagentsOutput, &reply.final_output),
+//             ] {
+//                 if let Some(text) = text {
+//                     if label == MessageId::SubagentsTask {
+//                         stream = stream.child(TaskEvidence {
+//                             id: format!("{id}-task"),
+//                             text: (*text).to_owned(),
+//                             locale,
+//                         });
+//                         continue;
+//                     }
+//                     stream = stream
+//                         .child(
+//                             div()
+//                                 .text_size(theme::typography::LABEL_MEDIUM.size)
+//                                 .text_color(tokens.on_surface_variant)
+//                                 .child(i18n.tr(label, &[])),
+//                         )
+//                         .child(markdown::render_shared(
+//                             format!("{id}-{}", label.key()),
+//                             (*text).into(),
+//                             &tokens,
+//                             mono.clone(),
+//                         ));
+//                 }
+//             }
+//         }
+//     }
+//     stream.into_any_element()
+// }
 
-/// Retains disclosure without parsing or rewriting the producer's task text.
-#[derive(gpui_kit::IntoElement)]
-struct TaskEvidence {
-    id: String,
-    text: String,
-    locale: SupportedLocale,
-}
-impl gpui_kit::RenderOnce for TaskEvidence {
-    fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
-        let expanded = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
-        let mut i18n = I18n::new(self.locale);
-        let tokens = theme::MaterialTokens::current(cx);
-        let copy = self.text.clone();
-        let toggle = expanded.clone();
-        div()
-            .v_flex()
-            .min_w_0()
-            .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .min_w_0()
-                    .child(
-                        octarium_component::controls::quiet_action("child-task-disclosure")
-                            .icon(if *expanded.read(cx) {
-                                gpui_kit::component::IconName::ChevronDown
-                            } else {
-                                gpui_kit::component::IconName::ChevronRight
-                            })
-                            .label(i18n.tr(MessageId::SubagentsTask, &[]))
-                            .compact()
-                            .on_click(move |_, _, cx| {
-                                toggle.update(cx, |open, cx| {
-                                    *open = !*open;
-                                    cx.notify();
-                                })
-                            }),
-                    )
-                    .child(
-                        octarium_component::clipboard::CopyButton::new(
-                            "child-task-copy",
-                            Some(copy.into()),
-                            i18n.tr(MessageId::SubagentsCopy, &[]),
-                        )
-                        .caption(i18n.tr(MessageId::SubagentsCopy, &[])),
-                    ),
-            )
-            .when(*expanded.read(cx), |body| {
-                body.child(markdown::render_shared(
-                    format!("{}-source", self.id),
-                    self.text.into(),
-                    &tokens,
-                    cx.theme().mono_font_family.clone(),
-                ))
-            })
-    }
-}
+// /// Retains disclosure without parsing or rewriting the producer's task text.
+// #[derive(gpui_kit::IntoElement)]
+// struct TaskEvidence {
+//     id: String,
+//     text: String,
+//     locale: SupportedLocale,
+// }
+// impl gpui_kit::RenderOnce for TaskEvidence {
+//     fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
+//         let expanded = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+//         let mut i18n = I18n::new(self.locale);
+//         let tokens = theme::MaterialTokens::current(cx);
+//         let copy = self.text.clone();
+//         let toggle = expanded.clone();
+//         div()
+//             .v_flex()
+//             .min_w_0()
+//             .child(
+//                 div()
+//                     .h_flex()
+//                     .flex_wrap()
+//                     .gap_1()
+//                     .min_w_0()
+//                     .child(
+//                         octarium_component::controls::quiet_action("child-task-disclosure")
+//                             .icon(if *expanded.read(cx) {
+//                                 gpui_kit::component::IconName::ChevronDown
+//                             } else {
+//                                 gpui_kit::component::IconName::ChevronRight
+//                             })
+//                             .label(i18n.tr(MessageId::SubagentsTask, &[]))
+//                             .compact()
+//                             .on_click(move |_, _, cx| {
+//                                 toggle.update(cx, |open, cx| {
+//                                     *open = !*open;
+//                                     cx.notify();
+//                                 })
+//                             }),
+//                     )
+//                     .child(
+//                         octarium_component::clipboard::CopyButton::new(
+//                             "child-task-copy",
+//                             Some(copy.into()),
+//                             i18n.tr(MessageId::SubagentsCopy, &[]),
+//                         )
+//                         .caption(i18n.tr(MessageId::SubagentsCopy, &[])),
+//                     ),
+//             )
+//             .when(*expanded.read(cx), |body| {
+//                 body.child(markdown::render_shared(
+//                     format!("{}-source", self.id),
+//                     self.text.into(),
+//                     &tokens,
+//                     cx.theme().mono_font_family.clone(),
+//                 ))
+//             })
+//     }
+// }
 
-#[cfg(test)]
-mod evidence_tests {
-    use octarium_domain::session::subagents::{InspectionMessage, InspectionMessageKind};
-    use serde_json::json;
+// ---- evidence_tests (GPUI) (removed with the GPUI renderer, 2026-11-09) ----
+// #[cfg(test)]
+// mod evidence_tests {
+//     use octarium_domain::session::subagents::{InspectionMessage, InspectionMessageKind};
+//     use serde_json::json;
 
-    use super::*;
+//     use super::*;
 
-    fn batch(text: &str) -> octarium_domain::session::history::HistoryBatch {
-        octarium_pi::history::entry::decode_history_batch(json!({
-            "leafId": "m1",
-            "entries": [{
-                "type": "message",
-                "id": "m1",
-                "parentId": null,
-                "message": {"role": "assistant", "content": text}
-            }]
-        }))
-    }
+//     fn batch(text: &str) -> octarium_domain::session::history::HistoryBatch {
+//         octarium_pi::history::entry::decode_history_batch(json!({
+//             "leafId": "m1",
+//             "entries": [{
+//                 "type": "message",
+//                 "id": "m1",
+//                 "parentId": null,
+//                 "message": {"role": "assistant", "content": text}
+//             }]
+//         }))
+//     }
 
-    fn message(text: &str) -> InspectionMessage {
-        InspectionMessage {
-            normalized: None,
-            raw_message: None,
-            tool_event: None,
-            tool_call_id: None,
-            content: None,
-            phase: None,
-            role: "assistant".into(),
-            kind: InspectionMessageKind::Text,
-            text: text.into(),
-            name: None,
-            is_error: None,
-        }
-    }
+//     fn message(text: &str) -> InspectionMessage {
+//         InspectionMessage {
+//             normalized: None,
+//             raw_message: None,
+//             tool_event: None,
+//             tool_call_id: None,
+//             content: None,
+//             phase: None,
+//             role: "assistant".into(),
+//             kind: InspectionMessageKind::Text,
+//             text: text.into(),
+//             name: None,
+//             is_error: None,
+//         }
+//     }
 
-    fn assert_key(key: &str) {
-        assert_eq!(key.len(), 32, "the retained key is two 64-bit digests");
-        assert!(key.chars().all(|character| character.is_ascii_hexdigit()));
-    }
+//     fn assert_key(key: &str) {
+//         assert_eq!(key.len(), 32, "the retained key is two 64-bit digests");
+//         assert!(key.chars().all(|character| character.is_ascii_hexdigit()));
+//     }
 
-    #[test]
-    fn history_evidence_is_compact_equal_for_equal_content_and_changes_with_text() {
-        let first = history_evidence(&batch("first answer"), &[]);
-        assert_key(&first);
-        assert_eq!(
-            first,
-            history_evidence(&batch("first answer"), &[]),
-            "equal history must keep one revision key"
-        );
-        assert_ne!(
-            first,
-            history_evidence(&batch("second answer"), &[]),
-            "changed history must produce a new key"
-        );
-    }
+//     #[test]
+//     fn history_evidence_is_compact_equal_for_equal_content_and_changes_with_text() {
+//         let first = history_evidence(&batch("first answer"), &[]);
+//         assert_key(&first);
+//         assert_eq!(
+//             first,
+//             history_evidence(&batch("first answer"), &[]),
+//             "equal history must keep one revision key"
+//         );
+//         assert_ne!(
+//             first,
+//             history_evidence(&batch("second answer"), &[]),
+//             "changed history must produce a new key"
+//         );
+//     }
 
-    #[test]
-    fn large_child_history_keeps_a_constant_size_evidence_key() {
-        let mut entries = Vec::new();
-        for index in 0..40 {
-            entries.push(json!({
-                "type": "message",
-                "id": format!("m{index}"),
-                "parentId": if index == 0 { serde_json::Value::Null } else { json!(format!("m{}", index - 1)) },
-                "message": {"role": "assistant", "content": format!("row {index} ").repeat(256)}
-            }));
-        }
-        let batch = octarium_pi::history::entry::decode_history_batch(json!({
-            "leafId": "m39",
-            "entries": entries
-        }));
-        // The removed key was `format!("{batch:?}")`, roughly the whole history.
-        assert!(format!("{batch:?}").len() > 100_000);
-        let key = history_evidence(&batch, &[]);
-        assert_key(&key);
-        let mut changed = Vec::new();
-        for index in 0..40 {
-            changed.push(json!({
-                "type": "message",
-                "id": format!("m{index}"),
-                "parentId": if index == 0 { serde_json::Value::Null } else { json!(format!("m{}", index - 1)) },
-                "message": {"role": "assistant", "content": format!("row {index} ").repeat(256)}
-            }));
-        }
-        if let Some(serde_json::Value::Object(fields)) = changed.get_mut(39) {
-            fields.insert(
-                "message".into(),
-                json!({"role": "assistant", "content": "last row changed"}),
-            );
-        }
-        let changed = octarium_pi::history::entry::decode_history_batch(json!({
-            "leafId": "m39",
-            "entries": changed
-        }));
-        assert_ne!(key, history_evidence(&changed, &[]));
-        assert_eq!(history_evidence(&changed, &[]).len(), 32);
-    }
+//     #[test]
+//     fn large_child_history_keeps_a_constant_size_evidence_key() {
+//         let mut entries = Vec::new();
+//         for index in 0..40 {
+//             entries.push(json!({
+//                 "type": "message",
+//                 "id": format!("m{index}"),
+//                 "parentId": if index == 0 { serde_json::Value::Null } else { json!(format!("m{}",
+// index - 1)) },                 "message": {"role": "assistant", "content": format!("row {index}
+// ").repeat(256)}             }));
+//         }
+//         let batch = octarium_pi::history::entry::decode_history_batch(json!({
+//             "leafId": "m39",
+//             "entries": entries
+//         }));
+//         // The removed key was `format!("{batch:?}")`, roughly the whole history.
+//         assert!(format!("{batch:?}").len() > 100_000);
+//         let key = history_evidence(&batch, &[]);
+//         assert_key(&key);
+//         let mut changed = Vec::new();
+//         for index in 0..40 {
+//             changed.push(json!({
+//                 "type": "message",
+//                 "id": format!("m{index}"),
+//                 "parentId": if index == 0 { serde_json::Value::Null } else { json!(format!("m{}",
+// index - 1)) },                 "message": {"role": "assistant", "content": format!("row {index}
+// ").repeat(256)}             }));
+//         }
+//         if let Some(serde_json::Value::Object(fields)) = changed.get_mut(39) {
+//             fields.insert(
+//                 "message".into(),
+//                 json!({"role": "assistant", "content": "last row changed"}),
+//             );
+//         }
+//         let changed = octarium_pi::history::entry::decode_history_batch(json!({
+//             "leafId": "m39",
+//             "entries": changed
+//         }));
+//         assert_ne!(key, history_evidence(&changed, &[]));
+//         assert_eq!(history_evidence(&changed, &[]).len(), 32);
+//     }
 
-    #[test]
-    fn message_evidence_tracks_empty_and_nonempty_producer_messages() {
-        let empty = messages_evidence(&[]);
-        assert_key(&empty);
-        assert_eq!(empty, messages_evidence(&[]));
-        assert_ne!(empty, messages_evidence(&[message("partial")]));
-        assert_eq!(
-            messages_evidence(&[message("partial")]),
-            messages_evidence(&[message("partial")])
-        );
-        assert_ne!(
-            messages_evidence(&[message("partial")]),
-            messages_evidence(&[message("partial again")])
-        );
-    }
-}
+//     #[test]
+//     fn message_evidence_tracks_empty_and_nonempty_producer_messages() {
+//         let empty = messages_evidence(&[]);
+//         assert_key(&empty);
+//         assert_eq!(empty, messages_evidence(&[]));
+//         assert_ne!(empty, messages_evidence(&[message("partial")]));
+//         assert_eq!(
+//             messages_evidence(&[message("partial")]),
+//             messages_evidence(&[message("partial")])
+//         );
+//         assert_ne!(
+//             messages_evidence(&[message("partial")]),
+//             messages_evidence(&[message("partial again")])
+//         );
+//     }
+// }
 
 #[cfg(test)]
 mod live_revision_tests {

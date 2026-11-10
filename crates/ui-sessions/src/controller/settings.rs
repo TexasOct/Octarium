@@ -1,13 +1,13 @@
 //! Typed settings intent dispatch. Backend owns selection, reads and deadlines.
-use super::{AppContext, SessionController, SessionId};
+use super::{SessionController, SessionId};
+use crate::host::SessionHost;
 
-impl SessionController {
-    pub(crate) fn settings_intent<C: AppContext>(
+impl<H: SessionHost + 'static> SessionController<H> {
+    pub(crate) fn settings_intent(
         &mut self,
         id: &SessionId,
         intent: octarium_api::commands::SettingsIntent,
-        cx: &mut C,
     ) {
-        self.backend_settings(id, intent, cx);
+        self.backend_settings(id, intent);
     }
 }

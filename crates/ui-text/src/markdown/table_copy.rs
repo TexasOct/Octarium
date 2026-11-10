@@ -1,68 +1,24 @@
-//! Table-local range Copy over the stock renderer and its exact source mapping.
+//! Serializer-envelope copy decisions retained independently of native selection geometry.
 use std::ops::Range;
 
-use gpui_kit::{
-    App, ClipboardItem, Entity, Window,
-    base::{SelectionFormat, TextSelection, TextViewState, markdown_ast::Node},
-};
+use ::markdown::mdast::Node;
 
-/// Keep whole-document Source Copy intact. For a range entirely inside one
-/// table, remove only the stock serializer's *known* empty-cell/row envelope.
-/// Never trim: spaces selected by the user are data.
-pub(super) fn copy(
-    view: &Entity<TextViewState>,
-    source: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> bool {
-    let (range, selected) = {
-        let view = view.read(cx);
-        (view.selected_source_range(), view.selected_text())
-    };
-    let Some(range) = range.filter(|range| !range.is_empty() && *range != (0..source.len())) else {
-        return false;
-    };
-    // An enclosing drag may include other participants (mapped blocks/chunks).
-    // A table-only override must not discard those other selected bytes.
-    if selected.is_empty() || TextSelection::selected_text(window, cx) != selected {
-        return false;
+/// Given a source-mapped table selection and the old serializer's plain result,
+/// remove only its known structural envelope. Native NSH selection does not
+/// expose source ranges; this is not applied to its already-plain clipboard.
+pub fn copy_text(source: &str, range: Range<usize>, plain: &str) -> Option<String> {
+    if range.is_empty() || range == (0..source.len()) {
+        return None;
     }
-    let Ok(ast) = ::markdown::to_mdast(source, &::markdown::ParseOptions::gfm()) else {
-        return false;
-    };
-    let Some(rows) = table_cells(&ast, &range) else {
-        return false;
-    };
-    let Some((first_row, first_cell)) = endpoint(&rows, range.start, false) else {
-        return false;
-    };
-    let Some((last_row, last_cell)) = endpoint(&rows, range.end, true) else {
-        return false;
-    };
-    let plain = view.update(cx, |view, cx| {
-        view.set_selection_format(SelectionFormat::Plain, cx);
-        let plain = view.selected_text();
-        view.set_selection_format(SelectionFormat::Source, cx);
-        plain
-    });
-    // Base's word multi-click has a Plain-text override: unlike a drag it
-    // already returns the selected word, without any table envelope.
-    let text = if first_row == last_row && first_cell == last_cell {
-        // Base 0.8.1 serializes an anchor-cell-only drag like a paragraph,
-        // with exactly two structural trailing newlines and no empty slots.
-        // Multi-click already returns the word. Strip the known terminator,
-        // never trim user-selected spaces or infer Markdown from raw bytes.
-        single_cell_text(&plain).to_owned()
-    } else if let Some(text) =
-        remove_envelope(&plain, &rows, first_row, first_cell, last_row, last_cell)
-    {
-        text
+    let ast = ::markdown::to_mdast(source, &::markdown::ParseOptions::gfm()).ok()?;
+    let rows = table_cells(&ast, &range)?;
+    let (first_row, first_cell) = endpoint(&rows, range.start, false)?;
+    let (last_row, last_cell) = endpoint(&rows, range.end, true)?;
+    if first_row == last_row && first_cell == last_cell {
+        Some(single_cell_text(plain).to_owned())
     } else {
-        return false;
-    };
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-    cx.stop_propagation();
-    true
+        remove_envelope(plain, &rows, first_row, first_cell, last_row, last_cell)
+    }
 }
 
 fn single_cell_text(plain: &str) -> &str {

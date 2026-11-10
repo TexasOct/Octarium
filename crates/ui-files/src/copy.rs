@@ -29,8 +29,8 @@ pub fn english_copy() -> FilesCopy {
         translate(&mut i18n, text)
     })
 }
-/// Copy bound to one resolved language. Callers replace the retained direction
-/// with [`crate::surface::FilesSurface::set_locale`] instead of rebuilding views.
+/// Copy bound to one resolved language. A renderer replaces its retained copy
+/// instead of rebuilding views.
 pub fn localized_copy(locale: octarium_domain::settings::locale::SupportedLocale) -> FilesCopy {
     Rc::new(move |text| translate(&mut I18n::new(locale), text))
 }

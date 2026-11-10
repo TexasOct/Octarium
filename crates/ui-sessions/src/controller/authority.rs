@@ -7,9 +7,10 @@ use octarium_api::{
 };
 
 use super::{
-    AppContext, ClosePhase, CommandFeedback, DrainResult, EVENT_QUOTA, Instant, SessionController,
-    SessionId, typed_client::ClientObservation,
+    ClosePhase, CommandFeedback, DrainResult, EVENT_QUOTA, Instant, SessionController, SessionId,
+    typed_client::ClientObservation,
 };
+use crate::host::{SessionHost, SessionPanelPort, SessionResourceHandle};
 
 mod close;
 pub use close::{CloseDecisionStatus, CloseIntentKey};
@@ -126,7 +127,7 @@ enum Purpose {
     },
 }
 
-impl SessionController {
+impl<H: SessionHost + 'static> SessionController<H> {
     #[cfg(test)]
     pub(super) fn inspection_backend_request_id(
         &self,
@@ -472,14 +473,14 @@ impl SessionController {
         Ok(request)
     }
 
-    pub(super) fn open_backend_session<C: AppContext>(&mut self, id: &SessionId, cx: &mut C) {
+    pub(super) fn open_backend_session(&mut self, id: &SessionId) {
         let retained = self
             .backend_authority
             .as_ref()
             .and_then(|authority| authority.snapshots.get(id))
             .cloned();
         if let Some((cursor, snapshot)) = retained {
-            self.adopt_backend_session(cursor, snapshot, cx);
+            self.adopt_backend_session(cursor, snapshot);
         }
         self.typed_client
             .as_mut()
@@ -536,24 +537,23 @@ impl SessionController {
                         super::restoration::RestoreOutcome::Failed,
                     );
                 }
-                self.backend_failure(id, &error, true, cx);
+                self.backend_failure(id, &error, true);
             }
         }
     }
 
-    pub(super) fn submit_backend_prompt<C: AppContext>(
+    pub(super) fn submit_backend_prompt(
         &mut self,
         id: &SessionId,
         text: &str,
         images: Vec<crate::domain::session::PromptImage>,
-        cx: &mut C,
     ) -> Result<String, CommandFeedback> {
         use crate::domain::session::DraftMode;
         if text.trim().is_empty() && images.is_empty() {
             return Err(CommandFeedback::InvalidCommand);
         }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
-        if !resource.read_with(cx, |resource, _| resource.drafts_ready()) {
+        if !resource.read(|resource| resource.drafts_ready()) {
             return Err(CommandFeedback::Busy);
         }
         // Open must precede Prompt in the command queue. Once admitted, the
@@ -567,15 +567,13 @@ impl SessionController {
         {
             return Err(CommandFeedback::Busy);
         }
-        if !resource.read_with(cx, |resource, _| {
-            matches!(resource.close_phase(), ClosePhase::Open)
-        }) {
+        if !resource.read(|resource| matches!(resource.close_phase(), ClosePhase::Open)) {
             return Err(CommandFeedback::Stopping);
         }
         resource
-            .read_with(cx, |resource, _| resource.validate_input(text, &images))
+            .read(|resource| resource.validate_input(text, &images))
             .map_err(|_| CommandFeedback::InvalidCommand)?;
-        let delivery = resource.read_with(cx, |resource, _| resource.delivery());
+        let delivery = resource.read(|resource| resource.delivery());
         let slot = delivery.slot;
         let mode = delivery.mode.ok_or(CommandFeedback::Busy)?;
         if self
@@ -623,11 +621,10 @@ impl SessionController {
         Err(CommandFeedback::Deferred)
     }
 
-    pub(super) fn backend_settings<C: AppContext>(
+    pub(super) fn backend_settings(
         &mut self,
         id: &SessionId,
         intent: octarium_api::commands::SettingsIntent,
-        cx: &mut C,
     ) {
         let result = self.backend_key(id).and_then(|session| {
             self.retain_backend_command(
@@ -637,7 +634,7 @@ impl SessionController {
             )
         });
         if let Err(error) = result {
-            self.backend_failure(id, &error, false, cx);
+            self.backend_failure(id, &error, false);
         }
     }
 
@@ -693,11 +690,10 @@ impl SessionController {
         self.backend_queue_command(id, true).map(|_| ())
     }
 
-    pub(super) fn respond_backend_extension<C: AppContext>(
+    pub(super) fn respond_backend_extension(
         &mut self,
         id: &SessionId,
         answer: ExtensionAnswer,
-        cx: &mut C,
     ) -> Result<(), CommandFeedback> {
         if self
             .backend_authority
@@ -710,7 +706,7 @@ impl SessionController {
             return Err(CommandFeedback::Busy);
         }
         let resource = self.resource(id).cloned().ok_or(CommandFeedback::NotOpen)?;
-        let (lease, version, request) = resource.read_with(cx, |resource, _| {
+        let (lease, version, request) = resource.read(|resource| {
             let observation = resource
                 .typed_observation()
                 .ok_or(CommandFeedback::NotRunning)?;
@@ -777,13 +773,7 @@ impl SessionController {
         Ok(format!("backend-{}", request.sequence))
     }
 
-    fn backend_failure<C: AppContext>(
-        &mut self,
-        id: &SessionId,
-        error: &CommandFeedback,
-        opening: bool,
-        cx: &mut C,
-    ) {
+    fn backend_failure(&mut self, id: &SessionId, error: &CommandFeedback, opening: bool) {
         let Some(owned) = self.sessions.get_mut(id) else {
             return;
         };
@@ -792,14 +782,10 @@ impl SessionController {
             owned.history_loading = false;
             owned.history_loaded = true;
         }
-        self.diagnostic(id, format!("{error:?}"), cx);
+        self.diagnostic(id, format!("{error:?}"));
     }
 
-    fn adopt_backend_observation<C: AppContext>(
-        &mut self,
-        observation: ClientObservation,
-        cx: &mut C,
-    ) -> bool {
+    fn adopt_backend_observation(&mut self, observation: ClientObservation) -> bool {
         match observation {
             ClientObservation::Snapshot(snapshot) => {
                 let authority = self.backend_authority.as_mut().unwrap();
@@ -810,14 +796,14 @@ impl SessionController {
                     .filter(|r| r.key.lease.service == snapshot.cursor.service)
                     .collect();
                 for session in snapshot.sessions {
-                    self.adopt_backend_session(snapshot.cursor.clone(), session, cx);
+                    self.adopt_backend_session(snapshot.cursor.clone(), session);
                 }
                 true
             }
             ClientObservation::Event(event) => {
                 match event.value {
                     octarium_api::events::BackendEvent::SessionChanged(session) => {
-                        self.adopt_backend_session(event.cursor, session, cx)
+                        self.adopt_backend_session(event.cursor, session)
                     }
                     octarium_api::events::BackendEvent::QueueRecoveriesChanged => {
                         self.typed_client.as_mut().unwrap().refresh_observations()
@@ -856,11 +842,10 @@ impl SessionController {
         }
     }
 
-    fn adopt_backend_session<C: AppContext>(
+    fn adopt_backend_session(
         &mut self,
         cursor: octarium_api::identity::EventCursor,
         snapshot: std::sync::Arc<octarium_api::snapshots::SessionSnapshot>,
-        cx: &mut C,
     ) {
         let id = snapshot.key.session.clone();
         if self.typed_client.as_ref().is_none_or(|client| {
@@ -894,18 +879,16 @@ impl SessionController {
         };
         let queue = snapshot.queue.clone();
         let mut adopted = false;
-        let result = owned.resource.update(cx, |resource, cx| {
+        let result = owned.resource.update(|resource| {
             let changed = resource.adopt_typed_observation(cursor, snapshot)?;
             adopted = changed;
-            if changed {
-                cx.notify();
-            }
             Ok::<_, BackendError>(
                 resource
                     .typed_observation()
                     .is_some_and(|observation| observation.initial_ready),
             )
         });
+        self.host.notify();
         match result {
             Ok(ready) => {
                 if adopted {
@@ -922,9 +905,7 @@ impl SessionController {
                             mutable: card.mutable,
                         })
                         .collect();
-                    owned
-                        .panel
-                        .update(cx, |panel, cx| panel.set_queue_cards(cards, false, cx));
+                    owned.panel.set_queue_cards(cards, false);
                 }
                 owned.history_loading = !ready;
                 owned.history_loaded = ready;
@@ -1014,7 +995,7 @@ impl SessionController {
         }
     }
 
-    fn adopt_late_recoveries<C: AppContext>(&mut self, cx: &mut C) {
+    fn adopt_late_recoveries(&mut self) {
         if !self
             .typed_client
             .as_ref()
@@ -1034,12 +1015,10 @@ impl SessionController {
                 continue;
             }
             let resource = self.resource(&id).expect("owned recovery session");
-            if !resource.read_with(cx, |resource, _| resource.drafts_ready()) {
+            if !resource.read(|resource| resource.drafts_ready()) {
                 continue;
             }
-            if !resource.read_with(cx, |resource, _| {
-                resource.has_adopted_queue_recovery(&recovery.key)
-            }) {
+            if !resource.read(|resource| resource.has_adopted_queue_recovery(&recovery.key)) {
                 // A close intent fences new imports. Already imported work can
                 // still commit and ACK, but unimported custody is not discarded.
                 if self.backend_close_key(&id).is_some() {
@@ -1047,10 +1026,8 @@ impl SessionController {
                 }
                 // Flush the visible editor before appending independently
                 // returned text and every image occurrence.
-                self.sessions[&id]
-                    .panel
-                    .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
-                self.resource(&id).unwrap().update(cx, |resource, cx| {
+                self.sessions[&id].panel.prepare_queue_restoration();
+                self.resource(&id).unwrap().update(|resource| {
                     use octarium_api::commands::PromptMode;
 
                     use crate::domain::session::DraftMode;
@@ -1094,9 +1071,9 @@ impl SessionController {
                         drafts.set_draft_images(slot, images);
                     }
                     resource.record_adopted_queue_recovery(recovery.key.clone());
-                    cx.notify();
                 });
-                self.stage_draft_import(&id, cx);
+                self.host.notify();
+                self.stage_draft_import(&id);
             }
             if !self.draft_import_is_durable(&recovery.key) {
                 continue;
@@ -1162,11 +1139,10 @@ impl SessionController {
         }
     }
 
-    pub(super) fn drain_backend<C: AppContext>(
+    pub(super) fn drain_backend(
         &mut self,
         budget: super::Duration,
         now: impl Fn() -> Instant,
-        cx: &mut C,
     ) -> DrainResult {
         let started = now();
         self.drive_inspection_withdrawals();
@@ -1174,7 +1150,7 @@ impl SessionController {
             .typed_client
             .as_mut()
             .is_some_and(|client| client.poll_catalog_completion());
-        changed |= self.drive_backend_closes(cx);
+        changed |= self.drive_backend_closes();
         let retry = self
             .backend_authority
             .as_mut()
@@ -1182,7 +1158,7 @@ impl SessionController {
             .unadmitted_openings
             .pop_front();
         if let Some(id) = retry {
-            self.open_backend_session(&id, cx);
+            self.open_backend_session(&id);
         }
         if let Some(client) = &mut self.typed_client {
             changed |= client.poll_commands(super::LIFECYCLE_QUOTA);
@@ -1262,7 +1238,7 @@ impl SessionController {
                 continue;
             }
             if let Purpose::Close { key, step } = pending.purpose {
-                self.complete_backend_close(key, step, outcome, cx);
+                self.complete_backend_close(key, step, outcome);
                 changed = true;
                 continue;
             }
@@ -1305,9 +1281,8 @@ impl SessionController {
                     .sessions
                     .get(&pending.session)
                     .is_some_and(|owned| owned.open_token == pending.incarnation)
-                    && let Some(resource) = self.resource(&pending.session)
                 {
-                    resource.update(cx, |_, cx| cx.notify());
+                    self.host.notify();
                 }
                 changed = true;
                 continue;
@@ -1343,9 +1318,7 @@ impl SessionController {
                 continue;
             };
             if matches!(pending.purpose, Purpose::QueueItem) {
-                self.sessions[&pending.session]
-                    .panel
-                    .update(cx, |panel, cx| panel.finish_queue_action(cx));
+                self.sessions[&pending.session].panel.finish_queue_action();
             }
             match (&pending.purpose, &outcome.result) {
                 (Purpose::Steering(request), result) => {
@@ -1365,7 +1338,7 @@ impl SessionController {
                         .unwrap()
                         .child_controls
                         .insert(request.request_id.clone(), (pending.session.clone(), state));
-                    resource.update(cx, |_, cx| cx.notify());
+                    self.host.notify();
                 }
                 (Purpose::Inspection(request), result) => {
                     if let Some(inspection) = self
@@ -1385,10 +1358,10 @@ impl SessionController {
                             ),
                         };
                     }
-                    resource.update(cx, |_, cx| cx.notify());
+                    self.host.notify();
                 }
                 (Purpose::Prompt { text, images, slot }, Ok(CommandResult::Delivered(_))) => {
-                    resource.update(cx, |resource, cx| {
+                    resource.update(|resource| {
                         resource.drafts_mut().replace_if_matches(
                             *slot,
                             text,
@@ -1396,16 +1369,16 @@ impl SessionController {
                             String::new(),
                             Vec::new(),
                         );
-                        cx.notify();
-                    })
+                    });
+                    self.host.notify();
                 }
                 (Purpose::Prompt { text, images, slot }, Err(_)) => {
-                    resource.update(cx, |resource, cx| {
+                    resource.update(|resource| {
                         resource
                             .drafts_mut()
                             .restore_payload(*slot, text.clone(), images.clone());
-                        cx.notify();
-                    })
+                    });
+                    self.host.notify();
                 }
                 (Purpose::QueueItem, Ok(CommandResult::QueueItemChanged(receipt))) => {
                     let identity = (receipt.operation.clone(), receipt.lease.clone());
@@ -1414,8 +1387,8 @@ impl SessionController {
                         authority.recovered.push(identity);
                         self.sessions[&pending.session]
                             .panel
-                            .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
-                        resource.update(cx, |resource, cx| {
+                            .prepare_queue_restoration();
+                        resource.update(|resource| {
                             use octarium_api::commands::{
                                 PromptMode, QueueItemAction, QueueItemDisposition,
                             };
@@ -1465,8 +1438,8 @@ impl SessionController {
                                     drafts.set_draft_images(slot, images);
                                 }
                             }
-                            cx.notify();
                         });
+                        self.host.notify();
                     }
                 }
                 (Purpose::Queue { .. }, Ok(CommandResult::QueueControlled(receipt))) => {
@@ -1477,7 +1450,7 @@ impl SessionController {
                     {
                         authority.recovered.push(identity);
                         if let Ok(returned) = &receipt.clear {
-                            self.restore_returned_queue(&pending.session, returned, cx);
+                            self.restore_returned_queue(&pending.session, returned);
                         }
                     }
                 }
@@ -1510,13 +1483,12 @@ impl SessionController {
                 if matches!(pending.purpose, Purpose::Prompt { .. }) {
                     self.sessions.get_mut(&pending.session).unwrap().feedback =
                         Some(feedback(error.clone()));
-                    self.diagnostic(&pending.session, error.to_string(), cx);
+                    self.diagnostic(&pending.session, error.to_string());
                 } else {
                     self.backend_failure(
                         &pending.session,
                         &feedback(error),
                         matches!(pending.purpose, Purpose::Open),
-                        cx,
                     );
                 }
             }
@@ -1536,7 +1508,7 @@ impl SessionController {
                 Ok(observation) => observation,
             };
             processed += 1;
-            changed |= self.adopt_backend_observation(observation, cx);
+            changed |= self.adopt_backend_observation(observation);
         }
         // One bounded lookahead schedules another frame only for actual work.
         let deferred = match self
@@ -1556,7 +1528,7 @@ impl SessionController {
         };
         self.synchronize_recovery_custody();
         self.drive_recovery_claims(started);
-        self.adopt_late_recoveries(cx);
+        self.adopt_late_recoveries();
         self.drive_recovery_acks(started);
         let authority = self.backend_authority.as_ref().unwrap();
         let next_retry = authority

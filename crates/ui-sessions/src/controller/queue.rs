@@ -2,56 +2,28 @@
 use octarium_api::commands::{PromptMode, QueuePayload};
 use octarium_domain::session::DraftMode;
 
-use super::{AppContext, CommandFeedback, SessionController, SessionId};
+use super::{CommandFeedback, SessionController, SessionId};
+use crate::host::{QueueAction, QueueTarget, SessionHost, SessionPanelPort, SessionResourceHandle};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct QueueTarget {
-    pub generation: u64,
-    pub request: String,
-    pub item: Option<octarium_api::identity::QueueItemId>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum QueueAction {
-    Edit,
-    Delete,
-    Priority,
-    Resume,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct QueueCard {
-    pub target: QueueTarget,
-    pub mutable: bool,
-    pub text: String,
-    pub images: usize,
-}
-
-impl SessionController {
+impl<H: SessionHost + 'static> SessionController<H> {
     /// Backend retains the original clear/abort operation and its receipts.
-    pub(crate) fn stop_queue_work<C: AppContext>(
-        &mut self,
-        id: &SessionId,
-        _cx: &mut C,
-    ) -> Result<(), CommandFeedback> {
+    pub(crate) fn stop_queue_work(&mut self, id: &SessionId) -> Result<(), CommandFeedback> {
         self.stop_work(id)
     }
 
-    pub(crate) fn queue_action<C: AppContext>(
+    pub(crate) fn queue_action(
         &mut self,
         id: &SessionId,
         target: QueueTarget,
         action: QueueAction,
-        _cx: &mut C,
     ) -> Result<(), CommandFeedback> {
         self.backend_queue_item(id, target, action)
     }
 
-    pub(super) fn restore_returned_queue<C: AppContext>(
+    pub(super) fn restore_returned_queue(
         &mut self,
         id: &SessionId,
         returned: &octarium_api::QueuedText,
-        cx: &mut C,
     ) {
         let payloads = [
             (
@@ -72,22 +44,19 @@ impl SessionController {
             images: images.clone(),
             mode,
         });
-        self.restore_queue_payloads(id, payloads, cx);
+        self.restore_queue_payloads(id, payloads);
     }
 
-    fn restore_queue_payloads<C: AppContext>(
+    fn restore_queue_payloads(
         &mut self,
         id: &SessionId,
         payloads: impl IntoIterator<Item = QueuePayload>,
-        cx: &mut C,
     ) {
         let Some(owned) = self.sessions.get(id) else {
             return;
         };
-        owned
-            .panel
-            .update(cx, |panel, cx| panel.prepare_queue_restoration(cx));
-        owned.resource.update(cx, |r, cx| {
+        owned.panel.prepare_queue_restoration();
+        owned.resource.update(|r| {
             for p in payloads {
                 // Distinct returned owners retain duplicate text and images.
                 let slot = if !r.uses_queue_drafts() {
@@ -109,7 +78,7 @@ impl SessionController {
                 images.extend(p.images);
                 drafts.replace_if_matches(slot, &current, &current_images, text, images);
             }
-            cx.notify();
         });
+        self.host.notify();
     }
 }

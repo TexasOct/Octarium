@@ -25,7 +25,7 @@ filesystem, metadata generation and Backend owner adaptation belong in
 | Responsibility | Current source | Contract routing |
 | --- | --- | --- |
 | Retained root, startup adoption, locale/settings propagation | [app.rs](src/app.rs), [startup.rs](src/startup.rs) | [UI ownership](../../docs/spec/ui/ui-module-guidelines.md), [dependency composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md) |
-| Window launch with platform options and the original close sink | [launch.rs](src/launch.rs) | [Directory/launch contract](../../docs/spec/architecture/directory-structure.md), [window chrome](../../docs/spec/ui/gpui-window-chrome.md) |
+| Window launch with platform options and the original close sink | [launch.rs](src/launch.rs) | [Directory/launch contract](../../docs/spec/architecture/directory-structure.md), [window chrome](../../.archive/gpui-widget-kit/window-chrome.md) |
 | Typed resource ports, readable startup values, captures and client writer events | [ports.rs](src/ports.rs), [client.rs](src/client.rs) | [Activated preferences](../../docs/spec/workspace/client-preference-persistence-contract.md), [dock snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
 | Acquisition tokens and resident feature bookkeeping | [lifecycle.rs](src/lifecycle.rs) | [Workspace lifecycle and historical selection policy](../../docs/spec/workspace/workspace-switch-contract.md) |
 | Navigator hydration, foreground selection, active-only Files watch authority, retained residents and drawer/focus restoration | [app/navigation.rs](src/app/navigation.rs) | [Workspace switching](../../docs/spec/workspace/workspace-switch-contract.md), [UI callbacks](../../docs/spec/ui/ui-module-guidelines.md) |
