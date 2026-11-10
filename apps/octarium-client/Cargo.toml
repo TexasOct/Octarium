@@ -1,72 +1,70 @@
 [package]
+default-run       = "octarium-ui"
 edition.workspace = true
 name              = "octarium-client"
 version.workspace = true
 
 [features]
-default = ["ui"]
-ui = [
-    "dep:alacritty_terminal",
-    "dep:anyhow",
-    "dep:gpui-kit",
-    "dep:markdown",
-    "dep:octarium-agent-protocol",
-    "dep:octarium-i18n",
-    "dep:octarium-logging",
+default = ["nsh"]
+nsh = [
+    "dep:nsh-base",
+    "dep:nsh-core",
+    "dep:nsh-platform-macos",
+    "dep:objc2",
     "dep:octarium-store",
-    "dep:octarium-ui-app",
     "dep:octarium-ui-files",
-    "dep:octarium-ui-framework",
-    "dep:octarium-ui-sessions",
+    "dep:octarium-ui-message",
     "dep:octarium-ui-settings",
-    "dep:octarium-ui-shell",
-    "dep:octarium-ui-terminal",
+    "dep:octarium-ui-subagents",
     "dep:octarium-ui-text",
     "dep:octarium-ui-theme",
     "dep:octarium-ui-workspace",
-    "dep:sys-locale",
 ]
+
 [[bin]]
 name              = "octarium-ui"
 path              = "src/main.rs"
-required-features = ["ui"]
+required-features = ["nsh"]
+
 
 [dependencies]
-alacritty_terminal                = { workspace = true, optional = true }
-anyhow                            = { workspace = true, optional = true }
-gpui-kit                          = { workspace = true, optional = true }
-libc.workspace                    = true
-markdown                          = { workspace = true, optional = true }
-octarium-agent-protocol           = { workspace = true, optional = true }
+libc.workspace       = true
+nsh-base             = { workspace = true, optional = true }
+nsh-core             = { workspace = true, optional = true }
+serde.workspace      = true
+serde_json.workspace = true
+# sys-locale                        = { workspace = true, optional = true }
+
+# octarium-ui-shell                 = { workspace = true, optional = true }
+# octarium-ui-terminal              = { workspace = true, default-features = false, optional = true }
+# octarium-i18n                     = { workspace = true, optional = true }
+# octarium-logging                  = { workspace = true, optional = true }
+# octarium-ui-sessions              = { workspace = true, optional = true }
+# octarium-ui-framework             = { workspace = true, optional = true }
+# octarium-ui-app                   = { workspace = true, optional = true }
 octarium-api.workspace            = true
+octarium-bootstrap.workspace      = true
 octarium-daemon-manager.workspace = true
 octarium-domain.workspace         = true
-octarium-i18n                     = { workspace = true, optional = true }
-octarium-logging                  = { workspace = true, optional = true }
 octarium-paths.workspace          = true
 octarium-protocol.workspace       = true
 octarium-store                    = { workspace = true, optional = true }
 octarium-transport.workspace      = true
-octarium-ui-app                   = { workspace = true, optional = true }
 octarium-ui-files                 = { workspace = true, optional = true }
-octarium-ui-framework             = { workspace = true, optional = true }
-octarium-ui-sessions              = { workspace = true, optional = true }
+octarium-ui-message               = { workspace = true, optional = true }
 octarium-ui-settings              = { workspace = true, optional = true }
-octarium-ui-shell                 = { workspace = true, optional = true }
-octarium-ui-terminal              = { workspace = true, optional = true }
+octarium-ui-subagents             = { workspace = true, optional = true }
 octarium-ui-text                  = { workspace = true, optional = true }
-octarium-ui-theme                 = { workspace = true, optional = true }
+octarium-ui-theme                 = { workspace = true, default-features = false, optional = true }
 octarium-ui-workspace             = { workspace = true, optional = true }
 octarium-wire.workspace           = true
-serde.workspace                   = true
-serde_json.workspace              = true
-sys-locale                        = { workspace = true, optional = true }
+
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { workspace = true, optional = true }
+objc2              = { version = "0.6.5", optional = true }
+
 
 [dev-dependencies]
-gpui-kit           = { workspace = true, features = ["test-support"] }
 octarium-store     = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
-
-[[test]]
-name              = "writers"
-required-features = ["ui"]

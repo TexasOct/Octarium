@@ -1,0 +1,7 @@
+{
+  "name": "Octarium",
+  "id": "com.octarium.client",
+  "appearance": "system",
+  "rust": ".",
+  "root": "App"
+}

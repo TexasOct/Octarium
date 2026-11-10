@@ -4,8 +4,9 @@ The client owns the native UI, rendering, input, navigation and client-only
 preferences/drafts. `octarium-ui` is the application binary. There is no separate
 `octarium-desktop` crate.
 
-Production startup connects through `RemoteStartup` and an injected shared lane
-factory backed by [`octarium-daemon-manager`](../../crates/daemon-manager/README.md).
+The `octarium-ui` entry uses NSH. Its worker captures
+`managed_profile_from_environment` and connects through the shared lane factory backed by
+[`octarium-daemon-manager`](../../crates/daemon-manager/README.md).
 A managed local profile permits the adjacent `octarium-supervisor` to start
 `octarium-daemon` on missing/refused endpoints, including stale sockets; auth,
 schema and identity failures never authorize startup. `OCTARIUM_DAEMON_PATH` and
@@ -27,18 +28,31 @@ stores are left intact rather than moved while another daemon may own them.
 
 | Entry | Responsibility |
 | --- | --- |
-| [src/main.rs](src/main.rs), [src/composition.rs](src/composition.rs) | UI executable and toolkit/logging initialization; no agent hooks or product registrations |
+| [src/main.rs](src/main.rs), [src/nsh.rs](src/nsh.rs), [src/nsh/README.md](src/nsh/README.md) | Official NSH executable, CLI/native launch and session UI; no agent hooks or product registrations |
+| [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | Native views, layout/style, retained view state and editor handoff |
+| [src/nsh/controller.rs](src/nsh/controller.rs), [src/nsh/controller/](src/nsh/controller/), [src/nsh/model.rs](src/nsh/model.rs) | Worker-owned client coordination and shared immutable view projection; no native controls or daemon execution |
+| [src/nsh/controller/files.rs](src/nsh/controller/files.rs), [Files pane](src/nsh/ui/files/panel.rs), [Subagents pane](src/nsh/ui/subagents/panel.rs) | Shared tree and explicit file-open intents; exact Inspect/Refresh plus bounded child evidence, no steering or full canonical-child renderer |
+| [src/nsh/controller/editor.rs](src/nsh/controller/editor.rs), [src/nsh/ui/editor.rs](src/nsh/ui/editor.rs), [preview](src/nsh/ui/editor/preview.rs) | Canonical buffers/save/conflict/drafts remain original owners; retained same-local-text Plain/Markdown/Code preview has inactive links and no unconfirmed copy-success check |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Headless socket client, correlation, remote Backend, workspace observation, Git and PTY adapters |
-| [src/app/startup/remote.rs](src/app/startup/remote.rs), [src/ipc/managed.rs](src/ipc/managed.rs) | Captured local management profile and shared connector for control/workspace lanes; client-state import and independent persistence |
-| [src/windows/](src/windows/) | Native application adapters and actual `RemoteStartup` composition |
-| [src/workspaces/](src/workspaces/) | UI workspace ownership and terminal rendering; remote terminals retain only a client VT parser |
-| [src/files/](src/files/) | Editor/draft and Git UI adapters |
-| [src/loader/](src/loader/) | Snapshot restoration, capture and scoped discovery |
-| [src/logging/](src/logging/) | Client logging lifetime |
-| [src/locale.rs](src/locale.rs) | UI locale resources and selection |
+| [src/ipc/managed.rs](src/ipc/managed.rs), [src/ipc/preferences.rs](src/ipc/preferences.rs) | Captured management profile, shared connector and worker-only client preference import/store bootstrap |
+| [src/nsh/controller/preferences.rs](src/nsh/controller/preferences.rs), [settings](src/nsh/ui/settings/panel.rs), [fonts](src/nsh/ui/settings/fonts.rs) | Same neutral state/writer, appearance and per-area font inherit/reset; Terminal not mounted; Modern preview is visual authority, tests paused |
+| [session composer](src/nsh/ui/sessions/composer/panel.rs), [permission controls](src/nsh/ui/sessions/composer/permissions.rs), [navigation](src/nsh/ui/shell/navigation.rs) | Retained native input, exact permission choices and status-only recovery/queue view; keyed session/reading and auxiliary layout preserve original authority; source/compiler evidence is not native acceptance |
+| [src/nsh/controller/agent/picker.rs](src/nsh/controller/agent/picker.rs), [src/nsh/ui/settings/agent_picker.rs](src/nsh/ui/settings/agent_picker.rs) | Advertised atomic new-agent-session action and guarded destination selection; source ownership remains immutable |
+| [reference/](reference/) | Uncompiled pending migration subset: `app/startup`, `app/persistence`, `files`, `workspaces`; `nsh-neutral-surfaces` now retains provenance only |
 
-`ui` is the default feature. `default-features = false` builds only IPC, without
-GPUI. The independent client/daemon integration suite uses that headless library;
+`nsh` is the default feature and `octarium-ui` is the default binary. NSH source is
+part of this package and the normal workspace lockfile; there is no separate
+`octarium-ui-nsh` package. The current NSH native host supports macOS only and is
+not full-session/native acceptance. There is no GPUI rollback executable.
+The former `ui` feature has been retired. A retained migration subset
+(`app/startup`, `app/persistence`, `files`, `workspaces`) lives under `reference/`
+as input, not a second application or compatibility guarantee. Replaced
+`nsh-neutral-surfaces` Rust snapshots were archived with entry/payload checksums
+and removed; its [README](reference/nsh-neutral-surfaces/README.md) and manifest
+retain provenance, not another UI implementation. The production message projection is retained in `ui-message`; rich
+text and image painting use NSH in `ui-text`.
+`default-features = false` builds only IPC, without either toolkit.
+The independent client/daemon integration suite uses that headless library;
 neither application imports the other for tests. Public connection/backend types
 remain re-exported from the crate root.
 
@@ -78,12 +92,12 @@ remain re-exported from the crate root.
 
 ## Production and fixture boundaries
 
-The default `ui` build excludes host/service/session execution, concrete agent
+The default `nsh` build and explicit legacy `ui` build exclude host/service/session execution, concrete agent
 adapters, installed Git execution and physical PTY dependencies. It never falls
-back to an in-process backend. Cross-boundary integration tests live in the
-independent [`octarium-client-daemon-tests`](../../crates/client-daemon-tests/README.md)
-package and use the production remote startup path; the client contains no local
-startup, Git executor or physical PTY fixture implementation.
+back to an in-process backend. Cross-boundary integration tests were owned by the
+retired `octarium-client-daemon-tests` package; they are not retained here. The
+client contains no local startup, Git executor or physical PTY fixture
+implementation.
 
 Files, save conflicts, path containment, image resources and native directory
 watches belong to the daemon. The client retains editing state, drafts, display
@@ -128,9 +142,12 @@ mutations. Import receipts live with that controller's draft resource, not in
 the transport. Headless socket regressions are in
 [`recovery/tests.rs`](src/ipc/backend/recovery/tests.rs).
 
-The native shell injects `SessionDraftStore` through `SessionDraftPersistence`
-from the sibling `session-drafts-v1` client directory, separate from generation
-file drafts. Its worker hydrates and commits composer text/images with import
+`Connection::start` captures the client draft directory once and injects a
+persistence factory into `Composers`. The factory lazily starts `SessionDraftStore`
+on the worker through `SessionDraftPersistence`, under the sibling
+`session-drafts-v1` directory, separate from generation file drafts. The draft
+owner does not reread environment policy on session focus or reconnect. Its
+worker hydrates and commits composer text/images with import
 proofs, off the foreground path. Only a confirmed local import transaction permits
 ACK; sending or clearing text does not erase proof. Same-namespace resource/worker
 recreation is covered by the UI real-store regression, not a cross-client sync or
@@ -141,8 +158,8 @@ startup and discovery under its original request. Agent-specific session creatio
 submits `CreateSessionWithProjectAgent` through the same asynchronous registration
 path for local and remote workspaces. It does not write the project preference
 first. Only the original successful creation receipt, followed by the existing
-source/workspace/navigation checks, permits a new tab. Real-wire coverage lives in
-[`session_commands.rs`](../../crates/client-daemon-tests/tests/backend_events/session_commands.rs).
+source/workspace/navigation checks, permits a new tab. Real-wire coverage was
+owned by the retired `client-daemon-tests` session-command suite.
 
 ## Checks
 
@@ -157,10 +174,9 @@ python3 scripts/test_client_daemon.py --test management --run-ignored only
 ```
 
 `tests/` retains client-only writer controls. Socket, startup, UI integration,
-agent, filesystem, Git and PTY process tests live in the independent
-[`shared suite`](../../crates/client-daemon-tests/README.md). Its runner builds
-both app companions and passes Cargo-reported executable paths to cleanup-owned
-fixtures. Never run ignored installed-provider controls as part of an offline check.
+agent, filesystem, Git and PTY process tests lived in the retired shared suite;
+they are not retained here. Never run ignored installed-provider controls as part
+of an offline check.
 
 See [the project documentation](../../docs/README.md),
 [code index](../../docs/code-index/README.md) and

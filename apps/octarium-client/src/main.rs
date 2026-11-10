@@ -1,5 +1,5 @@
-mod composition;
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-fn main() {
-    composition::run();
+fn main() -> std::process::ExitCode {
+    octarium_client::nsh::run()
 }
