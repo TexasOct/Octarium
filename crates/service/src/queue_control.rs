@@ -270,6 +270,13 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             state.queue_recoveries = records;
             octarium_api::events::BackendEvent::QueueRecoveriesChanged
         });
+        self.record_queue_recovery_publication(result)
+    }
+
+    fn record_queue_recovery_publication<T>(
+        &mut self,
+        result: Result<T, BackendError>,
+    ) -> Result<(), BackendError> {
         match result {
             Ok(_) => {
                 self.state.queue_recovery_publication_error = None;

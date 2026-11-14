@@ -19,7 +19,6 @@ use crate::{
     domain::{HistoryApplyMode, HistoryEffect, SessionId},
     sessions::{SettingsFailureKind, SettingsStage, service::RuntimeAdapter},
 };
-
 pub(super) struct OpeningState {
     next: u64,
     tx: Sender<OpeningResult>,
@@ -70,7 +69,7 @@ enum Outcome {
         SessionKey,
         u64,
         u64,
-        Box<Result<SavedOpening, String>>,
+        Box<Result<SavedOpening, BackendError>>,
         Arc<dyn octarium_agent_protocol::AgentCatalog>,
     ),
     Catalog(SessionKey, u64, u64, Result<OfflineSettings, String>),
@@ -283,8 +282,10 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
         &mut self,
         callback: impl FnOnce(&mut Self) -> R,
     ) -> R {
+        use octarium_sync::PoisonExt;
+
         let producers = Arc::clone(&self.state.opening.producers);
-        let _guard = producers.lock().expect("isolated opening accounting");
+        let _guard = producers.lock_or_recover();
         callback(self)
     }
 
@@ -1658,9 +1659,9 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                         continue;
                     }
                     let result = (*result).and_then(|opening| {
-                        catalog
-                            .admit_opening(opening)
-                            .map_err(|error| error.to_string())
+                        catalog.admit_opening(opening).map_err(|error| {
+                            BackendError::new(ErrorCode::ReadFailed, error.to_string())
+                        })
                     });
                     let native = if result.is_ok() {
                         self.state.runtime.refresh_native_identity(&key.session)
@@ -1729,7 +1730,8 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 .expect("opening")
                                 .source_revision = resource.transcript_revision().sources;
                         }
-                        Err(detail) => {
+                        Err(error) => {
+                            let detail = error.detail.clone();
                             let loading = resource.settings.catalog_loading;
                             let operation = resource.settings.operation.clone();
                             resource
@@ -1744,8 +1746,7 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
                                 .sessions
                                 .get_mut(&key.session)
                                 .expect("opening")
-                                .history_error =
-                                Some(session_error(&key, ErrorCode::ReadFailed, detail));
+                                .history_error = Some(session_error(&key, error.code, detail));
                         }
                     }
                     self.flush_catalog_diagnostics(&key.session);
@@ -1886,12 +1887,25 @@ fn read_catalog_history(
     workspace: &std::path::Path,
     expected: &SessionId,
     native: &octarium_agent_protocol::NativeSessionRef,
-) -> Result<SavedOpening, String> {
+) -> Result<SavedOpening, BackendError> {
     let opening = catalog
         .open_saved(workspace, expected, native)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            let code = if matches!(
+                &error,
+                octarium_agent_protocol::AgentCatalogError::SourceMissing { .. }
+            ) {
+                ErrorCode::SourceMissing
+            } else {
+                ErrorCode::ReadFailed
+            };
+            BackendError::new(code, error.to_string())
+        })?;
     if &opening.session != expected || &opening.native != native {
-        return Err("Saved session identity changed during opening".into());
+        return Err(BackendError::new(
+            ErrorCode::ReadFailed,
+            "Saved session identity changed during opening",
+        ));
     }
     Ok(opening)
 }

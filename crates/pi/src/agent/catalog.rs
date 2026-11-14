@@ -242,7 +242,31 @@ impl AgentCatalog for PiCatalog {
     ) -> Result<SavedOpening, AgentCatalogError> {
         let path = file(native)?;
         // Native storage is read-only; never migrate legacy histories.
-        let bytes = std::fs::read(path).map_err(io)?;
+        let bytes = std::fs::read(path).map_err(|error| {
+            // Only absence of this exact filename in a fully enumerated parent
+            // establishes deletion. A missing mount/root or dangling link does not.
+            let absent = error.kind() == std::io::ErrorKind::NotFound
+                && path
+                    .parent()
+                    .and_then(|parent| std::fs::read_dir(parent).ok())
+                    .and_then(|entries| {
+                        entries
+                            .map(|entry| entry.map(|entry| entry.file_name()))
+                            .collect::<Result<Vec<_>, _>>()
+                            .ok()
+                    })
+                    .is_some_and(|names| {
+                        path.file_name()
+                            .is_some_and(|name| !names.iter().any(|known| known == name))
+                    });
+            if absent {
+                AgentCatalogError::SourceMissing {
+                    detail: format!("Native session source no longer exists: {}", path.display()),
+                }
+            } else {
+                io(error)
+            }
+        })?;
         let (_, version) = header(workspace, expected, &bytes, false)?;
         if version < 3 {
             return Err(AgentCatalogError::UnsupportedFormat {

@@ -60,6 +60,46 @@ fn catalog_discovers_and_hydrates_with_exact_recorded_provenance_without_sdk() {
 }
 
 #[test]
+fn native_source_absence_requires_an_available_complete_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("project");
+    let root = dir.path().join("sessions");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    let id = SessionId::new("saved");
+    let path = root.join("exact.jsonl");
+    let native = NativeSessionRef::file(&path);
+    let catalog = PiCatalog::default();
+    let original = fixture(&workspace, &id.0);
+    std::fs::write(&path, &original).unwrap();
+    assert!(catalog.open_saved(&workspace, &id, &native).is_ok());
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(
+        catalog.open_saved(&workspace, &id, &native),
+        Err(AgentCatalogError::SourceMissing { .. })
+    ));
+    let offline = NativeSessionRef::file(root.join("unavailable").join("saved.jsonl"));
+    assert!(matches!(
+        catalog.open_saved(&workspace, &id, &offline),
+        Err(AgentCatalogError::Io { .. })
+    ));
+    std::fs::write(&path, b"corrupt").unwrap();
+    assert!(!matches!(
+        catalog.open_saved(&workspace, &id, &native),
+        Err(AgentCatalogError::SourceMissing { .. })
+    ));
+    std::fs::remove_file(&path).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("offline-source"), &path).unwrap();
+        assert!(matches!(
+            catalog.open_saved(&workspace, &id, &native),
+            Err(AgentCatalogError::Io { .. })
+        ));
+    }
+}
+
+#[test]
 fn captured_catalog_uses_supplied_bytes_and_rejects_foreign_identity_workspace_and_legacy() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("project");

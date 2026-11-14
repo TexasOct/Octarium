@@ -103,6 +103,9 @@ pub enum AgentCatalogError {
     UnsupportedFormat { detail: String },
     /// Reading failed (permissions, disappearing directory, transport).
     Io { detail: String },
+    /// The exact native source is absent in a completely readable parent.
+    /// Discovery omissions, inaccessible roots and transient I/O are not proof.
+    SourceMissing { detail: String },
     /// The source belongs to a different authority.
     Denied { detail: String },
     /// The source exists but its contents are not usable.
@@ -175,6 +178,7 @@ impl std::fmt::Display for AgentCatalogError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io { detail }
+            | Self::SourceMissing { detail }
             | Self::Conflict { detail }
             | Self::Corrupt { detail }
             | Self::Denied { detail }

@@ -9,6 +9,8 @@ pub struct SessionDraft {
     revision: u64,
     drafts: ConversationDrafts,
     imported: Vec<QueueRecoveryKey>,
+    receipt_imported: Vec<QueueRecoveryKey>,
+    claimed_imported: Vec<QueueRecoveryKey>,
 }
 
 impl SessionDraft {
@@ -17,7 +19,25 @@ impl SessionDraft {
             revision,
             drafts,
             imported,
+            receipt_imported: Vec::new(),
+            claimed_imported: Vec::new(),
         }
+    }
+    /// Canonical direct QueueItemReceipt imports, independent of late claim batches.
+    pub fn with_receipt_imports(mut self, receipts: Vec<QueueRecoveryKey>) -> Self {
+        self.receipt_imported = receipts;
+        self
+    }
+    /// Explicit claim-origin proof; legacy `imported` alone is ambiguous.
+    pub fn with_claimed_imports(mut self, receipts: Vec<QueueRecoveryKey>) -> Self {
+        self.claimed_imported = receipts;
+        self
+    }
+    pub fn claimed_imported(&self) -> &[QueueRecoveryKey] {
+        &self.claimed_imported
+    }
+    pub fn receipt_imported(&self) -> &[QueueRecoveryKey] {
+        &self.receipt_imported
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -35,6 +55,21 @@ impl SessionDraft {
 /// Accepted writes outlive observers. Implementations serialize revision-fenced
 /// payload+receipt replacement and retain receipts when payloads are cleared.
 pub trait SessionDraftPersistence: Send + Sync {
+    /// Commit the complete document. Older/custom ports fail closed rather than
+    /// silently dropping the independently owned direct-receipt proof.
+    fn commit_document(
+        &self,
+        key: SessionKey,
+        document: SessionDraft,
+    ) -> Result<RequestHandle<SessionDraft>, BackendError> {
+        if !document.receipt_imported().is_empty() || !document.claimed_imported().is_empty() {
+            return Err(BackendError::new(
+                crate::ErrorCode::Unsupported,
+                "draft persistence does not support queue receipt imports",
+            ));
+        }
+        self.commit(key, document.revision, document.drafts, document.imported)
+    }
     fn load(&self, key: SessionKey) -> Result<RequestHandle<SessionDraft>, BackendError>;
     fn commit(
         &self,

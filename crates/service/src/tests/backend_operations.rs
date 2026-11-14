@@ -1060,6 +1060,8 @@ fn session_close_prepare_cancel_and_commit_are_staged() {
     };
     assert_eq!(h.worker.attached_generation(&key), Some(generation));
 
+    // Successful removal publishes membership without failure or stream loss.
+    let observed = h.backend.snapshot_subscribe(vec![], None).unwrap();
     // A second prepare then commits the captured generation.
     let prepare = h
         .backend
@@ -1089,6 +1091,26 @@ fn session_close_prepare_cancel_and_commit_are_staged() {
         panic!("expected a commit release");
     };
     assert_eq!(lease.generation, generation);
+    let mut removed = false;
+    loop {
+        match observed.subscription.try_poll().unwrap() {
+            octarium_api::SubscriptionPoll::Event(event) => match event.value {
+                octarium_api::events::BackendEvent::SessionRemoved(session) => {
+                    assert_eq!(session, key);
+                    removed = true;
+                }
+                octarium_api::events::BackendEvent::Diagnostic { error, .. } => {
+                    panic!("normal close diagnostic: {error}")
+                }
+                _ => {}
+            },
+            octarium_api::SubscriptionPoll::Empty => break,
+            other => panic!("normal close lost stream: {other:?}"),
+        }
+    }
+    assert!(removed);
+    let current = h.backend.snapshot_subscribe(vec![], None).unwrap();
+    assert!(!current.snapshot.sessions.iter().any(|s| s.key == key));
     // The committed token cannot be reused.
     let reuse = h
         .backend

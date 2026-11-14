@@ -172,9 +172,10 @@ underlying storage becomes readable again.
 | Condition | Delivered result |
 | --- | --- |
 | Foreign backend/workspace or absent retained history resource | Existing scope error or NotOpen |
-| Saved read fails: missing file, wrong header, invalid record, cyclic/missing ancestor | Session-scoped ReadFailed; retained Read diagnostic |
+| Exact native file absent from a completely enumerated available parent | Session-scoped SourceMissing; retained Read diagnostic, not a generic unknown-session verdict |
+| Saved read fails: unavailable parent, unreadable file, wrong header, invalid record, cyclic/missing ancestor | Session-scoped ReadFailed; retained Read diagnostic |
 | History is loading for matching incarnation | Retain query completion until hydration settles |
-| History error with unchanged source revision and no attached generation | Return retained ReadFailed; advanced authoritative history stays queryable |
+| History error with unchanged source revision and no attached generation | Return retained typed history error; advanced authoritative history stays queryable |
 | Runtime-required history, unattached and no retained entries | Session-scoped NotRunning, exact detail `History requires an attached runtime` |
 | Runtime-required history retained before release | Retained batch remains queryable without activating native load |
 | since = None | Full retained append-order batch with current leaf |

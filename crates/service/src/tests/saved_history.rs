@@ -374,7 +374,14 @@ fn saved_history_failure_retains_pending_catalog_and_exact_source() {
         assert!(resource.settings.operation.is_some());
         assert!(resource.conversation().history_entries.is_empty());
         let error = h.worker.session_history(key.clone(), None).unwrap_err();
-        assert_eq!(error.code, ErrorCode::ReadFailed);
+        assert_eq!(
+            error.code,
+            if failure == "missing" {
+                ErrorCode::SourceMissing
+            } else {
+                ErrorCode::ReadFailed
+            }
+        );
         assert!(error.resource.is_some());
         catalog();
         h.worker.inner.pump();

@@ -556,7 +556,7 @@ fn snapshot_projection_history_error_preserves_held_catalog_and_retry_error_deta
     let opening = failed.opening.unwrap();
     assert!(!opening.history_loading);
     let error = opening.history_error.unwrap();
-    assert_eq!(error.code, ErrorCode::ReadFailed);
+    assert_eq!(error.code, ErrorCode::SourceMissing);
     assert_eq!(
         error.resource,
         Some(Box::new(octarium_api::identity::ResourceKey::Session(

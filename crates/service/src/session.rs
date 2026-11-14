@@ -1420,16 +1420,15 @@ impl<A: RuntimeAdapter + 'static> LocalBackendWorker<A> {
             .catalog
             .active_order
             .retain(|candidate| candidate != id);
-        let workspace = self.state.workspace.clone();
-        self.inner.hub.publish(|state| {
-            state.sessions.retain(|session| session.key.session != *id);
-            BackendEvent::Diagnostic {
-                resource: octarium_api::identity::ResourceKey::Session(SessionKey {
-                    workspace: workspace.clone(),
-                    session: id.clone(),
-                }),
-                error: BackendError::new(ErrorCode::NotFound, "session closed"),
-            }
+        // Normal catalog removal is not a failure or a stream-loss barrier.
+        // Preserve queued terminal acknowledgments and handle dormant rows too.
+        let key = SessionKey {
+            workspace: self.state.workspace.clone(),
+            session: id.clone(),
+        };
+        self.inner.hub.publish(|snapshot| {
+            snapshot.sessions.retain(|session| session.key != key);
+            BackendEvent::SessionRemoved(key)
         })?;
         Ok(())
     }

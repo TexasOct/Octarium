@@ -14,6 +14,8 @@ pub enum ErrorCode {
     StaleGeneration,
     StaleRevision,
     NotFound,
+    /// Adapter-confirmed absence of the exact native session source.
+    SourceMissing,
     Denied,
     NotOpen,
     NotRunning,

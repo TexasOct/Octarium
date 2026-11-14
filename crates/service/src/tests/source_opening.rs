@@ -570,6 +570,133 @@ fn rejected_explicit_source_leaves_cold_binding_cache_unchanged_then_plain_open_
 }
 
 #[test]
+fn cold_service_restores_persisted_pi_binding_without_scan_or_spawn() {
+    use octarium_agent_protocol::{
+        AgentKey, AgentRegistry, NativeSessionIdentity, NativeSessionRef,
+    };
+    use octarium_agents::AgentDirectory;
+    use octarium_store::{
+        persistence::{SessionBinding, UiMetadataStore, paths_for_metadata_store},
+        workspaces::WorkspaceRegistryAdapter,
+    };
+
+    use super::{
+        FileServiceAdapter, FixtureWorker, LocalBackend, LocalBackendConfig, WorkspaceService,
+    };
+
+    let h = harness();
+    let key = h.session_key("persistent-cold-binding");
+    let (original, bytes) = h.saved_fixture(&key.session.0);
+    let path = h._dir.path().join("outside-session-root.jsonl");
+    fs::rename(original, &path).unwrap();
+    let registry = h.worker.state.registry.clone();
+    let metadata = UiMetadataStore::new(h._dir.path().join("ui-metadata.json"));
+    let paths = paths_for_metadata_store(&metadata);
+    let generation = registry.key().generation.clone();
+    let workspace = h.workspace.clone();
+    let root = h.project_root.canonicalize().unwrap();
+    let old_epoch = h.backend.identity();
+    let capabilities = h.backend.capabilities();
+    let directory = |store: WorkspaceRegistryAdapter| {
+        let mut agents = AgentRegistry::new();
+        let mut pi = octarium_pi::test_support::registration();
+        pi.catalog = Some(Arc::new(
+            octarium_pi::agent::catalog::PiCatalog::with_model_reader(Arc::new(|_| {
+                Ok(local_catalog("a"))
+            })),
+        ));
+        agents.register(pi).unwrap();
+        AgentDirectory::new(agents, AgentKey::new("pi"))
+            .unwrap()
+            .scoped(store, workspace.clone())
+    };
+    {
+        let warm = directory(registry.clone());
+        warm.bind(&key.session).unwrap();
+        registry
+            .confirm_session_binding(SessionBinding::new(
+                key.session.clone(),
+                workspace.workspace.clone(),
+                AgentKey::new("pi"),
+                NativeSessionIdentity::new(key.session.clone(), NativeSessionRef::file(&path)),
+            ))
+            .unwrap();
+    }
+    drop(registry);
+    drop(h.worker);
+    drop(h.backend);
+    let cold =
+        WorkspaceRegistryAdapter::open_published(paths, generation, workspace.backend.clone())
+            .unwrap();
+    let agents = directory(cold.clone());
+    assert_eq!(
+        agents.native_identity(&key.session).unwrap().locator,
+        NativeSessionRef::file(&path)
+    );
+    let jobs = Default::default();
+    let trace = Arc::new(std::sync::Mutex::new(super::RuntimeTrace::default()));
+    let catalog = agents.composite_catalog();
+    let runtime = RuntimeService::with_catalog_runtime(
+        super::super::allocate_service_id(workspace.backend.clone()),
+        FakeRuntime {
+            trace: trace.clone(),
+            ..Default::default()
+        },
+        WorkerSpawner::queued(Arc::clone(&jobs)),
+        h._dir.path().join("empty-cold-session-root"),
+        catalog.clone(),
+    )
+    .with_agent_directory(Some(Arc::new(agents)))
+    .with_opening_executor(WorkerSpawner::queued(Arc::clone(&jobs)))
+    .with_discovery_executor(WorkerSpawner::new(|_| panic!("cold restore scanned")));
+    let files = FileServiceAdapter::new(
+        WorkspaceService::for_workspace(&root, workspace.workspace.clone()).unwrap(),
+        workspace.clone(),
+    );
+    let config = LocalBackendConfig {
+        backend_id: workspace.backend.clone(),
+        workspace,
+        capabilities,
+        offline_reader: Arc::new(move |root| {
+            catalog.model_catalog(root).map_err(|e| e.to_string())
+        }),
+    };
+    let (backend, inner) = LocalBackend::new(config, runtime, files, cold);
+    let mut worker = FixtureWorker { inner, jobs };
+    assert_ne!(backend.identity(), old_epoch);
+    assert!(worker.state.sessions.is_empty());
+    assert!(worker.state.opening.native.is_empty());
+    let open = backend
+        .command(Command::OpenSession {
+            session: key.clone(),
+        })
+        .unwrap();
+    worker.run_once();
+    assert!(
+        matches!(open.try_poll().unwrap(), RequestPoll::Ready(Ok(CommandResult::SessionOpened(ref got))) if got == &key)
+    );
+    let history = backend
+        .query(Query::History {
+            session: key,
+            since: None,
+        })
+        .unwrap();
+    worker.run_once();
+    let RequestPoll::Ready(Ok(QueryResult::History(batch))) = history.try_poll().unwrap() else {
+        panic!("exact persisted history");
+    };
+    assert_eq!(batch.entries.len(), 8);
+    assert_eq!(batch.leaf_id.as_deref(), Some("tail"));
+    assert_eq!(
+        batch.entries[6].meta.raw["payload"],
+        serde_json::json!([1,{"unknown":true}])
+    );
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(trace.lock().unwrap().start_calls, 0);
+    assert!(trace.lock().unwrap().commands.is_empty());
+}
+
+#[test]
 fn failed_saved_admission_keeps_native_cache_and_resources_unchanged() {
     use octarium_agent_protocol::{NativeSessionRef, SavedSession};
     let mut h = harness();

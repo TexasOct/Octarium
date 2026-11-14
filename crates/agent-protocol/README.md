@@ -25,7 +25,7 @@ facts remain ordinary session events. Desktop injects registrations; Backend's
 | [intent](src/intent.rs) | Shared `SessionIntent`, semantic `operation()` identity, delivery modes, receipts and extension replies | [Queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [event](src/event.rs), [response](src/response.rs), [observation](src/observation.rs) | Normalized events, correlated typed results, immutable producer logging identity | [Replay/projection boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
 | [launch](src/launch.rs) | `AgentLaunchRequest`: workspace, captured storage root, resume handle, recorded selection/provenance | [Retained runtime owner](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
-| [error](src/error.rs) | Start, command, stop and catalog refusals in product terms | [Typed Backend](../../crates/backend/README.md#typed-backend) |
+| [error](src/error.rs) | Start, command, stop and catalog refusals in product terms | [Typed Backend API](../api/README.md), [service effects](../service/README.md) |
 | [profile](src/profile.rs) | `AgentProfile`, capability/availability probe, tool presentation profile | [Agent adapter contract](../../docs/plans/10-29-agent-adapter/design.md) |
 | [catalog](src/catalog.rs) | `AgentCatalog`: saved sessions, read-only openings, runtime-required history policy and offline model catalog | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [runtime](src/runtime.rs) | `AgentRuntimeHost`: start/send/stop/poll, status, wake, optional custody | [Pi boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
