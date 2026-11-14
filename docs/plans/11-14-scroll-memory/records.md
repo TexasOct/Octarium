@@ -1,7 +1,10 @@
 # Analysis evidence — 2026-11-14
 
-**Status: observed process samples plus source inspection, not an A/B result or
-controlled scroll reproduction.**
+**Status: historical read-only analysis record. These process samples are not
+an A/B result or controlled scroll reproduction.** Subsequent P0 source changes
+and controlled canary attempts are recorded separately in [progress](progress.md).
+Statements below about no source changes or driven scrolling describe the initial
+analysis, not the later implementation.
 
 ## Scope and reproducibility limits
 
@@ -105,7 +108,7 @@ Line references describe the working tree at analysis time and may move.
 | Reading rows are copied out of the shared transcript into an owned Vec | `apps/octarium-client/src/nsh/ui/conversation.rs:55-61` |
 | Scroll handler updates offset/follow state; layout follows to end when permitted | `apps/octarium-client/src/nsh/ui/conversation.rs:370-426` |
 | All transcript rows enter ordinary keyed `each`, without viewport filtering | `apps/octarium-client/src/nsh/ui/conversation.rs:455-463` |
-| Sections and recursive children are mounted; disclosure hides rather than disposes | `crates/ui-message/src/view.rs:73-82`, `crates/ui-message/src/view.rs:112-159` |
+| Sections and recursive children retain Rust/reactive owners; disclosure hides rather than disposes; native realization is separately culled | `crates/ui-message/src/view.rs:73-82`, `crates/ui-message/src/view.rs:112-159` |
 | Observed/dirty presentation triggers full group rebuild and row projection | `crates/ui-message/src/transcripts.rs:111-126` |
 | Incremental group refresh already exists, but is not used by that parent path | `crates/ui-message/src/groups.rs:260-289` |
 | All observed sessions are projected, not just selected/open reading panes | `apps/octarium-client/src/nsh/runtime/projection.rs:88-105` |
@@ -123,8 +126,16 @@ Line references describe the working tree at analysis time and may move.
 The locked registry source inspected by the read-only investigation was under
 `/Users/texas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`:
 
-- `nsh-core-0.5.0/src/element/flow.rs:414-462`: keyed reconciliation traverses
-  inputs and reuses matching owners; it is not viewport virtualization.
+- `nsh-core-0.5.0/src/element/flow.rs:414-462`: keyed reconciliation eagerly
+  traverses inputs and retains matching Rust/reactive owners; it is not
+  application-level row-owner virtualization.
+- Follow-up source verification: `nsh-platform-macos-0.5.0/src/app.rs:412-416`
+  explicitly enables native `content_culling`.
+  `nsh-core-0.5.0/src/core/cull.rs:12-23,378-397,460-493` uses 1-viewport overscan,
+  3-viewport reclaim distance and a 200-node eligibility limit, supports deferred
+  estimated text measurement and eligible native-view reclamation, but retains
+  Rust owners/layouts/measurements. These rules do not establish a strict native
+  allocation bound; row-scope counts are not native-view counts.
 - `nsh-core-0.5.0/src/scroll.rs:107-157` and
   `nsh-core-0.5.0/src/core/watch.rs:258-301`: current scroll state/last-event
   replacement, not an obvious unbounded history of visited offsets.

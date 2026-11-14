@@ -1,0 +1,20 @@
+{
+  "available_memory_samples": 1648,
+  "complete": false,
+  "display": {
+    "font": "Helvetica Neue",
+    "viewport_points": [
+      1180,
+      780
+    ]
+  },
+  "elapsed_seconds": 420.0297730410239,
+  "error": "external deadline exceeded",
+  "exit_code": -15,
+  "max_current_physical_footprint_bytes": 289867048,
+  "measured_samples": 28,
+  "memory_samples": 1648,
+  "min_current_physical_footprint_bytes": 180296,
+  "protocol_records": 65,
+  "stack": "disabled"
+}

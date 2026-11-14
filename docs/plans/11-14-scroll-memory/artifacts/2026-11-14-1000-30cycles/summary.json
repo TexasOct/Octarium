@@ -1,0 +1,57 @@
+[
+  {
+    "run": 1,
+    "exit_code": 1,
+    "elapsed_seconds": 61.71,
+    "measured_samples": 6,
+    "first_measured_footprint_bytes": 284378360,
+    "last_measured_footprint_bytes": 284345592,
+    "min_measured_footprint_bytes": 284345592,
+    "max_measured_footprint_bytes": 285426936,
+    "protocol_result": {
+      "complete": false,
+      "driver": {
+        "cycle": 8,
+        "fixed": {
+          "content": 109850.5,
+          "offset": 0.0,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "fixed_layout": {
+          "content": 109850.5,
+          "offset": 0.0,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "latest": {
+          "content": 109850.5,
+          "offset": 13363.8125,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "layout": {
+          "content": 109822.5,
+          "offset": 13335.8125,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "pending": [
+          13633.8125,
+          208
+        ],
+        "received": 210,
+        "step": 15
+      },
+      "event": "protocol_result",
+      "geometry_changes": 21,
+      "limitations": "row scopes are not native objects; no applied-command ACK watermark, heap-stack attribution, selection, physical-wheel, frame-time or leak acceptance",
+      "reason": "measured engine layout geometry changed",
+      "row_scopes": {
+        "created": 1000,
+        "disposed": 0,
+        "live": 1000
+      }
+    }
+  }
+]

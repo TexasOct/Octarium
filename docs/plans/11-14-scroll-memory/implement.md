@@ -1,8 +1,13 @@
 # Implementation and acceptance gates
 
-**Status: proposed work, not a completed checklist.** No baseline fixture, native
-scroll loop, optimization A/B comparison or savings figure has been produced by
-this analysis. The process samples in [records](records.md) are observational.
+**Status: acceptance checklist, not a completed baseline.** A provider-free S1
+fixture and native observation canary are implemented; the full Gate A matrix,
+three-run baseline and optimization A/B comparison remain incomplete. See
+[P0 progress](progress.md) for commands, artifacts and failures. The original
+process samples in [records](records.md) remain observational. Implemented subsets now include unchanged child-row reuse, narrow retained-host
+models, immutable row/text preparation and lazy Copy, composer tracked narrow
+reads, and conservative terminal run/bounded draw-local reuse;
+their deterministic regressions do not close Gate A or prove native savings.
 The [file inventory](files.md) separates the estimated mainline from conditional
 follow-up work; it is not a completed change list.
 
@@ -18,6 +23,11 @@ profile, OS, font, viewport, theme, fixture checksum, hardware and measurement
 commands. Repeat each baseline/candidate case in three isolated process runs.
 Collect live-object/byte counters and native footprint as well as CPU timings;
 keep the metrics collector bounded.
+
+Run the applicable reader cases separately on AppKit and GPUI, preserving host,
+NSH version, actual viewport, font/appearance and executable identity. Do not
+reuse one host's result as the other's acceptance. Current 20-message canaries
+and a GPUI 1000-message short run only establish shared probe wiring.
 
 Initial workload matrix (synthetic sizes are experiment inputs, not product
 limits):
@@ -44,8 +54,10 @@ Required baseline artifacts:
 - A fixed-content scroll trace with per-cycle retained counts/bytes and footprint.
 - Native allocation-stack attribution for the largest live/peak contributors.
 - A streaming table across history and retained-host sizes.
-- A retention table distinguishing source, derived presentation, mounted native
-  trees, images and allocator-retained pages; shared allocations counted once.
+- A retention table distinguishing source, derived presentation, retained
+  Rust/reactive row/section owners and layouts, realized native views, images and
+  allocator-retained pages; shared allocations counted once. Framework native
+  culling is already enabled and must not be mistaken for Rust owner disposal.
 - Correctness results for the invariants below. Unsupported native automation or
   missing allocation symbols remain explicit gaps.
 
@@ -58,13 +70,24 @@ Required baseline artifacts:
 | Immutable text preparation and lazy Copy | `crates/ui-message/src/view.rs`, `crates/ui-text/src/document.rs` | Preparation hits on unchanged requests, correct invalidation and exact source capture/revalidation |
 | Disposable parked reading resources | Client session host/reading view boundary | Mounted reading owners release while composer, selection policy and pending operations remain correct |
 | Demand-aware, byte-accounted derived caches | Client runtime projection and `crates/ui-message/src/transcripts.rs` | Cold bytes remain within configured budget; all active panes/children served; presentation identity survives reconstruction |
-| Variable-height reader virtualization | Client reader plus `crates/ui-message/src/view.rs` | Mounted owners bounded by viewport/overscan/pins, including very large individual outputs; stable anchors and native interaction |
+| Variable-height reader virtualization | Client reader plus `crates/ui-message/src/view.rs` | Retained Rust row/section owners bounded by viewport/overscan/pins, beyond existing framework native culling, including very large individual outputs; stable anchors and native interaction |
 | Raster sharing and encoded-byte admission | `crates/ui-text/src/image/`, native image boundary | Lower duplicate URI/raster bytes and bounded in-flight work; last-listener cleanup and existing safety policy intact |
 
 These are ownership areas, not permission to modify all of them at once. Resolve
 the demand/identity and native selection design gates before cache eviction or
 virtualization. If an experiment falsifies its hypothesis, stop that patch and
 record the competing owner instead of combining speculative fixes.
+
+### Gate B2 — generic algorithm is part of final delivery
+
+Follow [the generalization design](generalization.md). Final acceptance requires
+a shared, domain-neutral geometry/window/anchor module used by the message
+reader and a second non-message list, with deterministic tests through its
+interface. Fixed/variable heights, topology changes, old measurement rejection,
+resize invalidation, distant pins and anchor deletion need coverage. The shared
+module must not depend on client/session/message owners; do not indiscriminately
+replace editor/terminal input virtualization. Both AppKit and GPUI exercise the
+same algorithm and each retain real-window interaction/resource gates.
 
 ## Gate C — quantitative interpretation
 
@@ -80,8 +103,9 @@ as proof that no leak exists.
    DTO cloning or repeated immutable preparation. Existing whole-list traversal
    may remain until virtualization; report it rather than claiming O(delta) for
    the entire UI pipeline.
-3. **Viewport bound:** mounted rows/sections track visible content plus configured
-   overscan and explicit pins, not all history. Source snapshots and compact
+3. **Viewport bound:** retained Rust/reactive row/section owners track visible
+   content plus configured overscan and explicit pins, not all history. Realized
+   native views are counted separately from application scopes. Source snapshots and compact
    indexes are reported separately and may still grow with history size.
 4. **Derived-cache budget:** initial inactive-derived-data budget is 64 MiB, with
    unique shared bytes counted once. Active/pinned or nonreconstructible custody
@@ -129,9 +153,11 @@ Exercise the production path for:
 
 ## Gate E — scoped checks and hand-off
 
-This analysis changes documentation only; Cargo builds/tests were not run and are
-not claimed. For later source patches, start with the relevant crate README and
-current scoped tests. After each edit, check only the affected package:
+The initial analysis changed documentation only. P0 source checks and actual
+native canary results are now recorded in [P0 progress](progress.md); that record
+does not mark this full checklist as passed. For subsequent patches, start with
+the relevant crate README and current scoped tests. After each edit, check only
+the affected package:
 
 ```sh
 cargo ck -p octarium-client

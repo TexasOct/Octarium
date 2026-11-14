@@ -1,14 +1,19 @@
 # Scroll memory: analysis and optimization design
 
-**Status: proposal. No optimization has been implemented or measured against a
-controlled baseline.** See [records](records.md) for measurements and limitations,
+**Status: optimization proposal; P0 measurement tooling implemented, full baseline
+still incomplete. P1 now includes unchanged-child rows, narrow host models and
+immutable row/text-request sharing; demand/windowing, the generic second consumer
+and native A/B savings remain unaccepted.** See
+[P0 progress](progress.md) for controlled canary results, [records](records.md)
+for original observational measurements and limitations,
 and the [file inventory](files.md) for proposed ownership and change scope.
 
 ## 1. Conclusion
 
 The strongest source-backed issue is not an accumulated list of scroll offsets.
-It is that large reading trees remain mounted, while streaming/model updates can
-rebuild and copy much more than the changed message. Ordinary navigation retains
+It is that large Rust/reactive reading trees remain retained despite framework
+native-content culling, while streaming/model updates can rebuild and copy much
+more than the changed message. Ordinary navigation retains
 additional derived reading state. Images introduce separately bounded pixel
 reservations and additional encoded/native allocations.
 
@@ -27,6 +32,17 @@ Optimize in this order:
 
 Do not start by truncating user-visible text, reducing source fidelity, replacing
 the allocator, or periodically clearing all caches.
+
+### Final delivery: reusable algorithm, both hosts
+
+The optimization must support both current NSH hosts: AppKit and GPUI, not the
+retired GPUI application. Pure height/index/window/anchor computations must not
+depend on message/session types or a platform API. Business policies, source
+fences, pins and follow stay with consumers; host measurement/scroll handling
+stays in thin adapters. Final delivery includes an independent shared module
+and a second non-message list consumer, not only a private conversation patch.
+See [generalization and dual-host gates](generalization.md). The present shared
+S1 probe is measurement infrastructure, not that completed optimization.
 
 ## 2. Current memory model
 
@@ -48,16 +64,24 @@ that can simply be added to native image memory.
 
 ### Reading and disclosure
 
-- The conversation uses ordinary keyed `each` over all rows. Stable keys retain
-  native owners; this is not the same as recreating every native node per token.
-  It is also not virtualization: offscreen rows still have mounted owners.
-- Each message recursively mounts sections and children. Disclosure hides the
-  subtree instead of disposing it, intentionally preserving independent child
-  state. Collapsing a long tool output is therefore not a memory-release action.
+- The conversation uses ordinary keyed `each` over all rows. Stable keys reuse
+  Rust/reactive row owners rather than recreating them per token; offscreen row
+  owners remain retained. This is not application-level row-owner virtualization.
+- The initial locked NSH 0.5.0 macOS inspection found native content culling
+  enabled. This is historical attribution; revalidate the current 0.5.1 and GPUI
+  hosts separately before transferring the measurements. Eligible offscreen
+  subtrees can defer text measurement and reclaim native views while retaining
+  Rust owners, layouts and measurements. Its 1-viewport overscan, 3-viewport reclaim
+  distance and 200-node subtree eligibility limit are not a strict native-view
+  memory bound. Native-view counts must be measured separately from row scopes.
+- Each message recursively composes sections and children. Disclosure hides the
+  Rust/reactive subtree instead of disposing it, intentionally preserving
+  independent child state; native realization is separately culled. Collapsing a
+  long tool output is therefore not an owner-disposal action.
 - The scroll callback records current offset/follow intent. Source inspection
   found no obvious offset-history collection growing with every wheel event.
   There is no evidence that each wheel event reparses every message.
-- Same-workspace parked sessions can retain their full reading trees. Workspace
+- Same-workspace parked sessions can retain their full Rust/reactive reading trees. Workspace
   replacement usually withdraws the noncomposing transcript branch, but keeps
   hosts/composers and other workspaces' worker-side projectors.
 
@@ -66,18 +90,25 @@ that can simply be added to native image memory.
 - The presentation owner already has canonical-revision checks and incremental
   changed-row tracking. The parent `Transcripts::project` path nevertheless calls
   full group rebuild and full native-row projection on observed/dirty changes.
-- `row.transcript.as_ref().clone()` copies the Vec and recursively cloned DTO
-  containers/metadata. Text/image Arc payloads remain shared, but the copy is not
-  merely an Arc reference increment.
+- The original `row.transcript.as_ref().clone()` copied the Vec and recursively
+  cloned DTO containers/metadata. The 2026-11-15 P1 increment makes each
+  `TranscriptRow` an immutable Arc-backed record: that boundary now copies only
+  the top-level Vec of handles; nested section/child containers stay shared.
+  Full authoritative projection still runs on observed/dirty changes; full-value
+  reconciliation retains equal old records rather than introducing a delta
+  matcher. Newly projected temporary records and a RowId index are still O(N).
 - Ordinary keyed reconciliation still traverses all inputs. Reducing deep copies
   alone will not make this whole pipeline proportional only to changed rows.
-- Each retained host currently clones the published model before filtering it to
-  that host. With H hosts and S session rows, this introduces roughly H×S session
-  clone/filter work per publication, even though transcript payload Arcs share.
+- The original retained-host publication cloned the whole model before filtering,
+  giving roughly H×S session clone/filter work. The earlier narrow `HostModel`
+  increment selects the matching session before clone; preserve that boundary.
+  Traversal/model publication elsewhere is not made O(delta) by row sharing.
 - TextDocument clones share preparation, but new immutable requests have new
-  OnceCells. Section/context source conversion and rich Document cloning can
-  allocate beyond the shared original text. Reuse must follow immutable request
-  identity, not text equality alone.
+  OnceCells. The P1 increment retains a section's request within its source-keyed
+  owner while display source and full definition context stay equal, converts
+  Arc-backed source directly into NSH SharedString, and defers raw Copy materialization
+  until revalidated activation. Rich native Document cloning/retained selection
+  remain separate costs; this is not a global text cache or native-memory bound.
 
 ### Retained state and budgets
 
@@ -116,8 +147,9 @@ These reservations do not bound the whole image pipeline:
 
 ### Other scroll surfaces
 
-- Files tree rows use a nonvirtual `each` over the currently expanded projection;
-  this does not mean the entire disk tree is loaded.
+- Files tree rows use eager Rust `each` over the currently expanded projection,
+  with framework native culling rather than application-level row-owner
+  virtualization; this does not mean the entire disk tree is loaded.
 - The current native file editor already windows its line views. Its full text,
   syntax/undo state and content-dependent width caches need separate attribution;
   implementing a second line virtualizer is not the first step.
@@ -132,7 +164,7 @@ These are proposals for controlled experiments, not established allocation cause
 
 | Rank | Hypothesis | Prediction / falsification |
 | --- | --- | --- |
-| 1 | Full mounted reading trees dominate long-history steady state | With fixed synthetic history, live text/view counts and footprint grow with mounted rows; unmounting only the reading subtree drops those objects while composer custody remains. If counts/bytes do not fall, investigate other owners. |
+| 1 | Retained reading owners, layouts and derived payloads dominate long-history steady state | With fixed synthetic history, owner/retained-byte counts and footprint grow with retained rows; disposing only the reading subtree drops those resources while composer custody remains. Count realized native views separately because framework culling is already enabled. If counts/bytes do not fall, investigate other owners. |
 | 2 | Full projection, DTO/model copies and text preparation amplify streaming peaks | With constant history and one changing tail row, allocations/update scale with history or retained-host count. An isolated shared/incremental change should reduce that slope. |
 | 3 | Parked derived reading/projector state accumulates across navigation | With a fixed set of sessions, first visits grow caches but revisits should plateau; cold-cache eviction should reduce derived bytes without changing authoritative state. Continued live-object growth on identical revisits needs allocation tracing. |
 | 4 | Duplicate raster/URI work explains image-heavy peaks | Repeated occurrences of the same admitted image retain multiple raster/URI allocations; owner-scoped sharing should reduce this component while source bytes remain unchanged. |
@@ -141,7 +173,9 @@ These are proposals for controlled experiments, not established allocation cause
 A fixed-content scroll loop must also test the possibility of an actual native
 leak: stop streaming/output, fix window/font/layout, repeat the same path, wait
 for quiescence, then compare retained owners/bytes and allocation stacks. The
-current investigation did not execute such a red-capable loop.
+initial investigation did not execute such a red-capable loop. Later diagnostic
+canaries and incomplete attempts are recorded in [P0 progress](progress.md); they
+do not yet satisfy the full baseline.
 
 ## 4. Implementation sequence
 
@@ -195,7 +229,8 @@ retain an unbounded history.
    per-revision ID index if allocation/CPU counters justify it.
 
 Expected direction: fewer transient objects and lower streaming peak/CPU. These
-changes alone do not bound total history or full mounted view memory. Measure
+changes alone do not bound total history or retained Rust owners, layouts and
+derived reading payloads. Measure
 individual changes before combining them.
 
 ### P2 — separate reading retention from input/operation custody
@@ -236,6 +271,10 @@ before eviction. Do not drop an entire projector simply because it looks cached.
 Namespace/source replacement must still reject stale callbacks after rebuild.
 
 ### P3 — variable-height message and block virtualization
+
+Implement this stage through the [generic geometry interface](generalization.md),
+first validated in the reader and then by a second non-message consumer. Neither
+`TranscriptRow` nor `SessionKey` belongs in the shared geometric core.
 
 Mount the visible window plus an initial **1–2 viewport overscan per side**,
 calibrated by native measurements rather than a fixed arbitrary row count.
@@ -312,7 +351,9 @@ This proposal does not migrate frameworks, change visual design, truncate source
 change daemon execution ownership or promise a fixed memory-saving percentage.
 The following remain implementation gates rather than assumed answers:
 
-1. The native fixture/automation seam that reaches the real mounted scroll path.
+1. Complete the native baseline: the real mounted S1 canary now exists, but
+   30-cycle/three-run acceptance, 5,000-message startup, applied-command evidence
+   and native owner attribution remain open; see [P0 progress](progress.md).
 2. Allocation-stack attribution of the live UI's large malloc population.
 3. Exact cross-virtualization native selection/accessibility behavior.
 4. Which presentation identity data is safely reconstructible after eviction.

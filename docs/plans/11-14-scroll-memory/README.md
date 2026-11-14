@@ -1,16 +1,35 @@
 # Scroll and retained-reader memory
 
-**Status: proposal; analysis completed, optimization not implemented or accepted.**
+**Status: P0 isolated measurement tooling implemented; full baseline acceptance
+remains open. P1 now includes unchanged-child projection reuse and a narrow
+retained-host model, immutable row/text-request sharing and lazy Copy. Composer
+tracked narrow reads and conservative terminal run/draw-local reuse are also
+implemented. P1 as a whole, P2–P4 and native A/B acceptance remain open.**
 
 Requested scope: analyze memory associated with current scrolling, disclosure,
 streaming updates, images and retained navigation, then propose an optimization
-sequence. No business source, dependencies or running application state was
-changed for this analysis.
+sequence. The original analysis was read-only. The subsequent P0 implementation
+adds a provider-free synthetic reader diagnostic, compiled by default but only
+activated by `--scroll-memory`; normal application startup is unchanged.
 
+- [Terminal input queue pressure, capacity experiment and repair priorities](terminal-queue-pressure.md)
+- [Shared-resource inventory and first four adaptations](shared-resources.md)
+- [I18n resource ownership, tree dispatch and migration scope](i18n-assessment.md)
+- [Three-lane implementation, independent reviews and integration results](integration.md)
+- [P0/P1 implementation, commands, results and remaining blockers](progress.md)
 - [Analysis and optimization design](design.md)
+- [Generic scroll module and dual-host delivery](generalization.md)
+- [First-mount engine CPU attribution](engine-attribution.md)
+- [Latest symbolicated UI evaluation and three hot paths](latest-evaluation.md)
+- [Earlier running UI evaluation and roadmap priorities](live-evaluation.md)
 - [Observed evidence and its limits](records.md)
 - [Implementation and acceptance gates](implement.md)
 - [Expected file changes and scope accounting](files.md)
+
+Final optimization must be reusable beyond messages and support both current
+NSH hosts (AppKit and GPUI). They share the reader and diagnostic algorithm;
+platform startup/quit are adapted and acceptance stays separate. The generic
+geometry module and second consumer remain future implementation gates.
 
 The analysis targets the current NSH working tree, not the retired GPUI reader.
 Live process measurements and source inspection are separate evidence: the

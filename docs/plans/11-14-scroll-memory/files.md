@@ -1,6 +1,16 @@
 # 预计修改文件清单
 
-**状态：源码依赖统计与建议拆分；未开始修改业务代码。**
+**状态：P0 实施前的源码依赖估算；不是已修改文件清单。**
+P0 诊断入口现已实现，实际文件与验证见 [实施进度](progress.md)；
+P1 已落地子代理复用、宿主窄模型、immutable row／文本准备与 lazy Copy；
+composer tracked narrow reads 和 terminal 保守 run／有界 draw-local 复用也已实现，
+P1 尚未整体完成。实际三路交付与验证见 [integration.md](integration.md)。新增宿主窄模型
+`apps/octarium-client/src/nsh/window/session/hosts/model.rs` 及其 `model/tests.rs`
+不在原统计内；下面 52 个主线文件仍是历史方案估算。
+后续新增的 [双宿主与通用化要求](generalization.md) 尚未计入这次历史统计：
+GPUI 诊断接入已修改 `apps/octarium-client/src/nsh/gpui.rs`，新增
+`apps/octarium-client/src/nsh/scroll_memory/host.rs`；最终拟提取的
+`crates/ui-scroll/` 及第二个消费者须在实现前重新统计，不能仍用 52 代表总量。
 
 本清单对应 [技术设计](design.md) 与 [实施门禁](implement.md)，以统计时的
 NSH 工作树为准。行号是定位线索，不是固定补丁位置。
@@ -12,11 +22,12 @@ NSH 工作树为准。行号是定位线索，不是固定补丁位置。
 - 消息行使用显式的共享不可变句柄；主会话和子代理继续共用同一种行 DTO。
 - 阅读需求使用独立、合并最新状态的 UI→worker 通道，不塞进草稿／业务命令队列。
   按消费者汇总需求，带来源与代际约束；释放阅读需求不代表关闭会话或撤销操作。
-- 可变高度索引放在 `ui-message` 供阅读器复用；原生滚动、来源跟随及恢复由各自
-  阅读器负责。不会为子代理阅读器擅自增加一个嵌套滚动容器。
+- 最初估算把可变高度索引放在 `ui-message`，现在只作为首个消费者的临时落点；
+  最终必须按 [通用化方案](generalization.md) 提取到 `ui-scroll` 并有第二个非消息
+  消费者。原生滚动、来源跟随及恢复由各自阅读器负责，不增加子代理嵌套滚动。
 - 图片共享准备与字节准入放在现有 native image owner 下。
-- P0 使用显式 opt-in 的合成数据入口，在生产配置／后端初始化之前分支；不增加
-  默认启动行为，不连接用户 daemon、草稿或 provider。
+- P0 合成诊断默认编译，运行须显式传入 `--scroll-memory`；在生产配置／后端
+  初始化之前分支，不增加默认启动行为，不连接用户 daemon、草稿或 provider。
 
 | 主线类别 | 去重文件数 |
 | --- | ---: |
@@ -50,7 +61,7 @@ P0 基线先行，后续每个阶段单独验证。新增路径、辅助模块�
 
 | ID | 文件 | 阶段／具体职责 |
 | --- | --- | --- |
-| A01 | `apps/octarium-client/Cargo.toml` | P0：显式启用合成诊断入口的 feature；优先复用现有二进制，不预设新依赖 |
+| A01 | `apps/octarium-client/Cargo.toml` | P0：默认编译合成诊断入口的 feature，运行仍须显式传入 `--scroll-memory`；复用现有二进制，不预设新依赖 |
 | A02 | `apps/octarium-client/src/nsh.rs:33` | P0：诊断入口注册和启动分支；在生产 profile／backend 初始化之前拒绝或进入诊断模式 |
 | A03 | `apps/octarium-client/src/nsh/ui/conversation.rs:37,55,350,367,455` | P1–P3：共享行消费；拆出可释放阅读树；逻辑锚点、follow、视口接入及阅读需求生产 |
 | A04 | `apps/octarium-client/src/nsh/ui/app.rs:408–466` | P2：汇总实际 pane 可见性与阅读需求；不把 IME 保持 host 可见误当成整棵阅读树必须常驻 |
@@ -99,11 +110,12 @@ P0 基线先行，后续每个阶段单独验证。新增路径、辅助模块�
 | T12 | `crates/ui-sessions/src/controller/inspections/tests.rs` | 隐藏时证据／回执仍推进，显示时补齐，locale 延迟，retired／stale target 不采用；保留原请求生命周期断言 |
 | T13 | `crates/ui-subagents/src/view/panel/tests.rs` | panel 入口签名适配；pane／tab／target 切换的需求发布、撤销与来源拒绝 |
 
-mounted 单测仍不等于真实 AppKit 原生滚动验收；P0 诊断入口用于补这一层。
+mounted 单测仍不等于真实 AppKit／GPUI 窗口滚动验收；P0 诊断入口用于补这一层。
 
 ## 4. 建议新增：15 个文件
 
-以下路径**尚不存在**。名称和拆分是本次估算方案，不是已经确定的公共 Interface。
+以下是 **P0 实施前** 的建议路径；N01–N04 现已存在，其余为后续估算。
+名称和拆分不是已经确定的公共 Interface；N12–N13 的算法最终归属由通用化方案取代。
 新生产模块按正常 `mod foo;` 注册在拥有它的父模块中，不使用生产 `#[path]`。
 测试模块使用对应父模块的 `#[cfg(test)] mod tests;`。
 
@@ -120,7 +132,7 @@ mounted 单测仍不等于真实 AppKit 原生滚动验收；P0 诊断入口用�
 | N09 | 生产模块 | `crates/ui-message/src/rows/store.rs` | P1：不可变共享行集合、按 RowId 更新与旧快照有效性；由 A11 注册 |
 | N10 | 测试模块 | `crates/ui-message/src/rows/store/tests.rs` | P1：未变化行共享、变化行替换、递归 children、旧快照不被修改；由 N09 注册 |
 | N11 | 测试模块 | `crates/ui-message/src/transcripts/tests.rs` | P1–P2：增量／完整投影等价、跳版本恢复、locale／拓扑／context 失效、冷缓存重建；由 A12 注册 |
-| N12 | 生产模块 | `crates/ui-message/src/view/viewport.rs` | P3：共享可变高度索引、可见范围、overscan 与高度更新；不拥有 app 的操作状态；由 A13 注册 |
+| N12 | 生产模块 | `crates/ui-message/src/view/viewport.rs` | P3：首个消费者的视口适配与临时纯算法；最终高度索引／窗口算法必须提取到 `ui-scroll`；不拥有 app 操作状态；由 A13 注册 |
 | N13 | 测试模块 | `crates/ui-message/src/view/viewport/tests.rs` | P3：前缀高度查询、插入／更新、超长块、宽度失效及锚点计算；由 N12 注册 |
 | N14 | 生产模块 | `crates/ui-text/src/image/native/preparation.rs` | P4：owner-scoped single-flight、共享完成、字节租约和等待／取消；由 A21 注册 |
 | N15 | 测试模块 | `crates/ui-text/src/image/native/preparation/tests.rs` | P4：同源合并、策略隔离、预算拒绝、并发取消、编码失败、最后持有者释放；由 N14 注册 |
@@ -188,8 +200,10 @@ owner；没有分配证据前，不扩大到这些文件，更不直接更换 al
 
 ## 7. 文档与第一批实施范围
 
-本次实际只新增本文件，并更新计划 README、设计与门禁的交叉链接；上面的源码、
-配置和测试均未修改。主线 52 个的统计不包含计划文档。
+本清单最初编写时只改了计划文档。随后 P0 已修改诊断启动和阅读器观测钩子，
+并新增纯协议 driver 与 launch/fixture/metrics 的独立测试模块，实际拆分与上述
+预计路径并不完全相同，见 [实施进度](progress.md)。主线 52 个的历史估算不包含
+计划文档，不能当作当前 diff 数量或已经完成的变更。
 
 第一批只进入 P0：诊断启动分支、固定合成输入、有界观测和原生滚动基线。
 深层 owner 的计数钩子随测量缺口补入，不为了做统一 metrics 改造整个工作区。

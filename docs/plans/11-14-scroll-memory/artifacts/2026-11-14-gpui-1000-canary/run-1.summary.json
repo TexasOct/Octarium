@@ -1,0 +1,21 @@
+{
+  "available_memory_samples": 117,
+  "complete": true,
+  "display": {
+    "font": "Helvetica Neue",
+    "host": "gpui",
+    "viewport_points": [
+      1180,
+      780
+    ]
+  },
+  "elapsed_seconds": 29.890037707984447,
+  "error": null,
+  "exit_code": 0,
+  "max_current_physical_footprint_bytes": 507856240,
+  "measured_samples": 1,
+  "memory_samples": 117,
+  "min_current_physical_footprint_bytes": 81992,
+  "protocol_records": 13,
+  "stack": "disabled"
+}

@@ -1,0 +1,54 @@
+[
+  {
+    "run": 1,
+    "exit_code": 0,
+    "elapsed_seconds": 33.865,
+    "measured_samples": 1,
+    "first_measured_footprint_bytes": 288703784,
+    "last_measured_footprint_bytes": 288703784,
+    "min_measured_footprint_bytes": 288703784,
+    "max_measured_footprint_bytes": 288703784,
+    "protocol_result": {
+      "complete": true,
+      "driver": {
+        "cycle": 3,
+        "fixed": {
+          "content": 109850.5,
+          "offset": 0.0,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "fixed_layout": {
+          "content": 109850.5,
+          "offset": 0.0,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "latest": {
+          "content": 109850.5,
+          "offset": 0.0,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "layout": {
+          "content": 109850.5,
+          "offset": 0.0,
+          "viewport": 780.0,
+          "width": 1180.0
+        },
+        "pending": null,
+        "received": 108,
+        "step": 0
+      },
+      "event": "protocol_result",
+      "geometry_changes": 21,
+      "limitations": "row scopes are not native objects; no applied-command ACK watermark, heap-stack attribution, selection, physical-wheel, frame-time or leak acceptance",
+      "reason": "S1 observation canary completed; row scopes stable and disposed",
+      "row_scopes": {
+        "created": 1000,
+        "disposed": 1000,
+        "live": 0
+      }
+    }
+  }
+]

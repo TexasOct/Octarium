@@ -1,0 +1,63 @@
+{
+  "binary": "/Users/texas/Workspace/minipi-ui/target/debug/octarium-ui",
+  "binary_sha256_after": "44907fe65fc53694e033f6eb9608136b35bd99dd9fca694f864d424260fc5d70",
+  "binary_sha256_before": "44907fe65fc53694e033f6eb9608136b35bd99dd9fca694f864d424260fc5d70",
+  "cycles": 1,
+  "display": {
+    "font": "Helvetica Neue",
+    "viewport_points": [
+      1180,
+      780
+    ]
+  },
+  "footprint_limit_bytes": 1073741824,
+  "hardware": {
+    "logical_cpus": 14,
+    "machine": "arm64",
+    "processor": "arm"
+  },
+  "memory_interval_seconds": 0.25,
+  "messages": 5000,
+  "os": "macOS-27.2-arm64-arm-64bit-Mach-O",
+  "runs": 1,
+  "schema": "octarium-scroll-memory-s1-v1",
+  "snapshot_note": "Non-atomic source snapshot, not evidence of binary build provenance",
+  "source_after": {
+    "atomic": false,
+    "build_proof": false,
+    "dirty": true,
+    "excludes": [
+      ".git",
+      ".pi",
+      "__pycache__",
+      "artifacts",
+      "output"
+    ],
+    "files": 1774,
+    "head": "c715eb2eb7be81f0023c141cffec0cbc3b4bd7ea",
+    "output_excluded": true,
+    "source_sha256": "be9c7e95e0daa44969ac16b0247dc2e34e459a900a1a72e3e9b96493c52875bd",
+    "status_bytes": 2693,
+    "status_sha256": "194f0c09a8f0f8fb7542d94f69667a011936f3f1953564d97888c39c4cafbdc0"
+  },
+  "source_before": {
+    "atomic": false,
+    "build_proof": false,
+    "dirty": true,
+    "excludes": [
+      ".git",
+      ".pi",
+      "__pycache__",
+      "artifacts",
+      "output"
+    ],
+    "files": 1772,
+    "head": "c715eb2eb7be81f0023c141cffec0cbc3b4bd7ea",
+    "output_excluded": true,
+    "source_sha256": "1d4a6d3c47a655dc14742be60d881f300c6e2cb00a305fdb768b91e8f1f9f01e",
+    "status_bytes": 2427,
+    "status_sha256": "da7ffe7490faf49a25caeb7cd2e3439dcc71d905019566b53a8efd9327b9c736"
+  },
+  "stack_after_seconds": 15,
+  "timeout_seconds": 90
+}

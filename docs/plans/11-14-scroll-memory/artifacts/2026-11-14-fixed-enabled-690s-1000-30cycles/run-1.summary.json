@@ -1,0 +1,20 @@
+{
+  "available_memory_samples": 1222,
+  "complete": true,
+  "display": {
+    "font": "Helvetica Neue",
+    "viewport_points": [
+      1180,
+      780
+    ]
+  },
+  "elapsed_seconds": 311.56081612501293,
+  "error": null,
+  "exit_code": 0,
+  "max_current_physical_footprint_bytes": 293963048,
+  "measured_samples": 30,
+  "memory_samples": 1222,
+  "min_current_physical_footprint_bytes": 245856,
+  "protocol_records": 71,
+  "stack": "disabled"
+}
