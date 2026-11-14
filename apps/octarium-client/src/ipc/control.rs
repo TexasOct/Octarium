@@ -27,10 +27,15 @@ use octarium_wire::{
     WireWorkspaceDefinition, WireWorkspaceKey, WireWorkspaceRegistered,
 };
 
-use super::{RemoteClient, RemoteError, RemoteSubscription, remote::SubscriptionFrame};
+use super::{RemoteClient, RemoteError, RemoteSubscription};
 
-/// How long an owned daemon gets to drain after SIGTERM before a hard kill.
-const DAEMON_STOP_GRACE: Duration = Duration::from_secs(5);
+mod daemon;
+mod permission;
+pub use daemon::LocalDaemon;
+pub use permission::PermissionLease;
+
+#[cfg(test)]
+mod tests;
 
 /// A daemon connection that exists before any workspace is chosen.
 #[derive(Clone)]
@@ -40,18 +45,10 @@ pub struct ClientControl {
     socket: PathBuf,
     identity: ClientIdentity,
     bootstrap: octarium_wire::WireBootstrap,
-    lanes: super::managed::LaneFactory,
+    lanes: super::connector::LaneFactory,
 }
 
 impl ClientControl {
-    /// Connect to the default local daemon socket with an actionable failure.
-    pub fn connect_default(
-        client_name: impl Into<String>,
-        client_version: impl Into<String>,
-    ) -> Result<Self, RemoteError> {
-        Self::connect_socket(crate::default_socket_path(), client_name, client_version)
-    }
-
     /// Connect to an explicit daemon socket.
     pub fn connect_socket(
         socket: impl Into<PathBuf>,
@@ -78,7 +75,7 @@ impl ClientControl {
             name: client_name.into(),
             version: client_version.into(),
         };
-        let lanes = super::managed::LaneFactory::new(profile, identity.clone());
+        let lanes = super::connector::LaneFactory::new(profile, identity.clone());
         let connection = lanes.connect()?;
         Ok(Self {
             control_lane: Arc::new(Mutex::new(connection.client.clone())),
@@ -92,6 +89,14 @@ impl ClientControl {
 
     pub fn bootstrap(&self) -> &octarium_wire::WireBootstrap {
         &self.bootstrap
+    }
+
+    /// Identity of the daemon control lane, not an acquired workspace service.
+    pub fn daemon_service_id(&self) -> Result<octarium_api::ServiceId, RemoteError> {
+        self.bootstrap
+            .service
+            .to_api()
+            .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
     pub fn socket(&self) -> &Path {
@@ -132,6 +137,15 @@ impl ClientControl {
                 schema: WIRE_SCHEMA_VERSION,
             })?,
         )
+    }
+
+    /// Read the registry without exposing its transport representation.
+    pub fn registry_snapshot(
+        &self,
+    ) -> Result<octarium_api::snapshots::RegistrySnapshot, RemoteError> {
+        self.registry()?
+            .to_api()
+            .map_err(|error| RemoteError::Closed(error.to_string()))
     }
 
     /// Capture daemon registry identity for a background transaction. A UI may
@@ -211,6 +225,30 @@ impl ClientControl {
         )
     }
 
+    /// Register a project and decode its authoritative metadata at the IPC seam.
+    pub fn register_project_metadata(
+        &self,
+        root: impl AsRef<Path>,
+        display_name: impl Into<String>,
+        description: Option<String>,
+    ) -> Result<octarium_domain::workspace::ProjectMetadata, RemoteError> {
+        self.register_project(root, display_name, description)?
+            .project
+            .to_api()
+            .map_err(|error| RemoteError::Closed(error.to_string()))
+    }
+
+    /// Register a domain definition without making callers encode Wire values.
+    pub fn register_workspace_definition(
+        &self,
+        definition: &octarium_domain::workspace::WorkspaceDefinition,
+    ) -> Result<octarium_api::WorkspaceKey, RemoteError> {
+        self.register_workspace(definition.into())?
+            .workspace
+            .to_api()
+            .map_err(|error| RemoteError::Closed(error.to_string()))
+    }
+
     /// Read the agent settings and available agents of a project.
     pub fn project_settings(
         &self,
@@ -254,18 +292,6 @@ impl ClientControl {
     /// Release one retained workspace scope.
     pub fn retire_workspace(&self, workspace: &WireWorkspaceKey) -> Result<(), RemoteError> {
         self.client.retire_workspace(workspace)
-    }
-
-    /// Open a workspace handle over a second connection once one is selected.
-    pub fn open_workspace(
-        &self,
-        root: impl AsRef<Path>,
-    ) -> Result<crate::RemoteWorkspace, RemoteError> {
-        crate::RemoteWorkspace::open_managed(
-            self.lanes.clone(),
-            root.as_ref(),
-            self.identity.clone(),
-        )
     }
 
     /// Open the exact registered workspace, including when roots are shared.
@@ -334,231 +360,5 @@ impl ClientControl {
         subscription: &mut RemoteSubscription,
     ) -> Result<WireUnsubscribed, RemoteError> {
         subscription.unsubscribe()
-    }
-
-    /// Drain one subscription frame without blocking.
-    pub fn next_event(subscription: &RemoteSubscription) -> Option<SubscriptionFrame> {
-        subscription.try_next()
-    }
-}
-
-/// A locally started daemon and the control connection to it.
-///
-/// Startup is explicit: the caller supplies the binary, socket and isolated
-/// data/session roots. Connecting to an already-running daemon uses
-/// [`ClientControl::connect_default`] or [`ClientControl::connect_socket`]
-/// instead; neither path opens the backend store in this process.
-pub struct LocalDaemon {
-    control: ClientControl,
-    /// `None` when this handle lost the first-start race and connects to the
-    /// daemon another caller already owns; dropping it must not kill that one.
-    child: Option<Child>,
-}
-
-impl LocalDaemon {
-    /// Spawn `program` on `socket` with isolated roots and wait until it serves.
-    pub fn start(
-        program: impl AsRef<Path>,
-        socket: impl AsRef<Path>,
-        data_dir: impl AsRef<Path>,
-        session_dir: Option<&Path>,
-        client_name: impl Into<String>,
-        client_version: impl Into<String>,
-    ) -> Result<Self, RemoteError> {
-        Self::start_with_environment(
-            program,
-            socket,
-            data_dir,
-            session_dir,
-            client_name,
-            client_version,
-            &[],
-        )
-    }
-
-    /// Same as [`Self::start`] with extra environment variables for the daemon.
-    pub fn start_with_environment(
-        program: impl AsRef<Path>,
-        socket: impl AsRef<Path>,
-        data_dir: impl AsRef<Path>,
-        session_dir: Option<&Path>,
-        client_name: impl Into<String>,
-        client_version: impl Into<String>,
-        environment: &[(&str, &str)],
-    ) -> Result<Self, RemoteError> {
-        let program = program.as_ref();
-        let socket = socket.as_ref();
-        let data_dir = data_dir.as_ref();
-        if let Some(parent) = socket.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                RemoteError::Startup(format!(
-                    "creating the socket directory {}: {error}",
-                    parent.display()
-                ))
-            })?;
-        }
-        let sessions = session_dir
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| data_dir.join("sessions"));
-        let client_name = client_name.into();
-        let client_version = client_version.into();
-        let mut command = Command::new(program);
-        command
-            .arg("--listen")
-            .arg(socket)
-            .env("OCTARIUM_UI_DATA_DIR", data_dir)
-            .env("OCTARIUM_SESSION_DIR", sessions);
-        for (name, value) in environment {
-            command.env(name, value);
-        }
-        let mut child = command
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| {
-                RemoteError::Startup(format!("running {}: {error}", program.display()))
-            })?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut last_error = None;
-        let mut exit_status = None;
-        loop {
-            if exit_status.is_none()
-                && let Some(status) = child.try_wait().map_err(|error| {
-                    RemoteError::Startup(format!("checking the daemon process: {error}"))
-                })?
-            {
-                // A concurrent starter owns the store lock and this child
-                // exited; the existing daemon may still be publishing its
-                // socket, so keep reconnecting until the deadline.
-                exit_status = Some(status);
-            }
-            if socket.exists() {
-                match ClientControl::connect_socket(
-                    socket,
-                    client_name.clone(),
-                    client_version.clone(),
-                ) {
-                    Ok(control) => {
-                        let child = exit_status.is_none().then_some(child);
-                        return Ok(Self { control, child });
-                    }
-                    Err(error) => last_error = Some(error),
-                }
-            }
-            if Instant::now() >= deadline {
-                if exit_status.is_none() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                return Err(RemoteError::Startup(format!(
-                    "{} did not listen on {} within 10s{}{}",
-                    program.display(),
-                    socket.display(),
-                    exit_status
-                        .map(|status| format!("; the started process exited with {status}"))
-                        .unwrap_or_default(),
-                    last_error
-                        .map(|error| format!(": {error}"))
-                        .unwrap_or_default()
-                )));
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-    }
-
-    pub fn control(&self) -> &ClientControl {
-        &self.control
-    }
-
-    /// The spawned daemon process id, or `None` when this handle lost the
-    /// first-start race and does not own the daemon process.
-    pub fn pid(&self) -> Option<u32> {
-        self.child.as_ref().map(Child::id)
-    }
-
-    /// Stop a daemon this handle owns with a graceful signal and a bounded
-    /// drain. If the daemon does not exit within the grace period, fall back to
-    /// a hard kill. A handle that lost the spawn race has no child and is a
-    /// no-op: it never stops another process's daemon.
-    pub fn shutdown(mut self) {
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
-        // SIGTERM lets the daemon stop its listener, drain admitted work, and
-        // release the store lock. SIGKILL is only the bounded fallback.
-        unsafe {
-            libc::kill(child.id() as i32, libc::SIGTERM);
-        }
-        let deadline = Instant::now() + DAEMON_STOP_GRACE;
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) if Instant::now() < deadline => {
-                    thread::sleep(Duration::from_millis(25));
-                }
-                Ok(None) => break,
-                Err(_) => break,
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
-
-impl Drop for LocalDaemon {
-    fn drop(&mut self) {
-        // Dropping a client handle disconnects; it does not own daemon
-        // lifetime. Keep the daemon running so other clients and daemon-owned
-        // execution survive. Reap it in a detached thread when it eventually
-        // exits instead of leaving a zombie for as long as this process lives.
-        if let Some(mut child) = self.child.take() {
-            let _ = thread::Builder::new()
-                .name("octarium-daemon-reaper".to_owned())
-                .spawn(move || {
-                    let _ = child.wait();
-                });
-        }
-    }
-}
-
-/// A connection-scoped permission interest that releases on drop.
-pub struct PermissionLease {
-    client: Arc<RemoteClient>,
-    grant: WirePermissionGrant,
-    released: bool,
-}
-
-impl PermissionLease {
-    pub fn grant(&self) -> &WirePermissionGrant {
-        &self.grant
-    }
-
-    /// Release synchronously and report the daemon acknowledgement.
-    pub fn release(mut self) -> Result<WirePermissionReleased, RemoteError> {
-        self.released = true;
-        self.client.call(
-            OPERATION_PERMISSION_RELEASE,
-            serde_json::to_value(WirePermissionReleaseRequest {
-                schema: WIRE_SCHEMA_VERSION,
-                grant: self.grant.grant,
-            })?,
-        )
-    }
-}
-
-impl Drop for PermissionLease {
-    fn drop(&mut self) {
-        if self.released {
-            return;
-        }
-        // Best effort: the daemon also releases every grant owned by this
-        // connection when the lane closes.
-        let _ = self.client.send_without_wait(
-            OPERATION_PERMISSION_RELEASE,
-            serde_json::json!({
-                "schema": WIRE_SCHEMA_VERSION,
-                "grant": self.grant.grant,
-            }),
-        );
     }
 }

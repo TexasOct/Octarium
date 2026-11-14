@@ -20,6 +20,7 @@ use octarium_protocol::{
     ErrorBody, FrameKind, Hello, OperationName, OperationRequest, OperationResult, Outcome,
     RequestId, ServerIdentity, deserialize, encode, serialize, split,
 };
+use octarium_sync::PoisonExt;
 use octarium_transport::{HandshakeError, Transport, TransportError};
 use octarium_wire::{
     OPERATION_BOOTSTRAP, OPERATION_SUBSCRIBE, OPERATION_UNSUBSCRIBE, OPERATION_WORKSPACE_ACQUIRE,
@@ -46,141 +47,17 @@ const CONTROL_SEQUENCE_BASE: u64 = 1 << 40;
 /// Events buffered per subscription before the caller is told to resync.
 pub const MAX_SUBSCRIPTION_EVENTS: usize = 64;
 
-/// One frame delivered to a subscription consumer.
-#[derive(Clone, Debug)]
-pub enum SubscriptionFrame {
-    Event(WireSubscriptionEvent),
-    Resync(WireResync),
-    Closed(String),
-}
+mod reader;
+mod subscription;
 
-struct SubscriptionQueueState {
-    frames: VecDeque<SubscriptionFrame>,
-    last_event_revision: u64,
-    resync_barrier: Option<u64>,
-}
+#[cfg(test)]
+use reader::invalidation_reason;
+use reader::reader_loop;
+use subscription::SubscriptionQueue;
+pub use subscription::{RemoteSubscription, SubscriptionFrame};
 
-struct SubscriptionQueue {
-    id: u64,
-    state: Mutex<SubscriptionQueueState>,
-}
-
-impl SubscriptionQueue {
-    fn new(id: u64) -> Self {
-        Self {
-            id,
-            state: Mutex::new(SubscriptionQueueState {
-                frames: VecDeque::new(),
-                last_event_revision: 0,
-                resync_barrier: None,
-            }),
-        }
-    }
-
-    fn push(&self, frame: SubscriptionFrame) {
-        let mut state = self.state.lock().expect("subscription mutex poisoned");
-        match frame {
-            SubscriptionFrame::Event(event) => {
-                state.last_event_revision = state.last_event_revision.max(event.revision);
-                if state
-                    .resync_barrier
-                    .is_some_and(|revision| event.revision <= revision)
-                {
-                    return;
-                }
-                if state.frames.len() >= MAX_SUBSCRIPTION_EVENTS {
-                    state.frames.clear();
-                    let revision = state.last_event_revision;
-                    state.resync_barrier = Some(revision);
-                    state
-                        .frames
-                        .push_back(SubscriptionFrame::Resync(WireResync {
-                            subscription: self.id,
-                            revision,
-                            reason: "the client buffer overflowed; resnapshot this subscription"
-                                .to_owned(),
-                        }));
-                    // The event that overflowed the queue is represented by
-                    // the resnapshot at or after this revision. Delivering it
-                    // after the barrier would contradict the barrier.
-                    return;
-                }
-                state.frames.push_back(SubscriptionFrame::Event(event));
-            }
-            SubscriptionFrame::Resync(resync) => {
-                state.last_event_revision = state.last_event_revision.max(resync.revision);
-                state.resync_barrier = Some(resync.revision);
-                state.frames.retain(|frame| match frame {
-                    SubscriptionFrame::Event(event) => event.revision > resync.revision,
-                    SubscriptionFrame::Resync(_) | SubscriptionFrame::Closed(_) => true,
-                });
-                state.frames.push_back(SubscriptionFrame::Resync(resync));
-            }
-            SubscriptionFrame::Closed(reason) => {
-                state.frames.clear();
-                state.resync_barrier = None;
-                state.frames.push_back(SubscriptionFrame::Closed(reason));
-            }
-        }
-    }
-
-    fn pop(&self) -> Option<SubscriptionFrame> {
-        let mut state = self.state.lock().expect("subscription mutex poisoned");
-        let frame = state.frames.pop_front();
-        if matches!(frame, Some(SubscriptionFrame::Resync(_))) {
-            state.resync_barrier = None;
-        }
-        frame
-    }
-}
-
-/// A live server subscription whose events are demultiplexed by the reader.
-pub struct RemoteSubscription {
-    client: Arc<RemoteClient>,
-    id: u64,
-    queue: Arc<SubscriptionQueue>,
-    stopped: AtomicBool,
-}
-
-impl RemoteSubscription {
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-
-    pub fn try_next(&self) -> Option<SubscriptionFrame> {
-        self.queue.pop()
-    }
-
-    /// Ask the daemon to stop the subscription and wait for its acknowledgement.
-    pub fn unsubscribe(&mut self) -> Result<WireUnsubscribed, RemoteError> {
-        self.stopped.store(true, Ordering::Release);
-        self.client
-            .subscriptions
-            .lock()
-            .expect("subscriptions mutex poisoned")
-            .remove(&self.id);
-        self.client.unsubscribe(self.id)
-    }
-}
-
-impl Drop for RemoteSubscription {
-    fn drop(&mut self) {
-        if self.stopped.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        self.client
-            .subscriptions
-            .lock()
-            .expect("subscriptions mutex poisoned")
-            .remove(&self.id);
-        // Best effort: the server also drops the subscription when the
-        // connection closes, so a lost acknowledgement cannot leak it forever.
-        let _ = self.client.send_without_wait(
-            OPERATION_UNSUBSCRIBE,
-            serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "subscription": self.id }),
-        );
-    }
-}
+#[cfg(test)]
+mod tests;
 
 /// Why a live daemon connection stopped being usable.
 ///
@@ -327,6 +204,9 @@ impl From<WireBackendError> for RemoteError {
 /// One live connection to a daemon, shared by every remote backend it serves.
 pub struct RemoteClient {
     writer: Mutex<Box<dyn Transport>>,
+    pub(super) output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
+    pub(super) output_sequence: Mutex<u64>,
+    pub(super) output_scopes: Arc<super::pty::output::OutputScopes>,
     session: octarium_transport::Session,
     next_sequence: AtomicU64,
     next_subscription: AtomicU64,
@@ -342,12 +222,23 @@ impl RemoteClient {
         transport: impl Transport + 'static,
         hello: &Hello,
     ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
+        Self::connect_with_output(transport, hello, None)
+    }
+
+    pub(super) fn connect_with_output(
+        transport: impl Transport + 'static,
+        hello: &Hello,
+        output_connector: Option<Arc<dyn octarium_transport::OutputConnector>>,
+    ) -> Result<(Arc<Self>, WireBootstrap), RemoteError> {
         let connection = Connection::open(transport, hello)?;
-        let writer = connection.try_clone_transport().ok_or_else(|| {
+        let mut writer = connection.try_clone_transport().ok_or_else(|| {
             RemoteError::Unsupported(
                 "this transport cannot be split into read and write halves".to_owned(),
             )
         })?;
+        // Unix writes must not hold the shared business writer indefinitely.
+        // Result receipts keep their existing timeout/Unknown semantics.
+        writer.set_write_timeout(Some(Duration::from_secs(2)))?;
         let session = connection.session().clone();
         let pending = Arc::new(Mutex::new(HashMap::new()));
         let closed = Arc::new(Mutex::new(None));
@@ -357,6 +248,8 @@ impl RemoteClient {
         let reader_closed = closed.clone();
         let reader_invalidation = invalidation.clone();
         let reader_subscriptions = subscriptions.clone();
+        let output_scopes = Arc::new(super::pty::output::OutputScopes::default());
+        let reader_outputs = output_scopes.clone();
         thread::Builder::new()
             .name("octarium-client-reader".to_owned())
             .spawn(move || {
@@ -366,11 +259,15 @@ impl RemoteClient {
                     reader_closed,
                     reader_invalidation,
                     reader_subscriptions,
+                    reader_outputs,
                 )
             })
             .map_err(|error| RemoteError::Closed(format!("starting the reader failed: {error}")))?;
         let client = Arc::new(Self {
             writer: Mutex::new(writer),
+            output_connector,
+            output_sequence: Mutex::new(0),
+            output_scopes,
             session,
             next_sequence: AtomicU64::new(CONTROL_SEQUENCE_BASE),
             next_subscription: AtomicU64::new(0),
@@ -466,27 +363,21 @@ impl RemoteClient {
         let frames = request_frames(&request, &self.session.limits)?;
         let (sender, receiver) = mpsc::channel();
         {
-            let mut pending = self.pending.lock().expect("pending mutex poisoned");
+            let mut pending = self.pending.lock_or_recover();
             if pending.len() >= MAX_PENDING {
                 return Err(RemoteError::PendingFull { limit: MAX_PENDING });
             }
             pending.insert(id.clone(), sender);
         }
         if let Some(reason) = self.closed_reason() {
-            self.pending
-                .lock()
-                .expect("pending mutex poisoned")
-                .remove(&id);
+            self.pending.lock_or_recover().remove(&id);
             return Err(RemoteError::Closed(reason));
         }
-        let mut writer = self.writer.lock().expect("writer mutex poisoned");
+        let mut writer = self.writer.lock_or_recover();
         for frame in frames {
             if let Err(error) = writer.send(&frame) {
                 drop(writer);
-                self.pending
-                    .lock()
-                    .expect("pending mutex poisoned")
-                    .remove(&id);
+                self.pending.lock_or_recover().remove(&id);
                 return Err(RemoteError::Transport(error));
             }
         }
@@ -494,10 +385,7 @@ impl RemoteClient {
         let result = match receiver.recv_timeout(CALL_TIMEOUT) {
             Ok(result) => result,
             Err(_) => {
-                self.pending
-                    .lock()
-                    .expect("pending mutex poisoned")
-                    .remove(&id);
+                self.pending.lock_or_recover().remove(&id);
                 return Err(RemoteError::Timeout);
             }
         };
@@ -538,7 +426,12 @@ impl RemoteClient {
         let started = std::time::Instant::now();
         loop {
             match poll {
-                WireWorkspacePoll::Ready { service, .. } => return Ok(service.to_api()?),
+                WireWorkspacePoll::Ready { service, .. } => {
+                    let service = service.to_api()?;
+                    self.output_scopes
+                        .acquired(workspace.to_api().map_err(RemoteError::from)?);
+                    return Ok(service);
+                }
                 WireWorkspacePoll::Pending { ticket } => {
                     if started.elapsed() >= ACQUIRE_TIMEOUT {
                         return Err(RemoteError::ComposeTimeout {
@@ -573,8 +466,7 @@ impl RemoteClient {
         let id = self.next_subscription.fetch_add(1, Ordering::Relaxed) + 1;
         let queue = Arc::new(SubscriptionQueue::new(id));
         self.subscriptions
-            .lock()
-            .expect("subscriptions mutex poisoned")
+            .lock_or_recover()
             .insert(id, queue.clone());
         let arguments = serde_json::json!({
             "schema": WIRE_SCHEMA_VERSION,
@@ -585,27 +477,18 @@ impl RemoteClient {
         let reply: WireSubscribeReply = match self.call(OPERATION_SUBSCRIBE, arguments) {
             Ok(reply) => reply,
             Err(error) => {
-                self.subscriptions
-                    .lock()
-                    .expect("subscriptions mutex poisoned")
-                    .remove(&id);
+                self.subscriptions.lock_or_recover().remove(&id);
                 return Err(error);
             }
         };
         if let WireSubscribeResult::Failed { error } = &reply.result {
-            self.subscriptions
-                .lock()
-                .expect("subscriptions mutex poisoned")
-                .remove(&id);
+            self.subscriptions.lock_or_recover().remove(&id);
             return Err(RemoteError::Operation(error.to_api()));
         }
         if let WireSubscribeResult::Snapshot { snapshot } = &reply.result
             && snapshot.subscription != id
         {
-            self.subscriptions
-                .lock()
-                .expect("subscriptions mutex poisoned")
-                .remove(&id);
+            self.subscriptions.lock_or_recover().remove(&id);
             return Err(RemoteError::Unsupported(
                 "the daemon answered a different subscription id".to_owned(),
             ));
@@ -653,7 +536,7 @@ impl RemoteClient {
             arguments,
         };
         let frames = request_frames(&request, &self.session.limits)?;
-        let mut writer = self.writer.lock().expect("writer mutex poisoned");
+        let mut writer = self.writer.lock_or_recover();
         for frame in frames {
             writer.send(&frame).map_err(RemoteError::Transport)?;
         }
@@ -665,38 +548,29 @@ impl RemoteClient {
     /// work is not cancelled or replayed.
     pub(crate) fn disconnect(&self, reason: &str) {
         self.mark_invalidated(InvalidationReason::Transport, reason.to_owned());
-        let _ = self
-            .writer
-            .lock()
-            .expect("writer mutex poisoned")
-            .shutdown();
+        let _ = self.writer.lock_or_recover().shutdown();
     }
 
     pub fn closed_reason(&self) -> Option<String> {
-        self.closed.lock().expect("closed mutex poisoned").clone()
+        self.closed.lock_or_recover().clone()
     }
 
     /// The typed reason this connection became unusable, if it has.
     pub fn invalidation(&self) -> Option<Invalidation> {
-        self.invalidation
-            .lock()
-            .expect("invalidation mutex poisoned")
-            .clone()
+        self.invalidation.lock_or_recover().clone()
     }
 
     fn mark_closed(&self, reason: &str) {
-        let mut closed = self.closed.lock().expect("closed mutex poisoned");
+        let mut closed = self.closed.lock_or_recover();
         if closed.is_none() {
             *closed = Some(reason.to_owned());
         }
     }
 
     fn mark_invalidated(&self, reason: InvalidationReason, detail: String) {
+        self.output_scopes.revoke_all(&detail);
         self.mark_closed(&detail);
-        let mut invalidation = self
-            .invalidation
-            .lock()
-            .expect("invalidation mutex poisoned");
+        let mut invalidation = self.invalidation.lock_or_recover();
         if invalidation.is_none() {
             *invalidation = Some(Invalidation { reason, detail });
         }
@@ -704,6 +578,10 @@ impl RemoteClient {
 
     /// Drop one observation lease without stopping daemon-owned execution.
     pub fn release_workspace(&self, workspace: &WireWorkspaceKey) -> Result<(), RemoteError> {
+        if let Ok(key) = workspace.to_api() {
+            self.output_scopes
+                .revoke_workspace(&key, "workspace observation released");
+        }
         self.call::<octarium_wire::WireRetired>(
             octarium_wire::OPERATION_WORKSPACE_RELEASE,
             serde_json::json!({ "schema": WIRE_SCHEMA_VERSION, "workspace": workspace }),
@@ -713,11 +591,27 @@ impl RemoteClient {
 
     /// Explicitly retire a workspace. Not a connection-close operation.
     pub fn retire_workspace(&self, workspace: &WireWorkspaceKey) -> Result<(), RemoteError> {
+        if let Ok(key) = workspace.to_api() {
+            self.output_scopes
+                .revoke_workspace(&key, "workspace observation retired");
+        }
         self.call::<octarium_wire::WireRetired>(
             OPERATION_WORKSPACE_RETIRE,
             serde_json::json!({ "workspace": workspace }),
         )?;
         Ok(())
+    }
+}
+
+impl Drop for RemoteClient {
+    fn drop(&mut self) {
+        self.output_scopes
+            .revoke_all("daemon connection owner dropped");
+        let _ = self
+            .writer
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
+            .shutdown();
     }
 }
 
@@ -789,198 +683,6 @@ fn operation_error(error: ErrorBody) -> BackendError {
     WireBackendError::new(code, detail).to_api()
 }
 
-fn deliver_result(
-    result: OperationResult,
-    pending: &Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
-) {
-    if let Some(sender) = pending
-        .lock()
-        .expect("pending mutex poisoned")
-        .remove(&result.id)
-    {
-        let _ = sender.send(result);
-    }
-}
-
-fn deliver_event(
-    event: WireSubscriptionEvent,
-    subscriptions: &Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
-) {
-    if let Some(queue) = subscriptions
-        .lock()
-        .expect("subscriptions mutex poisoned")
-        .get(&event.subscription)
-    {
-        queue.push(SubscriptionFrame::Event(event));
-    }
-}
-
-fn fail_chunked_target(
-    target: &ChunkTarget,
-    detail: String,
-    pending: &Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
-    subscriptions: &Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
-) {
-    match target {
-        ChunkTarget::Result(id) => {
-            if let Some(sender) = pending.lock().expect("pending mutex poisoned").remove(id) {
-                let _ = sender.send(OperationResult::new(id.clone(), Outcome::unknown(detail)));
-            }
-        }
-        ChunkTarget::Request(id) => {
-            eprintln!("discarding an abandoned request upload {}", id.sequence);
-        }
-        ChunkTarget::Event(subscription) => {
-            if let Some(queue) = subscriptions
-                .lock()
-                .expect("subscriptions mutex poisoned")
-                .get(subscription)
-            {
-                queue.push(SubscriptionFrame::Resync(WireResync {
-                    subscription: *subscription,
-                    revision: 0,
-                    reason: detail,
-                }));
-            }
-        }
-    }
-}
-
-fn invalidation_reason(error: &ConnectionError) -> InvalidationReason {
-    match error {
-        ConnectionError::Transport(TransportError::Closed) => InvalidationReason::EndOfStream,
-        ConnectionError::Protocol(_) | ConnectionError::UnexpectedFrame { .. } => {
-            InvalidationReason::Protocol
-        }
-        ConnectionError::Transport(_) => InvalidationReason::Transport,
-    }
-}
-
-fn reader_loop(
-    mut connection: Connection,
-    pending: Arc<Mutex<HashMap<RequestId, mpsc::Sender<OperationResult>>>>,
-    closed: Arc<Mutex<Option<String>>>,
-    invalidation: Arc<Mutex<Option<Invalidation>>>,
-    subscriptions: Arc<Mutex<HashMap<u64, Arc<SubscriptionQueue>>>>,
-) {
-    let mut chunks =
-        ChunkAssembler::for_connection(8, CHUNK_REASSEMBLY_TIMEOUT, connection.limits());
-    loop {
-        for target in chunks.expire(Instant::now()) {
-            fail_chunked_target(
-                &target,
-                "chunked object exceeded its reassembly deadline".to_owned(),
-                &pending,
-                &subscriptions,
-            );
-        }
-        match connection.receive_timeout(Duration::from_millis(200)) {
-            Ok((header, payload)) => match header.kind {
-                FrameKind::Result => match deserialize::<OperationResult>(&payload) {
-                    Ok(result) => deliver_result(result, &pending),
-                    Err(error) => eprintln!("discarding an unreadable result: {error}"),
-                },
-                FrameKind::Chunk => match deserialize::<ChunkFrame>(&payload) {
-                    Ok(frame) => {
-                        let target = frame.target.clone();
-                        match chunks.push(frame, Instant::now()) {
-                            Ok(Some(done)) => match done.target {
-                                ChunkTarget::Result(_) => {
-                                    match deserialize::<OperationResult>(&done.bytes) {
-                                        Ok(result) => deliver_result(result, &pending),
-                                        Err(error) => fail_chunked_target(
-                                            &done.target,
-                                            format!("chunked result could not be decoded: {error}"),
-                                            &pending,
-                                            &subscriptions,
-                                        ),
-                                    }
-                                }
-                                ChunkTarget::Request(id) => {
-                                    eprintln!(
-                                        "discarding an unsolicited request upload {}",
-                                        id.sequence
-                                    );
-                                }
-                                ChunkTarget::Event(_) => {
-                                    match deserialize::<WireSubscriptionEvent>(&done.bytes) {
-                                        Ok(event) => deliver_event(event, &subscriptions),
-                                        Err(error) => fail_chunked_target(
-                                            &done.target,
-                                            format!("chunked event could not be decoded: {error}"),
-                                            &pending,
-                                            &subscriptions,
-                                        ),
-                                    }
-                                }
-                            },
-                            Ok(None) => {}
-                            Err(error) => fail_chunked_target(
-                                &target,
-                                format!("chunked object was rejected: {error}"),
-                                &pending,
-                                &subscriptions,
-                            ),
-                        }
-                    }
-                    Err(error) => eprintln!("discarding an unreadable chunk: {error}"),
-                },
-                FrameKind::Event => match deserialize::<WireSubscriptionEvent>(&payload) {
-                    Ok(event) => deliver_event(event, &subscriptions),
-                    Err(error) => eprintln!("discarding an unreadable event: {error}"),
-                },
-                FrameKind::Resync => match deserialize::<WireResync>(&payload) {
-                    Ok(resync) => {
-                        if let Some(queue) = subscriptions
-                            .lock()
-                            .expect("subscriptions mutex poisoned")
-                            .get(&resync.subscription)
-                        {
-                            queue.push(SubscriptionFrame::Resync(resync));
-                        }
-                    }
-                    Err(error) => eprintln!("discarding an unreadable resync: {error}"),
-                },
-                FrameKind::Pong => {}
-                FrameKind::Snapshot => {
-                    // Subscription snapshots arrive inside the subscribe reply.
-                }
-                kind => eprintln!("ignoring unexpected {kind:?} from the daemon"),
-            },
-            Err(ConnectionError::Transport(TransportError::Timeout)) => {
-                continue;
-            }
-            Err(error) => {
-                let reason = format!("the daemon connection ended: {error}");
-                let invalidated = invalidation_reason(&error);
-                *closed.lock().expect("closed mutex poisoned") = Some(reason.clone());
-                *invalidation.lock().expect("invalidation mutex poisoned") = Some(Invalidation {
-                    reason: invalidated,
-                    detail: reason.clone(),
-                });
-                let waiters: Vec<_> = pending
-                    .lock()
-                    .expect("pending mutex poisoned")
-                    .drain()
-                    .collect();
-                for (id, sender) in waiters {
-                    let _ = sender.send(OperationResult::new(id, Outcome::unknown(reason.clone())));
-                }
-                let queues: Vec<_> = subscriptions
-                    .lock()
-                    .expect("subscriptions mutex poisoned")
-                    .drain()
-                    .map(|(_, queue)| queue)
-                    .collect();
-                for queue in queues {
-                    queue.push(SubscriptionFrame::Closed(reason.clone()));
-                }
-                return;
-            }
-        }
-    }
-}
-
 /// Build the default hello a local desktop client sends.
 pub fn hello(client_name: &str, client_version: &str) -> Hello {
     Hello {
@@ -1013,237 +715,4 @@ pub fn hello_for_socket(
     let mut hello = hello(client_name, client_version);
     hello.credential = Some(credential);
     Ok(hello)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn event(revision: u64) -> SubscriptionFrame {
-        SubscriptionFrame::Event(WireSubscriptionEvent {
-            subscription: 1,
-            revision,
-            event: octarium_wire::WireSubscriptionEventBody::Diagnostic {
-                resource: octarium_wire::WireResourceKey::Backend {
-                    backend: octarium_wire::WireBackendId {
-                        value: "test".to_owned(),
-                    },
-                },
-                error: octarium_wire::WireBackendError::invalid(format!("revision {revision}")),
-            },
-        })
-    }
-
-    struct CapturedFrames(Arc<Mutex<Vec<Vec<u8>>>>);
-
-    impl Transport for CapturedFrames {
-        fn send(&mut self, frame: &[u8]) -> Result<(), TransportError> {
-            self.0
-                .lock()
-                .expect("captured frames mutex poisoned")
-                .push(frame.to_vec());
-            Ok(())
-        }
-
-        fn receive(&mut self) -> Result<Vec<u8>, TransportError> {
-            Err(TransportError::Closed)
-        }
-    }
-
-    #[test]
-    fn a_full_subscription_queue_emits_an_honest_resync_barrier_before_new_events() {
-        let queue = SubscriptionQueue::new(1);
-        for revision in 1..=MAX_SUBSCRIPTION_EVENTS as u64 {
-            queue.push(event(revision));
-        }
-        queue.push(event(MAX_SUBSCRIPTION_EVENTS as u64 + 1));
-
-        match queue.pop() {
-            Some(SubscriptionFrame::Resync(resync)) => {
-                assert_eq!(resync.revision, MAX_SUBSCRIPTION_EVENTS as u64 + 1);
-                assert_ne!(resync.revision, 0);
-            }
-            other => panic!("expected the overflow resync barrier, got {other:?}"),
-        }
-        queue.push(event(MAX_SUBSCRIPTION_EVENTS as u64 + 2));
-        match queue.pop() {
-            Some(SubscriptionFrame::Event(event)) => {
-                assert_eq!(event.revision, MAX_SUBSCRIPTION_EVENTS as u64 + 2);
-            }
-            other => panic!("expected the event after the barrier, got {other:?}"),
-        }
-        assert!(queue.pop().is_none(), "obsolete events must be discarded");
-    }
-
-    #[test]
-    fn a_server_resync_discards_obsolete_queued_events() {
-        let queue = SubscriptionQueue::new(1);
-        queue.push(event(2));
-        queue.push(SubscriptionFrame::Resync(WireResync {
-            subscription: 1,
-            revision: 5,
-            reason: "test barrier".to_owned(),
-        }));
-        queue.push(event(5));
-        queue.push(event(6));
-
-        match queue.pop() {
-            Some(SubscriptionFrame::Resync(resync)) => assert_eq!(resync.revision, 5),
-            other => panic!("expected the resync barrier, got {other:?}"),
-        }
-        match queue.pop() {
-            Some(SubscriptionFrame::Event(event)) => assert_eq!(event.revision, 6),
-            other => panic!("expected only the event after the barrier, got {other:?}"),
-        }
-        assert!(queue.pop().is_none());
-    }
-
-    #[test]
-    fn an_oversized_request_round_trips_through_chunk_frames() {
-        let limits = octarium_protocol::Limits::default();
-        let request = OperationRequest::new(
-            RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-            OperationName::new(octarium_wire::OPERATION_QUERY).expect("a valid operation"),
-        )
-        .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
-        let frames = request_frames(&request, &limits).expect("the chunked request frames");
-        assert!(frames.len() > 1, "the request must span several chunks");
-        let mut assembler =
-            octarium_protocol::ChunkAssembler::new(1, octarium_protocol::CHUNK_REASSEMBLY_TIMEOUT);
-        let mut reassembled = None;
-        for frame in frames {
-            let (header, payload) =
-                octarium_protocol::decode_payload(&frame, &limits).expect("a chunk frame");
-            assert_eq!(header.kind, FrameKind::Chunk);
-            let chunk: octarium_protocol::ChunkFrame =
-                octarium_protocol::deserialize(payload).expect("a chunk payload");
-            assert_eq!(chunk.target, ChunkTarget::Request(request.id.clone()));
-            if let Some(done) = assembler
-                .push(chunk, std::time::Instant::now())
-                .expect("a valid chunk")
-            {
-                reassembled = Some(done.bytes);
-            }
-        }
-        let bytes = reassembled.expect("the completed upload");
-        let decoded: OperationRequest =
-            octarium_protocol::deserialize(&bytes).expect("the reassembled request");
-        assert_eq!(decoded, request);
-    }
-
-    #[test]
-    fn request_chunking_respects_a_smaller_negotiated_object_limit() {
-        let limits = octarium_protocol::Limits {
-            max_chunked_bytes: 1 << 20,
-            ..Default::default()
-        };
-        let request = OperationRequest::new(
-            RequestId::new("backend", octarium_protocol::Epoch(1), 7),
-            OperationName::new(octarium_wire::OPERATION_QUERY).expect("a valid operation"),
-        )
-        .with_arguments(serde_json::json!({ "text": "x".repeat(1_100_000) }));
-        assert!(matches!(
-            request_frames(&request, &limits),
-            Err(RemoteError::Oversized { limit }) if limit == 1 << 20
-        ));
-    }
-
-    #[test]
-    fn send_without_wait_chunks_a_large_supported_request() {
-        let frames = Arc::new(Mutex::new(Vec::new()));
-        let session = octarium_transport::Session {
-            server: ServerIdentity {
-                backend_id: "capture".to_owned(),
-                epoch: octarium_protocol::Epoch(1),
-            },
-            limits: octarium_protocol::Limits::default(),
-            wire_schema: 8,
-        };
-        let client = RemoteClient {
-            writer: Mutex::new(Box::new(CapturedFrames(frames.clone()))),
-            session,
-            next_sequence: AtomicU64::new(0),
-            next_subscription: AtomicU64::new(0),
-            pending: Arc::new(Mutex::new(HashMap::new())),
-            closed: Arc::new(Mutex::new(None)),
-            invalidation: Arc::new(Mutex::new(None)),
-            subscriptions: Arc::new(Mutex::new(HashMap::new())),
-        };
-        let text = "x".repeat(1_100_000);
-        client
-            .send_without_wait(
-                octarium_wire::OPERATION_QUERY,
-                serde_json::json!({ "text": text.clone() }),
-            )
-            .expect("the supported large send entry");
-
-        let frames = frames.lock().expect("captured frames mutex poisoned");
-        assert!(frames.len() > 1, "the request must span several chunks");
-        let mut assembler =
-            octarium_protocol::ChunkAssembler::new(1, octarium_protocol::CHUNK_REASSEMBLY_TIMEOUT);
-        let mut reassembled = None;
-        for frame in frames.iter() {
-            let (header, payload) =
-                octarium_protocol::decode_payload(frame, &octarium_protocol::Limits::default())
-                    .expect("a chunk frame");
-            assert_eq!(header.kind, FrameKind::Chunk);
-            let chunk: ChunkFrame = deserialize(payload).expect("a chunk payload");
-            assert!(matches!(chunk.target, ChunkTarget::Request(_)));
-            if let Some(done) = assembler
-                .push(chunk, Instant::now())
-                .expect("a valid chunk")
-            {
-                reassembled = Some(done.bytes);
-            }
-        }
-        let request: OperationRequest =
-            deserialize(&reassembled.expect("the completed send_without_wait upload"))
-                .expect("the reassembled request");
-        assert_eq!(request.name.as_str(), octarium_wire::OPERATION_QUERY);
-        assert_eq!(
-            request.arguments["text"].as_str().expect("the echoed text"),
-            text
-        );
-    }
-
-    #[test]
-    fn unknown_wire_error_codes_are_protocol_incompatibility() {
-        let error = operation_error(ErrorBody::new("future_error", "new daemon"));
-        assert_eq!(error.code, ErrorCode::SynchronizationFailed);
-        assert!(error.detail.contains("future_error"));
-    }
-
-    #[test]
-    fn connection_failures_classify_into_typed_invalidation_reasons() {
-        use octarium_protocol::CodecError;
-
-        assert_eq!(
-            invalidation_reason(&ConnectionError::Transport(TransportError::Closed)),
-            InvalidationReason::EndOfStream
-        );
-        assert_eq!(
-            invalidation_reason(&ConnectionError::Protocol(CodecError::ShortHeader {
-                received: 0
-            })),
-            InvalidationReason::Protocol
-        );
-        assert_eq!(
-            invalidation_reason(&ConnectionError::UnexpectedFrame {
-                expected: FrameKind::Result,
-                received: FrameKind::Event,
-            }),
-            InvalidationReason::Protocol
-        );
-        assert_eq!(
-            invalidation_reason(&ConnectionError::Transport(TransportError::Backpressure)),
-            InvalidationReason::Transport
-        );
-        assert_eq!(InvalidationReason::StaleEpoch.as_str(), "stale-epoch");
-    }
-
-    #[test]
-    fn a_stale_epoch_wire_code_maps_to_the_typed_stale_service_error() {
-        let error = operation_error(ErrorBody::new("stale_epoch", "restarted"));
-        assert_eq!(error.code, ErrorCode::StaleService);
-    }
 }

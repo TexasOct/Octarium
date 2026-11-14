@@ -48,7 +48,12 @@ impl Connector for BusinessConnector {
             let transport =
                 connect_unix(socket).map_err(|e| RemoteError::Transport(TransportError::Io(e)))?;
             let hello = hello_for_socket(socket, &self.identity.name, &self.identity.version)?;
-            let (client, bootstrap) = RemoteClient::connect(transport, &hello)?;
+            let output = Arc::new(octarium_transport::UnixOutputConnector::new(
+                socket.to_path_buf(),
+                hello.credential.clone().unwrap_or_default(),
+            ));
+            let (client, bootstrap) =
+                RemoteClient::connect_with_output(transport, &hello, Some(output))?;
             Ok::<_, RemoteError>(BusinessConnection { client, bootstrap })
         })();
         match result {

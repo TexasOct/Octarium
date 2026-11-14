@@ -1,0 +1,83 @@
+//! App-owned preference bootstrap and document decoding. Call only on a worker:
+//! remote import, registry validation and file identity resolution can block.
+//! IPC owns remote adaptation; this module chooses the local store and seed policy.
+use std::path::Path;
+
+use octarium_api::BackendId;
+use octarium_store::persistence::{ClientPreferenceStore, ClientStateV4};
+
+use crate::ClientControl;
+
+pub(crate) fn client_directory() -> std::path::PathBuf {
+    octarium_paths::UserPaths::discover().client().to_path_buf()
+}
+
+/// The opener the Settings preference worker runs on its own thread: connect
+/// this profile, resolve its Backend and open the one remote preference store.
+/// Settings never connects by itself; it only receives this.
+pub(crate) fn open_profile_preferences(
+    profile: octarium_daemon_manager::LocalProfile,
+    directory: std::path::PathBuf,
+) -> impl FnOnce() -> Result<ClientPreferenceStore, String> + Send + 'static {
+    move || {
+        let control =
+            ClientControl::connect_profile(profile, "octarium-ui", env!("CARGO_PKG_VERSION"))
+                .map_err(|e| e.to_string())?;
+        let backend = control
+            .daemon_service_id()
+            .map_err(|e| e.to_string())?
+            .backend;
+        open_remote_preferences(&control, &directory, backend)
+    }
+}
+
+pub(crate) fn open_remote_preferences(
+    control: &ClientControl,
+    directory: &Path,
+    backend_id: BackendId,
+) -> Result<ClientPreferenceStore, String> {
+    let document_path = directory.join("client-state-v4.json");
+    let seed = if document_path.try_exists().map_err(|e| e.to_string())? {
+        None
+    } else {
+        let bytes = control
+            .client_import(&backend_id)
+            .map_err(|e| e.to_string())?;
+        Some(decode_import(&bytes)?)
+    };
+    let registry_control = control.clone();
+    let authority_control = control.clone();
+    let file_control = control.clone();
+    let file_backend = backend_id.clone();
+    let store = ClientPreferenceStore::remote(document_path, backend_id.clone(), seed, move || {
+        registry_control
+            .registry_snapshot()
+            .map_err(|e| e.to_string())
+    })
+    .map_err(|e| e.to_string())?
+    .with_removal_authority(move || {
+        authority_control
+            .registry_authority()
+            .map_err(|e| e.to_string())
+    })
+    .with_file_identity(move |workspace, file| {
+        let key = octarium_api::WorkspaceKey {
+            backend: file_backend.clone(),
+            workspace: workspace.clone(),
+        };
+        let observation = file_control
+            .open_workspace_key(key)
+            .map_err(|e| e.to_string())?;
+        observation.files().resolve_file(file)
+    });
+    Ok(store)
+}
+
+fn decode_import(bytes: &[u8]) -> Result<ClientStateV4, String> {
+    serde_json::from_slice::<ClientStateV4>(bytes).map_err(|e| {
+        format!("Invalid client migration artifact; existing data was not replaced: {e}")
+    })
+}
+
+#[cfg(test)]
+mod tests;

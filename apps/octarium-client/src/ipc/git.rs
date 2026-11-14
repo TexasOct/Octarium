@@ -6,9 +6,14 @@ use std::sync::{
 };
 
 use octarium_api::{BackendError, ErrorCode, WorkspaceKey, git::*};
+use octarium_sync::PoisonExt;
 use octarium_wire::*;
 
 use super::{RemoteClient, backend::remote_failed};
+
+/// The Files feature's `GitService` adapter.
+#[cfg(feature = "nsh")]
+mod service;
 
 #[derive(Clone)]
 pub struct RemoteGit {
@@ -115,13 +120,7 @@ impl GitCancellation {
         if self.0.cancelled.swap(true, Ordering::AcqRel) {
             return;
         }
-        if let Some((client, id)) = self
-            .0
-            .active
-            .lock()
-            .expect("Git cancellation mutex poisoned")
-            .clone()
-        {
+        if let Some((client, id)) = self.0.active.lock_or_recover().clone() {
             self.dispatch_cancel_once(client, id);
         }
     }
@@ -129,11 +128,7 @@ impl GitCancellation {
         self.0.cancelled.load(Ordering::Acquire)
     }
     fn arm(&self, client: Arc<RemoteClient>, id: u64) {
-        let mut active = self
-            .0
-            .active
-            .lock()
-            .expect("Git cancellation mutex poisoned");
+        let mut active = self.0.active.lock_or_recover();
         *active = Some((client.clone(), id));
         // Holding the lock serializes publication with `cancel`; only one of
         // these paths dispatches the cancellation for this job.
@@ -158,12 +153,7 @@ fn dispatch_cancel(client: Arc<RemoteClient>, id: u64) {
 struct Completion<'a>(&'a GitCancellation);
 impl Drop for Completion<'_> {
     fn drop(&mut self) {
-        self.0
-            .0
-            .active
-            .lock()
-            .expect("Git cancellation mutex poisoned")
-            .take();
+        self.0.0.active.lock_or_recover().take();
     }
 }
 fn cancelled() -> BackendError {

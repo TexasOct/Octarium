@@ -35,13 +35,13 @@ use octarium_domain::{
     workspace::WorkspaceId,
 };
 use octarium_protocol::{ClientIdentity, Hello};
+use octarium_sync::PoisonExt;
 use octarium_transport::{Transport, connect_unix};
 use octarium_wire::{
     OPERATION_COMMAND, OPERATION_QUERY, OPERATION_REQUEST_CANCEL, WIRE_SCHEMA_VERSION,
-    WireBootstrap, WireCancelReply, WireCancellation, WireCapabilities, WireCommand,
-    WireCommandRequest, WireCommandResult, WireQuery, WireQueryRequest, WireQueryResult,
-    WireRequestCancelRequest, WireSubscribeResult, WireSubscriptionEventBody,
-    WireSubscriptionResource, WireWorkspaceKey,
+    WireBootstrap, WireCancelReply, WireCancellation, WireCommand, WireCommandRequest,
+    WireCommandResult, WireQuery, WireQueryRequest, WireQueryResult, WireRequestCancelRequest,
+    WireSubscribeResult, WireSubscriptionEventBody, WireSubscriptionResource, WireWorkspaceKey,
 };
 
 use super::remote::{
@@ -62,10 +62,18 @@ pub struct RemoteWorkspace {
     endpoint: Option<PathBuf>,
     identity: ClientIdentity,
     retired: bool,
-    lanes: Option<super::managed::LaneFactory>,
+    lanes: Option<super::connector::LaneFactory>,
 }
 
 impl RemoteWorkspace {
+    /// Daemon identity captured by this lane, distinct from the workspace epoch.
+    pub fn daemon_service_id(&self) -> Result<ServiceId, RemoteError> {
+        self.bootstrap()
+            .service
+            .to_api()
+            .map_err(|error| RemoteError::Closed(error.to_string()))
+    }
+
     /// Filesystem work is evaluated by the daemon on this acquired lane.
     pub fn files(&self) -> crate::RemoteFiles {
         crate::RemoteFiles::new(self.client.clone(), self.key.clone())
@@ -76,18 +84,24 @@ impl RemoteWorkspace {
     }
 
     pub fn pty_opener(&self) -> crate::PtyOpener {
-        crate::PtyOpener::new(self.client.clone(), self.key.clone())
+        crate::PtyOpener::new(
+            self.client.clone(),
+            self.key.clone(),
+            self.backend.identity(),
+            self.backend.output_scope.clone(),
+        )
+    }
+
+    pub(crate) fn revoke_pty_observation(&self) {
+        self.backend
+            .output_scope
+            .revoke("workspace observation released locally");
     }
 
     /// Spawn a login shell in the daemon's authoritative workspace root.
     /// Call from a background executor; the daemon retains the process on drop.
     pub fn open_pty(&self, size: crate::PtySize) -> Result<crate::RemotePty, BackendError> {
-        crate::RemotePty::open(self.client.clone(), self.key.clone(), size)
-    }
-
-    /// Reattach by daemon-epoch terminal identity without spawning.
-    pub fn attach_pty(&self, terminal: u64) -> Result<crate::RemotePty, BackendError> {
-        crate::RemotePty::attach(self.client.clone(), self.key.clone(), terminal)
+        self.pty_opener().open(size)
     }
 
     /// Connect to a daemon socket, resolve `root` and acquire its workspace.
@@ -116,7 +130,12 @@ impl RemoteWorkspace {
             RemoteError::Transport(octarium_transport::TransportError::Io(error))
         })?;
         let hello = hello_for_socket(socket, identity.name.as_str(), identity.version.as_str())?;
-        let (client, bootstrap) = RemoteClient::connect(transport, &hello)?;
+        let output = Arc::new(octarium_transport::UnixOutputConnector::new(
+            socket.to_path_buf(),
+            hello.credential.clone().unwrap_or_default(),
+        ));
+        let (client, bootstrap) =
+            RemoteClient::connect_with_output(transport, &hello, Some(output))?;
         Self::acquire_key(
             client,
             bootstrap,
@@ -133,7 +152,7 @@ impl RemoteWorkspace {
         key: WorkspaceKey,
         identity: ClientIdentity,
         endpoint: Option<PathBuf>,
-        lanes: Option<super::managed::LaneFactory>,
+        lanes: Option<super::connector::LaneFactory>,
     ) -> Result<Self, RemoteError> {
         if key.backend != bootstrap.service.backend.to_api()? {
             return Err(RemoteError::Operation(BackendError::new(
@@ -165,7 +184,7 @@ impl RemoteWorkspace {
     }
 
     pub(crate) fn open_key_managed(
-        lanes: super::managed::LaneFactory,
+        lanes: super::connector::LaneFactory,
         key: WorkspaceKey,
         identity: ClientIdentity,
     ) -> Result<Self, RemoteError> {
@@ -180,55 +199,6 @@ impl RemoteWorkspace {
         )
     }
 
-    pub(crate) fn open_managed(
-        lanes: super::managed::LaneFactory,
-        root: &Path,
-        identity: ClientIdentity,
-    ) -> Result<Self, RemoteError> {
-        let connection = lanes.connect()?;
-        let definition = connection.client.resolve_workspace(root)?;
-        let key = WorkspaceKey {
-            backend: connection.bootstrap.service.backend.to_api()?,
-            workspace: WorkspaceId::parse(definition.id)
-                .map_err(|e| RemoteError::Unsupported(e.to_string()))?,
-        };
-        let mut workspace = Self::acquire(
-            connection.client,
-            connection.bootstrap,
-            key,
-            definition.project.to_path_buf(),
-            None,
-            identity,
-        )?;
-        workspace.lanes = Some(lanes);
-        Ok(workspace)
-    }
-
-    /// Connect to the default local socket and describe a missing daemon
-    /// instead of surfacing a bare file-not-found.
-    pub fn open_default(
-        root: impl AsRef<Path>,
-        identity: ClientIdentity,
-    ) -> Result<Self, RemoteError> {
-        let socket = crate::default_socket_path();
-        if !socket.exists() {
-            return Err(RemoteError::Unsupported(format!(
-                "no octarium-daemon socket at {}; start `octarium-daemon` or pass an explicit socket",
-                socket.display()
-            )));
-        }
-        Self::open(&socket, root, identity)
-    }
-
-    /// Same as [`Self::open`] over a transport the caller already established.
-    pub fn open_transport(
-        transport: impl Transport + 'static,
-        hello: Hello,
-        root: impl AsRef<Path>,
-    ) -> Result<Self, RemoteError> {
-        Self::connect(transport, hello, root, None)
-    }
-
     fn connect(
         transport: impl Transport + 'static,
         hello: Hello,
@@ -236,7 +206,13 @@ impl RemoteWorkspace {
         endpoint: Option<PathBuf>,
     ) -> Result<Self, RemoteError> {
         let identity = hello.client.clone();
-        let (client, bootstrap) = RemoteClient::connect(transport, &hello)?;
+        let output = endpoint.as_ref().map(|path| {
+            Arc::new(octarium_transport::UnixOutputConnector::new(
+                path.clone(),
+                hello.credential.clone().unwrap_or_default(),
+            )) as Arc<dyn octarium_transport::OutputConnector>
+        });
+        let (client, bootstrap) = RemoteClient::connect_with_output(transport, &hello, output)?;
         let backend_id = bootstrap.service.backend.to_api()?;
         let definition = client.resolve_workspace(root.as_ref())?;
         // Registry identity is canonicalized by the daemon, never by this client.
@@ -330,8 +306,7 @@ impl RemoteWorkspace {
         self.client.invalidation().or_else(|| {
             self.backend
                 .observation_invalidation
-                .lock()
-                .expect("observation invalidation mutex poisoned")
+                .lock_or_recover()
                 .clone()
         })
     }
@@ -407,6 +382,7 @@ pub struct RemoteBackend {
     recovery_control: recovery::Recoveries,
     next_typed_request: AtomicU64,
     client: Arc<RemoteClient>,
+    output_scope: Arc<super::pty::output::OutputScope>,
     // Serialize dequeue/commit with full refresh so replaced-stream frames
     // cannot overwrite the fresh snapshot. Wakes run after both locks release.
     subscription: Arc<Mutex<Option<RemoteSubscription>>>,
@@ -449,14 +425,11 @@ impl RemoteBackend {
         })?;
         let snapshot = Arc::new(Mutex::new(snapshot));
         let events = Arc::new(SubscriptionSource::new(
-            snapshot
-                .lock()
-                .expect("snapshot mutex poisoned")
-                .cursor
-                .clone(),
+            snapshot.lock_or_recover().cursor.clone(),
         ));
         let subscription = Arc::new(Mutex::new(Some(subscription)));
         let observation_invalidation = Arc::new(Mutex::new(None));
+        let output_scope = client.output_scopes.scope(&key);
         let bridge = thread::Builder::new()
             .name("octarium-client-events".to_owned())
             .spawn({
@@ -469,6 +442,7 @@ impl RemoteBackend {
                 let subscription = subscription.clone();
                 let stop = stop.clone();
                 let observation_invalidation = observation_invalidation.clone();
+                let output_scope = output_scope.clone();
                 move || {
                     event_loop(
                         client,
@@ -480,6 +454,7 @@ impl RemoteBackend {
                         subscription,
                         stop,
                         observation_invalidation,
+                        output_scope,
                     )
                 }
             })
@@ -501,6 +476,7 @@ impl RemoteBackend {
             permission_control,
             recovery_control,
             next_typed_request: AtomicU64::new(0),
+            output_scope,
             client,
             subscription,
             bridge: Mutex::new(Some(bridge)),
@@ -511,20 +487,11 @@ impl RemoteBackend {
         &self.bootstrap
     }
 
-    pub fn served_capabilities(&self) -> &WireCapabilities {
-        &self.bootstrap.capabilities
-    }
-
     /// Fetch and install a fresh workspace snapshot over the live connection.
     /// This only replaces read state; it never replays commands whose outcome
     /// is unknown.
     pub fn resnapshot(&self) -> Result<(), BackendError> {
-        if let Some(failure) = self
-            .observation_invalidation
-            .lock()
-            .expect("observation invalidation mutex poisoned")
-            .as_ref()
-        {
+        if let Some(failure) = self.observation_invalidation.lock_or_recover().as_ref() {
             return Err(BackendError::new(
                 ErrorCode::StaleService,
                 failure.detail.clone(),
@@ -558,8 +525,9 @@ impl RemoteBackend {
     /// subscription drop performs the unsubscribe, so retiring first would
     /// leave the daemon waiting for an observer that this process still owns.
     fn shutdown(&self) {
+        self.output_scope.revoke("workspace observation stopped");
         self.stop.store(true, Ordering::Release);
-        if let Some(bridge) = self.bridge.lock().expect("bridge mutex poisoned").take() {
+        if let Some(bridge) = self.bridge.lock_or_recover().take() {
             let _ = bridge.join();
         }
         self.permissions.revoke();
@@ -738,6 +706,7 @@ impl Backend for RemoteBackend {
             subscription.set_filter(move |event| match event {
                 BackendEvent::SessionChanged(snapshot) => wanted.contains(&snapshot.key),
                 BackendEvent::SessionReleased(lease) => wanted.contains(&lease.session),
+                BackendEvent::SessionRemoved(session) => wanted.contains(session),
                 BackendEvent::Diagnostic { .. } => true,
                 _ => false,
             });
@@ -880,6 +849,11 @@ fn apply_event(
             }
             Ok(Some(BackendEvent::SessionChanged(Arc::new(session))))
         }
+        WireSubscriptionEventBody::SessionRemoved { session } => {
+            let session = session.to_api().map_err(|error| error.to_api())?;
+            snapshot.sessions.retain(|row| row.key != session);
+            Ok(Some(BackendEvent::SessionRemoved(session)))
+        }
         WireSubscriptionEventBody::SessionReleased { lease } => {
             let lease = lease.to_api().map_err(|error| error.to_api())?;
             snapshot
@@ -907,6 +881,7 @@ fn event_loop(
     subscription: Arc<Mutex<Option<RemoteSubscription>>>,
     stop: Arc<AtomicBool>,
     observation_invalidation: Arc<Mutex<Option<Invalidation>>>,
+    output_scope: Arc<super::pty::output::OutputScope>,
 ) {
     loop {
         if stop.load(Ordering::Acquire) {
@@ -914,7 +889,7 @@ fn event_loop(
         }
         // Serialize dequeue with refresh as well as publication. A frame from
         // the replaced subscription must never overwrite a newer snapshot.
-        let mut subscription = subscription.lock().expect("subscription mutex poisoned");
+        let mut subscription = subscription.lock_or_recover();
         let frame = subscription.as_ref().and_then(RemoteSubscription::try_next);
         let (notifications, closed) = match frame {
             None => {
@@ -928,7 +903,7 @@ fn event_loop(
                     revision: event.revision,
                 };
                 let applied = {
-                    let mut snapshot = snapshot.lock().expect("snapshot mutex poisoned");
+                    let mut snapshot = snapshot.lock_or_recover();
                     match apply_event(&mut snapshot, event.event) {
                         Ok(Some(event)) => {
                             snapshot.cursor = cursor.clone();
@@ -955,12 +930,9 @@ fn event_loop(
                 false,
             ),
             Some(SubscriptionFrame::Closed(reason)) => {
+                output_scope.revoke(&reason);
                 invalidate_observation(&observation_invalidation, &reason);
-                let cursor = snapshot
-                    .lock()
-                    .expect("snapshot mutex poisoned")
-                    .cursor
-                    .clone();
+                let cursor = snapshot.lock_or_recover().cursor.clone();
                 let diagnostic = BackendEvent::Diagnostic {
                     resource: ResourceKey::Workspace(workspace_key.clone()),
                     error: BackendError::new(ErrorCode::Closed, reason),
@@ -969,6 +941,9 @@ fn event_loop(
             }
         };
         drop(subscription);
+        if notifications.is_err() {
+            output_scope.revoke("workspace observation publication failed");
+        }
         if !publish_observation(notifications, &events, &observation_invalidation) {
             return;
         }
@@ -1002,8 +977,7 @@ fn invalidate_observation(invalidation: &Mutex<Option<Invalidation>>, detail: &s
     // transport and original request outcomes alive; replacement acquires the
     // exact workspace without replaying any business mutation.
     invalidation
-        .lock()
-        .expect("observation invalidation mutex poisoned")
+        .lock_or_recover()
         .get_or_insert_with(|| Invalidation {
             reason: InvalidationReason::ObservationFailed,
             detail: format!("workspace observation failed: {detail}"),
@@ -1021,7 +995,7 @@ fn refresh_snapshot(
     subscription: &Mutex<Option<RemoteSubscription>>,
 ) -> bool {
     let notifications = {
-        let mut subscription = subscription.lock().expect("subscription mutex poisoned");
+        let mut subscription = subscription.lock_or_recover();
         refresh_snapshot_locked(client, workspace, events, snapshot, &mut subscription)
     };
     match notifications {
@@ -1051,7 +1025,7 @@ fn refresh_snapshot_locked(
         }
         WireSubscribeResult::Failed { error } => return Err(error.to_api()),
     };
-    let mut snapshot = snapshot.lock().expect("snapshot mutex poisoned");
+    let mut snapshot = snapshot.lock_or_recover();
     let cursor = fresh.cursor.clone();
     *snapshot = fresh;
     *subscription = Some(fresh_subscription);

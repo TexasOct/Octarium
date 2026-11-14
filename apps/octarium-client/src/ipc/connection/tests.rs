@@ -13,8 +13,8 @@ use crate::{Connection, ConnectionError};
 fn hello() -> Hello {
     Hello {
         version: PROTOCOL_VERSION,
-        wire_schema_min: 8,
-        wire_schema_max: 8,
+        wire_schema_min: octarium_wire::MIN_WIRE_SCHEMA_VERSION,
+        wire_schema_max: octarium_wire::WIRE_SCHEMA_VERSION,
         client: octarium_protocol::ClientIdentity {
             name: "octarium-client-tests".to_owned(),
             version: "0.0.0".to_owned(),
@@ -25,7 +25,10 @@ fn hello() -> Hello {
 }
 
 fn wire_schema() -> WireSchemaRange {
-    WireSchemaRange::new(8, 8)
+    WireSchemaRange::new(
+        octarium_wire::MIN_WIRE_SCHEMA_VERSION,
+        octarium_wire::WIRE_SCHEMA_VERSION,
+    )
 }
 
 fn server() -> ServerIdentity {

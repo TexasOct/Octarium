@@ -11,31 +11,18 @@ fn artifact() -> (BackendId, octarium_wire::WireClientImport) {
     (backend, artifact)
 }
 #[test]
-fn shared_import_rejects_schema_backend_format_size_and_invalid_document() {
-    let (backend, good) = artifact();
-    assert!(validate_import(good.clone(), &backend).is_ok());
-    let mut invalid = good.clone();
-    invalid.schema += 1;
-    assert!(validate_import(invalid, &backend).is_err());
-    let mut invalid = good.clone();
-    invalid.backend.value = "foreign".into();
-    assert!(validate_import(invalid, &backend).is_err());
-    let mut invalid = good.clone();
-    invalid.format = "wrong".into();
-    assert!(validate_import(invalid, &backend).is_err());
-    let mut invalid = good.clone();
-    invalid.bytes = vec![0; octarium_wire::MAX_CLIENT_IMPORT_BYTES + 1];
-    assert!(validate_import(invalid, &backend).is_err());
-    let mut invalid = good;
-    invalid.bytes = b"{}".to_vec();
-    assert!(validate_import(invalid, &backend).is_err());
+fn app_decodes_documents_but_rejects_invalid_import_without_replacement() {
+    let (_, good) = artifact();
+    assert!(decode_import(&good.bytes).is_ok());
+    assert!(decode_import(b"{}").is_err());
+    assert!(decode_import(b"not json").is_err());
 }
 #[test]
 fn detached_store_rejects_corrupt_generation_and_registry_without_partial_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("client-state-v4.json");
     let (backend, good) = artifact();
-    let seed = validate_import(good, &backend).unwrap();
+    let seed = decode_import(&good.bytes).unwrap();
     let registry = || {
         Ok(octarium_api::snapshots::RegistrySnapshot {
             projects: vec![],
@@ -55,141 +42,16 @@ fn detached_store_rejects_corrupt_generation_and_registry_without_partial_write(
     assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
 }
 
-use std::{
-    os::unix::{fs::PermissionsExt, net::UnixListener},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    thread,
-    time::Duration,
-};
+use std::{os::unix::net::UnixListener, thread, time::Duration};
 
 use octarium_protocol::{
-    ChannelId, ChunkTarget, Epoch, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
-    ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode, serialize, split,
+    ChannelId, Epoch, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
+    ServerIdentity, WireSchemaRange, decode_payload, deserialize, encode,
 };
 use octarium_transport::{Transport, UnixTransport, accept_with};
 use octarium_wire::{WireBootstrap, WireCapabilities, WireServiceId};
 
-// Real owner-only socket/token and production connect_socket; no daemon process.
-struct ScriptedControl {
-    control: ClientControl,
-    imports: Arc<AtomicUsize>,
-    server: Option<thread::JoinHandle<()>>,
-    _socket_directory: tempfile::TempDir,
-}
-impl ScriptedControl {
-    fn new(artifact: octarium_wire::WireClientImport, registry: serde_json::Value) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("daemon.sock");
-        let token = octarium_bootstrap::token_path(&socket);
-        std::fs::write(&token, "ab01cd23ef45").unwrap();
-        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let listener = UnixListener::bind(&socket).unwrap();
-        let imports = Arc::new(AtomicUsize::new(0));
-        let count = imports.clone();
-        let server = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let (session, mut lane) = accept_with(
-                UnixTransport::from_stream(stream),
-                ServerIdentity {
-                    backend_id: "settings-import".into(),
-                    epoch: Epoch(7),
-                },
-                Limits::default(),
-                WireSchemaRange::new(8, 8),
-                |hello| {
-                    hello.check()?;
-                    assert_eq!(hello.credential.as_deref(), Some("ab01cd23ef45"));
-                    Ok(())
-                },
-            )
-            .unwrap();
-            while let Ok(frame) = lane.receive() {
-                let (header, bytes) = decode_payload(&frame, &session.limits).unwrap();
-                assert_eq!(header.kind, FrameKind::Request);
-                let request: OperationRequest = deserialize(bytes).unwrap();
-                let value = match request.name.as_str() {
-                    octarium_wire::OPERATION_BOOTSTRAP => serde_json::to_value(WireBootstrap {
-                        schema: octarium_wire::WIRE_SCHEMA_VERSION,
-                        service: WireServiceId {
-                            backend: octarium_wire::WireBackendId {
-                                value: "settings-import".into(),
-                            },
-                            epoch: 7,
-                        },
-                        capabilities: WireCapabilities::catalog(),
-                    })
-                    .unwrap(),
-                    octarium_wire::OPERATION_CLIENT_IMPORT => {
-                        count.fetch_add(1, Ordering::SeqCst);
-                        serde_json::to_value(&artifact).unwrap()
-                    }
-                    octarium_wire::OPERATION_REGISTRY_SNAPSHOT => registry.clone(),
-                    other => panic!("unexpected operation {other}"),
-                };
-                let result = OperationResult {
-                    id: request.id.clone(),
-                    outcome: Outcome::Completed { body: value },
-                };
-                let bytes = serialize(&result).unwrap();
-                // Exercise normal transport reassembly for the oversized artifact.
-                if bytes.len() > 128 * 1024 {
-                    for chunk in split(ChunkTarget::Result(request.id), 1, &bytes).unwrap() {
-                        lane.send(
-                            &encode(
-                                FrameKind::Chunk,
-                                ChannelId::CONTROL,
-                                &chunk,
-                                &session.limits,
-                            )
-                            .unwrap(),
-                        )
-                        .unwrap();
-                    }
-                } else {
-                    lane.send(
-                        &encode(
-                            FrameKind::Result,
-                            ChannelId::CONTROL,
-                            &result,
-                            &session.limits,
-                        )
-                        .unwrap(),
-                    )
-                    .unwrap();
-                }
-            }
-        });
-        let control = ClientControl::connect_socket(socket, "settings-tests", "0").unwrap();
-        Self {
-            control,
-            imports,
-            server: Some(server),
-            _socket_directory: dir,
-        }
-    }
-    fn empty(artifact: octarium_wire::WireClientImport) -> Self {
-        Self::new(
-            artifact,
-            serde_json::json!({"projects": [], "workspaces": []}),
-        )
-    }
-    fn count(&self) -> usize {
-        self.imports.load(Ordering::SeqCst)
-    }
-}
-impl Drop for ScriptedControl {
-    fn drop(&mut self) {
-        self.control.client().disconnect("owned fixture complete");
-        self.server.take().unwrap().join().unwrap();
-    }
-}
-
+use crate::ipc::fixtures::ScriptedControl;
 #[test]
 fn public_bootstrap_imports_once_only_when_missing_and_preserves_existing_bytes() {
     let directory = tempfile::tempdir().unwrap();
@@ -292,7 +154,10 @@ fn captured_registry_callback_refuses_foreign_replacement_backend_without_overwr
                 epoch: Epoch(9),
             },
             Limits::default(),
-            WireSchemaRange::new(8, 8),
+            WireSchemaRange::new(
+                octarium_wire::MIN_WIRE_SCHEMA_VERSION,
+                octarium_wire::WIRE_SCHEMA_VERSION,
+            ),
             |hello| hello.check(),
         )
         .unwrap();

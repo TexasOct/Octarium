@@ -12,6 +12,7 @@ use octarium_api::{
     BackendError, Command, CommandResult, ErrorCode, QueueRecoveryConsumer, WorkspaceKey,
     requests::RequestQueue,
 };
+use octarium_sync::PoisonExt;
 use octarium_wire::{
     OPERATION_RECOVERY_ACQUIRE, OPERATION_RECOVERY_RELEASE, WIRE_SCHEMA_VERSION,
     WireRecoveryAcquireRequest, WireRecoveryGrant, WireRecoveryReleaseRequest,
@@ -48,10 +49,7 @@ impl Recoveries {
             for operation in receiver {
                 match operation {
                     Operation::Acquire(registration) => {
-                        if matches!(
-                            *registration.lock().expect("recovery registration"),
-                            Registration::Withdrawn
-                        ) {
+                        if matches!(*registration.lock_or_recover(), Registration::Withdrawn) {
                             continue;
                         }
                         let result = client.call::<WireRecoveryGrant>(
@@ -75,7 +73,7 @@ impl Recoveries {
                             client.disconnect("recovery registration did not complete");
                         }
                         let withdrawn = {
-                            let mut state = registration.lock().expect("recovery registration");
+                            let mut state = registration.lock_or_recover();
                             if matches!(*state, Registration::Withdrawn) {
                                 result.ok()
                             } else {
@@ -142,7 +140,7 @@ impl Recoveries {
                 // Registration and release ACKs may take network time, but
                 // controller admission never waits. Existing bounded retries
                 // retry the same consumer after this placeholder becomes ready.
-                let grant = match &*registration.lock().expect("recovery registration") {
+                let grant = match &*registration.lock_or_recover() {
                     Registration::Pending => {
                         return Err(BackendError::new(
                             ErrorCode::Busy,
@@ -160,7 +158,7 @@ impl Recoveries {
                 })
             },
             move || {
-                let mut state = released_registration.lock().expect("recovery registration");
+                let mut state = released_registration.lock_or_recover();
                 if let Registration::Ready(grant) =
                     std::mem::replace(&mut *state, Registration::Withdrawn)
                 {

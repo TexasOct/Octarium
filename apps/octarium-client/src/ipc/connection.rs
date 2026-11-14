@@ -2,7 +2,7 @@
 
 use octarium_protocol::{
     ChannelId, CodecError, FrameHeader, FrameKind, Hello, Limits, OperationName, OperationRequest,
-    OperationResult, RequestId, ServerIdentity, decode_payload, encode_payload,
+    OperationResult, RequestId, ServerIdentity, decode_payload,
 };
 use octarium_transport::{HandshakeError, Session, Transport, TransportError, connect_with};
 use serde::{Serialize, de::DeserializeOwned};
@@ -111,18 +111,6 @@ impl Connection {
         payload: &T,
     ) -> Result<(), ConnectionError> {
         let frame = octarium_protocol::encode(kind, channel, payload, &self.session.limits)?;
-        self.transport.send(&frame)?;
-        Ok(())
-    }
-
-    /// Send an already-encoded payload, still bounded by the negotiated limit.
-    pub fn send_payload(
-        &mut self,
-        kind: FrameKind,
-        channel: ChannelId,
-        payload: &[u8],
-    ) -> Result<(), ConnectionError> {
-        let frame = encode_payload(kind, channel, payload, &self.session.limits)?;
         self.transport.send(&frame)?;
         Ok(())
     }

@@ -1,5 +1,9 @@
 //! Typed file operations on an already acquired daemon lane. All calls block
 //! and therefore belong on a background executor, never the presentation loop.
+//!
+//! The Files feature's seams are adapted here, so Wire encoding never leaves
+//! IPC: `tree` (directory listing and watch as a `WorkspaceService`) and
+//! `source` (editor source I/O as `SourceFiles`).
 use std::sync::Arc;
 
 use octarium_api::WorkspaceKey;
@@ -9,6 +13,15 @@ use octarium_wire::{
 };
 
 use super::remote::{RemoteClient, RemoteError};
+
+#[cfg(feature = "nsh")]
+mod source;
+#[cfg(feature = "nsh")]
+mod tree;
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone)]
 pub struct RemoteFiles {
     client: Arc<RemoteClient>,
@@ -21,6 +34,32 @@ impl RemoteFiles {
     pub fn workspace(&self) -> &WorkspaceKey {
         &self.workspace
     }
+    /// Resolve a persisted file identity using this exact acquired workspace.
+    pub fn resolve_file(
+        &self,
+        file: &octarium_domain::workspace::WorkspaceFileId,
+    ) -> Result<octarium_domain::workspace::WorkspaceFileId, String> {
+        use octarium_domain::workspace::WorkspaceFileId;
+
+        let value = self
+            .execute(WireFileOperation::Resolve {
+                path: octarium_wire::WirePath::from_path(file.as_path())
+                    .map_err(|error| error.to_string())?,
+            })
+            .map_err(|error| error.to_string())?
+            .map_err(|error| format!("daemon file identity: {error:?}"))?;
+        let WireFileValue::Resolved { path } = value else {
+            return Err("unexpected daemon file identity response".into());
+        };
+        let path = path.to_path_buf();
+        if path.is_absolute() {
+            WorkspaceFileId::from_absolute_path(path)
+        } else {
+            WorkspaceFileId::new(path)
+        }
+        .map_err(|error| error.to_string())
+    }
+
     pub fn execute(
         &self,
         operation: WireFileOperation,

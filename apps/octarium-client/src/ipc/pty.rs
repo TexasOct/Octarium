@@ -2,7 +2,7 @@
 //! off its foreground thread. Dropping an observer never closes the process.
 use std::sync::Arc;
 
-use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
+use octarium_api::{BackendError, ErrorCode, ServiceId, WorkspaceKey};
 use octarium_wire::*;
 pub use octarium_wire::{
     WirePtyOutput as PtyOutput, WirePtySize as PtySize, WirePtyStatus as PtyStatus,
@@ -10,19 +10,42 @@ pub use octarium_wire::{
 
 use super::{RemoteClient, backend::remote_failed};
 
+pub(super) mod output;
+/// The Terminal feature's `Pty`/`PtyOpen` seam.
+#[cfg(feature = "nsh")]
+mod terminal;
+
 /// Memory-only spawn capability captured from an acquired workspace. The
 /// daemon rechecks that lane's lease at actual admission; no root is supplied.
 #[derive(Clone)]
 pub struct PtyOpener {
     client: Arc<RemoteClient>,
     workspace: WorkspaceKey,
+    service: ServiceId,
+    scope: Arc<output::OutputScope>,
 }
 impl PtyOpener {
-    pub(crate) fn new(client: Arc<RemoteClient>, workspace: WorkspaceKey) -> Self {
-        Self { client, workspace }
+    pub(crate) fn new(
+        client: Arc<RemoteClient>,
+        workspace: WorkspaceKey,
+        service: ServiceId,
+        scope: Arc<output::OutputScope>,
+    ) -> Self {
+        Self {
+            client,
+            workspace,
+            service,
+            scope,
+        }
     }
     pub fn open(&self, size: PtySize) -> Result<RemotePty, BackendError> {
-        RemotePty::open(self.client.clone(), self.workspace.clone(), size)
+        RemotePty::open(
+            self.client.clone(),
+            self.workspace.clone(),
+            self.service.clone(),
+            self.scope.clone(),
+            size,
+        )
     }
     /// Ensure a named shell terminal exists. Repeated admission attaches to the
     /// same daemon process, including after the previous observer disconnected.
@@ -34,6 +57,8 @@ impl PtyOpener {
         RemotePty::open_with(
             self.client.clone(),
             self.workspace.clone(),
+            self.service.clone(),
+            self.scope.clone(),
             size,
             Some(terminal.as_str().to_owned()),
             None,
@@ -41,7 +66,13 @@ impl PtyOpener {
     }
     /// Refresh the daemon mapping for an existing terminal id without spawning.
     pub fn attach(&self, terminal: u64) -> Result<RemotePty, BackendError> {
-        RemotePty::attach(self.client.clone(), self.workspace.clone(), terminal)
+        RemotePty::attach(
+            self.client.clone(),
+            self.workspace.clone(),
+            self.service.clone(),
+            self.scope.clone(),
+            terminal,
+        )
     }
     pub fn open_agent(
         &self,
@@ -59,6 +90,8 @@ impl PtyOpener {
         RemotePty::open_with(
             self.client.clone(),
             self.workspace.clone(),
+            self.service.clone(),
+            self.scope.clone(),
             size,
             Some(terminal.as_str().to_owned()),
             Some(WirePtyAgent {
@@ -70,27 +103,36 @@ impl PtyOpener {
     }
 }
 
-#[derive(Clone)]
 pub struct RemotePty {
     client: Arc<RemoteClient>,
+    service: ServiceId,
     target: WirePtyTarget,
     mapped_cursor: u64,
+    output: Option<output::OutputStream>,
+    scope: Arc<output::OutputScope>,
 }
 impl RemotePty {
     pub(crate) fn open(
         client: Arc<RemoteClient>,
         workspace: WorkspaceKey,
+        service: ServiceId,
+        scope: Arc<output::OutputScope>,
         size: PtySize,
     ) -> Result<Self, BackendError> {
-        Self::open_with(client, workspace, size, None, None)
+        Self::open_with(client, workspace, service, scope, size, None, None)
     }
     fn open_with(
         client: Arc<RemoteClient>,
         workspace: WorkspaceKey,
+        service: ServiceId,
+        scope: Arc<output::OutputScope>,
         size: PtySize,
         terminal: Option<String>,
         agent: Option<WirePtyAgent>,
     ) -> Result<Self, BackendError> {
+        scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
         let mapping: WirePtyMapping = client
             .call(
                 OPERATION_PTY_OPEN,
@@ -104,13 +146,18 @@ impl RemotePty {
                 .map_err(encode)?,
             )
             .map_err(remote_failed)?;
-        Self::from_mapping(client, workspace, mapping)
+        Self::from_mapping(client, workspace, service, scope, mapping)
     }
     pub(crate) fn attach(
         client: Arc<RemoteClient>,
         workspace: WorkspaceKey,
+        service: ServiceId,
+        scope: Arc<output::OutputScope>,
         terminal: u64,
     ) -> Result<Self, BackendError> {
+        scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
         let target = WirePtyTarget {
             schema: WIRE_SCHEMA_VERSION,
             workspace: WireWorkspaceKey::from(&workspace),
@@ -122,19 +169,60 @@ impl RemotePty {
                 serde_json::to_value(target).map_err(encode)?,
             )
             .map_err(remote_failed)?;
-        Self::from_mapping(client, workspace, mapping)
+        Self::from_mapping(client, workspace, service, scope, mapping)
     }
     fn from_mapping(
         client: Arc<RemoteClient>,
         workspace: WorkspaceKey,
+        service: ServiceId,
+        scope: Arc<output::OutputScope>,
         mapping: WirePtyMapping,
     ) -> Result<Self, BackendError> {
         let (target, mapped_cursor) = mapped_target(mapping, &workspace)?;
+        let output = output::OutputStream::open(
+            &client,
+            &scope,
+            WirePtyOutputAttach {
+                target: target.clone(),
+                service: WireServiceId::from(&service),
+                cursor: mapped_cursor,
+                attach_seq: 0,
+            },
+        )?;
         Ok(Self {
             client,
+            service,
             target,
             mapped_cursor,
+            output: Some(output),
+            scope,
         })
+    }
+    #[cfg(feature = "nsh")]
+    fn control_handle(&self) -> Self {
+        Self {
+            client: self.client.clone(),
+            service: self.service.clone(),
+            target: self.target.clone(),
+            mapped_cursor: self.mapped_cursor,
+            output: None,
+            scope: self.scope.clone(),
+        }
+    }
+    pub fn try_pull(&self) -> Result<Option<PtyOutput>, BackendError> {
+        let output = self
+            .output
+            .as_ref()
+            .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "control-only PTY handle"))?;
+        let value = output.try_pull()?;
+        if let Some(agent) = value.as_ref().and_then(|o| o.agent.as_ref()) {
+            validate_agent(
+                agent,
+                &self.target.workspace.to_api().map_err(|e| e.to_api())?,
+                &self.service,
+            )?;
+        }
+        Ok(value)
     }
     /// Terminal identities are scoped to this daemon epoch and workspace.
     pub fn id(&self) -> u64 {
@@ -160,19 +248,20 @@ impl RemotePty {
             .map_err(remote_failed)?;
         validate_output(&output, cursor)?;
         if let Some(agent) = &output.agent {
-            let snapshot = agent.to_api().map_err(|e| e.to_api())?;
-            if snapshot.workspace != self.target.workspace.to_api().map_err(|e| e.to_api())? {
-                return Err(BackendError::new(
-                    ErrorCode::StaleService,
-                    "terminal agent evidence belongs to another workspace",
-                ));
-            }
+            validate_agent(
+                agent,
+                &self.target.workspace.to_api().map_err(|e| e.to_api())?,
+                &self.service,
+            )?;
         }
         Ok(output)
     }
     /// An accepted write is queued once, not a guarantee that a child consumed
     /// it. Do not replay input after an uncertain connection failure.
     pub fn write(&self, bytes: &[u8]) -> Result<(), BackendError> {
+        self.scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
         if bytes.is_empty() || bytes.len() > 16 << 10 {
             return Err(BackendError::new(
                 ErrorCode::InvalidInput,
@@ -191,6 +280,9 @@ impl RemotePty {
             .map_err(remote_failed)
     }
     pub fn resize(&self, size: PtySize) -> Result<(), BackendError> {
+        self.scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
         self.client
             .call(
                 OPERATION_PTY_RESIZE,
@@ -205,6 +297,9 @@ impl RemotePty {
     /// Explicit process shutdown. A cloned handle or another observer does not
     /// veto close; use observation drop, not close, when a window detaches.
     pub fn close(&self) -> Result<(), BackendError> {
+        self.scope
+            .check()
+            .map_err(|e| BackendError::new(ErrorCode::Closed, e))?;
         self.client
             .call(
                 OPERATION_PTY_CLOSE,
@@ -230,6 +325,21 @@ fn mapped_target(
         ));
     }
     Ok((mapping.target(), mapping.first))
+}
+
+fn validate_agent(
+    agent: &WireTerminalAgentSnapshot,
+    workspace: &WorkspaceKey,
+    service: &ServiceId,
+) -> Result<(), BackendError> {
+    let snapshot = agent.to_api().map_err(|e| e.to_api())?;
+    if &snapshot.workspace != workspace || &snapshot.run.service != service {
+        return Err(BackendError::new(
+            ErrorCode::StaleService,
+            "terminal agent evidence belongs to another workspace or service",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_output(output: &PtyOutput, cursor: u64) -> Result<(), BackendError> {
@@ -307,6 +417,43 @@ mod tests {
         };
         assert_eq!(
             mapped_target(mapping, &workspace).unwrap_err().code,
+            ErrorCode::StaleService
+        );
+    }
+
+    #[test]
+    fn agent_metadata_is_fenced_by_acquired_workspace_service_not_daemon_epoch() {
+        use octarium_api::terminal_agents::{
+            TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot,
+        };
+        let workspace = workspace();
+        let service = ServiceId {
+            backend: workspace.backend.clone(),
+            epoch: 43,
+        };
+        let snapshot = TerminalAgentSnapshot::starting(
+            TerminalAgentRunId::new(
+                service.clone(),
+                octarium_domain::workspace::WorkspaceTerminalId::new(),
+                1,
+            ),
+            workspace.clone(),
+            TerminalAgentKind::Codex,
+        );
+        let wire = WireTerminalAgentSnapshot::from_api(&snapshot).unwrap();
+        validate_agent(&wire, &workspace, &service).unwrap();
+        let daemon = ServiceId {
+            epoch: 99,
+            ..service.clone()
+        };
+        assert_eq!(
+            validate_agent(&wire, &workspace, &daemon).unwrap_err().code,
+            ErrorCode::StaleService
+        );
+        let mut other = workspace;
+        other.workspace = octarium_domain::workspace::WorkspaceId::new();
+        assert_eq!(
+            validate_agent(&wire, &other, &service).unwrap_err().code,
             ErrorCode::StaleService
         );
     }

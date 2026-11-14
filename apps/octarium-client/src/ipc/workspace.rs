@@ -154,6 +154,14 @@ impl WorkspaceClient {
                 "client workspace observation capacity reached",
             ));
         }
+        if replace
+            && let Some(Slot {
+                state: SlotState::Ready(remote),
+                ..
+            }) = self.slots.get(&workspace)
+        {
+            remote.revoke_pty_observation();
+        }
         self.sequence += 1;
         let token = WorkspaceAcquireToken {
             owner: self.owner,
@@ -249,55 +257,6 @@ impl WorkspaceClient {
                 ErrorCode::NotOpen,
                 "workspace observation is not open",
             )),
-        }
-    }
-    /// Clone an executor-only file adapter without opening any local path.
-    pub fn workspace_files(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Result<crate::RemoteFiles, BackendError> {
-        self.workspace_handle(workspace)?;
-        match &self
-            .slots
-            .get(workspace)
-            .expect("validated workspace slot")
-            .state
-        {
-            SlotState::Ready(remote) => Ok(remote.files()),
-            _ => unreachable!("workspace_handle admitted a non-ready slot"),
-        }
-    }
-    /// Clone an executor-only Git adapter from the exact acquired lane.
-    pub fn workspace_git(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Result<crate::RemoteGit, BackendError> {
-        self.workspace_handle(workspace)?;
-        match &self
-            .slots
-            .get(workspace)
-            .expect("validated workspace slot")
-            .state
-        {
-            SlotState::Ready(remote) => Ok(remote.git()),
-            _ => unreachable!("workspace_handle admitted a non-ready slot"),
-        }
-    }
-    /// Open on a background executor. The caller retains its workspace token
-    /// until this spawn settles; no local process or workspace root is used.
-    pub fn workspace_pty_opener(
-        &self,
-        workspace: &WorkspaceKey,
-    ) -> Result<crate::PtyOpener, BackendError> {
-        self.workspace_handle(workspace)?;
-        match &self
-            .slots
-            .get(workspace)
-            .expect("validated workspace slot")
-            .state
-        {
-            SlotState::Ready(remote) => Ok(remote.pty_opener()),
-            _ => unreachable!("workspace_handle admitted a non-ready slot"),
         }
     }
     pub fn hold_shutdown_admission(
@@ -478,6 +437,7 @@ fn release(slot: &mut Slot) {
         return;
     }
     if let SlotState::Ready(remote) = std::mem::replace(&mut slot.state, SlotState::Released) {
+        remote.revoke_pty_observation();
         // The worker owns the original observation until release finishes. No
         // cancel, session release, daemon shutdown or mutation replay occurs.
         slot.state = SlotState::Releasing(thread::spawn(move || remote.shutdown()));
@@ -499,6 +459,11 @@ impl Drop for WorkspaceClient {
     fn drop(&mut self) {
         // A forgotten owner must not block a foreground destructor on socket
         // IO. The bounded slots are transferred to a cleanup worker, not lost.
+        for slot in self.slots.values() {
+            if let SlotState::Ready(remote) = &slot.state {
+                remote.revoke_pty_observation();
+            }
+        }
         let slots = std::mem::take(&mut self.slots);
         if !slots.is_empty() {
             thread::spawn(move || drop(slots));

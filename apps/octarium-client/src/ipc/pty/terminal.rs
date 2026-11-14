@@ -1,0 +1,146 @@
+//! The Terminal feature's PTY seam over an acquired daemon lane: Wire size,
+//! status and agent-snapshot conversion. Stream and agent validation stay in
+//! `RemotePty::read`; every call blocks and runs on the terminal observer or
+//! launch executor.
+use octarium_domain::workspace::WorkspaceTerminalId;
+use octarium_ui_terminal::{
+    pty::{Pty, PtyOpen, PtyRead, PtyStatus as Status},
+    runtime::TerminalSize,
+};
+
+use super::{PtyOpener, PtySize, PtyStatus, RemotePty};
+
+/// Immutable launch intent: repeated admission for this logical terminal must
+/// never silently change a shell into an agent or restore another native run.
+struct Managed {
+    opener: PtyOpener,
+    kind: octarium_api::terminal_agents::TerminalAgentKind,
+    restore: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
+}
+
+impl PtyOpener {
+    pub(crate) fn managed(
+        self,
+        kind: octarium_api::terminal_agents::TerminalAgentKind,
+        restore: Option<octarium_api::terminal_agents::TerminalAgentRestore>,
+    ) -> std::sync::Arc<dyn PtyOpen> {
+        std::sync::Arc::new(Managed {
+            opener: self,
+            kind,
+            restore,
+        })
+    }
+}
+
+impl PtyOpen for Managed {
+    fn open_terminal(
+        &self,
+        size: TerminalSize,
+        terminal: &WorkspaceTerminalId,
+    ) -> Result<Box<dyn Pty>, String> {
+        self.opener
+            .open_agent(wire_size(size), terminal, self.kind, self.restore.as_ref())
+            .map(|remote| Box::new(remote) as Box<dyn Pty>)
+            .map_err(|error| error.to_string())
+    }
+    fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String> {
+        PtyOpen::attach(&self.opener, terminal)
+    }
+}
+
+impl PtyOpen for PtyOpener {
+    fn open_terminal(
+        &self,
+        size: TerminalSize,
+        terminal: &WorkspaceTerminalId,
+    ) -> Result<Box<dyn Pty>, String> {
+        PtyOpener::open_terminal(self, wire_size(size), terminal)
+            .map(|remote| Box::new(remote) as Box<dyn Pty>)
+            .map_err(|error| error.to_string())
+    }
+
+    fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String> {
+        PtyOpener::attach(self, terminal)
+            .map(|remote| Box::new(remote) as Box<dyn Pty>)
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl Pty for RemotePty {
+    fn id(&self) -> u64 {
+        RemotePty::id(self)
+    }
+
+    fn mapped_cursor(&self) -> u64 {
+        RemotePty::mapped_cursor(self)
+    }
+
+    fn read(&self, cursor: u64) -> Result<PtyRead, String> {
+        convert(RemotePty::read(self, cursor).map_err(|error| error.to_string())?)
+    }
+    fn try_pull(&self, _cursor: u64) -> Result<Option<PtyRead>, String> {
+        RemotePty::try_pull(self)
+            .map_err(|error| error.to_string())?
+            .map(convert)
+            .transpose()
+    }
+    fn event_driven(&self) -> bool {
+        true
+    }
+    fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        if let Some(output) = &self.output {
+            output.set_wake(wake);
+        }
+    }
+    fn parsed(&self, next: u64) -> Result<(), String> {
+        self.output
+            .as_ref()
+            .ok_or_else(|| "control-only PTY handle".to_owned())?
+            .parsed(next)
+    }
+    fn split_control(&self) -> Option<Box<dyn Pty>> {
+        Some(Box::new(self.control_handle()))
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        RemotePty::write(self, bytes).map_err(|error| error.to_string())
+    }
+
+    fn resize(&self, size: TerminalSize) -> Result<(), String> {
+        RemotePty::resize(self, wire_size(size)).map_err(|error| error.to_string())
+    }
+
+    fn close(&self) -> Result<(), String> {
+        RemotePty::close(self).map_err(|error| error.to_string())
+    }
+}
+fn convert(output: super::PtyOutput) -> Result<PtyRead, String> {
+    let agent = output
+        .agent
+        .as_ref()
+        .map(|agent| agent.to_api())
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    Ok(PtyRead {
+        bytes: output.bytes,
+        next: output.next,
+        gap: output.gap,
+        replay_prelude: output.replay_prelude,
+        status: match output.status {
+            PtyStatus::Starting => Status::Starting,
+            PtyStatus::Running => Status::Running,
+            PtyStatus::Exited { code } => Status::Exited { code },
+            PtyStatus::Failed { detail } => Status::Failed { detail },
+        },
+        agent,
+    })
+}
+
+fn wire_size(size: TerminalSize) -> PtySize {
+    PtySize {
+        rows: size.rows,
+        columns: size.columns,
+        pixel_width: size.columns.saturating_mul(size.cell_width),
+        pixel_height: size.rows.saturating_mul(size.cell_height),
+    }
+}
