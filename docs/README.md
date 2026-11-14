@@ -12,7 +12,7 @@
 | 修改文件、编辑器、预览、语法资源或终端 | [UI/内容契约](spec/ui/README.md)、[Dock/PTY](spec/workspace/workspace-dock-snapshot-contract.md) | [Surfaces](code-index/surfaces/README.md)、[文件调用链](code-index/flows.md#文件编辑与预览) | [文件与内容](code-index/verification.md#文件与内容) |
 | 修改共享外观、组件、窗口或本地化 | [项目设计](../DESIGN.md)、[UI 契约](spec/ui/README.md) | [Surfaces](code-index/surfaces/README.md) | [共享 UI 与本地化](code-index/verification.md#共享-ui-与本地化) |
 | 新增测试、迁移模块或跨层复用 | [工程规范与方法](spec/engineering/README.md) | [Test support](../crates/test-support/README.md)、对应 owner 的 README | [验证选择](code-index/verification.md) |
-| 新增界面页面 | [Page development](../crates/ui-framework/docs/adding-a-page.md) | [Framework](../crates/ui-framework/README.md)、[Dock 调用链](code-index/flows.md#dock-页面接入与恢复) | [启动与工作区](code-index/verification.md#启动与工作区) |
+| 开发 NSH 页面或查控件 API | [项目设计](../DESIGN.md)、[UI 契约](spec/ui/README.md) | [NSH App](../apps/octarium-client/src/nsh/README.md)（含框架资料与版本核对路线）；旧 GPUI 参考仅在 Git 历史中 | [启动与工作区](code-index/verification.md#启动与工作区) |
 | 打包或发布应用 | [macOS release](../packaging/macos-release.md) | [Client](../apps/octarium-client/README.md)、[Daemon](../apps/octarium-daemon/README.md) | 该 runbook 的平台验收 |
 
 ## 各目录负责什么

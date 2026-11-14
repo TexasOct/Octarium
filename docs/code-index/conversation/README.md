@@ -14,8 +14,9 @@ the linked contracts retain behavioral authority and their own evidence scope.
 | Composer drafts/images, model/thinking controls, extension replies, typed observations, command receipts or session close presentation | [ui-sessions](../../../crates/ui-sessions/README.md) | [Service](../../../crates/service/README.md) for execution/admission; [API](../../../crates/api/README.md) for typed contracts |
 | Workspace conversation selector, subagent tree/inspector, exact child Dock identity, child transcript or steer draft | [ui-subagents](../../../crates/ui-subagents/README.md) | [ui-sessions](../../../crates/ui-sessions/README.md) for inspection dispatch; [Pi](../../../crates/pi/README.md) for protocol/history decoding |
 
-The retained feature dependency direction is `ui-subagents → ui-sessions → ui-message`;
-those GPUI feature owners still require native migration. The active NSH client
+The current feature dependency direction is `ui-sessions → ui-subagents → ui-message`,
+with `ui-sessions → ui-message` as well. Both feature crates contain NSH views;
+mounted behavior and remaining native acceptance are scoped in their READMEs. The active NSH client
 uses the original `Presentation` and `ActivityGroups` directly, with native
 `ui-text` painting rather than a second matching algorithm. Worker-owned
 projection caches retain source identity; native owners retain mounted reading
@@ -28,9 +29,10 @@ test receipts are not a fresh regression result. The local backend split is
 accepted at task level; separate native, producer and broader feature acceptance
 limits still apply where their contracts record them.
 
-Before a GPUI implementation change, read the [GPUI Kit skill](../../../.agents/skills/gpui-kit/SKILL.md).
-For layout, styling or interaction changes, also read the
-[design guides skill](../../../.agents/skills/gpui-kit-design-guides/SKILL.md) and
-[project design contract](../../../DESIGN.md). Follow the
+For current UI implementation, read the [NSH boundary](../../../apps/octarium-client/src/nsh/README.md).
+For layout, styling or interaction changes, read the relevant
+[UI contracts](../../spec/ui/README.md) and
+[project design contract](../../../DESIGN.md). Former GPUI skills are not bundled.
+Follow the
 [root README](../../../README.md) for check commands and
 [quality guidelines](../../spec/engineering/quality-guidelines.md) for evidence scope.

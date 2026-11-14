@@ -2,7 +2,11 @@
 
 [Engineering contracts and guides](README.md) · [Spec index](../README.md)
 
-> Code quality standards for backend development.
+> 本页汇集已记录的工程规则与特定版本验收回执；Overview、Forbidden Patterns 等
+> 占位小节尚未填写，不代表已经建立完整质量标准。通用流程以
+> [工程规范入口](README.md) 和 [根验证命令](../../../README.md#验证) 为准。
+> GPUI 专用条款只适用于历史框架代码／测试，不是当前 NSH API 指南；
+> 文末 Accepted 回执保留原计数、失败与验证范围，不自动证明当前工作树通过。
 
 ---
 

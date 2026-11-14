@@ -10,10 +10,10 @@
 | 关注点 | Owner |
 | --- | --- |
 | 设计取值（角色、字号、间距、圆角、断点） | [`crates/ui-theme/src/design.rs`](../../../crates/ui-theme/src/design.rs) |
-| 共享控件配方与主题映射 | [`nsh/ui/shell/style.rs`](../../../apps/octarium-client/src/nsh/ui/shell/style.rs) |
+| 共享控件配方与主题映射 | [`ui-theme::style`](../../../crates/ui-theme/src/style.rs) |
 | 响应式几何与面板预算 | [`nsh/ui/shell/layout.rs`](../../../apps/octarium-client/src/nsh/ui/shell/layout.rs) |
 | 原生材质与降级 | [`nsh/ui/shell/material.rs`](../../../apps/octarium-client/src/nsh/ui/shell/material.rs) |
-| 客户端协调（连接、草稿、队列、权限、偏好、检查） | `nsh/controller/` |
+| App 运行时协调（worker 生命周期、连接与工作区获取、功能装配、会话关闭、Model 发布） | `nsh/runtime.rs`、`nsh/runtime/` |
 | 视图状态与原生呈现 | `nsh/ui/`、`nsh/model.rs` |
 | 协议、执行、快照、持久化 | 对应 headless crate（`pi`、`service`、`sessions`、`store`、`domain`） |
 
@@ -24,15 +24,20 @@
 ## 模块职责与依赖方向
 
 - `nsh.rs` 是入口、CLI 和原生组件注册；`nsh/model.rs` 是不可变视图投影。
-- `nsh/controller/` 是**客户端协调**，不是 daemon 执行，也不是视图控制器。
-  它不持有原生控件或响应式信号。每个子模块对应一个 drain：连接、草稿、编辑器、
-  队列、权限、偏好、session 与 child inspection。
+- `nsh/runtime.rs` 与 `nsh/runtime/` 拥有 **App 运行时协调**，包括 worker 生命周期、
+  连接与工作区获取、功能装配、会话关闭的原始回执与 authority custody，以及 Model 发布。
+  它们不持有原生控件或响应式信号，不执行 daemon 业务；草稿、队列、权限、编辑器、
+  偏好与检查等功能状态仍归各自的 `ui-*` owner，runtime 只装配并投递意图。
+- `ipc/` 拥有 socket/协议、Wire 编解码与远端能力适配，向 App 提供类型化契约；
+  不反向依赖 NSH，不拥有本地偏好文档的 codec、存储初始化或功能状态。
+- `preferences.rs` 拥有 App 偏好存储初始化与缺失时才导入的策略；
+  Settings 和 runtime 通过它装配 store，远端校验与文件身份解析仍交给 IPC。
 - `nsh/ui/` 拥有原生呈现和视图状态，调用既有 worker，不接管连接、草稿持久化或命令策略。
   `shell/` 只负责布局、样式、材质和导航绑定。
-- 未迁移的功能在 `nsh/ui/` 里是空声明；其 GPUI 实现在对应 crate 的 `reference/`，
-  是行为迁移输入，不是可运行的备选产品。
+- 未迁移功能的状态以 NSH 实现边界为准；旧 GPUI 参考源码仅保留在 Git 历史中，
+  删除参考源码不代表功能已完成迁移。
 
-依赖从 `ui` 指向 `controller`、`model` 和既有 headless 契约，反向不成立。
+依赖从 `ui` 指向 `runtime`、`model` 和既有 headless 契约，反向不成立。
 跨 seam 用窄方法、回调或 sink trait，不靠放宽字段可见性。
 
 ## 可见性
@@ -65,7 +70,7 @@ explicit `#[cfg(test)]` performance module in
 pre-existing measurement fixture with that controller harness; it is not a
 production module or arbitrary test shard, and
 [Test organization](../engineering/testing-guidelines.md) records it as the only named
-exception. `crates/ui-framework/tests/ui_architecture.rs` scans all UI source
+exception. `apps/octarium-client/tests/architecture.rs` scans all UI source
 files and permits only that exact expression and test scope. Its lexical checks
 do not substitute for Rust name resolution or native interaction tests. Cross-package
 test configuration and deferred rename compatibility follow

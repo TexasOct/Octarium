@@ -2,6 +2,37 @@
 
 [UI contracts](README.md) · [Spec index](../README.md)
 
+## Current NSH interpretation
+
+Current rendering APIs and known gaps are owned by
+[ui-text](../../../crates/ui-text/README.md), with row routing in
+[ui-message](../../../crates/ui-message/README.md) and file custody in
+[ui-files](../../../crates/ui-files/README.md). The adopted
+[file-presentation contract](file-presentation-contract.md) distinguishes normal
+highlighted code from rendered documents: using a rich `Document` or syntax
+renderer internally does not create a Preview mode for ordinary code files.
+Only Markdown and separately approved renderable formats need that switch.
+
+The sections below preserve the **historical GPUI implementation and evidence
+record**. GPUI signatures, registry versions/checksums, MaterialTokens, stock
+Root/selection recipes, removed test targets and AppView/FilesSurface navigation
+are not current NSH integration instructions. Their original-source identity,
+safe-link/literal fallback, bounded image admission, canonical navigation and
+state-retention requirements remain applicable; modern styling follows the
+current [UI contracts](README.md), not the old painter's geometry APIs.
+
+Current NSH selection copies visible text; exact payload Copy is a separate
+`TextDocument::copy_source` action. Do not claim Markdown-source drag/SelectAll
+serialization is already implemented. Native Markdown image syntax remains
+literal; asynchronous authorized local-image and Files heading/link adapters
+remain gaps, not completed behavior inferred from the historical examples.
+The current Files preview keeps links inactive. Required rendered-file behavior
+and source/preview retention are tracked by
+[UI-FIL-03/05](../../plans/11-06-nsh-ui-migration/ui-development-backlog.md#files);
+conversation reading/copy validation is tracked by UI-SES-03 in the same backlog.
+Native focus, clipboard, selection and pixels require current evidence; none of
+the following GPUI counts or commands establishes that acceptance.
+
 ## Scope and entry points
 
 Apply this contract to the retained Markdown adapter in `crates/ui-text/src/markdown.rs` and its `crates/ui-text/src/markdown/` children, plus conversational text routing. `crates/ui-message/src/rows.rs::prose_row_with_images` renders assistant prose through the Markdown adapter. User messages render literal, selectable text (including Markdown punctuation and original line breaks), retaining their existing bubble and image gallery. Strictly valid assistant-authored JSON also uses literal selectable text. `crates/ui-message/src/information/sections.rs` admits only `ContentKind::Text` with Markdown syntax; JSON, incomplete JSON, terminal, source code and actual Thinking keep their literal selection paths.

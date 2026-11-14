@@ -12,14 +12,16 @@ Modern 是 Octarium 的视觉方向：暖纸／石墨的中性表面、细边界
 
 | 层 | 唯一职责 | 不承担 |
 | --- | --- | --- |
-| `octarium_ui_theme::design` | 深浅色角色、间距、圆角、成对字号／行高、尺寸、断点 | 框架类型、布局选择、偏好落盘、命令或资源状态 |
-| NSH `ui/shell/style.rs` | 把角色映射成 NSH 主题名与标准控件配方 | 自建调色板、业务可用性、回执、焦点／选择所有权 |
+| `octarium_ui_theme::design` | 深浅色角色、间距、圆角、成对字号／行高、尺寸、断点；`weight` 使用 NSH `FontWeight` | 布局选择、偏好落盘、命令或资源状态 |
+| `ui-theme::style` | 把角色映射成 NSH 主题名与标准控件配方 | 自建调色板、业务可用性、回执、焦点／选择所有权 |
 | NSH `ui/shell/material.rs` | app-local macOS BehindWindow 材质、宿主背景条件恢复、减少透明效果降级 | 壁纸模拟、整棵子树透明、偏好持久化 |
 | NSH `ui/shell/layout.rs` | 按实测可用区域分配宽高、导航可见性和阅读预算 | 新建／关闭资源、重建编辑器、提交命令 |
 | 功能模块 | 内容、真实状态、稳定 ID、回调、自身结构 | 复制公共皮肤、用显示标签当业务身份 |
 
-`ui-theme` 是框架中立的：无 `gpui`／`nsh` 依赖，只有数据。
-新增渲染器适配时映射这些值，不复制第二张表。
+`ui-theme` 同时拥有共享取值与 NSH 样式适配，无 GPUI 依赖，也不持有应用／窗口状态。
+多数 token 是中立数据；`design::weight` 使用 NSH `FontWeight`，`style` 组合 NSH 控件。
+该 crate 当前无可移除这些 NSH 依赖的 feature 开关。新增渲染器适配时映射现有取值，
+不复制第二张表；不要把数据职责边界写成整个 crate 无框架依赖。
 
 ## 颜色角色
 
@@ -92,7 +94,7 @@ Modern 是 Octarium 的视觉方向：暖纸／石墨的中性表面、细边界
 | 要改的 | 改这里 |
 | --- | --- |
 | 共享角色、成对字号／行高、间距、圆角、尺寸、断点 | [`crates/ui-theme/src/design.rs`](../../../crates/ui-theme/src/design.rs) |
-| 共享 NSH 控件外观、导航选中、textarea 呈现 | [`nsh/ui/shell/style.rs`](../../../apps/octarium-client/src/nsh/ui/shell/style.rs) |
+| 共享 NSH 控件外观、导航选中、textarea 呈现 | [`ui-theme::style`](../../../crates/ui-theme/src/style.rs) |
 | 原生窗口材质与降级 | [`nsh/ui/shell/material.rs`](../../../apps/octarium-client/src/nsh/ui/shell/material.rs) |
 | 响应式几何与面板预算 | [`nsh/ui/shell/layout.rs`](../../../apps/octarium-client/src/nsh/ui/shell/layout.rs) |
 | 旧 Quiet 预设与角色表（GPUI 兼容，非 Modern） | [`crates/ui-theme/src/quiet.rs`](../../../crates/ui-theme/src/quiet.rs) |

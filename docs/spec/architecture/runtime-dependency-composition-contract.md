@@ -3,8 +3,8 @@
 [Architecture contracts](README.md) · [Spec index](../README.md)
 
 This document records a historical composition increment. Source ownership has
-since moved: current entry points are [AppView](../../../crates/ui-app/reference/app.rs)
-and [client remote startup](../../../apps/octarium-client/reference/app/startup/remote.rs),
+since moved: the current entry boundary is [Client NSH](../../../apps/octarium-client/src/nsh/README.md),
+while the legacy AppView and client startup reference sources remain in Git history,
 with concrete runtime composition in [daemon agents](../../../apps/octarium-daemon/src/agents.rs).
 Local process lifetime is composed through the [daemon manager](../../../crates/daemon-manager/README.md)
 and independent [supervisor](../../../apps/octarium-supervisor/README.md);
@@ -197,9 +197,9 @@ The seven additive controls assert the production route and forwarding:
 Controls live in [host binding tests](../../../crates/host/src/backend_host/binding/tests/runtime_dependencies.rs)
 and [services tests](../../../crates/host/src/services/tests/runtime_dependencies.rs);
 the `crates/ui/src/ui/app/runtime_dependencies_tests.rs` controls were retired with that package.
-Current related controls are in [UI startup controls](../../../crates/ui-app/reference/app/tests/startup_controls.rs)
-and the remote client startup controls in the `scripts/test_client_daemon.py` suite;
-these links do not imply preservation of the two original `stock_root_async_*` tests.
+The legacy UI startup reference controls have been removed. Current remote
+client startup controls are in the `scripts/test_client_daemon.py` suite;
+these controls do not imply preservation of the two original `stock_root_async_*` tests.
 The sole insertion in `binding/tests.rs::stepped_fixture` is the lazy
 `runtime_dependencies` field. Reversing only that insertion reconstructs the
 entire original binding test file, including the original 124-line helper,

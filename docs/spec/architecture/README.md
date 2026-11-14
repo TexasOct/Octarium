@@ -15,4 +15,4 @@
 
 - typed API 与 daemon worker：[API](../../../crates/api/README.md) → [Service](../../../crates/service/README.md) → [Daemon](../../../apps/octarium-daemon/README.md)。
 - 协议与中立投影：[Pi](../../../crates/pi/README.md) → [Domain](../../../crates/domain/README.md)。
-- UI 启动：[Client](../../../apps/octarium-client/README.md) → [ui-app](../../../crates/ui-app/README.md)；具体产品 agent 由 [Daemon](../../../apps/octarium-daemon/README.md) 组合。
+- UI 启动：[Client](../../../apps/octarium-client/README.md) → [NSH App](../../../apps/octarium-client/src/nsh/README.md)；具体产品 agent 由 [Daemon](../../../apps/octarium-daemon/README.md) 组合。

@@ -3,7 +3,7 @@
 [UI contracts](README.md) · [Visual](ui-style-system.md) · [Layout](ui-layout-contract.md)
 
 一套共享配方覆盖桌面和触控：尺寸和密度可变，**业务组件不复制两套**。
-配方当前在 [`nsh/ui/shell/style.rs`](../../../apps/octarium-client/src/nsh/ui/shell/style.rs)；
+配方当前在 [`ui-theme::style`](../../../crates/ui-theme/src/style.rs)；
 随各 `ui-*` 模块替换，配方可以迁到对应 owner，但不复制 token 表。
 
 ## 配方层提供的
@@ -16,7 +16,7 @@
 | `ModernStyled::modern_secondary` | 次要信息：`SECONDARY` + `Muted` |
 | `ModernStyled::modern_pane` / `modern_inset` | 阅读面／嵌入面：实底 + 对应圆角 + 可收缩 |
 | `ModernStyled::modern_reading` | 阅读列：撑满宽度并保留横向 inset |
-| `action()` / `primary_action()` | 工具栏安静命令；显式主操作 |
+| `action()` | 工具栏安静命令；显式主操作用 `Accent` 角色自行组合，不单独提供配方 |
 | `row()` | 整宽控制行（导航行、设置项） |
 
 功能模块提供内容、稳定 ID、真实可用状态和回调。配方**不**拥有选择、草稿、
@@ -38,6 +38,12 @@ Tab／Status／Row。桌面与触屏只变密度和呈现。
 - `readonly` 与 `disabled` 是两种状态：disabled 不可点击、不参与无意义的焦点循环，
   readonly 仍可聚焦、可选择、可复制。
 - 焦点、选中、悬停是三种不同状态，不能合并成一种视觉。
+- 所有菜单项使用共享 `picker_option()` 配方：焦点用项内抬升底色，选中用安静底色、字重和勾选标记。
+  不绘制会被滚动视口裁掉左右两侧的外扩焦点边框；普通按钮的焦点环不受影响。
+- Panel 的 `+`／`…` 固定命令菜单按内容自然高度完整展开，不限制高度或产生内部滚动范围；
+  不为适配短窗口而压缩成滚动列表。Agent／Model 等数据选择菜单仍保留各自的有界滚动。
+- 品牌入口复用现有官方品牌素材；终端 Agent 图标由 `ui-terminal::view::agent_icon` 提供，
+  不混入统一描边的功能图标家族，不用通用机器人图标代替品牌。
 - 状态、选中与可操作性都不能**只靠颜色**表达。
 - 禁用态降低不透明度用 `state::DISABLED_OPACITY`，不改布局尺寸。
 

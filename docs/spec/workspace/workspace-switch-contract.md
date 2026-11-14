@@ -4,9 +4,9 @@
 
 > Navigation status: the pending selection revision below is a historical
 > checkpoint. Current ordinary selection retains workspace owners; follow
-> [current B3 disposition](../../plans/current-status.md#后端当前完成到哪里),
-> [App resident selection](../../../crates/ui-app/reference/app/navigation.rs) and
-> [Desktop retained selection](../../../apps/octarium-client/reference/app/startup/navigation.rs).
+> [current B3 disposition](../../plans/current-status.md#后端当前完成到哪里) and
+> [current Client boundary](../../../apps/octarium-client/src/nsh/README.md).
+> Legacy App/Desktop selection reference sources remain only in Git history.
 > The exact-release and host-binding sections retain their bounded scope;
 > ordinary selection and explicit close/rebind are separate routes. The original
 > proposal and verification wording below is preserved, not a fresh test result.

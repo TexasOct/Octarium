@@ -8,9 +8,10 @@
 [Modern 样式与响应式规范](docs/plans/11-06-nsh-ui-migration/design.md)。
 
 NSH 的公共取值由 [ui-theme/src/design.rs](crates/ui-theme/src/design.rs) 唯一维护，
-[原生样式适配](apps/octarium-client/src/nsh/ui/shell/style.rs)只映射这些角色并组合标准控件。
-下文涉及 Quiet、GPUI Kit、`MaterialTokens` 与旧组件构造器的具体规则，适用于尚未替换的
-GPUI 实现及显式临时回退；不据此给 NSH 再建一套 Quiet 皮肤，也不顺带重绘旧视图。
+[原生样式适配](crates/ui-theme/src/style.rs)只映射这些角色并组合标准控件。
+下文涉及 Quiet、GPUI Kit、`MaterialTokens` 与旧组件构造器的具体规则属于**历史**，
+只用于追溯 Git 中的 GPUI 实现；当前没有 GPUI 临时回退。
+不据此给 NSH 再建一套 Quiet 皮肤，也不顺带重绘旧视图。
 两者共用状态、身份、数据安全与可访问性原则，但不长期保留两套产品。
 
 本文定义产品规则，Rust token 和组件源码定义实际取值，
@@ -33,8 +34,7 @@ Octarium 是面向本地 Pi 会话的桌面工作区。会话阅读与输入是�
 
 NSH 框架层以官方 [Design Guides](https://nsh.dev/docs/design-guides) 与
 [Coding Guides](https://nsh.dev/docs/coding-guides)及锁定 revision 的源码为准。
-项目内的 [GPUI Kit Design Guides](.agents/skills/gpui-kit-design-guides/references/design-guides.md)
-与 [Coding Guides](.agents/skills/gpui-kit/references/coding-guides.md)仅约束尚未替换的 GPUI 实现。
+旧 GPUI Kit Design/Coding Guides 已不随仓库提供；它们只属于 Git 历史中的 GPUI 工作。
 开始 UI 工作前应阅读当前框架的对应规范，不将另一框架的组件 API 套到 NSH。用户的明确指令优先；
 发现文档与实现不一致时，应核对当前源码与测试并修正文档，不能把差异当作
 重新设计整个界面的理由。
@@ -47,13 +47,13 @@ NSH 框架层以官方 [Design Guides](https://nsh.dev/docs/design-guides) 与
 | --- | --- | --- |
 | Quiet 调色板与预设 | [quiet.rs](crates/ui-theme/src/quiet.rs) | 中立的 8 个预设与两套 27 role 取值；不在页面中另建颜色表 |
 | 主题应用 | 渲染适配层（GPUI 实现已移除） | 主题注册、模式切换与刷新属于渲染器；取值仍由 `quiet.rs` 提供 |
-| NSH 颜色角色、间距、圆角、文字、尺寸与断点 | [ui-theme/src/design.rs](crates/ui-theme/src/design.rs) | 无工具包依赖的 Modern 公共取值；feature 不另建 token 表 |
-| NSH 主题映射和重复控件配方 | [nsh/ui/shell/style.rs](apps/octarium-client/src/nsh/ui/shell/style.rs) | 返回标准 NSH 控件，不持有选择、草稿、命令或持久化状态 |
+| NSH 颜色角色、间距、圆角、文字、尺寸与断点 | [ui-theme/src/design.rs](crates/ui-theme/src/design.rs) | Modern 公共取值，字重使用 NSH `FontWeight`；feature 不另建 token 表 |
+| NSH 主题映射和重复控件配方 | [ui-theme/src/style.rs](crates/ui-theme/src/style.rs) | 返回标准 NSH 控件，不持有选择、草稿、命令或持久化状态 |
 | NSH 原生窗口材质 | [nsh/ui/shell/material.rs](apps/octarium-client/src/nsh/ui/shell/material.rs) | app-local BehindWindow、背景条件恢复、实时减少透明效果降级；不改前景 opacity 或偏好状态 |
 | 旧视图的间距、圆角、文字和尺寸 | [ui-theme/src/lib.rs](crates/ui-theme/src/lib.rs) | 中立数值（逻辑像素／rem 倍数），渲染适配层负责转成自身类型 |
 | 字体选择与阅读族替换 | [fonts.rs](crates/ui-theme/src/fonts.rs) | 偏好与继承留在 domain；本文件只保留 macOS 虚拟系统族的替换规则 |
 | 产品图标族 | [icons.rs](crates/ui-theme/src/icons.rs) 与 [resources/icons](crates/ui-theme/resources/icons) | 24 网格、1.65 描边的统一轮廓图标；名称、字节与网格断言，不持有渲染器 asset source |
-| 重复控件的样式 | [nsh/ui/shell/style.rs](apps/octarium-client/src/nsh/ui/shell/style.rs) | NSH adapter 返回标准控件；旧 `octarium-component` 控件包已删除 |
+| 重复控件的样式 | [ui-theme/src/style.rs](crates/ui-theme/src/style.rs) | NSH adapter 返回标准控件；旧 `octarium-component` 控件包已删除 |
 | 页面结构与响应式布局 | 各功能 crate 的视图 | 决定分栏、内容宽度、局部间距和滚动区域 |
 | 状态、命令与副作用 | 原有功能或服务所有者 | 不转移到样式 helper 中 |
 
@@ -94,15 +94,16 @@ NSH 材质只使用共享背景 alpha，文字、输入与控件保持实底；�
 Quiet 通过浅深两套不透明底色与细分隔线表达层级，不新增毛玻璃、装饰渐变或投影；
 modal scrim 可透明。Dock 关闭按钮可在 hover / 键盘聚焦时使用局部标题渐隐遮罩：
 短前缘从透明过渡到 raised 实底，`×` 下方完全遮住文字，不改变标签宽度、省略方式
-或关闭命中区；这不是透明表面或背景模糊。Kit 0.7 无公开换肤 seam 的内部阴影/动画例外见
-[样式指南](docs/spec/ui/ui-style-system.md#kit-07-boundaries)，不为消除它们 patch 依赖。
+或关闭命中区；这不是透明表面或背景模糊。Kit 0.7 的内部阴影／动画边界属于旧实现，
+相关记录见 [GPUI 控件归档](.archive/gpui-widget-kit/archive-note.md)，不作为当前 NSH 换肤规则。
 保留原有八个持久化 preset 的身份、primary 与 seed；不持久化 preview 的临时自定义
 accent。状态色独立于强调色。普通元信息保持普通文字，Badge 只用于有扫描价值的
 短状态、数量或分类；Alert 只用于需要当前任务注意的异常信息。
 
 ## 4. 间距、圆角、文字与尺寸
 
-以下是当前实现的参考刻度，实际取值与别名以
+以下是历史 Quiet 实现的参考刻度；当前 NSH 取值以
+[`ui-theme::design`](crates/ui-theme/src/design.rs) 为准。Quiet 取值与别名以
 [主题源码](crates/ui-theme/src/lib.rs)为准。页面通过 token 引用，不复制表中数值。
 
 | 系统 | 当前刻度或角色 | 使用规则 |
@@ -133,7 +134,7 @@ GPUI 中圆角父级不自动裁切子背景。裁切方案不得隐藏键盘焦
 ## 5. 组件约定
 
 高频控件的统一构造要求在 `octarium-component` 于 2026-11-09 删除后失效；
-现行入口是 NSH adapter（[`nsh/ui/shell/style.rs`](apps/octarium-client/src/nsh/ui/shell/style.rs)）。
+现行入口是 NSH adapter（[`ui-theme/src/style.rs`](crates/ui-theme/src/style.rs)）。
 下面按**语义角色**约定表现，不再绑定具体构造函数。
 
 | 角色 | 统一表现 | 调用方保留 |

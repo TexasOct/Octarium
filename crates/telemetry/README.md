@@ -18,14 +18,15 @@ sink and file layout belong to `octarium-logging`.
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
 | [src/lib.rs](src/lib.rs) | `EventSpec` statics for session, queue, activation and owner facts; `INVENTORY` is the completeness gate over them | [Logging sink](../logging/README.md) |
-| [src/lib.rs](src/lib.rs) | Request, service, start, delivered and attached contexts built from typed identities only | [Backend evidence](../backend/README.md#safe-instrumentation-candidate) |
+| [src/lib.rs](src/lib.rs) | Request, service, start, delivered and attached contexts built from typed identities only | [Service consumers](../service/README.md) |
 | [src/lib.rs](src/lib.rs) | `operation`, `command_failure`, `result_kind`, `reason` and `state` flatten typed outcomes into bounded strings | [API vocabulary](../api/README.md) |
 
 ## Rules
 
-`octarium-telemetry` must not depend on `octarium-backend`: the backend aliases it
-(`pub(crate) use octarium_telemetry as instrumentation;`) and keeps its
-`crate::instrumentation` spelling, so no call site renames. A new business event
+`octarium-telemetry` must not depend back on its service/session consumers.
+Consumers may alias it (`pub(crate) use octarium_telemetry as instrumentation;`)
+to keep their `crate::instrumentation` spelling; the former `octarium-backend`
+package is retired. A new business event
 must be declared here and added to `INVENTORY`; the inventory test fails until
 it is. Only typed identities, enum kind names and counters cross this seam:
 raw results, error formatting, prompts, paths and provider payloads never do.

@@ -14,11 +14,11 @@
 ## 当前代码入口
 
 - 前台选择与 retained navigation：[Client](../../../apps/octarium-client/README.md)；
-  迁移前的 GPUI 实现在 `apps/octarium-client/reference/app/startup/`。
-- 应用关闭与资源协调：[ui-app](../../../crates/ui-app/README.md)。
+  迁移前的 GPUI 实现仅保留在 Git 历史中。
+- 应用关闭与资源协调：[NSH App](../../../apps/octarium-client/src/nsh/README.md)；尚未挂载。
 - 中立持久化与写入：[Store](../../../crates/store/README.md)、[API](../../../crates/api/README.md)。
-- Dock 中立呈现：[ui-workspace](../../../crates/ui-workspace/README.md)；page identity、restore、close：
-  [ui-framework](../../../crates/ui-framework/README.md)。
+- Dock 呈现与 page identity、restore、close：尚未挂载；原 `ui-workspace`／`ui-framework` 已删除，
+  旧 GPUI 参考源码也已删除，历史边界见[账本](../../../.archive/nsh-client-ui-boundary/README.md)。
 
 本地 B3 结论见[当前状态](../../plans/current-status.md#后端当前完成到哪里)。
 远程能力仍在[计划目录](../../plans/README.md)。相应测试与命令见[验证入口](../../code-index/verification.md)。

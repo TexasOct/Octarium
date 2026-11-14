@@ -52,7 +52,7 @@ domain and user-facing policy in Backend/UI.
 | [history facade](src/history.rs), [wire](src/history/wire.rs), [entry](src/history/entry.rs) | Saved/get_entries wire records and conversion to neutral history entries | [History boundary](../../docs/spec/architecture/pi-rpc-gui-contract.md), [saved opening](../../docs/spec/sessions/saved-opening-history-contract.md) |
 | [history/index](src/history/index.rs), [saved](src/history/saved.rs), [saved/observation](src/history/saved/observation.rs) | Session discovery, read-only hydration, append/ancestry distinction and bounded saved observer index | [Saved opening](../../docs/spec/sessions/saved-opening-history-contract.md), [dormant observations](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [offline](src/offline.rs), [offline-settings.mjs](assets/offline-settings.mjs) | Session-free SDK catalog reader, model capabilities and recorded/default selection | [Read-only SDK settings](../../docs/spec/sessions/session-settings-contract.md#session-free-sdk-read-only-storage-contract) |
-| [runtime_resolution](src/runtime_resolution.rs) | Lazy shared Node/Pi identity and launch/helper commands | [Packaging prerequisites](../../docs/plans/desktop-distribution/packaging.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
+| [runtime](src/runtime.rs) | Lazy shared Node/Pi identity and launch/helper commands | [Packaging prerequisites](../../packaging/macos-release.md), [settings](../../docs/spec/sessions/session-settings-contract.md) |
 
 ## Tests and non-Rust resources
 
@@ -62,7 +62,7 @@ domain and user-facing policy in Backend/UI.
 | [protocol tests](src/protocol/tests.rs), [RPC tests](src/protocol/rpc/tests.rs), [subagent tests](src/protocol/subagents/tests.rs) | Wire/framing/normalization; additional decoder children are declared by their source owners |
 | [saved history tests](src/history/saved/tests.rs), [saved observer tests](src/history/saved/observation/tests.rs), [index tests](src/history/index/tests.rs) | Ancestry, selection, saved observation hydration and discovery |
 | [process supervisor tests](src/process/supervisor/tests.rs), [stderr retirement controls](src/process/supervisor/tests/stderr.rs), [bridge tests](src/process/liveness_bridge/tests.rs) | Rust process/generation/transport controls, no legacy app-stderr output, blocked-stderr lifecycle, and bridge lease behavior |
-| [offline tests](src/offline/tests.rs), [offline-settings.test.mjs](tests/node/offline-settings.test.mjs), [runtime resolution tests](src/runtime_resolution/tests.rs) | Rust-launched Node discovery regressions, selection and runtime resolution |
+| [offline tests](src/offline/tests.rs), [offline-settings.test.mjs](tests/node/offline-settings.test.mjs), [runtime resolution tests](src/runtime/tests.rs) | Rust-launched Node discovery regressions, selection and runtime resolution |
 | [liveness.test.mjs](tests/node/liveness.test.mjs), [subagents_bridge.test.mjs](tests/node/subagents_bridge.test.mjs), [observer-extension.test.mjs](tests/node/observer-extension.test.mjs) | Embedded public extensions, child persistence receipts, socket framing/backpressure and optional integration |
 | [get_entries fixture](tests/fixtures/pi_get_entries.json), [title fixture](tests/fixtures/pi-session-titles.json), [title oracle](tests/support/pi-session-titles-oracle.mjs) | Integration inputs and retained title-comparison helper |
 | [source layout controls](tests/node/source-layout.test.mjs), [installed controls](tests/node/installed/) | ESM/ownership/no-injection guards and explicit installed SDK/producer requirements |
@@ -150,7 +150,7 @@ formatting and combined gates.
 
 ## Related owners and status
 
-[Domain](../domain/README.md) owns normalized reducer values; [Backend](../backend/README.md) owns
+[Domain](../domain/README.md) owns normalized reducer values; [Service](../service/README.md) owns
 request custody, retained session admission and execution scheduling above the
 supervisor. Typed clients use [API](../api/README.md), rather than encoding Pi commands.
 Backend/UI production graphs exclude concrete adapters; Pi-specific dev fixtures
@@ -212,7 +212,7 @@ A stop result, accepted receipt or pin release alone supplies no such proof.
 [src/agent.rs](src/agent.rs) exports protocol/runtime/catalog mechanisms, not a
 product profile. The [daemon Pi product](../../apps/octarium-daemon/src/agents/pi.rs)
 owns identity, capabilities, cached availability, factory and registration.
-Reading those launch facts uses only `runtime_resolution::cached`; unprobed,
+Reading those launch facts uses only `runtime::cached`; unprobed,
 not-installed and incompatible are distinct. Registration/host construction
 never launches Node. Adapter test assembly is exposed only through the explicit
 `test-support` feature and is not production composition. Active subagent controls still require fresh command

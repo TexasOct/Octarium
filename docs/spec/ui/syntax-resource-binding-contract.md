@@ -2,15 +2,51 @@
 
 [UI contracts](README.md) · [Spec index](../README.md)
 
+## Current NSH boundary and interpretation
+
+The user clarified file presentation on 2026-11-12: syntax highlighting belongs
+to normal source reading/editing, not an optional rich-text or Code Preview.
+Only documents with a distinct rendered result, currently Markdown, offer a
+Source/Preview switch. See the adopted
+[file-presentation contract](file-presentation-contract.md).
+
+Current ownership is [ui-syntax](../../../crates/ui-syntax/README.md)
+(`SyntaxService`, `SyntaxBinding`, accepted resource registry, worker parsing and
+NSH highlighter), [ui-files](../../../crates/ui-files/README.md) (canonical
+buffers and source surface) and [ui-settings](../../../crates/ui-settings/README.md)
+(preferences and resource controls), composed by the
+[NSH App](../../../apps/octarium-client/src/nsh/README.md).
+The service/highlighter exists, but registration alone does not highlight the
+current plain multiline input. Per-document bindings, accepted theme use on the
+normal source surface and Settings resource actions remain tracked as
+[UI-FIL-02/06 and UI-SET-04](../../plans/11-06-nsh-ui-migration/ui-development-backlog.md#files).
+
+The following numbered sections retain the **historical GPUI adapter and test
+record**. `SyntaxResources`, `EditorSyntax`, Kit `EditorState`, AppView/Root,
+reply-gate APIs and the named old fixtures are not current NSH APIs or runnable
+acceptance instructions. The parser/version assertions there describe that
+checkpoint; consult current manifests and the lockfile for dependencies.
+Do not recreate removed adapters or mutate installed packages to satisfy them.
+
+Their framework-independent requirements remain binding: exact source/language,
+edit revision, incarnation and accepted grammar fences; worker-owned parsing;
+failed-resource retention; theme-only repaint without text replacement;
+canonical persisted IDs and shared-writer/durability rules. NSH acceptance must
+exercise those properties through current Files/Settings surfaces, including
+unknown-language fallback, stale replies, source identity, search/selection/undo,
+IME and real native focus. Historical passes do not certify this replacement.
+Current check entrypoints are the owner READMEs; headless controls are narrower
+than native task acceptance.
+
 ## 1. Scope / Trigger
 
 Apply when changing runtime `.sublime-syntax` / `.tmTheme` resources, Files
 highlighters, Source highlighting settings or persisted language/theme choices.
-UI owns Syntect 5.3.0 parsing and GPUI 0.7.0 adapters. Domain owns neutral IDs;
+At the historical checkpoint below, UI owned Syntect 5.3.0 parsing and GPUI 0.7.0 adapters. Domain owns neutral IDs;
 backend owns canonical admission and the activated shared preference writer.
 See [client persistence](../workspace/client-preference-persistence-contract.md) and
-[file admission](../architecture/pi-rpc-gui-contract.md). This contract describes implemented
-boundaries; it does not certify all task L1–L5 requirements.
+[file admission](../architecture/pi-rpc-gui-contract.md). The recorded adapter
+boundaries do not certify current NSH delivery or all task L1–L5 requirements.
 
 ## 2. Signatures
 

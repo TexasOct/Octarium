@@ -1,11 +1,12 @@
 # Octarium 预览
 
-浏览用的静态 HTML 原型，**不是**原生验收、行为契约或实现基线。
+浏览用的静态 HTML 原型。Modern 是 [DESIGN.md](../../DESIGN.md) 采用的当前视觉参考，
+**不是**原生验收或行为契约；演示交互不证明生产能力已经接入。
 
 | 入口 | 内容 |
 | --- | --- |
-| [index.html](index.html) | Quiet 工作区（正式 Quiet 入口） |
-| [modern.html](modern.html) | Modern 材质提案：紧凑标题栏、面板卡片、不透明／透明／背景模糊三档 |
+| [index.html](index.html) | 历史 Quiet 工作区，只读视觉参考 |
+| [modern.html](modern.html) | 当前 Modern 视觉参考：紧凑标题栏、面板卡片、不透明／透明／背景模糊三档；原生接入以 NSH README 为准 |
 | [modern-components.md](modern-components.md) | C01–C70 组件映射与验收边界 |
 | [task-planning.md](task-planning.md) | 规划与导入的事项模型、来源和边界 |
 
@@ -34,8 +35,9 @@ python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/previews
 
 背景是本地静态山景 SVG，不读桌面壁纸。材质只模拟整窗背景：模糊模式在窗口容器用
 `backdrop-filter`，不提供逐面板模糊或折射；「减少透明效果」在本页模拟为不透明降级。
-这是用户要求的预览专有例外，不修改 [DESIGN.md](../../DESIGN.md) 的生产实底契约，
-也不等于已接入原生透明窗口。历史依据见
+这不是原生材质的实现或验收证据。当前 app-local 材质适配与未完成项见
+[NSH 实现边界](../../apps/octarium-client/src/nsh/README.md)；不要把浏览器效果当作桌面 compositor 效果。
+旧 GPUI 可行性讨论属于历史，见
 [GPUI 材质调研](../plans/11-06-nsh-ui-migration/research/gpui-material-feasibility.md)。
 
 ## 文件

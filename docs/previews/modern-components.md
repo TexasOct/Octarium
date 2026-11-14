@@ -14,7 +14,7 @@
   有意不同；**○ 预览专有**＝生产中不存在，仅用于设计探索。
 
 采纳边界：[NSH 界面迁移与 Modern 响应式设计](../plans/11-06-nsh-ui-migration/README.md)；
-逐项复用见 [C01–C70 矩阵](../plans/11-06-nsh-ui-migration/component-reuse.md)，
+逐项复用见 [C01–C70 矩阵](../plans/11-06-nsh-ui-migration/design/component-reuse.md)，
 手机／平板布局见[响应式规范](../plans/11-06-nsh-ui-migration/design.md)。这些均为提案，不代表预览或原生已验收。
 规定**功能跟随现有实现，样式以本预览为主要参考**。预览新增的工作区平铺、
 场景 Dock、工作状态行不自动成为产品行为；Git 为未注册样式组件。

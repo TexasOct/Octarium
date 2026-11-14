@@ -13,11 +13,11 @@ facade, meaningful module groups, behavioral contracts and verification owners.
 | Task | Crate page | Responsibility |
 | --- | --- | --- |
 | Change a shared visual role, palette, font resolution or product icon family | [ui-theme](../../../crates/ui-theme/README.md) | Material identity, tokens, Quiet palette data, icon family and the reading-family rule |
-| Change repeated controls, fields or composer surfaces | [nsh/ui/shell/style.rs](../../../apps/octarium-client/src/nsh/ui/shell/style.rs) | The NSH adapter owns the live recipes; the retired widget kit (`octarium-component`) and composer skin were removed on 2026-11-09 |
-| Register a page, adapt dock snapshots or fence close requests | [ui-framework](../../../crates/ui-framework/README.md) | Retained page registry, live dock and normal Root/window hosting |
-| Change file navigation, canonical editor lifetime, save or preview | [ui-files](../../../crates/ui-files/README.md) | Lazy tree, retained buffers, policy ports and Files host adapter |
-| Change appearance, font, language or syntax-resource settings | [ui-settings](../../../crates/ui-settings/README.md) | Retained preference state, dialog controls and typed change sink |
-| Change grammar/theme resources or background highlighting | [ui-syntax](../../../crates/ui-syntax/README.md) | Validated resource registry, parsing and retained editor adapter |
+| Change repeated controls, fields or composer surfaces | [ui-theme/src/style.rs](../../../crates/ui-theme/src/style.rs) | The NSH adapter owns the live recipes; the retired widget kit (`octarium-component`) and composer skin were removed on 2026-11-09 |
+| Compose retained Modern Pane tabs, Settings sidebar/page or fenced terminal actions | [client NSH implementation](../../../apps/octarium-client/src/nsh/README.md) | `ui/app.rs`, `ui/dock/tabs.rs`, `ui/dock/pane.rs`; dock presentation stays separate from `window/closing.rs` receipt custody and `window/persistence.rs` restore; `ui-framework` was [retired](../../../.archive/nsh-client-ui-boundary/README.md) and its legacy GPUI reference sources have been removed (available in Git history) |
+| Change file navigation, canonical editor lifetime, save, preview or the Git pane | [ui-files](../../../crates/ui-files/README.md) | Tree actor, retained buffers, Git reader, their I/O seams and NSH panes; Wire adapters in client `ipc/` |
+| Change appearance, font, language or syntax-theme settings | [ui-settings](../../../crates/ui-settings/README.md) | Preference state, per-category custody, the coordinator worker and the Settings page |
+| Change grammar/theme resources or background highlighting | [ui-syntax](../../../crates/ui-syntax/README.md) | Validated resource registry, parsing, the syntax service and the NSH editor highlighter |
 | Change terminal rendering, input, launch settlement or retirement | [ui-terminal](../../../crates/ui-terminal/README.md) | Runtime-neutral terminal view and retained lifecycle |
 | Change literal/Markdown rendering, selection, Copy or preview anchors | [ui-text](../../../crates/ui-text/README.md) | Original-source rendering, retained text geometry and Markdown adapters |
 
@@ -29,16 +29,16 @@ ownership. Features keep commands and resource policy; shared widgets compose
 presentation. Framework host identities do not authorize backend operations.
 
 For visual work, start with [DESIGN.md](../../../DESIGN.md) and the
-[shared UI style system](../../spec/ui/ui-style-system.md). Follow the
-[GPUI Kit skill](../../../.agents/skills/gpui-kit/SKILL.md) for implementation and
-[design guides skill](../../../.agents/skills/gpui-kit-design-guides/SKILL.md) for
-layout, styling, interaction states and review. This index does not copy them.
+[shared UI style system](../../spec/ui/ui-style-system.md), then load the relevant
+[UI contract](../../spec/ui/README.md) and [NSH boundary](../../../apps/octarium-client/src/nsh/README.md).
+Former GPUI skills are not bundled; historical restoration is not a prerequisite
+for current layout, styling, interaction-state or review work.
 
 ## Verification and status
 
 The [root README](../../../README.md) is the command authority. Crate pages show
 scoped forms of its serial locked/offline checks and identify relevant test
-owners. Architecture tests live in `ui-framework`; native width targets live in
+owners. Architecture guards live in `apps/octarium-client/tests/architecture.rs`; native width targets live in
 `ui-theme`. Neither source navigation nor this documentation edit is a test run.
 
 Contracts are active behavioral references with their own bounded acceptance.

@@ -59,24 +59,21 @@ only navigation pages. The grouping is not an additional Cargo dependency rule.
 | [Client composition](desktop/README.md) | `octarium-client` | [Native UI, client-only state, headless IPC and remote workspace lifecycle](../../apps/octarium-client/README.md) |
 | Core | `octarium-wire` | [Typed daemon/client business DTOs and validation](../../crates/wire/README.md) |
 | Client UI implementation | `octarium-client` | [Default NSH entry, production transcript reader, draft/send and permission responses](../../apps/octarium-client/src/nsh/README.md); no GPUI rollback executable |
-| Desktop | `octarium-ui-app` | [Application ownership, startup, workspaces and shutdown](../../crates/ui-app/README.md) |
-| Desktop | `octarium-ui-shell` | [Shell slots, chrome, drawers and notices](../../crates/ui-shell/README.md) |
-| Desktop | `octarium-ui-workspace` | [Navigation, Dock hosting and layout restoration](../../crates/ui-workspace/README.md) |
 | [Conversation features](conversation/README.md) | `octarium-ui-message` | [Production transcript projection, source identities, grouping and prepared payloads](../../crates/ui-message/README.md) |
-| Conversation | `octarium-ui-sessions` | [Typed session client, composer, panels and close](../../crates/ui-sessions/README.md) |
+| Conversation | `octarium-ui-sessions` | [One SessionController per workspace: observation, permissions, drafts, queue and actions custody](../../crates/ui-sessions/README.md) |
 | Conversation | `octarium-ui-subagents` | [Browser, inspection, child history and exact control](../../crates/ui-subagents/README.md) |
 | [Shared UI and work surfaces](surfaces/README.md) | `octarium-ui-theme` | [Toolkit-free Modern tokens, Quiet palette data, fonts and icon family](../../crates/ui-theme/README.md) |
-| Surfaces | `octarium-ui-framework` | [Page registry, Dock and window hosting](../../crates/ui-framework/README.md) |
 | Surfaces | `octarium-ui-files` | [File tree, editor buffers, save and preview](../../crates/ui-files/README.md) |
 | Surfaces | `octarium-ui-settings` | [Appearance, locale, fonts and syntax settings](../../crates/ui-settings/README.md) |
-| Surfaces | `octarium-ui-syntax` | [Syntax resources and retained highlight adapter](../../crates/ui-syntax/README.md) |
+| Surfaces | `octarium-ui-syntax` | [Syntax resources, service and NSH highlighter](../../crates/ui-syntax/README.md) |
 | Surfaces | `octarium-ui-terminal` | [Terminal view, input and retained lifecycle](../../crates/ui-terminal/README.md) |
 | Surfaces | `octarium-ui-text` | [Literal text, Markdown, selection and Copy](../../crates/ui-text/README.md) |
 
 Package names come from each linked manifest. The executable's package is
 `octarium-client` and its binary is `octarium-ui`. The former widget kit
 (`octarium-component`), composer skin and `octarium-client-daemon-tests` were removed;
-GPUI views now live in each crate's `reference/` as migration input.
+legacy GPUI reference sources have also been removed and remain in Git history.
+Their removal does not establish NSH behavior parity.
 
 ## Route by task
 
@@ -88,14 +85,15 @@ GPUI views now live in each crate's `reference/` as migration input.
 | Change terminal agent hooks, extension or official mark | [Terminal agents](../../crates/terminal-agents/README.md) | [API observation model](../../crates/api/README.md), [Terminal UI](../../crates/ui-terminal/README.md) |
 | Decode Pi events or read saved history | [Pi](../../crates/pi/README.md) | [Domain projection](../../crates/domain/README.md), [Retained history](../../crates/sessions/README.md#module-routes) |
 | Change subagent tree, child transcript or steer behavior | [Subagents](../../crates/ui-subagents/README.md) | [Session inspection](../../crates/ui-sessions/README.md), [Retained inspection and history](../../crates/sessions/README.md#module-routes) |
-| Change transcript projection, native reading, Markdown, selection or scrolling | [Message projection](../../crates/ui-message/README.md) | [Native text/image rendering](../../crates/ui-text/README.md), [NSH reading adapter](../../apps/octarium-client/src/nsh/README.md); remaining child owners still require migration |
-| Change startup, workspace selection, persistence close or application shutdown | [Application](../../crates/ui-app/README.md) | [Daemon manager](../../crates/daemon-manager/README.md), [Client adapters](../../apps/octarium-client/README.md), [Daemon ownership](../../apps/octarium-daemon/README.md) |
-| Add a page or change Dock identity, snapshot or close fencing | [Framework](../../crates/ui-framework/README.md) | [Workspace](../../crates/ui-workspace/README.md), then the feature's host adapter |
-| Change shared UI appearance or repeated controls | [Theme](../../crates/ui-theme/README.md), [NSH style adapter](../../apps/octarium-client/src/nsh/ui/shell/style.rs) | [UI style system](../spec/ui/ui-style-system.md) and the affected consumer |
-| Change file/editor operations or syntax preferences | [Files](../../crates/ui-files/README.md) | [Syntax](../../crates/ui-syntax/README.md), [Settings](../../crates/ui-settings/README.md), [Store files and workspaces](../../crates/store/README.md) |
+| Change transcript projection, native reading, Markdown, selection or scrolling | [Message projection](../../crates/ui-message/README.md) | [Native text/image rendering](../../crates/ui-text/README.md), [NSH reading adapter](../../apps/octarium-client/src/nsh/README.md); canonical/live child reading is mounted, while browser/independent-child/steering gaps are tracked in the [UI backlog](../plans/11-06-nsh-ui-migration/ui-development-backlog.md#子代理) |
+| Change startup, workspace selection, persistence close or application shutdown | [NSH App](../../apps/octarium-client/src/nsh/README.md) | [Daemon manager](../../crates/daemon-manager/README.md), [Client adapters](../../apps/octarium-client/README.md), [Daemon ownership](../../apps/octarium-daemon/README.md) |
+| Add a page or change Dock identity, snapshot or close fencing | [NSH App](../../apps/octarium-client/src/nsh/README.md) | Dock close/restore is not mounted; see the [retired-owner ledger](../../.archive/nsh-client-ui-boundary/README.md) before adding a framework |
+| Change shared UI appearance or repeated controls | [Theme](../../crates/ui-theme/README.md), [NSH style adapter](../../crates/ui-theme/src/style.rs) | [UI style system](../spec/ui/ui-style-system.md) and the affected consumer |
+| Change file/editor operations or syntax preferences | [File presentation](../spec/ui/file-presentation-contract.md), [Files](../../crates/ui-files/README.md) | [Syntax](../../crates/ui-syntax/README.md), [Settings](../../crates/ui-settings/README.md), [Store files and workspaces](../../crates/store/README.md) |
 | Change terminal launch, input or retirement | [Terminal](../../crates/ui-terminal/README.md) | [Client terminal rendering](../../apps/octarium-client/README.md), [Daemon PTY ownership](../../apps/octarium-daemon/src/backend/pty.rs) |
+| Change binary terminal output / plan Windows and remote relay | [TTY implementation and plan](../plans/11-14-tty-binary-stream/README.md) | [Exact file manifest](../plans/11-14-tty-binary-stream/files.md), [platform prerequisites](../plans/11-14-tty-binary-stream/platforms.md); Unix implemented, Windows/remote pending |
 | Change localized copy or locale selection | [i18n](../../crates/i18n/README.md) | [Settings](../../crates/ui-settings/README.md), then the owning view |
-| Add shared test helpers or check architectural boundaries | [Test support](../../crates/test-support/README.md) | [Framework architecture tests](../../crates/ui-framework/README.md), [test organization](../spec/engineering/testing-guidelines.md) |
+| Add shared test helpers or check architectural boundaries | [Test support](../../crates/test-support/README.md) | [UI architecture guards](../../apps/octarium-client/tests/architecture.rs), [test organization](../spec/engineering/testing-guidelines.md) |
 | Change safe logging, retention, diagnostics or AI log analysis | [Logging](../../crates/logging/README.md) | [Archived integration record](../../.archive/unified-client-logging/implementation.md) and [acceptance scope](../../.archive/unified-client-logging/archive-note.md); application emitters are installed, logging-only acceptance does not certify whole-product/native gates |
 | Package or release the desktop app | [Client, daemon and supervisor executables](../../apps/octarium-client/README.md) | [macOS release setup](../../packaging/macos-release.md), `packaging/distribute.py` |
 
@@ -105,8 +103,8 @@ GPUI views now live in each crate's `reference/` as migration input.
 | --- | --- |
 | Ownership, dependency boundaries or public facades | [Directory structure](../spec/architecture/directory-structure.md), [UI module guidelines](../spec/ui/ui-module-guidelines.md); use manifests for current package counts |
 | Cross-layer changes or reuse decisions | [Engineering guides](../spec/engineering/README.md) |
-| GPUI state, API, architecture or implementation | [GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) |
-| Layout, styling, interaction states, interface copy or UI review | [Design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md), [project design](../../DESIGN.md), [UI style system](../spec/ui/ui-style-system.md) |
+| NSH state, API, architecture or implementation | [NSH implementation boundary](../../apps/octarium-client/src/nsh/README.md), [UI contracts](../spec/ui/README.md); former GPUI skills are not bundled |
+| Layout, styling, interaction states, interface copy or UI review | [Project design](../../DESIGN.md), [UI contracts](../spec/ui/README.md), [UI style system](../spec/ui/ui-style-system.md) |
 | Test placement, shared fixtures or acceptance evidence | [Test organization](../spec/engineering/testing-guidelines.md), [quality guidelines](../spec/engineering/quality-guidelines.md) |
 
 Contract pages can retain predecessor paths, source-bound receipts and open gates.

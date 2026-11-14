@@ -45,9 +45,10 @@ publishing, not after every edit. That page also owns release builds
 UI work targets NSH in `apps/octarium-client/src/nsh/`; read the
 [UI contracts](docs/spec/ui/README.md) and the
 [NSH implementation boundary](apps/octarium-client/src/nsh/README.md).
-For layout, styling, interaction states, or UI review, read the
-[design guides skill](.agents/skills/gpui-kit-design-guides/SKILL.md).
-The [GPUI Kit skill](.agents/skills/gpui-kit/SKILL.md) applies only to remaining
-GPUI sources under `reference/` or when restoring a disabled module: GPUI is out
-of the default build. See [skill provenance and project usage](.agents/skills/README.md)
-for versioning and how these upstream guides relate to Octarium contracts.
+For layout, styling, interaction states, or UI review, start with
+[project design](DESIGN.md) and load the relevant layout, controls or style
+contract from the UI index. Framework documentation and the locked NSH source
+are routed from the NSH README; do not apply GPUI APIs to NSH.
+The former repository-local GPUI skills and legacy `reference/` sources have
+been removed. Restoring GPUI from Git history is explicit historical work, not
+a prerequisite or fallback for current UI development.
