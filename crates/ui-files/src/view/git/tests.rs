@@ -1,0 +1,303 @@
+use std::{collections::HashMap, sync::Arc, time::SystemTime};
+
+use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
+use octarium_api::{BackendId, ServiceId, WorkspaceKey, git::*};
+use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceId};
+
+use super::*;
+use crate::browser::FilesView;
+
+mod authority;
+
+#[derive(Clone, PartialEq)]
+struct Model {
+    git: GitView,
+    files: FilesView,
+    blocked: bool,
+}
+impl FilesModel for Model {
+    fn request(&self) -> u64 {
+        1
+    }
+    fn connected(&self) -> bool {
+        true
+    }
+    fn selected(&self) -> Option<&WorkspaceKey> {
+        self.git.scope.as_ref().map(|s| &s.workspace)
+    }
+    fn files(&self) -> &FilesView {
+        &self.files
+    }
+    fn git(&self) -> &GitView {
+        &self.git
+    }
+}
+fn path(name: &str, index: GitChange, worktree: GitChange) -> GitPathStatus {
+    GitPathStatus {
+        path: GitPath::new(name.as_bytes().to_vec()).unwrap(),
+        original_path: None,
+        index,
+        worktree,
+        conflicted: false,
+        submodule: None,
+    }
+}
+fn model() -> Model {
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("git-view").unwrap(),
+        workspace: WorkspaceId::new(),
+    };
+    let repository = GitRepository {
+        common_directory: "/repo/.git".into(),
+        git_directory: "/repo/.git".into(),
+        worktree_root: "/repo".into(),
+        workspace_root: "/repo".into(),
+    };
+    let snapshot = GitSnapshot {
+        status: GitStatus {
+            head: GitHead {
+                branch: Some("main".into()),
+                oid: Some("abcdef123456".into()),
+                ..Default::default()
+            },
+            paths: vec![
+                path("src/b.rs", GitChange::Modified, GitChange::Modified),
+                path("src/a.rs", GitChange::Unchanged, GitChange::Untracked),
+                path("conflict.rs", GitChange::Unmerged, GitChange::Unmerged),
+            ],
+        },
+        ..Default::default()
+    };
+    Model {
+        git: GitView {
+            scope: Some(GitScope {
+                workspace: workspace.clone(),
+                request: 1,
+                incarnation: 1,
+            }),
+            generation: 7,
+            snapshot: Some(Arc::new(GitObservation {
+                workspace,
+                service: ServiceId {
+                    backend: BackendId::parse("git-view").unwrap(),
+                    epoch: 1,
+                },
+                repository,
+                revision: 1,
+                observed_at: SystemTime::UNIX_EPOCH,
+                value: snapshot,
+            })),
+            ..Default::default()
+        },
+        files: FilesView::default(),
+        blocked: false,
+    }
+}
+thread_local! {
+    static MODEL: RefCell<Option<Signal<Model>>> = const { RefCell::new(None) };
+    static COPY: RefCell<Option<Signal<Rc<RefCell<I18n>>>>> = const { RefCell::new(None) };
+    static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static INTENTS: RefCell<Vec<GitIntent>> = const { RefCell::new(Vec::new()) };
+}
+#[component]
+fn Fixture() -> impl IntoElement {
+    let model = signal(model());
+    MODEL.with(|slot| *slot.borrow_mut() = Some(model));
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    COPY.with(|slot| *slot.borrow_mut() = Some(copy));
+    let submit: Submit = Rc::new(|intent| {
+        INTENTS.with(|slot| slot.borrow_mut().push(intent));
+        Ok(())
+    });
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(git_panel_localized(
+            model,
+            submit,
+            computed(move || model.with(|m| m.blocked)),
+            computed(|| true),
+            copy.read_only(),
+        ))
+        .child(
+            style::action()
+                .label("Fixture step")
+                .on_press(|| {
+                    STEP.with(|slot| {
+                        if let Some(step) = slot.borrow_mut().take() {
+                            step();
+                        }
+                    })
+                })
+                .child(text("Fixture step")),
+        )
+}
+struct Mounted {
+    core: Core<ApproxTextEngine>,
+    labels: HashMap<NodeId, String>,
+    texts: HashMap<NodeId, String>,
+}
+impl Mounted {
+    fn new() -> Self {
+        INTENTS.with(|slot| slot.borrow_mut().clear());
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(800.0), Points(700.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<Fixture>(|| ()));
+        let mut ui = Self {
+            core,
+            labels: HashMap::new(),
+            texts: HashMap::new(),
+        };
+        ui.commit();
+        ui
+    }
+    fn commit(&mut self) {
+        if let Some(batch) = self.core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = props.accessibility.label {
+                            self.labels.insert(id, label.to_string());
+                        }
+                    }
+                    MountItem::AccessibilityLabel { id, label } => {
+                        if let Some(label) = label {
+                            self.labels.insert(id, label.to_string());
+                        } else {
+                            self.labels.remove(&id);
+                        }
+                    }
+                    MountItem::Text { id, text, .. } => {
+                        self.texts.insert(id, text.text.clone());
+                    }
+                    MountItem::Delete { id } => {
+                        self.labels.remove(&id);
+                        self.texts.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn target(&self, label: &str) -> NodeId {
+        *self
+            .labels
+            .iter()
+            .find(|(_, value)| value.as_str() == label)
+            .unwrap_or_else(|| panic!("missing label {label}"))
+            .0
+    }
+    fn press(&mut self, id: NodeId) {
+        let _ = self
+            .core
+            .component_event(id, EventKind::Press, &EventPayload::None);
+        self.commit();
+    }
+    fn update(&mut self, f: impl FnOnce() + 'static) {
+        STEP.with(|slot| *slot.borrow_mut() = Some(Box::new(f)));
+        self.press(self.target("Fixture step"));
+    }
+    fn has(&self, text: &str) -> bool {
+        self.texts.values().any(|value| value.contains(text))
+    }
+}
+#[test]
+fn groups_keep_index_and_disk_independent_and_conflicts_exclusive() {
+    let model = model();
+    let snapshot = &model.git.snapshot.unwrap().value.status;
+    let unstaged = status::rows(&snapshot.paths, status::Group::Unstaged);
+    assert_eq!(unstaged.len(), 2);
+    assert_eq!(unstaged[0].path.as_bytes(), b"src/a.rs");
+    assert_eq!(
+        status::rows(&snapshot.paths, status::Group::Staged).len(),
+        1
+    );
+    assert_eq!(
+        status::rows(&snapshot.paths, status::Group::Conflicts).len(),
+        1
+    );
+    assert_eq!(
+        status::path_parts(&unstaged[0].path),
+        ("src/".into(), "a.rs".into())
+    );
+}
+#[test]
+fn mounted_groups_refresh_pins_states_and_locale_are_reactive() {
+    let mut ui = Mounted::new();
+    for text in [
+        "Read only",
+        "main",
+        "abcdef12",
+        "Conflicts (1)",
+        "Unstaged (2)",
+        "Staged (1)",
+        "src/",
+        "a.rs",
+        "saved files",
+    ] {
+        assert!(ui.has(text), "{text}");
+    }
+    for label in ["Stage file", "Unstage file", "Commit…"] {
+        assert!(!ui.labels.values().any(|s| s == label));
+    }
+    let refresh = ui.target("Refresh Git status");
+    ui.press(refresh);
+    INTENTS.with(|slot| {
+        let intents = slot.borrow();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].generation, 7);
+        assert!(matches!(intents[0].action, GitAction::Observe));
+    });
+    ui.update(|| MODEL.with(|slot| slot.borrow().unwrap().update(|m| m.blocked = true)));
+    ui.press(refresh);
+    INTENTS.with(|slot| assert_eq!(slot.borrow().len(), 1));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.blocked = false;
+                m.git.loading = true;
+            })
+        })
+    });
+    assert!(ui.has("Reading Git status"));
+    ui.press(refresh);
+    INTENTS.with(|slot| assert_eq!(slot.borrow().len(), 1));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.loading = false;
+                m.git.error = Some("refresh failed".into());
+            })
+        })
+    });
+    assert!(ui.has("Status is out of date"));
+    ui.update(|| {
+        MODEL.with(|slot| {
+            slot.borrow().unwrap().update(|m| {
+                m.git.error = None;
+                Arc::make_mut(m.git.snapshot.as_mut().unwrap())
+                    .value
+                    .status
+                    .paths
+                    .clear();
+            })
+        })
+    });
+    assert!(ui.has("No Git changes"));
+    assert!(!ui.has("Staged (1)"));
+    ui.update(|| {
+        COPY.with(|slot| {
+            slot.borrow()
+                .unwrap()
+                .update(|i18n| i18n.borrow_mut().set_locale(SupportedLocale::ZhCn))
+        })
+    });
+    assert!(!ui.has("Read only"));
+}

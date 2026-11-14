@@ -23,17 +23,6 @@ pub enum FilesText {
     MonitoringUnavailable(String),
 }
 pub type FilesCopy = Rc<dyn Fn(FilesText) -> String>;
-pub fn english_copy() -> FilesCopy {
-    Rc::new(|text| {
-        let mut i18n = I18n::new(octarium_domain::settings::locale::SupportedLocale::EnUs);
-        translate(&mut i18n, text)
-    })
-}
-/// Copy bound to one resolved language. A renderer replaces its retained copy
-/// instead of rebuilding views.
-pub fn localized_copy(locale: octarium_domain::settings::locale::SupportedLocale) -> FilesCopy {
-    Rc::new(move |text| translate(&mut I18n::new(locale), text))
-}
 pub fn translate(i18n: &mut I18n, text: FilesText) -> String {
     use FilesText as F;
     let (id, args): (MessageId, Vec<(&'static str, UiValue)>) = match text {

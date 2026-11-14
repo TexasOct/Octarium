@@ -1,17 +1,22 @@
-//! Toolkit-neutral Files behaviour.
+//! The Files feature: workspace tree, canonical file editor, read-only Git and
+//! their NSH views.
 //!
-//! The crate owns what a Files surface *decides*, not how it paints: the tree
-//! model and its projection, the workspace/directory ports, the git port, the
-//! file policy and draft protocol in [`client`], and localized tree copy in
-//! [`copy`]. No renderer type, no widget, no panel registry. The retired GPUI
-//! surface (navigator view, editor, preview, git diff/details, panel and its
-//! save wiring) was deleted with the renderer; invariants that must survive are
-//! recorded in the migration records and the crate README.
-pub mod client;
+//! [`navigator`] is the tree model and its projection; [`browser`] is the
+//! directory actor over the injected [`WorkspaceService`] and its
+//! [`DirectoryWatch`]. [`editor`] owns retained canonical buffers, each with one
+//! `store::FileResource`, and runs source I/O through
+//! [`editor::source::SourceFiles`] and draft recovery through the existing
+//! `FilesClientPersistence`. [`git`] is the read-only Git reader over the
+//! [`git::port::GitService`] seam. [`view`] holds the NSH panes. Remote/Wire
+//! encoding stays in the client's IPC adapters; nothing here names a transport.
+//! Localized tree copy is [`copy`].
+pub mod browser;
 pub mod copy;
+pub mod editor;
 pub mod git;
 pub mod navigator;
 pub mod ports;
+pub mod view;
 
 pub use navigator::{
     model::{

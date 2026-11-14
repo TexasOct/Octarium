@@ -1,0 +1,868 @@
+//! Retained workspace file editors, independent of session selection. The actor
+//! owns canonical buffers and FileResource; transport/draft IO runs separately.
+//!
+//! Source I/O comes through [`source::SourceFiles`], which the client adapts
+//! its acquired workspace lane to; draft recovery and the ordered draft writer
+//! use the existing `FilesClientPersistence` directly.
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    thread,
+    time::Duration,
+};
+
+use octarium_api::WorkspaceKey;
+use octarium_domain::workspace::WorkspaceFileId;
+use octarium_store::persistence::FilesClientPersistence;
+
+use crate::browser::FilesScope;
+
+mod access;
+mod closing;
+mod document;
+mod navigation;
+use closing::TrackedClose;
+pub use closing::{CloseStatus, FileClose};
+use navigation::{ActivationState, PreparedOpen, TicketState};
+pub use navigation::{ActivationTicket, OpenReceipt, OpenTicket, OpenedFile};
+pub mod source;
+
+use document::Document;
+pub use document::DocumentView;
+use octarium_sync::PoisonExt;
+use source::SourceFiles;
+
+type Execute = Arc<dyn Fn(access::Operation) -> Result<access::Reply, String> + Send + Sync>;
+
+#[derive(Clone, Default, PartialEq)]
+pub struct EditorView {
+    pub scope: Option<FilesScope>,
+    pub documents: Vec<DocumentView>,
+    pub active: Option<WorkspaceFileId>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorAction {
+    Activate,
+    Save,
+    CheckDisk,
+    Close,
+    SaveAndClose,
+    DiscardAndClose,
+    CancelClose,
+    ReloadConflict,
+    OverwriteConflict,
+    Recreate,
+    RetryLoad,
+}
+
+pub struct EditorIntent {
+    pub scope: FilesScope,
+    pub file: WorkspaceFileId,
+    pub incarnation: u64,
+    pub action: EditorAction,
+}
+
+struct Edit {
+    file: WorkspaceFileId,
+    incarnation: u64,
+    revision: u64,
+    text: String,
+}
+
+enum Command {
+    Attach(FilesScope, Execute),
+    Detach,
+    Open(FilesScope, WorkspaceFileId),
+    Prepare(PreparedOpen),
+    Activate(EditorIntent, ActivationState),
+    Action(EditorIntent),
+    Close(EditorIntent, FileClose),
+    CloseDecision(FileClose, EditorAction),
+    CloseRetained(WorkspaceFileId, u64, FileClose),
+}
+
+struct Shared {
+    workspace: WorkspaceKey,
+    authority: Arc<AtomicU64>,
+    commands: SyncSender<Command>,
+    edits: Arc<Mutex<HashMap<WorkspaceFileId, Edit>>>,
+    view: Mutex<EditorView>,
+    sequence: AtomicU64,
+    open_sequence: AtomicU64,
+}
+
+#[derive(Clone)]
+pub struct Editor(Arc<Shared>);
+impl PartialEq for Editor {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for Editor {}
+impl std::hash::Hash for Editor {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&Arc::as_ptr(&self.0), state);
+    }
+}
+
+impl Editor {
+    /// Start one workspace's editor. `source` is this observation's source I/O;
+    /// `authority` is the connection's request fence every command checks.
+    pub fn start(
+        scope: FilesScope,
+        source: Arc<dyn SourceFiles>,
+        drafts: Arc<dyn FilesClientPersistence>,
+        authority: Arc<AtomicU64>,
+    ) -> Result<Self, String> {
+        Self::spawn(scope, access::execute(source), drafts, authority)
+    }
+
+    fn spawn(
+        scope: FilesScope,
+        execute: Execute,
+        drafts: Arc<dyn FilesClientPersistence>,
+        authority: Arc<AtomicU64>,
+    ) -> Result<Self, String> {
+        let (commands, receiver) = mpsc::sync_channel(16);
+        let shared = Arc::new(Shared {
+            workspace: scope.workspace.clone(),
+            authority: authority.clone(),
+            commands,
+            edits: Arc::new(Mutex::new(HashMap::new())),
+            view: Mutex::new(EditorView::default()),
+            sequence: AtomicU64::new(0),
+            open_sequence: AtomicU64::new(0),
+        });
+        let weak = Arc::downgrade(&shared);
+        let final_edits = shared.edits.clone();
+        thread::Builder::new()
+            .name("octarium-workspace-editor".into())
+            .spawn(move || {
+                let (results, outcomes) = mpsc::channel();
+                let mut actor = Actor {
+                    retained_scope: scope.clone(),
+                    scope: Some(scope),
+                    authority,
+                    execute,
+                    drafts,
+                    documents: Vec::new(),
+                    selection_eligible: HashSet::new(),
+                    active: None,
+                    error: None,
+                    sequence: 0,
+                    pending_opens: HashMap::new(),
+                    prepared: HashMap::new(),
+                    activation_results: Vec::new(),
+                    preparation_results: Vec::new(),
+                    closes: Vec::new(),
+                    results,
+                };
+                // Restore client-owned buffers even if their source was deleted;
+                // no file-tree click or session selection is needed after restart.
+                if let Some(scope) = actor.scope.clone() {
+                    match actor.drafts.load_workspace(&scope.workspace) {
+                        Ok((drafts, warnings)) => {
+                            if !warnings.is_empty() {
+                                actor.error = Some(warnings.join("\n"));
+                            }
+                            for draft in drafts {
+                                if actor
+                                    .documents
+                                    .iter()
+                                    .any(|document| document.file == draft.file_id)
+                                {
+                                    continue;
+                                }
+                                actor.sequence += 1;
+                                match Document::new(
+                                    scope.workspace.clone(),
+                                    draft.file_id.clone(),
+                                    actor.sequence,
+                                    actor.drafts.clone(),
+                                ) {
+                                    Ok(mut document) => {
+                                        document.outcome(Ok(access::Reply::Restored(0, draft)));
+                                        if actor.active.is_none() {
+                                            actor.active = Some(document.file.clone());
+                                        }
+                                        actor.selection_eligible.insert(document.incarnation);
+                                        actor.documents.push(document);
+                                    }
+                                    Err(error) => actor.error = Some(error),
+                                }
+                            }
+                        }
+                        Err(error) => actor.error = Some(error.to_string()),
+                    }
+                }
+                loop {
+                    let command = match receiver.recv_timeout(Duration::from_millis(16)) {
+                        Ok(command) => Some(command),
+                        Err(mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                    };
+                    let shared = weak.upgrade();
+                    // Edit admission and document retirement share this lock.
+                    // Every admitted edit is applied before a close receipt can
+                    // remove its incarnation and publish the replacement view.
+                    let mut edits = final_edits.lock_or_recover();
+                    actor.apply_edits(&mut edits);
+                    if let Some(command) = command {
+                        actor.command(command);
+                    }
+                    while let Ok(outcome) = outcomes.try_recv() {
+                        actor.outcome(outcome);
+                    }
+                    for document in &mut actor.documents {
+                        document.tick();
+                    }
+                    actor.remove_closed();
+                    if let Some(shared) = shared {
+                        *shared.view.lock_or_recover() = actor.view();
+                        for (pending, value) in actor.preparation_results.drain(..) {
+                            pending.complete(value);
+                        }
+                        for (result, value) in actor.activation_results.drain(..) {
+                            *result.lock_or_recover() = Some(value);
+                        }
+                    } else {
+                        while let Ok(command) = receiver.try_recv() {
+                            actor.command(command);
+                        }
+                        actor.apply_edits(&mut edits);
+                        break;
+                    }
+                }
+                actor.fail_prepared("Editor stopped");
+                for (pending, value) in actor.preparation_results.drain(..) {
+                    pending.complete(value);
+                }
+                for (result, value) in actor.activation_results.drain(..) {
+                    *result.lock_or_recover() = Some(value);
+                }
+                // Losing the frontend never cancels an admitted source write or
+                // loses edits made during it. Finish observing the original write,
+                // then capture its latest buffer for the ordered draft writer.
+                while actor.documents.iter().any(Document::saving) {
+                    match outcomes.recv_timeout(Duration::from_millis(100)) {
+                        Ok(outcome) => actor.outcome(outcome),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+                for document in &mut actor.documents {
+                    document.persist();
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self(shared))
+    }
+
+    /// Re-attach retained buffers to a new observation's source I/O.
+    pub fn attach(&self, scope: FilesScope, source: Arc<dyn SourceFiles>) -> Result<(), String> {
+        self.send(Command::Attach(scope, access::execute(source)))
+    }
+    pub fn detach(&self) {
+        let _ = self.send(Command::Detach);
+    }
+    pub fn open(&self, scope: FilesScope, file: WorkspaceFileId) -> Result<(), String> {
+        self.send(Command::Open(scope, file))
+    }
+    /// Resolve/load without activating. The unique ticket is the only receipt
+    /// owner; dropping it abandons navigation, not shared document custody.
+    pub fn prepare_open(
+        &self,
+        scope: FilesScope,
+        file: WorkspaceFileId,
+    ) -> Result<OpenTicket, String> {
+        let token = self
+            .0
+            .open_sequence
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1))
+            .map_err(|_| "Editor open token exhausted".to_owned())?
+            + 1;
+        let state = Arc::new(Mutex::new(TicketState {
+            alive: true,
+            receipt: None,
+        }));
+        self.send(Command::Prepare(PreparedOpen {
+            token,
+            scope: scope.clone(),
+            requested: file.clone(),
+            state: Arc::downgrade(&state),
+        }))?;
+        Ok(OpenTicket {
+            token,
+            scope,
+            requested: file,
+            state,
+        })
+    }
+    /// Exact actor acknowledgement for a navigation reservation. Mailbox
+    /// admission alone is never presented as completed activation.
+    pub fn activate_observed(&self, intent: EditorIntent) -> Result<ActivationTicket, String> {
+        if intent.action != EditorAction::Activate {
+            return Err("Expected activation intent".into());
+        }
+        let result = Arc::new(Mutex::new(None));
+        self.send(Command::Activate(intent, result.clone()))?;
+        Ok(ActivationTicket(result))
+    }
+    pub fn submit(&self, intent: EditorIntent) -> Result<(), String> {
+        self.send(Command::Action(intent))
+    }
+    /// Admission is not completion. The returned receipt is updated only by the
+    /// document owner, including after workspace observation detaches.
+    pub fn close(&self, mut intent: EditorIntent) -> Result<FileClose, String> {
+        intent.action = EditorAction::Close;
+        let receipt = FileClose(Arc::new(Mutex::new(CloseStatus::Pending)));
+        self.send(Command::Close(intent, receipt.clone()))?;
+        Ok(receipt)
+    }
+    /// Close an exact retained buffer, including one parked by navigation.
+    pub fn close_retained(
+        &self,
+        file: WorkspaceFileId,
+        incarnation: u64,
+    ) -> Result<FileClose, String> {
+        let receipt = FileClose(Arc::new(Mutex::new(CloseStatus::Pending)));
+        self.send(Command::CloseRetained(file, incarnation, receipt.clone()))?;
+        Ok(receipt)
+    }
+    fn send(&self, command: Command) -> Result<(), String> {
+        let scope = match &command {
+            Command::Attach(scope, _) | Command::Open(scope, _) => Some(scope),
+            Command::Action(intent) | Command::Activate(intent, _) | Command::Close(intent, _) => {
+                Some(&intent.scope)
+            }
+            Command::Prepare(intent) => Some(&intent.scope),
+            Command::Detach | Command::CloseDecision(..) | Command::CloseRetained(..) => None,
+        };
+        if scope.is_some_and(|scope| {
+            scope.workspace != self.0.workspace
+                || scope.request != self.0.authority.load(Ordering::Acquire)
+        }) {
+            return Err("Workspace observation changed; use the current editor".into());
+        }
+        self.0
+            .commands
+            .try_send(command)
+            .map_err(|e| format!("Editor action not admitted: {e}"))
+    }
+    pub fn edit(
+        &self,
+        file: WorkspaceFileId,
+        incarnation: u64,
+        text: String,
+    ) -> Result<u64, String> {
+        let mut edits = self
+            .0
+            .edits
+            .lock()
+            .map_err(|_| "Editor mailbox unavailable")?;
+        if !self
+            .0
+            .view
+            .lock()
+            .map_err(|_| "Editor view unavailable")?
+            .documents
+            .iter()
+            .any(|document| document.file == file && document.incarnation == incarnation)
+        {
+            return Err("This editor was closed; reopen the file before applying this text".into());
+        }
+        let revision = self.0.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+        edits.insert(
+            file.clone(),
+            Edit {
+                file,
+                incarnation,
+                revision,
+                text,
+            },
+        );
+        Ok(revision)
+    }
+    pub fn view(&self) -> EditorView {
+        self.0.view.lock_or_recover().clone()
+    }
+    pub fn workspace(&self) -> &WorkspaceKey {
+        &self.0.workspace
+    }
+}
+
+struct Outcome {
+    file: WorkspaceFileId,
+    incarnation: u64,
+    scope: FilesScope,
+    result: Result<access::Reply, String>,
+}
+
+struct Actor {
+    scope: Option<FilesScope>,
+    retained_scope: FilesScope,
+    authority: Arc<AtomicU64>,
+    execute: Execute,
+    drafts: Arc<dyn FilesClientPersistence>,
+    documents: Vec<Document>,
+    // Prepared buffers retain custody but gain fallback eligibility only after
+    // explicit activation. Incarnation keys cannot admit a later reopened file.
+    selection_eligible: HashSet<u64>,
+    active: Option<WorkspaceFileId>,
+    error: Option<String>,
+    sequence: u64,
+    pending_opens: HashMap<WorkspaceFileId, u64>,
+    prepared: HashMap<u64, PreparedOpen>,
+    activation_results: Vec<(ActivationState, Result<(), String>)>,
+    preparation_results: Vec<(PreparedOpen, Result<OpenedFile, String>)>,
+    closes: Vec<TrackedClose>,
+    results: mpsc::Sender<Outcome>,
+}
+
+impl Actor {
+    fn begin_close(
+        &mut self,
+        scope: FilesScope,
+        file: WorkspaceFileId,
+        incarnation: u64,
+        receipt: FileClose,
+    ) {
+        if self
+            .closes
+            .iter()
+            .any(|c| c.file == file && c.incarnation == incarnation)
+        {
+            receipt.set(CloseStatus::Failed(
+                "A close is already pending for this file".into(),
+            ));
+            return;
+        }
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|d| d.file == file && d.incarnation == incarnation)
+        else {
+            receipt.set(CloseStatus::Failed("File incarnation changed".into()));
+            return;
+        };
+        self.closes.push(TrackedClose {
+            file: file.clone(),
+            incarnation,
+            scope: scope.clone(),
+            execute: self.execute.clone(),
+            receipt,
+            decision_submitted: false,
+        });
+        if let Some(operation) = self.documents[index].action(EditorAction::Close) {
+            self.run(scope, file, incarnation, operation);
+        }
+    }
+    fn apply_edits(&mut self, edits: &mut HashMap<WorkspaceFileId, Edit>) {
+        for (_, edit) in edits.drain() {
+            if let Some(document) = self.documents.iter_mut().find(|document| {
+                document.file == edit.file && document.incarnation == edit.incarnation
+            }) {
+                document.edit(edit.text, edit.revision);
+            }
+        }
+    }
+    fn command(&mut self, command: Command) {
+        self.prepared
+            .retain(|_, pending| pending.state.strong_count() > 0);
+        match command {
+            Command::CloseRetained(file, incarnation, receipt) => {
+                self.begin_close(self.retained_scope.clone(), file, incarnation, receipt);
+            }
+            Command::Close(intent, receipt) => {
+                if self.scope.as_ref() != Some(&intent.scope)
+                    || self.authority.load(Ordering::Acquire) != intent.scope.request
+                    || self
+                        .closes
+                        .iter()
+                        .any(|c| c.file == intent.file && c.incarnation == intent.incarnation)
+                {
+                    receipt.set(CloseStatus::Failed(
+                        "File observation changed or a close is already pending".into(),
+                    ));
+                    return;
+                }
+                let Some(index) = self
+                    .documents
+                    .iter()
+                    .position(|d| d.file == intent.file && d.incarnation == intent.incarnation)
+                else {
+                    receipt.set(CloseStatus::Failed("File incarnation changed".into()));
+                    return;
+                };
+                self.closes.push(TrackedClose {
+                    file: intent.file.clone(),
+                    incarnation: intent.incarnation,
+                    scope: intent.scope.clone(),
+                    execute: self.execute.clone(),
+                    receipt,
+                    decision_submitted: false,
+                });
+                if let Some(operation) = self.documents[index].action(EditorAction::Close) {
+                    self.run(intent.scope, intent.file, intent.incarnation, operation);
+                }
+            }
+            Command::CloseDecision(receipt, action) => {
+                let Some(close) = self
+                    .closes
+                    .iter_mut()
+                    .find(|c| Arc::ptr_eq(&c.receipt.0, &receipt.0))
+                else {
+                    return;
+                };
+                close.decision_submitted = true;
+                let (scope, file, incarnation) =
+                    (close.scope.clone(), close.file.clone(), close.incarnation);
+                let Some(document) = self
+                    .documents
+                    .iter_mut()
+                    .find(|d| d.file == file && d.incarnation == incarnation)
+                else {
+                    return;
+                };
+                let operation = document.action(action);
+                if let Some(operation) = operation {
+                    self.run(scope, file, incarnation, operation);
+                }
+                if action == EditorAction::CancelClose {
+                    receipt.set(CloseStatus::Cancelled);
+                    self.closes
+                        .retain(|c| !Arc::ptr_eq(&c.receipt.0, &receipt.0));
+                }
+            }
+            Command::Attach(scope, execute)
+                if self.authority.load(Ordering::Acquire) == scope.request =>
+            {
+                self.pending_opens.clear();
+                self.fail_prepared("Workspace observation changed");
+                self.retained_scope = scope.clone();
+                self.scope = Some(scope);
+                self.execute = execute;
+                self.error = None;
+            }
+            Command::Detach => {
+                self.scope = None;
+                self.pending_opens.clear();
+                self.fail_prepared("Editor detached");
+            }
+            Command::Open(scope, file)
+                if self.scope.as_ref() == Some(&scope)
+                    && self.authority.load(Ordering::Acquire) == scope.request =>
+            {
+                if self.pending_opens.contains_key(&file) {
+                    return;
+                }
+                self.sequence += 1;
+                self.pending_opens.insert(file.clone(), self.sequence);
+                self.run(
+                    scope,
+                    file.clone(),
+                    self.sequence,
+                    access::Operation::Resolve(file),
+                );
+            }
+            Command::Prepare(pending) => {
+                if self.scope.as_ref() != Some(&pending.scope)
+                    || self.authority.load(Ordering::Acquire) != pending.scope.request
+                {
+                    pending.complete(Err("Workspace observation changed".into()));
+                    return;
+                }
+                let Some(sequence) = self.sequence.checked_add(1) else {
+                    pending.complete(Err("Editor operation sequence exhausted".into()));
+                    return;
+                };
+                self.sequence = sequence;
+                self.run(
+                    pending.scope.clone(),
+                    pending.requested.clone(),
+                    sequence,
+                    access::Operation::Resolve(pending.requested.clone()),
+                );
+                self.prepared.insert(sequence, pending);
+            }
+            Command::Activate(intent, result) => {
+                let accepted = self.scope.as_ref() == Some(&intent.scope)
+                    && self.authority.load(Ordering::Acquire) == intent.scope.request
+                    && self
+                        .documents
+                        .iter()
+                        .any(|d| d.file == intent.file && d.incarnation == intent.incarnation);
+                if accepted {
+                    self.selection_eligible.insert(intent.incarnation);
+                    self.active = Some(intent.file);
+                }
+                // Publish acknowledgement only after the corresponding view.
+                self.activation_results.push((
+                    result,
+                    if accepted {
+                        Ok(())
+                    } else {
+                        Err("Editor activation identity changed".into())
+                    },
+                ));
+            }
+            Command::Action(intent)
+                if self.scope.as_ref() == Some(&intent.scope)
+                    && self.authority.load(Ordering::Acquire) == intent.scope.request =>
+            {
+                if intent.action == EditorAction::Activate {
+                    if self.documents.iter().any(|document| {
+                        document.file == intent.file && document.incarnation == intent.incarnation
+                    }) {
+                        self.selection_eligible.insert(intent.incarnation);
+                        self.active = Some(intent.file);
+                    }
+                    return;
+                }
+                let Some(index) = self.documents.iter().position(|document| {
+                    document.file == intent.file && document.incarnation == intent.incarnation
+                }) else {
+                    return;
+                };
+                let operation = self.documents[index].action(intent.action);
+                if let Some(operation) = operation {
+                    self.run(
+                        intent.scope,
+                        intent.file,
+                        self.documents[index].incarnation,
+                        operation,
+                    );
+                }
+                self.remove_closed();
+            }
+            _ => {}
+        }
+    }
+    fn run(
+        &self,
+        scope: FilesScope,
+        file: WorkspaceFileId,
+        incarnation: u64,
+        operation: access::Operation,
+    ) {
+        let execute = self
+            .closes
+            .iter()
+            .find(|c| c.file == file && c.incarnation == incarnation)
+            .map(|c| c.execute.clone())
+            .unwrap_or_else(|| self.execute.clone());
+        let send = self.results.clone();
+        // An admitted write is run exactly once, including if observation moves.
+        // Its result belongs to the retained document, never a reopened tab.
+        let fallback = operation.failed("Unable to start file IO worker".into());
+        let failed_file = file.clone();
+        let failed_scope = scope.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("octarium-editor-io".into())
+            .spawn(move || {
+                let result = execute(operation);
+                let _ = send.send(Outcome {
+                    file,
+                    incarnation,
+                    scope,
+                    result,
+                });
+            })
+        {
+            let _ = self.results.send(Outcome {
+                file: failed_file,
+                incarnation,
+                scope: failed_scope,
+                result: fallback.map(Ok).unwrap_or_else(|| Err(error.to_string())),
+            });
+        }
+    }
+    fn fail_prepared(&mut self, error: &str) {
+        for (_, pending) in self.prepared.drain() {
+            pending.complete(Err(error.to_owned()));
+        }
+    }
+    fn outcome(&mut self, outcome: Outcome) {
+        if let Some(pending) = self.prepared.remove(&outcome.incarnation) {
+            if outcome.file != pending.requested
+                || outcome.scope != pending.scope
+                || self.scope.as_ref() != Some(&pending.scope)
+                || self.authority.load(Ordering::Acquire) != pending.scope.request
+            {
+                pending.complete(Err("Workspace observation changed".into()));
+                return;
+            }
+            let result = match outcome.result {
+                Ok(access::Reply::Resolved(canonical)) => {
+                    self.prepare_document(&outcome.scope, canonical)
+                }
+                Ok(_) => Err("Unexpected file resolution response".into()),
+                Err(error) => Err(error),
+            };
+            // The receipt must never race ahead of its observed document.
+            self.preparation_results.push((pending, result));
+            return;
+        }
+        if self.pending_opens.get(&outcome.file) == Some(&outcome.incarnation) {
+            self.pending_opens.remove(&outcome.file);
+            if self.scope.as_ref() != Some(&outcome.scope)
+                || self.authority.load(Ordering::Acquire) != outcome.scope.request
+            {
+                return;
+            }
+            match outcome.result {
+                Ok(access::Reply::Resolved(canonical)) => {
+                    if let Some(document) = self
+                        .documents
+                        .iter()
+                        .find(|document| document.file == canonical)
+                    {
+                        self.selection_eligible.insert(document.incarnation);
+                        self.active = Some(canonical);
+                        return;
+                    }
+                    self.sequence += 1;
+                    let mut document = match Document::new(
+                        outcome.scope.workspace.clone(),
+                        canonical.clone(),
+                        self.sequence,
+                        self.drafts.clone(),
+                    ) {
+                        Ok(document) => document,
+                        Err(error) => {
+                            self.error = Some(error);
+                            return;
+                        }
+                    };
+                    let load = document.load();
+                    let incarnation = document.incarnation;
+                    self.selection_eligible.insert(incarnation);
+                    self.active = Some(canonical.clone());
+                    self.documents.push(document);
+                    if let Some(load) = load {
+                        self.run(outcome.scope, canonical, incarnation, load);
+                    }
+                }
+                Ok(_) => self.error = Some("Unexpected file resolution response".into()),
+                Err(error) => self.error = Some(error),
+            }
+            return;
+        }
+        let Some(index) = self.documents.iter().position(|document| {
+            document.file == outcome.file && document.incarnation == outcome.incarnation
+        }) else {
+            return;
+        };
+        if matches!(&outcome.result, Ok(access::Reply::Stat(..)))
+            && (self.scope.as_ref() != Some(&outcome.scope)
+                || self.authority.load(Ordering::Acquire) != outcome.scope.request)
+        {
+            return;
+        }
+        if let Some(next) = self.documents[index].outcome(outcome.result) {
+            self.run(outcome.scope, outcome.file, outcome.incarnation, next);
+        }
+        self.remove_closed();
+    }
+    fn prepare_document(
+        &mut self,
+        scope: &FilesScope,
+        file: WorkspaceFileId,
+    ) -> Result<OpenedFile, String> {
+        if let Some(document) = self.documents.iter().find(|d| d.file == file) {
+            return Ok(OpenedFile {
+                file,
+                incarnation: document.incarnation,
+            });
+        }
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or("Editor document sequence exhausted")?;
+        let mut document = Document::new(
+            scope.workspace.clone(),
+            file.clone(),
+            self.sequence,
+            self.drafts.clone(),
+        )?;
+        let load = document.load();
+        let incarnation = document.incarnation;
+        self.documents.push(document);
+        if let Some(load) = load {
+            self.run(scope.clone(), file.clone(), incarnation, load);
+        }
+        Ok(OpenedFile { file, incarnation })
+    }
+    fn remove_closed(&mut self) {
+        for close in &self.closes {
+            if let Some(document) = self
+                .documents
+                .iter()
+                .find(|d| d.file == close.file && d.incarnation == close.incarnation)
+            {
+                let view = document.view();
+                close.receipt.set(if document.closed {
+                    CloseStatus::Closed
+                } else if view.close_requested
+                    && !view.saving
+                    && !document.close_retiring()
+                    && !close.decision_submitted
+                {
+                    // A fresh close must allow discard/retry despite a prior save error.
+                    CloseStatus::DecisionRequired
+                } else if view.saving || document.close_retiring() {
+                    // A previous resource error is still visible while retrying
+                    // a save or retiring its recovery draft. Await that receipt.
+                    CloseStatus::Pending
+                } else if let Some(error) = view.error {
+                    CloseStatus::Failed(error)
+                } else if view.close_requested && !view.saving && !document.close_retiring() {
+                    CloseStatus::DecisionRequired
+                } else {
+                    CloseStatus::Pending
+                });
+            }
+        }
+        self.closes.retain(|c| {
+            !matches!(
+                c.receipt.status(),
+                CloseStatus::Closed | CloseStatus::Cancelled | CloseStatus::Failed(_)
+            )
+        });
+        self.documents.retain(|document| !document.closed);
+        self.selection_eligible.retain(|incarnation| {
+            self.documents
+                .iter()
+                .any(|document| document.incarnation == *incarnation)
+        });
+        if self.active.is_some()
+            && !self
+                .documents
+                .iter()
+                .any(|document| Some(&document.file) == self.active.as_ref())
+        {
+            self.active = self
+                .documents
+                .iter()
+                .rfind(|document| self.selection_eligible.contains(&document.incarnation))
+                .map(|document| document.file.clone());
+        }
+    }
+    fn view(&self) -> EditorView {
+        EditorView {
+            scope: self.scope.clone(),
+            documents: self.documents.iter().map(Document::view).collect(),
+            active: self.active.clone(),
+            error: self.error.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -554,7 +554,10 @@ impl FilesTreeModel {
         Ok(())
     }
 
-    pub(super) fn request_is_current(&self, request: &TreeLoadRequest) -> bool {
+    /// Memory-only admission fence for consumers before dispatching a queued
+    /// read. Adoption repeats this exact check; renderers must not reconstruct
+    /// workspace, pending, generation or expanded-ancestor policy themselves.
+    pub fn request_is_current(&self, request: &TreeLoadRequest) -> bool {
         self.active
             && request.workspace_id == self.workspace_id
             && request.workspace_generation == self.workspace_generation

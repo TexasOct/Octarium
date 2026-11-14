@@ -1,0 +1,44 @@
+//! The Files NSH panes: the workspace tree ([`files`]), the canonical-buffer
+//! editor ([`editor`]) and the read-only Git pane ([`git`]).
+//!
+//! Panes read the App's published model through [`FilesModel`] on the App's
+//! own signal, so tracked and untracked reads keep the App's semantics. Every
+//! action that leaves this feature — opening a file (which navigates), the
+//! connection's admission of an intent — is a closure the App injects.
+use octarium_api::WorkspaceKey;
+
+use crate::{browser::FilesView, git::reader::GitView};
+
+pub mod editor;
+pub mod files;
+pub mod git;
+
+/// Host-owned global notification delivery for immediate file action refusals.
+/// The refusal keeps its authored text, so the host renders it in the locale
+/// current at display time rather than the one that was active at refusal.
+#[derive(Clone)]
+pub struct FilesFeedback(pub std::rc::Rc<dyn Fn(octarium_i18n::message::UiText)>);
+
+/// What the Files panes read from the App's published model. Pane geometry
+/// and surface belong to the App's inspector card: these bodies only fill it.
+pub trait FilesModel: Clone + 'static {
+    /// The connection request this model was published under.
+    fn request(&self) -> u64;
+    fn connected(&self) -> bool;
+    /// The workspace the App currently shows.
+    fn selected(&self) -> Option<&WorkspaceKey>;
+    fn files(&self) -> &FilesView;
+    fn git(&self) -> &GitView;
+
+    /// The selected workspace's active canonical file, when the App publishes it.
+    /// Older adapters can omit selection without changing file activation.
+    fn active_file(&self) -> Option<&octarium_domain::workspace::WorkspaceFileId> {
+        None
+    }
+
+    /// File-input composition pin. The App should expose the same pin it uses
+    /// for editor navigation; older adapters retain their admission-side guard.
+    fn files_composing(&self) -> bool {
+        false
+    }
+}
