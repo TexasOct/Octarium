@@ -1,4 +1,4 @@
-//! Locale-sensitive display formatting, independent of GPUI and OS discovery.
+//! Locale-sensitive display formatting, independent of UI framework and OS discovery.
 
 use std::time::{Duration, SystemTime};
 
@@ -23,6 +23,24 @@ pub struct SystemTimeZone;
 impl TimeZoneSource for SystemTimeZone {
     fn local_timezone(&self) -> Result<TimeZone, TimeZoneError> {
         TimeZone::try_system().map_err(|_| TimeZoneError)
+    }
+}
+
+/// An authoritative wall-clock send instant, never an elapsed activity clock.
+/// Parsing requires an explicit UTC offset; date-only/local/invalid values fail closed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SentAt(Timestamp);
+
+impl SentAt {
+    pub fn parse(value: &str) -> Option<Self> {
+        value.parse::<Timestamp>().ok().map(Self)
+    }
+
+    /// User-local 24-hour time, without date, seconds or AM/PM. If the local
+    /// timezone cannot be discovered, omit rather than silently display UTC.
+    pub fn local_hhmm(self, zone: &impl TimeZoneSource) -> Option<String> {
+        let timezone = zone.local_timezone().ok()?;
+        Some(self.0.to_zoned(timezone).strftime("%H:%M").to_string())
     }
 }
 

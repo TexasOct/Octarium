@@ -14,6 +14,12 @@ or maintaining catalog validation. The key registry lives in
 Keep UI, Pi, extension, file, and protocol ownership boundaries unchanged.
 External content is a verbatim value, never a translation lookup key.
 
+Application-owned keys describe their feature and behavior. Reuse an existing
+key when its meaning and arguments match; equal wording alone does not establish
+equal meaning. Do not prefix keys with a toolkit, visual style or migration wave.
+User-facing copy names sessions, terminals, files, tabs and panes rather than
+internal resource identities or backend ownership.
+
 ## Signatures and declaration source
 
 One variants-only `messages!` invocation generates the `MessageId` enum and both APIs:

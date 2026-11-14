@@ -13,6 +13,49 @@ use crate::{
     },
 };
 
+#[test]
+fn sent_at_uses_user_zone_24h_cross_midnight_and_dst_without_fabrication() {
+    use crate::format::SentAt;
+    struct Zone(&'static str);
+    impl TimeZoneSource for Zone {
+        fn local_timezone(&self) -> Result<TimeZone, TimeZoneError> {
+            TimeZone::get(self.0).map_err(|_| TimeZoneError)
+        }
+    }
+    for (instant, zone, expected) in [
+        ("2026-11-12T23:05:59Z", "Asia/Shanghai", "07:05"),
+        ("2026-11-12T01:05:00Z", "America/Los_Angeles", "17:05"),
+        ("2026-03-08T09:59:00Z", "America/Los_Angeles", "01:59"),
+        ("2026-03-08T10:00:00Z", "America/Los_Angeles", "03:00"),
+        ("2026-11-01T08:30:00Z", "America/Los_Angeles", "01:30"),
+        ("2026-11-01T09:30:00Z", "America/Los_Angeles", "01:30"),
+        ("2026-11-13T07:05:00+08:00", "UTC", "23:05"),
+    ] {
+        assert_eq!(
+            SentAt::parse(instant)
+                .unwrap()
+                .local_hhmm(&Zone(zone))
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    for invalid in [
+        "",
+        "now",
+        "2026-11-12",
+        "2026-11-12T23:05:00",
+        "2026-19-99T99:99:00Z",
+    ] {
+        assert!(SentAt::parse(invalid).is_none(), "{invalid}");
+    }
+    assert!(
+        SentAt::parse("2026-11-12T23:05:00Z")
+            .unwrap()
+            .local_hhmm(&Unavailable)
+            .is_none()
+    );
+}
+
 struct Utc;
 impl TimeZoneSource for Utc {
     fn local_timezone(&self) -> Result<TimeZone, TimeZoneError> {

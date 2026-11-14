@@ -7,6 +7,11 @@ display formatting. Read this crate when adding UI copy, changing arguments or
 catalog coverage, adjusting fallback diagnostics or formatting dates/counts.
 External Pi, extension and file text stays owned by its producer.
 
+Message keys describe feature behavior. Reuse an existing key when its meaning
+and arguments match, and keep migration or visual-style names out of the
+registry. The registry groups keys by feature; both catalogs contain the same
+set of identifiers and variables.
+
 | Entry | Purpose |
 | --- | --- |
 | [Cargo.toml](Cargo.toml) | `octarium-i18n`; domain, Fluent, language ID and time dependencies; Fluent syntax dev dependency |
@@ -25,9 +30,9 @@ External Pi, extension and file text stays owned by its producer.
 | [diagnostics](src/diagnostics.rs) | Sanitized/deduplicated catalog and timezone fallback diagnostics | [Typed key/fallback boundary](../../docs/spec/ui/i18n-key-contract.md) |
 
 The facade owns its resolved locale; [domain locale values](../domain/src/settings/locale.rs)
-define identities. [Backend locale policy](../backend/src/settings/locale.rs)
-and [OS discovery](../backend/src/settings/os_locale.rs) resolve
-preferences before presentation. Fluent formatting is separate from external
+define identities. [Client composition](../../apps/octarium-client/src/nsh/ui/app.rs)
+and the [Settings preference owner](../ui-settings/README.md) resolve and supply
+client locale preferences before presentation. Fluent formatting is separate from external
 message content and runtime selection policy.
 
 ## Tests and scoped checks
@@ -56,8 +61,9 @@ locked dependency cache and require no GUI startup for this crate.
 
 ## Related owners and evidence limits
 
-[Domain](../domain/README.md) owns locale preference values; [Backend](../backend/README.md) owns
-OS-facing preference resolution and activated persistence. The
+[Domain](../domain/README.md) owns locale preference values;
+[UI Settings](../ui-settings/README.md) and the client own preference resolution
+and client-document persistence, not the execution Backend. The
 [client preference contract](../../docs/spec/workspace/client-preference-persistence-contract.md)
 and [live-locale contract](../../docs/spec/sessions/session-stream-controls-contract.md)
 route changes that extend beyond catalog presentation.
