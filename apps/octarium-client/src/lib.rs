@@ -13,6 +13,7 @@
 //! - Protocol values stay wire values: `octarium-api` types are mapped before they reach this crate
 //!   and after they leave it.
 mod ipc;
+mod logging;
 #[cfg(feature = "nsh")]
 mod preferences;
 

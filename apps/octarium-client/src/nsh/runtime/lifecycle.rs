@@ -158,6 +158,7 @@ impl Worker {
 
     fn run(mut self) {
         if let Err(error) = self.connect(1) {
+            crate::logging::worker_failed("connect");
             self.fail(error);
         }
         self.publish();
@@ -194,11 +195,12 @@ impl Worker {
                 if let Some(action) = action {
                     // Draft owners and original observers outlive connection
                     // replacement. A disk error must not prevent reconnecting.
-                    let result = match action {
-                        Action::Connect(request) => self.connect(request),
-                        Action::Select(request, key) => self.select(request, key),
+                    let (stage, result) = match action {
+                        Action::Connect(request) => ("connect", self.connect(request)),
+                        Action::Select(request, key) => ("select", self.select(request, key)),
                     };
                     if let Err(error) = result {
+                        crate::logging::worker_failed(stage);
                         self.fail(error);
                     }
                     changed = true;
@@ -206,6 +208,7 @@ impl Worker {
                     match self.events() {
                         Ok(events_changed) => changed |= events_changed,
                         Err(error) => {
+                            crate::logging::worker_failed("events");
                             self.fail(error);
                             changed = true;
                         }

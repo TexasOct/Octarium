@@ -49,7 +49,8 @@ pub use event::{
 };
 pub use identity::{EventSource, IdentityKind, LogContext, OpaqueRef};
 pub use options::{
-    BuildInfo, Compilation, Distribution, LoggingOptions, OptionsError, Profile, Retention,
+    BuildInfo, Compilation, Distribution, LoggingOptions, OptionsError, ProcessRole, Profile,
+    Retention,
 };
 pub use runtime::{
     EmitOutcome, Health, InitError, Logger, LoggingGuard, SafeTracingLayer, ShutdownReport,

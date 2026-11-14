@@ -56,7 +56,7 @@ octarium-ui-syntax                = { workspace = true, optional = true }
 octarium-ui-terminal              = { workspace = true, optional = true }
 octarium-ui-theme                 = { workspace = true, default-features = false, optional = true }
 octarium-wire.workspace           = true
-# octarium-logging                  = { workspace = true, optional = true }
+octarium-logging.workspace        = true
 
 
 [target.'cfg(target_os = "macos")'.dependencies]

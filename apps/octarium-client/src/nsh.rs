@@ -36,6 +36,7 @@ pub fn run() -> std::process::ExitCode {
     use nsh_platform_macos as platform;
 
     let mut profile = crate::managed_profile_from_environment();
+    let mut launch_mode = crate::logging::LaunchMode::Managed;
     let mut arguments = std::env::args_os().skip(1);
     while let Some(argument) = arguments.next() {
         if argument == "--help" || argument == "-h" {
@@ -50,6 +51,7 @@ pub fn run() -> std::process::ExitCode {
                 return std::process::ExitCode::FAILURE;
             };
             profile = octarium_daemon_manager::LocalProfile::attach(PathBuf::from(path));
+            launch_mode = crate::logging::LaunchMode::Attach;
         } else {
             eprintln!(
                 "Unknown argument: {}. Use --help.",
@@ -58,12 +60,14 @@ pub fn run() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     }
+    let logging = crate::logging::begin(launch_mode, crate::logging::Host::AppKit);
     assert!(
         PROFILE.set(profile).is_ok(),
         "startup profile initialized once"
     );
     platform::set_components(register_components);
-    platform::run_app(
+    let started = std::time::Instant::now();
+    let code = platform::run_app(
         platform::AppSource::Rust(
             platform::Root::of::<ui::app::App>().tokens(octarium_ui_theme::style::tokens()),
         ),
@@ -73,7 +77,8 @@ pub fn run() -> std::process::ExitCode {
             ..Default::default()
         },
     )
-    .report()
+    .report();
+    crate::logging::finish(logging, started.elapsed(), code)
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -24,6 +24,16 @@ socket uses `run/daemon.sock`, and logs use `logs/`. Explicit overrides remain
 supported; see [`octarium-paths`](../../crates/paths/README.md). Old platform
 stores are left intact rather than moved while another daemon may own them.
 
+## Logging
+
+For normal launches, the client executable start one file-backed
+`octarium-logging` instance after CLI parsing, with `process_role` set to
+`client`. The default directory is `$HOME/.octarium/logs`; `OCTARIUM_LOG_DIR`
+keeps authority. `--help` and parse errors create no product log files. Startup and exit, daemon connect outcomes and
+worker failures are recorded without raw paths, errors, credentials or
+protocol payloads; connect and worker failures are warnings. The guard is shut
+down with the same 500 ms budget as the daemon.
+
 ## Source map
 
 | Entry | Responsibility |
@@ -35,6 +45,7 @@ stores are left intact rather than moved while another daemon may own them.
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Headless socket client, correlation, remote Backend, workspace observation, Git and PTY adapters |
 | [src/ipc/files/](src/ipc/files/), [src/ipc/git/service.rs](src/ipc/git/service.rs) | Files seams over the acquired lane: tree `WorkspaceService` + daemon watch, editor `SourceFiles`, Git `GitService`; all Wire encoding stays here |
 | [src/ipc/connector.rs](src/ipc/connector.rs), [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/import.rs](src/ipc/import.rs) | Captured management profile and connector; typed registry/control, `control/{daemon,permission}.rs` custody, and migration envelope validation; no App document codec or local preference store |
+| [src/logging.rs](src/logging.rs) | Executable-scoped client logging: process role, default log root, lifecycle/connect/worker events and the 500 ms shutdown budget |
 | [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
 
 `nsh` is the default feature and `octarium-ui` is the default binary. NSH source is

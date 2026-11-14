@@ -1,8 +1,8 @@
 # octarium-logging
 
-Standalone, headless client logging, now explicitly injected by Desktop into
-Pi/Backend/UI owners. The owned logging scope has passed independent correctness/
-privacy and coverage review; **whole-product, release, native and original index
+Standalone, headless local logging, now explicitly injected by Desktop into
+Pi/Backend/UI owners and by the daemon into its backend runtime. The owned
+logging scope has passed independent correctness/privacy and coverage review; **whole-product, release, native and original index
 gates remain open**. The task is [archived at the user's request](../../.archive/unified-client-logging/archive-note.md),
 with the agreed [logging-only test acceptance](../../.archive/unified-client-logging/daily-output.md#logging-only-acceptance) passed.
 See the historical [delivery and limitations](../../.archive/unified-client-logging/delivery.md)
@@ -200,6 +200,9 @@ composing clients must log their safe snapshot when opening diagnostics.
 `BuildInfo` accepts validated version/source metadata and explicit `Compilation`
 and `Distribution`. Unknown is the default; the library does not guess application
 identity from its own build flags, run Git or perform Node/Pi discovery.
+`ProcessRole` defaults to `Client`; an executable that owns a different process
+role may select `Daemon` explicitly. The selected role is recorded in every
+JSONL envelope.
 
 ## Health, loss and shutdown
 

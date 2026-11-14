@@ -2,7 +2,7 @@ use std::{fs, time::Duration};
 
 use octarium_logging::{
     DiagnosticOptions, DiagnosticScope, EmitOutcome, EventSource, EventSpec, FieldKind, FieldSpec,
-    IdentityKind, Level, LogContext, LoggingOptions, Profile, start,
+    IdentityKind, Level, LogContext, LoggingOptions, ProcessRole, Profile, start,
 };
 use tracing_subscriber::prelude::*;
 
@@ -147,6 +147,32 @@ fn filtered_constructors_are_lazy_and_profiles_are_not_compilation_modes() {
             .ends_with("development")
     );
     dev.shutdown(Duration::from_millis(500));
+}
+
+#[test]
+fn process_role_is_explicit_and_recorded_for_daemon_owned_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let guard = start(options(root.path()).with_process_role(ProcessRole::Daemon)).unwrap();
+    submit(&guard.logger(), &COMPLETE, &LogContext::new(), |fields| {
+        fields.unsigned("duration_ms", 1);
+    });
+    let directory = guard.logger().directory().unwrap().to_path_buf();
+    guard.shutdown(Duration::from_millis(500));
+    let json = fs::read_to_string(directory.join("segment-00000001.jsonl")).unwrap();
+    let records: Vec<serde_json::Value> = json
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let completed = records
+        .iter()
+        .find(|record| record["event"] == COMPLETE.name())
+        .unwrap();
+    assert_eq!(completed["process_role"], "daemon");
+    let started = records
+        .iter()
+        .find(|record| record["event"] == "logging.started")
+        .unwrap();
+    assert_eq!(started["process_role"], "daemon");
 }
 
 #[test]

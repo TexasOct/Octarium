@@ -16,7 +16,7 @@ use crate::{
     diagnostic::{ActiveDiagnostic, DiagnosticError, DiagnosticOptions, DiagnosticStatus},
     event::{EventFields, EventSpec, FieldKind, FieldSpec, Level},
     identity::{Identities, IdentityKind, LogContext, OpaqueRef},
-    options::{BuildInfo, Filter, LoggingOptions, Profile},
+    options::{BuildInfo, Filter, LoggingOptions, ProcessRole, Profile},
     record::render,
     storage::Storage,
 };
@@ -25,7 +25,7 @@ static STARTED: EventSpec = EventSpec::new(
     "octarium::logging",
     Level::Info,
     "logging.started",
-    "Client logging started",
+    "Logging started",
     &[],
 );
 static DIAGNOSTIC: EventSpec = EventSpec::new(
@@ -210,6 +210,7 @@ pub(crate) struct Shared {
     started: String,
     start: Instant,
     profile: Profile,
+    process_role: ProcessRole,
     filter: Filter,
     filter_text: String,
     build: BuildInfo,
@@ -426,6 +427,7 @@ impl Shared {
             sequence,
             &self.run_id,
             self.start.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            self.process_role,
         ) else {
             self.oversized.fetch_add(1, Ordering::Relaxed);
             return EmitOutcome::Oversized;
@@ -835,6 +837,7 @@ fn start_with_stderr(
         started: format!("{:.3}", jiff::Timestamp::now()),
         start: Instant::now(),
         profile: options.profile,
+        process_role: options.process_role,
         filter: options.effective_filter(),
         filter_text: options.effective_filter_text().into(),
         build: options.build,

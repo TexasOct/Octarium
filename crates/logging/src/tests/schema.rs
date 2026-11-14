@@ -110,6 +110,7 @@ fn serialization_rejects_oversize_without_invalid_partial_json() {
         1,
         "run-0-1-00000000000000000000000000000000",
         0,
+        crate::ProcessRole::Client,
     );
     if let Some(record) = record {
         assert!(record.json.len() <= MAX_RECORD_BYTES);
@@ -144,7 +145,8 @@ fn serialization_rejects_oversize_without_invalid_partial_json() {
             &context,
             1,
             "run-0-1-00000000000000000000000000000000",
-            0
+            0,
+            crate::ProcessRole::Client,
         )
         .is_none()
     );

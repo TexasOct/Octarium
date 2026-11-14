@@ -7,7 +7,7 @@
 use std::num::NonZeroUsize;
 
 use anyhow::Result;
-use octarium_host::{LocalBackendOwner, StartupConfig};
+use octarium_host::{LocalBackendOwner, RuntimeDependencies, StartupConfig};
 use octarium_protocol::{BackendInfo, Epoch};
 use octarium_store::persistence::{DraftStore, UiMetadataStore};
 use octarium_wire::{WireBackendId, WireCapabilities};
@@ -25,7 +25,11 @@ pub struct Host {
 
 impl Host {
     /// Open the persisted store and the backend that owns it.
-    pub fn open(config: StartupConfig, epoch: Epoch) -> Result<Self> {
+    pub fn open(
+        config: StartupConfig,
+        epoch: Epoch,
+        runtime_dependencies: RuntimeDependencies,
+    ) -> Result<Self> {
         let metadata = UiMetadataStore::new(&config.metadata_path);
         let drafts = DraftStore::for_metadata_path(&config.metadata_path);
         let capacity = NonZeroUsize::new(WORKSPACE_CAPACITY).expect("non-zero workspace capacity");
@@ -33,7 +37,7 @@ impl Host {
             &metadata,
             &drafts,
             config.session_root_override,
-            crate::agents::dependencies(),
+            runtime_dependencies,
             capacity,
         )
         .map_err(|error| anyhow::anyhow!("{error}"))?;

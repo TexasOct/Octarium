@@ -90,7 +90,12 @@ impl LocalBackendOwner {
         capacity: NonZeroUsize,
     ) -> Result<Self, HostError> {
         let paths = paths_for_metadata_store(metadata_store);
-        let adopted = activate(&paths, metadata_store, draft_store)?;
+        let adopted = activate_with_logger(
+            &paths,
+            metadata_store,
+            draft_store,
+            runtime_dependencies.logger(),
+        )?;
         let registry = WorkspaceRegistryAdapter::open_published(
             paths.clone(),
             adopted.generation.clone(),

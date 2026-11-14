@@ -36,6 +36,23 @@ pub enum Profile {
     Development,
 }
 
+/// Which executable owns the logging instance. Recorded in every JSONL envelope.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProcessRole {
+    #[default]
+    Client,
+    Daemon,
+}
+
+impl ProcessRole {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Client => "client",
+            Self::Daemon => "daemon",
+        }
+    }
+}
+
 impl Profile {
     pub(crate) fn directory(self) -> &'static str {
         match self {
@@ -216,6 +233,8 @@ impl Filter {
             "",
             "octarium",
             "octarium::logging",
+            "octarium::daemon",
+            "octarium::client",
             "octarium::app",
             "octarium::workspace",
             "octarium::runtime",
@@ -256,6 +275,7 @@ pub struct LoggingOptions {
     pub(crate) files: bool,
     pub(crate) retention: Option<Retention>,
     pub(crate) build: BuildInfo,
+    pub(crate) process_role: ProcessRole,
     pub(crate) diagnostic: Option<crate::DiagnosticOptions>,
     pub(crate) invalid_options: u64,
 }
@@ -272,6 +292,7 @@ impl Default for LoggingOptions {
             files: true,
             retention: None,
             build: BuildInfo::default(),
+            process_role: ProcessRole::Client,
             diagnostic: None,
             invalid_options: 0,
         }
@@ -301,6 +322,10 @@ impl LoggingOptions {
     }
     pub fn with_build(mut self, build: BuildInfo) -> Self {
         self.build = build;
+        self
+    }
+    pub fn with_process_role(mut self, process_role: ProcessRole) -> Self {
+        self.process_role = process_role;
         self
     }
     pub fn with_diagnostic(mut self, diagnostic: crate::DiagnosticOptions) -> Self {

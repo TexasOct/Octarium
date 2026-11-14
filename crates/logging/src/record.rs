@@ -76,6 +76,7 @@ pub(crate) fn render(
     sequence: u64,
     run_id: &str,
     uptime_ms: u64,
+    process_role: crate::ProcessRole,
 ) -> Option<Record> {
     let timestamp = format!("{:.3}", jiff::Timestamp::now());
     let envelope = Envelope {
@@ -84,7 +85,7 @@ pub(crate) fn render(
         uptime_ms,
         run_id,
         pid: std::process::id(),
-        process_role: "client",
+        process_role: process_role.as_str(),
         record_seq: sequence,
         level: spec.level,
         target: spec.target,
@@ -271,7 +272,16 @@ mod color_tests {
         for (spec, code) in SPECS.iter().zip([35, 34, 32, 33, 31]) {
             let mut fields = EventFields::new(spec);
             fields.unsigned("count", 3);
-            let mut record = render(spec, &fields, &LogContext::new(), 7, "run", 2).unwrap();
+            let mut record = render(
+                spec,
+                &fields,
+                &LogContext::new(),
+                7,
+                "run",
+                2,
+                crate::ProcessRole::Client,
+            )
+            .unwrap();
             assert!(record.stderr.is_none());
             color_stderr(&mut record, spec, &fields, &LogContext::new());
             let colored = record.stderr.as_ref().unwrap();

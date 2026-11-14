@@ -14,20 +14,22 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod agents;
 mod backend;
 mod ipc;
+mod logging;
 
 use anyhow::{Context, Result, anyhow, bail};
 use backend::{host::Host, lock, state::DaemonState};
 use ipc::{connection, security};
 use octarium_bootstrap::LocalPaths;
-use octarium_host::StartupConfig;
+use octarium_host::{RuntimeDependencies, StartupConfig};
+use octarium_logging::LoggingGuard;
 use octarium_protocol::{Epoch, Limits, PROTOCOL_VERSION, ServerIdentity};
-use octarium_transport::{Transport, UnixAcceptor, accept_first_frame};
+use octarium_transport::{Transport, TransportError, UnixAcceptor, accept_first_frame};
 
 fn main() -> Result<()> {
     // Native agent hooks run the daemon executable, never a UI entrypoint.
@@ -36,15 +38,43 @@ fn main() -> Result<()> {
     }
     let path = listen_path()?;
 
+    // `--help` and native hooks exit above without creating log files. A
+    // failed logging start degrades to stderr rather than blocking the daemon.
+    let logging: Option<LoggingGuard> = match logging::start() {
+        Ok(guard) => Some(guard),
+        Err(error) => {
+            eprintln!("octarium-daemon logging unavailable: {error}");
+            None
+        }
+    };
+    if let Some(guard) = logging.as_ref() {
+        logging::install(guard.logger());
+    }
+    let result = serve(path);
+    if let Some(guard) = logging {
+        logging::shutdown(guard);
+    }
+    result
+}
+
+fn serve(path: PathBuf) -> Result<()> {
     // Open the backend before the socket exists: a client that can connect
     // must never reach a daemon that has not finished taking ownership.
     let config = StartupConfig::from_environment();
-    let store_lock = lock::StoreLock::acquire(&config.metadata_path)?;
-    let host = Host::open(config, epoch())?;
+    let store_lock = lock::StoreLock::acquire(&config.metadata_path)
+        .inspect_err(|_| logging::start_failed("store_lock"))?;
+    let mut dependencies: RuntimeDependencies = agents::dependencies();
+    if let Some(logger) = logging::logger() {
+        dependencies = dependencies.with_logger(logger.clone());
+    }
+    let host = Host::open(config, epoch(), dependencies)
+        .inspect_err(|_| logging::start_failed("backend_open"))?;
     let (owner, info, capabilities) = host.into_parts();
     let service = octarium_api::ServiceId {
-        backend: octarium_api::BackendId::parse(info.backend_id.clone())
-            .map_err(|error| anyhow!("owner backend id: {error}"))?,
+        backend: octarium_api::BackendId::parse(info.backend_id.clone()).map_err(|error| {
+            logging::start_failed("backend_identity");
+            anyhow!("owner backend id: {error}")
+        })?,
         epoch: info.epoch.0,
     };
     let state = Arc::new(DaemonState::new(owner, info, capabilities, service));
@@ -52,45 +82,50 @@ fn main() -> Result<()> {
     // Handle termination before the socket can be reached: once a client can
     // connect, a stop request must drain rather than kill the process.
     install_signal_handlers();
-    println!(
-        "octarium-daemon owns backend {} at epoch {} (wire schema {}..={})",
-        state.info().backend_id,
-        state.info().epoch,
+    logging::started(
+        PROTOCOL_VERSION,
         octarium_wire::MIN_WIRE_SCHEMA_VERSION,
-        octarium_wire::WIRE_SCHEMA_VERSION
+        octarium_wire::WIRE_SCHEMA_VERSION,
+        MAX_CONNECTIONS,
     );
 
     if let Some(parent) = path.parent() {
-        ensure_private_dir(parent)?;
+        ensure_private_dir(parent).inspect_err(|_| logging::start_failed("socket_directory"))?;
     }
     let expected_token = security::load_or_create(&path)
-        .with_context(|| format!("publishing the user token beside {}", path.display()))?;
-    let acceptor =
-        UnixAcceptor::bind(&path).with_context(|| format!("binding {}", path.display()))?;
+        .with_context(|| format!("publishing the user token beside {}", path.display()))
+        .inspect_err(|_| logging::start_failed("token"))?;
+    let acceptor = UnixAcceptor::bind(&path)
+        .with_context(|| format!("binding {}", path.display()))
+        .inspect_err(|_| logging::start_failed("socket_bind"))?;
     // The parent directory is private, and the socket itself is owner-only:
     // local clients never need group or world access.
     fs::set_permissions(acceptor.path(), fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("making {} owner-only", acceptor.path().display()))?;
-    println!(
-        "octarium-daemon listening on {} (protocol {PROTOCOL_VERSION})",
-        acceptor.path().display()
-    );
+        .with_context(|| format!("making {} owner-only", acceptor.path().display()))
+        .inspect_err(|_| logging::start_failed("socket_permissions"))?;
+    logging::listening(PROTOCOL_VERSION);
 
     acceptor
         .set_nonblocking(true)
-        .context("making the listening socket pollable")?;
+        .context("making the listening socket pollable")
+        .inspect_err(|_| logging::start_failed("socket_nonblocking"))?;
     let identity = ServerIdentity {
         backend_id: state.info().backend_id.clone(),
         epoch: state.info().epoch,
     };
     while !STOP.load(Ordering::Relaxed) {
-        let Some(mut lane) = acceptor.try_accept().context("accepting a client")? else {
+        let Some(mut lane) = acceptor
+            .try_accept()
+            .context("accepting a client")
+            .inspect_err(|_| logging::accept_failed())?
+        else {
             thread::sleep(Duration::from_millis(20));
             continue;
         };
-        if ACTIVE_CONNECTIONS.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+        let previous = ACTIVE_CONNECTIONS.fetch_add(1, Ordering::AcqRel);
+        if previous >= MAX_CONNECTIONS {
             ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
-            eprintln!("refusing a connection: the daemon already serves {MAX_CONNECTIONS} lanes");
+            logging::connection_refused(previous, MAX_CONNECTIONS);
             continue;
         }
         let state = state.clone();
@@ -100,13 +135,24 @@ fn main() -> Result<()> {
             let _slot = ConnectionSlot;
             let first = match lane.receive_timeout(Duration::from_secs(5)) {
                 Ok(frame) => frame,
-                _ => return,
+                Err(TransportError::Timeout) => {
+                    logging::first_frame_timed_out();
+                    return;
+                }
+                Err(error) => {
+                    logging::transport_failed(&error);
+                    return;
+                }
             };
             if octarium_protocol::FrameHeader::decode(&first)
                 .is_ok_and(|header| header.kind == octarium_protocol::FrameKind::OutputBind)
             {
-                if let Err(error) = ipc::pty_output::serve(lane, &first, &expected_token, state) {
-                    eprintln!("PTY output connection ended: {error:#}");
+                match ipc::pty_output::serve(lane, &first, &expected_token, state) {
+                    Ok(()) => {}
+                    Err(error) => {
+                        logging::client_failed(logging::Lane::PtyOutput);
+                        eprintln!("PTY output connection ended: {error:#}");
+                    }
                 }
                 return;
             }
@@ -127,22 +173,27 @@ fn main() -> Result<()> {
             ) {
                 Ok(accepted) => accepted,
                 Err(error) => {
+                    logging::handshake_failed(&error);
                     eprintln!("handshake failed: {error}");
                     return;
                 }
             };
+            logging::client_connected(logging::Lane::Business);
             if let Err(error) = connection::serve(lane, session, state) {
+                logging::client_failed(logging::Lane::Business);
                 eprintln!("connection ended: {error:#}");
             }
         });
     }
 
-    println!("octarium-daemon shutting down");
+    logging::shutdown_started();
+    let shutdown_started = Instant::now();
     drop(acceptor);
-    state
-        .shutdown()
-        .map_err(|error| anyhow!("shutting the backend down: {error}"))?;
-    println!("octarium-daemon stopped");
+    if let Err(error) = state.shutdown() {
+        logging::shutdown_failed();
+        return Err(anyhow!("shutting the backend down: {error}"));
+    }
+    logging::stopped(shutdown_started.elapsed());
     drop(store_lock);
     Ok(())
 }

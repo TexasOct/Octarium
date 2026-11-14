@@ -34,7 +34,7 @@ Required fields retain their type/meaning within v1; breaking changes need a new
 | `uptime_ms` | Unsigned monotonic elapsed milliseconds since this instance initialized. |
 | `run_id` | Random launch identity; namespaces sequences and opaque references. |
 | `pid` | OS process ID, not a globally unique identity. |
-| `process_role` | `client` in this library. |
+| `process_role` | Selected `ProcessRole`; defaults to `client`, daemons select `daemon`. |
 | `record_seq` | Unsigned per-instance emitted-record sequence; shared by text/JSONL/stderr. Gaps are allowed. |
 | `level` | `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE`. |
 | `target` | Stable capability target, such as `octarium::runtime::wire`. |

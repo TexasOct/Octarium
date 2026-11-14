@@ -120,6 +120,7 @@ impl Worker {
             Status::SelectWorkspace
         };
         self.control = Some(control);
+        crate::logging::worker_ready();
         Ok(())
     }
 

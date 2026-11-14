@@ -100,6 +100,15 @@ impl LaneFactory {
         }
     }
     pub fn connect(&self) -> Result<BusinessConnection, RemoteError> {
-        self.manager.connect().map_err(RemoteError::Management)
+        match self.manager.connect() {
+            Ok(connection) => {
+                crate::logging::connected();
+                Ok(connection)
+            }
+            Err(error) => {
+                crate::logging::connect_failed(error.kind());
+                Err(RemoteError::Management(error))
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ state; a disconnected observer does not stop accepted execution.
 | Entry | Responsibility |
 | --- | --- |
 | [src/main.rs](src/main.rs) | Process entrypoint, hook-helper dispatch, socket accept loop and signal-driven drain |
+| [src/logging.rs](src/logging.rs) | Daemon-owned logging guard, default log root and bounded lifecycle/client-connection event inventory |
 | [src/agents.rs](src/agents.rs), [src/agents/](src/agents/) | Pi/Codex/ACP product profiles, factories, catalogs and default selection; deterministic fixture registration |
 | [src/backend.rs](src/backend.rs), [src/backend/](src/backend/) | Store lock, host composition, workspace ownership, execution and shutdown |
 | [src/backend/files.rs](src/backend/files.rs), [src/backend/project_validation.rs](src/backend/project_validation.rs) | File/path authority, atomic saves, bounded images and native directory watches |
@@ -105,6 +106,31 @@ makes this daemon a replaceable generation: a task host keeps PTYs and agent
 children alive, and the client reacquires leases after the epoch changes. This
 README describes the current M1 behavior, not that target.
 
+## Logging
+
+The daemon owns one `octarium_logging::LoggingGuard` for the process lifetime and
+installs one cloneable `Logger` handle in a daemon-local `OnceLock` for worker
+code; the same handle is injected into the backend runtime dependencies. This is
+process-wide only inside the daemon, not a global in `octarium-logging`. JSONL records use
+`process_role: "daemon"`. Lifecycle events cover startup, listening, accept
+failures, and one unified client-connection family:
+`daemon.client.connected`, `daemon.client.disconnected`,
+`daemon.client.failed`, `daemon.client.refused` and
+`daemon.client.handshake_failed`. A `lane` label distinguishes `business`
+sockets from `pty_output` sockets, so disconnects read as one concept without
+collapsing different transports. Refusals carry a bounded `reason` (`capacity`
+or an output authorization code). Events never carry raw errors, paths,
+credentials or protocol payloads. Normal connects/disconnects stay at DEBUG;
+refused, failed and startup-stage events are WARN/ERROR so the daily profile
+retains them.
+
+Unless `OCTARIUM_LOG_DIR` is set, the daemon writes under
+`$HOME/.octarium/logs` (the `octarium-paths` `logs/` directory) rather than the
+platform log root, matching the application lifecycle contract. A logging start
+failure degrades to a stderr notice and does not prevent the daemon from serving.
+`--help` and native hook helpers exit before any log files are created. The
+logger follows `crates/logging` profiles, filters, retention and stderr policy.
+
 ## Unix binary output
 
 `pty.output.attach` checks the original origin/workspace/service/terminal and
@@ -154,7 +180,7 @@ Current scoped checks:
 ```sh
 cargo ck -p octarium-daemon
 cargo ckt -p octarium-daemon    # when changing tests
-cargo nextest run -p octarium-daemon --lib
+cargo nextest run -p octarium-daemon --bin octarium-daemon
 ```
 
 Follow [file service units](src/backend/files/tests.rs) and this package's other

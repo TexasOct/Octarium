@@ -32,6 +32,7 @@ pub(crate) fn serve(
     let lease = match authorize(first, expected, &state) {
         Ok(lease) => lease,
         Err(code) => {
+            crate::logging::output_refused(code);
             send(&mut lane, OutputMessage::Error(code))?;
             return Ok(());
         }
@@ -114,6 +115,7 @@ pub(crate) fn serve(
             shared.lock_or_recover().closed = true;
             receiver_signal.notify();
         })?;
+    crate::logging::client_connected(crate::logging::Lane::PtyOutput);
     let result = pump(
         &mut lane,
         &state,
@@ -125,6 +127,9 @@ pub(crate) fn serve(
     );
     let _ = cancel.shutdown();
     let _ = receiver.join();
+    if result.is_ok() {
+        crate::logging::client_disconnected(crate::logging::Lane::PtyOutput, "end_of_stream");
+    }
     result
 }
 fn authorize(

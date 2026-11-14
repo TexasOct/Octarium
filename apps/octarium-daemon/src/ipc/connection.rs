@@ -71,6 +71,31 @@ struct Writer {
     next_transfer: Arc<AtomicU64>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CloseReason {
+    PeerStoppedReading,
+    SerializeResult,
+    EncodeResult,
+    WriterGone,
+    EndOfStream,
+    SubscriptionLoss,
+    ResyncBarrier,
+}
+
+impl CloseReason {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::PeerStoppedReading => "peer_stopped_reading",
+            Self::SerializeResult => "serialize_result",
+            Self::EncodeResult => "encode_result",
+            Self::WriterGone => "writer_gone",
+            Self::EndOfStream => "end_of_stream",
+            Self::SubscriptionLoss => "subscription_loss",
+            Self::ResyncBarrier => "resync_barrier",
+        }
+    }
+}
+
 impl Writer {
     fn send_result(&self, result: OperationResult) {
         self.deliver_result(result);
@@ -83,9 +108,7 @@ impl Writer {
             Ok(frame) => {
                 let sent = self.enqueue(frame, RESULT_DELIVERY_TIMEOUT);
                 if !sent {
-                    self.close(
-                        "the peer stopped reading results; close the lane instead of fabricating one",
-                    );
+                    self.close(CloseReason::PeerStoppedReading);
                 }
                 sent
             }
@@ -94,7 +117,7 @@ impl Writer {
                     Ok(bytes) => bytes,
                     Err(error) => {
                         eprintln!("serializing result for {}: {error}", result.id.sequence);
-                        self.close("the daemon could not serialize a result");
+                        self.close(CloseReason::SerializeResult);
                         return false;
                     }
                 };
@@ -116,7 +139,7 @@ impl Writer {
             }
             Err(error) => {
                 eprintln!("encoding result for {}: {error}", result.id.sequence);
-                self.close("the daemon could not encode a result; the lane is unusable");
+                self.close(CloseReason::EncodeResult);
                 false
             }
         }
@@ -144,7 +167,7 @@ impl Writer {
                 Ok(()) => return true,
                 Err(TrySendError::Disconnected(_)) => {
                     self.queued_bytes.fetch_sub(length, Ordering::AcqRel);
-                    self.close("the writer thread is gone before a result could be delivered");
+                    self.close(CloseReason::WriterGone);
                     return false;
                 }
                 Err(TrySendError::Full(returned)) => {
@@ -236,11 +259,11 @@ impl Writer {
     /// Close both directions. A result that could not be delivered leaves the
     /// operation's outcome unknown to the peer; the client discovers that from
     /// the closed lane and must reconcile instead of receiving a made-up result.
-    fn close(&self, reason: &str) {
+    fn close(&self, reason: CloseReason) {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
-        eprintln!("the daemon closed a connection: {reason}");
+        crate::logging::client_disconnected(crate::logging::Lane::Business, reason.label());
         if let Ok(mut shutdown) = self.shutdown.lock()
             && let Some(mut lane) = shutdown.take()
         {
@@ -394,7 +417,7 @@ pub fn serve(lane: UnixTransport, session: Session, state: Arc<DaemonState>) -> 
             handle.stop.store(true, Ordering::Release);
         }
     }
-    writer.close("the connection ended");
+    writer.close(CloseReason::EndOfStream);
     served
 }
 
@@ -659,7 +682,7 @@ fn poll_subscription(
                 // bounded window as a result write before ending the poller.
                 let reason = format!("the subscription cannot be read: {error}");
                 if !wait_for_resync(&writer, id, last_delivered, &reason, &stop) {
-                    writer.close("the subscription loss could not be reported before its deadline");
+                    writer.close(CloseReason::SubscriptionLoss);
                 }
                 return;
             }
@@ -723,7 +746,7 @@ fn poll_subscription(
                     lagged = false;
                     resync_deadline = None;
                 } else {
-                    writer.close("the subscription loss could not be reported before its deadline");
+                    writer.close(CloseReason::SubscriptionLoss);
                     return;
                 }
             }
@@ -746,7 +769,7 @@ fn retry_resync(writer: &Writer, id: u64, revision: u64, deadline: &mut Option<I
         return true;
     }
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-        writer.close("the subscription resync barrier could not be delivered; close the lane");
+        writer.close(CloseReason::ResyncBarrier);
     }
     false
 }
