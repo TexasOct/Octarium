@@ -15,6 +15,7 @@ use std::{
 
 use octarium_agent_protocol::{intent::ExtensionAnswer, *};
 use octarium_domain::session::event::SessionEvent;
+use octarium_sync::PoisonExt;
 use serde_json::{Value, json};
 
 use super::{COMMAND_CAPACITY, Command, Completion, Emitter, Handle, Physical};
@@ -171,11 +172,11 @@ pub(super) fn spawn(
     let reaper = match thread::Builder::new()
         .name("codex-reaper".into())
         .spawn(move || {
-            let mut child = reaper_child.lock().unwrap().take().expect("owned child");
+            let mut child = reaper_child.lock_or_recover().take().expect("owned child");
             loop {
                 match child.wait() {
                     Ok(status) => {
-                        *report.lock().unwrap() = Some(status.code());
+                        *report.lock_or_recover() = Some(status.code());
                         let _ = exit_wake.write(&[1]);
                         break;
                     }
@@ -183,7 +184,7 @@ pub(super) fn spawn(
                     Err(error) => {
                         // A wait error is not an observed exit. Keep Child
                         // ownership and retry only the failed reap operation.
-                        *reaper_failure.lock().unwrap() = Some(error.to_string());
+                        *reaper_failure.lock_or_recover() = Some(error.to_string());
                         let _ = exit_wake.write(&[1]);
                         thread::sleep(Duration::from_millis(20));
                     }
@@ -193,7 +194,7 @@ pub(super) fn spawn(
         Ok(reaper) => reaper,
         Err(error) => {
             terminate(pid);
-            if let Some(mut child) = child_slot.lock().unwrap().take() {
+            if let Some(mut child) = child_slot.lock_or_recover().take() {
                 let _ = child.wait();
             }
             return Err(failure(error.to_string(), "reaper"));
@@ -210,7 +211,7 @@ pub(super) fn spawn(
     physical
         .running
         .store(true, std::sync::atomic::Ordering::Release);
-    *physical.admission.lock().unwrap() = true;
+    *physical.admission.lock_or_recover() = true;
     let worker_physical = physical.clone();
     let timeout = config.startup_timeout;
     let worker = thread::Builder::new()
@@ -273,27 +274,26 @@ pub(super) fn spawn(
             }
             // Close admission before cleanup, even when an OS reap error may
             // keep physical ownership unresolved beyond the caller's deadline.
-            *worker.physical.admission.lock().unwrap() = false;
+            *worker.physical.admission.lock_or_recover() = false;
             worker
                 .physical
                 .stop
-                .lock()
-                .unwrap()
+                .lock_or_recover()
                 .get_or_insert(Instant::now());
             worker.pending.clear();
             while worker.commands.try_recv().is_ok() {}
             // Any protocol failure abandons producers and physically reaps before
             // reporting completion. The reaper is independent of inherited pipes.
-            if worker.exit.lock().unwrap().is_none() {
+            if worker.exit.lock_or_recover().is_none() {
                 worker.forced = true;
             }
             // The owned group can retain descendants/inherited pipes after its
             // leader exits. Release those producers as part of this generation.
             terminate(pid);
-            if let Some(reaper) = worker_reaper.lock().unwrap().take() {
+            if let Some(reaper) = worker_reaper.lock_or_recover().take() {
                 let _ = reaper.join();
             }
-            let code = worker.exit.lock().unwrap().as_ref().copied().flatten();
+            let code = worker.exit.lock_or_recover().as_ref().copied().flatten();
             if let Some(startup) = worker.startup.take() {
                 let _ = startup.send(Err(failure(
                     "Codex exited during initialization",
@@ -311,7 +311,7 @@ pub(super) fn spawn(
         })
         .map_err(|e| {
             terminate(pid);
-            if let Some(reaper) = reaper_slot.lock().unwrap().take() {
+            if let Some(reaper) = reaper_slot.lock_or_recover().take() {
                 let _ = reaper.join();
             }
             failure(e.to_string(), "worker")
@@ -446,11 +446,11 @@ impl Worker {
     fn drive(&mut self) -> Result<(), String> {
         self.queue(json!({"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"octarium","title":"Octarium","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":!self.catalog_only}}}))?;
         loop {
-            if let Some(error) = self.wait_failure.lock().unwrap().take() {
+            if let Some(error) = self.wait_failure.lock_or_recover().take() {
                 return Err(format!("Codex process exit could not be observed: {error}"));
             }
             let now = Instant::now();
-            let stop = *self.physical.stop.lock().unwrap();
+            let stop = *self.physical.stop.lock_or_recover();
             if let Some(deadline) = stop {
                 if self.closing_at.is_none() && !self.forced {
                     self.closing_at = Some(now + deadline.saturating_duration_since(now) / 2);
@@ -462,14 +462,14 @@ impl Worker {
                     && self
                         .closing_at
                         .is_some_and(|time| now >= time.min(deadline))
-                    && self.exit.lock().unwrap().is_none()
+                    && self.exit.lock_or_recover().is_none()
                 {
                     terminate(self.pid);
                     self.forced = true;
                     self.closing_at = None;
                 }
             }
-            if self.physical.stop.lock().unwrap().is_none() {
+            if self.physical.stop.lock_or_recover().is_none() {
                 for _ in 0..16 {
                     match self.replies.try_recv() {
                         Ok(reply) => self.approval_reply(reply)?,
@@ -484,10 +484,11 @@ impl Worker {
                     self.cancel_approval()?;
                 }
             }
-            let exited = self.exit.lock().unwrap().is_some();
+            let exited = self.exit.lock_or_recover().is_some();
             let mut commands_processed = 0;
             for _ in 0..16 {
-                if self.physical.stop.lock().unwrap().is_some() || self.transport_closed.is_some() {
+                if self.physical.stop.lock_or_recover().is_some() || self.transport_closed.is_some()
+                {
                     break;
                 }
                 match self.commands.try_recv() {
@@ -520,7 +521,7 @@ impl Worker {
             if self
                 .transport_closed
                 .is_some_and(|deadline| now >= deadline)
-                && self.exit.lock().unwrap().is_none()
+                && self.exit.lock_or_recover().is_none()
             {
                 return Err("Codex closed its transport without exiting".into());
             }
@@ -606,13 +607,13 @@ impl Worker {
                 || self.output_eof
             {
                 self.stdin.take();
-                *self.physical.admission.lock().unwrap() = false;
+                *self.physical.admission.lock_or_recover() = false;
                 self.transport_closed
                     .get_or_insert(Instant::now() + Duration::from_millis(100));
             } else if fds[3].revents & libc::POLLOUT != 0 {
                 self.write_ready()?;
             }
-            let exited = self.exit.lock().unwrap().is_some();
+            let exited = self.exit.lock_or_recover().is_some();
             // Process exit is observed by wait(), not inferred from stdout EOF.
             // Drain immediately available bytes once, then abandon inherited pipes.
             if exited {
@@ -764,7 +765,7 @@ impl Worker {
                         turn: turn.into(),
                         deadline: Instant::now() + Duration::from_secs(120),
                     });
-                    *self.physical.approval.lock().unwrap() = Some(token.clone());
+                    *self.physical.approval.lock_or_recover() = Some(token.clone());
                     self.session_events(vec![SessionEvent::ExtensionRequest(
                         octarium_domain::session::message::ExtensionRequest {
                             id: token,
@@ -843,7 +844,7 @@ impl Worker {
                             .is_some_and(|approval| approval.server_id == params["requestId"])
                         {
                             let approval = self.approval.take().unwrap();
-                            *self.physical.approval.lock().unwrap() = None;
+                            *self.physical.approval.lock_or_recover() = None;
                             self.session_events(vec![SessionEvent::ExtensionRequestResolved {
                                 id: approval.token,
                             }])?;
@@ -1201,7 +1202,7 @@ impl Worker {
     }
     fn cancel_approval(&mut self) -> Result<(), String> {
         if let Some(approval) = self.approval.take() {
-            *self.physical.approval.lock().unwrap() = None;
+            *self.physical.approval.lock_or_recover() = None;
             self.queue(json!({"id":approval.server_id,"result":{"decision":"cancel"}}))?;
             self.session_events(vec![SessionEvent::ExtensionRequestResolved {
                 id: approval.token,
@@ -1231,7 +1232,7 @@ impl Worker {
             "cancel"
         };
         let approval = self.approval.take().unwrap();
-        *self.physical.approval.lock().unwrap() = None;
+        *self.physical.approval.lock_or_recover() = None;
         self.queue(json!({"id":approval.server_id,"result":{"decision":decision}}))?;
         self.session_events(vec![SessionEvent::ExtensionRequestResolved {
             id: approval.token,

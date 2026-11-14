@@ -207,10 +207,8 @@ pub fn new_request_id() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     #[cfg(unix)]
     {
-        // The buffer is writable for its declared length, below getentropy's 256-byte limit.
-        if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
-            return Err("could not allocate inspection identity".into());
-        }
+        getrandom::fill(&mut bytes)
+            .map_err(|_| String::from("could not allocate inspection identity"))?;
     }
     #[cfg(not(unix))]
     return Err("inspection identity allocation is unsupported on this platform".into());

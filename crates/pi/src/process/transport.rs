@@ -11,16 +11,18 @@ use crate::pi::protocol::JsonlDecoder;
 
 #[cfg(unix)]
 pub(super) fn set_nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
     let fd = pipe.as_raw_fd();
-    // The child pipe is exclusively owned here. Only change the parent's fd.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let flags = fcntl(fd, FcntlArg::F_GETFL).map_err(os_error)?;
+    fcntl(
+        fd,
+        FcntlArg::F_SETFL(OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK),
+    )
+    .map_err(os_error)?;
     Ok(())
+}
+fn os_error(error: nix::errno::Errno) -> io::Error {
+    io::Error::from_raw_os_error(error as i32)
 }
 
 /// Apply backpressure while Pi runs. Once the PID is reaped, abandon an

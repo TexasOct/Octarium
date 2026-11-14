@@ -12,6 +12,7 @@ use std::{
 
 use octarium_agent_protocol::{intent::ExtensionAnswer, *};
 use octarium_domain::SessionId;
+use octarium_sync::PoisonExt;
 
 use crate::CodexConfig;
 
@@ -193,7 +194,7 @@ struct Sink {
 }
 impl Sink {
     fn reserve(&self, count: usize) -> bool {
-        let mut queue = self.queue.lock().unwrap();
+        let mut queue = self.queue.lock_or_recover();
         if queue.events.len() + queue.reserved + count > EVENT_CAPACITY
             || queue.bytes + (queue.reserved + count) * 4096 > EVENT_BYTES
         {
@@ -203,14 +204,14 @@ impl Sink {
         true
     }
     fn release(&self, count: usize) {
-        self.queue.lock().unwrap().reserved -= count;
+        self.queue.lock_or_recover().reserved -= count;
     }
     fn push(&self, mut envelope: AgentEnvelope, reserve: bool) -> bool {
         // Bounded estimate includes raw protocol evidence. This work stays on
         // the producer worker, never a render path.
         let mut size = format!("{:?}", envelope.kind).len();
         {
-            let mut queue = self.queue.lock().unwrap();
+            let mut queue = self.queue.lock_or_recover();
             if reserve {
                 queue.reserved -= 1;
                 if queue.bytes + queue.reserved * 4096 + size > EVENT_BYTES
@@ -229,7 +230,7 @@ impl Sink {
             queue.bytes = queue.bytes.saturating_add(size);
             queue.events.push_back((envelope, size));
         }
-        let wake = self.wake.lock().unwrap().clone();
+        let wake = self.wake.lock_or_recover().clone();
         if let Some(wake) = wake {
             wake();
         }
@@ -320,7 +321,7 @@ struct Physical {
 impl Physical {
     fn finish(&self, forced: bool, code: Option<i32>) {
         self.running.store(false, Ordering::Release);
-        *self.report.lock().unwrap() = Some((forced, code));
+        *self.report.lock_or_recover() = Some((forced, code));
         self.finished.notify_all();
     }
 }
@@ -347,13 +348,13 @@ impl Handle {
     fn stop(&mut self, timeout: Duration) -> Option<(bool, Option<i32>)> {
         let deadline = Instant::now() + timeout;
         {
-            let mut admission = self.physical.admission.lock().unwrap();
+            let mut admission = self.physical.admission.lock_or_recover();
             *admission = false;
-            let mut stop = self.physical.stop.lock().unwrap();
+            let mut stop = self.physical.stop.lock_or_recover();
             *stop = Some(stop.map_or(deadline, |old| old.min(deadline)));
         }
         self.signal();
-        let report = self.physical.report.lock().unwrap();
+        let report = self.physical.report.lock_or_recover();
         let (report, _) = self
             .physical
             .finished
@@ -443,12 +444,12 @@ impl AgentRuntimeHost for CodexHost {
         self.identities.insert(session.clone(), context);
     }
     fn set_event_ready_wake(&mut self, wake: Option<AgentWake>) {
-        *self.sink.wake.lock().unwrap() = wake;
+        *self.sink.wake.lock_or_recover() = wake;
     }
     fn status(&self, session: &SessionId) -> AgentStatus {
         match self.handles.get(session) {
             Some(handle) if handle.physical.running.load(Ordering::Acquire) => {
-                if handle.physical.stop.lock().unwrap().is_some() {
+                if handle.physical.stop.lock_or_recover().is_some() {
                     AgentStatus::Stopping {
                         generation: handle.generation,
                     }
@@ -467,7 +468,7 @@ impl AgentRuntimeHost for CodexHost {
         }
         if let Some(handle) = self.handles.get(&request.session) {
             if handle.physical.running.load(Ordering::Acquire)
-                && handle.physical.stop.lock().unwrap().is_none()
+                && handle.physical.stop.lock_or_recover().is_none()
                 && let Some(native) = &handle.native
             {
                 return Ok(AgentStartResult::new(handle.generation, native.clone()));
@@ -637,7 +638,7 @@ impl AgentRuntimeHost for CodexHost {
             .handles
             .get_mut(session)
             .expect("checked running handle");
-        let admission = handle.physical.admission.lock().unwrap();
+        let admission = handle.physical.admission.lock_or_recover();
         if !*admission {
             self.sink.release(1);
             return Err(AgentCommandError::Disconnected {
@@ -684,7 +685,7 @@ impl AgentRuntimeHost for CodexHost {
                 .ok_or_else(|| AgentCommandError::NotRunning {
                     session_id: session.clone(),
                 })?;
-        let admission = handle.physical.admission.lock().unwrap();
+        let admission = handle.physical.admission.lock_or_recover();
         if !*admission {
             return Err(AgentCommandError::Stopping {
                 session_id: session.clone(),
@@ -698,7 +699,7 @@ impl AgentRuntimeHost for CodexHost {
         {
             return Err(AgentCommandError::InvalidCommand);
         }
-        let approval = handle.physical.approval.lock().unwrap();
+        let approval = handle.physical.approval.lock_or_recover();
         if approval.as_deref() != Some(reply.id.as_str()) {
             return Err(AgentCommandError::InvalidCommand);
         }
@@ -750,7 +751,7 @@ impl AgentRuntimeHost for CodexHost {
         }
     }
     fn poll(&mut self) -> Vec<AgentEnvelope> {
-        let mut queue = self.sink.queue.lock().unwrap();
+        let mut queue = self.sink.queue.lock_or_recover();
         let events = queue.events.drain(..).map(|(event, _)| event).collect();
         queue.bytes = 0;
         events

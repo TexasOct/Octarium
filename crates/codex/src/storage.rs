@@ -57,13 +57,11 @@ pub(crate) struct Claim(std::fs::File);
 impl Claim {
     #[cfg(unix)]
     pub(crate) fn acquire(identity: &[u8]) -> Result<Self, String> {
-        use std::os::unix::{
-            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-            io::AsRawFd,
-        };
-        let root = Path::new("/tmp").join(format!("octarium-codex-claims-{}", unsafe {
-            libc::geteuid()
-        }));
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+        let root = Path::new("/tmp").join(format!(
+            "octarium-codex-claims-{}",
+            nix::unistd::geteuid().as_raw()
+        ));
         match std::fs::DirBuilder::new().mode(0o700).create(&root) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -72,7 +70,7 @@ impl Claim {
         let meta = fs::symlink_metadata(&root).map_err(|e| e.to_string())?;
         if !meta.is_dir()
             || meta.file_type().is_symlink()
-            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.uid() != nix::unistd::geteuid().as_raw()
             || meta.mode() & 0o077 != 0
         {
             return Err("Codex claim directory is not private".into());
@@ -91,11 +89,18 @@ impl Claim {
             .open(root.join(digest))
             .map_err(|e| e.to_string())?;
         let meta = file.metadata().map_err(|e| e.to_string())?;
-        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+        if !meta.is_file()
+            || meta.uid() != nix::unistd::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+        {
             return Err("Codex claim file is not private".into());
         }
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err("Codex native session is already owned by another runtime".into());
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err("Codex native session is already owned by another runtime".into());
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.to_string()),
         }
         Ok(Self(file))
     }
@@ -104,8 +109,7 @@ impl Drop for Claim {
     fn drop(&mut self) {
         #[cfg(unix)]
         {
-            use std::os::unix::io::AsRawFd;
-            unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+            let _ = self.0.unlock();
         }
     }
 }
