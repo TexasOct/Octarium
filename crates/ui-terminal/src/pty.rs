@@ -1,0 +1,88 @@
+//! The one PTY I/O seam between the terminal runtime and its transport.
+//!
+//! The daemon owns the process. A [`Pty`] is one attached lane to it; the
+//! runtime calls it only on its own observer thread, so every method may block.
+//! The client adapts its acquired workspace lane (Wire size, status and agent
+//! encoding, stream validation) to these types; nothing here names a transport.
+//! Dropping a lane detaches; only [`Pty::close`] ends the daemon process.
+use std::sync::Arc;
+
+use octarium_api::terminal_agents::TerminalAgentSnapshot;
+use octarium_domain::workspace::WorkspaceTerminalId;
+
+use crate::runtime::TerminalSize;
+
+/// The daemon's process status reported with a read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PtyStatus {
+    Starting,
+    Running,
+    Exited { code: u32 },
+    Failed { detail: String },
+}
+
+/// One validated read from `cursor`.
+#[derive(Clone, Debug)]
+pub struct PtyRead {
+    /// Stream bytes after `cursor` (or after the retained start on a gap).
+    pub bytes: Vec<u8>,
+    /// The cursor the next read continues from.
+    pub next: u64,
+    /// The stream is discontinuous: reset the parser before consuming bytes.
+    pub gap: bool,
+    /// Mode state that primes a fresh parser; never counted as stream bytes.
+    pub replay_prelude: Vec<u8>,
+    pub status: PtyStatus,
+    /// The foreground agent on this terminal, already fenced to the acquired
+    /// workspace and service; `None` clears it.
+    pub agent: Option<TerminalAgentSnapshot>,
+}
+
+/// One attached daemon PTY lane.
+pub trait Pty: Send + 'static {
+    /// The daemon terminal id, scoped to its epoch and workspace.
+    fn id(&self) -> u64;
+    /// The start cursor the daemon assigned when this lane was mapped.
+    fn mapped_cursor(&self) -> u64;
+    fn read(&self, cursor: u64) -> Result<PtyRead, String>;
+    /// Event-driven adapters return `None` without waiting for I/O. Legacy
+    /// adapters retain their blocking read implementation.
+    fn try_pull(&self, cursor: u64) -> Result<Option<PtyRead>, String> {
+        self.read(cursor).map(Some)
+    }
+    fn set_wake(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
+    fn event_driven(&self) -> bool {
+        false
+    }
+    /// Publish progress only after VT consumption, excluding synchronized bytes.
+    fn parsed(&self, _next: u64) -> Result<(), String> {
+        Ok(())
+    }
+    /// A control-only handle, never another consumer of the output inbox.
+    fn split_control(&self) -> Option<Box<dyn Pty>> {
+        None
+    }
+    /// Queued once; never a guarantee the child consumed it. Never replayed.
+    fn write(&self, bytes: &[u8]) -> Result<(), String>;
+    fn resize(&self, size: TerminalSize) -> Result<(), String>;
+    /// Explicit process shutdown, attempted once by its caller.
+    fn close(&self) -> Result<(), String>;
+}
+
+/// The memory-only opening capability captured from an acquired workspace.
+/// Opening blocks and runs on the launch executor; the daemon rechecks the
+/// lane's lease at actual admission.
+pub trait PtyOpen: Send + Sync + 'static {
+    /// Ensure the named shell terminal exists; repeated admission attaches to
+    /// the same daemon process.
+    fn open_terminal(
+        &self,
+        size: TerminalSize,
+        terminal: &WorkspaceTerminalId,
+    ) -> Result<Box<dyn Pty>, String>;
+    /// Refresh the mapping of an existing terminal id without spawning.
+    fn attach(&self, terminal: u64) -> Result<Box<dyn Pty>, String>;
+}
+
+/// A cloneable opening capability.
+pub type PtyOpener = Arc<dyn PtyOpen>;

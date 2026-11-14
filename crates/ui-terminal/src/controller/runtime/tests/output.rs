@@ -1,0 +1,180 @@
+//! Event-driven parser tests: no network or UI event loop is involved.
+use std::{collections::VecDeque, sync::Condvar};
+
+use super::*;
+use crate::pty::PtyRead;
+
+#[derive(Default)]
+struct Shared {
+    output: Mutex<VecDeque<PtyRead>>,
+    wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    parsed: Mutex<Vec<u64>>,
+    blocked: Mutex<bool>,
+    release: Condvar,
+    writing: AtomicBool,
+    written: Mutex<Vec<u8>>,
+}
+impl Shared {
+    fn push(&self, bytes: &[u8], next: u64, status: PtyStatus, gap: bool) {
+        self.output.lock().unwrap().push_back(PtyRead {
+            bytes: bytes.to_vec(),
+            next,
+            status,
+            gap,
+            replay_prelude: Vec::new(),
+            agent: None,
+        });
+        if let Some(wake) = self.wake.lock().unwrap().clone() {
+            wake();
+        }
+    }
+    fn unblock(&self) {
+        *self.blocked.lock().unwrap() = false;
+        self.release.notify_all();
+    }
+}
+// Always release the deliberately blocked writer, including on assertion panic.
+struct Release(Arc<Shared>);
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.unblock();
+    }
+}
+struct EventPty(Arc<Shared>);
+impl Pty for EventPty {
+    fn id(&self) -> u64 {
+        7
+    }
+    fn mapped_cursor(&self) -> u64 {
+        100
+    }
+    fn read(&self, _: u64) -> Result<PtyRead, String> {
+        panic!("event-driven read must not poll")
+    }
+    fn try_pull(&self, _: u64) -> Result<Option<PtyRead>, String> {
+        Ok(self.0.output.lock().unwrap().pop_front())
+    }
+    fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        *self.0.wake.lock().unwrap() = Some(wake);
+    }
+    fn event_driven(&self) -> bool {
+        true
+    }
+    fn parsed(&self, next: u64) -> Result<(), String> {
+        self.0.parsed.lock().unwrap().push(next);
+        Ok(())
+    }
+    fn split_control(&self) -> Option<Box<dyn Pty>> {
+        Some(Box::new(Self(self.0.clone())))
+    }
+    fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        self.0.writing.store(true, Ordering::Release);
+        let mut blocked = self.0.blocked.lock().unwrap();
+        while *blocked {
+            blocked = self.0.release.wait(blocked).unwrap();
+        }
+        self.0.written.lock().unwrap().extend_from_slice(bytes);
+        Ok(())
+    }
+    fn resize(&self, _: TerminalSize) -> Result<(), String> {
+        Ok(())
+    }
+    fn close(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+fn until(mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !condition() {
+        assert!(Instant::now() < deadline, "event-driven parser deadline");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn synchronized_credit_and_deadline_survive_a_saturated_control_fifo() {
+    let shared = Arc::new(Shared::default());
+    let _release = Release(shared.clone());
+    *shared.blocked.lock().unwrap() = true;
+    let runtime = Runtime::observe(
+        Box::new(EventPty(shared.clone())),
+        octarium_domain::workspace::WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    runtime.write(b"blocked".to_vec()).unwrap();
+    until(|| shared.writing.load(Ordering::Acquire));
+    for _ in 0..INPUT_QUEUE {
+        runtime
+            .input
+            .queue
+            .try_send(Input::Write(b"x".to_vec(), None))
+            .unwrap_or_else(|_| panic!("FIFO unexpectedly full"));
+    }
+    // The query is buffered by BSU. Timeout must parse it and ACK the bytes
+    // even though the generated reply cannot yet enter the control FIFO.
+    let bytes = b"\x1b[?2026hhello\x1b[6n";
+    let next = 100 + bytes.len() as u64;
+    shared.push(bytes, next, PtyStatus::Running, false);
+    until(|| shared.parsed.lock().unwrap().last() == Some(&next));
+    assert!(
+        *shared.blocked.lock().unwrap(),
+        "credit must not depend on control IO"
+    );
+    assert!(!runtime.exited());
+    shared.push(b"", next, PtyStatus::Exited { code: 0 }, false);
+    thread::sleep(Duration::from_millis(30));
+    assert!(
+        !runtime.exited(),
+        "EOF must wait for the pending reply receipt"
+    );
+    shared.unblock();
+    until(|| runtime.exited());
+    assert!(
+        shared
+            .written
+            .lock()
+            .unwrap()
+            .windows(2)
+            .any(|w| w == b"\x1b[")
+    );
+    assert!(runtime.state.error.lock().unwrap().is_none());
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}
+
+#[test]
+fn gap_discards_old_sync_bytes_without_acknowledging_them_as_parsed() {
+    let shared = Arc::new(Shared::default());
+    let runtime = Runtime::observe(
+        Box::new(EventPty(shared.clone())),
+        octarium_domain::workspace::WorkspaceTerminalId::new(),
+    )
+    .unwrap();
+    let bytes = b"\x1b[?2026hbuffered";
+    let before_gap = 100 + bytes.len() as u64;
+    shared.push(bytes, before_gap, PtyStatus::Running, false);
+    until(|| !shared.parsed.lock().unwrap().is_empty());
+    assert!(
+        shared
+            .parsed
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|next| *next < before_gap)
+    );
+    shared.push(b"new", 1003, PtyStatus::Running, true);
+    shared.push(b"", 1003, PtyStatus::Exited { code: 9 }, false);
+    until(|| runtime.exited());
+    let parsed = shared.parsed.lock().unwrap();
+    assert!(!parsed.contains(&before_gap));
+    assert_eq!(parsed.last(), Some(&1003));
+    assert!(parsed.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(runtime.exit_code(), Some(9));
+    drop(parsed);
+    assert!(matches!(
+        runtime.close_until(Instant::now() + Duration::from_secs(2)),
+        CloseSettlement::Settled(Ok(()))
+    ));
+}

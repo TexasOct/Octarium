@@ -1,0 +1,1142 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+use nsh_core::element::reactive::{Runtime, create_root};
+use octarium_api::{BackendId, WorkspaceKey};
+use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
+
+use super::*;
+use crate::{
+    controller::{TerminalController, TerminalScope},
+    pty::{Pty, PtyOpen},
+    runtime::TerminalSize,
+};
+
+#[derive(Default)]
+struct Opener(AtomicUsize);
+impl PtyOpen for Opener {
+    fn open_terminal(
+        &self,
+        _: TerminalSize,
+        _: &WorkspaceTerminalId,
+    ) -> Result<Box<dyn Pty>, String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err("test open failed".into())
+    }
+    fn attach(&self, _: u64) -> Result<Box<dyn Pty>, String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err("test attach failed".into())
+    }
+}
+
+fn leaf() -> TerminalLeaf {
+    TerminalLeaf::new(
+        TerminalController::start().unwrap(),
+        TerminalScope::new(
+            WorkspaceKey {
+                backend: BackendId::parse("local").unwrap(),
+                workspace: WorkspaceId::new(),
+            },
+            std::env::temp_dir(),
+            WorkspaceTerminalId::new(),
+        ),
+        Arc::new(Opener::default()),
+    )
+}
+
+fn copy() -> TerminalPageCopy {
+    Rc::new(|_| String::new())
+}
+
+#[test]
+fn idle_host_has_no_custody_error_and_launch_acquires_input() {
+    let base = leaf();
+    let gate = Arc::new(CloseGate::default());
+    let host = host::Host::start(base.controller.clone()).unwrap();
+    let mut observed = None;
+    wait_for(|| {
+        observed = host.poll().and_then(|update| update.status);
+        observed.is_some()
+    });
+    let idle = observed.unwrap();
+    assert_eq!(idle.state, TerminalState::Idle);
+    assert_eq!(idle.generation, 0);
+    assert_eq!(idle.input_wait, None);
+    assert_eq!(idle.detail, None, "first mount has no previous input owner");
+    base.controller
+        .launch(900, base.scope.clone(), Arc::new(GatedOpen(gate)))
+        .unwrap();
+    wait_for(|| {
+        host.poll()
+            .and_then(|update| update.status)
+            .is_some_and(|status| status.state == TerminalState::Running && status.detail.is_none())
+    });
+    wait_for(|| {
+        matches!(
+            base.controller
+                .try_claim_pointer(base.controller.generation(), u64::MAX),
+            Err(crate::controller::PointerClaimError::OwnedByOtherMount)
+        )
+    });
+    let _cleanup = host.stop_guard();
+}
+
+#[test]
+fn retained_owner_wait_is_informational_and_clears_after_real_release() {
+    use crate::controller::PointerClaimError;
+    let (leaf, _gate) = running_leaf();
+    let generation = leaf.controller.generation();
+    let owner = leaf
+        .controller
+        .try_claim_pointer(generation, u64::MAX)
+        .unwrap();
+    let host = host::Host::start(leaf.controller.clone()).unwrap();
+    let _cleanup = host.stop_guard();
+    let mut first = None;
+    let mut frame = None;
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            if let Some(notice) = update.frame {
+                frame = super::super::mailbox::resolve(notice);
+            }
+            first = update.status;
+        }
+        first.is_some()
+    });
+    let first = first.unwrap();
+    assert_eq!(first.detail, None);
+    assert_eq!(
+        first.input_wait, None,
+        "normal handoff must not flash a warning"
+    );
+    wait_for(|| {
+        let Some(update) = host.poll() else {
+            return false;
+        };
+        if let Some(notice) = update.frame {
+            frame = super::super::mailbox::resolve(notice);
+        }
+        update.status.is_some_and(|status| {
+            assert_eq!(
+                status.detail, None,
+                "custody waiting is not a terminal failure"
+            );
+            status.input_wait == Some(PointerClaimError::OwnedByOtherMount)
+        })
+    });
+    assert!(matches!(
+        leaf.controller.try_claim_pointer(generation, u64::MAX - 1),
+        Err(PointerClaimError::OwnedByOtherMount)
+    ));
+    use super::super::protocol::{Command, Event, GeometryState};
+    wait_for(|| {
+        if frame.is_none() {
+            frame = host
+                .poll()
+                .and_then(|update| update.frame)
+                .and_then(super::super::mailbox::resolve);
+        }
+        frame.is_some()
+    });
+    let frame = frame.unwrap();
+    let resize = Event {
+        mount: frame.mount,
+        sequence: 1,
+        generation,
+        stroke_revision: 0,
+        command: Command::Resize {
+            rows: 24,
+            columns: 80,
+            width: 10,
+            height: 20,
+        },
+    };
+    assert_eq!(
+        host.submit(resize),
+        Ok(()),
+        "initial geometry is deferred, not a visible error"
+    );
+    let geometry = host.poll().unwrap().geometry.unwrap();
+    assert_eq!(geometry.state, GeometryState::NotAdmitted);
+    assert!(!geometry.retry, "no input may bypass the retained owner");
+    drop(owner);
+    let mut ready = false;
+    let mut cleared = false;
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            assert!(update.failure.is_none());
+            ready |= update.geometry.is_some_and(|geometry| geometry.retry);
+            cleared |= update.status.is_some_and(|status| {
+                status.state == TerminalState::Running
+                    && status.input_wait.is_none()
+                    && status.detail.is_none()
+            });
+        }
+        ready && cleared
+    });
+}
+
+#[test]
+fn custody_status_does_not_replace_a_real_launch_error() {
+    let leaf = leaf();
+    let host = host::Host::start(leaf.controller.clone()).unwrap();
+    let _cleanup = host.stop_guard();
+    leaf.controller
+        .launch(900, leaf.scope.clone(), leaf.opener.clone())
+        .unwrap();
+    wait_for(|| {
+        host.poll()
+            .and_then(|update| update.status)
+            .is_some_and(|status| {
+                status.state == TerminalState::Failed
+                    && status
+                        .detail
+                        .as_deref()
+                        .is_some_and(|detail| detail.contains("test open failed"))
+                    && status.input_wait.is_none()
+            })
+    });
+}
+
+fn status(state: TerminalState, generation: u64, can_start: bool) -> host::Status {
+    host::Status {
+        state,
+        title: String::new(),
+        agent: None,
+        detail: None,
+        input_wait: None,
+        exit: None,
+        generation,
+        can_start,
+    }
+}
+
+#[test]
+fn disposing_terminal_owner_does_not_write_disposed_same_owner_pin() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (pin, observed)) = create_root(|| {
+        let pin = signal(false);
+        let leaf = leaf().with_composing(pin);
+        let observed = Observation::new(None, true, None, None);
+        install_retirement(&leaf, &observed);
+        publish_composition(&observed, Some(pin), true);
+        (pin, observed)
+    });
+    let failures = Arc::new(AtomicUsize::new(0));
+    let captured = failures.clone();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info
+            .payload()
+            .downcast_ref::<String>()
+            .is_some_and(|message| {
+                message.contains("a signal read or written after its owner was disposed")
+            })
+        {
+            captured.fetch_add(1, Ordering::SeqCst);
+        }
+        previous(info);
+    }));
+    owner.dispose();
+    assert_eq!(
+        failures.load(Ordering::SeqCst),
+        0,
+        "Runtime catches cleanup panics; disposal must also be hook-clean"
+    );
+    assert!(!observed.alive.get());
+    assert_eq!(pin.try_get(), None);
+    publish_composition(&observed, Some(pin), false);
+}
+
+#[test]
+fn composition_is_leaf_local_retained_and_retired_events_cannot_clear_a_new_owner() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (outer, (old_pin, new_pin)) = create_root(|| (signal(false), signal(false)));
+    let (old_owner, old) = create_root(|| {
+        let leaf = leaf().with_composing(old_pin);
+        let observed = Observation::new(None, true, None, None);
+        install_retirement(&leaf, &observed);
+        observed
+    });
+    publish_composition(&old, Some(old_pin), true);
+    assert!(old_pin.get());
+    assert!(old.composing.get());
+    // Presentation hiding does not touch this retained observation or pin.
+    assert!(old_pin.get());
+    publish_composition(&old, Some(old_pin), false);
+    assert!(!old_pin.get());
+    new_pin.set(true);
+    publish_composition(&old, Some(old_pin), true);
+    old_owner.dispose();
+    assert!(!old_pin.get());
+    assert!(new_pin.get());
+    publish_composition(&old, Some(old_pin), false);
+    publish_composition(&old, Some(old_pin), true);
+    assert!(!old_pin.get());
+    assert!(
+        new_pin.get(),
+        "old retirement and callbacks cannot clear the replacement leaf"
+    );
+    outer.dispose();
+}
+#[test]
+fn projections_share_one_observation_in_any_call_order() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        let leaf = leaf();
+        let starts = Cell::new(0);
+        let initial = observation_with(&leaf, None, || {
+            starts.set(starts.get() + 1);
+            Err("unavailable".into())
+        });
+        let repeated = observation_with(&leaf, None, || panic!("host initialized twice"));
+        assert_eq!(starts.get(), 1);
+        assert!(Rc::ptr_eq(&initial.alive, &repeated.alive));
+        let actions = terminal_actions(leaf.clone(), None, copy());
+        let tab = terminal_tab_state(leaf.clone(), None, copy());
+        let shared = observation(&leaf, None);
+        assert!(Rc::ptr_eq(&initial.alive, &shared.alive));
+        assert!(Rc::ptr_eq(&initial.requests, &shared.requests));
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observation(
+                &leaf,
+                Some(42)
+            )))
+            .is_err()
+        );
+        assert_eq!(tab, shared.tab_state);
+        assert_eq!(tab.get(), TerminalTabState::Failed);
+        assert!(!actions.can_launch.get());
+        assert!(!actions.can_attach.get());
+        assert!(!actions.can_close.get());
+    });
+    owner.dispose();
+}
+
+#[test]
+fn tab_uses_honest_closing_even_after_launching_or_exit() {
+    for previous in [
+        TerminalState::Launching,
+        TerminalState::Running,
+        TerminalState::Exited,
+    ] {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, observed) = create_root(|| Observation::new(None, true, None, None));
+        observed.status.set(Some(status(previous, 7, false)));
+        assert_ne!(observed.tab_state.get(), TerminalTabState::Closing);
+        observed
+            .status
+            .set(Some(status(TerminalState::Closing, 7, false)));
+        assert_eq!(observed.tab_state.get(), TerminalTabState::Closing);
+        observed
+            .status
+            .set(Some(status(TerminalState::CloseFailed, 7, false)));
+        assert_eq!(observed.tab_state.get(), TerminalTabState::Failed);
+        owner.dispose();
+        assert_eq!(
+            tab_state(Some(TerminalState::Closing)),
+            TerminalTabState::Closing
+        );
+        assert_eq!(
+            tab_state(Some(TerminalState::CloseFailed)),
+            TerminalTabState::Failed
+        );
+    }
+    assert_eq!(tab_state(None), TerminalTabState::NotStarted);
+    assert_eq!(
+        tab_state(Some(TerminalState::Idle)),
+        TerminalTabState::NotStarted
+    );
+    assert_eq!(
+        tab_state(Some(TerminalState::Launching)),
+        TerminalTabState::Starting
+    );
+    assert_eq!(
+        tab_state(Some(TerminalState::Running)),
+        TerminalTabState::Running
+    );
+    assert_eq!(
+        tab_state(Some(TerminalState::Exited)),
+        TerminalTabState::Exited
+    );
+    assert_eq!(
+        tab_state(Some(TerminalState::Closed)),
+        TerminalTabState::Exited
+    );
+    assert_eq!(
+        tab_state(Some(TerminalState::Failed)),
+        TerminalTabState::Failed
+    );
+}
+
+#[test]
+fn close_requests_only_a_confirmation_and_composition_blocks_operations() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, observed, actions, tab)) = create_root(|| {
+        let leaf = leaf();
+        let observed = Observation::new(None, true, None, None);
+        *leaf.observation.borrow_mut() = Some(observed.clone());
+        observed
+            .status
+            .set(Some(status(TerminalState::Running, 7, false)));
+        observed.body_mounted.set(true);
+        let actions = terminal_actions(leaf.clone(), None, copy());
+        let tab = terminal_tab_state(leaf.clone(), None, copy());
+        (leaf, observed, actions, tab)
+    });
+    assert_eq!(tab.get(), TerminalTabState::Running);
+    observed.composing.set(true);
+    assert!(!actions.can_close.get());
+    (actions.close)();
+    assert_eq!(observed.confirmation.get(), None);
+    observed.composing.set(false);
+    assert!(actions.can_close.get());
+    (actions.close)();
+    assert_eq!(observed.confirmation.get().map(|d| d.generation), Some(7));
+    assert!(!actions.can_close.get());
+    assert_eq!(
+        leaf.controller.generation(),
+        0,
+        "a UI decision is not a controller command"
+    );
+    assert!(leaf.controller.receipts().close.is_none());
+    observed
+        .status
+        .set(Some(status(TerminalState::Closing, 7, false)));
+    assert_eq!(tab.get(), TerminalTabState::Closing);
+    assert!(!actions.can_close.get());
+    owner.dispose();
+}
+
+#[test]
+fn external_confirmation_preserves_composition_generation_and_retirement_guards() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, observed, actions)) = create_root(|| {
+        let leaf = leaf().with_external_confirmation();
+        let observed = Observation::new(None, true, None, None);
+        install_retirement(&leaf, &observed);
+        *leaf.observation.borrow_mut() = Some(observed.clone());
+        observed
+            .status
+            .set(Some(status(TerminalState::Running, 7, false)));
+        observed.body_mounted.set(true);
+        let actions = terminal_actions(leaf.clone(), None, copy());
+        (leaf, observed, actions)
+    });
+    (actions.close)();
+    assert!(actions.confirmation_open.get());
+    observed.composing.set(true);
+    assert!(!actions.can_cancel_close.get());
+    (actions.cancel_close)();
+    (actions.confirm_close)();
+    assert_eq!(observed.confirmation.get().map(|d| d.generation), Some(7));
+    observed.composing.set(false);
+    (actions.confirm_close)();
+    assert_eq!(
+        observed.requests.get(),
+        0,
+        "stale generation cannot submit a close"
+    );
+    assert!(leaf.controller.receipts().close.is_none());
+    (actions.cancel_close)();
+    assert!(!actions.confirmation_open.get());
+    (actions.close)();
+    owner.dispose();
+    (actions.confirm_close)();
+    (actions.cancel_close)();
+    assert!(leaf.controller.receipts().close.is_none());
+}
+
+// A real worker/runtime, but an in-memory PTY. No daemon, process, or GUI.
+#[derive(Default)]
+struct CloseGate {
+    result: std::sync::Mutex<Option<Result<(), String>>>,
+    wake: std::sync::Condvar,
+    calls: AtomicUsize,
+    output: std::sync::Mutex<Vec<u8>>,
+    writes: std::sync::Mutex<Vec<Vec<u8>>>,
+    write_failure: std::sync::Mutex<Option<String>>,
+}
+impl CloseGate {
+    fn release(&self, result: Result<(), String>) {
+        *self.result.lock().unwrap() = Some(result);
+        self.wake.notify_all();
+    }
+}
+struct GatedPty(Arc<CloseGate>);
+impl Pty for GatedPty {
+    fn id(&self) -> u64 {
+        42
+    }
+    fn mapped_cursor(&self) -> u64 {
+        0
+    }
+    fn read(&self, cursor: u64) -> Result<crate::pty::PtyRead, String> {
+        let bytes: Vec<u8> = self.0.output.lock().unwrap().drain(..).collect();
+        let next = cursor + bytes.len() as u64;
+        Ok(crate::pty::PtyRead {
+            bytes,
+            next,
+            gap: false,
+            replay_prelude: vec![],
+            status: crate::pty::PtyStatus::Running,
+            agent: None,
+        })
+    }
+    fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        if let Some(error) = self.0.write_failure.lock().unwrap().clone() {
+            return Err(error);
+        }
+        self.0.writes.lock().unwrap().push(bytes.to_vec());
+        Ok(())
+    }
+    fn resize(&self, _: TerminalSize) -> Result<(), String> {
+        Ok(())
+    }
+    fn close(&self) -> Result<(), String> {
+        self.0.calls.fetch_add(1, Ordering::SeqCst);
+        let result = self.0.result.lock().unwrap();
+        let (result, timeout) = self
+            .0
+            .wake
+            .wait_timeout_while(result, Duration::from_secs(30), |r| r.is_none())
+            .unwrap();
+        assert!(
+            !timeout.timed_out(),
+            "close test must release its in-memory gate"
+        );
+        result.clone().unwrap()
+    }
+}
+struct GatedOpen(Arc<CloseGate>);
+impl PtyOpen for GatedOpen {
+    fn open_terminal(
+        &self,
+        _: TerminalSize,
+        _: &WorkspaceTerminalId,
+    ) -> Result<Box<dyn Pty>, String> {
+        Ok(Box::new(GatedPty(self.0.clone())))
+    }
+    fn attach(&self, _: u64) -> Result<Box<dyn Pty>, String> {
+        Ok(Box::new(GatedPty(self.0.clone())))
+    }
+}
+fn wait_for(mut predicate: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(18);
+    while !predicate() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "terminal fixture deadline"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+fn running_leaf() -> (TerminalLeaf, Arc<CloseGate>) {
+    let base = leaf();
+    let gate = Arc::new(CloseGate::default());
+    let leaf = TerminalLeaf::new(
+        base.controller,
+        base.scope,
+        Arc::new(GatedOpen(gate.clone())),
+    )
+    .with_external_confirmation();
+    leaf.controller
+        .launch(900, leaf.scope.clone(), leaf.opener.clone())
+        .unwrap();
+    wait_for(|| {
+        leaf.controller
+            .latest()
+            .is_some_and(|v| v.state == TerminalState::Running)
+    });
+    (leaf, gate)
+}
+#[test]
+fn large_input_is_chunked_in_order_and_only_real_write_errors_pause_input() {
+    use alacritty_terminal::term::TermMode;
+
+    use super::super::protocol::{Command, Event};
+
+    let (leaf, gate) = running_leaf();
+    *gate.output.lock().unwrap() = b"\x1b[?2004h".to_vec();
+    let host = host::Host::start(leaf.controller.clone()).unwrap();
+    let _cleanup = host.stop_guard();
+    let mut frame = None;
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            assert!(update.failure.is_none());
+            if let Some(notice) = update.frame {
+                frame = super::super::mailbox::resolve(notice);
+            }
+        }
+        frame.as_ref().is_some_and(|frame| {
+            TermMode::from_bits_retain(frame.mode).contains(TermMode::BRACKETED_PASTE)
+        })
+    });
+    let frame = frame.unwrap();
+    let event = |sequence, command| Event {
+        mount: frame.mount,
+        sequence,
+        generation: frame.generation,
+        stroke_revision: 0,
+        command,
+    };
+    let committed = "中😀".repeat(4096);
+    let paste = "a".repeat(512 << 10) + "\nend";
+    host.submit(event(1, Command::Text(committed.clone())))
+        .unwrap();
+    host.submit(event(2, Command::Paste(paste.clone())))
+        .unwrap();
+    host.submit(event(
+        3,
+        Command::Key {
+            key: "中".into(),
+            shift: false,
+            alt: false,
+            control: true,
+            platform: false,
+            character: None,
+        },
+    ))
+    .unwrap();
+    host.submit(event(4, Command::Text("after key".into())))
+        .unwrap();
+    let expected = format!("{committed}\x1b[200~{paste}\x1b[201~after key");
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            assert!(
+                update.failure.is_none(),
+                "normal input must not pause the terminal"
+            );
+        }
+        gate.writes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+            == expected.len()
+    });
+    let writes = gate.writes.lock().unwrap();
+    assert!(writes.iter().all(|chunk| chunk.len() <= 16 << 10));
+    assert_eq!(writes.concat(), expected.as_bytes());
+    drop(writes);
+
+    *gate.write_failure.lock().unwrap() = Some("test PTY write failed".into());
+    host.submit(event(5, Command::Text("will fail".into())))
+        .unwrap();
+    let mut failure = None;
+    wait_for(|| {
+        failure = host.poll().and_then(|update| update.failure);
+        failure.is_some()
+    });
+    assert!(failure.unwrap().1.contains("test PTY write failed"));
+    assert!(
+        host.submit(event(6, Command::Text("must not be sent".into())))
+            .is_err()
+    );
+    assert_eq!(gate.writes.lock().unwrap().concat(), expected.as_bytes());
+    leaf.controller.dispose();
+}
+
+#[test]
+fn external_input_recovery_requires_exact_live_failure_and_never_replays_input() {
+    use super::super::protocol::{Command, Event};
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, gate, observed, recovery)) = create_root(|| {
+        let (leaf, gate) = running_leaf();
+        let leaf = leaf.with_external_input_recovery();
+        let host = host::Host::start(leaf.controller.clone()).unwrap();
+        let observed = Observation::new(None, true, Some(host), None);
+        install_retirement(&leaf, &observed);
+        *leaf.observation.borrow_mut() = Some(observed.clone());
+        let recovery = terminal_input_recovery(leaf.clone(), None);
+        (leaf, gate, observed, recovery)
+    });
+    let host = observed.host.as_ref().unwrap();
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            observed.update(update);
+        }
+        observed.frame.get().is_some()
+    });
+    let frame = super::super::mailbox::resolve(observed.frame.get().unwrap()).unwrap();
+    let event = |sequence, revision, command| Event {
+        mount: frame.mount,
+        generation: frame.generation,
+        sequence,
+        stroke_revision: revision,
+        command,
+    };
+    host.submit(event(
+        1,
+        0,
+        Command::Error("test native input failed".into()),
+    ))
+    .unwrap();
+    let acknowledge_reset = |previous_revision| {
+        wait_for(|| {
+            if let Some(update) = host.poll() {
+                observed.update(update);
+            }
+            observed.failure_id.get().is_some()
+                && observed
+                    .stroke
+                    .get()
+                    .is_some_and(|s| s.worker_ready && s.revision > previous_revision)
+        });
+        let revision = observed.stroke.get().unwrap().revision;
+        assert!(
+            !recovery.can_resume.get(),
+            "native reset must be acknowledged first"
+        );
+        host.submit(event(1, revision, Command::StrokeAck { revision }))
+            .unwrap();
+        wait_for(|| {
+            if let Some(update) = host.poll() {
+                observed.update(update);
+            }
+            recovery.can_resume.get()
+        });
+        revision
+    };
+    let revision = acknowledge_reset(0);
+    let first = recovery.failure.get().unwrap();
+    assert!(first.message.contains("test native input failed"));
+    publish_composition(&observed, None, true);
+    assert!(!recovery.can_resume.get());
+    (recovery.resume)(first.id);
+    assert_eq!(recovery.failure.get().unwrap().id, first.id);
+    publish_composition(&observed, None, false);
+    (recovery.resume)(first.id + 1);
+    assert!(
+        recovery.failure.get().is_some(),
+        "an unseen id cannot recover input"
+    );
+    (recovery.resume)(first.id);
+    assert!(recovery.failure.get().is_none());
+    assert!(
+        gate.writes.lock().unwrap().is_empty(),
+        "Resume never replays failed input"
+    );
+
+    host.submit(event(
+        2,
+        revision,
+        Command::Error("second native input failed".into()),
+    ))
+    .unwrap();
+    let revision = acknowledge_reset(revision);
+    let second = recovery.failure.get().unwrap();
+    assert_ne!(first.id, second.id);
+    (recovery.resume)(first.id);
+    assert_eq!(
+        recovery.failure.get().unwrap().id,
+        second.id,
+        "a historical toast cannot recover a newer failure"
+    );
+    (recovery.resume)(second.id);
+    assert!(recovery.failure.get().is_none());
+    assert!(gate.writes.lock().unwrap().is_empty());
+    host.submit(event(3, revision, Command::Text("new input".into())))
+        .unwrap();
+    wait_for(|| {
+        if let Some(update) = host.poll() {
+            observed.update(update);
+        }
+        assert!(
+            observed.failure.get().is_none(),
+            "new input failed: {:?}",
+            observed.failure.get()
+        );
+        !gate.writes.lock().unwrap().is_empty()
+    });
+    assert_eq!(gate.writes.lock().unwrap().concat(), b"new input");
+    owner.dispose();
+    (recovery.resume)(second.id); // no access to retired signals or host
+    assert!(leaf.controller.receipts().close.is_none());
+    leaf.controller.dispose();
+}
+
+#[test]
+fn hidden_controller_parses_title_but_captures_only_after_show() {
+    let (leaf, gate) = running_leaf();
+    let controller = &leaf.controller;
+    controller.set_display_active(true);
+    wait_for(|| controller.latest().is_some_and(|view| view.frame.is_some()));
+    controller.set_display_active(false);
+    wait_for(|| controller.latest().is_some_and(|view| view.frame.is_none()));
+    let before = controller.latest().unwrap();
+    *gate.output.lock().unwrap() = b"NEW\x1b]2;parsed-while-hidden\x07".to_vec();
+    // OSC title publication is an explicit parser barrier, not a timing guess.
+    wait_for(|| {
+        controller
+            .latest()
+            .is_some_and(|view| view.title == "parsed-while-hidden")
+    });
+    let hidden = controller.latest().unwrap();
+    assert!(hidden.frame.is_none());
+    assert_eq!(hidden.sequence, before.sequence);
+    assert_eq!(hidden.generation, before.generation);
+    controller.set_display_active(true);
+    wait_for(|| {
+        controller
+            .latest()
+            .is_some_and(|view| view.sequence > hidden.sequence)
+    });
+    let shown = controller.latest().unwrap();
+    assert_eq!(shown.sequence, hidden.sequence + 1);
+    assert_eq!(shown.generation, hidden.generation);
+    let text: String = shown
+        .frame
+        .as_ref()
+        .unwrap()
+        .cells()
+        .iter()
+        .map(|cell| cell.cell.c)
+        .collect();
+    assert!(text.starts_with("NEW"), "fresh visible frame: {text:?}");
+    controller.dispose();
+}
+
+fn running_fixture() -> (TerminalLeaf, Arc<CloseGate>, Observation, TerminalActions) {
+    let (leaf, gate) = running_leaf();
+    let observed = Observation::new(None, true, None, None);
+    install_retirement(&leaf, &observed);
+    *leaf.observation.borrow_mut() = Some(observed.clone());
+    observed.status.set(Some(status(
+        TerminalState::Running,
+        leaf.controller.generation(),
+        false,
+    )));
+    observed.body_mounted.set(true);
+    let actions = terminal_actions(leaf.clone(), None, copy());
+    (leaf, gate, observed, actions)
+}
+
+#[test]
+fn admitted_external_close_retains_decision_while_completion_is_withheld() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, gate, observed, actions)) = create_root(running_fixture);
+    assert_ne!(leaf.controller.generation(), 0);
+    (actions.close)();
+    (actions.confirm_close)();
+    // Release before asserting so a RED failure cannot strand the mock worker.
+    let retained = actions.confirmation_open.get();
+    let cancel_disabled = !actions.can_cancel_close.get();
+    let confirm_disabled = !actions.can_confirm_close.get();
+    let attempts = observed.requests.get();
+    (actions.cancel_close)();
+    (actions.confirm_close)();
+    gate.release(Ok(()));
+    assert!(
+        retained,
+        "accepted close must retain the external decision until its exact result"
+    );
+    assert!(cancel_disabled && confirm_disabled);
+    assert!(actions.confirmation_open.get());
+    assert_eq!(observed.requests.get(), attempts, "no replay");
+    owner.dispose();
+}
+
+fn deliver_close_update(
+    observed: &Observation,
+    next: Option<host::Status>,
+    receipt: Option<TerminalReceipt>,
+) {
+    observed.update(host::Update {
+        stroke: None,
+        geometry: None,
+        frame: None,
+        status: next,
+        terminal_receipt: None,
+        close_receipt: receipt,
+        failure: None,
+        can_resume: false,
+    });
+}
+
+fn deliver_controller_close(observed: &Observation, controller: &TerminalController) {
+    let view = controller.latest().unwrap();
+    let mut next = status(view.state, view.generation, view.can_start);
+    next.detail = view.detail.clone();
+    deliver_close_update(observed, Some(next), controller.receipts().close);
+}
+
+#[test]
+fn real_delayed_close_retains_unknown_until_exact_success_and_never_replays() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, gate, observed, actions)) = create_root(running_fixture);
+    (actions.close)();
+    let generation = leaf.controller.generation();
+    assert_eq!(actions.close_decision.get().unwrap().generation, generation);
+    (actions.confirm_close)();
+    let pending = actions.close_decision.get().unwrap();
+    assert_eq!(pending.phase, TerminalClosePhase::Pending);
+    assert_eq!(pending.request, Some(1));
+    wait_for(|| {
+        leaf.controller
+            .latest()
+            .is_some_and(|v| v.state == TerminalState::Closing && v.detail.is_some())
+    });
+    assert!(leaf.controller.receipts().close.is_none());
+    deliver_controller_close(&observed, &leaf.controller);
+    assert!(matches!(
+        actions.close_decision.get().unwrap().phase,
+        TerminalClosePhase::Unknown(_)
+    ));
+    assert!(!actions.can_cancel_close.get());
+    assert!(!actions.can_confirm_close.get());
+    (actions.cancel_close)();
+    (actions.confirm_close)();
+    (actions.close)();
+    assert_eq!(observed.requests.get(), 1);
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+
+    // Host corruption/stale delivery fences are tested explicitly. These are
+    // not fabricated process-completion evidence: the real receipt follows.
+    for (kind, request, generation) in [
+        (TerminalReceiptKind::Close, 2, generation),
+        (TerminalReceiptKind::Close, 1, generation + 1),
+        (TerminalReceiptKind::Launch, 1, generation),
+    ] {
+        deliver_close_update(
+            &observed,
+            Some(status(TerminalState::Closed, generation, false)),
+            Some(TerminalReceipt {
+                kind,
+                request,
+                generation,
+                result: Ok(()),
+            }),
+        );
+        assert!(
+            actions.confirmation_open.get(),
+            "only the exact close may settle"
+        );
+    }
+    gate.release(Ok(()));
+    wait_for(|| leaf.controller.receipts().close.is_some());
+    let receipt = leaf.controller.receipts().close.unwrap();
+    assert_eq!(receipt.request, pending.request.unwrap());
+    assert_eq!(receipt.generation, pending.generation);
+    assert_eq!(receipt.result, Ok(()));
+    deliver_controller_close(&observed, &leaf.controller);
+    assert!(!actions.confirmation_open.get());
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    owner.dispose();
+}
+
+#[test]
+fn admission_refusal_is_retained_failed_dismiss_only_not_an_orphan_pending() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, gate, observed, actions)) = create_root(running_fixture);
+    (actions.close)();
+    leaf.controller.dispose();
+    (actions.confirm_close)();
+    let decision = actions.close_decision.get().unwrap();
+    assert_eq!(decision.request, Some(1));
+    assert_eq!(
+        decision.phase,
+        TerminalClosePhase::Failed("Terminal observation is closed".into())
+    );
+    assert!(actions.can_cancel_close.get());
+    assert!(!actions.can_confirm_close.get());
+    (actions.confirm_close)();
+    assert_eq!(observed.requests.get(), 1);
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 0);
+    assert!(leaf.controller.receipts().close.is_none());
+    (actions.cancel_close)();
+    assert!(!actions.confirmation_open.get());
+    (actions.close)();
+    assert!(
+        !actions.confirmation_open.get(),
+        "refusal is not a retry affordance"
+    );
+    owner.dispose();
+}
+
+#[test]
+fn real_admitted_error_is_unknown_not_a_definitive_failure() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, gate, observed, actions)) = create_root(running_fixture);
+    (actions.close)();
+    (actions.confirm_close)();
+    gate.release(Err("close transport lost reply".into()));
+    wait_for(|| leaf.controller.receipts().close.is_some());
+    deliver_controller_close(&observed, &leaf.controller);
+    assert_eq!(
+        actions.close_decision.get().unwrap().phase,
+        TerminalClosePhase::Unknown("close transport lost reply".into())
+    );
+    assert!(!actions.can_cancel_close.get());
+    assert!(!actions.can_confirm_close.get());
+    (actions.cancel_close)();
+    (actions.confirm_close)();
+    assert!(actions.confirmation_open.get());
+    assert_eq!(observed.requests.get(), 1);
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    owner.dispose();
+    // Late host work and retained callbacks are inert before signal access.
+    deliver_controller_close(&observed, &leaf.controller);
+    (actions.close)();
+    (actions.confirm_close)();
+    (actions.cancel_close)();
+}
+
+#[test]
+fn matching_generation_cancel_and_composition_do_not_admit_close() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, gate, observed, actions)) = create_root(running_fixture);
+    (actions.close)();
+    observed.composing.set(true);
+    (actions.confirm_close)();
+    (actions.cancel_close)();
+    assert_eq!(
+        actions.close_decision.get().unwrap().phase,
+        TerminalClosePhase::Confirming
+    );
+    assert_eq!(observed.requests.get(), 0);
+    observed.composing.set(false);
+    (actions.cancel_close)();
+    assert!(!actions.confirmation_open.get());
+    assert_eq!(observed.requests.get(), 0);
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 0);
+    assert!(leaf.controller.receipts().close.is_none());
+    owner.dispose();
+}
+
+#[test]
+fn entry_projection_is_identity_specific_and_pending_is_one_shot() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (observed, attached, launch, attach)) = create_root(|| {
+        let launch_leaf = leaf();
+        let observed = Observation::new(None, true, None, None);
+        *launch_leaf.observation.borrow_mut() = Some(observed.clone());
+        observed
+            .status
+            .set(Some(status(TerminalState::Idle, 0, true)));
+        let launch = terminal_actions(launch_leaf, None, copy());
+        let attach_leaf = leaf();
+        let attached = Observation::new(Some(42), true, None, None);
+        attached
+            .status
+            .set(Some(status(TerminalState::Idle, 0, true)));
+        *attach_leaf.observation.borrow_mut() = Some(attached.clone());
+        let attach = terminal_actions(attach_leaf, Some(42), copy());
+        (observed, attached, launch, attach)
+    });
+    assert!(launch.can_launch.get());
+    assert!(!launch.can_attach.get());
+    assert!(attach.can_attach.get());
+    assert!(!attach.can_launch.get());
+    observed.composing.set(true);
+    attached.composing.set(true);
+    (launch.launch)();
+    (attach.attach)();
+    assert_eq!(observed.requests.get(), 0);
+    assert_eq!(attached.requests.get(), 0);
+    observed.composing.set(false);
+    attached.composing.set(false);
+    (launch.attach)();
+    (attach.launch)();
+    assert_eq!(observed.requests.get(), 0);
+    (launch.launch)();
+    (launch.launch)();
+    assert_eq!(
+        observed.requests.get(),
+        1,
+        "one entry for this observation, never a retry"
+    );
+    assert!(!launch.can_launch.get());
+    assert!(!launch.can_attach.get());
+    (attach.attach)();
+    (attach.attach)();
+    assert_eq!(attached.requests.get(), 1);
+    assert!(!attach.can_attach.get());
+    owner.dispose();
+}
+
+#[test]
+fn retiring_owner_stops_host_and_releases_action_capabilities_without_process_close() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let opener = Arc::new(Opener::default());
+    let (owner, (leaf, observed, host, actions)) = create_root(|| {
+        let original = leaf();
+        let leaf = TerminalLeaf::new(original.controller, original.scope, opener.clone());
+        let host = host::Host::start(leaf.controller.clone()).unwrap();
+        let observed = Observation::new(None, true, Some(host.clone()), None);
+        install_retirement(&leaf, &observed);
+        *leaf.observation.borrow_mut() = Some(observed.clone());
+        let actions = terminal_actions(leaf.clone(), None, copy());
+        (leaf, observed, host, actions)
+    });
+    assert_eq!(
+        Arc::strong_count(&opener),
+        3,
+        "leaf and live launch capability"
+    );
+    owner.dispose();
+    assert!(!observed.alive.get());
+    assert_eq!(
+        Arc::strong_count(&opener),
+        2,
+        "retirement releases action capability"
+    );
+    assert!(leaf.observation.borrow().as_ref().unwrap().host.is_none());
+    assert_eq!(
+        host.submit(super::super::protocol::Event {
+            mount: 0,
+            sequence: 1,
+            generation: 0,
+            stroke_revision: 0,
+            command: super::super::protocol::Command::Dispose,
+        }),
+        Err("Terminal view is closed".into())
+    );
+    (actions.launch)();
+    (actions.attach)();
+    (actions.close)();
+    assert_eq!(opener.0.load(Ordering::SeqCst), 0);
+    assert!(leaf.controller.receipts().close.is_none());
+}
+
+#[test]
+fn retiring_owner_detaches_without_close_and_old_callbacks_cannot_reenter() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, (leaf, observed, actions)) = create_root(|| {
+        let leaf = leaf();
+        let observed = initialize(&leaf, None, Err("unavailable".into()));
+        let actions = terminal_actions(leaf.clone(), None, copy());
+        (leaf, observed, actions)
+    });
+    owner.dispose();
+    assert!(!observed.alive.get());
+    assert!(leaf.observation.borrow().as_ref().unwrap().host.is_none());
+    (actions.launch)();
+    (actions.attach)();
+    (actions.close)();
+    assert_eq!(observed.requests.get(), 0);
+    assert!(leaf.controller.receipts().close.is_none());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observation(&leaf, None)))
+            .is_err()
+    );
+}

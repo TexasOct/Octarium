@@ -1,31 +1,30 @@
-//! Toolkit-neutral terminal values.
+//! The Terminal feature: VT emulator observation of daemon PTYs, its launch/
+//! attach/close custody, input encoding, frames and the NSH terminal leaf.
 //!
-//! Compiled surface: input encoding ([`input_protocol`]), frame snapshots
-//! ([`frame`]), runtime settlement ([`runtime`]) and the PTY settlement policy
-//! ([`settlement`]). No emulator view, widget or PTY host.
+//! [`controller`] is the worker-owned custody for one terminal observation:
+//! the parser, every blocking PTY call, launch/attach/close receipts fenced by
+//! generation, pointer custody and applied-input completions. [`pty`] is the one
+//! PTY I/O seam the client adapts its daemon lane to. [`input_protocol`]
+//! encodes keys and mouse reports, [`frame`] captures bounded grid snapshots,
+//! [`palette`] holds emulator colors, [`settlement`] owns original launch
+//! results and [`runtime`] the shared size/start-error values and the runtime
+//! traits the settlement is generic over. On macOS, [`view`] is the terminal
+//! leaf with its retained AppKit grid. The daemon owns the process: dropping an
+//! observation detaches, and only an explicit close ends it.
+pub mod controller;
 pub mod frame;
 pub mod input_protocol;
+pub mod palette;
+pub mod pty;
 pub mod runtime;
 pub mod settlement;
+#[cfg(target_os = "macos")]
+pub mod view;
 
-// The PTY fixture stays available to a future surface's tests.
+// The PTY fixture stays available to the crate's tests.
 #[cfg(test)]
 pub mod test_support;
 
-// Removed with the GPUI renderer (2026-11-09): brand chrome, the lifecycle view,
-// The reference source for these modules now lives under the crate's
-// `reference/` directory (same relative paths), so it never compiles and is not
-// mistaken for an orphaned module by tooling.
-// the panel (grid/input/mouse/paint) and the panel registration are kept as
-// reference source but are not compiled. Re-enabling needs `gpui-kit`,
-// `octarium-domain`, `octarium-i18n`, `octarium-ui-framework`,
-// `octarium-ui-theme` back in Cargo.toml, `autotests` re-enabled, and the
-// `native_cell_paint` test plus `scroll_latency` example restored.
-//
-// pub mod brand;
-// pub mod lifecycle;
-// mod host;
-// mod panel;
-//
-// pub use host::{register_terminal_kind, terminal_key, terminal_registration};
-// pub use panel::TerminalPanel;
+// Legacy GPUI brand chrome, lifecycle view, panel (grid/input/mouse/paint)
+// and panel registration reference sources have been removed;
+// Git history retains them.

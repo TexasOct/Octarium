@@ -13,6 +13,7 @@ use alacritty_terminal::{
     term::Config,
     vte::ansi::Rgb,
 };
+use octarium_sync::PoisonExt;
 
 use crate::runtime::{TerminalRuntime, TerminalSize};
 
@@ -78,25 +79,25 @@ impl Fixture {
         self.changed.store(true, Ordering::SeqCst);
     }
     pub fn shutdown_deadlines(&self) -> Vec<Instant> {
-        self.shutdown_deadlines.lock().unwrap().clone()
+        self.shutdown_deadlines.lock_or_recover().clone()
     }
     pub fn writes(&self) -> Vec<Vec<u8>> {
-        self.writes.lock().unwrap().clone()
+        self.writes.lock_or_recover().clone()
     }
     pub fn set_agent_snapshot(
         &self,
         snapshot: octarium_api::terminal_agents::TerminalAgentSnapshot,
     ) {
-        *self.agent.lock().unwrap() = Some(Arc::new(snapshot));
+        *self.agent.lock_or_recover() = Some(Arc::new(snapshot));
     }
     pub fn fail_shutdown(&self, failure: &str) {
-        *self.shutdown_failure.lock().unwrap() = Some(failure.into());
+        *self.shutdown_failure.lock_or_recover() = Some(failure.into());
     }
 }
 impl TerminalRuntime for Fixture {
     type Events = Events;
     fn with_term<T>(&self, read: impl FnOnce(&mut Term<Events>) -> T) -> T {
-        let mut term = self.term.lock().unwrap();
+        let mut term = self.term.lock_or_recover();
         let start = Instant::now();
         let result = read(&mut term);
         self.term_time
@@ -123,10 +124,10 @@ impl TerminalRuntime for Fixture {
         self.reaped.load(Ordering::SeqCst)
     }
     fn agent_snapshot(&self) -> Option<Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>> {
-        self.agent.lock().unwrap().clone()
+        self.agent.lock_or_recover().clone()
     }
     fn write(&self, bytes: Vec<u8>) -> Result<(), String> {
-        self.writes.lock().unwrap().push(bytes);
+        self.writes.lock_or_recover().push(bytes);
         Ok(())
     }
     fn resize(&self, _: TerminalSize) -> Result<(), String> {
@@ -137,9 +138,9 @@ impl TerminalRuntime for Fixture {
         self.closing.store(true, Ordering::SeqCst);
     }
     fn shutdown_until(&self, deadline: Instant) -> Result<(), String> {
-        self.shutdown_deadlines.lock().unwrap().push(deadline);
+        self.shutdown_deadlines.lock_or_recover().push(deadline);
         self.request_shutdown();
-        if let Some(failure) = self.shutdown_failure.lock().unwrap().clone() {
+        if let Some(failure) = self.shutdown_failure.lock_or_recover().clone() {
             return Err(failure);
         }
         if self.cleanup_finished() {

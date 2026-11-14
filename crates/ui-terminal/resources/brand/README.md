@@ -1,7 +1,9 @@
 # Terminal agent marks
 
-Official product marks used only to identify the agent a terminal runs. They are
-trademarks of their owners and do not imply endorsement.
+Official product marks identify terminal agents in creation menus and terminal
+controls. They are trademarks of their owners and do not imply endorsement.
+NSH renders these through `src/view/brand.rs` (`view::agent_icon`); do not tint
+the authored Claude or Pi fills into the generic icon color.
 
 - `claude-code.svg`: Claude starburst, from <https://claude.ai/favicon.svg>.
   Brand color `#D97757` is kept.

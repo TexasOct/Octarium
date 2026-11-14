@@ -23,6 +23,7 @@ use octarium_ui_terminal::{
     TerminalPanel,
     runtime::{TerminalFactory, TerminalRuntime, TerminalSize},
 };
+use octarium_sync::PoisonExt;
 
 struct Events;
 impl EventListener for Events {
@@ -39,7 +40,7 @@ impl TerminalRuntime for Runtime {
     type Events = Events;
     fn with_term<T>(&self, f: impl FnOnce(&mut Term<Events>) -> T) -> T {
         let start = Instant::now();
-        let mut term = self.term.lock().unwrap();
+        let mut term = self.term.lock_or_recover();
         self.wait_ns
             .fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         let start = Instant::now();

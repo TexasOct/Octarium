@@ -1,10 +1,13 @@
 //! Physical launch ownership independent of the view that displays it.
 use std::{
+    path::Path,
     sync::{Arc, Condvar, Mutex},
     time::Instant,
 };
 
-use crate::runtime::TerminalRuntime;
+use octarium_sync::PoisonExt;
+
+use crate::runtime::{TerminalFactory, TerminalRuntime, TerminalStartError};
 
 struct State<R> {
     #[allow(
@@ -33,13 +36,12 @@ impl<R: TerminalRuntime> Clone for StartSettlement<R> {
 }
 impl<R: TerminalRuntime> StartSettlement<R> {
     pub fn is_closing(&self) -> bool {
-        self.0.0.lock().unwrap().closing
+        self.0.0.lock_or_recover().closing
     }
     pub fn is_running(&self) -> bool {
         self.0
             .0
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .result
             .as_ref()
             .is_some_and(|result| result.as_ref().is_ok_and(|runtime| !runtime.exited()))
@@ -49,11 +51,11 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         reason = "Retained launch state is kept for native terminal integration"
     )]
     pub(crate) fn closing(&self) -> bool {
-        self.0.0.lock().unwrap().closing
+        self.0.0.lock_or_recover().closing
     }
     /// Physical completion is independent of launch/shutdown success.
     pub fn cleanup_finished(&self) -> bool {
-        let result = self.0.0.lock().unwrap().result.clone();
+        let result = self.0.0.lock_or_recover().result.clone();
         match result {
             Some(Ok(runtime)) => runtime.cleanup_finished(),
             Some(Err(_)) => true,
@@ -99,7 +101,7 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         stage: &'static str,
         reason: &'static str,
     ) {
-        let mut state = self.0.0.lock().unwrap();
+        let mut state = self.0.0.lock_or_recover();
         if state.closing
             && let Ok(runtime) = &result
         {
@@ -148,7 +150,7 @@ impl<R: TerminalRuntime> StartSettlement<R> {
     )]
     pub(crate) async fn result(&self) -> Result<Arc<R>, String> {
         std::future::poll_fn(|cx| {
-            let mut state = self.0.0.lock().unwrap();
+            let mut state = self.0.0.lock_or_recover();
             if let Some(result) = &state.result {
                 std::task::Poll::Ready(result.clone())
             } else {
@@ -159,7 +161,7 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         .await
     }
     pub fn request_close(&self) {
-        let mut state = self.0.0.lock().unwrap();
+        let mut state = self.0.0.lock_or_recover();
         if !state.closing {
             state.closing = true;
             if let Some(Ok(runtime)) = &state.result {
@@ -171,7 +173,7 @@ impl<R: TerminalRuntime> StartSettlement<R> {
     /// A launch error is returned verbatim; success requires actual runtime cleanup.
     pub fn shutdown_until(&self, deadline: Instant) -> Result<(), String> {
         self.request_close();
-        let mut state = self.0.0.lock().unwrap();
+        let mut state = self.0.0.lock_or_recover();
         while state.result.is_none() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -182,6 +184,50 @@ impl<R: TerminalRuntime> StartSettlement<R> {
         let result = state.result.as_ref().unwrap().clone();
         drop(state);
         result?.shutdown_until(deadline)
+    }
+    /// Explicit launch: custody exists before the admitted factory runs on its own
+    /// thread. Callers poll [`StartSettlement::settled`]; nothing spawns implicitly.
+    pub fn launch<F: TerminalFactory<Runtime = R>>(factory: F, root: &Path) -> Self {
+        let settlement = Self::pending_with_logging(factory.logging_context());
+        let root = root.to_path_buf();
+        let started = settlement.clone();
+        let spawned = std::thread::Builder::new()
+            .name("terminal-launch".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    factory.spawn_classified(&root)
+                }))
+                .unwrap_or_else(|_| {
+                    Err(TerminalStartError::new(
+                        "worker",
+                        "unknown",
+                        "terminal launch panicked".into(),
+                    ))
+                });
+                match result {
+                    Ok(runtime) => started.complete_classified(Ok(runtime), "spawn", "none"),
+                    Err(error) => {
+                        let (stage, reason) = (error.stage(), error.reason());
+                        started.complete_classified(Err(error.into_detail()), stage, reason);
+                    }
+                }
+            });
+        if spawned.is_err() {
+            settlement.complete_classified(
+                Err("terminal launch worker is unavailable".into()),
+                "worker",
+                "io",
+            );
+        }
+        settlement
+    }
+    /// The original launch result once it settled. Reading never consumes it, so
+    /// cleanup custody stays with this settlement.
+    pub fn settled(&self) -> Option<Result<Arc<R>, String>> {
+        self.0.0.lock_or_recover().result.clone()
+    }
+    pub fn is_settled(&self) -> bool {
+        self.0.0.lock_or_recover().result.is_some()
     }
 }
 

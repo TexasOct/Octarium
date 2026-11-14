@@ -1,298 +1,318 @@
-# ui-terminal — terminal frames, retained views and lifecycle
+# ui-terminal — the Terminal feature
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`octarium-ui-terminal` owns the generic terminal panel, input/paint behavior,
-host registration and retained launch/cleanup lifecycle. The application injects
-a factory/runtime; the concrete PTY adapter and process cleanup live in backend.
+`octarium-ui-terminal` owns terminal observation end to end: the VT emulator
+and its observer thread, explicit launch/attach/close custody, applied-input
+completions and pointer custody, key/paste/mouse encoding, frame capture, the
+original launch settlement and, on macOS, the NSH terminal leaf with its
+retained AppKit grid. The daemon owns the process. The client adapts its daemon
+PTY lane to this crate's one I/O seam ([`pty`](src/pty.rs)) in
+`apps/octarium-client/src/ipc/pty/terminal.rs`; no Wire value appears here.
 
-Read here for terminal key routing, retained panel identity across Dock/workspace
-changes, pending launches, close settlement or cleanup deadlines.
+Read here for terminal launch/close receipts, generation fences, parser
+reset/prelude rules, input encoding, frame capture or the grid protocol.
 
-- [Manifest](Cargo.toml)
-- [Facade](src/lib.rs): neutral frame, input protocol, runtime traits and
-  settlement; transitional GPUI panel, host helpers and lifecycle.
-- [Visible frame](src/frame.rs): owned renderer-neutral capture from the same
-  Alacritty emulator used by the retained painter.
+- [Manifest](Cargo.toml): NSH/AppKit edges are macOS-only, for `view`
+- [Facade](src/lib.rs): `controller`, `frame`, `input_protocol`, `palette`, `pty`,
+  `runtime`, `settlement`, `view` (macOS)
 - [Terminal/Dock contract](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys)
-- [Package/dependency ownership](../../docs/spec/architecture/directory-structure.md)
 
 ## Module groups
 
-| Group / source | Responsibility | Contract route |
-| --- | --- | --- |
-| [runtime.rs](src/runtime.rs) | Terminal size, injected spawn/runtime traits, optional neutral agent snapshot, write/resize and observable cleanup | [Terminal lifecycle](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [brand.rs](src/brand.rs) | Embedded official Claude/Codex/OpenCode/Pi marks for tabs and Dock rows, outside the outline icon grid | [Brand provenance](resources/brand/README.md) |
-| [panel/activity.rs](src/panel/activity.rs) | Neutral agent status policy, icon-corner badge and localized four-axis tooltip; shares dot presentation with session tabs | [Terminal/Dock contract](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [runtime/absent](src/runtime/absent.rs) | Uninhabited runtime for a shell without an admitted factory | [Package dependency boundaries](../../docs/spec/architecture/directory-structure.md) |
-| [panel.rs](src/panel.rs) | Retained generic view, original launch result, focus and runtime-facing UI updates | [Terminal ownership](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [input_protocol](src/input_protocol.rs) | Toolkit-neutral key, paste and mouse wire encoding driven by Alacritty modes | [Terminal input](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [input](src/panel/input.rs), [mouse](src/panel/mouse.rs), [paint](src/panel/paint.rs) | GPUI input adapters, local selection/scroll/focus effects and visible grid/glyph viewport | [UI boundaries](../../docs/spec/ui/ui-module-guidelines.md) |
-| [settlement.rs](src/settlement.rs) | Physical launch result ownership independent of a dropped view or UI task | [Retained launch/close ownership](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [lifecycle.rs](src/lifecycle.rs) | Application-owned registry, retiring panels, reconciliation and shared-deadline shutdown | [Retained PTY close](../../docs/spec/workspace/workspace-dock-snapshot-contract.md#terminal-tabs-and-retained-ptys) |
-| [host.rs](src/host.rs) | Logical terminal codec/registration over the existing entity and exact close request | [Dock snapshot](../../docs/spec/workspace/workspace-dock-snapshot-contract.md) |
+| Group / source | Responsibility |
+| --- | --- |
+| [pty.rs](src/pty.rs) | The one PTY I/O seam: `Pty` (mapped cursor, nonblocking output/wake/parsed credit, split control; legacy read for fixtures) and `PtyOpen` (open a named terminal, attach an id), with `PtyRead`/`PtyStatus` in this crate's terms |
+| [controller.rs](src/controller.rs), [controller/](src/controller/) | `TerminalController`: a parser observer plus an ordered blocking-control worker for event-driven PTYs; explicit launch/attach/close with receipts retained verbatim and fenced by generation; bounded command queue; `TerminalView` publication. `runtime` is the observer (parser, gap reset and fresh prelude, bounded parse turns, replies drained outside the emulator lock, sync deadline/EOF flush, resize adopted only after the remote succeeds, close attempted once); `operation` carries applied-input completions; `pointer` holds remote pointer custody; `wait` is the coalesced wake |
+| [view.rs](src/view.rs), [view/](src/view/) | macOS: the retained terminal leaf (`TerminalLeaf`), header-free body/actions/tab state (`TerminalPageCopy`, `TerminalPageText`), official terminal-agent marks (`agent_icon`), the observation host between controller and grid, the bounded grid protocol and the retained AppKit grid (`register`, `COMPONENT`). Mounting only observes; only explicit Start/Attach/confirmed Close act |
+| [input_protocol](src/input_protocol.rs) | Toolkit-neutral key, paste and mouse encoding driven by Alacritty modes |
+| [frame.rs](src/frame.rs) | Owned visible-grid capture from the emulator, consumed after the lock is released |
+| [palette.rs](src/palette.rs) | Emulator default colors and color-request replies |
+| [settlement.rs](src/settlement.rs) | Original launch result ownership independent of a dropped view |
+| [runtime.rs](src/runtime.rs) | `TerminalSize`, `TerminalStartError` and the `TerminalFactory`/`TerminalRuntime` traits the settlement is still generic over |
 
-## Renderer-neutral visible frame and transitional feature
+## Rules that must not change
 
-`frame`, `input_protocol`, `runtime` and `settlement` are unconditional. The
-`gpui` feature is on by default and retains the existing brand, panel, host,
-lifecycle and facade exports. It gates their renderer dependencies rather than
-introducing a fallback terminal product. The existing dev-dependencies remain:
-`--no-default-features` **normal production** dependencies exclude GPUI, but the
-unit-test/dev graph can still compile GPUI through test support and workspace
-fixtures. The native `native_cell_paint` target and `scroll_latency` example
-require `gpui`; neither is part of the headless production interface.
+- Dropping an observation detaches; only an explicit close ends the daemon
+  process, and that close is attempted once with its receipt kept verbatim.
+- A gap resets the parser; a fresh parser consumes the replay prelude first,
+  and synthesized bytes never advance the remote cursor.
+- Input is bounded and never replayed; a saturated queue refuses.
+- Agent metadata changes never dirty the emulator or recapture the grid.
+- Hidden terminals keep parsing output and observing original operation receipts,
+  but defer visible-grid capture until display is active again. A show captures
+  pending screen changes even when no additional PTY bytes arrive.
 
-A future NSH fixed-cell renderer must use the public
-`frame::TerminalFrame::capture(&Term<T>)` inside the existing
-`TerminalRuntime::with_term` closure. The current production painter already
-calls that same provider. Consume the owned result after releasing the mutex;
-font selection, style resolution, shaping and painting must remain outside it.
-`cells() -> &[Indexed<Cell>]` retains the original grid points, wide-cell flags,
-zero-width characters and emulator colors. Add `display_offset() -> usize` to
-a grid line to obtain its viewport row. `cursor() -> &RenderableCursor`,
-`selection() -> Option<&SelectionRange>`, `colors() -> &Colors`,
-`mode() -> TermMode`, and `rows()/columns() -> usize` expose the remaining
-emulator metadata without pixel geometry, a theme or window callbacks. Colors
-are palette overrides, not resolved renderer defaults. Capture copies only the
-visible grid, not the full scrollback, and does not parse or flatten terminal
-text. Alternate-screen state and input modes remain Alacritty-owned.
+## Binary output and parser progress
 
-This is an interim provider milestone, **not a mounted NSH terminal**. Native
-fixed-cell painting, IME, focus, selection/mouse integration and retained PTY
-lifetime/cleanup still need actual NSH integration using these same owners.
-The VT parser, runtime, input protocol and settlement algorithms are unchanged.
+Production observers use nonblocking `try_pull`, a registered wake and asynchronous
+`parsed(next)` credit. Socket receipt and dequeue do not return credit. Progress
+is fed bytes minus VTE synchronized pending bytes; prelude is excluded, and gap
+resets discard old pending bytes explicitly. Parse subchunks are at most 4 KiB;
+128 KiB synchronized pressure flush and the 150 ms deadline prevent a 256 KiB
+window deadlock. VTE replay is nonpreemptible; no two-millisecond bound is claimed.
+User input and VT replies share an eight-item ordered writer FIFO; replies have
+a 64 KiB staging limit and never perform blocking RPC under the parser lock.
+Full FIFO waits preserve parsed credit and sync deadlines. EOF flushes sync and
+waits for the reply drain receipt before publishing exit; late metadata still
+arrives without read polling. Each VTE parser also reserves a 2 MiB sync Vec:
+credit limits are not a per-terminal RSS cap.
 
-## Neutral terminal input API
+## Frame transport and display demand
 
-The public `octarium_ui_terminal::input_protocol` module is registered in the
-facade and used by the current GPUI handlers. It imports no toolkit events and
-has no runtime/PTY execution authority. Its exported interface is:
+`TerminalLeaf::with_visibility` binds shell visibility to controller capture and
+host conversion. Observation cleanup withdraws display demand without closing
+or disposing the retained controller. Workspace navigation retains the original
+controller, PTY opener and acquired workspace lease; a new observation can reuse
+that owner without launching another shell. Physical PTYs have no new count cap,
+but binary output grants/observers are limited to 128 globally and 96 per origin;
+excess observation is refused, not silently evicted. The client prunes only
+confirmed-retired bindings; pending and Unknown operation
+custody is never evicted. Each logical terminal has its own retained native host and
+placement; moving one does not move its siblings. Output, queue and replay byte
+bounds remain enforced independently of terminal count.
 
-- `Key<'a>`: cursor/navigation keys, Enter/Backspace/Escape/Tab,
-  Delete/Insert/PageUp/PageDown, `Function(u8)` (1–12 supported), `Text(&str)`
-  for the unmodified logical name (including `"space"` for Ctrl+Space).
-- `Modifiers::new(shift, alt, control, platform)` and `Default` (all false),
-  with `shift()`, `alt()`, `control()`, `platform()` readers.
-- `Cell::new(column, row)` and `column()`/`row()` readers: zero-based viewport
-  `u16` coordinates; protocol limits are enforced by encoding, not clamping.
-- `Button::{Left, Middle, Right}`, `WheelDirection::{Up, Down, Right, Left}`,
-  `MouseReport::{Press(Button), Motion(Option<Button>), Release(Button),
-  Wheel(WheelDirection)}`.
-- `encode_key(TermMode, Key<'_>, Modifiers, Option<&str>) -> Option<Vec<u8>>`:
-  the final argument is the optional keyboard-layout-produced character, not
-  committed IME text. `None` leaves application commands or ordinary text to
-  the adapter. Platform commands are refused; Control and Alt stay distinct.
-- `encode_paste(TermMode, &str) -> Vec<u8>`: newline normalization plus the
-  requested bracketed-paste framing.
-- `encode_mouse(TermMode, Cell, MouseReport, Modifiers) -> Option<Vec<u8>>`:
-  SGR takes precedence over UTF-8 and legacy; unrepresentable cells return
-  `None`. Tracking/Shift routing is the caller's responsibility, so captured
-  releases still encode while Shift is held.
-- `encode_mouse_wheel(TermMode, Cell, [i32; 2], Modifiers) -> Vec<u8>`:
-  whole `[horizontal, vertical]` steps, positive right/up, vertical reports
-  before horizontal. The caller accumulates fractions and caps each axis to
-  20 steps, as the current adapter does; empty output is not submitted.
+The native property carries only a `{mount, sequence, generation}` notification.
+A process-local, revocable mailbox shares the latest immutable typed frame via
+`Arc`; neither cells nor palettes are serialized through NSH JSON props. Frames
+remain complete snapshots, so an overtaken notification may resolve to a newer
+frame. Generation/mount checks, cell/text limits, input admission epochs,
+original receipts and pointer custody remain enforced. This removes transport
+copies, not the emulator history or the native full-grid paint cost; live-window
+memory and latency measurements are still required.
 
-The GPUI adapters retain command routing, clipboard and IME/composition gates,
-focus, hit testing, pressed-button ownership and out-of-panel release clamping,
-selection, fractional wheel state/reset rules, Shift bypass, scrollback updates,
-transport submission/error effects and redraw decisions. Alternate-scroll
-fallback uses `encode_key` too, preserving application cursor mode without a
-second arrow encoder. Ordinary committed Unicode remains on the native text
-input path. No terminal host, painting, runtime or launch lifecycle is replaced
-by this seam.
+## Native presentation
 
-Application Copy/Paste commands consume the shared
-`octarium_component::shortcuts` definitions under `TERMINAL_CONTEXT`. Their handlers
-retain selection, clipboard, composition and bracketed-paste behavior here;
-ordinary Ctrl+C/V and terminal escape/function-key byte encoding stay on the PTY
-path. The retired widget kit (`octarium-component`, removed 2026-11-09) used to own
-those action identities; shortcut identities now live in
-`octarium-domain::settings::shortcuts` and this crate holds no renderer dependency rather
-than declaring another keymap.
+`view::agent_icon(TerminalAgentKind) -> Svg` renders the existing official
+[agent artwork](resources/brand/README.md) at the shared control icon size.
+It is decorative: menus and other containing controls own accessible names.
+Claude/Pi retain their brand fills; Codex/OpenCode inherit foreground color.
+Their bounds clip intrinsic SVG overflow so large source viewBoxes do not add
+scroll range to menus. These marks remain separate from the theme's uniform
+outline-icon family.
 
-A focused terminal takes its PTY keys before key bindings resolve, so
-`Root`-scoped Tab/Shift+Tab focus navigation and other ancestor bindings cannot
-steal them; declared `TERMINAL_CONTEXT` commands still belong to the keymap.
-Pointer routing follows the terminal's requested mouse modes, not the agent
-product. With tracking enabled, wheel, press, drag and release use native mouse
-reports at the pointer's viewport-relative cell; SGR, UTF-8 and legacy encodings
-are supported. Tracking takes priority over alternate-screen arrow-key emulation,
-so scrolling the transcript does not navigate the focused composer. Without
-tracking, ordinary scrollback and the alternate-scroll fallback remain available;
-the latter respects application cursor mode. Fractional trackpad deltas accumulate
-rather than becoming a whole keypress on every event. Hold **Shift** to select or
-scroll locally instead of reporting mouse input. Padding and status chrome are
-outside the terminal hit area. Native reports neither clear local selection nor
-jump the emulator's scrollback to the bottom. Native drag release is delivered
-even when the pointer has left the panel.
+The grid resolves default text, pane and selection colors from the app's current
+light/dark appearance. Dynamic OSC color overrides remain distinct from defaults
+and win until reset; ANSI colors and truecolor cell ink are not recolored. Theme
+changes repaint an idle grid without incrementing its frame/input sequence, and
+also update the runtime's default-color query replies.
 
-Wheel reports from one nonempty event share a transport submission without
-removing or reordering reports. Fractional no-ops and native input do not redraw
-an unchanged viewport; parsed PTY output owns the subsequent refresh. Local
-scrollback only invalidates when its display offset changes. Painting copies the
-visible grid under the terminal mutex, then resolves styles and glyphs outside
-it. A per-panel cache retains at most 2,048 shaped layouts, keyed by text, font,
-size and color, with a 1 KiB per-entry text limit. Isolated cells paint their
-already-shaped glyphs directly, preserving grid positions, fallback, combining
-marks and emoji. Each glyph retains its own ordering barrier and inherited clip;
-sharing one order across overlapping sprites would let texture sorting change
-the result. IME composition retains the full text-line path.
+A shared 12pt content inset is used for paint, whole-cell PTY sizing, mouse
+hit-testing, captured drags and IME candidate placement. The retained Dock host
+reserves the card's 1pt border and clips the actual terminal subtree with only
+lower corners rounded; compact mode has neither border inset nor radius. The
+body and native grid do not add a competing rounded outline. Native paint clips
+to its bounds and the intersection of content bounds with the acknowledged
+grid; fractional-cell remainders are background, not input targets. Ordered
+font-family settings are resolved name by name before system-monospace fallback.
+The body omits routine state and operation-receipt rows; failures, explicit
+input recovery and close confirmation remain visible when action is needed.
+Diagnostics are never painted over terminal output. The client routes paused
+input and its diagnostic through the window's toast host, with an explicit
+Resume action; it does not show another pause row inside the terminal.
+Overtaken frame notifications and unmapped keys are ignored rather than treated
+as terminal failures.
 
-A shell that reports exit claims one ordinary dock close request, so its tab
-retires through the same owner path as the title close control once physical
-cleanup completes. Only the selected workspace's exited terminals claim closes.
-A managed agent terminal instead renders a neutral lifecycle/work/coverage/turn
-snapshot from its injected runtime, identifies itself with its product mark and
-retains its tab after exit. Its tab shows the neutral native `session_name`, or
-the product name when unnamed/unavailable. Rename and session-switch snapshots
-refresh the title independently of PTY output; long names truncate without
-removing the product mark. Name metadata never establishes activity or a resume
-identity. The rendered-title regression is in
-[panel/tests/title.rs](src/panel/tests/title.rs); the production Dock control in
-[terminal_close.rs](../ui-app/src/app/tests/selected_controls/terminal_close.rs)
-also verifies active and inactive title updates without forcing a root redraw.
-Native name sourcing and its unavailable/fallback rules belong to the concrete
-terminal-agent adapter, not this panel.
-Agent status does not occupy a footer or reduce the terminal viewport. A small
-badge sits at the product mark's bottom-right corner in the Dock title, sharing
-session tabs' semantic colors and reduced-motion-aware pulse. Starting/working
-pulse blue, stopping pulses warning, waits stay warning, and failures stay error;
-normal idle and clean exit have no dot. Unknown state uses a muted dot, or warning
-when observation is disconnected/unsupported. Hovering the mark or dot exposes
-the localized lifecycle/work, coverage and last-turn details, also supplied as an
-accessible label. State refreshes independently of PTY output. Generic terminal
-startup/transport errors remain in the body; semantic state never comes from
-ANSI output, title text or silence.
+Committed text, IME composition and clipboard paste each accept up to 1 MiB of
+UTF-8 text per edit. Native over-limit edits are refused atomically with standard
+AppKit feedback, without pausing the PTY or cancelling earlier input. Refused
+composition clears the local marked state so controls cannot remain disabled.
+IME selection ranges are clamped in UTF-16 units, including unspecified ranges;
+they are not treated as input-size failures. Accepted input still uses bounded
+queues and 16 KiB writes, preserving order and bracketed-paste encoding. Real
+write failures and unknown outcomes still pause admission and require explicit
+Resume; queued input is never replayed.
 
-A shutdown request is distinct from observed physical cleanup. Registry entries
-are scoped by workspace and terminal identity, while start settlement preserves
-the original runtime or error even when foreground delivery cannot adopt it.
+An idle, generation-zero mount does not require pointer custody and is not an
+input error. Active observations retry typed custody admission without stealing
+another mount's lease or discarding an original pending operation. A wait lasting
+500ms shows a localized, secondary notice distinguishing another owner from a
+pending input result. It never replaces a real controller error, invents a
+failure token, or offers Resume as a way to bypass custody. Acquisition clears
+the notice automatically; short handoffs remain silent. The native mount's
+initial Resize is deferred without a UI failure until custody becomes ready;
+geometry retry requests a fresh resize rather than replaying the stale command.
 
-## Follow a change
+## Open
 
-For the concrete PTY, shell environment, signals and reaping, follow
-[backend](../backend/README.md). [ui-app](../ui-app/README.md) binds runtime
-capabilities and coordinates final close, including
-[terminal cleanup](../ui-app/src/app/native.rs).
-[ui-shell](../ui-shell/README.md) presents shell slots and chrome;
-[ui-workspace](../ui-workspace/README.md) supplies placement.
+- The generic `TerminalFactory`/`TerminalRuntime` host traits still sit between
+  `settlement` and the concrete `controller::runtime` (also used by test
+  support and the `scroll_latency` example). Design §6.2 folds them into the
+  concrete runtime; that is a follow-up, not done in the 2026-11-11 move.
+- Native keyboard/IME, process-close confirmation focus and exact visual
+  geometry remain live-window acceptance gates, not headless-test claims.
 
-[ui-framework](../ui-framework/README.md) supplies generic registration and host requests.
-[ui-theme](../ui-theme/README.md) supplies terminal font resolution and semantic tokens;
-use the [shared style contract](../../docs/spec/ui/ui-style-system.md) and
-[GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md) for UI implementation.
-When a daemon PTY survives a client restart, named admission reattaches the live
-process: ordinary leaves keep their shell, and saved managed leaves must match
-the product and current observed exact native locator. Once the previous PTY has
-finished physical cleanup (or the daemon is new), snapshot restore starts fresh
-shells for ordinary terminal leaves. Managed leaves retain a versioned agent
-intent and opaque native locator; the injected factory restores that exact
-target, or preserves an unavailable managed tab instead of guessing `Last`/
-starting a shell. Pending/failed restores
-keep the original leaf. Native selection changes update the leaf independently
-of output, including hidden retained workspaces; dirty metadata is acknowledged
-only after capture admission and retried after refusal. Normal close refreshes
-managed leaves once more before terminal shutdown without recapturing Session
-leaves. A replacement process restores native session history, not the old PTY,
-working state, scrollback or a replayed prompt.
+## Retained terminal integration (macOS)
+
+`TerminalPageCopy = Rc<dyn Fn(TerminalPageText) -> String>` remains the typed
+semantic-copy callback. The superseded `terminal_page` and standalone `terminal`
+chrome entry points are removed after all consumers switched to the header-free
+API below. The client owns one
+`TerminalController::start()` per observation and retains it outside the mounted
+view. Build `TerminalScope::new(workspace_key, canonical_root, workspace_terminal_id)`
+from an acquired workspace and inject its memory-only `PtyOpener` from
+`apps/octarium-client/src/ipc/pty/terminal.rs`. Register `view::register` with the
+native components before mounting. `attach: Some(daemon_terminal_id)` exposes a
+real explicit Attach action; `None` exposes Start for the named terminal. No fake
+terminal IDs, implicit mount-time launch, restart, reconnect loop or close retry.
+The controller admits only one launch/attach in its lifetime: after failure/end,
+a new observation needs a new controller. Do not recreate it on every render.
+`TerminalLeaf::with_font` accepts the resolved Terminal font reactively.
+
+This crate has no i18n dependency; ownership of its manifest remains with the
+integrator. Supply a reactive copy closure that resolves the following **typed**
+`octarium_i18n::message::MessageId` values through the client's current locale.
+Do not use enum debug names, English literals or runtime string-to-key lookup.
+
+| `TerminalPageText` | `MessageId` (arguments) |
+| --- | --- |
+| `Title` | `TerminalTitle` |
+| `NotStarted` / `Starting` / `Running` | `TerminalNotStarted` / `TerminalStarting` / `TerminalRunning` |
+| `Exited(None)` / `Exited(Some(code))` | `TerminalExited` / `TerminalExitedCode` (`code`) |
+| `Closing` / `Closed` / `CloseFailed` / `Failed` | `TerminalClosing` / `TerminalClosed` / `TerminalCloseFailed` / `TerminalObservationFailed` |
+| `Start` / `Attach` / `Resume` / `Close` / `Cancel` | `TerminalStartAction` / `TerminalAttachAction` / `TerminalResumeAction` / `TerminalCloseAction` / existing `NoticeCancel` |
+| `ConfirmCloseTitle` / `ConfirmCloseDetail` | `TerminalConfirmCloseTitle` / `TerminalConfirmCloseDetail` |
+| `IdleDetail` / `AttachDetail` / `StartingDetail` / `EndedDetail` | `TerminalIdleDetail` / `TerminalAttachDetail` / `TerminalStartingDetail` / `TerminalEndedDetail` |
+| `Unavailable` / `InputPaused` | `TerminalUnavailable` / `TerminalInputPaused` |
+| `WaitingForInputOwner` / `WaitingForInputOperation` | `TerminalWaitingForInputOwner` / `TerminalWaitingForInputOperation` |
+| `Error(reason)` | `TerminalFailed` (`reason`: verbatim external text) |
+| `Receipt(receipt)` | `TerminalReceiptAccepted` or `TerminalReceiptRejected` (`operation`, `request`, `generation`; rejected also `reason`) |
+
+For receipts, localize `operation` using `TerminalReceiptLaunch`,
+`TerminalReceiptAttach` or `TerminalReceiptClose` based on `receipt.kind`.
+Choose accepted only for `receipt.result.is_ok()`; pass the **unchanged** error
+payload as `reason` on failure. Keep unsigned request/generation/exit-code values
+as numeric interpolation arguments. Reading the locale signal inside the callback
+updates labels/status/receipts without rebuilding the retained native grid.
+
+The shell shows the terminal tab/status and real PaneOptions entry actions;
+the body retains a two-step Close decision. Set
+`TerminalLeaf::with_external_input_recovery()` and subscribe to
+`terminal_input_recovery(leaf.clone(), attach)` to present paused input outside
+the body. The client uses one persistent toast per retained binding and exact
+failure ID, with a localized Resume action. It is withdrawn on recovery or owner
+retirement and cannot time out or be swipe-dismissed while recovery is needed.
+The callback refuses stale failure IDs, retired mounts and active IME
+composition; Resume never replays input. Standalone integrators that do not opt
+in retain the inline recovery row.
+
+Close captures the observation generation;
+Cancel is first, Escape dismisses only an unsubmitted or admission-refused
+decision, and Enter is never bound to approval. An admitted close retains its
+captured generation and original request through Pending/Unknown; neither Cancel
+nor Confirm is available again. Only an exact successful Close receipt releases
+the decision. No automatic focus transfer is made. Native marked-text notifications
+disable Start/Attach, Resume, Close and Cancel during composition; the PTY command
+protocol, sequence/admission fences and no-replay behavior are unchanged. Unmount
+only stops the observation host and never closes the process. Native keyboard,
+focus after dismissal, IME and accessibility still require window acceptance.
+
+## Header-free pane integration (Wave 4 → R5)
+
+```rust,ignore
+pub fn terminal_body(leaf: TerminalLeaf, attach: Option<u64>, copy: TerminalPageCopy)
+    -> impl nsh_core::prelude::IntoElement;
+pub fn terminal_actions(leaf: TerminalLeaf, attach: Option<u64>, copy: TerminalPageCopy)
+    -> TerminalActions;
+pub fn terminal_tab_state(leaf: TerminalLeaf, attach: Option<u64>, copy: TerminalPageCopy)
+    -> nsh_core::prelude::Memo<TerminalTabState>;
+#[derive(Clone)]
+pub struct TerminalActions {
+    pub can_launch: Memo<bool>,
+    pub can_attach: Memo<bool>,
+    pub can_close: Memo<bool>,
+    pub confirmation_open: Memo<bool>,
+    pub close_decision: Memo<Option<TerminalCloseDecision>>,
+    pub can_confirm_close: Memo<bool>,
+    pub can_cancel_close: Memo<bool>,
+    pub confirm_close: Rc<dyn Fn()>,
+    pub cancel_close: Rc<dyn Fn()>,
+    pub launch: Rc<dyn Fn()>,
+    pub attach: Rc<dyn Fn()>,
+    pub close: Rc<dyn Fn()>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalCloseDecision {
+    pub generation: u64,
+    pub request: Option<u64>,
+    pub phase: TerminalClosePhase,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalClosePhase { Confirming, Pending, Unknown(String), Failed(String) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TerminalTabState { NotStarted, Starting, Running, Closing, Exited, Failed }
+```
+
+`TerminalLeaf` is now `Clone`. Construct it once (including `with_font`) per
+retained terminal owner, then call these three functions using clones **under
+that same live reactive `Owner`**, with the **same `attach` identity**. Any call
+order shares a single host. Bind `TerminalLeaf::with_composing(Signal<bool>)`
+before cloning: each retained leaf owns a distinct outer-lifetime pin, and the
+shell aggregates live pins. Accepted native marked-state events update the pin;
+retirement clears only that leaf's pin and never closes the process. Construct `terminal_body` once and keep its element
+mounted/keyed for this observation: locale, status and font changes update
+narrow text/props, not the grid identity. Body owns no PaneHeader, tab, entry
+button or nested page card. Shell owns stable workspace/terminal keys and
+PaneOptions; actions may be used only as long as this retained owner is live.
+
+Mounting never launches. `launch` is enabled only for `attach: None`, `attach`
+only for `Some(real_daemon_id)`; both enforce composition and one-shot admission.
+`close` only opens a generation-captured inline decision **in the mounted body**.
+Use `with_external_confirmation()` before projecting to give the shell's one
+window Dialog exclusive presentation custody: the body creates no local modal.
+The shell consumes `close_decision` for phase copy and the existing guarded
+callbacks/memos for native Cancel/Confirm and dismissal. The same callbacks govern
+the inline fallback. Cancel comes first; Escape dismisses only Confirming or
+admission-refused Failed while IME is not composing; Enter is not approval.
+Synchronous controller admission refusal is retained Failed and dismiss-only;
+an admitted error receipt is Unknown because `CloseFailed` does not prove the
+process stopped. A same-generation controller deadline detail also marks Unknown;
+the original operation remains in custody. A Closed status, stale generation or
+unrelated receipt cannot dismiss it. No close retry or replay is exposed. Closing a
+**tab** must dispose/detach this owner, not call `TerminalActions::close`. Owner
+cleanup stops the host, retires callbacks and clears their capability captures;
+it never calls controller/process close. A retired leaf cannot be remounted:
+create a fresh observation/leaf, attaching to the real daemon id if appropriate.
+Do not keep a disposed memo in a new tab.
+
+The coarse tab state is not an action guard: `Closing` is exact even when close
+began during launch or after exit; `CloseFailed` maps to `Failed`, never `Exited`
+or `Closed`. Body retains the detailed `TerminalPageText` status. The new
+`Closing` variant is the supervisor-approved minimal §3.4 contract correction;
+R5 must update its exhaustive match/spec, not label it as Running or Starting.
+
+Body copy uses the exhaustive typed mapping above, including
+`TerminalConfirmCloseDetail` and `TerminalEndedDetail`. The shell's close flow
+uses `TerminalCloseAction` when stopping the process and the `WorkspaceClose*`
+keys for tab and pane confirmation. The i18n registry groups keys by feature;
+there is no separate set of migration copy. Tab labels use `TerminalNotStarted`,
+`TerminalStarting`, `TerminalRunning`, `TerminalClosing`, `TerminalExited`, and
+`TerminalObservationFailed`. No manifest/i18n dependency was added here.
+
+No new theme token is required. `space`, `typography`, semantic `ColorRole`,
+`modern_pane`, `modern_inset`, `label_action` and `empty_state` are the existing
+foundation vocabulary. Native window/IME/focus/AX/real PTY and visual acceptance
+remain integration gates, not results established by unit tests.
 
 ## Tests and scoped checks
 
-- [Panel tests](src/panel/tests.rs) cover withheld
-  physical starts, dead entities, dropped foreground tasks and remount identity.
-- [Managed restore tests](src/panel/tests/restore.rs) cover pending/failure leaf
-  retention, observed versus unavailable locators and capture acknowledgement.
-  [Application controls](../ui-app/src/app/tests/selected_controls/terminal_close.rs)
-  exercise exact saved-target dispatch through real Dock restoration; the
-  [native-close control](../ui-app/src/app/tests/selected_controls/native_close.rs)
-  covers a selection change after close preparation and before PTY shutdown.
-- [Lifecycle tests](src/lifecycle/tests.rs) cover
-  registry reuse, retiring close, detached/workspace reconciliation, launch
-  admission, pending starts and aggregated cleanup under one shared deadline.
-- [Frame tests](src/frame/tests.rs) use real Alacritty `Term` fixtures for
-  visible-only scrollback capture, indexed cells, wide/combining text, style
-  flags, cursor/selection/palette, alternate-screen restoration and consumption
-  after the runtime lock is released. Run them with
-  `cargo nextest run -p octarium-ui-terminal --lib -E 'test(frame::tests)'`;
-  the same filter supports `--no-default-features` (the dev graph still uses
-  GPUI). Check the production-only seam with
-  `cargo ck -p octarium-ui-terminal --no-default-features --lib` and
-  `cargo tree -p octarium-ui-terminal --no-default-features -e normal,build`.
-- [Runtime tests](src/runtime/tests.rs) distinguish
-  shutdown requests from cleanup completion.
-- [Neutral input tests](src/input_protocol/tests.rs) adapt the original
-  control-key assertions to the codec and cover modifier/paste distinctions;
-  [input adapter tests](src/panel/input/tests.rs) keep terminal control-key bytes
-  separate from application actions through the existing GPUI adapter.
-- [Pointer tests](src/panel/tests/mouse.rs) drive real GPUI events through the
-  panel and Alacritty modes, covering native wheel/drag/release, Shift bypass,
-  trackpad accumulation, hit boundaries and ordinary scrollback;
-  [encoding tests](src/input_protocol/mouse/tests.rs) retain the original wire
-  format/limit assertions and cover wheel batch ordering and empty output.
-  [Backend PTY tests](../backend/src/terminal/tests.rs) separately verify that
-  these reports reach an actual child process unchanged.
-- [Title tests](src/panel/tests/title.rs) verify name/status updates without
-  terminal output, bottom-right badge placement, unchanged viewport height,
-  quiet settlement, all four product marks, light/dark themes, narrow/wide
-  windows, English/Chinese labels and rem scaling. They render the real panel
-  title, not a complete production Dock. [Status-policy tests](src/panel/activity/tests.rs)
-  cover failure/coverage precedence; [shared-dot tests](../ui-component/src/activity/tests.rs)
-  cover reduced-motion scheduling.
-- [Paint tests](src/panel/tests/paint.rs) exercise dense viewport redraws and
-  shaping reuse; [cache tests](src/panel/paint/tests.rs) cover style keys,
-  eviction and retained-text bounds. Timing output is diagnostic, not a flaky
-  machine-speed assertion or a native frame-rate claim.
-- [Native cell paint](tests/native_cell_paint.rs) compares direct glyph rendering
-  with `ShapedLine::paint` pixel-for-pixel in the same real offscreen window,
-  covering fallback, emoji, combining marks and edge clipping. This target needs
-  the platform headless renderer; it does not silently use a virtual window.
-- [Host tests](src/host/tests.rs) preserve the original
-  entity, wire identity and exact close request.
-- [Local test support](src/test_support.rs) supplies
-  controlled runtimes; backend/application tests own concrete PTY integration.
-
-Use the [root README](../../README.md) as command authority:
-
 ```sh
-cargo check -p octarium-ui-terminal --all-targets --locked --offline
-cargo test -p octarium-ui-terminal --lib --locked --offline -- --test-threads=1
-cargo test -p octarium-ui-terminal --test native_cell_paint --locked --offline
+cargo ck -p octarium-ui-terminal
+cargo ckt -p octarium-ui-terminal
+cargo clippy -p octarium-ui-terminal --all-targets -- -D warnings
+cargo nextest run -p octarium-ui-terminal --lib
+cargo fmt -p octarium-ui-terminal -- --check
 ```
 
-These active seams have separate UI, physical-launch and real-PTY evidence
-requirements. Virtual test runtimes alone do not establish actual login-shell,
-process-group, native keyboard or desktop lifecycle acceptance. Preserve each
-contract receipt's scope rather than inferring a whole-task pass from local tests.
-
-## Scroll latency diagnostics
-
-The opt-in [full-panel example](examples/scroll_latency.rs) measures actual
-viewport-sized scene construction with native text shaping and offscreen
-raster/readback separately. Run `cargo run -p octarium-ui-terminal --example
-scroll_latency`; it requires the platform headless renderer. It is not a visible
-window presentation benchmark. The default debug profile is not representative
-of packaged release performance.
-
-The [Codex/OpenCode latency investigation](../../.archive/11-02-terminal-agent-adaptation/scroll-latency.md)
-records the dense-grid scaling control, temporary spatial-ordering experiment,
-real PTY round-trip control and subsequent fixes. Unix PTY I/O is now readiness-
-and wake-driven, and missing synchronized-update endings flush at their native
-deadline. The safe per-glyph ordering path improves scene construction, but
-large debug viewports still have substantial drawing cost. The unsafe shared-
-layer experiment remains reverted; PTY round-trip gains are not a claim about
-visible-window frame rate or complete elimination of scroll latency.
-
-## Launch instrumentation
-
-`TerminalFactory::logging_context` optionally supplies the composing logger and
-scoped terminal context. `StartSettlement` retains it independently of any view,
-attempts its original terminal record once, and selects expected cancellation
-before generic error. Concrete PTY physical spawn/exit/I/O/cleanup facts remain
-Backend-owned, not inferred from UI adoption or an 8ms poll of stored errors.
-
-Concrete Desktop factories may override `spawn_classified` to carry finite safe
-stage/reason before String conversion; default adapters remain unknown. Settlement
-logs that metadata once independently of view adoption/cancellation. Diagnostic
-`is_running` is distinct from closing and cleanup completion.
+Unit tests cover input encoding, frame capture, settlement, runtime replies and
+agent metadata, pointer custody and applied completions, and the host's status
+projection; header-free API tests cover shared observation/owner retirement,
+one-shot launch/attach guards, composition, confirmation-vs-close, and honest
+Closing/CloseFailed projection. Real generation-matching in-memory PTY fixtures
+exercise the production close callback: withheld completion, admission refusal,
+controller deadline/Unknown, exact delayed success, admitted error, stale and
+unrelated receipts, no replay, composition and retired callbacks. The client
+close-presenter test mounts the public body/actions and global Dialog in a
+headless Core, retaining one native Modal node through Pending/Unknown until its
+actual successful receipt. These do not establish a real daemon PTY, native
+keyboard/IME, focus custody/return, accessibility, or AppKit painting.
