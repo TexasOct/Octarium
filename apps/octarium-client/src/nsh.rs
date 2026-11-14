@@ -1,7 +1,13 @@
+#[cfg(all(target_os = "macos", feature = "nsh-gpui"))]
+mod gpui;
+#[cfg(any(target_os = "macos", test))]
+mod launch;
 #[cfg(target_os = "macos")]
 mod model;
 #[cfg(target_os = "macos")]
 mod runtime;
+#[cfg(all(target_os = "macos", feature = "scroll-memory"))]
+mod scroll_memory;
 #[cfg(target_os = "macos")]
 mod selection;
 #[cfg(target_os = "macos")]
@@ -33,36 +39,42 @@ pub(crate) fn profile() -> octarium_daemon_manager::LocalProfile {
 
 #[cfg(target_os = "macos")]
 pub fn run() -> std::process::ExitCode {
-    use std::{path::PathBuf, process::Termination};
+    use std::process::Termination;
 
     use nsh_platform_macos as platform;
 
-    let mut profile = crate::managed_profile_from_environment();
-    let mut launch_mode = crate::logging::LaunchMode::Managed;
-    let mut arguments = std::env::args_os().skip(1);
-    while let Some(argument) = arguments.next() {
-        if argument == "--help" || argument == "-h" {
-            println!(
-                "octarium-ui [--socket PATH]\n\nStart the Octarium NSH client. Default startup manages the local daemon through its adjacent daemon and supervisor companions. An explicit --socket is attach-only; failed business operations are never replayed."
-            );
+    let socket = match launch::parse(std::env::args_os().skip(1), cfg!(feature = "scroll-memory")) {
+        Ok(launch::Launch::Help) => {
+            println!("{}", launch::help(cfg!(feature = "scroll-memory")));
             return std::process::ExitCode::SUCCESS;
         }
-        if argument == "--socket" {
-            let Some(path) = arguments.next() else {
-                eprintln!("--socket requires a path");
-                return std::process::ExitCode::FAILURE;
-            };
-            profile = octarium_daemon_manager::LocalProfile::attach(PathBuf::from(path));
-            launch_mode = crate::logging::LaunchMode::Attach;
-        } else {
-            eprintln!(
-                "Unknown argument: {}. Use --help.",
-                argument.to_string_lossy()
-            );
+        Ok(launch::Launch::ScrollMemory(options)) => {
+            #[cfg(feature = "scroll-memory")]
+            return scroll_memory::run(options, scroll_memory::Host::AppKit);
+            #[cfg(not(feature = "scroll-memory"))]
+            {
+                let _ = options;
+                unreachable!("parser rejects diagnostics without the scroll-memory feature");
+            }
+        }
+        Ok(launch::Launch::Normal { socket }) => socket,
+        Err(error) => {
+            eprintln!("{error}");
             return std::process::ExitCode::FAILURE;
         }
-    }
-    let logging = crate::logging::begin(launch_mode, crate::logging::Host::AppKit);
+    };
+    let logging = crate::logging::begin(
+        if socket.is_some() {
+            crate::logging::LaunchMode::Attach
+        } else {
+            crate::logging::LaunchMode::Managed
+        },
+        crate::logging::Host::AppKit,
+    );
+    let profile = match socket {
+        Some(path) => octarium_daemon_manager::LocalProfile::attach(path),
+        None => crate::managed_profile_from_environment(),
+    };
     assert!(
         PROFILE.set(profile).is_ok(),
         "startup profile initialized once"
@@ -81,6 +93,18 @@ pub fn run() -> std::process::ExitCode {
     )
     .report();
     crate::logging::finish(logging, started.elapsed(), code)
+}
+
+/// Run the same NSH app using the opt-in GPUI Fast validation host.
+#[cfg(all(target_os = "macos", feature = "nsh-gpui"))]
+pub fn run_gpui() -> std::process::ExitCode {
+    gpui::run()
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "nsh-gpui"))]
+pub fn run_gpui() -> std::process::ExitCode {
+    eprintln!("The GPUI Fast validation host currently supports macOS only.");
+    std::process::ExitCode::FAILURE
 }
 
 #[cfg(not(target_os = "macos"))]

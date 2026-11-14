@@ -353,23 +353,23 @@ pub(crate) fn conversation(
     }
 }
 
-type ReadingSource = (octarium_api::SessionKey, Option<u64>, Option<u64>);
+pub(crate) type ReadingSource = (octarium_api::SessionKey, Option<u64>, Option<u64>);
 
 /// Shared rendering handles for one retained reading column. The complete
 /// `ReadingSource` remains the keyed lifetime boundary, not this context.
-struct TranscriptContext {
-    source: Memo<Option<ReadingSource>>,
-    rows: Memo<Vec<TranscriptRow>>,
-    disclosures: Disclosures,
-    intents: Signal<std::collections::HashMap<ReadingSource, bool>>,
-    transcript_ref: ElementRef,
-    inset: Memo<f32>,
-    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+pub(crate) struct TranscriptContext {
+    pub(crate) source: Memo<Option<ReadingSource>>,
+    pub(crate) rows: Memo<Vec<TranscriptRow>>,
+    pub(crate) disclosures: Disclosures,
+    pub(crate) intents: Signal<std::collections::HashMap<ReadingSource, bool>>,
+    pub(crate) transcript_ref: ElementRef,
+    pub(crate) inset: Memo<f32>,
+    pub(crate) copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 }
 
 /// Scroll callbacks are owned by one complete source, independently of the
 /// composer. Source replacement disposes queued callbacks on the old scroll.
-fn transcript(captured: ReadingSource, context: TranscriptContext) -> impl IntoElement {
+pub(crate) fn transcript(captured: ReadingSource, context: TranscriptContext) -> impl IntoElement {
     let TranscriptContext {
         source,
         rows,
@@ -388,11 +388,26 @@ fn transcript(captured: ReadingSource, context: TranscriptContext) -> impl IntoE
     });
     let scroll_source = captured.clone();
     let layout_source = captured.clone();
+    #[cfg(feature = "scroll-memory")]
+    let memory_probe = use_context::<crate::nsh::scroll_memory::Probe>();
+    #[cfg(feature = "scroll-memory")]
+    let layout_probe = memory_probe.clone();
+    #[cfg(feature = "scroll-memory")]
+    let protocol_controls_scroll = memory_probe.is_some();
+    #[cfg(not(feature = "scroll-memory"))]
+    let protocol_controls_scroll = false;
     scroll()
         .focusable(true)
         .element_ref(&transcript_ref)
         .on_scroll(move |event: &nsh_core::element::ScrollEvent| {
             if source.get_untracked().as_ref() != Some(&scroll_source) {
+                return;
+            }
+            #[cfg(feature = "scroll-memory")]
+            if let Some(probe) = &memory_probe {
+                probe.observe_scroll(event);
+                // The isolated canary owns every scroll command. Ordinary
+                // product follow semantics are unchanged without this context.
                 return;
             }
             // Size-only events during content growth must not pause follow.
@@ -412,8 +427,15 @@ fn transcript(captured: ReadingSource, context: TranscriptContext) -> impl IntoE
             view()
                 .w_full()
                 .min_w(px(0.0))
-                .on_layout(move |_: &Bounds<Points>| {
-                    if source.get_untracked().as_ref() == Some(&layout_source)
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    #[cfg(feature = "scroll-memory")]
+                    if let Some(probe) = &layout_probe {
+                        probe.observe_content_layout(bounds);
+                    }
+                    #[cfg(not(feature = "scroll-memory"))]
+                    let _ = bounds;
+                    if !protocol_controls_scroll
+                        && source.get_untracked().as_ref() == Some(&layout_source)
                         && follow.get_untracked()
                     {
                         transcript_ref.scroll_to_end(false);
@@ -461,6 +483,8 @@ fn transcript(captured: ReadingSource, context: TranscriptContext) -> impl IntoE
                             move || rows.get(),
                             |row| row.id,
                             move |row, _| {
+                                #[cfg(feature = "scroll-memory")]
+                                crate::nsh::scroll_memory::mount_row_probe();
                                 message_row(row, disclosures, rows, RowStyle::Session, copy)
                             },
                         )),

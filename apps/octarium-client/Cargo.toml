@@ -5,7 +5,10 @@ name              = "octarium-client"
 version.workspace = true
 
 [features]
-default = ["nsh"]
+default = ["nsh", "scroll-memory"]
+scroll-memory = ["nsh"]
+# Same NSH app, experimental GPUI Fast desktop host; default host stays AppKit.
+nsh-gpui = ["nsh", "dep:nsh-platform-gpui", "dep:block2"]
 nsh = [
     "dep:nsh-base",
     "dep:nsh-core",
@@ -28,6 +31,10 @@ name              = "octarium-ui"
 path              = "src/main.rs"
 required-features = ["nsh"]
 
+[[bin]]
+name              = "octarium-ui-gpui"
+path              = "src/gpui_main.rs"
+required-features = ["nsh-gpui"]
 
 [dependencies]
 libc.workspace       = true
@@ -60,11 +67,26 @@ octarium-logging.workspace        = true
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = { version = "0.6.2", optional = true }
 nsh-platform-macos = { workspace = true, optional = true }
+# Runtime Metal compilation avoids requiring the separate Xcode Metal Toolchain.
+nsh-platform-gpui = { workspace = true, optional = true, features = ["runtime-shaders"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSFontManager",
 ], optional = true }
 
+
+[[test]]
+name = "gpui_native_edit"
+path = "tests/gpui_native_edit/main.rs"
+harness = false
+required-features = ["nsh-gpui"]
+
+[[test]]
+name = "gpui_native_navigation"
+path = "tests/gpui_native_navigation/main.rs"
+harness = false
+required-features = ["nsh-gpui"]
 
 [dev-dependencies]
 octarium-store     = { workspace = true, features = ["test-support"] }

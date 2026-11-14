@@ -56,7 +56,9 @@ transcript rows, local text drafts, explicit Send and permission responses, but
 is not yet full-session or native acceptance. It currently supports macOS only;
 Linux/mobile support must not be inferred from the former GPUI packaging pipeline.
 See the [NSH implementation boundary](apps/octarium-client/src/nsh/README.md).
-The GPUI rollback executable has been removed. Migrating its remaining feature
+An opt-in [GPUI Fast validation host](apps/octarium-client/README.md#experimental-gpui-fast-host-macos)
+runs the same NSH App on macOS; the default executable and packaging remain AppKit.
+The legacy GPUI rollback executable has been removed. Migrating its remaining feature
 owners must preserve their behavior using NSH equivalents; removing a toolkit
 dependency is not permission to discard functionality.
 
@@ -140,7 +142,6 @@ or code from a rebuild; restart explicitly when ready, not during measurement.
 `cargo ship` and packaging use the size-focused `dist` profile, which explicitly
 keeps debug information disabled and strips symbols; this does not change logging
 verbosity or the shipped artifact policy.
-
 
 The current UI supports macOS only. Build internal macOS arm64 `.app`/`.dmg` with
 `python3 packaging/distribute.py` on that native target. Historical Linux packaging

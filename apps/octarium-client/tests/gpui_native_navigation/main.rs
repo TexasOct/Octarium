@@ -1,0 +1,16 @@
+//! Isolated native routing regression: no visible window or global input loop.
+#[cfg(target_os = "macos")]
+#[path = "../../src/nsh/gpui/native/keyboard.rs"]
+mod keyboard;
+
+#[cfg(target_os = "macos")]
+#[path = "fixture.rs"]
+mod fixture;
+
+#[cfg(target_os = "macos")]
+fn main() {
+    fixture::run();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}

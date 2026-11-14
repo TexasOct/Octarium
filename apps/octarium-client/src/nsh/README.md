@@ -30,7 +30,7 @@ composition is distinct from native input, accessibility and visual acceptance.
 
 ## Run
 
-macOS is the first compiled target. NSH uses crates.io `0.5.0` through the root
+macOS is the first compiled target. NSH uses crates.io `0.5.1` through the root
 `[workspace.dependencies]`; client and `ui-text` inherit the same dependency
 source and versions. The normal workspace lockfile records exact resolutions.
 The earlier git revision is historical validation evidence, not the current source. The default `nsh` feature does not enable GPUI;
@@ -58,6 +58,32 @@ its local draft. Enter inserts a line break; Send is an explicit button. Closing
 this window releases client observations on the worker; it never retires a
 workspace or stops daemon-owned execution. Reconnect is explicit, not a retry
 of commands.
+
+## Opt-in GPUI Fast validation host
+
+The macOS-only `nsh-gpui` feature adds `octarium-ui-gpui`, using this same App,
+NSH layout, theme and behavior owners through `nsh-platform-gpui` 0.5.1 (locked
+GPUI Fast 0.1.15). Default `octarium-ui` remains AppKit. This is not the retired
+GPUI rollback application. See the [build/run and validation limits](../../README.md#experimental-gpui-fast-host-macos).
+
+[`gpui.rs`](gpui.rs) owns launch/profile and custom-component registration;
+[`gpui/native.rs`](gpui/native.rs) composes the original AppKit composer/terminal
+in GPUI native surfaces and forwards their events unchanged.
+[`gpui/native/edit.rs`](gpui/native/edit.rs) restores standard responder-chain
+Edit actions on NSH's live stock Edit menu (including after restoration),
+retaining GPUI's action tags and delegate fallback. Non-stock menus are left
+untouched; the backend does not expose role metadata at this boundary. The main-thread `gpui_native_edit`
+regression covers menu/Command-V and real composer PNG/text/disabled paste with
+an isolated named pasteboard, without a daemon or user clipboard access. Native surfaces
+are above the NSH scene and do not inherit NSH ancestor/rounded clipping or GPUI
+Tab/modal focus handling. Overlapping controls, focus, IME and pane lifecycle
+need real-window acceptance. With `scroll-memory` enabled, the isolated probe
+branches before profile initialization and runs the same fixture/driver/reader on
+this host; `scroll_memory/host.rs` selects startup and safety-shutdown behavior.
+Normal completion uses owner-bound NSH desktop quit for either host. Measurements
+are labelled by host and are not interchangeable. See the
+[generic scroll design](../../../../docs/plans/11-14-scroll-memory/generalization.md).
+No transcript virtualization or terminal GPU rewrite is included.
 
 ## Modern Waves 3–5 composition
 
@@ -353,6 +379,9 @@ The module tree separates native presentation from worker-owned client coordinat
 ```text
 nsh.rs                         # CLI/native launch; exports App and run
 nsh/
+  launch.rs, launch/tests.rs    # Pure CLI plans; diagnostic dispatch before profile setup
+  scroll_memory.rs             # Explicit --scroll-memory synthetic native S1 canary
+  scroll_memory/               # Bounded driver, fixture, metrics and scoped tests
   model.rs                     # Immutable published App model
   selection.rs                 # Shared request-fenced workspace selection contract
   runtime.rs                   # Worker state and composition boundary

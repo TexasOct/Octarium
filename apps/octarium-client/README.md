@@ -26,10 +26,11 @@ stores are left intact rather than moved while another daemon may own them.
 
 ## Logging
 
-For normal launches, the client executable start one file-backed
+For normal launches, both client executables start one file-backed
 `octarium-logging` instance after CLI parsing, with `process_role` set to
 `client`. The default directory is `$HOME/.octarium/logs`; `OCTARIUM_LOG_DIR`
-keeps authority. `--help` and parse errors create no product log files. Startup and exit, daemon connect outcomes and
+keeps authority. `--help`, parse errors and the isolated `--scroll-memory`
+diagnostic create no product log files. Startup and exit, daemon connect outcomes and
 worker failures are recorded without raw paths, errors, credentials or
 protocol payloads; connect and worker failures are warnings. The guard is shut
 down with the same 500 ms budget as the daemon.
@@ -39,6 +40,7 @@ down with the same 500 ms budget as the daemon.
 | Entry | Responsibility |
 | --- | --- |
 | [src/main.rs](src/main.rs), [src/nsh.rs](src/nsh.rs), [src/nsh/README.md](src/nsh/README.md) | Official NSH executable, CLI/native launch and session UI; no agent hooks or product registrations |
+| [src/gpui_main.rs](src/gpui_main.rs), [src/nsh/gpui.rs](src/nsh/gpui.rs), [src/nsh/gpui/native.rs](src/nsh/gpui/native.rs) | Opt-in `octarium-ui-gpui` validation host for the same NSH App; GPUI Fast native surfaces retain the AppKit composer/terminal |
 | [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | App root, shell chrome, dock topology/tabs, conversation and retained-host mounting; window state is separate; feature panes are mounted from their crates in [ui/app.rs](src/nsh/ui/app.rs) |
 | [src/nsh/runtime.rs](src/nsh/runtime.rs), [src/nsh/runtime/](src/nsh/runtime/), [src/nsh/model.rs](src/nsh/model.rs) | App runtime (worker lifecycle, workspace acquisition, feature composition, intent admission and session close) and the App's published model; no native controls or daemon execution |
 | [src/nsh/window.rs](src/nsh/window.rs), [src/nsh/window/session/agent.rs](src/nsh/window/session/agent.rs) | Window-owned Pane/selection and composition pins, lifecycle/session/pane submodules, created-session navigation for an agent change (`AgentActions` injected into the `ui-sessions` selector) and the frame poll |
@@ -48,8 +50,14 @@ down with the same 500 ms budget as the daemon.
 | [src/logging.rs](src/logging.rs) | Executable-scoped client logging: process role, default log root, lifecycle/connect/worker events and the 500 ms shutdown budget |
 | [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
 
-`nsh` is the default feature and `octarium-ui` is the default binary. NSH source is
-part of this package and the normal workspace lockfile; there is no separate
+`nsh` and `scroll-memory` are default features; `octarium-ui` is the default binary.
+The scroll-memory diagnostic only runs with the explicit `--scroll-memory` flag;
+normal startup is unchanged. For example, `cargo run -p octarium-client --
+--scroll-memory --messages 1000 --cycles 30` runs an isolated synthetic reader
+without loading the user profile or connecting to a daemon/provider. This is a
+fresh-observation canary, not command-application or leak acceptance; see the
+[measurement protocol and results](../../docs/plans/11-14-scroll-memory/README.md).
+NSH source is part of this package and the normal workspace lockfile; there is no separate
 `octarium-ui-nsh` package. The current NSH native host supports macOS only and is
 not full-session/native acceptance. There is no GPUI rollback executable.
 The former `ui` feature and legacy GPUI reference sources have been removed.
@@ -66,6 +74,107 @@ only focused Unix output tests now run real daemon children in
 [src/ipc/pty/output/tests.rs](src/ipc/pty/output/tests.rs). They do not replace
 the whole retired suite. Neither application imports the
 other for tests. Public connection/backend types remain re-exported from the crate root.
+
+## Experimental GPUI Fast host (macOS)
+
+`nsh-gpui` adds `octarium-ui-gpui` without changing the default AppKit executable.
+This is the same NSH App, theme, session projection and daemon client under
+`nsh-platform-gpui` 0.5.1; the lockfile currently resolves GPUI Fast 0.1.15. It is
+not a restoration of the retired GPUI application. Build the companion binaries
+for managed startup, then build/run the opt-in release host:
+
+```sh
+cargo build --release --locked -p octarium-daemon -p octarium-supervisor \
+  --bin octarium-daemon --bin octarium-supervisor
+cargo build --release --locked -p octarium-client --no-default-features \
+  --features nsh-gpui --bin octarium-ui-gpui
+./target/release/octarium-ui-gpui
+# Attach-only alternative; never starts a daemon:
+./target/release/octarium-ui-gpui --socket /path/to/daemon.sock
+```
+
+Without `--socket`, this host uses the same managed profile and client documents
+as `octarium-ui`; use separate data/client/session roots for isolated tests.
+The `runtime-shaders` backend feature compiles Metal shaders at runtime, avoiding
+a build-time Metal Toolchain requirement; first-launch shader compilation is
+part of the startup cost. Packaging remains AppKit-only. The same isolated
+`--scroll-memory` fixture, driver and transcript now run on either host. Build
+the GPUI diagnostic with defaults plus `--features nsh-gpui`, or explicitly use
+`--no-default-features --features nsh-gpui,scroll-memory`, then run:
+
+```sh
+./target/debug/octarium-ui-gpui --scroll-memory --messages 1000 --cycles 1
+```
+
+The diagnostic branches before profile/backend initialization and records its
+host. Without `scroll-memory`, it is rejected rather than opening the product
+App. AppKit and GPUI need separate measurements; a passing AppKit trace is not
+GPUI acceptance. The [generalization plan](../../docs/plans/11-14-scroll-memory/generalization.md)
+requires shared geometry/windowing algorithms and a second non-message consumer;
+that reusable optimization is not yet implemented.
+
+The composer and terminal keep their existing AppKit views, responder/IME paths,
+protocols and frame mailbox. They are composed as native surfaces above the NSH
+scene, not converted to GPUI text or GPU terminal rendering. While a hosted
+TextKit editor is first responder, the host delivers arrow key-downs directly to
+that responder before GPUIView's competing input context can consume them.
+The original event, modifiers and repeat flag stay intact; TextKit/IME still
+owns navigation and selection. This routing is scoped to the visible native
+subtree and its window, removed on unmount, and does not intercept terminal
+input or printable/menu shortcuts. The host repairs
+NSH's stock Edit menu items to use AppKit responder-chain actions;
+this lets menu Paste and `⌘V` reach the composer's existing image/file capture
+without bypassing draft custody. Unhandled actions retain GPUI's delegate
+fallback. This repair is deliberately limited to the stock NSH Edit-menu
+prefix; custom application menus are left unchanged because this backend does
+not expose their role metadata. The older `gpui_native_edit` target requires a
+visible window and remains a manual-only diagnostic, not an unattended regression.
+It skips execution unless explicitly enabled with `OCTARIUM_TEST_VISIBLE_WINDOWS=1`.
+It checks menu/keyboard routing, exact PNG bytes and proposal authority, plain
+text, disabled-state behavior, custom-menu callbacks and stock-menu restoration,
+using a process-local named pasteboard rather than the user's clipboard. It does
+not exercise provider upload or send.
+
+The automated navigation regression attaches the production TextKit editor to an unordered
+(offscreen) AppKit window and invokes the production navigation router
+synchronously. It never opens or activates a window, runs an application event
+loop, posts to the system event queue, or injects system keys. It checks unchanged
+text and caret/selection, arrow repeat and modifiers, Unicode, multiple lines,
+and routing guards for foreign windows, hidden hosts and non-text responders.
+This isolates tests from user input; it does not claim end-to-end GPUIView event
+arbitration or IME acceptance. Pure GPUI virtual windows cannot host the retained
+AppKit editor.
+
+```sh
+cargo test -p octarium-client --no-default-features --features nsh-gpui \
+  --test gpui_native_navigation --locked --offline
+```
+
+Initial inspection
+of NSH 0.5.0 found full native bounds rather than ancestor clipping; native
+surfaces could overlap NSH popovers or escape ancestor/rounded clips. Clipping
+needs revalidation on the current 0.5.1 host. GPUI Tab order and modal focus
+trapping are not integrated with these AppKit responders. Verify these cases,
+IME/selection, resize, pane parking and close/teardown on a real window before
+treating this host as a replacement. Compilation and callback tests do not
+establish native parity.
+
+For renderer comparisons, keep history, window size, fonts, appearance and
+interaction identical. NSH's layout, scrolling and transcript projection are
+shared; GPUI Fast's per-view retention/scroll caches are not automatically
+per-message caches for NSH's single painted surface. No performance improvement
+or long-history virtualization is claimed by this host.
+
+Validation checkpoint (2026-11-14): the arm64 release UI and both companions
+build; an isolated attach-only launch renders the disconnected shell in a real
+1180×780 window (confirmed by WindowServer and a window-specific screenshot).
+The temporary profile does not exercise composer/terminal mounting or real
+sessions. Owner tests pass 166/166 and architecture tests pass 29/29; GPUI-feature
+client tests pass 227/228, with the shared-workspace presentation test failing
+at `src/nsh/ui/app/tests.rs:75` (`no entry found for key`). Workspace check and
+scoped library Clippy pass. Full-workspace Clippy/format and the test suite are
+not green in the concurrent worktree; these results are a checkpoint, not native
+input, accessibility, overlay or performance acceptance.
 
 ## Ownership rules
 
