@@ -150,6 +150,20 @@ pub fn accept_with<T: Transport>(
     wire_schema: WireSchemaRange,
     admission: impl FnOnce(&Hello) -> Result<(), Refusal>,
 ) -> Result<(Session, T), HandshakeError> {
+    let frame = transport.receive()?;
+    accept_first_frame(transport, &frame, server, offer, wire_schema, admission)
+}
+
+/// Complete a business handshake after a listener classified its first frame.
+/// Output lanes must be dispatched separately and never acquire an origin here.
+pub fn accept_first_frame<T: Transport>(
+    mut transport: T,
+    frame: &[u8],
+    server: ServerIdentity,
+    offer: Limits,
+    wire_schema: WireSchemaRange,
+    admission: impl FnOnce(&Hello) -> Result<(), Refusal>,
+) -> Result<(Session, T), HandshakeError> {
     offer
         .validate()
         .map_err(|error| HandshakeError::Refused(Refusal::invalid_request(error)))?;
@@ -158,8 +172,7 @@ pub fn accept_with<T: Transport>(
         .map_err(|error| HandshakeError::Refused(Refusal::invalid_request(error)))?;
     let ceiling = Limits::default();
 
-    let frame = transport.receive()?;
-    let (header, payload) = decode_payload(&frame, &ceiling)?;
+    let (header, payload) = decode_payload(frame, &ceiling)?;
     if header.kind != FrameKind::Hello {
         return Err(HandshakeError::UnexpectedFrame {
             expected: FrameKind::Hello,

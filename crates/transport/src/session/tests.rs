@@ -6,8 +6,8 @@ use crate::duplex;
 fn hello() -> Hello {
     Hello {
         version: PROTOCOL_VERSION,
-        wire_schema_min: 8,
-        wire_schema_max: 8,
+        wire_schema_min: 9,
+        wire_schema_max: 9,
         client: octarium_protocol::ClientIdentity {
             name: "octarium-desktop".to_owned(),
             version: "0.1.0".to_owned(),
@@ -41,7 +41,7 @@ fn handshake_agrees_on_the_same_session_for_both_sides() {
             server_lane,
             server(),
             server_offer,
-            WireSchemaRange::new(8, 8),
+            WireSchemaRange::new(9, 9),
             |_| Ok(()),
         )
     });
@@ -54,7 +54,7 @@ fn handshake_agrees_on_the_same_session_for_both_sides() {
     assert_eq!(session.server, server());
     assert_eq!(session.limits.max_in_flight, 8);
     assert_eq!(session.limits.max_event_backlog, 16);
-    assert_eq!(session.wire_schema, 8);
+    assert_eq!(session.wire_schema, 9);
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn server_refusal_reaches_the_client() {
             server_lane,
             server(),
             Limits::default(),
-            WireSchemaRange::new(8, 8),
+            WireSchemaRange::new(9, 9),
             |_| Err(Refusal::busy()),
         )
     });
@@ -130,7 +130,7 @@ fn the_first_frame_must_be_a_hello() {
             server_lane,
             server(),
             Limits::default(),
-            WireSchemaRange::new(8, 8),
+            WireSchemaRange::new(9, 9),
             |_| Ok(()),
         ),
         Err(HandshakeError::UnexpectedFrame {
@@ -155,7 +155,7 @@ fn an_oversized_declared_frame_is_refused_before_its_payload() {
             server_lane,
             server(),
             Limits::default(),
-            WireSchemaRange::new(8, 8),
+            WireSchemaRange::new(9, 9),
             |_| Ok(()),
         ),
         Err(HandshakeError::Protocol(CodecError::FrameTooLarge { .. }))
@@ -170,16 +170,16 @@ fn handshake_negotiates_the_highest_common_wire_schema() {
             server_lane,
             server(),
             Limits::default(),
-            WireSchemaRange::new(8, 9),
+            WireSchemaRange::new(9, 10),
             |_| Ok(()),
         )
     });
 
     let session = connect(client_lane, &hello()).expect("client handshake");
-    assert_eq!(session.wire_schema, 8);
+    assert_eq!(session.wire_schema, 9);
 
     let served = acceptor.join().expect("join").expect("server handshake");
-    assert_eq!(served.wire_schema, 8);
+    assert_eq!(served.wire_schema, 9);
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn wire_schema_ranges_must_overlap() {
             server_lane,
             server(),
             Limits::default(),
-            WireSchemaRange::new(9, 9),
+            WireSchemaRange::new(10, 10),
             |_| Ok(()),
         )
     });
@@ -200,10 +200,10 @@ fn wire_schema_ranges_must_overlap() {
             wire_schema: Some(detail),
             ..
         }) => {
-            assert_eq!(detail.supported_min, 9);
-            assert_eq!(detail.supported_max, 9);
-            assert_eq!(detail.received_min, 8);
-            assert_eq!(detail.received_max, 8);
+            assert_eq!(detail.supported_min, 10);
+            assert_eq!(detail.supported_max, 10);
+            assert_eq!(detail.received_min, 9);
+            assert_eq!(detail.received_max, 9);
         }
         other => panic!("expected a wire-schema refusal, got {other:?}"),
     }

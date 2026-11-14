@@ -16,6 +16,13 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
 | [src/subagents.rs](src/subagents.rs) | Owned subagent observations, inspections and requests |
 | [src/payload.rs](src/payload.rs) | Openings, settings, queue receipts, history previews and release authority |
 ## Rules
+- Current schema/min is 10/10: upgrade client and daemon together.
+- [pty](src/pty.rs) owns `pty.output.attach`, the redacted one-time grant and bounded
+  output metadata. `pty.binary_output.v1` advertises the served feature. Production
+  output bytes use protocol OutputData; `pty.read` remains diagnostic only.
+- Attach results are transient: only the original response carries the grant.
+  Repeated/outcome requests expose `TransientCompleted` / `ResultNotRetained`,
+  never retained secrets. The latter maps to API Unsupported, not fake success.
 - `MIN_WIRE_SCHEMA_VERSION..=WIRE_SCHEMA_VERSION` is checked on every request and on
   the bootstrap; a schema outside the window is refused before the backend executes
   anything. `Hello`/`Ready` negotiate the highest common schema.
@@ -51,4 +58,4 @@ Typed business vocabulary shared by the client and the local daemon. It keeps
   cancellation. Older schemas are refused before execution rather than silently
   dropping composer controls. Message/session clocks cross as
   bounded producer-relative milliseconds, never as a receiver-local default.
-  File watch, Git and terminal-process execution remain outside the wire claims.
+  Physical execution remains daemon-owned; wire DTOs do not execute it.

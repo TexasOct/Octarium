@@ -96,16 +96,14 @@ pub use subagents::*;
 
 /// Lowest payload schema this build can decode.
 ///
-/// There is no legacy schema support yet: the first release that carries the
-/// window starts at version 8. Raise this only when an older peer must be
-/// served after a future version bump.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 8;
+/// Schema 10 requires dedicated binary PTY output and transient attach results.
+/// Older peers cannot implement its consumed-credit contract.
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 10;
 
 /// Highest payload schema this build can decode.
 ///
-/// Version 8 adds the schema window and feature inventory to
-/// [`WireCapabilities`].
-pub const WIRE_SCHEMA_VERSION: u32 = 8;
+/// Version 10 adds output attach capabilities and non-retained outcomes.
+pub const WIRE_SCHEMA_VERSION: u32 = 10;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {

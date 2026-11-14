@@ -2,20 +2,19 @@
 
 /// Highest wire version this build speaks.
 ///
-/// Version 3 adds the payload-schema range to `Hello`/`Ready`. Version 2 added
-/// `FrameKind::Chunk`. The current build accepts only version 3; there is no
-/// legacy peer support.
-pub const PROTOCOL_VERSION: u16 = 3;
+/// Version 4 adds dedicated bounded binary PTY output frames. Version 3 added
+/// the payload-schema range; version 2 added `Chunk`. Peers upgrade together.
+pub const PROTOCOL_VERSION: u16 = 4;
 
 /// Lowest wire version this build still accepts.
-pub const MIN_PROTOCOL_VERSION: u16 = 3;
+pub const MIN_PROTOCOL_VERSION: u16 = 4;
 
 /// TLS ALPN protocol identifier negotiated before the first frame.
-pub const ALPN: &[u8] = b"octarium/3";
+pub const ALPN: &[u8] = b"octarium";
 
 /// Whether `received` falls inside the accepted version window.
 ///
-/// This build accepts exactly version 3. Adding a frame kind or reinterpreting
+/// This build accepts exactly version 4. Adding a frame kind or reinterpreting
 /// a handshake field requires a version bump; an additive payload field does
 /// not.
 pub const fn compatible(received: u16) -> bool {
@@ -30,12 +29,13 @@ mod tests {
     fn previous_and_future_versions_are_refused() {
         assert!(!compatible(1));
         assert!(!compatible(2));
+        assert!(!compatible(3));
         assert!(compatible(PROTOCOL_VERSION));
         assert!(!compatible(PROTOCOL_VERSION + 1));
     }
 
     #[test]
-    fn alpn_identifies_the_same_wire_version() {
-        assert_eq!(ALPN, b"octarium/3");
+    fn alpn_identifies_the_business_protocol() {
+        assert_eq!(ALPN, b"octarium");
     }
 }

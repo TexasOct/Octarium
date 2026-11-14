@@ -30,7 +30,8 @@ it; do not fork a second stack.
 
 ## Deliverables
 
-1. Business ALPN `octarium` (current `octarium/3` is a placeholder) and management
+1. Business ALPN `octarium` (implemented in the protocol4 transport slice; the
+   old `octarium/3` placeholder is retired) and management
    ALPN `octarium-admin/1` on a separate port.
 2. Identity hooks: SPKI verification, optional/required mTLS, role extraction and
    TLS exporter.

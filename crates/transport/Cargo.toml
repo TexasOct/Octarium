@@ -5,4 +5,5 @@ version.workspace = true
 
 [dependencies]
 libc.workspace              = true
+nix.workspace               = true
 octarium-protocol.workspace = true

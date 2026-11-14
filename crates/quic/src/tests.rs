@@ -16,8 +16,8 @@ use crate::*;
 fn protocol_hello() -> Hello {
     Hello {
         version: PROTOCOL_VERSION,
-        wire_schema_min: 8,
-        wire_schema_max: 8,
+        wire_schema_min: 10,
+        wire_schema_max: 10,
         client: ProtocolClientIdentity {
             name: "octarium-quic-tests".to_owned(),
             version: "0.0.0".to_owned(),
@@ -35,7 +35,7 @@ fn protocol_server() -> ProtocolServerIdentity {
 }
 
 fn wire_schema() -> WireSchemaRange {
-    WireSchemaRange::new(8, 8)
+    WireSchemaRange::new(10, 10)
 }
 
 fn enrolled_client(authority: &ClientAuthority) -> ClientIdentity {
@@ -150,7 +150,7 @@ fn quic_handshake_moves_a_frame_and_exports_keying_material() {
     let lane = client.open_bi().expect("control stream");
 
     let (session, mut lane) = connect_with(lane, &protocol_hello()).expect("client handshake");
-    assert_eq!(session.wire_schema, 8);
+    assert_eq!(session.wire_schema, 10);
     assert!(
         client.connection().peer_identity().is_some(),
         "the server certificate must reach the client"
@@ -277,7 +277,7 @@ fn quic_session_routes_request_subscription_and_control_lanes() {
     let client = QuicClient::connect(address, pin, Some(&client_identity)).expect("client connect");
     let mut session =
         QuicClientSession::connect(client, &protocol_hello()).expect("client handshake");
-    assert_eq!(session.session().wire_schema, 8);
+    assert_eq!(session.session().wire_schema, 10);
 
     let mut request = session.open_stream().expect("request stream");
     let request_frame = encode_payload(

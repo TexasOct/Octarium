@@ -18,9 +18,13 @@
 //! - The handshake is bounded by the transport, not by a timer here. A caller that needs a deadline
 //!   applies it to the transport.
 mod lanes;
+mod output;
 mod session;
 mod transport;
 
 pub use lanes::{MemoryTransport, UnixAcceptor, UnixTransport, connect_unix, duplex};
-pub use session::{HandshakeError, Session, accept, accept_with, connect, connect_with};
+pub use output::{OutputConnector, OutputLane, OutputSignal, UnixOutputConnector};
+pub use session::{
+    HandshakeError, Session, accept, accept_first_frame, accept_with, connect, connect_with,
+};
 pub use transport::{Transport, TransportError};

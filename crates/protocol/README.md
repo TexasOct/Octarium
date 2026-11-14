@@ -21,7 +21,7 @@ Accepted decisions that this crate implements are recorded in the
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium/3`, compatibility predicate | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [version](src/version.rs) | `PROTOCOL_VERSION`, `MIN_PROTOCOL_VERSION`, ALPN `octarium` (protocol/min 4/4), compatibility predicate | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [frame](src/frame.rs) | 12-byte header (`version`, `kind`, reserved flags, `channel`, `length`), `FrameKind` codes, `ChannelId` and control-lane placement | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [codec](src/codec.rs) | Length-bounded encode/decode, exact frame boundaries, typed `CodecError` | [Remote protocol design](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [limits](src/limits.rs) | Frame sizes, in-flight, backlog, replay, subscription and history ceilings; field-wise negotiation | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
@@ -31,8 +31,10 @@ Accepted decisions that this crate implements are recorded in the
 
 ## Rules
 
-- Payloads are JSON encoded inside the binary header. The header stays binary and
-  fixed-width so a transport can bound memory before allocating a payload.
+- Business payloads are JSON encoded inside the fixed binary header. TTY output
+  kinds 14–21 use the bounded binary codec in [pty_output](src/pty_output.rs):
+  Data carries raw bytes, not a JSON array. Metadata alone is bounded JSON.
+  Protocol 4/min 4 requires a paired client/daemon upgrade; older peers are refused.
 - Clients and servers may add payload fields; they may not reuse or retype them.
   `compatible` accepts the documented version window instead of a version bump for
   additive changes.
@@ -47,7 +49,9 @@ Accepted decisions that this crate implements are recorded in the
   omits this additive field, its object ceiling defaults to the legacy 16 MiB.
   Reassembly reservations are bounded to 96 MiB total per connection.
 - Frames that belong to the connection itself (`Hello`, `Ready`, `Refuse`, `Ping`,
-  `Pong`) travel on `ChannelId::CONTROL`; a stream lane refuses them.
+  `Pong`) travel on `ChannelId::CONTROL`; a stream lane refuses them. Output*
+  frames also use channel 0, on a separate authenticated output connection.
+  Their body limit is 65,552 bytes, with independent prelude/credential/metadata caps.
 - The operation envelope carries lineage and outcome, not arguments: the schema
   that owns an operation names it (`OperationName`) and maps its own payload, so
   an unknown operation is a structured refusal instead of a parse failure. An

@@ -153,7 +153,13 @@ impl UnixTransport {
                 error.to_string(),
             ))
         })?;
-        let ceiling = Limits::CEILING.max_bulk_frame;
+        let ceiling = if decoded.kind.is_output() {
+            octarium_protocol::OUTPUT_PAYLOAD_BYTES
+        } else if decoded.channel.is_control() {
+            Limits::CEILING.max_control_frame
+        } else {
+            Limits::CEILING.max_bulk_frame
+        };
         if decoded.length > ceiling {
             return Err(TransportError::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -189,9 +195,8 @@ fn endpoint_lock(path: &Path) -> io::Result<File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&lock)?;
     let metadata = file.metadata()?;
-    // SAFETY: geteuid has no arguments; flock receives an owned descriptor.
     if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.uid() != nix::unistd::geteuid().as_raw()
         || metadata.nlink() != 1
         || metadata.mode() & 0o022 != 0
     {
@@ -200,11 +205,15 @@ fn endpoint_lock(path: &Path) -> io::Result<File> {
             "unsafe socket bind lock",
         ));
     }
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            "socket bind/cleanup is already in progress",
-        ));
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "socket bind/cleanup is already in progress",
+            ));
+        }
+        Err(std::fs::TryLockError::Error(error)) => return Err(error),
     }
     let named = fs::symlink_metadata(lock)?;
     if (named.dev(), named.ino()) != (metadata.dev(), metadata.ino()) {
@@ -223,8 +232,8 @@ impl UnixAcceptor {
         let _lock = endpoint_lock(&path)?;
         match fs::symlink_metadata(&path) {
             Ok(metadata) => {
-                // SAFETY: geteuid has no arguments or side effects.
-                if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::geteuid() }
+                if !metadata.file_type().is_socket()
+                    || metadata.uid() != nix::unistd::geteuid().as_raw()
                 {
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,

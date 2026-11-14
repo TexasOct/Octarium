@@ -26,7 +26,7 @@ network stack. The local endpoint profile, socket path and token are owned by
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [transport](src/transport.rs) | `Transport` trait: blocking `receive`, non-blocking `send`, typed `TransportError` | [Remote protocol decisions](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
+| [transport](src/transport.rs) | `Transport` trait: blocking frame I/O, optional timeout/cancel hooks, typed `TransportError` | [Remote protocol decisions](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 | [session](src/session.rs) | `connect`/`accept` handshake driver, negotiated `Session`, `HandshakeError` | [Remote contracts](../../docs/plans/11-10-quic-direct-remote/tasks/01-protocol-contract.md) |
 
 ## Implementations
@@ -41,10 +41,18 @@ network stack. The local endpoint profile, socket path and token are owned by
 
 - One frame per call. A transport never splits a header from its payload, so the
   caller's buffer equals the frame the peer encoded.
-- `send` reports `Backpressure` instead of blocking: a full lane is a caller
-  condition, not a reason to stall a transport thread.
+- In-memory `send` reports `Backpressure`; Unix `send` performs blocking write/flush.
+  Production business/output writers set a two-second write timeout and run off
+  the UI/parser threads. Default trait timeout/shutdown hooks do not guarantee
+  cancellation: each new adapter must implement its actual I/O guarantees.
 - `receive` blocks: the caller owns the thread it waits on. Callers run these
   paths off the UI thread and report progress through their own channels.
+- [output](src/output.rs) provides an explicitly injected `OutputConnector`, separate
+  reader/writer/cancel handles and coalesced `OutputSignal`. `UnixOutputConnector`
+  opens another connection to the same listener and authenticates OutputBind.
+  Windows Named Pipe and remote QUIC output adapters are not implemented here.
+- `accept_first_frame` continues a business handshake after a listener classifier
+  has already read Hello; OutputBind does not create another business origin.
 - The handshake consumes the transport and returns the negotiated session, so no
   caller can send a frame before `Ready` was accepted. `Session` carries the
   negotiated limits and highest common payload schema.

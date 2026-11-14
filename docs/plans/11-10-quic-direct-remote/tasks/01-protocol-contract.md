@@ -26,8 +26,9 @@ layout, tests, registry storage. Time/sequencing: §9. Change: §8.
 
 ## Current baseline
 
-`crates/protocol` owns v3 framing/handshake/limits/outcomes; `crates/wire` owns
-schema `8..=8` and capabilities. See [contracts.md](../contracts.md) §10.
+`crates/protocol` owns v4 framing/handshake/limits/outcomes; `crates/wire` owns
+schema `10..=10` and capabilities. The Unix TTY binary kinds 14–21 and
+transient attach grants are implemented; remote output integration is not. See [contracts.md](../contracts.md) §10.
 
 ## Deliverables
 

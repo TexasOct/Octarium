@@ -199,11 +199,23 @@ pub enum WireOutcomeKind {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireRetainedOutcome {
-    Pending { phase: WireRequestPhase },
-    Command { result: WireCommandOutcome },
-    Query { result: WireQueryOutcome },
-    Cancelled { work: WireOutcomeKind },
-    Unknown { reason: String },
+    Pending {
+        phase: WireRequestPhase,
+    },
+    Command {
+        result: WireCommandOutcome,
+    },
+    Query {
+        result: WireQueryOutcome,
+    },
+    Cancelled {
+        work: WireOutcomeKind,
+    },
+    Unknown {
+        reason: String,
+    },
+    /// A transient capability was delivered only to its original caller.
+    TransientCompleted,
     Expired,
 }
 
@@ -238,6 +250,12 @@ impl WireRetainedOutcome {
             Self::Unknown { reason } => api::requests::RetainedOutcome::Command(Err(
                 api::BackendError::new(api::ErrorCode::UnknownOutcome, reason.clone()),
             )),
+            Self::TransientCompleted => {
+                return Err(WireBackendError::new(
+                    crate::WireErrorCode::ResultNotRetained,
+                    "transient result is not retained; issue a new attach request",
+                ));
+            }
             Self::Expired => api::requests::RetainedOutcome::Expired,
         })
     }
@@ -402,6 +420,9 @@ pub enum WireSubscriptionEventBody {
     },
     SessionReleased {
         lease: WireRuntimeLease,
+    },
+    SessionRemoved {
+        session: WireSessionKey,
     },
     Diagnostic {
         resource: WireResourceKey,
@@ -1015,6 +1036,27 @@ impl WireSessionOptionChoice {
 mod tests {
     use super::*;
 
+    #[test]
+    fn session_removal_is_a_successful_generation_independent_event() {
+        let session = api::identity::SessionKey {
+            workspace: api::WorkspaceKey {
+                backend: api::BackendId::parse("removal").unwrap(),
+                workspace: octarium_domain::workspace::WorkspaceId::new(),
+            },
+            session: octarium_domain::SessionId("removed".into()),
+        };
+        let event = WireSubscriptionEventBody::SessionRemoved {
+            session: WireSessionKey::from(&session),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["kind"], "session_removed");
+        let restored: WireSubscriptionEventBody = serde_json::from_value(json).unwrap();
+        assert_eq!(restored, event);
+        let WireSubscriptionEventBody::SessionRemoved { session: restored } = restored else {
+            unreachable!()
+        };
+        assert_eq!(restored.to_api().unwrap(), session);
+    }
     #[test]
     fn pending_retains_its_phase_and_cancelled_retains_its_work_kind() {
         for phase in [

@@ -22,7 +22,7 @@ application are later steps.
 
 ## Rules
 
-- ALPN is the current protocol identifier (`octarium/3`); 0-RTT and datagrams are
+- ALPN is the current protocol identifier (`octarium`, protocol 4); 0-RTT and datagrams are
   disabled.
 - The server certificate is verified by an SPKI pin, not the public Web PKI.
 - Client authentication is optional at TLS level; the application decides whether

@@ -75,6 +75,14 @@ pub enum FrameKind {
     Pong = 12,
     /// One bounded fragment of an oversized request, result, or event.
     Chunk = 13,
+    OutputBind = 14,
+    OutputReady = 15,
+    OutputData = 16,
+    OutputConsumed = 17,
+    OutputGap = 18,
+    OutputMetadata = 19,
+    OutputEnd = 20,
+    OutputError = 21,
 }
 
 impl FrameKind {
@@ -99,6 +107,14 @@ impl FrameKind {
             11 => Self::Ping,
             12 => Self::Pong,
             13 => Self::Chunk,
+            14 => Self::OutputBind,
+            15 => Self::OutputReady,
+            16 => Self::OutputData,
+            17 => Self::OutputConsumed,
+            18 => Self::OutputGap,
+            19 => Self::OutputMetadata,
+            20 => Self::OutputEnd,
+            21 => Self::OutputError,
             _ => return None,
         })
     }
@@ -113,9 +129,24 @@ impl FrameKind {
         matches!(self, Self::Ping | Self::Pong)
     }
 
+    /// Dedicated PTY output connection messages.
+    pub const fn is_output(self) -> bool {
+        matches!(
+            self,
+            Self::OutputBind
+                | Self::OutputReady
+                | Self::OutputData
+                | Self::OutputConsumed
+                | Self::OutputGap
+                | Self::OutputMetadata
+                | Self::OutputEnd
+                | Self::OutputError
+        )
+    }
+
     /// Frames that belong on the control lane only.
     pub const fn is_control(self) -> bool {
-        self.is_handshake() || self.is_keepalive()
+        self.is_handshake() || self.is_keepalive() || self.is_output()
     }
 }
 

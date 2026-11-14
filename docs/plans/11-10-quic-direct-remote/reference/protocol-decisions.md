@@ -18,8 +18,11 @@ follows the compatibility rule in D2.
 
 ## D1. Encoding and code generation
 
-**Decision.** Payloads are JSON encoded (`serde_json`) inside a fixed binary
-frame header. There is no IDL and no code generation in v1.
+**Decision.** Business payloads are JSON encoded (`serde_json`) inside a fixed
+binary frame header. Protocol 4 adds Output* kinds 14–21 with explicitly bounded
+binary bodies: OutputData is raw bytes; only OutputMetadata embeds bounded JSON.
+There is no IDL or code generation. The Unix TTY implementation and limits are
+recorded in [TTY design](../../11-14-tty-binary-stream/design.md).
 
 **Rationale.** The protocol is small and changes while the remote path is being
 built: a Rust-derived schema keeps message and consumer in one place, tolerates
@@ -36,8 +39,9 @@ get an explicit protocol DTO (`ConversationSnapshot`, session and file views).
 
 ## D2. Version, compatibility window and ALPN
 
-**Decision.** `PROTOCOL_VERSION = 1`, `MIN_PROTOCOL_VERSION = 1`, ALPN identifier
-`octarium/1`. `Hello` states the sender's version; the server refuses a version
+**Decision.** `PROTOCOL_VERSION = 4`, `MIN_PROTOCOL_VERSION = 4`, ALPN identifier
+`octarium`. The protocol-4/schema-10 TTY change requires upgrading both peers;
+versions 1–3 and schema 9 or older are not supported. `Hello` states the sender's version; the server refuses a version
 outside `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` with
 `RefusalReason::VersionMismatch`.
 
@@ -48,12 +52,13 @@ frame kinds are a hard protocol error (D3), adding a kind requires raising
 `MIN_PROTOCOL_VERSION` and a version window that admits both peers.
 
 **Rationale.** One explicit window in two constants is testable, and it lets a
-client in the field say "1" while the server serves 1 only. Field addition stays
+client in the field state its version while the server enforces the supported window. Field addition stays
 cheap so early remote work does not need a coordinated release.
 
 **Consequence.** `Hello::check` and `Ready::check` are the only version gates; no
 module adds a private compatibility branch. A protocol bump updates the two
-constants, the ALPN string and this page together.
+constants, the ALPN decision and this page together; the stable business ALPN
+`octarium` is not a substitute for the explicit version check.
 
 ## D3. Framing, lanes and bounds
 
@@ -68,7 +73,9 @@ constants, the ALPN string and this page together.
 | 8 | 4 | payload length, big endian |
 
 `ChannelId::CONTROL` is channel 0 and carries `Hello`, `Ready`, `Refuse`, `Ping`
-and `Pong`; a connection frame on any other lane, or a stream frame on the control
+and `Pong`; Output* also uses channel 0 on a separate output connection/stream.
+Its body ceiling is 65,552 bytes, independent of normal control limits.
+A connection frame on any other lane, or a stream frame on the control
 lane, is `MisplacedControlFrame`. The control lane is bounded by
 `max_control_frame` (1 MiB) and every other lane by `max_bulk_frame` (16 MiB).
 Length is validated against the lane limit before the payload is buffered, and a

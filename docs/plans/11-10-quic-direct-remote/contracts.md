@@ -53,11 +53,11 @@ task's write scope.
 
 | Item | Frozen value | Owner |
 | --- | --- | --- |
-| `PROTOCOL_VERSION` / `MIN_PROTOCOL_VERSION` | `3` / `3` for the current release | 01 |
-| Business ALPN | target `octarium`; the current `octarium/3` is a pre-deployment placeholder, not the final identifier | 01/02 |
-| Wire schema window | `8..=8` (`MIN_WIRE_SCHEMA_VERSION`..=`WIRE_SCHEMA_VERSION`) | 01 |
+| `PROTOCOL_VERSION` / `MIN_PROTOCOL_VERSION` | `4` / `4` for the current release | 01 |
+| Business ALPN | `octarium`; the earlier `octarium/3` placeholder is retired | 01/02 |
+| Wire schema window | `10..=10` (`MIN_WIRE_SCHEMA_VERSION`..=`WIRE_SCHEMA_VERSION`) | 01 |
 | Frame header | 12 bytes: version, kind, reserved flags, channel, length | 01 |
-| Control channel | `ChannelId::CONTROL = 0`; handshake and keepalive only | 01 |
+| Control channel | `ChannelId::CONTROL = 0`; handshake/keepalive, plus Output* on independent output lanes | 01 |
 
 ### Connection defaults
 
@@ -75,7 +75,17 @@ task's write scope.
 
 `FrameKind` codes are frozen: `Hello=1`, `Ready=2`, `Refuse=3`, `Request=4`,
 `Result=5`, `Cancel=6`, `Subscribe=7`, `Snapshot=8`, `Event=9`, `Resync=10`,
-`Ping=11`, `Pong=12`, `Chunk=13`.
+`Ping=11`, `Pong=12`, `Chunk=13`, `OutputBind=14`, `OutputReady=15`,
+`OutputData=16`, `OutputConsumed=17`, `OutputGap=18`, `OutputMetadata=19`,
+`OutputEnd=20`, `OutputError=21`.
+
+2026-11-14 Unix TTY replacement is a paired protocol-4/schema-10 upgrade,
+not an additive downgrade path. The output kinds have a bounded binary body,
+not JSON byte arrays. See [TTY contract](../11-14-tty-binary-stream/design.md).
+Only the Unix output adapter is implemented: the remote business classifier,
+principal binding and QUIC stream integration remain task05/06 work.
+Attach grants bypass retained JSON results; non-secret transient tombstones and
+monotonic attach/request admission refuse reissuance. Old peers fail negotiation.
 
 | Stream | First frame | Then | Closed by |
 | --- | --- | --- | --- |

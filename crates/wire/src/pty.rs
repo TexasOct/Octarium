@@ -11,6 +11,38 @@ pub const OPERATION_PTY_READ: &str = "pty.read";
 pub const OPERATION_PTY_WRITE: &str = "pty.write";
 pub const OPERATION_PTY_RESIZE: &str = "pty.resize";
 pub const OPERATION_PTY_CLOSE: &str = "pty.close";
+pub const OPERATION_PTY_OUTPUT_ATTACH: &str = "pty.output.attach";
+pub const FEATURE_PTY_BINARY_OUTPUT: &str = "pty.binary_output.v1";
+
+/// Serialized by each control origin; failed/lost results require a new sequence.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyOutputAttach {
+    pub target: WirePtyTarget,
+    pub service: crate::WireServiceId,
+    pub cursor: u64,
+    pub attach_seq: u64,
+}
+
+/// Transient secret: never retained in the operation ledger or diagnostics.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct WirePtyOutputGrant {
+    pub schema: u32,
+    pub grant: [u8; 32],
+}
+impl std::fmt::Debug for WirePtyOutputGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WirePtyOutputGrant([REDACTED])")
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WirePtyOutputMetadata {
+    pub schema: u32,
+    pub status: WirePtyStatus,
+    pub agent: Option<crate::WireTerminalAgentSnapshot>,
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct WirePtySize {
@@ -140,6 +172,37 @@ mod tests {
         assert_eq!(decoded.replay_prelude, output.replay_prelude);
         assert_eq!((decoded.first, decoded.next), (32, 33));
         assert_eq!(decoded.bytes, [b'x']);
+    }
+
+    #[test]
+    fn transient_output_grant_roundtrips_without_debug_disclosure() {
+        let grant = WirePtyOutputGrant {
+            schema: crate::WIRE_SCHEMA_VERSION,
+            grant: [173; 32],
+        };
+        assert_eq!(format!("{grant:?}"), "WirePtyOutputGrant([REDACTED])");
+        let decoded: WirePtyOutputGrant =
+            serde_json::from_slice(&serde_json::to_vec(&grant).unwrap()).unwrap();
+        assert_eq!(decoded.schema, crate::WIRE_SCHEMA_VERSION);
+        assert_eq!(decoded.grant, grant.grant);
+    }
+
+    #[test]
+    fn transient_outcome_and_error_roundtrip_without_fabricating_a_command() {
+        let retained = crate::WireRetainedOutcome::TransientCompleted;
+        let decoded: crate::WireRetainedOutcome =
+            serde_json::from_slice(&serde_json::to_vec(&retained).unwrap()).unwrap();
+        assert!(matches!(
+            decoded,
+            crate::WireRetainedOutcome::TransientCompleted
+        ));
+        let error = decoded.to_api().expect_err("no retained secret result");
+        assert_eq!(error.code, crate::WireErrorCode::ResultNotRetained);
+        assert_eq!(
+            serde_json::to_string(&error.code).unwrap(),
+            "\"result_not_retained\""
+        );
+        assert_eq!(error.to_api().code, octarium_api::ErrorCode::Unsupported);
     }
 
     #[test]

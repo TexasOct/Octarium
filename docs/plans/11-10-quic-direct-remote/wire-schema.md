@@ -1,6 +1,6 @@
 # Wire schema compatibility
 
-Status: the **schema-window mechanism** is implemented for the current schema (8):
+Status: the **schema-window mechanism** is implemented for the current schema (10):
 `crates/protocol` carries the range in `Hello`/`Ready`, `crates/transport` negotiates
 it, and `crates/wire` checks the window. The operation registry, schema dump and
 cross-version fixtures are future work and are not claimed here.
@@ -50,8 +50,10 @@ Rules after negotiation:
   receiver cannot interpret at the negotiated schema.
 - The negotiated schema is the semantic contract, not a byte-level fingerprint.
 
-Current release: `MIN_WIRE_SCHEMA_VERSION = 8` and `WIRE_SCHEMA_VERSION = 8`, so both
-peers must speak 8. `Session.wire_schema` carries the negotiated value. Request
+Current release: `MIN_WIRE_SCHEMA_VERSION = 10` and `WIRE_SCHEMA_VERSION = 10`, so both
+peers must speak 10. The paired TTY upgrade adds `pty.output.attach`, bounded
+metadata and transient outcomes; older peers are explicitly refused, not silently
+switched to `pty.read`. Protocol 4 separately owns the new binary Output* kinds. `Session.wire_schema` carries the negotiated value. Request
 constructors still use the build schema while the window has one version; the first
 real `N..=N+1` window must thread the session schema into those constructors. The
 window checks are centralized so that change is localized.
@@ -133,7 +135,7 @@ Future work, when a second schema version is actually supported:
 
 ## Deployment order
 
-Current release: both sides must speak 8. When `MAX` is raised to `N+1` while `MIN`
+Current release: both sides must speak 10. When `MAX` is raised to `N+1` while `MIN`
 stays `N`, both orders must work:
 
 - **Host first**: host serves `N..=N+1`; an `N` client negotiates `N`.

@@ -95,9 +95,9 @@ flowchart LR
 - SSH is a bootstrap channel only: install, establish identity, start the
   supervisor, enroll the initial administrator. It is never a data transport or a
   fallback.
-- The target business ALPN is the stable `octarium`; the current pre-deployment
-  slice still uses `octarium/3` until that identifier lands (see
-  [design.md](design.md) §3).
+- The business ALPN is the stable `octarium`, now used by the protocol4
+  transport slice; `octarium/3` is retired (see [design.md](design.md) §3).
+  This does not by itself implement the remote business link.
 
 ### Planes and authority
 
@@ -300,7 +300,7 @@ transport-independent contract; the contract never depends on a transport.
   identity enrollment and diagnostics. It has no tunnel or data path.
 - The remote server composes the existing `host`/`service`/`store` backend; it is
   the remote counterpart of the local daemon, not a second business protocol.
-- The current wire window is `8..=8`. The protocol version is for framing and
+- The current wire window is `10..=10`. The protocol version is for framing and
   frame kinds; the wire schema is for payloads. A new business operation is a new
   `OperationName`, not a new `FrameKind`.
 

@@ -1721,6 +1721,8 @@ impl From<WireConversationDrafts> for domain_conversation::ConversationDrafts {
             prompt_images: value.prompt_images.into_iter().map(Into::into).collect(),
             steer_images: value.steer_images.into_iter().map(Into::into).collect(),
             follow_up_images: value.follow_up_images.into_iter().map(Into::into).collect(),
+            // Text-file drafts are client-local. Only frozen prompt text crosses Wire.
+            ..Default::default()
         }
     }
 }

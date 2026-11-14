@@ -22,6 +22,7 @@ mod frame;
 mod handshake;
 mod limits;
 mod operation;
+mod pty_output;
 mod version;
 mod wire_schema;
 
@@ -39,6 +40,11 @@ pub use limits::{Limits, LimitsError, negotiate};
 pub use operation::{
     CancelRequest, ErrorBody, NameError, OperationName, OperationRequest, OperationResult, Outcome,
     RequestId,
+};
+pub use pty_output::{
+    OUTPUT_CREDENTIAL_BYTES, OUTPUT_DATA_BYTES, OUTPUT_GRANT_BYTES, OUTPUT_METADATA_BYTES,
+    OUTPUT_PAYLOAD_BYTES, OUTPUT_PRELUDE_BYTES, OUTPUT_WINDOW_BYTES, OutputCodecError,
+    OutputErrorCode, OutputGrant, OutputMessage,
 };
 pub use version::{ALPN, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, compatible};
 pub use wire_schema::{WireSchemaRange, WireSchemaRefusal, negotiate_wire_schema};
