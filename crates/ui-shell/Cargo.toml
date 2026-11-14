@@ -1,4 +1,0 @@
-[package]
-edition.workspace = true
-name              = "octarium-ui-shell"
-version.workspace = true

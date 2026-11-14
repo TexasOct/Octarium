@@ -1,5 +1,5 @@
 [workspace]
-default-members = ["apps/octarium-client"]
+default-members = ["apps/octarium-client", "apps/octarium-daemon", "apps/octarium-supervisor"]
 members         = ["apps/*", "crates/*"]
 resolver        = "3"
 
@@ -8,8 +8,6 @@ edition = "2024"
 version = "0.1.0"
 
 [workspace.dependencies]
-octarium-client = { path = "apps/octarium-client", default-features = false }
-
 octarium-acp             = { path = "crates/acp" }
 octarium-agent-protocol  = { path = "crates/agent-protocol" }
 octarium-agents          = { path = "crates/agents" }
@@ -28,23 +26,21 @@ octarium-protocol        = { path = "crates/protocol" }
 octarium-service         = { path = "crates/service" }
 octarium-sessions        = { path = "crates/sessions" }
 octarium-store           = { path = "crates/store" }
+octarium-sync            = { path = "crates/sync" }
 octarium-telemetry       = { path = "crates/telemetry" }
 octarium-terminal-agents = { path = "crates/terminal-agents" }
 octarium-test-support    = { path = "crates/test-support" }
 octarium-transport       = { path = "crates/transport" }
-# octarium-ui-app          = { path = "crates/ui-app" }
-octarium-ui-files = { path = "crates/ui-files" }
-# octarium-ui-framework    = { path = "crates/ui-framework" }
-octarium-ui-message = { path = "crates/ui-message" }
-# octarium-ui-sessions     = { path = "crates/ui-sessions" }
-octarium-ui-settings  = { path = "crates/ui-settings" }
-octarium-ui-subagents = { path = "crates/ui-subagents" }
-# octarium-ui-shell        = { path = "crates/ui-shell" }
-# octarium-ui-terminal     = { path = "crates/ui-terminal" }
-octarium-ui-text      = { path = "crates/ui-text" }
-octarium-ui-theme     = { path = "crates/ui-theme" }
-octarium-ui-workspace = { path = "crates/ui-workspace" }
-octarium-wire         = { path = "crates/wire" }
+octarium-ui-files        = { path = "crates/ui-files" }
+octarium-ui-message      = { path = "crates/ui-message" }
+octarium-ui-sessions     = { path = "crates/ui-sessions" }
+octarium-ui-settings     = { path = "crates/ui-settings" }
+octarium-ui-subagents    = { path = "crates/ui-subagents" }
+octarium-ui-syntax       = { path = "crates/ui-syntax" }
+octarium-ui-terminal     = { path = "crates/ui-terminal" }
+octarium-ui-text         = { path = "crates/ui-text" }
+octarium-ui-theme        = { path = "crates/ui-theme" }
+octarium-wire            = { path = "crates/wire" }
 
 alacritty_terminal = "=0.25.1"
 anyhow             = "1.0"
@@ -57,10 +53,11 @@ getrandom          = "=0.3.4"
 hmac = "=0.12.1"
 jiff = "=0.2.35"
 libc = "0.2"
+nix         = { version = "0.28", features = ["fs", "user"] }
 markdown = "=1.0.0"
-nsh-base = { version = "0.4.0", default-features = false }
-nsh-core = "0.4.0"
-nsh-platform-macos = { version = "0.4.0", default-features = false }
+nsh-base = { version = "0.5.0", default-features = false, features = ["editor"] }
+nsh-core = "0.5.0"
+nsh-platform-macos = { version = "0.5.0", default-features = false }
 portable-pty = "=0.9.0"
 quinn = { version = "=0.11.12", default-features = false, features = [
     "runtime-tokio",

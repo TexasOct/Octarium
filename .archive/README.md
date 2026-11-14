@@ -19,6 +19,8 @@
 | Subagent attempt 历史隔离与 stream 诊断恢复 | 按用户要求归档；修复已随 `32903ba` 进入主工作区并适配中性 agent 接口，真实运行时采用与原生验收仍开放 | [归档说明](10-29-subagent-attempt-stream-fix/archive-note.md)、[修复与集成记录](10-29-subagent-attempt-stream-fix/fix.md) |
 | 终端 Agent 适配与工作状态观察 | 2026-11-06 按用户要求归档；中立 API／PTY／四个 CLI adapter 与状态展示有交付记录，原生及完整权限／并行验收保持开放 | [归档说明](11-02-terminal-agent-adaptation/archive-note.md)、[原计划](11-02-terminal-agent-adaptation/README.md)、[时延调查](11-02-terminal-agent-adaptation/scroll-latency.md) |
 | 测试简化 | 2026-11-06 按用户要求归档；机械整理、审计与 GPUI／fixture 试点记录保留，剩余阶段和历史验证限制不改写 | [归档说明](11-04-test-simplification/archive-note.md)、[原计划](11-04-test-simplification/README.md)、[Phase 3](11-04-test-simplification/phase3.md) |
+| 已替代 NSH 界面 reference 清理 | 按文件退休旧状态点、Thinking、工具栏、Subagents 行/空态；其余迁移输入保留，不代表完整 UI 验收 | [清理范围与追溯](nsh-reference-cleanup/README.md) |
+| Client／UI 边界收敛（第 1、3 步） | 删除 ui-app/shell/workspace/framework 与 ui-sessions legacy／host 泛型，`native_` 前缀合并为一个 `SessionHandle`；未挂载行为记入账本，不代表 native／会话验收 | [退休范围与行为账本](nsh-client-ui-boundary/README.md) |
 | GPUI 控件包退役 | 2026-11-09 随 GPUI 渲染器移除删除 `octarium-component`；控件使用点清单仅作追溯 | [归档说明](gpui-widget-kit/archive-note.md) |
 
 本次 Backend 计划的研究过程资料按用户要求排除，不纳入归档或提交。

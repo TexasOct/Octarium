@@ -16,8 +16,8 @@ members; the root owns shared dependency declarations and the lockfile.
 Current B5 work supersedes that historical six-member inventory: actual Cargo
 and the historical [decomposition plan](../../../.archive/10-04-extract-backend-capabilities/prd.md)
 govern the feature split. The user-directed shared test library adds the eighteenth
-member after the seventeen-package feature extraction. Later registrations of
-`octarium-ui-framework` and `octarium-ui-theme` extend that historical
+member after the seventeen-package feature extraction. Later registrations (for example `octarium-ui-theme`) and the 2026-11-11 retirement
+of `octarium-ui-app`/`-shell`/`-workspace`/`-framework` change that historical
 inventory; re-read Cargo metadata rather than hard-coding a member count. Do not recreate historical
 UI facades below to repair intentionally deferred production Desktop assembly.
 
@@ -25,18 +25,20 @@ UI facades below to repair intentionally deferred production Desktop assembly.
 
 | Package | Location | Responsibility |
 | --- | --- | --- |
-| `octarium-client` | `apps/octarium-client` | Default NSH `octarium-ui` binary (`src/nsh.rs`, `src/nsh/`), editing state and client persistence; explicit temporary GPUI rollback binary; `src/ipc` owns the typed remote backend |
+| `octarium-client` | `apps/octarium-client` | Default NSH `octarium-ui` binary (`src/nsh.rs`, `src/nsh/`): bootstrap, connection/workspace admission, App root, layout and navigation; `src/ipc` owns the typed remote backend and adapts it to feature seams (Files `WorkspaceService`/`SourceFiles`/`GitService`, Terminal `Pty`/`PtyOpen`, the Settings store opener). Feature workers, state and views live in their `ui-*` crates, including the session mailbox (`ui-sessions::controller::mailbox`) |
 | `octarium-daemon` | `apps/octarium-daemon` | Backend storage and execution owner; product agents, filesystem/watch resources, Git and physical PTYs behind authenticated IPC |
 | `octarium-client-daemon-tests` | `crates/client-daemon-tests` | Unpublished public-seam integration suite; owns cross-boundary fixtures and app processes without app-to-app test dependencies |
 | `octarium-agent-protocol` | `crates/agent-protocol` | Neutral profile/registry/factory, catalog, runtime and optional ports |
 | `octarium-domain` | `crates/domain` | Session projections, workspace identities/restore traits, persisted appearance identities |
 | `octarium-pi` | `crates/pi` | Protocol decoding, subprocess I/O, saved history, embedded SDK helper |
 | `octarium-i18n` | `crates/i18n` | Typed messages, formatting, embedded Fluent catalogs |
-| `octarium-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences |
+| `octarium-ui-theme` | `crates/ui-theme` | Material theme identity, embedded theme set, design tokens, font preferences, the one NSH style adapter (`style`) |
 | ~~`octarium-component`~~ | ~~`crates/ui-component`~~ | Deleted 2026-11-09 with the GPUI renderer; shortcuts moved to `octarium-domain::settings::shortcuts` |
-| `octarium-ui-framework` | `crates/ui-framework` | Dock hosting, panel registry, lossless layout adaptation, shared panel codec |
-| `octarium-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, retained editor highlight adapter |
-| `octarium-ui-files` | `crates/ui-files` | Retained file navigator/editor surfaces and the `SaveActiveFile` action |
+| ~~`octarium-ui-framework`~~, ~~`octarium-ui-app`~~, ~~`octarium-ui-shell`~~, ~~`octarium-ui-workspace`~~ | ~~`crates/ui-*`~~ | Deleted 2026-11-11; consumed values moved to the client App, see the [ledger](../../../.archive/nsh-client-ui-boundary/README.md) |
+| `octarium-ui-syntax` | `crates/ui-syntax` | Syntax resources, worker-local incremental parsing, the syntax service and the NSH editor highlighter |
+| `octarium-ui-files` | `crates/ui-files` | Files tree actor, retained canonical editor, read-only Git reader, their I/O seams and NSH panes |
+| `octarium-ui-settings` | `crates/ui-settings` | Preference selection, per-category save custody, the coordinator worker and the Settings page |
+| `octarium-ui-terminal` | `crates/ui-terminal` | Terminal controller and VT observer, the PTY I/O seam, input encoding, frames, launch settlement and the macOS terminal leaf |
 
 The client is the sole default member. The former desktop package and shared
 builtin-agents composition crate have been removed. Production modules follow
@@ -53,14 +55,17 @@ cargo test -p octarium-ui-theme --test native_input_width --locked --offline
 ```
 
 ```rust
-// Client initializes Kit and themes before constructing the window.
-gpui_kit::init(cx);
-octarium_ui_theme::register_themes(cx);
-octarium_ui_app::launch::open_app(cx, close, build); // ui-app owns the window seam
+// apps/octarium-client/src/nsh.rs: the client owns the NSH window root.
+platform::run_app(
+    platform::AppSource::Rust(
+        platform::Root::of::<ui::app::App>().tokens(octarium_ui_theme::style::tokens()),
+    ),
+    options,
+);
 ```
 
-`octarium_ui_app::launch::open_app` is the application-owned seam onto the retained
-`AppView`; the framework installs the root and intercepts window close. UI
+`nsh::ui::app::App` is the application-owned root; feature views take theme
+values from `octarium_ui_theme::style`, never from the client shell. UI
 descendants keep their restricted visibility. Backend feature modules export
 selected neutral types through their facades; private implementation paths are
 not a cross-package API.
@@ -98,7 +103,7 @@ not a cross-package API.
   duplicate source copies, empty forwarding crates, or production `include!`
   fragments. New and relocated test placement follows
   [Test organization](../engineering/testing-guidelines.md).
-  `crates/ui-framework/tests/ui_architecture.rs` enforces this by rejecting any
+  `apps/octarium-client/tests/architecture.rs` enforces this by rejecting any
   `#[path]` registration outside a `#[cfg(test)]` scope in crate and app sources.
 - All project-owned JavaScript uses ESM `.mjs` (no TypeScript build step).
   Third-party packages and frozen evidence keep their original filenames.
@@ -118,8 +123,8 @@ not a cross-package API.
   Shared agent intents/operations belong to `octarium-agent-protocol`; native command
   names and image/prompt wire encoders belong to the implementing agent, not domain.
 - Pi/domain integration tests live in `crates/pi/tests/`, including
-  the saved-entry and session-title fixtures. UI architecture checks live in
-  `crates/ui-framework/tests/`; humanizer fixture data is owned by
+  the saved-entry and session-title fixtures. UI architecture guards live in
+  `apps/octarium-client/tests/architecture.rs`; humanizer fixture data is owned by
   `crates/ui-text/tests/fixtures/` and `crates/ui-sessions/tests/fixtures/`, and
   the performance fixture data by `crates/ui-sessions/tests/fixtures/`.
 - The sole performance `include!` exception remains the exact
@@ -194,8 +199,8 @@ cargo tree -p octarium-domain -e normal,build,dev --locked --offline
 cargo tree -p octarium-pi -e normal,build,dev --locked --offline
 cargo tree -p octarium-backend -e normal,build,dev --locked --offline
 cargo tree -p octarium-i18n -e normal,build,dev --locked --offline
-cargo test -p octarium-ui-framework --test ui_architecture --locked --offline -- --test-threads=1
-cargo test -p octarium-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
+cargo nextest run -p octarium-client --test architecture --locked --offline
+cargo nextest run -p octarium-ui-sessions --lib --locked --offline
 cargo test -p octarium-pi --lib installed_sdk_discovery_regressions --locked --offline -- --test-threads=1
 node --test crates/pi/tests/node/offline-settings.test.mjs
 ```

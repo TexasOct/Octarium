@@ -1,7 +1,0 @@
-[package]
-edition.workspace = true
-name              = "octarium-ui-workspace"
-version.workspace = true
-
-[dependencies]
-octarium-domain.workspace = true
