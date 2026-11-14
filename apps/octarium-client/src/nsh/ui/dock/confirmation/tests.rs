@@ -1,0 +1,559 @@
+use std::collections::HashMap;
+
+use nsh_core::{
+    ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, ViewKind, element::Root,
+};
+use octarium_domain::settings::locale::SupportedLocale;
+
+use crate::nsh::ui::dock::{closing::CloseQueue, confirmation::*, tree::LeafId};
+
+thread_local! { static STATE: RefCell<Option<ViewState>> = const { RefCell::new(None) }; }
+#[component]
+fn Fixture() -> impl IntoElement {
+    let state = ViewState::fixture_unavailable();
+    assert_eq!(
+        state.split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal),
+        Some(LeafId(1))
+    );
+    let capture = CloseCapture {
+        leaf: LeafId(0),
+        workspace: None,
+        request: 0,
+        service: None,
+        resources: vec![],
+        background: vec![],
+        whole_leaf: true,
+    };
+    state.closes.update(|q| {
+        q.request(capture.clone());
+        let mut second = capture;
+        second.leaf = LeafId(1);
+        q.request(second);
+    });
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    let assert_state = state.clone();
+    let pending_state = state.clone();
+    let confirming_state = state.clone();
+    view()
+        .child(close(state.clone(), copy.read_only()))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Assert retained queue")
+                .on_press(move || {
+                    assert_eq!(assert_state.closes.with_untracked(|q| q.requests.len()), 2)
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Assert one retained request")
+                .on_press(move || {
+                    STATE.with(|s| {
+                        assert_eq!(
+                            s.borrow()
+                                .as_ref()
+                                .unwrap()
+                                .closes
+                                .with_untracked(|q| q.requests.len()),
+                            1
+                        );
+                    });
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Pending fixture")
+                .on_press(move || {
+                    pending_state
+                        .closes
+                        .update(|q| q.requests.last_mut().unwrap().phase = ClosePhase::Pending);
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Confirming fixture")
+                .on_press(move || {
+                    confirming_state
+                        .closes
+                        .update(|q| q.requests.last_mut().unwrap().phase = ClosePhase::Confirming);
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Unknown fixture")
+                .on_press(move || {
+                    state.closes.update(|q| {
+                        let r = q.requests.last_mut().unwrap();
+                        r.phase = ClosePhase::Unknown("lost reply".into());
+                    })
+                }),
+        )
+}
+#[test]
+fn mounted_queue_presents_one_native_dialog_and_pending_unknown_cannot_cancel() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<Fixture>(|| ()));
+    let mut modals = HashMap::<NodeId, bool>::new();
+    let mut unknown = None;
+    let mut assert_queue = None;
+    let mut pending = None;
+    let mut confirming = None;
+    let mut assert_one = None;
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::Create {
+                id,
+                kind: ViewKind::Modal,
+            } => {
+                modals.insert(id, true);
+            }
+            MountItem::ViewProps { id, props }
+                if props.accessibility.label.as_deref() == Some("Unknown fixture") =>
+            {
+                unknown = Some(id)
+            }
+            MountItem::ViewProps { id, props }
+                if props.accessibility.label.as_deref() == Some("Assert retained queue") =>
+            {
+                assert_queue = Some(id)
+            }
+            MountItem::ViewProps { id, props } => match props.accessibility.label.as_deref() {
+                Some("Pending fixture") => pending = Some(id),
+                Some("Confirming fixture") => confirming = Some(id),
+                Some("Assert one retained request") => assert_one = Some(id),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    assert_eq!(
+        modals.len(),
+        1,
+        "a queue is not a collection of fullscreen sheets"
+    );
+    let modal = *modals.keys().next().unwrap();
+    assert!(core.component_event(pending.unwrap(), EventKind::Press, &EventPayload::None));
+    let batch = core.commit().unwrap();
+    assert!(batch.items.iter().any(|item| matches!(item, MountItem::ModalConfig { config, .. } if !config.close_on_escape && !config.close_on_backdrop_press)));
+    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    core.commit();
+    assert!(core.component_event(assert_queue.unwrap(), EventKind::Press, &EventPayload::None));
+    core.commit();
+    assert!(core.component_event(unknown.unwrap(), EventKind::Press, &EventPayload::None));
+    let batch = core.commit().unwrap();
+    // Unknown has the same non-dismissible native config as Pending; a stable
+    // config need not be re-emitted in a delta batch.
+    assert!(!batch.items.iter().any(|item| matches!(item, MountItem::ModalConfig { config, .. } if config.close_on_escape || config.close_on_backdrop_press)));
+    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    core.commit();
+    assert!(core.component_event(assert_queue.unwrap(), EventKind::Press, &EventPayload::None));
+    core.commit();
+    assert!(core.component_event(confirming.unwrap(), EventKind::Press, &EventPayload::None));
+    core.commit();
+    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    core.commit();
+    // The presenter immediately replaces the cancelled top decision with the
+    // remaining one. Assert custody, not a particular native-node reuse policy.
+    assert!(core.component_event(assert_one.unwrap(), EventKind::Press, &EventPayload::None));
+    core.commit();
+}
+// This exercises the public terminal projection and the production global
+// presenter. The PTY is in-memory only; no native surface or daemon is opened.
+#[derive(Default)]
+struct TerminalGate {
+    result: std::sync::Mutex<Option<Result<(), String>>>,
+    wake: std::sync::Condvar,
+    calls: std::sync::atomic::AtomicUsize,
+}
+impl TerminalGate {
+    fn release(&self) {
+        *self.result.lock().unwrap() = Some(Ok(()));
+        self.wake.notify_all();
+    }
+}
+struct TerminalPty(std::sync::Arc<TerminalGate>);
+impl octarium_ui_terminal::pty::Pty for TerminalPty {
+    fn id(&self) -> u64 {
+        42
+    }
+    fn mapped_cursor(&self) -> u64 {
+        0
+    }
+    fn read(&self, cursor: u64) -> Result<octarium_ui_terminal::pty::PtyRead, String> {
+        Ok(octarium_ui_terminal::pty::PtyRead {
+            bytes: vec![],
+            next: cursor,
+            gap: false,
+            replay_prelude: vec![],
+            status: octarium_ui_terminal::pty::PtyStatus::Running,
+            agent: None,
+        })
+    }
+    fn write(&self, _: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize(&self, _: octarium_ui_terminal::runtime::TerminalSize) -> Result<(), String> {
+        Ok(())
+    }
+    fn close(&self) -> Result<(), String> {
+        self.0
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let result = self.0.result.lock().unwrap();
+        let (result, timeout) = self
+            .0
+            .wake
+            .wait_timeout_while(result, std::time::Duration::from_secs(40), |r| r.is_none())
+            .unwrap();
+        assert!(
+            !timeout.timed_out(),
+            "terminal presenter must release the test PTY"
+        );
+        result.clone().unwrap()
+    }
+}
+struct TerminalOpen(std::sync::Arc<TerminalGate>);
+impl octarium_ui_terminal::pty::PtyOpen for TerminalOpen {
+    fn open_terminal(
+        &self,
+        _: octarium_ui_terminal::runtime::TerminalSize,
+        _: &octarium_domain::workspace::WorkspaceTerminalId,
+    ) -> Result<Box<dyn octarium_ui_terminal::pty::Pty>, String> {
+        Ok(Box::new(TerminalPty(self.0.clone())))
+    }
+    fn attach(&self, _: u64) -> Result<Box<dyn octarium_ui_terminal::pty::Pty>, String> {
+        Ok(Box::new(TerminalPty(self.0.clone())))
+    }
+}
+#[derive(Clone)]
+struct TerminalSeed {
+    controller: octarium_ui_terminal::controller::TerminalController,
+    scope: octarium_ui_terminal::controller::TerminalScope,
+    opener: octarium_ui_terminal::pty::PtyOpener,
+}
+thread_local! {
+    static TERMINAL_SEED: RefCell<Option<TerminalSeed>> = const { RefCell::new(None) };
+    // Core isolates callback panics; the outer test must observe completed
+    // assertions rather than treating event admission as assertion success.
+    static TERMINAL_CHECKS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static TERMINAL_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[component]
+fn TerminalFixture() -> impl IntoElement {
+    use octarium_ui_terminal::view::{
+        TerminalClosePhase, TerminalLeaf, terminal_actions, terminal_body, terminal_tab_state,
+    };
+    let seed = TERMINAL_SEED.with(|s| s.borrow().clone().unwrap());
+    let state = ViewState::fixture_unavailable();
+    let leaf =
+        TerminalLeaf::new(seed.controller, seed.scope, seed.opener).with_external_confirmation();
+    let terminal_copy: octarium_ui_terminal::view::TerminalPageCopy = Rc::new(|_| String::new());
+    let actions = terminal_actions(leaf.clone(), None, terminal_copy.clone());
+    let ready = actions.can_close;
+    effect(move || TERMINAL_READY.with(|value| value.set(ready.get())));
+    state.terminal_projection.update(|p| {
+        p.insert(
+            712,
+            crate::nsh::ui::hosts::terminal::Projection {
+                request: 712,
+                actions: actions.clone(),
+                state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),
+                agent: octarium_ui_terminal::view::terminal_agent(leaf.clone(), None),
+            },
+        );
+    });
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    let open = actions.clone();
+    let check = actions.clone();
+    let assert_unknown = actions.clone();
+    let assert_settled = actions.clone();
+    view()
+        .child(terminal_body(leaf, None, terminal_copy))
+        .child(close(state, copy.read_only()))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Open terminal decision")
+                .on_press(move || {
+                    assert!(
+                        open.can_close.get(),
+                        "must observe real running generation first"
+                    );
+                    (open.close)();
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Check pending terminal decision")
+                .on_press(move || {
+                    let before = check.close_decision.get().unwrap();
+                    assert_eq!(before.phase, TerminalClosePhase::Pending);
+                    assert_eq!(before.request, Some(1));
+                    assert!(!check.can_cancel_close.get());
+                    assert!(!check.can_confirm_close.get());
+                    (check.cancel_close)();
+                    (check.confirm_close)();
+                    assert_eq!(check.close_decision.get(), Some(before));
+                    TERMINAL_CHECKS.with(|checks| checks.set(checks.get() | 1));
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Check unknown terminal decision")
+                .on_press(move || {
+                    let before = assert_unknown.close_decision.get().unwrap();
+                    assert!(matches!(before.phase, TerminalClosePhase::Unknown(_)));
+                    assert!(!assert_unknown.can_cancel_close.get());
+                    assert!(!assert_unknown.can_confirm_close.get());
+                    (assert_unknown.cancel_close)();
+                    (assert_unknown.confirm_close)();
+                    assert_eq!(assert_unknown.close_decision.get(), Some(before));
+                    TERMINAL_CHECKS.with(|checks| checks.set(checks.get() | 2));
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Check settled terminal decision")
+                .on_press(move || {
+                    assert!(!assert_settled.confirmation_open.get());
+                    TERMINAL_CHECKS.with(|checks| checks.set(checks.get() | 4));
+                }),
+        )
+}
+
+#[test]
+fn mounted_terminal_retains_one_global_modal_through_pending_unknown_and_exact_success() {
+    use std::{
+        sync::{Arc, atomic::Ordering},
+        time::{Duration, Instant},
+    };
+
+    use octarium_ui_terminal::controller::{TerminalController, TerminalScope, TerminalState};
+    let controller = TerminalController::start().unwrap();
+    let gate = Arc::new(TerminalGate::default());
+    let scope = TerminalScope::new(
+        octarium_api::WorkspaceKey {
+            backend: octarium_api::BackendId::parse("local").unwrap(),
+            workspace: octarium_domain::workspace::WorkspaceId::new(),
+        },
+        std::env::temp_dir(),
+        octarium_domain::workspace::WorkspaceTerminalId::new(),
+    );
+    let opener: octarium_ui_terminal::pty::PtyOpener = Arc::new(TerminalOpen(gate.clone()));
+    controller
+        .launch(900, scope.clone(), opener.clone())
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !controller
+        .latest()
+        .is_some_and(|v| v.state == TerminalState::Running)
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    TERMINAL_CHECKS.with(|checks| checks.set(0));
+    TERMINAL_READY.with(|ready| ready.set(false));
+    TERMINAL_SEED.with(|s| {
+        *s.borrow_mut() = Some(TerminalSeed {
+            controller: controller.clone(),
+            scope,
+            opener,
+        })
+    });
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<TerminalFixture>(|| ()));
+    let initial = core.commit().unwrap();
+    let mut probes = HashMap::new();
+    for item in initial.items {
+        if let MountItem::ViewProps { id, props } = item
+            && let Some(label) = props.accessibility.label
+        {
+            probes.insert(label.to_string(), id);
+        }
+    }
+    // Drive the actual host timer, not a fabricated status signal. The first
+    // executor turn starts the interval; an arbitrary sleep before it does not.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !TERMINAL_READY.with(|ready| ready.get()) {
+        assert!(Instant::now() < deadline, "host did not publish Running");
+        core.run_component_tasks();
+        core.commit();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(core.component_event(
+        probes["Open terminal decision"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    let batch = core.commit().unwrap();
+    let mut parents = HashMap::new();
+    let mut buttons = std::collections::HashSet::new();
+    let mut confirm_text = None;
+    let mut modal = None;
+    let mut modal_count = 0;
+    let confirm_label = I18n::new(SupportedLocale::EnUs).tr(MessageId::TerminalCloseAction, &[]);
+    for item in batch.items {
+        match item {
+            MountItem::Create {
+                id,
+                kind: ViewKind::Modal,
+            } => {
+                modal_count += 1;
+                modal = Some(id);
+            }
+            MountItem::Insert { parent, child, .. } => {
+                parents.insert(child, parent);
+            }
+            MountItem::ViewProps { id, props }
+                if props.accessibility.role == nsh_core::AccessibilityRole::Button =>
+            {
+                buttons.insert(id);
+            }
+            MountItem::Text { id, text, .. } if text.text == confirm_label => {
+                confirm_text = Some(id);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        modal_count, 1,
+        "external body must not mount a second local modal"
+    );
+    let modal = modal.unwrap();
+    let mut confirm = confirm_text.expect("production confirm label");
+    while !buttons.contains(&confirm) {
+        confirm = parents[&confirm];
+    }
+    assert!(core.component_event(confirm, EventKind::Press, &EventPayload::None));
+    let pending = core.commit().unwrap();
+    assert!(
+        !pending
+            .items
+            .iter()
+            .any(|i| matches!(i, MountItem::Delete { id } if *id == modal))
+    );
+    assert!(pending.items.iter().any(|i| matches!(i, MountItem::ModalConfig { config, .. } if !config.close_on_escape && !config.close_on_backdrop_press)));
+    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    core.commit();
+    assert!(core.component_event(
+        probes["Check pending terminal decision"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    core.commit();
+    let deadline = Instant::now() + Duration::from_secs(18);
+    while !controller
+        .latest()
+        .is_some_and(|v| v.state == TerminalState::Closing && v.detail.is_some())
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    std::thread::sleep(Duration::from_millis(35));
+    core.run_component_tasks();
+    let unknown = core.commit().unwrap();
+    assert!(
+        !unknown
+            .items
+            .iter()
+            .any(|i| matches!(i, MountItem::Delete { id } if *id == modal))
+    );
+    assert!(!unknown.items.iter().any(|i| matches!(
+        i,
+        MountItem::Create {
+            kind: ViewKind::Modal,
+            ..
+        }
+    )));
+    assert!(!unknown.items.iter().any(|i| matches!(i, MountItem::ModalConfig { config, .. } if config.close_on_escape || config.close_on_backdrop_press)));
+    assert!(core.component_event(modal, EventKind::RequestClose, &EventPayload::None));
+    core.commit();
+    assert!(core.component_event(
+        probes["Check unknown terminal decision"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    core.commit();
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    assert!(controller.receipts().close.is_none());
+    gate.release();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while controller.receipts().close.is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let receipt = controller.receipts().close.unwrap();
+    assert_eq!(receipt.request, 1);
+    assert_eq!(receipt.generation, controller.generation());
+    assert_eq!(receipt.result, Ok(()));
+    std::thread::sleep(Duration::from_millis(35));
+    core.run_component_tasks();
+    let settled = core.commit().unwrap();
+    assert!(
+        settled
+            .items
+            .iter()
+            .any(|i| matches!(i, MountItem::Delete { id } if *id == modal))
+    );
+    assert!(core.component_event(
+        probes["Check settled terminal decision"],
+        EventKind::Press,
+        &EventPayload::None
+    ));
+    core.commit();
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    TERMINAL_CHECKS.with(|checks| {
+        assert_eq!(
+            checks.get(),
+            7,
+            "all production-state probes completed without callback panics"
+        )
+    });
+    TERMINAL_SEED.with(|s| *s.borrow_mut() = None);
+}
+
+#[test]
+fn bounded_queue_does_not_evict_an_exact_pending_capture() {
+    let mut q = CloseQueue::default();
+    for leaf in 0..8 {
+        assert!(
+            q.request(CloseCapture {
+                leaf: LeafId(leaf),
+                workspace: None,
+                request: 1,
+                service: None,
+                resources: vec![],
+                background: vec![],
+                whole_leaf: true
+            })
+            .is_some()
+        );
+    }
+    let capture = q.requests[0].capture.clone();
+    let id = q.requests[0].id;
+    q.confirm(id);
+    assert!(
+        q.request(CloseCapture {
+            leaf: LeafId(9),
+            ..capture.clone()
+        })
+        .is_none()
+    );
+    assert!(q.unavailable);
+    assert_eq!(q.requests.len(), 8);
+    assert_eq!(q.requests[0].capture, capture);
+    assert_eq!(q.requests[0].phase, ClosePhase::Pending);
+}

@@ -1,0 +1,233 @@
+//! Window initialization, polling and accepted model publication.
+use super::*;
+
+fn active_file(
+    model: &Model,
+    connection: &Connection,
+) -> Option<octarium_domain::workspace::WorkspaceFileId> {
+    let workspace = model.selected.as_ref()?;
+    let scope = model.files.scope.as_ref()?;
+    if &scope.workspace != workspace || scope.request != model.request {
+        return None;
+    }
+    let view = connection.editor(workspace)?.view();
+    (view.scope.as_ref() == Some(scope))
+        .then_some(view.active)
+        .flatten()
+}
+
+impl ViewState {
+    /// The app hands its one shell copy over before any session host exists.
+    pub(crate) fn attach_copy(
+        &self,
+        copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+    ) {
+        self.copy.set(Some(copy));
+    }
+    /// Renders authored composer text for a native editor request.
+    pub(crate) fn render_reading_text(&self) -> Option<ReadingRenderer> {
+        self.copy.get().map(|copy| {
+            Rc::new(move |text: &octarium_i18n::message::UiText| {
+                copy.with(|i18n| i18n.borrow_mut().render(text))
+            }) as Rc<dyn Fn(&octarium_i18n::message::UiText) -> String>
+        })
+    }
+    pub(crate) fn navigation_blocked(&self) -> bool {
+        self.file_composing.get()
+            || self.file_activating.get()
+            || self.terminal_composing.get()
+            || self
+                .hosts
+                .with(|hosts| hosts.iter().any(|host| host.composer.composing().get()))
+    }
+    pub(crate) fn composition_blocked(&self) -> Memo<bool> {
+        let state = self.clone();
+        computed(move || state.navigation_blocked())
+    }
+    pub(crate) fn new() -> Self {
+        Self::with_connection(|| Connection::start(crate::nsh::ui::profile()))
+    }
+    fn with_connection(start: impl FnOnce() -> std::io::Result<Connection>) -> Self {
+        let model = signal(Model::connecting(1));
+        let workspace_selection = signal(WorkspaceSelection::connecting(
+            model.with_untracked(|model| model.request),
+        ));
+        let selected = signal(None::<SessionKey>);
+        let session_surface = signal(true);
+        let file_composing = signal(false);
+        let agent_selection = signal(agent::Selection::default());
+        let selection_revision = signal(0_u64);
+        let agent_sequence = signal(0_u64);
+        let agent_awaiting = signal(None::<u64>);
+        let session_sequence = signal(0_u64);
+        let session_awaiting = signal(None::<u64>);
+        let connection = match start() {
+            Ok(connection) => Some(Rc::new(connection)),
+            Err(error) => {
+                model.update(|model| {
+                    model.status = Status::WorkerUnavailable;
+                    model.error = Some(error.to_string());
+                });
+                None
+            }
+        };
+        let port = connection
+            .as_ref()
+            .map(|connection| connection.sessions().clone() as Rc<dyn SessionPort>);
+        let sequencer = ComposerSequencer::default();
+        let (leaf_owner, ()) = create_root(|| ());
+        // create_root is detached from parent disposal in NSH 0.5.0.
+        cleanup(move || leaf_owner.dispose());
+        let state = Self {
+            model,
+            selected,
+            session_surface,
+            file_composing,
+            file_activating: signal(false),
+            file_navigation: Rc::default(),
+            drag_activation: Rc::default(),
+            dock_drag: drag::Coordinator::new(),
+            terminal_composing: signal(false),
+            copy: Rc::default(),
+            terminal_pins: signal(Vec::new()),
+            terminal_projection: signal_with(std::collections::HashMap::new(), SignalEquals::Never),
+            connection,
+            #[cfg(test)]
+            fixture_editors: Rc::default(),
+            port,
+            hosts: signal(Vec::new()),
+            host_custody: Rc::default(),
+            workspace_selection,
+            agent_selection,
+            selection_revision,
+            agent_sequence,
+            agent_awaiting,
+            session_sequence,
+            session_awaiting,
+            leaves: signal_with(Vec::new(), SignalEquals::Never),
+            topology: signal(Tiling::default()),
+            placements: signal(Placements::default()),
+            closed_tabs: signal(Vec::new()),
+            closes: signal(CloseQueue::default()),
+            close_jobs: Default::default(),
+            close_decisions: signal(Vec::new()),
+            leaf_focus: signal(std::collections::HashMap::new()),
+            content_focus: Default::default(),
+            focused_content: signal(None),
+            layout_checkpoint: Default::default(),
+            leaf_owner,
+            leaf_index: 0,
+            routed: true,
+            sequencer,
+        };
+        state.leaves.set(vec![state.leaf()]);
+        let pins = state.terminal_pins;
+        let composing = state.terminal_composing;
+        effect(move || composing.set(pins.with(|pins| pins.iter().any(|(_, pin)| pin.get()))));
+        if let Some(connection) = &state.connection {
+            let poller = state.clone();
+            // One batch per frame: the composer's steps write signals inside
+            // other signals' `update` closures (an error into the model while
+            // its edit FIFO is taken out). Unbatched, those writes run effects
+            // synchronously, and an effect reading the taken-out signal panics.
+            set_interval(Duration::from_millis(16), move || {
+                batch(|| poller.poll_connection())
+            });
+            let stopping = connection.clone();
+            cleanup(move || stopping.stop());
+        }
+        let previous_navigation =
+            signal((session_surface.get_untracked(), selected.get_untracked()));
+        effect(move || {
+            let navigation = (session_surface.get(), selected.get());
+            if previous_navigation.get_untracked() != navigation {
+                previous_navigation.set(navigation);
+                selection_revision.update(|revision| *revision += 1);
+            }
+        });
+        let releasing = state.clone();
+        cleanup(move || releasing.cleanup_session_hosts());
+        state
+    }
+    #[cfg(test)]
+    pub(in crate::nsh) fn fixture_unavailable() -> Self {
+        Self::with_connection(|| Err(std::io::Error::other("test: no connection")))
+    }
+    #[cfg(test)]
+    pub(in crate::nsh) fn fixture(connection: Connection) -> Self {
+        Self::with_connection(|| Ok(connection))
+    }
+    /// One frame: composer submissions, then the published model, then
+    /// created-session navigation, then EditAck retirement. The order is the
+    /// composer's FIFO contract; see `Composer::{submit_pending, retire_applied}`.
+    pub(in crate::nsh) fn poll_connection(&self) {
+        self.poll_drag_activation();
+        self.poll_close_jobs();
+        self.reconcile_session_hosts();
+        let Some(poller) = &self.connection else {
+            return;
+        };
+        let model = self.model;
+        self.submit_session_hosts();
+        if let Some(next) = poller.take().filter(|next| {
+            self.workspace_selection.with_untracked(|selection| {
+                selection.publish(SelectionPublication {
+                    request: next.request,
+                    workspace: next.selected.as_ref(),
+                    service: next.service.as_ref(),
+                    connected: next.connected,
+                })
+            })
+        }) {
+            // Publish the rebased worker bytes before releasing overlays.
+            // Old observation models may be discarded, but their local
+            // edit success proofs travel independently of observation.
+            let mut next = next;
+            next.files_composing = self.navigation_blocked();
+            next.active_file = active_file(&next, poller);
+            self.publish_accepted_model(next);
+        }
+        self.poll_file_navigation();
+        let active_file = model.with_untracked(|model| active_file(model, poller));
+        let files_composing = self.navigation_blocked();
+        if model.with_untracked(|model| {
+            model.active_file != active_file || model.files_composing != files_composing
+        }) {
+            model.update(|model| {
+                model.active_file = active_file;
+                model.files_composing = files_composing;
+            });
+        }
+        // Model rejection must not skip independently retained original outcomes.
+        // Neither this channel nor EditAck below is a workspace publication.
+        let created = poller.sessions().take_created();
+        self.dispatch_created_sessions(created);
+        self.drain_session_acknowledgements();
+        // Recheck deferred capacity/composition/close transitions even when
+        // this frame carries no new worker publication.
+        self.reconcile_session_hosts();
+    }
+    /// Accepted worker publication, shared with in-memory lifecycle regressions.
+    /// The poller performs the workspace/request acceptance check before entry.
+    pub(super) fn publish_accepted_model(&self, next: Model) {
+        self.model.set(next.clone());
+        self.reconcile_session_hosts();
+        self.observe_session_hosts(next.watermarks);
+        let open = self.topology.with_untracked(Tiling::leaves);
+        for (index, leaf) in self.leaves.get_untracked().iter().enumerate() {
+            if leaf
+                .agent_awaiting
+                .get()
+                .is_some_and(|submission| next.watermarks.agent >= submission)
+            {
+                leaf.agent_awaiting.set(None);
+            }
+            if !self.navigation_blocked() {
+                reconcile_selection(&next, leaf.selected, leaf.selection_revision);
+            }
+            if open.contains(&LeafId(index)) {
+                self.for_leaf(index).follow_created_session(&next);
+            }
+        }
+    }
+}

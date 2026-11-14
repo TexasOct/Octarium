@@ -1,0 +1,149 @@
+//! Pure Modern shell geometry. A breakpoint never selects or unmounts a resource.
+use octarium_ui_theme::design::{breakpoint, dimension};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ShellLayout {
+    pub(super) compact: bool,
+    pub(super) inspector_overlay: bool,
+    pub(super) navigation_width: f32,
+    pub(super) inspector_width: f32,
+    pub(super) inset: f32,
+    pub(super) gap: f32,
+    pub(super) header_height: f32,
+}
+
+pub(super) fn project_layout(width: f32) -> ShellLayout {
+    let width = width.max(0.0);
+    let compact = width <= breakpoint::COMPACT;
+    ShellLayout {
+        compact,
+        inspector_overlay: width <= breakpoint::INSPECTOR_OVERLAY,
+        navigation_width: if compact {
+            dimension::NAVIGATION_OVERLAY.min(width)
+        } else {
+            dimension::navigation_width(width)
+        },
+        inspector_width: if width <= breakpoint::INSPECTOR_OVERLAY {
+            dimension::INSPECTOR_OVERLAY_WIDTH.min((width - dimension::CARD_GAP * 2.0).max(0.0))
+        } else {
+            dimension::inspector_width(width)
+        },
+        inset: dimension::pane_inset(width),
+        gap: if compact { 0.0 } else { dimension::CARD_GAP },
+        header_height: if compact {
+            dimension::WINDOW_HEADER_COMPACT
+        } else {
+            dimension::WINDOW_HEADER
+        },
+    }
+}
+
+/// Constrain the live projection, never the user's retained desktop width.
+/// The unsized workspace absorbs a smaller window before either drawer does.
+pub(super) fn drawer_widths(
+    width: f32,
+    navigation: Option<f32>,
+    inspector: Option<f32>,
+    navigation_visible: bool,
+    inspector_visible: bool,
+) -> (f32, f32) {
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    let base = project_layout(width);
+    let wanted = |value: Option<f32>, fallback: f32, min: f32, max: f32| {
+        value
+            .filter(|value| value.is_finite())
+            .unwrap_or(fallback)
+            .clamp(min, max)
+    };
+    let mut left = wanted(
+        navigation,
+        base.navigation_width,
+        dimension::NAVIGATION_MIN,
+        dimension::NAVIGATION_MAX,
+    );
+    let mut right = wanted(
+        inspector,
+        base.inspector_width,
+        dimension::INSPECTOR_MIN,
+        dimension::INSPECTOR_MAX,
+    );
+    if base.compact {
+        left = left.min(width);
+    } else if navigation_visible {
+        left = left.min((width - dimension::WORKSPACE_MIN - base.gap * 2.0).max(0.0));
+    }
+    if base.inspector_overlay {
+        right = right.min((width - base.gap * 2.0).max(0.0));
+    } else if inspector_visible {
+        let left_docked = if navigation_visible { left } else { 0.0 };
+        let available = (width - dimension::WORKSPACE_MIN - base.gap * 3.0).max(0.0);
+        let excess = (left_docked + right - available).max(0.0);
+        let left_room = if navigation_visible {
+            (left - dimension::NAVIGATION_MIN).max(0.0)
+        } else {
+            0.0
+        };
+        let right_room = (right - dimension::INSPECTOR_MIN).max(0.0);
+        let room = left_room + right_room;
+        if room > 0.0 {
+            let fraction = (excess / room).min(1.0);
+            left -= left_room * fraction;
+            right -= right_room * fraction;
+        }
+    }
+    (left, right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_modern_breakpoints_and_geometry() {
+        for width in [320.0, 560.0, 561.0, 800.0, 1080.0, 1081.0, 1250.0, 1600.0] {
+            let layout = project_layout(width);
+            assert_eq!(layout.compact, width <= 560.0);
+            assert_eq!(layout.inspector_overlay, width <= 1080.0);
+            assert_eq!(layout.gap, if width <= 560.0 { 0.0 } else { 6.0 });
+            assert_eq!(
+                layout.header_height,
+                if width <= 560.0 { 48.0 } else { 41.0 }
+            );
+            assert!(layout.navigation_width <= 262.5);
+            assert!(layout.inspector_width <= 315.0);
+            if width <= 560.0 {
+                assert_eq!(layout.navigation_width, 255.0);
+            }
+            if width <= 1080.0 {
+                assert_eq!(layout.inspector_width, 285.0);
+            }
+        }
+    }
+
+    #[test]
+    fn desired_drawer_widths_survive_shrink_expand_and_leave_reading_space() {
+        let desired = (Some(350.0), Some(460.0));
+        let narrow = drawer_widths(1081.0, desired.0, desired.1, true, true);
+        assert!(1081.0 - narrow.0 - narrow.1 - 18.0 >= dimension::WORKSPACE_MIN - 0.01);
+        assert_eq!(
+            drawer_widths(1600.0, desired.0, desired.1, true, true),
+            (350.0, 460.0)
+        );
+        assert_eq!(drawer_widths(500.0, None, None, true, true), (255.0, 285.0));
+        assert_eq!(
+            drawer_widths(f32::NAN, Some(f32::INFINITY), None, true, true),
+            (0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn tiny_measurements_do_not_make_negative_geometry() {
+        let layout = project_layout(-1.0);
+        assert_eq!(layout.navigation_width, 0.0);
+        assert_eq!(layout.inspector_width, 0.0);
+    }
+}

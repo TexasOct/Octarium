@@ -29,32 +29,32 @@ stores are left intact rather than moved while another daemon may own them.
 | Entry | Responsibility |
 | --- | --- |
 | [src/main.rs](src/main.rs), [src/nsh.rs](src/nsh.rs), [src/nsh/README.md](src/nsh/README.md) | Official NSH executable, CLI/native launch and session UI; no agent hooks or product registrations |
-| [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | Native views, layout/style, retained view state and editor handoff |
-| [src/nsh/controller.rs](src/nsh/controller.rs), [src/nsh/controller/](src/nsh/controller/), [src/nsh/model.rs](src/nsh/model.rs) | Worker-owned client coordination and shared immutable view projection; no native controls or daemon execution |
-| [src/nsh/controller/files.rs](src/nsh/controller/files.rs), [Files pane](src/nsh/ui/files/panel.rs), [Subagents pane](src/nsh/ui/subagents/panel.rs) | Shared tree and explicit file-open intents; exact Inspect/Refresh plus bounded child evidence, no steering or full canonical-child renderer |
-| [src/nsh/controller/editor.rs](src/nsh/controller/editor.rs), [src/nsh/ui/editor.rs](src/nsh/ui/editor.rs), [preview](src/nsh/ui/editor/preview.rs) | Canonical buffers/save/conflict/drafts remain original owners; retained same-local-text Plain/Markdown/Code preview has inactive links and no unconfirmed copy-success check |
+| [src/nsh/ui.rs](src/nsh/ui.rs), [src/nsh/ui/](src/nsh/ui/) | App root, shell chrome, dock topology/tabs, conversation and retained-host mounting; window state is separate; feature panes are mounted from their crates in [ui/app.rs](src/nsh/ui/app.rs) |
+| [src/nsh/runtime.rs](src/nsh/runtime.rs), [src/nsh/runtime/](src/nsh/runtime/), [src/nsh/model.rs](src/nsh/model.rs) | App runtime (worker lifecycle, workspace acquisition, feature composition, intent admission and session close) and the App's published model; no native controls or daemon execution |
+| [src/nsh/window.rs](src/nsh/window.rs), [src/nsh/window/session/agent.rs](src/nsh/window/session/agent.rs) | Window-owned Pane/selection and composition pins, lifecycle/session/pane submodules, created-session navigation for an agent change (`AgentActions` injected into the `ui-sessions` selector) and the frame poll |
 | [src/ipc.rs](src/ipc.rs), [src/ipc/](src/ipc/) | Headless socket client, correlation, remote Backend, workspace observation, Git and PTY adapters |
-| [src/ipc/managed.rs](src/ipc/managed.rs), [src/ipc/preferences.rs](src/ipc/preferences.rs) | Captured management profile, shared connector and worker-only client preference import/store bootstrap |
-| [src/nsh/controller/preferences.rs](src/nsh/controller/preferences.rs), [settings](src/nsh/ui/settings/panel.rs), [fonts](src/nsh/ui/settings/fonts.rs) | Same neutral state/writer, appearance and per-area font inherit/reset; Terminal not mounted; Modern preview is visual authority, tests paused |
-| [session composer](src/nsh/ui/sessions/composer/panel.rs), [permission controls](src/nsh/ui/sessions/composer/permissions.rs), [navigation](src/nsh/ui/shell/navigation.rs) | Retained native input, exact permission choices and status-only recovery/queue view; keyed session/reading and auxiliary layout preserve original authority; source/compiler evidence is not native acceptance |
-| [src/nsh/controller/agent/picker.rs](src/nsh/controller/agent/picker.rs), [src/nsh/ui/settings/agent_picker.rs](src/nsh/ui/settings/agent_picker.rs) | Advertised atomic new-agent-session action and guarded destination selection; source ownership remains immutable |
-| [reference/](reference/) | Uncompiled pending migration subset: `app/startup`, `app/persistence`, `files`, `workspaces`; `nsh-neutral-surfaces` now retains provenance only |
+| [src/ipc/files/](src/ipc/files/), [src/ipc/git/service.rs](src/ipc/git/service.rs) | Files seams over the acquired lane: tree `WorkspaceService` + daemon watch, editor `SourceFiles`, Git `GitService`; all Wire encoding stays here |
+| [src/ipc/connector.rs](src/ipc/connector.rs), [src/ipc/control.rs](src/ipc/control.rs), [src/ipc/import.rs](src/ipc/import.rs) | Captured management profile and connector; typed registry/control, `control/{daemon,permission}.rs` custody, and migration envelope validation; no App document codec or local preference store |
+| [src/preferences.rs](src/preferences.rs) | App-owned worker-only preference bootstrap: missing-only import, document decoding, local store assembly and the Settings store opener; remote operations use typed IPC contracts |
 
 `nsh` is the default feature and `octarium-ui` is the default binary. NSH source is
 part of this package and the normal workspace lockfile; there is no separate
 `octarium-ui-nsh` package. The current NSH native host supports macOS only and is
 not full-session/native acceptance. There is no GPUI rollback executable.
-The former `ui` feature has been retired. A retained migration subset
-(`app/startup`, `app/persistence`, `files`, `workspaces`) lives under `reference/`
-as input, not a second application or compatibility guarantee. Replaced
-`nsh-neutral-surfaces` Rust snapshots were archived with entry/payload checksums
-and removed; its [README](reference/nsh-neutral-surfaces/README.md) and manifest
-retain provenance, not another UI implementation. The production message projection is retained in `ui-message`; rich
+The former `ui` feature and legacy GPUI reference sources have been removed.
+Previous implementations remain in Git history, not a second application or
+compatibility guarantee. Replaced `nsh-neutral-surfaces` Rust snapshots have a
+[retirement record](../../.archive/nsh-reference-cleanup/neutral-surfaces-retirement.md)
+and immutable manifest in the cleanup archive. Removing reference sources does
+not establish behavior parity or close pending NSH work.
+The production message projection is retained in `ui-message`; rich
 text and image painting use NSH in `ui-text`.
 `default-features = false` builds only IPC, without either toolkit.
-The independent client/daemon integration suite uses that headless library;
-neither application imports the other for tests. Public connection/backend types
-remain re-exported from the crate root.
+The retired independent client/daemon integration suite used that headless library;
+only focused Unix output tests now run real daemon children in
+[src/ipc/pty/output/tests.rs](src/ipc/pty/output/tests.rs). They do not replace
+the whole retired suite. Neither application imports the
+other for tests. Public connection/backend types remain re-exported from the crate root.
 
 ## Ownership rules
 
@@ -87,13 +87,19 @@ remain re-exported from the crate root.
   A fresh/reset parser consumes the bounded `replay_prelude` before the retained
   bytes to restore native mouse, alternate-screen and input modes at `first`.
   Continuing parsers never apply it again; synthetic bytes do not move cursors.
-- Remote VT parser replies use a bounded worker-local buffer, drained outside the
-  terminal lock between parse turns. They never consume the foreground input queue.
+- Production Unix PTY output uses a separate authenticated binary connection, a
+  256 KiB unparsed window and event-driven pull/parsed ACK, not `pty.read` polling.
+  [output adapter](src/ipc/pty/output.rs) coalesces bounded inbox Data and ACKs.
+  Scope/control invalidation clears buffered output before asynchronous cleanup;
+  reacquiring never revives old handles. Detach does not close the physical PTY.
+- VT parser replies use a bounded worker-local buffer and the same ordered
+  control-writer FIFO as user input, outside the terminal lock. Actual receipts
+  complete input; unknown outcomes are never replayed.
 
 ## Production and fixture boundaries
 
-The default `nsh` build and explicit legacy `ui` build exclude host/service/session execution, concrete agent
-adapters, installed Git execution and physical PTY dependencies. It never falls
+The default `nsh` build and headless IPC build exclude host/service/session execution,
+concrete agent adapters, installed Git execution and physical PTY dependencies. It never falls
 back to an in-process backend. Cross-boundary integration tests were owned by the
 retired `octarium-client-daemon-tests` package; they are not retained here. The
 client contains no local startup, Git executor or physical PTY fixture
@@ -127,7 +133,8 @@ connection so daemon EOF revokes authority. Decisions capture the exact grant
 when queued and never borrow a later epoch's grant. This does not cancel or replay
 an already accepted decision. Headless control-lane regressions live in
 [`permissions/tests.rs`](src/ipc/backend/permissions/tests.rs); authenticated
-multi-client/EOF tests live in the shared suite's `backend_events` target.
+multi-client/EOF tests belonged to the retired shared suite's `backend_events`
+target; they are not a currently runnable regression target.
 
 Queue recovery has its own consumer and serial control lane, independent of
 permission responders and business-queue capacity. Registration returns a pending
@@ -161,6 +168,51 @@ first. Only the original successful creation receipt, followed by the existing
 source/workspace/navigation checks, permits a new tab. Real-wire coverage was
 owned by the retired `client-daemon-tests` session-command suite.
 
+## Confirmed resource close custody
+
+The window retains confirmed closes independently of their mounted pane. Session
+placements capture their original acquisition request AND full service identity;
+queued work resolves only that exact workspace/service/backend authority, never
+the newest owner of a workspace key. Same-workspace reacquisition (even a failed
+one) or reconnection revokes pre-commit authority. Unrelated workspace focus does
+not. A prepared receipt with revoked authority submits exactly one cancellation
+on its original transport and retains its original cancellation handle. Once
+commit is admitted, replacement cannot redirect, replay or abort its outcome.
+
+Pending and outer polling `Busy` retain the original request handle. A definitive
+operation refusal is dismiss-only. Preparing cannot execute teardown; a terminal
+prepare deadline is definite. A commit deadline is definite only for the service's
+resource-free `DeadlineExceeded` receipt with exact detail
+`preparation admission deadline exceeded`, refusing queued execution. Generic or
+resource-scoped commit deadlines, partial teardown and ambiguous transport retain
+the original owner, handle and non-dismissible capture as an Unknown tombstone,
+without replay or fictional recovery polling against a replacement.
+
+Each success settles before the next resource is admitted. Settlement ignores
+only observational transcript revision: workspace, acquisition request, service,
+key, opening incarnation and runtime generation must still match. Current exact
+placement/capture and confirmation guards (including revision) remain intact.
+Completed/active/not-yet-admitted identities survive partial failure; dismissal
+and a new intent cannot close an already settled resource again. Replacements
+survive old successes. Whole-leaf topology retires only when no resource remains.
+
+File Save/Discard/KeepOpen continues through the real `Editor.close_retained`
+receipt, preserving `decision_submitted` and saving/retiring phase precedence.
+Terminal preparation, authority request, retired binding and matching close
+request/generation fences remain unchanged. Current tracked prepare→Actor
+activation acknowledgement→placement publication and exact replacement locks
+remain the navigation/ownership authority, not close submission.
+
+Production-path in-memory regressions are in
+[`runtime/closing/tests.rs`](src/nsh/runtime/closing/tests.rs) and
+[`window/closing/tests.rs`](src/nsh/window/closing/tests.rs), with real Editor
+actor decisions in `window/closing/tests/files.rs`. They cover original handles,
+replacement, exact cancellation, typed refusal/Unknown, post-confirmation revision
+10→11 drift and partial settlement. Queue expiry fixtures do not run the service
+scheduler; separate unchanged service admission tests establish that producer.
+These checks do not establish native desktop, physical backend or real-PTY
+acceptance.
+
 ## Checks
 
 From the repository root:
@@ -169,15 +221,17 @@ From the repository root:
 cargo ck -p octarium-client
 cargo ckt -p octarium-client
 cargo nextest run -p octarium-client --lib
-python3 scripts/test_client_daemon.py --features ui-tests --test client_startup --test client_ui
-python3 scripts/test_client_daemon.py --test management --run-ignored only
 ```
 
-`tests/` retains client-only writer controls. Socket, startup, UI integration,
+`tests/` retains client-only source-level controls. Socket, startup, UI integration,
 agent, filesystem, Git and PTY process tests lived in the retired shared suite;
-they are not retained here. Never run ignored installed-provider controls as part
-of an offline check.
+they are not retained here. The wrapper's default mode and old `ui-tests`,
+`client_startup`, `client_ui`, `management` and `installed_pi` selections still
+refer to that missing package and are not current checks. See the
+[root README](../../README.md) for the remaining explicit-command artifact mode.
+Current unit tests do not replace the retired cross-process coverage. Never run
+live-provider controls as part of an offline check.
 
 See [the project documentation](../../docs/README.md),
 [code index](../../docs/code-index/README.md) and
-[GPUI Kit skill](../../.agents/skills/gpui-kit/SKILL.md).
+[NSH implementation boundary](src/nsh/README.md).

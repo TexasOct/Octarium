@@ -1,0 +1,280 @@
+//! Window-retained close operations, independent of the mounted pane body.
+use std::{cell::RefCell, rc::Rc};
+
+use octarium_api::WorkspaceKey;
+use octarium_sync::PoisonExt;
+use octarium_ui_files::editor::{CloseStatus, Editor, EditorAction, FileClose};
+use octarium_ui_terminal::controller::TerminalState;
+
+use crate::nsh::{
+    runtime::{SessionCloseResult, TerminalBinding},
+    ui::dock::{
+        closing::CloseCapture,
+        pane::Pane,
+        placement::{ResourceIdentity, ResourcePlacementId},
+    },
+    window::ViewState,
+};
+
+pub(super) type Jobs = Rc<RefCell<Vec<Job>>>;
+pub(super) struct Job {
+    id: u64,
+    capture: CloseCapture,
+    remaining: Vec<(WorkspaceKey, ResourceIdentity)>,
+    active: Option<Operation>,
+    active_identity: Option<ResourcePlacementId>,
+    completed: Vec<ResourcePlacementId>,
+    terminal: bool,
+}
+#[cfg(test)]
+mod tests;
+enum Operation {
+    Session(SessionCloseResult),
+    File(Editor, FileClose),
+    Terminal(Box<TerminalBinding>, u64, u64),
+}
+enum Progress {
+    Pending,
+    Closed,
+    Failed(String, bool),
+}
+impl Operation {
+    fn poll(&self) -> Progress {
+        match self {
+            Self::Session(result) => match result.lock_or_recover().as_ref() {
+                None => Progress::Pending,
+                Some(Ok(())) => Progress::Closed,
+                Some(Err((error, unknown))) => Progress::Failed(error.clone(), *unknown),
+            },
+            Self::File(_, receipt) => match receipt.status() {
+                CloseStatus::Closed => Progress::Closed,
+                CloseStatus::Failed(error) => Progress::Failed(error, false),
+                CloseStatus::Cancelled => Progress::Failed("File kept open".into(), false),
+                CloseStatus::Pending | CloseStatus::DecisionRequired => Progress::Pending,
+            },
+            Self::Terminal(binding, request, generation) => {
+                match binding
+                    .controller
+                    .receipts()
+                    .close
+                    .filter(|r| r.request == *request && r.generation == *generation)
+                {
+                    None => Progress::Pending,
+                    Some(receipt) => match receipt.result {
+                        Ok(()) => {
+                            binding
+                                .retired
+                                .store(true, std::sync::atomic::Ordering::Release);
+                            Progress::Closed
+                        }
+                        Err(error) => Progress::Failed(error, true),
+                    },
+                }
+            }
+        }
+    }
+}
+impl ViewState {
+    pub(crate) fn start_close(&self, id: u64, capture: CloseCapture) {
+        if self.close_jobs.borrow().iter().any(|job| job.id == id) {
+            return;
+        }
+        let mut remaining = Vec::new();
+        if let Some(workspace) = &capture.workspace {
+            remaining.extend(
+                capture
+                    .resources
+                    .iter()
+                    .map(|(_, resource)| (workspace.clone(), resource.clone())),
+            );
+        }
+        for resource in &capture.background {
+            let resource = (resource.workspace.clone(), resource.identity.clone());
+            if !remaining.contains(&resource) {
+                remaining.push(resource);
+            }
+        }
+        // Ask about unsaved files before terminating any sessions or processes.
+        remaining.sort_by_key(|(_, r)| {
+            if matches!(r, ResourceIdentity::File { .. }) {
+                1
+            } else {
+                0
+            }
+        });
+        self.close_jobs.borrow_mut().push(Job {
+            id,
+            capture,
+            remaining,
+            active: None,
+            active_identity: None,
+            completed: Vec::new(),
+            terminal: false,
+        });
+        self.poll_close_jobs();
+    }
+    pub(crate) fn close_needs_decision(&self, id: u64) -> bool {
+        self.close_jobs.borrow().iter().any(|job| {
+            job.id == id
+                && matches!(&job.active,
+            Some(Operation::File(_, receipt)) if receipt.status() == CloseStatus::DecisionRequired)
+        })
+    }
+    pub(crate) fn decide_file_close(&self, id: u64, action: EditorAction) {
+        let mut failed = false;
+        for job in self.close_jobs.borrow().iter().filter(|job| job.id == id) {
+            if let Some(Operation::File(editor, receipt)) = &job.active
+                && receipt.status() == CloseStatus::DecisionRequired
+                && let Err(error) = receipt.decide(editor, action)
+            {
+                failed = true;
+                Pane::new(&self.for_leaf(job.capture.leaf.0)).fail_close(
+                    id,
+                    &job.capture,
+                    error,
+                    false,
+                );
+            }
+        }
+        if failed {
+            self.close_jobs.borrow_mut().retain(|job| job.id != id);
+            self.close_decisions
+                .update(|waiting| waiting.retain(|job| *job != id));
+        }
+    }
+    pub(super) fn poll_close_jobs(&self) {
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        let mut jobs = self.close_jobs.take();
+        jobs.retain_mut(|job| {
+            let pane = Pane::new(&self.for_leaf(job.capture.leaf.0));
+            if job.terminal {
+                return self
+                    .closes
+                    .with_untracked(|q| q.requests.iter().any(|r| r.id == job.id));
+            }
+            if let Some(active) = &job.active {
+                match active.poll() {
+                    Progress::Pending => return true,
+                    Progress::Failed(error, unknown) => {
+                        pane.fail_close(job.id, &job.capture, error, unknown);
+                        // Keep the original active receipt and completed/not-yet
+                        // admitted ledger. Unknown is non-dismissible; definitive
+                        // failure releases custody only after explicit dismissal.
+                        job.terminal = true;
+                        return true;
+                    }
+                    Progress::Closed => {
+                        let resource = job.active_identity.as_ref().expect("active close identity");
+                        if !pane.settle_close_resource(job.id, &job.capture, resource) {
+                            return true;
+                        }
+                        self.settle_session_host(resource);
+                        job.completed
+                            .push(job.active_identity.take().expect("active close identity"));
+                        job.active = None;
+                    }
+                }
+            }
+            let Some((workspace, identity)) = job.remaining.pop() else {
+                return !pane.resolve_close(job.id, &job.capture);
+            };
+            let resource = ResourcePlacementId {
+                workspace: workspace.clone(),
+                identity: identity.clone(),
+            };
+            let admitted: Result<Option<Operation>, String> = (|| {
+                match identity {
+                    ResourceIdentity::Session {
+                        key,
+                        incarnation,
+                        generation,
+                        authority_request,
+                        service,
+                        ..
+                    } => {
+                        let incarnation = incarnation.ok_or("Session opening is unavailable")?;
+                        Ok(Some(Operation::Session(connection.close_session(
+                            workspace,
+                            key,
+                            incarnation,
+                            generation,
+                            (
+                                authority_request,
+                                service.ok_or("Session service is unavailable")?,
+                            ),
+                        )?)))
+                    }
+                    ResourceIdentity::File { file, incarnation } => {
+                        let editor = connection
+                            .editor(&workspace)
+                            .ok_or("File owner is unavailable")?;
+                        let receipt = editor.close_retained(file, incarnation)?;
+                        Ok(Some(Operation::File(editor, receipt)))
+                    }
+                    ResourceIdentity::Terminal { binding_request } => {
+                        let binding = connection
+                            .retained_terminal(binding_request)
+                            .ok_or("Terminal owner is unavailable")?;
+                        let generation = binding.controller.generation();
+                        let state = binding.controller.latest().map(|v| v.state);
+                        if state == Some(TerminalState::Closed) {
+                            binding
+                                .retired
+                                .store(true, std::sync::atomic::Ordering::Release);
+                            binding.controller.dispose();
+                            return Ok(None);
+                        }
+                        if generation == 0 && state.is_none_or(|s| s == TerminalState::Idle) {
+                            // No process was ever admitted. Stop future launch before retiring.
+                            binding
+                                .retired
+                                .store(true, std::sync::atomic::Ordering::Release);
+                            binding.controller.dispose();
+                            return Ok(None);
+                        }
+                        binding.controller.close(job.id, generation)?;
+                        Ok(Some(Operation::Terminal(
+                            Box::new(binding),
+                            job.id,
+                            generation,
+                        )))
+                    }
+                }
+            })();
+            match admitted {
+                Ok(Some(operation)) => {
+                    job.active = Some(operation);
+                    job.active_identity = Some(resource);
+                    true
+                }
+                Ok(None) => {
+                    if pane.settle_close_resource(job.id, &job.capture, &resource) {
+                        job.completed.push(resource);
+                    } else {
+                        job.remaining.push((resource.workspace, resource.identity));
+                    }
+                    true
+                }
+                Err(error) => {
+                    job.remaining.push((resource.workspace, resource.identity));
+                    pane.fail_close(job.id, &job.capture, error, false);
+                    job.terminal = true;
+                    true
+                }
+            }
+        });
+        *self.close_jobs.borrow_mut() = jobs;
+        // Publish only the decision flag, not an entire operation on every tick.
+        let waiting = self
+            .close_jobs
+            .borrow()
+            .iter()
+            .filter_map(|job| self.close_needs_decision(job.id).then_some(job.id))
+            .collect::<Vec<_>>();
+        if self.close_decisions.get_untracked() != waiting {
+            self.close_decisions.set(waiting);
+        }
+    }
+}

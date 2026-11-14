@@ -1,0 +1,265 @@
+//! Worker startup, mailbox composition, polling and bounded shutdown.
+
+use octarium_sync::PoisonExt;
+
+use crate::nsh::runtime::*;
+
+impl Connection {
+    pub(crate) fn start(profile: octarium_daemon_manager::LocalProfile) -> std::io::Result<Self> {
+        Self::start_in(profile, crate::preferences::client_directory())
+    }
+
+    fn start_in(
+        profile: octarium_daemon_manager::LocalProfile,
+        client_directory: std::path::PathBuf,
+    ) -> std::io::Result<Self> {
+        let terminal = Arc::new(Mutex::new(None));
+        let worker_terminal = terminal.clone();
+        let terminals = Arc::new(Mutex::new(TerminalRegistry::default()));
+        let worker_terminals = terminals.clone();
+        let actions = Arc::new(Mutex::new(None));
+        let pending = actions.clone();
+        let latest = Arc::new(Mutex::new(None));
+        let request = Arc::new(AtomicU64::new(1));
+        let stop = Arc::new(AtomicBool::new(false));
+        let mailbox = latest.clone();
+        let current = request.clone();
+        let stopping = stop.clone();
+        let (sessions, inbox) = mailbox::channel();
+        let locale = Arc::new(Mutex::new(SupportedLocale::default()));
+        let worker_locale = locale.clone();
+        let editors = Arc::new(Mutex::new(HashMap::new()));
+        let worker_editors = editors.clone();
+        let (panes, pane_intents) = mpsc::sync_channel(16);
+        let (projects, project_roots) = mpsc::sync_channel(2);
+        let (creations, creation_intents) = mpsc::sync_channel(1);
+        let git = GitReader::start()?;
+        // Capture storage policy once; reconnecting never recaptures it. The
+        // injected factory opens each scoped store lazily on the worker.
+        let draft_root = client_directory.join("session-drafts-v1");
+        let draft_factory = DraftFactory::new(move |key| {
+            octarium_store::persistence::SessionDraftStore::new(
+                draft_root.clone(),
+                octarium_store::persistence::DraftScope::new(
+                    key.workspace.backend.clone(),
+                    key.workspace.workspace.clone(),
+                ),
+            )
+            .start()
+        });
+        thread::Builder::new()
+            .name("octarium-nsh-client".into())
+            .spawn(move || {
+                Worker {
+                    terminal: worker_terminal,
+                    terminals: worker_terminals,
+                    editors: worker_editors,
+                    client_directory,
+                    profile,
+                    actions: pending,
+                    latest: mailbox,
+                    request: current,
+                    stop: stopping,
+                    control: None,
+                    observation: None,
+                    model: Model::connecting(1),
+                    inbox,
+                    pane_intents,
+                    project_roots,
+                    creation_intents,
+                    creation: None,
+                    closing_sessions: Vec::new(),
+                    close_workspaces: HashMap::new(),
+                    session: SessionHandle::default(),
+                    draft_factory: Some(draft_factory),
+                    snapshots: HashMap::new(),
+                    retired_sessions: Vec::new(),
+                    transcripts: Transcripts::default(),
+                    locale: worker_locale,
+                    locale_applied: SupportedLocale::default(),
+                    files: None,
+                    git,
+                    files_incarnation: 0,
+                    files_admission_error: None,
+                }
+                .run();
+            })?;
+        Ok(Self {
+            terminal,
+            terminals,
+            editors,
+            actions,
+            latest,
+            request,
+            stop,
+            sessions: Rc::new(sessions),
+            locale,
+            panes,
+            projects,
+            creations,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_isolated(
+        socket: std::path::PathBuf,
+        client_directory: std::path::PathBuf,
+    ) -> std::io::Result<Self> {
+        Self::start_in(
+            octarium_daemon_manager::LocalProfile::attach(socket),
+            client_directory,
+        )
+    }
+
+    pub(crate) fn take(&self) -> Option<Model> {
+        self.latest.try_lock().ok()?.take()
+    }
+
+    pub(crate) fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        self.sessions.close();
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Worker {
+    pub(super) fn publish(&self) {
+        if !self.stop.load(Ordering::Acquire)
+            && self.request.load(Ordering::Acquire) == self.model.request
+        {
+            *self.latest.lock_or_recover() = Some(self.model.clone());
+        }
+    }
+
+    fn fail(&mut self, error: String) {
+        if let Ok(mut registry) = self.terminals.lock() {
+            registry.current.clear();
+        }
+        self.withdraw_files();
+        self.session.withdraw();
+        self.withdraw_sessions();
+        self.model.error = Some(error);
+        self.model.service = None;
+        self.model.registry_service = None;
+        self.model.registry_request = None;
+        for row in &mut self.model.sessions {
+            row.withdraw();
+        }
+        self.model.status = Status::ObservationUnavailable;
+        // Expose the failure before potentially blocking workspace-release cleanup.
+        self.publish();
+        self.retire_sessions();
+    }
+
+    fn run(mut self) {
+        if let Err(error) = self.connect(1) {
+            self.fail(error);
+        }
+        self.publish();
+        let mut stopping_at = None;
+        loop {
+            let stopping = self.stop.load(Ordering::Acquire);
+            let mut changed = self.apply_edits();
+            changed |= self.poll_retired_sessions();
+            if stopping {
+                self.withdraw_files();
+                self.session.withdraw();
+                self.withdraw_sessions();
+                if let Some(observation) = &mut self.observation {
+                    changed |= observation.sessions.poll().needs_frame;
+                }
+                let deadline =
+                    *stopping_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
+                if (self.inbox.settled()
+                    && self.closing_sessions.is_empty()
+                    && self.session.is_settled()
+                    && self
+                        .retired_sessions
+                        .iter()
+                        .all(|owner| owner.permission_receipts_settled())
+                    && self.observation.as_ref().is_none_or(|observation| {
+                        observation.sessions.permission_receipts_settled()
+                    }))
+                    || Instant::now() >= deadline
+                {
+                    break;
+                }
+            } else {
+                let action = self.actions.lock_or_recover().take();
+                if let Some(action) = action {
+                    // Draft owners and original observers outlive connection
+                    // replacement. A disk error must not prevent reconnecting.
+                    let result = match action {
+                        Action::Connect(request) => self.connect(request),
+                        Action::Select(request, key) => self.select(request, key),
+                    };
+                    if let Err(error) = result {
+                        self.fail(error);
+                    }
+                    changed = true;
+                } else {
+                    match self.events() {
+                        Ok(events_changed) => changed |= events_changed,
+                        Err(error) => {
+                            self.fail(error);
+                            changed = true;
+                        }
+                    }
+                }
+                for snapshot in self.snapshots.values() {
+                    changed |= self
+                        .session
+                        .fence_context(snapshot, self.model.service.as_ref());
+                }
+                self.session.reconcile_discovery(
+                    self.model.request,
+                    self.model.service.as_ref(),
+                    &self.snapshots,
+                );
+                changed |= self.add_projects();
+                changed |= self.create_sessions();
+                changed |= self.commands();
+            }
+            changed |= self.poll_creation();
+            self.poll_closes();
+            changed |= self.project_files();
+            changed |= self.git.tick();
+            if self.model.git != self.git.view {
+                self.model.git = self.git.view.clone();
+                changed = true;
+            }
+            changed |= self.apply_edits();
+            let pinned = self.inbox.pinned();
+            for snapshot in self.snapshots.values() {
+                changed |= self
+                    .session
+                    .reconcile(snapshot, self.model.service.as_ref(), pinned);
+            }
+            changed |= self.session.poll_inspections(
+                self.model.request,
+                self.model.service.as_ref(),
+                &self.snapshots,
+            );
+            changed |= self.session.poll_discovery();
+            changed |= self.inbox.deliver_created(&mut self.session);
+            changed |= self.session.poll_queue(&self.snapshots, pinned, stopping);
+            changed |= self.apply_locale();
+            if changed {
+                self.project_sessions();
+                self.publish();
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        // Accepted draft writes outlive their observers. Cleanup never joins on the UI.
+        // Process termination is not a flush barrier; an unsaved notice is not durability.
+        self.session.withdraw();
+        self.withdraw_sessions();
+        self.retire_sessions();
+        self.control = None;
+    }
+}

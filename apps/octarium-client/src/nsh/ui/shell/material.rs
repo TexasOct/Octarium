@@ -7,8 +7,7 @@
 //! callers keep the same `register`/`mount` contract either way.
 
 use nsh_core::prelude::*;
-
-use super::style::{self, ColorRole, material as tokens};
+use octarium_ui_theme::style::{self, ColorRole, material as tokens};
 
 /// Registers the native material host. The adapter does it at the executable
 /// boundary; a host without it simply draws the solid fallback.

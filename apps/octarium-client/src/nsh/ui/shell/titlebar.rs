@@ -1,0 +1,188 @@
+//! One native drag region, quiet breadcrumb and single-Pane inspector action.
+use nsh_core::{
+    AccessibilityState,
+    desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes},
+    element::desktop as window,
+    prelude::*,
+};
+use octarium_i18n::message::MessageId;
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, typography, weight};
+
+use crate::nsh::{ui::shell::layout::Layout, window::ViewState};
+
+fn titlebar_attributes(height: f32) -> WindowAttributes {
+    // Both public structs are non-exhaustive: leave every unrelated window
+    // attribute untouched, including the platform's traffic-light offset.
+    let mut title_bar = TitleBarOptions::default();
+    title_bar.style = TitleBarStyle::Hidden;
+    title_bar.height = Some(px(height));
+    let mut attributes = WindowAttributes::default();
+    attributes.title_bar = Some(title_bar);
+    attributes
+}
+
+#[cfg(test)]
+#[test]
+fn custom_titlebar_changes_only_style_and_reactive_height() {
+    for height in [42.0, 52.0] {
+        let attributes = titlebar_attributes(height);
+        assert_eq!(attributes.names(), ["titleBar"]);
+        let title_bar = attributes.title_bar.unwrap();
+        assert_eq!(title_bar.style, TitleBarStyle::Hidden);
+        assert_eq!(title_bar.height, Some(px(height)));
+        assert_eq!(title_bar.controls_offset, None);
+    }
+}
+
+pub(crate) fn titlebar(
+    state: ViewState,
+    layout: Layout,
+    settings: octarium_ui_settings::view::panel::SettingsPanel,
+    copy: ReadSignal<std::rc::Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
+) -> impl IntoElement {
+    let settings_open = settings.is_open();
+    let settings_title = settings.title();
+    let dark = settings.is_dark();
+    let workspace = state.workspace();
+    let compact = layout.compact;
+    let navigation_visible = layout.navigation_visible;
+    let width = layout.navigation_width;
+    let height = layout.header_height;
+    let inspector_open = layout.inspector_open();
+    let guarded = state.clone();
+    let blocked = computed(move || guarded.navigation_blocked());
+    let tr = move |id: MessageId| copy.with(|i18n| i18n.borrow_mut().tr(id, &[]));
+    let native_window = window::current_window();
+    effect(move || native_window.set(titlebar_attributes(height.get())));
+    let navigation = layout.clone();
+    let navigate = state.clone();
+    let navigation_trigger = layout.navigation_trigger;
+    let inspector_trigger = layout.inspector_trigger;
+    view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .min_w(px(0.0))
+        .h(move || px(height.get()))
+        .window_drag(true)
+        .pl(move || window::title_bar().left)
+        .pr(move || window::title_bar().right)
+        .child(
+            text(move || tr(MessageId::ShellBrand))
+                .modern_type(typography::BRAND)
+                .font_weight(weight::BRAND)
+                .text_color(style::color(ColorRole::Text))
+                .flex_none()
+                .w(move || px((width.get() - window::title_bar().left.0).max(0.0)))
+                .px(px(dimension::BRAND_INSET_X))
+                .style_when(
+                    move || compact.get() || !navigation_visible.get(),
+                    |s| s.hidden(),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .flex_1()
+                .min_w(px(0.0))
+                .pl(px(dimension::BREADCRUMB_INSET_LEFT))
+                .gap(px(dimension::BREADCRUMB_GAP))
+                .child(
+                    style::disclosure_action("panel-left-open")
+                        .element_ref(&navigation_trigger)
+                        .disabled(move || blocked.get())
+                        .accessibility_state(move || AccessibilityState {
+                            expanded: Some(navigation_visible.get()),
+                            ..AccessibilityState::default()
+                        })
+                        .optional_label(move || {
+                            Some(
+                                tr(if navigation_visible.get() {
+                                    MessageId::ShellHideSidebar
+                                } else {
+                                    MessageId::ShellShowSidebar
+                                })
+                                .into(),
+                            )
+                        })
+                        .on_press(move || navigation.toggle_navigation(&navigate)),
+                )
+                .child(
+                    text(move || {
+                        workspace
+                            .get()
+                            .map_or_else(String::new, |workspace| workspace.project)
+                    })
+                    .modern_type(typography::BREADCRUMB)
+                    .text_color(style::color(ColorRole::Quiet))
+                    .style_when(move || compact.get() || settings_open.get(), |s| s.hidden()),
+                )
+                .child(
+                    text(move || tr(MessageId::ShellSeparator))
+                        .modern_type(typography::BREADCRUMB)
+                        .text_color(style::color(ColorRole::Quiet))
+                        .style_when(
+                            move || {
+                                compact.get() || settings_open.get() || workspace.get().is_none()
+                            },
+                            |s| s.hidden(),
+                        ),
+                )
+                .child(
+                    text(move || {
+                        if settings_open.get() {
+                            tr(settings_title.get())
+                        } else {
+                            workspace.get().map_or_else(
+                                || tr(MessageId::NavigatorWorkspaces),
+                                |workspace| workspace.title,
+                            )
+                        }
+                    })
+                    .modern_type(typography::BREADCRUMB)
+                    .font_weight(weight::EMPHASIS)
+                    .min_w(px(0.0))
+                    .flex_1(),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(dimension::TITLE_ACTION_GAP))
+                .px(px(dimension::TITLE_ACTION_INSET))
+                .child(
+                    style::icon_action("sun")
+                        .disabled(move || blocked.get())
+                        .accessibility_label(move || Some(tr(MessageId::SettingsTheme).into()))
+                        .selected(move || dark.get())
+                        .on_press(move || {
+                            if !blocked.get() {
+                                settings.toggle_dark();
+                            }
+                        }),
+                )
+                .child(
+                    style::disclosure_action("panel-right-open")
+                        .element_ref(&inspector_trigger)
+                        .accessibility_state(move || AccessibilityState {
+                            expanded: Some(inspector_open.get()),
+                            ..AccessibilityState::default()
+                        })
+                        .style_when(move || settings_open.get(), |s| s.hidden())
+                        .disabled(move || blocked.get())
+                        .optional_label(move || {
+                            Some(
+                                tr(if inspector_open.get() {
+                                    MessageId::ShellHideInspector
+                                } else {
+                                    MessageId::ShellShowInspector
+                                })
+                                .into(),
+                            )
+                        })
+                        .on_press(move || layout.toggle_auxiliary(&state)),
+                ),
+        )
+}

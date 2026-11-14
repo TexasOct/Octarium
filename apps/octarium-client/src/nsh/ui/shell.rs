@@ -1,5 +1,7 @@
-//! Window shell: safe-area layout, Modern styling, native material and navigation.
+//! Window chrome and responsive outer layout.
+pub(crate) mod inspector;
 pub(crate) mod layout;
 pub(crate) mod material;
-pub(crate) mod navigation;
-pub(crate) mod style;
+pub(crate) mod menu;
+pub(crate) mod sidebar;
+pub(crate) mod titlebar;

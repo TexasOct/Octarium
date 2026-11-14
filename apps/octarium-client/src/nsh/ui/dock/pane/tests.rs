@@ -1,0 +1,944 @@
+use std::sync::Arc;
+
+use nsh_core::element::reactive::{Runtime, create_root};
+use octarium_api::{BackendId, SessionKey, WorkspaceKey};
+use octarium_domain::{SessionId, workspace::WorkspaceId};
+use octarium_ui_sessions::row::SessionRow;
+
+use crate::nsh::ui::dock::{
+    pane::*,
+    tree::{Axis, LeafId},
+};
+#[test]
+fn restored_unopened_file_closes_logically_but_missing_native_owner_does_not() {
+    for custody in 0..3 {
+        run(|| {
+            let known_native = custody != 0;
+            let state = ViewState::fixture_unavailable();
+            let workspace = workspace("unopened");
+            let file = WorkspaceFileId::new("src/unopened.rs").unwrap();
+            let item = PaneItem::File(file.clone());
+            state.model.update(|m| m.selected = Some(workspace.clone()));
+            state.placements.update(|p| {
+                p.destinations
+                    .entry((workspace.clone(), LeafId(0)))
+                    .or_default()
+                    .items
+                    .push(item.clone());
+                p.unopened_files.insert((workspace.clone(), file.clone()));
+                let resource = ResourcePlacementId {
+                    workspace: workspace.clone(),
+                    identity: ResourceIdentity::File {
+                        file,
+                        incarnation: 1,
+                    },
+                };
+                match custody {
+                    1 => {
+                        p.resources.insert(resource, LeafId(0));
+                    }
+                    2 => {
+                        p.canonical.insert(CanonicalHost::Editor, resource);
+                    }
+                    _ => {}
+                }
+            });
+            Pane::new(&state).close(&item);
+            assert_eq!(
+                Pane::new(&state).items().get().contains(&item),
+                known_native
+            );
+            assert_eq!(state.closes.get().unavailable, known_native);
+        });
+    }
+}
+
+fn workspace(name: &str) -> WorkspaceKey {
+    WorkspaceKey {
+        backend: BackendId::parse("pane-test").unwrap(),
+        workspace: WorkspaceId::parse(name).unwrap(),
+    }
+}
+fn row(workspace: &WorkspaceKey, name: &str) -> SessionRow {
+    SessionRow {
+        key: SessionKey {
+            workspace: workspace.clone(),
+            session: SessionId::new(name),
+        },
+        title: name.into(),
+        state: octarium_domain::RuntimeState::Dormant,
+        revision: 0,
+        generation: None,
+        incarnation: None,
+        transcript: Arc::default(),
+        composer: Default::default(),
+        completion: Default::default(),
+        agent: Default::default(),
+        session_settings: Default::default(),
+        subagents: Default::default(),
+        stop: Default::default(),
+        queue: Default::default(),
+        recovery_status: String::new(),
+        permissions: Vec::new(),
+        permission_timeout: None,
+        history_error: None,
+    }
+}
+fn run(test: impl FnOnce()) {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(test);
+    owner.dispose();
+}
+#[test]
+fn session_tabs_are_leaf_local_and_default_close_requires_confirmation() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let w = workspace("one");
+        let a = row(&w, "a");
+        let b = row(&w, "b");
+        state.model.update(|m| {
+            m.selected = Some(w);
+            m.sessions = vec![a.clone(), b.clone()];
+        });
+        let leaf = state.for_leaf(0);
+        let pane = Pane::new(&leaf);
+        leaf.select_session(a.key.clone());
+        leaf.select_session(b.key.clone());
+        assert_eq!(
+            pane.items().get(),
+            vec![
+                PaneItem::Session(a.key.clone()),
+                PaneItem::Session(b.key.clone())
+            ]
+        );
+        pane.close(&PaneItem::Session(b.key.clone()));
+        let request = state.closes.get().requests[0].clone();
+        assert_eq!(request.phase, ClosePhase::Confirming);
+        assert_eq!(pane.items().get().len(), 2);
+        pane.cancel_close(request.id);
+        assert!(state.closes.get().requests.is_empty());
+        assert_eq!(
+            pane.selected().get(),
+            Some(PaneItem::Session(b.key.clone()))
+        );
+        pane.close(&PaneItem::Session(b.key.clone()));
+        let id = state.closes.get().requests[0].id;
+        let capture = pane.confirm_close(id).unwrap();
+        assert_eq!(pane.items().get().len(), 2);
+        assert_eq!(pane.confirm_close(id), None);
+        assert!(pane.resolve_close(id, &capture));
+        assert_eq!(pane.items().get(), vec![PaneItem::Session(a.key)]);
+    });
+}
+#[test]
+fn workspace_destinations_and_canonical_placement_move_without_duplicate_tabs() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let one = workspace("one");
+        state.model.update(|m| m.selected = Some(one.clone()));
+        let right = state.split_leaf(Axis::Horizontal).unwrap();
+        let left = Pane::new(&state.for_leaf(0));
+        let right = Pane::new(&state.for_leaf(right.0));
+        left.open(PaneItem::Terminal(10));
+        left.open(PaneItem::Terminal(10));
+        assert_eq!(left.items().get(), vec![PaneItem::Terminal(10)]);
+        right.open(PaneItem::Terminal(10));
+        assert!(left.items().get().is_empty());
+        assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
+        assert_eq!(state.placements.get().terminal, Some(right.state.leaf_id()));
+        state.model.update(|m| m.selected = Some(workspace("two")));
+        assert!(right.items().get().is_empty());
+        state.model.update(|m| m.selected = Some(one));
+        assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
+        // The logical binding has an identity, so closing still requires consent.
+        // Without a retained controller/projection it cannot settle as success.
+        right.close(&PaneItem::Terminal(10));
+        assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
+        let requests = state.closes.get().requests;
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request.phase, ClosePhase::Confirming);
+        assert_eq!(request.capture.resources.len(), 1);
+        assert_eq!(
+            request.capture.resources[0].1,
+            ResourceIdentity::Terminal {
+                binding_request: 10
+            }
+        );
+        assert_eq!(right.confirm_close(request.id), None);
+        assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
+    });
+}
+#[test]
+fn files_deduplicate_and_unknown_identity_never_closes_buffers_or_tabs() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        state
+            .model
+            .update(|m| m.selected = Some(workspace("files")));
+        let pane = Pane::new(&state);
+        let file = PaneItem::File(WorkspaceFileId::new("src/main.rs").unwrap());
+        pane.open_file(file.clone());
+        pane.open_file(file.clone());
+        pane.open_file(PaneItem::Terminal(10));
+        assert_eq!(pane.items().get(), vec![file.clone()]);
+        pane.close(&file);
+        assert_eq!(pane.items().get(), vec![file]);
+        assert!(state.closes.get().requests.is_empty());
+    });
+}
+#[test]
+fn mixed_axis_sessions_focus_existing_host_and_reveal_over_terminal() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let w = workspace("split");
+        let a = row(&w, "a");
+        let b = row(&w, "b");
+        state.model.update(|m| {
+            m.selected = Some(w);
+            m.sessions = vec![a.clone(), b.clone()];
+        });
+        let primary = state.for_leaf(0);
+        primary.select_session(a.key.clone());
+        let second = state.split_leaf(Axis::Horizontal).unwrap();
+        let secondary = state.for_leaf(second.0);
+        secondary.select_session(b.key.clone());
+        let third = secondary.split_leaf(Axis::Vertical).unwrap();
+        let third = state.for_leaf(third.0);
+        Pane::new(&primary).open_terminal_binding(10);
+        assert!(!primary.session_surface.get());
+        third.select_session(a.key.clone());
+        assert!(primary.is_active().get());
+        assert!(primary.session_surface.get());
+        assert_eq!(primary.selected.get(), Some(a.key));
+        assert_eq!(third.selected.get(), None);
+        assert_eq!(state.topology.get().leaves().len(), 3);
+        assert_eq!(secondary.selected.get(), Some(b.key));
+    });
+}
+#[test]
+fn populated_close_waits_for_exact_result_across_workspace_navigation() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let w = workspace("one");
+        let a = row(&w, "a");
+        state.model.update(|m| {
+            m.selected = Some(w.clone());
+            m.sessions = vec![a.clone()];
+        });
+        let primary = state.for_leaf(0);
+        primary.select_session(a.key);
+        let pane = Pane::new(&primary);
+        pane.close_leaf();
+        let request = state.closes.get().requests[0].clone();
+        assert_eq!(state.split_leaf(Axis::Horizontal), None);
+        let capture = pane.confirm_close(request.id).unwrap();
+        assert!(state.topology.get().contains(LeafId(0)));
+        state.model.update(|m| {
+            m.selected = Some(workspace("two"));
+            m.request += 1;
+        });
+        let mut stale = capture.clone();
+        stale.request += 1;
+        assert!(!pane.resolve_close(request.id, &stale));
+        assert!(state.topology.get().contains(LeafId(0)));
+        assert!(pane.resolve_close(request.id, &capture));
+        assert!(!state.topology.get().contains(LeafId(0)));
+        assert!(
+            !state
+                .placements
+                .get()
+                .destinations
+                .contains_key(&(w, LeafId(0)))
+        );
+    });
+}
+#[test]
+fn aggregate_failure_retry_excludes_completed_resource() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let w = workspace("partial");
+        let a = row(&w, "a");
+        let b = row(&w, "b");
+        state.model.update(|m| {
+            m.selected = Some(w.clone());
+            m.sessions = vec![a.clone(), b.clone()];
+        });
+        let leaf = state.for_leaf(0);
+        leaf.select_session(a.key.clone());
+        leaf.select_session(b.key.clone());
+        let pane = Pane::new(&leaf);
+        pane.close_leaf();
+        let id = state.closes.get().requests[0].id;
+        let capture = pane.confirm_close(id).unwrap();
+        assert_eq!(capture.resources.len(), 2);
+        let (_, completed) = capture.resources.last().unwrap();
+        assert!(pane.settle_close_resource(
+            id,
+            &capture,
+            &ResourcePlacementId {
+                workspace: w.clone(),
+                identity: completed.clone(),
+            }
+        ));
+        assert!(pane.fail_close(id, &capture, "next failed".into(), false));
+        assert!(!pane.resolve_close(id, &capture));
+        assert_eq!(pane.items().get(), vec![PaneItem::Session(a.key.clone())]);
+        assert!(state.topology.get().contains(LeafId(0)));
+        pane.cancel_close(id);
+        assert!(state.closes.get().requests.is_empty());
+        pane.close_leaf();
+        let retry = state.closes.get().requests[0].clone();
+        assert_ne!(retry.id, id);
+        assert_eq!(
+            pane.confirm_close(retry.id).unwrap().resources,
+            vec![capture.resources[0].clone()]
+        );
+    });
+}
+
+#[test]
+fn same_owner_success_settles_revision_ten_to_eleven() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let w = workspace("revision-drift");
+        let mut a = row(&w, "a");
+        a.revision = 10;
+        state.model.update(|m| {
+            m.selected = Some(w.clone());
+            m.sessions = vec![a.clone()];
+        });
+        let leaf = state.for_leaf(0);
+        leaf.select_session(a.key.clone());
+        let pane = Pane::new(&leaf);
+        pane.close(&PaneItem::Session(a.key.clone()));
+        let id = state.closes.get().requests[0].id;
+        let capture = pane.confirm_close(id).unwrap();
+        let mut observed = capture.resources[0].1.clone();
+        if let ResourceIdentity::Session { revision, .. } = &mut observed {
+            *revision = 11;
+        }
+        state.model.update(|m| m.sessions[0].revision = 11);
+        state.placements.update(|p| {
+            p.place_resource(
+                ResourcePlacementId {
+                    workspace: w.clone(),
+                    identity: observed,
+                },
+                LeafId(0),
+            );
+        });
+        assert!(pane.resolve_close(id, &capture));
+        assert!(state.placements.get().resources.is_empty());
+        assert!(pane.items().get().is_empty());
+        assert!(leaf.selected.get().is_none());
+    });
+}
+
+#[test]
+fn stale_receipt_cannot_retire_replacement_incarnation() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let w = workspace("replacement");
+        let a = row(&w, "a");
+        state.model.update(|m| {
+            m.selected = Some(w.clone());
+            m.sessions = vec![a.clone()];
+        });
+        let leaf = state.for_leaf(0);
+        leaf.select_session(a.key.clone());
+        let pane = Pane::new(&leaf);
+        pane.close_leaf();
+        let id = state.closes.get().requests[0].id;
+        let capture = pane.confirm_close(id).unwrap();
+        let old = capture.resources[0].1.clone();
+        let mut replacement = old.clone();
+        if let ResourceIdentity::Session { incarnation, .. } = &mut replacement {
+            *incarnation = Some(2);
+        }
+        state.model.update(|m| m.sessions[0].incarnation = Some(2));
+        state.placements.update(|p| {
+            p.place_resource(
+                ResourcePlacementId {
+                    workspace: w.clone(),
+                    identity: replacement,
+                },
+                LeafId(0),
+            );
+        });
+        assert!(pane.settle_close_resource(
+            id,
+            &capture,
+            &ResourcePlacementId {
+                workspace: w,
+                identity: old,
+            }
+        ));
+        assert_eq!(pane.items().get(), vec![PaneItem::Session(a.key)]);
+    });
+}
+
+#[test]
+fn stale_confirm_and_failure_keep_original_resource_and_layout() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let w = workspace("stale");
+        let a = row(&w, "a");
+        state.model.update(|m| {
+            m.selected = Some(w);
+            m.sessions = vec![a.clone()];
+        });
+        state.for_leaf(0).select_session(a.key.clone());
+        let pane = Pane::new(&state.for_leaf(0));
+        pane.close_leaf();
+        let id = state.closes.get().requests[0].id;
+        state.model.update(|m| m.sessions[0].revision += 1);
+        assert_eq!(pane.confirm_close(id), None);
+        pane.cancel_close(id);
+        // Cancellation releases custody, but cannot silently upgrade an exact
+        // placement to the new observed revision. A fresh admission does that.
+        state.for_leaf(0).select_session(a.key);
+        pane.close_leaf();
+        let id = state.closes.get().requests[0].id;
+        let capture = pane.confirm_close(id).unwrap();
+        assert!(pane.fail_close(id, &capture, "definitive failure".into(), false));
+        assert!(!pane.resolve_close(id, &capture));
+        assert_eq!(pane.items().get().len(), 1);
+        assert!(state.topology.get().contains(LeafId(0)));
+    });
+}
+#[test]
+fn closing_empty_primary_or_last_requires_confirmation_and_leaves_new_empty_id() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let pane = Pane::new(&state.for_leaf(0));
+        pane.close_leaf();
+        let request = state.closes.get().requests[0].clone();
+        assert!(state.topology.get().contains(LeafId(0)));
+        pane.cancel_close(request.id);
+        assert!(state.topology.get().contains(LeafId(0)));
+        pane.close_leaf();
+        let id = state.closes.get().requests[0].id;
+        pane.confirm_close(id).unwrap();
+        assert_eq!(state.topology.get().leaves(), vec![LeafId(1)]);
+        assert_eq!(state.retained_leaf_ids(), vec![LeafId(0), LeafId(1)]);
+    });
+}
+#[test]
+fn closing_current_pane_does_not_capture_or_retire_parked_resources() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let one = workspace("parked");
+        let a = row(&one, "background");
+        state.model.update(|m| {
+            m.selected = Some(one.clone());
+            m.sessions = vec![a.clone()];
+        });
+        state.select_session(a.key);
+        state.model.update(|m| {
+            m.selected = Some(workspace("current"));
+            m.sessions.clear();
+            m.request += 1;
+        });
+        state.selected.set(None);
+        let pane = Pane::new(&state);
+        pane.close_leaf();
+        let request = state.closes.get().requests[0].clone();
+        assert!(request.capture.resources.is_empty());
+        assert!(request.capture.background.is_empty());
+        let parked = state.placements.get().resources;
+        pane.confirm_close(request.id).unwrap();
+        assert!(
+            state.closes.get().requests.is_empty(),
+            "empty current pane has no resource receipt to await"
+        );
+        assert!(!state.topology.get().contains(LeafId(0)));
+        assert_eq!(state.placements.get().resources, parked);
+        assert!(
+            state
+                .placements
+                .get()
+                .destinations
+                .contains_key(&(one, LeafId(0)))
+        );
+    });
+}
+#[test]
+fn canonical_workspace_round_trip_uses_logical_owner_not_global_rect() {
+    for item in [
+        PaneItem::Terminal(10),
+        PaneItem::File(WorkspaceFileId::new("src/main.rs").unwrap()),
+    ] {
+        run(|| {
+            let state = ViewState::fixture_unavailable();
+            let a = workspace("a");
+            let b = workspace("b");
+            let right = state.split_leaf(Axis::Horizontal).unwrap();
+            let left = Pane::new(&state.for_leaf(0));
+            let right = Pane::new(&state.for_leaf(right.0));
+            let identity = match &item {
+                PaneItem::File(file) => ResourceIdentity::File {
+                    file: file.clone(),
+                    incarnation: 1,
+                },
+                _ => ResourceIdentity::Terminal {
+                    binding_request: 10,
+                },
+            };
+            let resource_a = ResourcePlacementId {
+                workspace: a.clone(),
+                identity: identity.clone(),
+            };
+            let resource_b = ResourcePlacementId {
+                workspace: b.clone(),
+                identity,
+            };
+            assert!(state.place_resource(resource_a.clone(), left.state.leaf_id()));
+            assert!(state.place_resource(resource_b.clone(), right.state.leaf_id()));
+            state.model.update(|m| m.selected = Some(a.clone()));
+            left.open(item.clone());
+            state.model.update(|m| m.selected = Some(b.clone()));
+            right.open(item.clone());
+            state.model.update(|m| m.selected = Some(a.clone()));
+            right.open(item.clone());
+            assert!(left.items().get().is_empty(), "obsolete owner: {item:?}");
+            assert_eq!(right.items().get(), vec![item.clone()]);
+            assert_eq!(
+                state.placements.get().resources.get(&resource_a),
+                Some(&right.state.leaf_id())
+            );
+            assert_eq!(
+                state.placements.get().resources.get(&resource_b),
+                Some(&right.state.leaf_id())
+            );
+            // Capture/confirmation use this shared exact-leaf fence, including
+            // File where no backend editor is started in this headless test.
+            let mut capture = CloseCapture {
+                leaf: left.state.leaf_id(),
+                workspace: Some(a),
+                request: 1,
+                service: None,
+                resources: vec![(item.clone(), resource_a.identity.clone())],
+                background: vec![],
+                whole_leaf: false,
+            };
+            assert!(!state.placements.get().owns_capture(&capture));
+            capture.leaf = right.state.leaf_id();
+            assert!(state.placements.get().owns_capture(&capture));
+            assert!(state.closes.get_untracked().requests.is_empty());
+            state.closes.update(|q| {
+                q.request(capture.clone());
+            });
+            let id = state.closes.get().requests[0].id;
+            // Exercise exact result application with a test-authoritative
+            // capture; this does not claim real file/process close completion.
+            state.closes.update(|q| {
+                assert_eq!(q.confirm(id), Some(capture.clone()));
+            });
+            assert!(right.resolve_close(id, &capture));
+            assert!(left.items().get().is_empty());
+            assert!(right.items().get().is_empty());
+            assert!(!state.placements.get().resources.contains_key(&resource_a));
+            state.model.update(|m| m.selected = Some(b));
+            assert_eq!(right.items().get(), vec![item.clone()]);
+            assert!(state.placements.get().resources.contains_key(&resource_b));
+        });
+    }
+}
+
+#[test]
+fn replacement_checks_all_equivalent_owners_and_retains_exact_close_custody() {
+    for phase in [
+        ClosePhase::Confirming,
+        ClosePhase::Pending,
+        ClosePhase::Unknown("unobserved".into()),
+        ClosePhase::Failed("definitive".into()),
+    ] {
+        run(|| {
+            let state = ViewState::fixture_unavailable();
+            let w = workspace("revision");
+            let mut session = row(&w, "s");
+            session.revision = 1;
+            state.model.update(|m| {
+                m.selected = Some(w.clone());
+                m.sessions = vec![session.clone()];
+            });
+            let right = state.split_leaf(Axis::Horizontal).unwrap();
+            let left = state.for_leaf(0);
+            left.select_session(session.key.clone());
+            let pane = Pane::new(&left);
+            pane.close(&PaneItem::Session(session.key.clone()));
+            state.closes.update(|q| q.requests[0].phase = phase.clone());
+            let before = state.placements.get();
+            let custody = state.closes.get();
+            let replacement = ResourcePlacementId {
+                workspace: w,
+                identity: ResourceIdentity::Session {
+                    authority_request: state.model.with_untracked(|m| m.request),
+                    key: session.key,
+                    service: state.model.with_untracked(|m| m.service.clone()),
+                    incarnation: session.incarnation,
+                    generation: session.generation,
+                    revision: 2,
+                },
+            };
+            assert!(!state.place_resource(replacement, right), "{phase:?}");
+            assert!(state.placements.get() == before);
+            assert!(state.closes.get() == custody);
+        });
+    }
+}
+
+#[test]
+fn independent_terminals_move_and_close_without_touching_siblings() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        state
+            .model
+            .update(|m| m.selected = Some(workspace("multi-terminal")));
+        let right_id = state.split_leaf(Axis::Horizontal).unwrap();
+        let left = Pane::new(&state.for_leaf(0));
+        let right = Pane::new(&state.for_leaf(right_id.0));
+        terminal_projection(&state, 10);
+        terminal_projection(&state, 20);
+        left.open_terminal_binding(10);
+        left.open_terminal_binding(20);
+        right.open_terminal_binding(10);
+        assert_eq!(left.items().get(), vec![PaneItem::Terminal(20)]);
+        assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
+        right.close(&PaneItem::Terminal(10));
+        let decision = state.closes.get().requests[0].clone();
+        assert_eq!(
+            decision.capture.resources,
+            vec![(
+                PaneItem::Terminal(10),
+                ResourceIdentity::Terminal {
+                    binding_request: 10
+                }
+            )]
+        );
+        assert_eq!(left.items().get(), vec![PaneItem::Terminal(20)]);
+        assert_eq!(right.items().get(), vec![PaneItem::Terminal(10)]);
+        right.cancel_close(decision.id);
+        assert!(state.closes.get().requests.is_empty());
+    });
+}
+
+fn terminal_projection(state: &ViewState, request: u64) {
+    use octarium_ui_terminal::view::{TerminalActions, TerminalTabState};
+    let no = computed(|| false);
+    let noop: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(|| {});
+    state.terminal_projection.update(|p| {
+        p.insert(
+            request,
+            crate::nsh::ui::hosts::terminal::Projection {
+                request,
+                state: computed(|| TerminalTabState::NotStarted),
+                agent: computed(|| None),
+                actions: TerminalActions {
+                    can_launch: no,
+                    can_attach: no,
+                    can_close: no,
+                    confirmation_open: no,
+                    close_decision: computed(|| None),
+                    can_confirm_close: no,
+                    can_cancel_close: no,
+                    confirm_close: noop.clone(),
+                    cancel_close: noop.clone(),
+                    launch: noop.clone(),
+                    attach: noop.clone(),
+                    close: noop,
+                },
+            },
+        );
+    });
+}
+
+#[test]
+fn canonical_transfer_guards_all_workspace_sources_before_any_change() {
+    for phase in [
+        ClosePhase::Confirming,
+        ClosePhase::Pending,
+        ClosePhase::Unknown("unknown".into()),
+    ] {
+        for item in [
+            PaneItem::Terminal(10),
+            PaneItem::File(WorkspaceFileId::new("src/main.rs").unwrap()),
+        ] {
+            run(|| {
+                let state = ViewState::fixture_unavailable();
+                let a = workspace("locked-a");
+                let b = workspace("visible-b");
+                let second = state.split_leaf(Axis::Horizontal).unwrap();
+                state.model.update(|m| m.selected = Some(a.clone()));
+                terminal_projection(&state, 10);
+                let left = Pane::new(&state.for_leaf(0));
+                left.open(item.clone());
+                let identity = match &item {
+                    PaneItem::File(file) => ResourceIdentity::File {
+                        file: file.clone(),
+                        incarnation: 1,
+                    },
+                    _ => ResourceIdentity::Terminal {
+                        binding_request: 10,
+                    },
+                };
+                state.place_resource(
+                    ResourcePlacementId {
+                        workspace: a.clone(),
+                        identity: identity.clone(),
+                    },
+                    LeafId(0),
+                );
+                state.closes.update(|q| {
+                    q.request(CloseCapture {
+                        leaf: LeafId(0),
+                        workspace: Some(a.clone()),
+                        request: 1,
+                        service: None,
+                        resources: vec![(item.clone(), identity)],
+                        background: vec![],
+                        whole_leaf: false,
+                    });
+                    q.requests[0].phase = phase.clone();
+                });
+                state.model.update(|m| m.selected = Some(b));
+                Pane::new(&state.for_leaf(second.0)).open(item.clone());
+                state.model.update(|m| m.selected = Some(a));
+                let before = state.placements.get();
+                let custody = state.closes.get();
+                Pane::new(&state.for_leaf(second.0)).open(item.clone());
+                assert!(state.placements.get() == before, "{phase:?} {item:?}");
+                assert!(state.closes.get() == custody);
+            });
+        }
+    }
+}
+
+#[test]
+fn obsolete_terminal_destination_cannot_capture_and_confirm_rechecks_exact_owner() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let a = workspace("owner-a");
+        let b = workspace("host-b");
+        let right = state.split_leaf(Axis::Horizontal).unwrap();
+        let left = Pane::new(&state.for_leaf(0));
+        let right = Pane::new(&state.for_leaf(right.0));
+        terminal_projection(&state, 10);
+        state.model.update(|m| m.selected = Some(a.clone()));
+        left.open(PaneItem::Terminal(10));
+        state.model.update(|m| m.selected = Some(b.clone()));
+        right.open(PaneItem::Terminal(10));
+        state.model.update(|m| m.selected = Some(a.clone()));
+        right.open(PaneItem::Terminal(10));
+        let resource = ResourcePlacementId {
+            workspace: a.clone(),
+            identity: ResourceIdentity::Terminal {
+                binding_request: 10,
+            },
+        };
+        assert_eq!(
+            state.placements.get().resources.get(&resource),
+            Some(&right.state.leaf_id())
+        );
+        // Reproduce a queued callback from the obsolete destination, not a new owner.
+        state.placements.update(|p| {
+            p.destinations
+                .entry((a.clone(), LeafId(0)))
+                .or_default()
+                .items
+                .push(PaneItem::Terminal(10))
+        });
+        left.close(&PaneItem::Terminal(10));
+        assert!(state.closes.get().requests.is_empty());
+        state.placements.update(|p| {
+            p.destinations
+                .get_mut(&(a.clone(), LeafId(0)))
+                .unwrap()
+                .items
+                .clear()
+        });
+        right.close(&PaneItem::Terminal(10));
+        let id = state.closes.get().requests[0].id;
+        // Simulate external stale placement to prove confirmation has its own fence.
+        state.placements.update(|p| {
+            p.resources.insert(resource.clone(), LeafId(0));
+        });
+        assert!(right.confirm_close(id).is_none());
+        right.cancel_close(id);
+        state.placements.update(|p| {
+            p.resources.insert(resource.clone(), right.state.leaf_id());
+        });
+        right.close(&PaneItem::Terminal(10));
+        let id = state.closes.get().requests[0].id;
+        let capture = right.confirm_close(id).unwrap();
+        let mut stale = capture.clone();
+        stale.request += 1;
+        assert!(!right.resolve_close(id, &stale));
+        // A test-supplied authoritative result, not a real backend/process result.
+        assert!(right.resolve_close(id, &capture));
+        assert!(left.items().get().is_empty());
+        assert!(right.items().get().is_empty());
+        assert!(!state.placements.get().resources.contains_key(&resource));
+        assert!(
+            state
+                .placements
+                .get()
+                .destinations
+                .get(&(b, right.state.leaf_id()))
+                .unwrap()
+                .items
+                .contains(&PaneItem::Terminal(10))
+        );
+    });
+}
+
+#[test]
+fn session_revision_replacement_requires_cancel_or_exact_completion_and_is_workspace_local() {
+    for phase in [
+        ClosePhase::Confirming,
+        ClosePhase::Pending,
+        ClosePhase::Unknown("unknown".into()),
+        ClosePhase::Failed("failed".into()),
+    ] {
+        run(|| {
+            let state = ViewState::fixture_unavailable();
+            let a = workspace("a");
+            let b = workspace("b");
+            let session = row(&a, "same");
+            let other = row(&b, "same");
+            state.model.update(|m| {
+                m.selected = Some(a.clone());
+                m.sessions = vec![session.clone()];
+            });
+            let right = state.split_leaf(Axis::Horizontal).unwrap();
+            let left = state.for_leaf(0);
+            left.select_session(session.key.clone());
+            let pane = Pane::new(&left);
+            pane.close(&PaneItem::Session(session.key.clone()));
+            let request = state.closes.get().requests[0].clone();
+            state.closes.update(|q| q.requests[0].phase = phase.clone());
+            let id = |workspace, key, revision| ResourcePlacementId {
+                workspace,
+                identity: ResourceIdentity::Session {
+                    authority_request: state.model.with_untracked(|m| m.request),
+                    key,
+                    service: state.model.with_untracked(|m| m.service.clone()),
+                    incarnation: session.incarnation,
+                    generation: session.generation,
+                    revision,
+                },
+            };
+            let replacement = id(a, session.key.clone(), session.revision + 1);
+            let other = id(b, other.key, session.revision + 1);
+            // A locked same session id in A must not block B's own identity.
+            assert!(state.place_resource(other.clone(), right));
+            assert!(!state.place_resource(replacement.clone(), right));
+            pane.cancel_close(request.id);
+            if matches!(phase, ClosePhase::Pending | ClosePhase::Unknown(_)) {
+                assert!(!state.place_resource(replacement.clone(), right));
+                let mut wrong_revision = request.capture.clone();
+                if let ResourceIdentity::Session { revision, .. } =
+                    &mut wrong_revision.resources[0].1
+                {
+                    *revision += 1;
+                }
+                assert!(!pane.resolve_close(request.id, &wrong_revision));
+                assert!(!state.place_resource(replacement.clone(), right));
+                // Test-injected authoritative exact completion, not backend success.
+                assert!(pane.resolve_close(request.id, &request.capture));
+            }
+            assert!(state.closes.get().requests.is_empty());
+            assert!(state.place_resource(replacement.clone(), right));
+            let placements = state.placements.get();
+            assert_eq!(placements.resources.get(&other), Some(&right));
+            assert_eq!(placements.resources.get(&replacement), Some(&right));
+            assert_eq!(placements.resources.len(), 2);
+        });
+    }
+}
+
+#[test]
+fn replacement_cancel_completion_and_workspace_policy_keep_exact_fences() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        let a = workspace("replace-a");
+        let b = workspace("replace-b");
+        let file = WorkspaceFileId::new("same.rs").unwrap();
+        let old = ResourcePlacementId {
+            workspace: a.clone(),
+            identity: ResourceIdentity::File {
+                file: file.clone(),
+                incarnation: 1,
+            },
+        };
+        let new = ResourcePlacementId {
+            workspace: a.clone(),
+            identity: ResourceIdentity::File {
+                file: file.clone(),
+                incarnation: 2,
+            },
+        };
+        let other = ResourcePlacementId {
+            workspace: b,
+            identity: old.identity.clone(),
+        };
+        let right = state.split_leaf(Axis::Horizontal).unwrap();
+        assert!(state.place_resource(old.clone(), LeafId(0)));
+        assert!(state.place_resource(other.clone(), right));
+        state.closes.update(|q| {
+            q.request(CloseCapture {
+                leaf: LeafId(0),
+                workspace: Some(a),
+                request: 1,
+                service: None,
+                resources: vec![(PaneItem::File(file), old.identity.clone())],
+                background: vec![],
+                whole_leaf: false,
+            });
+        });
+        assert!(!state.place_resource(new.clone(), right));
+        let id = state.closes.get().requests[0].id;
+        state.closes.update(|q| q.cancel(id));
+        assert!(state.place_resource(new.clone(), right));
+        assert!(!state.placements.get().resources.contains_key(&old));
+        assert_eq!(state.placements.get().resources.get(&other), Some(&right));
+        assert_eq!(state.placements.get().resources.get(&new), Some(&right));
+    });
+}
+
+#[test]
+fn all_leaf_and_native_composition_pins_block_split_close_focus_and_destinations() {
+    run(|| {
+        let state = ViewState::fixture_unavailable();
+        state.model.update(|m| m.selected = Some(workspace("ime")));
+        let second = state.split_leaf(Axis::Horizontal).unwrap();
+        let third = state.for_leaf(second.0).split_leaf(Axis::Vertical).unwrap();
+        for pin in [
+            crate::nsh::window::session::hosts::tests::fixture_session(&state, LeafId(0))
+                .composer
+                .composing(),
+            crate::nsh::window::session::hosts::tests::fixture_session(&state, second)
+                .composer
+                .composing(),
+            crate::nsh::window::session::hosts::tests::fixture_session(&state, third)
+                .composer
+                .composing(),
+            state.file_composing,
+            state.terminal_composing,
+        ] {
+            let before = state.topology.get();
+            pin.set(true);
+            assert_eq!(state.for_leaf(0).split_leaf(Axis::Vertical), None);
+            Pane::new(&state.for_leaf(0)).close_leaf();
+            assert!(state.closes.get().requests.is_empty());
+            Pane::new(&state.for_leaf(0)).open_terminal();
+            assert_eq!(state.placements.get().terminal, None);
+            state.for_leaf(0).activate();
+            state.switch_pane();
+            assert_eq!(state.topology.get(), before);
+            pin.set(false);
+        }
+    });
+}

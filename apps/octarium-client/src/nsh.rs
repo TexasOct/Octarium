@@ -1,16 +1,21 @@
 #[cfg(target_os = "macos")]
-mod controller;
-#[cfg(target_os = "macos")]
 mod model;
 #[cfg(target_os = "macos")]
+mod runtime;
+#[cfg(target_os = "macos")]
+mod selection;
+#[cfg(target_os = "macos")]
 mod ui;
+#[cfg(target_os = "macos")]
+mod window;
 
 #[cfg(target_os = "macos")]
 pub use ui::app::App;
 #[cfg(target_os = "macos")]
 pub(crate) fn register_components(components: &nsh_platform_macos::Components) {
     ui::shell::material::register(components);
-    ui::sessions::composer::native::register(components);
+    octarium_ui_sessions::composer::macos::register(components);
+    octarium_ui_terminal::view::register(components);
 }
 
 #[cfg(target_os = "macos")]
@@ -60,7 +65,7 @@ pub fn run() -> std::process::ExitCode {
     platform::set_components(register_components);
     platform::run_app(
         platform::AppSource::Rust(
-            platform::Root::of::<ui::app::App>().tokens(ui::shell::style::tokens()),
+            platform::Root::of::<ui::app::App>().tokens(octarium_ui_theme::style::tokens()),
         ),
         platform::AppOptions {
             title: "Octarium".into(),

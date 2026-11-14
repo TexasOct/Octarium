@@ -1,0 +1,274 @@
+//! Mounted production tab text; AppKit scroll/paint behavior is a separate gate.
+use nsh_core::{ApproxTextEngine, Core, EllipsizeMode, MountItem, Points, Size, element::Root};
+use octarium_domain::settings::locale::SupportedLocale;
+use octarium_ui_sessions::row::SessionRow;
+
+use crate::nsh::ui::dock::tabs::tests::*;
+
+const LONG_TITLE: &str =
+    "Long session title — 中英文标题 must retain its beginning and ellipsize at the tail";
+
+#[component]
+fn LongTitleFixture() -> impl IntoElement {
+    let state = ViewState::fixture_unavailable();
+    let key = key("long-title");
+    state.model.update(|model| {
+        model.selected = Some(key.workspace.clone());
+        model.sessions = vec![SessionRow {
+            key: key.clone(),
+            title: LONG_TITLE.into(),
+            state: octarium_domain::RuntimeState::Dormant,
+            revision: 1,
+            generation: Some(1),
+            incarnation: Some(1),
+            transcript: Default::default(),
+            composer: Default::default(),
+            completion: Default::default(),
+            agent: Default::default(),
+            session_settings: Default::default(),
+            subagents: Default::default(),
+            stop: Default::default(),
+            queue: Default::default(),
+            recovery_status: String::new(),
+            permissions: Vec::new(),
+            permission_timeout: None,
+            history_error: None,
+        }];
+    });
+    state.selected.set(Some(key));
+    state.session_surface.set(true);
+    let pane = Pane::new(&state);
+    let layout = Layout::new(&state, &pane);
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    view()
+        .w(px(620.0))
+        .h(px(dimension::PANE_HEADER))
+        .child(tabs(state, layout, pane, copy.read_only()))
+}
+
+#[test]
+fn creation_commands_are_in_custom_plus_not_the_options_menu() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    let mut app = MenuHarness::new(&Root::new::<LongTitleFixture>(|| ()), 620.0, 400.0);
+    for (label, creation) in [("New tab", true), ("Panel options", false)] {
+        app.press(label);
+        assert!(app.has_menu(), "{label} mounts an app-rendered menu");
+        app.assert_menu_fully_expanded();
+        let labels = app.menu_items();
+        if creation {
+            assert_eq!(
+                labels,
+                [
+                    "Create session",
+                    "Open terminal tab",
+                    "Terminal profiles",
+                    "Claude Code",
+                    "Codex",
+                    "OpenCode",
+                    "Pi"
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+            );
+            assert!(
+                app.accessibility[&app.labels["Terminal profiles"]]
+                    .state
+                    .disabled
+            );
+        } else {
+            // This unavailable fixture cannot admit a split transaction.
+            assert_eq!(labels, ["Close current tab".to_owned()].into());
+            assert!(!labels.contains(LONG_TITLE));
+            for action in &labels {
+                assert_eq!(
+                    app.accessibility[&app.labels[action]].role,
+                    AccessibilityRole::Menuitem,
+                    "options contains commands, not tab choices"
+                );
+            }
+            assert!(!labels.contains("Create session"));
+            assert!(!labels.contains("Open terminal tab"));
+            assert!(!labels.contains("Claude Code"));
+        }
+        for label in labels {
+            assert_eq!(
+                app.image_count(app.labels[&label]),
+                2,
+                "{label} has a leading icon and trailing check slot"
+            );
+        }
+        assert_eq!(
+            app.accessibility[&app.labels[label]].state.expanded,
+            Some(true)
+        );
+        app.key("escape");
+        assert!(!app.has_menu());
+        assert_eq!(app.focused, Some(app.labels[label]));
+    }
+}
+
+#[test]
+fn agent_commands_draw_the_existing_official_brand_marks() {
+    use nsh_core::Color;
+
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    let mut app = MenuHarness::new(&Root::new::<LongTitleFixture>(|| ()), 620.0, 400.0);
+    app.press("New tab");
+    assert_eq!(
+        app.icon_fills(app.labels["Claude Code"]),
+        [Color(0xd97757ff)]
+    );
+    let mut pi = vec![Color(0xf09082ff), Color(0x4d9abfff), Color(0xf1be58ff)];
+    pi.sort_by_key(|color| color.0);
+    assert_eq!(app.icon_fills(app.labels["Pi"]), pi);
+    let codex = app.icon_fills(app.labels["Codex"]);
+    let opencode = app.icon_fills(app.labels["OpenCode"]);
+    assert_eq!(codex.len(), 1, "Codex draws the filled OpenAI mark");
+    assert_eq!(
+        opencode,
+        [codex[0], codex[0]],
+        "OpenCode has two filled paths"
+    );
+    assert!(app.icon_fills(app.labels["Open terminal tab"]).is_empty());
+}
+
+#[test]
+fn fixed_panel_menus_expand_to_natural_height_without_scrolling() {
+    use crate::nsh::ui::shell::menu::tests::MenuHarness;
+
+    for label in ["New tab", "Panel options"] {
+        let mut natural_height = None::<f32>;
+        for height in [400.0, 180.0, 50.0] {
+            let mut app = MenuHarness::new(&Root::new::<LongTitleFixture>(|| ()), 390.0, height);
+            app.press(label);
+            assert!(app.has_menu());
+            app.assert_menu_fully_expanded();
+            let menu = *app
+                .accessibility
+                .iter()
+                .find(|(_, a)| a.role == AccessibilityRole::Menu)
+                .unwrap()
+                .0;
+            let bounds = app.core.measure(menu).unwrap();
+            assert!(
+                bounds.frame.size.width.0 <= dimension::COMPOSER_POPUP_MAX + 0.5,
+                "panel menus retain the compact shared width: {bounds:?}"
+            );
+            assert!(bounds.page.x.0 >= 0.0, "{bounds:?}");
+            assert!(
+                bounds.page.x.0 + bounds.frame.size.width.0 <= 390.5,
+                "{bounds:?}"
+            );
+            if let Some(natural) = natural_height {
+                assert!(
+                    (bounds.frame.size.height.0 - natural).abs() <= 0.5,
+                    "short windows must not cap fixed command menus: {bounds:?}, {natural}"
+                );
+            } else {
+                natural_height = Some(bounds.frame.size.height.0);
+            }
+            if label == "New tab" && height == 180.0 {
+                assert!(
+                    bounds.frame.size.height.0 > height,
+                    "full command inventory takes precedence over the window-height cap"
+                );
+            }
+            app.key("end");
+            app.assert_menu_fully_expanded();
+            app.key("home");
+            app.assert_menu_fully_expanded();
+            app.key("escape");
+            assert!(!app.has_menu());
+            assert_eq!(app.focused, Some(app.labels[label]));
+        }
+    }
+}
+
+#[test]
+fn long_production_tab_has_one_tail_ellipsized_line_and_full_accessible_names() {
+    let size = Size::new(Points(620.0), Points(120.0));
+    let mut core = Core::new(ApproxTextEngine, size);
+    core.set_environment(nsh_core::element::Environment {
+        window: size,
+        os: nsh_core::platform::Os::MacOs,
+        idiom: nsh_core::platform::Idiom::Desktop,
+        ..Default::default()
+    });
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<LongTitleFixture>(|| ()));
+    let mut title = None;
+    let mut title_id = None;
+    let mut tab_id = None;
+    let mut close_id = None;
+    let mut parents = std::collections::HashMap::new();
+    let mut tab_name = false;
+    let mut close_name = false;
+    for _ in 0..16 {
+        core.run_component_tasks();
+        let Some(batch) = core.commit() else {
+            continue;
+        };
+        for item in batch.items {
+            match item {
+                MountItem::Text { id, text, .. } if text.text == LONG_TITLE => {
+                    title_id = Some(id);
+                    title = Some(text);
+                }
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                MountItem::ViewProps { id, props, .. } => {
+                    if let Some(label) = props.accessibility.label {
+                        if label.starts_with("Open session ") && label.contains(LONG_TITLE) {
+                            tab_name = true;
+                            tab_id = Some(id);
+                        }
+                        if label.starts_with("Close ") && label.contains(LONG_TITLE) {
+                            close_name = true;
+                            close_id = Some(id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let title = title.expect("the production tab title must be mounted");
+    assert_eq!(
+        (title.max_lines, title.ellipsize, title.no_wrap),
+        (1, EllipsizeMode::Tail, false),
+        "long tab text must explicitly request one line and tail ellipsis"
+    );
+    assert!(tab_name, "tab accessibility keeps the full session title");
+    assert!(close_name, "the sibling close keeps the full session title");
+
+    let title = core.measure(title_id.unwrap()).unwrap();
+    let tab = core.measure(tab_id.unwrap()).unwrap();
+    let close_id = close_id.unwrap();
+    let close = core.measure(close_id).unwrap();
+    let composite = core.measure(parents[&close_id]).unwrap();
+    assert!(
+        title.page.x.0 >= tab.page.x.0 - 0.5,
+        "long title starts outside its native tab button: title={title:?}, tab={tab:?}"
+    );
+    assert!(
+        title.page.x.0 + title.frame.size.width.0 <= tab.page.x.0 + tab.frame.size.width.0 + 0.5,
+        "native title width must shrink inside the real button"
+    );
+    assert!(
+        composite.frame.size.width.0 <= dimension::TAB_MAX + 0.5,
+        "TAB_MAX bounds the complete tab plus its sibling close, not the title button alone"
+    );
+    assert!(close.frame.size.width.0 >= dimension::TAB_CLOSE_TARGET - 0.5);
+    assert!(
+        close.page.x.0 + close.frame.size.width.0
+            <= composite.page.x.0 + composite.frame.size.width.0 + 0.5,
+        "close remains fully inside the complete tab"
+    );
+}

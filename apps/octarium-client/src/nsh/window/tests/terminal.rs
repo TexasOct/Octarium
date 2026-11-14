@@ -1,0 +1,210 @@
+//! Terminal ownership regression independent of composer/session close flows.
+use octarium_ui_terminal::controller::TerminalState;
+
+use crate::nsh::window::tests::*;
+
+#[test]
+fn daemon_terminal_survives_workspace_navigation_and_retires_after_close() {
+    let program = std::env::var_os("OCTARIUM_TEST_DAEMON")
+        .expect("run through scripts/test_client_daemon.py to build the real daemon");
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let data = directory.path().join("data");
+    let socket = data.join("run/daemon.sock");
+    let daemon = crate::LocalDaemon::start_with_environment(
+        program,
+        &socket,
+        &data,
+        None,
+        "terminal-navigation",
+        "test",
+        &[],
+    )
+    .unwrap();
+    daemon
+        .control()
+        .register_project(&root, "Terminal", None)
+        .unwrap();
+    let workspace = |id: &str| {
+        daemon
+            .control()
+            .register_workspace(octarium_wire::WireWorkspaceDefinition {
+                id: id.into(),
+                project: octarium_wire::WirePath::from_path(&root).unwrap(),
+                name: id.into(),
+                sessions: vec![],
+            })
+            .unwrap()
+            .workspace
+            .to_api()
+            .unwrap()
+    };
+    let a = workspace("terminal-a");
+    let b = workspace("terminal-b");
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+    let connection = Connection::start_isolated(socket, directory.path().join("client")).unwrap();
+    let wait = |check: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !check() {
+            assert!(Instant::now() < deadline, "terminal navigation stalled");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait(&|| connection.take().is_some_and(|model| model.connected));
+    connection.select(a.clone()).unwrap();
+    wait(&|| {
+        connection
+            .terminal()
+            .is_some_and(|binding| binding.scope.workspace() == &a)
+    });
+    let original = connection.prepare_terminal().unwrap();
+    original
+        .controller
+        .launch(
+            original.request,
+            original.scope.clone(),
+            original.opener.clone(),
+        )
+        .unwrap();
+    wait(&|| {
+        original
+            .controller
+            .latest()
+            .is_some_and(|view| view.state == TerminalState::Running)
+    });
+    let generation = original.controller.generation();
+    // Cross both former daemon caps (16/workspace and 64/global). Each
+    // explicit creation owns a distinct logical terminal, controller and PTY.
+    let mut extra = Vec::new();
+    for _ in 0..65 {
+        let binding = connection.create_terminal().unwrap();
+        assert_ne!(binding.request, original.request);
+        assert_ne!(binding.scope.terminal(), original.scope.terminal());
+        binding
+            .controller
+            .launch(
+                binding.request,
+                binding.scope.clone(),
+                binding.opener.clone(),
+            )
+            .unwrap();
+        wait(&|| {
+            binding
+                .controller
+                .latest()
+                .is_some_and(|v| v.state == TerminalState::Running)
+        });
+        extra.push(binding);
+    }
+    assert_eq!(connection.terminal_bindings().unwrap().len(), 66);
+    // Restore intent is per logical ID; constructing observers never launches.
+    use octarium_domain::workspace::{
+        TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
+    };
+    let managed_id = WorkspaceTerminalId::new();
+    let intent = TerminalAgentRestore::new(TerminalAgentKind::Pi)
+        .with_locator(Some("saved-native-session".into()));
+    let managed = connection
+        .ensure_managed_terminal(managed_id.clone(), intent.clone())
+        .unwrap();
+    let same = connection
+        .ensure_managed_terminal(managed_id.clone(), intent.clone())
+        .unwrap();
+    assert_eq!(same.request, managed.request);
+    assert_eq!(same.agent_intent, Some(intent));
+    assert_eq!(same.controller.generation(), 0);
+    assert!(connection.ensure_terminal(managed_id.clone()).is_err());
+    assert!(
+        connection
+            .ensure_managed_terminal(
+                managed_id,
+                TerminalAgentRestore::new(TerminalAgentKind::Pi)
+                    .with_locator(Some("wrong-session".into()))
+            )
+            .is_err()
+    );
+    assert!(
+        connection
+            .ensure_managed_terminal(
+                original.scope.terminal().clone(),
+                TerminalAgentRestore::new(TerminalAgentKind::Pi)
+            )
+            .is_err()
+    );
+    let other_id = WorkspaceTerminalId::new();
+    let other = connection
+        .ensure_managed_terminal(
+            other_id,
+            TerminalAgentRestore::new(TerminalAgentKind::Pi)
+                .with_locator(Some("other-session".into())),
+        )
+        .unwrap();
+    assert_ne!(other.request, managed.request);
+    assert_ne!(other.agent_intent, managed.agent_intent);
+    managed
+        .retired
+        .store(true, std::sync::atomic::Ordering::Release);
+    managed.controller.dispose();
+    other
+        .retired
+        .store(true, std::sync::atomic::Ordering::Release);
+    other.controller.dispose();
+    let survivor = extra.last().unwrap().clone();
+    connection.select(b.clone()).unwrap();
+    wait(&|| {
+        connection
+            .terminal()
+            .is_some_and(|binding| binding.scope.workspace() == &b)
+    });
+    connection.select(a.clone()).unwrap();
+    wait(&|| {
+        connection
+            .terminal()
+            .is_some_and(|binding| binding.scope.workspace() == &a)
+    });
+    let restored = connection.retained_terminal(original.request).unwrap();
+    assert_eq!(restored.request, original.request);
+    assert_eq!(restored.scope, original.scope);
+    assert_ne!(restored.authority_request, original.authority_request);
+    assert_eq!(restored.controller.generation(), generation);
+    assert_eq!(
+        restored.controller.latest().unwrap().state,
+        TerminalState::Running
+    );
+    restored.controller.close(900, generation).unwrap();
+    wait(&|| {
+        restored
+            .controller
+            .latest()
+            .is_some_and(|view| view.state == TerminalState::Closed)
+    });
+    assert_eq!(
+        survivor.controller.latest().unwrap().state,
+        TerminalState::Running
+    );
+    // A close retires only the exact terminal, never a sibling or its input.
+    for binding in extra {
+        binding
+            .controller
+            .close(901, binding.controller.generation())
+            .unwrap();
+        wait(&|| {
+            binding
+                .controller
+                .latest()
+                .is_some_and(|v| v.state == TerminalState::Closed)
+        });
+        binding
+            .retired
+            .store(true, std::sync::atomic::Ordering::Release);
+        binding.controller.dispose();
+    }
+    let reopened = connection.prepare_terminal().unwrap();
+    assert_ne!(reopened.request, original.request);
+    assert_eq!(reopened.controller.generation(), 0);
+    connection.stop();
+    daemon.shutdown();
+}

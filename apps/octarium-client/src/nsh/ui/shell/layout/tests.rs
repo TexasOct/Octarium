@@ -1,0 +1,172 @@
+use nsh_core::{
+    ApproxTextEngine, Core, Points, Size,
+    element::{IntoElement, Root, component},
+};
+
+use crate::nsh::ui::shell::layout::{AuxiliaryPage, Drawer, Layout, escape_admitted};
+
+thread_local! {
+    static TEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
+}
+
+#[component]
+fn LayoutFixture() -> impl IntoElement {
+    if let Some(test) = TEST.with(|slot| slot.borrow_mut().take()) {
+        test();
+    }
+    nsh_core::prelude::view()
+}
+
+fn run(test: impl FnOnce() + 'static) {
+    TEST.with(|slot| *slot.borrow_mut() = Some(Box::new(test)));
+    let mut core = Core::new(ApproxTextEngine, Size::new(Points(1600.0), Points(900.0)));
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<LayoutFixture>(|| ()));
+    core.commit();
+}
+
+fn fixture(width: f32) -> (crate::nsh::ui::shell::layout::ViewState, Layout) {
+    let state = crate::nsh::ui::shell::layout::ViewState::fixture_unavailable();
+    state.split_leaf(crate::nsh::ui::dock::tree::Axis::Horizontal);
+    let pane = crate::nsh::ui::shell::layout::Pane::new(&state.for_leaf(0));
+    let layout = Layout::at_size(&state, &pane, width, 900.0);
+    (state, layout)
+}
+
+#[test]
+fn editable_escape_is_present_only_for_one_dismissible_layer_and_clear_pins() {
+    assert!(escape_admitted(false, false, false, false, true));
+    assert!(!escape_admitted(false, false, false, false, false));
+    assert!(!escape_admitted(true, false, false, false, true));
+    assert!(!escape_admitted(false, true, false, false, true));
+    assert!(!escape_admitted(false, false, true, false, true));
+    assert!(!escape_admitted(false, false, false, true, true));
+}
+
+#[test]
+fn shell_installs_editable_binding_dynamically_without_global_ime_swallow() {
+    let source = include_str!("../../app.rs");
+    assert!(source.contains("if escape_layout.escape_enabled(&escape_state)"));
+    assert!(source.contains("When::Always"));
+    assert!(source.contains("repeat: false"));
+    assert!(source.contains("pass_through: false"));
+    assert!(source.contains("dismiss_overlay(&state)"));
+}
+
+#[test]
+fn docked_tools_selection_does_not_reopen_a_dismissed_narrow_drawer() {
+    run(|| {
+        let (state, layout) = fixture(1000.0);
+        layout.show_auxiliary(&state, AuxiliaryPage::Subagents);
+        assert!(layout.inspector_open().get());
+        layout.close_auxiliary(&state);
+        assert!(!layout.inspector_open().get());
+        layout.size.set((1200.0, 900.0));
+        layout.close_auxiliary(&state);
+        layout.show_auxiliary(&state, AuxiliaryPage::Subagents);
+        assert!(layout.inspector_open().get());
+        layout.size.set((1000.0, 900.0));
+        assert!(!layout.inspector_open().get());
+        assert!(layout.subagents_visible.get());
+    });
+}
+
+#[test]
+fn compact_navigation_can_close_and_reopen_and_respects_both_input_hosts() {
+    run(|| {
+        let (state, layout) = fixture(500.0);
+        assert!(!layout.navigation_visible.get());
+        layout.toggle_navigation(&state);
+        assert!(layout.navigation_visible.get());
+        layout.dismiss_overlay(&state);
+        assert!(!layout.navigation_visible.get());
+        layout.toggle_navigation(&state);
+        assert!(layout.navigation_visible.get());
+        let composer = crate::nsh::window::session::hosts::tests::fixture_session(
+            &state,
+            crate::nsh::ui::dock::tree::LeafId(1),
+        )
+        .composer;
+        composer.composing().set(true);
+        layout.toggle_navigation(&state);
+        assert!(layout.navigation_visible.get());
+        assert!(!layout.escape_enabled(&state));
+        composer.composing().set(false);
+        layout.toggle_navigation(&state);
+        assert!(!layout.navigation_visible.get());
+    });
+}
+
+#[test]
+fn third_leaf_and_all_native_pins_block_drawers_and_settings_guard() {
+    run(|| {
+        let (state, layout) = fixture(500.0);
+        let third = state
+            .for_leaf(1)
+            .split_leaf(crate::nsh::ui::dock::tree::Axis::Vertical)
+            .unwrap();
+        for pin in [
+            crate::nsh::window::session::hosts::tests::fixture_session(&state, third)
+                .composer
+                .composing(),
+            state.file_composing,
+            state.terminal_composing,
+        ] {
+            pin.set(true);
+            // Titlebar settings/theme entry uses this exact shared admission guard.
+            assert!(state.navigation_blocked());
+            layout.toggle_navigation(&state);
+            layout.show_auxiliary(&state, AuxiliaryPage::Git);
+            assert!(!layout.navigation_visible.get());
+            assert!(!layout.inspector_open().get());
+            assert!(!layout.escape_enabled(&state));
+            pin.set(false);
+        }
+        assert!(include_str!("../titlebar.rs").contains("state.navigation_blocked()"));
+        layout.toggle_navigation(&state);
+        assert!(layout.navigation_visible.get());
+    });
+}
+#[test]
+fn close_confirmation_has_escape_priority_and_pending_cannot_be_dismissed() {
+    run(|| {
+        let (state, layout) = fixture(500.0);
+        layout.toggle_navigation(&state);
+        let pane = crate::nsh::ui::shell::layout::Pane::new(&state.for_leaf(0));
+        pane.close_leaf();
+        assert!(layout.escape_enabled(&state));
+        layout.dismiss_overlay(&state);
+        assert!(state.closes.get().requests.is_empty());
+        assert!(layout.navigation_visible.get());
+        pane.close_leaf();
+        let id = state.closes.get().requests[0].id;
+        // Queue admission models an in-flight resource result without structural close.
+        state.closes.update(|q| {
+            q.confirm(id);
+        });
+        assert!(!layout.escape_enabled(&state));
+        layout.dismiss_overlay(&state);
+        assert_eq!(state.closes.get().requests.len(), 1);
+        assert!(layout.navigation_visible.get());
+    });
+}
+#[test]
+fn narrowing_only_projects_saved_drawer_widths() {
+    run(|| {
+        let (_, layout) = fixture(1600.0);
+        layout
+            .navigation_resize
+            .update(|resize| resize.step(350.0, 0.0, Drawer::Navigation));
+        layout
+            .inspector_resize
+            .update(|resize| resize.step(460.0, 0.0, Drawer::Inspector));
+        assert_eq!(layout.navigation_width.get(), 350.0);
+        assert_eq!(layout.inspector_width.get(), 460.0);
+        layout.size.set((1081.0, 900.0));
+        assert!(layout.navigation_width.get() < 350.0);
+        assert!(layout.inspector_width.get() < 460.0);
+        layout.size.set((1600.0, 900.0));
+        assert_eq!(layout.navigation_width.get(), 350.0);
+        assert_eq!(layout.inspector_width.get(), 460.0);
+    });
+}

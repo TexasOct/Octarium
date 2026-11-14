@@ -9,9 +9,28 @@ executable. GPUI-specific rendering is replaced by NSH equivalents, while the
 production behavior owners are retained; this is not yet a claim of complete
 feature parity or native acceptance.
 
+## How to use this page
+
+Use this README for current composition, owner routes and implementation limits;
+use [DESIGN.md](../../../../DESIGN.md) and the
+[UI contracts](../../../../docs/spec/ui/README.md) for design requirements.
+Framework reference links are collected under
+[Sources and evidence age](../../../../docs/plans/11-06-nsh-ui-migration/research/nsh-feasibility.md#6-来源与证据时效).
+Those migration findings were recorded against NSH 0.4. Resolve the current
+version from the root [Cargo.toml](../../../../Cargo.toml) and
+[Cargo.lock](../../../../Cargo.lock), then inspect that dependency's source before
+using an API. Historical GPUI or NSH 0.4 examples are not instructions for the
+current NSH 0.5 build.
+
+The control counts, source-review outcomes and operator pauses recorded below
+belong to their original implementation checkpoints. They are retained evidence,
+not a fresh verification of today's worktree or a standing instruction to skip
+tests. Follow the current task scope and root verification entry. Mounted source
+composition is distinct from native input, accessibility and visual acceptance.
+
 ## Run
 
-macOS is the first compiled target. NSH uses crates.io `0.4.0` through the root
+macOS is the first compiled target. NSH uses crates.io `0.5.0` through the root
 `[workspace.dependencies]`; client and `ui-text` inherit the same dependency
 source and versions. The normal workspace lockfile records exact resolutions.
 The earlier git revision is historical validation evidence, not the current source. The default `nsh` feature does not enable GPUI;
@@ -40,53 +59,281 @@ this window releases client observations on the worker; it never retires a
 workspace or stops daemon-owned execution. Reconnect is explicit, not a retry
 of commands.
 
+## Modern Waves 3–5 composition
+
+The root retains the workspace and Settings trees together. Settings owns its
+sidebar/page/category title and effective appearance; at compact widths the
+same sidebar becomes the shell overlay and can be reopened from the titlebar.
+WorkspaceArea now retains a flat keyed set of dock shells under one permanent
+relative parent. `ui/dock/tree.rs` owns the pure BSP tree: monotonic `LeafId`
+and `SplitId`, horizontal/vertical splits, ratio clamps, neighbor focus and
+structural retirement. Absolute rectangles follow the actual content bounds;
+compact mode projects the active leaf without rewriting the desktop tree.
+Each leaf owns only selection, navigation and revisions. The window's bounded
+`window/session/hosts.rs` registry owns one Composer, immutable selected key,
+reactive root and permanent flat native panel per SessionKey + authoritative
+incarnation. Revision/generation remain receipt fences, not host identity.
+Selecting an already placed session focuses its open leaf; changing selection,
+workspace or projection parks the existing host, never copies its text.
+Placement-derived geometry and native focus/composition-end callbacks resolve
+the current exact owner, not a captured origin leaf. The shared polling loop
+submits and observes each unique host once and drains ACKs once for all hosts.
+Accepted publications reconcile an already-admitted logical tab's changed
+incarnation in its exact existing placement without another Open, selection
+change or native-text transfer. Composition, every close/capture phase and
+capacity defer this replacement with explicit localized preparing copy; normal
+polling retries after the fence clears. The old native host retains settlement
+custody but cannot supply current business authority. A marked transaction
+keeps its permanent parent visible until its actual composition-end event.
+
+The session/composer registry has a hard bound of 128 retained hosts per window;
+this does not limit terminal instances. At capacity, new session admissions
+fail without evicting existing or unresolved custody. Only an authoritative
+successful close or a different observed incarnation can retire a host; absence
+from a workspace observation is not closure. Retirement waits for withdrawal of
+the old published row, a native noneditable adoption and the Composer's read-only
+`retention_pending()` proof (edits, exact ACKs, binding/completion handoff,
+composition and worker watermarks). The keyed native row owns final detached
+reactive-root disposal; window teardown invalidates callbacks and cleans each
+host exactly once. Unknown replies retain custody. Native undo remains disabled.
+Tab dragging supports edge splits, singleton-pane relocation, center merges and
+header reordering using measured tab bounds. Transfers preserve native input
+owners; these tests do not establish real AppKit selection/IME, screenshot or
+backend acceptance. The header keeps tab-close, add and overflow actions, not
+pane-close or directional/split buttons. Edge commands remain in overflow.
+
+`window/persistence.rs` restores workspace BSP topology, logical tab order,
+per-pane selection and content focus through the existing preference coordinator.
+Session discovery adds logical tabs without opening every background session;
+explicitly closed session tabs stay closed across restore. Runtime resource
+receipts are resolved afresh, including multiple terminal bindings. Native
+composer, editor and terminal focus use local capabilities, not window activation.
+
+After a daemon restart, saved session tabs with no observed row re-admit one
+original Open per service identity through the Sessions mailbox; the service
+resolves the durable native binding without creating a new agent run. Missing
+rows, unknown labels and transport/read failures never prove deletion. A native
+reread may remove an exact session tab only after a session-scoped `SourceMissing`
+verdict, no attached generation, all draft lanes hydrated and durably empty, and
+no pending native composer custody. Pi produces that verdict only when the exact
+file is absent from a successfully enumerated parent. This is checked on native
+reread (close/reopen or restart), not by ongoing filesystem polling.
+
+File editing mounts permanently keyed document bodies outside the dock list:
+`ui/hosts/file.rs` positions each `(workspace, file, incarnation)` input from its
+own resource placement. Moving a tab changes its rectangle, not its native
+parent, local pending text or canonical Editor Actor. Current selection and the
+actor's exact acknowledged activation govern edit admission; parked buffers
+remain mounted without gaining authority to edit. Terminal bodies are independently
+retained by immutable binding ID, with per-terminal placement and visibility.
+Authority updates change admission without remounting the native host.
+Drawer widths project the user's saved widths. The tools header retains
+Files/Subagents with genuine Git overflow. Files opens retain canonical
+`WorkspaceFileId`; the per-workspace Editor Actor owns the buffers.
+
+Every tab kind and every dock, including an empty or primary dock, shares the
+same default second-confirmation request path. A populated confirmation only
+enters Pending; it does **not** hide the tab, end a process or claim a session
+was closed. The resource owner must connect real session prepare/commit,
+terminal EndProcess and unsaved-editor decisions to the identity-fenced result
+seams below. Cancellation and definitive failure retain resources; Unknown
+retains the original receipt and forbids replay. Disk files are never deleted
+by closing an editor. This intentionally supersedes the former presentation-only
+close policy; it is not a claim of completed backend close integration.
+
+Each native composer, file input and terminal leaf retains its own composition
+pin. Navigation, split changes, settings and resize gestures respect the union
+of those pins. Composer commands and permission replies use shared monotonic
+submission IDs; the one polling loop drains edit acknowledgements once and
+routes them to each exact retained binding. The shell's editable-focus Escape
+binding exists only while a dismissible
+overlay is open, every pin is clear and no terminal process-close decision owns
+Escape. Hiding or changing appearance does not replace native inputs. This is
+source composition, not live-window acceptance: exact pixels, accessibility,
+IME, selection, overlay focus return and real terminal interaction remain the
+independent native/browser/multimodal gate.
+
+## Window-global UI services
+
+`ui/dock/confirmation.rs` is the one root native `nsh_base::dialog()` presenter. It
+selects one topmost exact retained close capture (queue bound eight), or the
+retained terminal's external confirmation; it never mounts a fullscreen View
+per queued request. Native Dialog owns focus trapping/return and cancellation.
+Confirming/Failed requests may cancel; Pending/Unknown stay visible and cannot
+be dismissed as success. `Pane::confirm_close` still only admits Pending and
+returns the exact capture: the resource backend integration below remains open.
+`TerminalLeaf::with_external_confirmation` suppresses its local sheet and routes
+its existing generation/IME/retirement-guarded actions through this same host.
+
+`ui/notifications.rs` provides one root ToastStack with at most three five-second
+transient messages. It does not consume Escape or replace persistent actionable
+close failure/unknown state. The root connection error projection publishes here;
+source-mounted semantics/geometry are not native visual or keyboard acceptance.
+`ui/fonts.rs` dispatches typed AppKit font enumeration to the main thread and
+copies only family-name strings back to the settings catalog injection seam.
+
+## Tiling resource integration seam
+
+The shell and retained resource owners use these seams rather than call
+structural `Tiling::retire` directly.
+
+- `ViewState::place_resource(ResourcePlacementId, LeafId) -> bool` admits an
+  observed identity only into an open, unlocked dock with all composition pins
+  clear. Retained hosts resolve rectangles from each resource's exact leaf in
+  the current projection; the test-only `Placements::resource_rect` helper checks
+  the same placement invariant. Multiple identities do not share
+  one terminal slot. Compatibility canonical rectangles are **not** workspace
+  ownership. File and terminal navigation transfer only the exact requested
+  logical resource, retaining sibling placements and native inputs. Both guard
+  source/target close locks before publishing without remounting native bodies.
+  Session revision/file incarnation replacement uses the same workspace-local
+  logical equivalence for both the preflight lock set and registry deduplication.
+  Confirming, Pending, Unknown **and Failed** captures block replacement. Explicit
+  cancellation releases Confirming/Failed; only an exact authoritative completion
+  releases Pending/Unknown. A later revision must be freshly admitted, not inferred
+  from cancellation or a newer model, and never loosens close receipt identity.
+- Manual selection, ordinary session creation and the production agent receipt
+  drain share private `ViewState::admit_session`. It requires an open, unlocked
+  originating leaf, resolves an existing owner, guards all equivalent owners and
+  captures before focus/selection, and registers the destination persistently.
+  Original agent receipts are observed even if navigation cannot be admitted.
+  Close-locked/retired origin navigation is discarded, not deferred or replayed;
+  other rejected placement admissions also consume navigation only. Composition
+  may defer the already-observed navigation until its original identity fences
+  validate again. No backend mutation is retried by this navigation policy.
+- Production Files callbacks and File tab selection use private
+  `window/files.rs`, never `Editor::open` followed by best-effort
+  placement. A pure `Pane::plan_navigation` checks all source/target owners and
+  captures before any actor command. The additive `Editor::prepare_open` ticket
+  correlates original scope/token/requested alias to the canonical file and exact
+  document incarnation; it resolves/loads without selecting. On observation the
+  App rechecks the original leaf, navigation revision, workspace/request, editor
+  scope, topology and every close lock. An already-owned canonical alias focuses
+  its owner instead of stealing it. Fresh activation is identity-acknowledged by
+  the actor after publishing its view; only that acknowledgement publishes the
+  atomic placement, including first asynchronous opens without a second click.
+  A short activation reservation blocks navigation/close/retirement until ACK;
+  mailbox admission alone is not completion. Pending preparations superseded by
+  another navigation, a close decision, retirement or scope change are discarded,
+  not replayed after cancellation. Dropping a unique ticket abandons navigation,
+  not shared buffers or admitted source writes. Resolution/admission failures are
+  explicit; load failures remain the exact document's retryable error surface.
+  Legacy `Editor::open` retains its existing auto-activation contract for callers
+  outside this App-owned path. Native editor parents are never remounted.
+- `Pane::close(&PaneItem)` and `Pane::close_leaf()` enqueue `CloseCapture`:
+  origin leaf, workspace, connection request, service, exact per-resource
+  identity, whole-leaf intent, and parked-workspace `background` identities.
+  Missing identity refuses admission without removing anything. Both capture and
+  confirmation require every exact active/background identity to remain owned by
+  the captured leaf (`Placements::owns_capture`), not merely the global host RECT.
+- `Pane::confirm_close(id) -> Option<CloseCapture>` revalidates the capture and
+  transitions it to Pending exactly once. Empty captures can retire immediately
+  because they have no resource; populated captures must wait for actual results.
+  `window/closing.rs` owns the window-retained job ledger and dispatches each
+  backend mutation once, preserving custody independently of active navigation.
+  Files retain an exact buffer-incarnation receipt through draft retirement and
+  offer save/discard/keep-open decisions in the modal. Sessions prepare and
+  commit the captured incarnation/lease through the retained workspace owner;
+  terminals await the exact controller generation and close receipt. Observation
+  uncertainty is shown as Unknown, never retried as another backend mutation.
+- `Pane::fail_close(id, &capture, error, unknown) -> bool` records only the exact
+  pending receipt. Unknown cannot be cancelled or resubmitted. Definitive failure
+  can dismiss the decision but does not remove the failed resource. Already
+  completed siblings retire incrementally, so a fresh intent cannot close them
+  again after an aggregate failure.
+- `Pane::resolve_close(id, &capture) -> bool` is for authoritative completion of
+  **all** captured resources, including parked workspaces. It rejects stale IDs,
+  captures and active composition. If composition blocks it, retain the already
+  completed receipt and retry this local result application after composition;
+  never replay the backend operation. Only then are destinations removed and a
+  closed dock collapsed. The last dock becomes a fresh, empty, monotonic leaf.
+
+The leaf signal root has explicit window cleanup. Closed shells stay mounted
+but hidden until window teardown to retain draft/ACK custody; their submission
+polling is skipped, while the one ACK drain still broadcasts to retained
+bindings. `tiles::retained` is shared by App and the headless Core regression:
+its keyed native inputs retain node identity and drafts through mixed splits,
+resize, compact/wide and neighboring retirement, then dispose on root teardown.
+This is not native OS IME, selection/scroll, focus-return, AX or pixel acceptance.
+No GUI was launched for this stage. Real backend resource close orchestration
+is integrated. Independent terminal bodies and logical-ID layout restore are
+integrated; full-window exit policy remains with the resource/platform owners.
+Client and daemon have no terminal-count cap, and terminal panels do not consume
+the non-terminal tab-count budget. Structural layout and payload byte guards remain.
+
+## Terminal agent observation
+
+The daemon owns foreground agent identity for ordinary shell terminals, including
+while a panel is hidden or disconnected. NSH consumes the existing `pty.read`
+agent snapshot on empty as well as nonempty byte reads, fences it to the acquired
+workspace service and logical terminal, and publishes metadata independently of
+emulator frames. The header shows the recognized product and any native session
+name, with work/coverage stated explicitly. Manual launches without configured
+native adapters show unknown activity, not guessed readiness. Returning to the
+shell clears the agent projection; replacing the foreground agent uses a fresh
+run identity. Managed native adapters remain the authority for work/wait/turn
+semantics; the client never infers them from text or output silence.
+
 ## Files/Subagents integration during UI recovery
 
-The compiled `controller/files.rs` owns a dedicated read-only directory actor
-using the existing acquired `RemoteFiles` and the shared `FilesTreeModel` and
-projection. `connection.rs` attaches/withdraws it with workspace observation,
-retains scoped admission errors, and publishes `Model.files`. Child facts remain
-in `SessionRow.subagents` through `controller/session/subagents.rs`.
+The directory actor is `octarium_ui_files::browser::FileBrowser`, over the
+shared `FilesTreeModel`/projection and a `WorkspaceService` that
+`ipc/files/tree.rs` builds from the acquired `RemoteFiles` (Wire listing plus the
+daemon directory watch). `runtime/workspace.rs` attaches it during workspace
+acquisition; `runtime/dispatch.rs` withdraws it, and `runtime/projection.rs`
+publishes `Model.files`. Scoped admission errors stay with the runtime. Child
+facts remain in `SessionRow.subagents`.
 
 After the reference migration, the user requested work in the **current
-structure**, without restoring old UI. `ui/files/panel.rs` and
-`ui/subagents/panel.rs` are mounted by the current App, retaining its Modern pane
-shells while consuming reactive shared projections. Files shows loading/errors,
+structure**, without restoring old UI. The Files pane
+(`octarium_ui_files::view::files`) and the Subagents pane are mounted by
+`ui/app.rs`, retaining the Modern pane shells while consuming reactive shared
+projections. Files shows loading/errors,
 exact disclosure and manual refresh; Subagents delegates ordering/filtering to
 shared `inventory_rows`, retains exact scoped disclosure and now offers explicit
-Inspect/Refresh with bounded returned evidence, not steering or full canonical
-child-conversation rendering. Former client UI
+Inspect/Refresh. The retained child `Reader` now renders canonical/live child
+rows when available through the shared message projection; bounded returned
+evidence remains separately labelled, not a fabricated conversation. Steering,
+workspace browser and Agent Dock controls are not mounted. Former client UI
 snapshots are historical input, not production imports. See the
-[integration handoff](../../../../docs/plans/11-06-nsh-ui-migration/files-subagents-handoff.md)
+[integration handoff](../../../../docs/plans/11-06-nsh-ui-migration/history/handoffs/files-subagents-handoff.md)
 for source/test boundaries. The source map below follows the current grouped
 controller owners and UI surface facades; do not recreate the old flat tree.
 
 ## Workspace file editor
 
 Editor is workspace content alongside Sessions, not a session composer. The
-header switches between those peers; activating a Files row resolves its
+pane tabs select those peers; activating a Files row resolves its
 canonical identity before opening or focusing one retained buffer. Session
 selection does not own or clear file tabs. Ordinary workspace navigation retains
 buffers, while request/incarnation checks fence stale file actions.
 
-`controller/editor.rs` owns a workspace actor; `editor/document.rs` reuses the
+`octarium_ui_files::editor` owns the workspace actor; its `Document` reuses the
 existing `FileResource` load/save/conflict/recreate/close transitions. An editor
-has a separate acquired workspace lane so an admitted source operation outlives
+has a separate acquired workspace lane (`RemoteWorkspace`, adapted to
+`SourceFiles` in `ipc/files/source.rs`) so an admitted source operation outlives
 the session observation. Source IO and ordered draft writes stay off the native
 thread. Drafts use the detached client's captured generation and scoped
 `FilesClientPersistence`, separate from composer storage. Startup enumerates
 retained drafts, including deleted source files, and close waits for the exact
 retirement receipt. An uncertain write is never automatically replayed.
 
-`ui/editor.rs` mounts NSH's multiline native input, explicit Save/Check disk and
-close/conflict/recreate choices. File composition has its own navigation guard;
+`octarium_ui_files::view::editor` mounts NSH's multiline native input, explicit
+Save/Check disk and close/conflict/recreate choices; `ui/app.rs` gives it the
+selected workspace's editor and the file composition pin. File composition has its own navigation guard;
 committed edits are acknowledged independently of session drafts. Current
 coverage includes controller races, same-namespace draft restore and mounted
 Core input/IME/action dispatch from earlier source checkpoints. The current
-editor additionally mounts Plain/Markdown/Code read-only preview from the same
-local pending text, keeping its native input and inactive links. Preview code
-actions do not imply a confirmed clipboard write. Tests are currently paused;
-native input continuity/focus/selection, configured syntax, Cmd-S, image preview
+editor additionally mounts a universal Source/Preview switch with internal
+Plain/Markdown/Code projections from the same local pending text, keeping its
+native input and inactive links. These are internal projection kinds, not three
+user-facing mode buttons. This is not the target product model: the adopted
+[file-presentation contract](../../../../docs/spec/ui/file-presentation-contract.md)
+requires normal highlighted source reading/editing for code and a rendered
+preview switch only for documents such as Markdown. The normal highlighted
+input and conditional switch remain [UI-FIL-02/03/06](../../../../docs/plans/11-06-nsh-ui-migration/ui-development-backlog.md#files)
+work. Preview code actions do not imply a confirmed clipboard write. Scoped regression tests run
+through nextest; native input continuity/focus/selection, configured syntax, Cmd-S, image preview
 and window-exit/crash durability remain open, not full editor acceptance.
 Legacy host-generation file drafts are not silently imported into the detached
 client namespace.
@@ -96,89 +343,94 @@ client namespace.
 The module tree separates native presentation from worker-owned client coordination:
 
 ```text
-nsh.rs                         # Entry, CLI and native component registration
+nsh.rs                         # CLI/native launch; exports App and run
 nsh/
-  model.rs                     # Shared immutable view projection
-  controller.rs                # Worker/client coordination module declarations
-  controller/
-    agent.rs, agent/picker.rs
-    completion.rs              # Backend command discovery, not the UI menu
-    connection.rs              # Worker composition, dispatch and Model publication
-    connection/support.rs      # Test-only worker fixture shared by feature tests
-    draft.rs
-    draft/composer.rs          # Injected persistence, local drafts and delivery
-    draft/attachment_draft.rs
-    editor.rs, editor/         # Retained workspace file buffers, IO and drafts
-    files.rs                   # Independent read-only directory actor
-    permissions.rs
-    preferences.rs             # Background preference loading and saving only
-    queue.rs, queue/control.rs, queue/recovery.rs
-    session.rs, session/transcript.rs, session/subagents.rs
-    session/child_inspection.rs # Original exact inspection requests and bounded evidence
-  ui.rs                        # Native presentation module declarations
+  model.rs                     # Immutable published App model
+  selection.rs                 # Shared request-fenced workspace selection contract
+  runtime.rs                   # Worker state and composition boundary
+  runtime/
+    lifecycle.rs               # Startup, polling and bounded shutdown
+    workspace.rs               # Registry/acquisition and feature assembly
+    session.rs                 # Session mailbox, creation and observer custody
+    terminal.rs                # Retained terminal bindings and identity
+    projection.rs              # Domain readings into Model
+    dispatch.rs                # Files/Git intents and navigation withdrawal
+    closing.rs, closing/tests.rs # Original session-close receipts
+  window.rs                    # Retained window state shared by UI layouts
+  window/
+    lifecycle.rs, workspace.rs # Initialization, publication and selection
+    pane.rs, files.rs          # Leaf placement and file navigation
+    session.rs                 # Session selection and creation
+    session/agent.rs, session/hosts.rs # Agent intent and retained host custody
+    closing.rs                 # Window-retained close job ledger
+    focus.rs, drag.rs, persistence.rs # Focus, gestures and dock snapshots
+  ui.rs                        # Native presentation modules
   ui/
-    app.rs, state.rs
-    editor.rs, editor/preview.rs # Workspace input plus same-local-text preview
-    shell.rs, shell/           # Layout, style, native material and navigation
-    sessions.rs
-    sessions/list.rs, sessions/conversation.rs, sessions/message.rs
-    sessions/composer.rs
-    sessions/composer/binding.rs, sessions/composer/native.rs
-    sessions/composer/native/host.rs, sessions/composer/panel.rs
-    sessions/composer/controls.rs, sessions/composer/permissions.rs
-    sessions/composer/queue.rs # Recovery/timeout/Stop status, not new mutations
-    sessions/composer/completion.rs, sessions/composer/completion/menu.rs
-    files.rs, files/panel.rs
-    subagents.rs, subagents/panel.rs, subagents/details.rs
-    settings.rs, settings/panel.rs, settings/fonts.rs, settings/agent_picker.rs
-    settings/selection.rs      # Frontend SettingsState and correlated save feedback
+    app.rs, conversation.rs    # Root composition and conversation mounting
+    hosts/{session,file,terminal}.rs # Mount window-owned retained resources
+    shell/{layout,material,sidebar,titlebar,inspector}.rs # Window chrome
+    dock/{tree,placement,pane,tabs,projection}.rs # Topology and presentation
+    dock/{closing,confirmation}.rs # Close queue and native confirmation
+    settings_syntax.rs, settings_syntax/ # Settings composition over the shared syntax worker and ui-syntax preview
+    fonts.rs, notifications.rs # App-local controls
+preferences.rs, preferences/tests.rs # App store bootstrap and document codec
+ipc/                           # Headless Wire adapters and transport
+  control/{daemon,permission}.rs # Local daemon and permission lease custody
+  remote/{reader,subscription,tests}.rs # Reader and bounded stream delivery
+  import.rs                    # Migration envelope validation, opaque bytes
 ```
 
-`controller` means client coordination, not daemon execution or an NSH view
-controller. It owns no native controls or reactive signals. `ui` owns native
-presentation, including view state and editor handoff; it calls the existing
-worker rather than taking over connection, draft persistence or command policy.
-`model.rs` remains shared between those owners. Tests stay beside their owner.
-The grouped modules are responsibility owners, not a mandatory facade layer.
+Feature owners outside the client: session worker logic (edit FIFO,
+dispatch, watermarks, row projection) is `octarium_ui_sessions::controller::mailbox`;
+Files tree/editor/Git and panes are `octarium-ui-files`; the Settings worker,
+per-category custody and page are `octarium-ui-settings`; the syntax service and
+NSH highlighter are `octarium-ui-syntax` (consumed by the Files editor); the
+terminal controller, PTY seam and leaf are `octarium-ui-terminal`.
+
+`runtime` coordinates worker-side App lifecycle, workspace acquisition and
+feature assembly. It owns no native controls or reactive signals. `window` owns
+retained view state, selection, resource custody and editor handoff; `ui` mounts
+those owners and renders shell and dock presentation. Neither takes over worker
+connection, draft persistence or command policy. `model.rs` remains shared
+between those owners. Tests stay beside their owner.
+The grouped modules are responsibility owners, not mandatory facade layers.
 UI/model consumers may use their immutable View/Intent records; mutable worker
-state remains with its owner. `connection` is the application coordinator, not
-just a socket connector. It composes feature owners without replaying uncertain
-business requests. `completion` keeps its name aligned with UI completion, but
-only owns Backend command discovery and inventory, not menu selection/insertion.
-`session` currently owns display projections, not the complete session lifecycle.
+state remains with its owner. The runtime composes feature owners without
+replaying uncertain business requests. Backend command discovery and inventory
+remain in the session feature controller, separate from native menu selection
+and insertion.
+`Observation` holds one `ui-sessions::SessionController` per acquired workspace,
+with no host generic. That controller owns observation, permissions and the one
+custody allocation for drafts/IO/Open/Send, Stop/recovery and settings/agent/
+discovery originals. Connection holds a single weak `SessionHandle`, the
+`SessionMailbox` (the composer's `SessionPort`) and, on its worker, the
+`SessionInbox`; it supplies the request fence, Backend, snapshots and project
+lookup and publishes the inbox's watermarks. Retained opening,
+close and restore are not mounted; see the
+[ui-sessions README](../../../../crates/ui-sessions/README.md#not-mounted).
 
 | Module | Owner |
 | --- | --- |
 | `../main.rs`, `../nsh.rs` | Official thin entry, CLI and macOS native launch |
-| `ui/app.rs` | Thin native root composition and window chrome |
-| `ui/state.rs` | UI selection, temporary edit overlays, composition pin and existing worker bindings |
-| `ui/sessions/composer/binding.rs` | Bounded editor handoff and correlated adoption, not draft or transport authority |
-| `ui/sessions/composer/native.rs`, `native/host.rs` | Registered retained NSTextView host and source-aware readback protocol; native OS acceptance remains open |
-| `ui/shell/layout.rs` | Safe-area-local width modes, pane visibility and measured reading/editor height budgets |
-| `ui/shell/style.rs` | NSH adapter for shared `octarium_ui_theme::design`; no second palette or business state |
+| `ui/app.rs` | Thin native root composition: titlebar, Settings, the error line and the layout-only workspace container (sidebar, sessions, conversation, editor, inspector card), each pane its own card separated by the pane gap |
+| `ui/shell/titlebar.rs` | Modern C01/C02: brand area as wide as the sidebar; desktop sidebar collapse/reveal or Back in narrower modes; quiet `project / workspace` breadcrumb (the Settings title while Settings is open); icon actions for Sessions, Editor, the inspector toggle and — only while the sidebar is hidden — Settings |
+| `ui/shell/inspector.rs` | Modern C09/C10: one inspector card (geometry and surface) with a segmented Files / Subagents / Git header; the bodies are the `ui-files` and `ui-subagents` panes, which no longer own width or surface. Choosing a segment never closes the card; the titlebar toggle does and reopens the last segment |
+| `window.rs` | App half of view state: page, workspace/session selection, published model, created-session navigation and the 16 ms worker poll. The window-owned session host registry retains each Composer; lifecycle, workspace, pane and session implementations live in their corresponding child modules |
+| `../nsh.rs` (`register_components`) | Registers the `octarium_ui_sessions::composer::macos` NSTextView host (the panel mounts it by `macos::NAME`) and the `octarium_ui_terminal::view` grid (mounted through the retained terminal owner). Native OS acceptance remains open |
+| `selection.rs` | Selected workspace and request fence; publication accepted only for the admitted request and target |
+| `ui/shell/layout.rs`, `layout/projection.rs` | Safe-area-local width modes, one principal plus at most one auxiliary slot, pane visibility and measured reading/editor height budgets |
 | `ui/shell/material.rs` | App-local native material and accessibility fallback |
-| `ui/shell/navigation.rs`, `navigation/binding.rs` | Shared NavigationModel adapter; actual registry/control authority and request-fenced exact selection/disclosure |
-| `ui/sessions/conversation.rs`, `ui/sessions/message.rs`, `ui/sessions/composer/panel.rs` | Reading column and production transcript rows plus one retained native input, bounded status and explicit Send/Stop |
-| `controller/connection.rs` | Worker composition, captured draft-store policy, connection/observation intake, intent dispatch and immutable Model publication |
-| `controller/draft/composer.rs` | Local text/image drafts, injected persistence, exact frozen delivery and original Open/delivery observers; no execution authority |
-| `controller/agent/picker.rs`, `ui/settings/agent_picker.rs` | Backend-advertised atomic new-agent-session intent, retained original outcome and guarded Conversation selection; immutable source-session ownership |
-| `controller/agent/settings.rs`, `ui/settings/session_controls.rs` | Exact advertised Model/Thinking actions and original result custody; full runtime lease validation, no replay or invented option policy |
-| `controller/preferences.rs` | Background preference bootstrap and original store/coordinator; no frontend SettingsState |
-| `ui/settings/selection.rs`, `ui/settings/panel.rs`, `ui/settings/fonts.rs` | Neutral SettingsState, category-correlated save/retry, appearance and per-area inherit/reset; actual Ui/File/native-composer fan-out, Terminal not mounted |
-| `../ipc/preferences.rs` | Worker-only preference import/store bootstrap, preserving exact remote identity and document validation |
-| `controller/completion.rs` | Retained original command discovery, admission custody and versioned inventory projection |
-| `ui/sessions/composer/completion.rs`, `completion/` | Mounted advertised-agent slash menu, exact native source/snapshot claims, UTF16-safe insertion and measured selected-row reveal |
-| `controller/draft/attachment_draft.rs`, `ui/sessions/composer/attachments.rs` | Ordered per-occurrence image custody and mounted metadata/remove-one tray; no file import or image decode |
-| `controller/git.rs`, `ui/git.rs` | Acquired RemoteGit read-only actor and one auxiliary status/history/immutable commit-diff pane; no Git mutations |
-| `controller/queue/control.rs` | Exact Stop targets, retained compound observers and canonical clear restoration |
-| `controller/queue/recovery.rs` | Recovery discovery, correlated claim, local durable proof and matching ACK; draft owner handles the local import transaction |
-| `controller/permissions.rs`, `ui/sessions/composer/permissions.rs` | Original responding custody/receipts plus explicit current-source permission choices; processing watermark is not approval |
-| `controller/session/transcript.rs` | Original ui-message Presentation and native row transport; no duplicate matching algorithm |
-| `controller/session/subagents.rs`, `controller/session/child_inspection.rs`, `ui/subagents/` | Shared inventory plus exact original Inspect/Refresh and bounded evidence; no steering or runtime authority |
-| `controller/files.rs`, `ui/files/panel.rs` | Read-only directory actor, scoped tree presentation and explicit file-open intents |
-| `controller/editor.rs`, `controller/editor/` | Workspace-owned canonical buffers, original IO, FileResource transitions and ordered local draft persistence |
-| `ui/editor.rs`, `ui/editor/preview.rs` | Retained native file input and same-local-text read-only previews; original save/close/conflict owners, independent of session/composer state |
-| `model.rs` | Immutable view projection, not another business-state store |
+| `ui/shell/sidebar.rs`, `sidebar/binding.rs`, `sidebar/model.rs` | Modern C04–C06 sidebar: project rows (folder icon, chevron disclosure) and workspace rows (branch icon; selected = text color, semibold, hover fill and a reserved 2px accent inset bar); footer with the connection status, explicit Reconnect and Settings. Project disclosure/selection by identity; actual registry/control authority and request-fenced exact selection |
+| `ui/conversation.rs` | Reading column (scroll, follow/pause) mounting `octarium_ui_message::view::message_row`, then the `ui-sessions` composer panel for the retained session host |
+| `runtime.rs`, `runtime/` | Shared runtime state stays in the parent; private `lifecycle`, `workspace`, `terminal`, `session`, `projection`, `dispatch` and `closing` modules own the corresponding implementations. Feature intents still go to their `ui-*` owners |
+| `window/session/agent.rs`, `window/session.rs` (`new_agent_session`) | App-owned agent creation and guarded Conversation navigation to the created session; injected into the `ui-sessions` agent selector as `AgentActions`. Intent/result records and request custody are in `ui-sessions` |
+| `ui/app.rs` (`SettingsPanel::new`) | Starts `octarium_ui_settings::preferences::Preferences` with the store opener and fans its effective locale/font projection out; selection, custody, scheduling and the page are in `ui-settings` |
+| `../preferences.rs` | App-owned worker-only preference/store bootstrap and document decoding; `open_profile_preferences` is the Settings opener. Typed IPC methods own remote registry, file identity and migration envelope adaptation |
+| `ui/app.rs::git`, `../ipc/git/service.rs` | Mounts the `ui-files` Git pane (both composition pins block reads) over the `GitReader` the connection attaches with `RemoteGit` as its `GitService`; no Git mutations |
+| `runtime/projection.rs` (`Transcripts`) | Calls `octarium_ui_message::transcripts` per observed session; no local projection or matching |
+| `ui/app.rs::subagents` | Mounts the `octarium-ui-subagents` pane and routes Inspect through `Connection::inspect_child`; the worker hands it to `SessionHandle::inspect_child`. Original request custody is in `ui-sessions`. No steering or runtime authority |
+| `ui/app.rs::{files, editor}`, `../ipc/files/` | Mount the `ui-files` tree and editor panes: the App owns file opening (composition guard, editor lookup, Editor page) and the selected workspace's editor; the connection starts `FileBrowser`/`Editor` over the IPC seams |
+| `model.rs` | App-level immutable model composing `ui-sessions::row::SessionRow` and the `ui-files` Files/Git views; implements `ComposerModel` and `FilesModel`; not another business-state store |
 
 Socket IO, bridge shutdown and workspace release run off the NSH engine thread.
 The UI drains a bounded latest-state mailbox; no NSH signal crosses threads.
@@ -188,7 +440,7 @@ paths or display labels. The mounted workspace list groups by actual ProjectId,
 keeps registry order and empty projects, and retains project-owned disclosure;
 equal display names never merge identities. Exact selection changes reveal only
 the selected workspace's parent. Disclosure/hydration now calls the original
-neutral `octarium_ui_workspace::navigation::NavigationModel`; the duplicate local
+local `ui/shell/sidebar/model.rs` `NavigationModel`; the duplicate local
 `ProjectDisclosure` policy has been removed. The adapter scopes backend-local IDs,
 resets retained state on Backend replacement and rejects mixed authority without
 hiding diagnostic rows. Project virtual keys include the Backend scope; workspace
@@ -208,7 +460,9 @@ column, preview theme choices and selected checkmarks, with narrower padding and
 preview height on small windows. It uses the original neutral `ui-settings::SettingsState`
 and domain preferences. The original `ClientPreferenceStore` and coordinator load,
 validate and atomically patch `client-state-v4.json` on background workers;
-`ipc/preferences.rs` holds the existing missing-only import bootstrap. Corrupt or
+`preferences.rs` owns the missing-only import bootstrap and document codec;
+`ipc/import.rs` validates the remote schema, backend, format and size before
+returning opaque document bytes. Corrupt or
 foreign documents do not authorize replacing data with defaults. Early explicit
 choices, including System, merge into validated hydration; unrelated fonts, syntax,
 locale, navigation and snapshots remain with their existing owners. Only a matching
@@ -236,23 +490,25 @@ test work: newly written pre-pause scaffolding is left unverified, no test-targe
 checks or test repairs are part of this step. Native AppKit appearance, IME,
 keyboard, focus, accessibility and full daemon/provider acceptance remain open.
 The current composer also mounts exact Backend-advertised Model/Thinking choices through
-`controller/agent/settings.rs` and `ui/settings/session_controls.rs`. Original
+`ui-sessions` settings records and its `composer::view` selectors. Original
 Pending/Uncertain receipts retain no-replay custody. RuntimeAttached success and
 unlock share full service/session/nonzero-generation validation; legal Applied
 revision zero is not rejected. Advertised group, aria and tooltip metadata are
 consumed without rebuilding actions; Thinking descriptions remain hover-only.
-Remaining settings categories and Terminal are still separate.
+Settings now mounts Appearance, Fonts, Syntax and Language pages; this does not
+establish every settings category or full parity.
 
 The current font group accepts Unified/Ui/File/Terminal requested families,
-per-target inherit and fonts-only reset; Terminal is explicitly not mounted.
+per-target inherit and fonts-only reset. The terminal is mounted and receives
+its resolved font family through the retained terminal leaf.
 It does not fabricate installed-font discovery. Typed font updates use the same
 preference worker/coordinator's `schedule_fonts`, with appearance/font submission
 and durability evidence kept separate. Root UI and File subtrees independently
 resolve their domain overrides. A raw resolved Ui family is also passed through
 App/conversation/panel to the existing native composer's `fontFamily` prop; no
 CSS fallback list is parsed. The native host defers font replacement during IME.
-Actual rendered face, glyph fallback, native redraw and terminal fan-out are not
-verified by this production source integration.
+Actual rendered face, glyph fallback and native redraw are not verified by
+source-level font fan-out alone.
 
 The recovered session composer mounts one registered app-local NSTextView.
 Complete source/authority/request and real native readback gate adoption and the
@@ -263,17 +519,18 @@ edit FIFO, frozen explicit Send and exact Stop lease ownership remain unchanged.
 Modern buttons and measured height/reading budgets bound this retained subtree.
 The current composer mounts safe advertised slash completion and the existing-image
 metadata/remove-one tray; attachment import remains unavailable. See
-[the Composer/Git handoff](../../../../docs/plans/11-06-nsh-ui-migration/composer-git-current-handoff.md)
+[the Composer/Git handoff](../../../../docs/plans/11-06-nsh-ui-migration/history/handoffs/composer-git-current-handoff.md)
 for the current 25-path source combination, production-only checks and open native
-gates. The earlier [parallel handoff](../../../../docs/plans/11-06-nsh-ui-migration/parallel-current-handoff.md)
+gates. The earlier [parallel handoff](../../../../docs/plans/11-06-nsh-ui-migration/history/handoffs/parallel-current-handoff.md)
 retains the original native, navigation and font evidence.
 
 ## Unified style and responsive boundary
 
 The design source is the plan's [Modern contract](../../../../docs/plans/11-06-nsh-ui-migration/design.md)
 and [modern preview](../../../../docs/previews/modern.html), not the earlier Quiet
-preview or framework defaults. `octarium-ui-theme` with default features disabled
-provides the single toolkit-independent `design` token table. `ui/shell/style.rs` maps
+preview or framework defaults. `octarium-ui-theme` owns the single shared `design`
+token table and the NSH adapter; its NSH dependencies are unconditional, and
+`design::weight` uses NSH `FontWeight`. `octarium_ui_theme::style` maps
 opaque RGB fallback roles, background-only material fills and shared metrics into
 NSH and standard controls. `ui/shell/material.rs` installs a real macOS BehindWindow
 `NSVisualEffectView`, not a simulated wallpaper or a whole-subtree opacity.
@@ -285,11 +542,10 @@ application. Their behavior must be transferred before those modules are retired
 
 Layout, state and appearance are separate modules so later `ui-*` renderer
 replacement can move the appropriate adapter without copying tokens or Backend
-logic. Expanded and Wide (at least 900pt) present a workspace rail and a reading
-pane with a keyed reactive session list; narrower modes keep one principal
-destination and expose Files/Subagents with explicit auxiliary/Back controls.
-Layout budgets at most one optional auxiliary, with both composing editors
-pinned visible. Subagents reads its own `subagents_visible` directly; no temporary
+logic. Workspace content uses retained Dock leaves projected from the BSP tree.
+Compact mode projects the active leaf without rewriting desktop topology.
+Files/Subagents/Git inspectors remain separate optional auxiliary surfaces;
+composition pins guard navigation and structural changes. Subagents reads its own `subagents_visible` directly; no temporary
 Layout alias remains. The
 transcript scrolls as one pane with a 760pt inner reading maximum. The bordered
 composer and explicit primary Send share the same ink, spacing and control
@@ -303,7 +559,7 @@ behavior remain unaccepted; compilation does not close those gates.
 ## Text draft and delivery boundary
 
 Slot/mode availability uses the shared pure `octarium_api::session_delivery`
-policy, also used by the GPUI wrapper. Backend still owns execution admission,
+policy, formerly also used by the retired GPUI wrapper. Backend still owns execution admission,
 queueing, input validation and receipts. Draft payloads and retained import proofs
 use the existing `SessionDraftPersistence`/`SessionDraftStore` protocol in the
 same client-local `session-drafts-v1` namespace as GPUI (`OCTARIUM_CLIENT_DATA_DIR`
@@ -337,8 +593,8 @@ This source slice passes independent review and combined scoped controls, not
 native tray/Send, accessibility, IME or geometry acceptance. Native file/clipboard
 import, thumbnails and full attachment-viewer workflows remain open; there is no
 GPUI fallback for missing interaction. Application slash actions, attachment import,
-Terminal, remaining settings categories, menus and complete accessibility parity
-remain subsequent slices. Model/Thinking choices and Files now have current NSH
+unported settings categories, menus and complete accessibility parity remain
+subsequent slices. Terminal has since been mounted as described above. Model/Thinking choices and Files now have current NSH
 consumers; retained transcript images already use the native bounded reader.
 
 ## Native selection and adoption boundary
@@ -413,8 +669,10 @@ accessibility, geometry and physical persistence remain unaccepted.
 
 ## Read-only Git auxiliary
 
-`controller/git.rs` retains the already acquired `RemoteGit` on a bounded worker;
-`ui/git.rs` consumes status/history and immutable commit/file diff facts. The pane
+`octarium_ui_files::git::reader::GitReader` retains the already acquired
+`RemoteGit` (as its `GitService`) on a bounded worker;
+`octarium_ui_files::view::git` consumes status/history and immutable commit/file
+diff facts. The pane
 uses the existing one-auxiliary layout and both composition guards. Only Observe,
 CommitChanges and CommitDiff are admitted: there are no stage/unstage/commit,
 checkout, branch/worktree or network actions in this mount.
@@ -567,7 +825,7 @@ submission owner treats Model.permission_submission as processing only; original
 Permissions retains unknown receipts/no-replay custody. Recovery/timeout/Stop
 presentation adds no new queue mutation. This is production source integration,
 not daemon/window/keyboard/IME/focus/accessibility acceptance. See
-[the six-module handoff](../../../../docs/plans/11-06-nsh-ui-migration/six-module-current-handoff.md)
+[the six-module handoff](../../../../docs/plans/11-06-nsh-ui-migration/history/handoffs/six-module-current-handoff.md)
 for scoped review, current checks and open gates.
 
 Cleanup makes a bounded off-thread attempt to finish local saves; neither window
@@ -576,6 +834,16 @@ not be interpreted as durable storage. Accepted store writes outlive observers,
 but abrupt process termination can still lose edits not yet committed.
 
 ## Validation
+
+The mounted Core session round-trip test starts an isolated real daemon and
+uses the production ViewState, Connection, session mailbox and remote Backend:
+CreateSession → OpenSession → durable local edit → PromptWithImages → observed
+transcript reply. Its editor readback events are test inputs; this test does not
+exercise AppKit or an external provider. Run it with daemon artifacts supplied:
+
+```sh
+python3 scripts/test_client_daemon.py -- cargo test -p octarium-client --lib daemon_session_create_open_edit_send_and_observe_reply --locked --offline -- --nocapture --test-threads=1
+```
 
 ```sh
 cargo ck -p octarium-client --locked --offline

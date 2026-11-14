@@ -1,0 +1,384 @@
+//! Headless platform acknowledgments exercise the actual NSH menu, not a
+//! parallel list of labels. Native paint/accessibility remains a manual gate.
+use std::collections::{HashMap, HashSet};
+
+use nsh_core::{
+    Accessibility, ApproxTextEngine, Command, Core, EventKind, EventPayload, MountItem, NodeId,
+    PayloadValue, Points, Size, ViewKind, ViewStyle, element::Root, keymap::Keymap,
+};
+
+use super::*;
+
+pub(crate) struct MenuHarness {
+    pub(crate) core: Core<ApproxTextEngine>,
+    pub(crate) labels: HashMap<String, NodeId>,
+    pub(crate) accessibility: HashMap<NodeId, Accessibility>,
+    pub(crate) parents: HashMap<NodeId, NodeId>,
+    pub(crate) styles: HashMap<NodeId, ViewStyle>,
+    pub(crate) images: HashSet<NodeId>,
+    drawings: HashMap<NodeId, std::sync::Arc<nsh_core::canvas::Drawing>>,
+    pub(crate) vertical_scrolls: HashSet<NodeId>,
+    pub(crate) focused: Option<NodeId>,
+    keys: Keymap,
+}
+
+impl MenuHarness {
+    pub(crate) fn new(root: &Root, width: f32, height: f32) -> Self {
+        let size = Size::new(Points(width), Points(height));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_environment(nsh_core::element::Environment {
+            window: size,
+            os: nsh_core::platform::Os::MacOs,
+            idiom: nsh_core::platform::Idiom::Desktop,
+            ..Default::default()
+        });
+        core.set_components(nsh_base::registry());
+        core.mount_root(root);
+        let mut app = Self {
+            core,
+            labels: Default::default(),
+            accessibility: Default::default(),
+            parents: Default::default(),
+            styles: Default::default(),
+            images: Default::default(),
+            drawings: Default::default(),
+            vertical_scrolls: Default::default(),
+            focused: None,
+            keys: Default::default(),
+        };
+        app.settle();
+        app
+    }
+
+    pub(crate) fn settle(&mut self) {
+        for _ in 0..24 {
+            let mut events = Vec::new();
+            self.core.take_events(&mut events);
+            for event in events {
+                match event {
+                    nsh_core::element::JsEvent::LayoutListener {
+                        host,
+                        id,
+                        listener,
+                        frame,
+                    } => {
+                        self.core.component_layout(host, id, &listener, frame);
+                    }
+                    nsh_core::element::JsEvent::Event(id, kind, payload) => {
+                        self.core.component_event(id, kind, &payload);
+                    }
+                    _ => {}
+                }
+            }
+            self.core.run_component_tasks();
+            let Some(batch) = self.core.commit() else {
+                continue;
+            };
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        self.labels.retain(|_, node| *node != id);
+                        if let Some(label) = &props.accessibility.label {
+                            self.labels.insert(label.to_string(), id);
+                        }
+                        self.accessibility.insert(id, props.accessibility);
+                    }
+                    MountItem::AccessibilityLabel { id, label } => {
+                        self.labels.retain(|_, node| *node != id);
+                        if let Some(label) = &label {
+                            self.labels.insert(label.to_string(), id);
+                        }
+                        if let Some(accessibility) = self.accessibility.get_mut(&id) {
+                            accessibility.label = label;
+                        }
+                    }
+                    MountItem::Create {
+                        id,
+                        kind: ViewKind::Image | ViewKind::Canvas,
+                    } => {
+                        self.images.insert(id);
+                    }
+                    MountItem::Canvas { id, drawing } => {
+                        self.drawings.insert(id, drawing);
+                    }
+                    MountItem::ScrollConfig {
+                        id,
+                        horizontal: false,
+                        ..
+                    } => {
+                        self.vertical_scrolls.insert(id);
+                    }
+                    MountItem::Insert { parent, child, .. } => {
+                        self.parents.insert(child, parent);
+                    }
+                    MountItem::Delete { id } => {
+                        self.labels.retain(|_, node| *node != id);
+                        self.accessibility.remove(&id);
+                        self.parents.remove(&id);
+                        self.styles.remove(&id);
+                        self.images.remove(&id);
+                        self.drawings.remove(&id);
+                        self.vertical_scrolls.remove(&id);
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        self.styles.insert(id, *style);
+                    }
+                    MountItem::Keymap(keys) => self.keys = (*keys).clone(),
+                    MountItem::Command {
+                        id,
+                        command: Command::Focus,
+                    } => self.focus(id),
+                    MountItem::Command {
+                        id,
+                        command: Command::ScrollTo { x, y, .. },
+                    } => {
+                        // Match macOS command admission: Core accepts platform
+                        // offsets as-is, but the platform clamps them to range.
+                        let (_, content, viewport, _) = self.core.scroll_listener(id).unwrap();
+                        let offset = nsh_core::Point::new(
+                            px(x.0.clamp(0.0, (content.width.0 - viewport.width.0).max(0.0))),
+                            px(y.0.clamp(0.0, (content.height.0 - viewport.height.0).max(0.0))),
+                        );
+                        self.core.set_scroll_offset(id, offset, 0);
+                        self.core.component_event(
+                            id,
+                            EventKind::Scroll,
+                            &EventPayload::Scroll(offset),
+                        );
+                    }
+                    MountItem::Command {
+                        command: Command::Desktop(command),
+                        ..
+                    } => {
+                        assert!(
+                            !matches!(
+                                *command,
+                                nsh_core::desktop::DesktopCommand::PopupMenu { .. }
+                            ),
+                            "panel commands must never open an OS menu"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(crate) fn focus(&mut self, id: NodeId) {
+        if let Some(previous) = self.focused.replace(id) {
+            self.core.set_states(previous, 0);
+            self.core
+                .component_event(previous, EventKind::Blur, &EventPayload::None);
+        }
+        self.core.set_states(id, nsh_core::tailwind::state::FOCUSED);
+        self.core
+            .component_event(id, EventKind::Focus, &EventPayload::None);
+    }
+
+    pub(crate) fn press(&mut self, label: &str) {
+        // Desktop pointer presses focus their control before dispatch.
+        self.focus(self.labels[label]);
+        assert!(self.core.component_event(
+            self.labels[label],
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        self.settle();
+    }
+
+    pub(crate) fn key(&mut self, key: &str) {
+        let binding = self
+            .keys
+            .find(
+                nsh_core::keymap::Keystroke::parse_with(key, true).unwrap(),
+                false,
+                false,
+            )
+            .fired();
+        if let Some(binding) = binding {
+            assert!(self.core.component_event(
+                nsh_core::ROOT_ID,
+                EventKind::KeyCommand,
+                &EventPayload::Value(PayloadValue::Number(binding as f64))
+            ));
+        } else {
+            assert_eq!(key, "enter", "expected a menu key binding");
+            let item = self.focused.expect("focused menu item");
+            self.core
+                .component_event(item, EventKind::Press, &EventPayload::None);
+        }
+        self.settle();
+    }
+
+    pub(crate) fn menu_items(&self) -> HashSet<String> {
+        self.labels
+            .iter()
+            .filter(|(_, id)| {
+                matches!(
+                    self.accessibility[id].role,
+                    AccessibilityRole::Menuitem
+                        | AccessibilityRole::MenuItemRadio
+                        | AccessibilityRole::MenuItemCheckbox
+                )
+            })
+            .map(|(label, _)| label.clone())
+            .collect()
+    }
+
+    pub(crate) fn has_menu(&self) -> bool {
+        self.accessibility
+            .values()
+            .any(|a| a.role == AccessibilityRole::Menu)
+    }
+
+    pub(crate) fn assert_menu_fully_expanded(&self) {
+        // NSH keeps one semantic scroll host for menu keyboard navigation.
+        // A full-size viewport has no scroll range or scrollbar to interact with.
+        assert_eq!(self.vertical_scrolls.len(), 1);
+        let scroll = *self.vertical_scrolls.iter().next().unwrap();
+        let (_, content, viewport, _) = self.core.scroll_listener(scroll).unwrap();
+        assert!(
+            content.height.0 <= viewport.height.0,
+            "fixed commands must not scroll vertically: {content:?}, {viewport:?}"
+        );
+        assert!(
+            content.width.0 <= viewport.width.0,
+            "fixed commands must not scroll horizontally: {content:?}, {viewport:?}"
+        );
+        let viewport = self.core.measure(scroll).unwrap();
+        for label in self.menu_items() {
+            let row = self.core.measure(self.labels[&label]).unwrap();
+            assert!(
+                row.page.y.0 >= viewport.page.y.0 - 0.5
+                    && row.page.y.0 + row.frame.size.height.0
+                        <= viewport.page.y.0 + viewport.frame.size.height.0 + 0.5,
+                "{label} must be fully visible without scrolling: {row:?}, {viewport:?}"
+            );
+        }
+    }
+
+    pub(crate) fn icon_fills(&self, ancestor: NodeId) -> Vec<nsh_core::Color> {
+        use nsh_core::canvas::{CanvasOp, Paint};
+
+        let mut fills = Vec::new();
+        for (id, drawing) in &self.drawings {
+            let mut current = *id;
+            while let Some(parent) = self.parents.get(&current) {
+                if *parent == ancestor {
+                    fills.extend(drawing.ops.iter().filter_map(|op| match op {
+                        CanvasOp::FillStyle(Paint::Color(color)) => Some(*color),
+                        _ => None,
+                    }));
+                    break;
+                }
+                current = *parent;
+            }
+        }
+        fills.sort_by_key(|color| color.0);
+        fills
+    }
+
+    pub(crate) fn image_count(&self, ancestor: NodeId) -> usize {
+        self.images
+            .iter()
+            .filter(|image| {
+                let mut current = **image;
+                while let Some(parent) = self.parents.get(&current) {
+                    if *parent == ancestor {
+                        return true;
+                    }
+                    current = *parent;
+                }
+                false
+            })
+            .count()
+    }
+}
+
+#[component]
+fn MenuFixture() -> impl IntoElement {
+    let blocked = signal(false);
+    let chosen = signal(None::<u64>);
+    let target = signal(1_u64);
+    view()
+        .flex_col()
+        .child(panel_menu(
+            "ellipsis",
+            || "Actions".into(),
+            move || blocked.get(),
+            || false,
+            move || {
+                let captured = target.get();
+                vec![
+                    action("close", "Unavailable").disabled(true).into_element(),
+                    action("terminal", "Launch")
+                        .on_select(move || chosen.set(Some(captured)))
+                        .into_element(),
+                ]
+            },
+        ))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Block")
+                .on_press(move || blocked.set(true)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label("Change target")
+                .on_press(move || target.update(|target| *target += 1)),
+        )
+        .child(
+            text(move || format!("chosen:{:?}", chosen.get()))
+                .label(move || format!("chosen:{:?}", chosen.get())),
+        )
+}
+
+#[test]
+fn keyboard_skips_disabled_actions_and_restores_the_trigger_after_selection() {
+    let mut app = MenuHarness::new(&Root::new::<MenuFixture>(|| ()), 620.0, 400.0);
+    let trigger = app.labels["Actions"];
+    app.focus(trigger);
+    app.settle();
+    app.key("down");
+    assert!(app.has_menu());
+    assert_eq!(app.focused, Some(app.labels["Launch"]));
+    app.assert_menu_fully_expanded();
+    app.key("enter");
+    assert!(!app.has_menu());
+    assert_eq!(app.image_count(trigger), 1);
+    assert!(app.labels.contains_key("chosen:Some(1)"));
+    assert_eq!(app.focused, Some(trigger));
+    assert_eq!(app.accessibility[&trigger].state.expanded, Some(false));
+}
+
+#[test]
+fn commands_capture_the_original_target_until_the_next_opening() {
+    let mut app = MenuHarness::new(&Root::new::<MenuFixture>(|| ()), 620.0, 400.0);
+    app.press("Actions");
+    let original = app.labels["Launch"];
+    app.press("Change target");
+    assert_eq!(
+        app.labels["Launch"], original,
+        "open rows must not remount on target changes"
+    );
+    app.press("Launch");
+    assert!(app.labels.contains_key("chosen:Some(1)"));
+    app.press("Actions");
+    app.press("Launch");
+    assert!(app.labels.contains_key("chosen:Some(2)"));
+}
+
+#[test]
+fn escape_and_new_composition_close_the_menu_and_block_reopening() {
+    let mut app = MenuHarness::new(&Root::new::<MenuFixture>(|| ()), 620.0, 400.0);
+    app.press("Actions");
+    assert!(app.has_menu());
+    app.key("escape");
+    assert!(!app.has_menu());
+    app.press("Actions");
+    assert!(app.has_menu());
+    app.press("Block");
+    assert!(!app.has_menu());
+    app.press("Actions");
+    assert!(!app.has_menu());
+}
