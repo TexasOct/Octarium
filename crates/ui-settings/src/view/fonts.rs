@@ -90,13 +90,16 @@ fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
                                 SelectItem::new("inherit", copy.text(inherit)),
                                 SelectItem::new("custom", copy.text(T::SettingsFontEntry)),
                             ];
-                            items.extend(
-                                inventory
-                                    .get()
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .map(|name| SelectItem::new(format!("family:{name}"), name)),
-                            );
+                            inventory.with(|inventory| {
+                                items.extend(inventory.iter().flatten().map(|name| {
+                                    SelectItem::new(
+                                        format!("family:{name}"),
+                                        SharedString::from(std::sync::Arc::<str>::from(
+                                            name.as_str(),
+                                        )),
+                                    )
+                                }));
+                            });
                             items
                         })
                         .value(move || {

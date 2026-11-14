@@ -1,5 +1,7 @@
 //! Embedded Fluent resources, active-to-English fallback, and safe diagnostics.
 
+use std::sync::{Arc, OnceLock};
+
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use octarium_domain::settings::locale::SupportedLocale;
 use unic_langid::LanguageIdentifier;
@@ -15,9 +17,39 @@ const CHINESE_RESOURCE: &str = include_str!("../locales/zh-CN.ftl");
 #[cfg(test)]
 mod tests;
 
+/// Immutable parsed resources are process-wide; formatter memoizers and
+/// diagnostic/logger custody remain local to each catalog.
+struct ParsedResource {
+    resource: Arc<FluentResource>,
+    parse_error: bool,
+}
+
+impl ParsedResource {
+    fn new(ftl: &str) -> Self {
+        let (resource, parse_error) = match FluentResource::try_new(ftl.to_owned()) {
+            Ok(resource) => (resource, false),
+            Err((resource, _)) => (resource, true),
+        };
+        Self {
+            resource: Arc::new(resource),
+            parse_error,
+        }
+    }
+}
+
+fn resources() -> &'static [ParsedResource; 2] {
+    static RESOURCES: OnceLock<[ParsedResource; 2]> = OnceLock::new();
+    RESOURCES.get_or_init(|| {
+        [
+            ParsedResource::new(ENGLISH_RESOURCE),
+            ParsedResource::new(CHINESE_RESOURCE),
+        ]
+    })
+}
+
 pub struct Catalog {
-    english: FluentBundle<FluentResource>,
-    chinese: FluentBundle<FluentResource>,
+    english: FluentBundle<Arc<FluentResource>>,
+    chinese: FluentBundle<Arc<FluentResource>>,
     diagnostics: Diagnostics,
 }
 
@@ -30,8 +62,9 @@ impl Default for Catalog {
 impl Catalog {
     pub fn new() -> Self {
         let mut diagnostics = Diagnostics::default();
-        let english = load(SupportedLocale::EnUs, ENGLISH_RESOURCE, &mut diagnostics);
-        let chinese = load(SupportedLocale::ZhCn, CHINESE_RESOURCE, &mut diagnostics);
+        let [english, chinese] = resources();
+        let english = bundle(SupportedLocale::EnUs, english, &mut diagnostics);
+        let chinese = bundle(SupportedLocale::ZhCn, chinese, &mut diagnostics);
         Self {
             english,
             chinese,
@@ -90,33 +123,35 @@ impl Catalog {
     }
 }
 
+#[cfg(test)]
 fn load(
     locale: SupportedLocale,
     ftl: &str,
     diagnostics: &mut Diagnostics,
-) -> FluentBundle<FluentResource> {
+) -> FluentBundle<Arc<FluentResource>> {
+    bundle(locale, &ParsedResource::new(ftl), diagnostics)
+}
+
+fn bundle(
+    locale: SupportedLocale,
+    resource: &ParsedResource,
+    diagnostics: &mut Diagnostics,
+) -> FluentBundle<Arc<FluentResource>> {
     let langid: LanguageIdentifier = locale.tag().parse().expect("static locale tag");
     let mut bundle = FluentBundle::new(vec![langid]);
     // External values must remain byte-identical; no invisible isolation characters.
     bundle.set_use_isolating(false);
-    match FluentResource::try_new(ftl.to_owned()) {
-        Ok(resource) => {
-            if bundle.add_resource(resource).is_err() {
-                diagnostics.record(locale, "catalog", DiagnosticKind::AddResource);
-            }
-        }
-        Err((resource, _)) => {
-            diagnostics.record(locale, "catalog", DiagnosticKind::Parse);
-            if bundle.add_resource(resource).is_err() {
-                diagnostics.record(locale, "catalog", DiagnosticKind::AddResource);
-            }
-        }
+    if resource.parse_error {
+        diagnostics.record(locale, "catalog", DiagnosticKind::Parse);
+    }
+    if bundle.add_resource(resource.resource.clone()).is_err() {
+        diagnostics.record(locale, "catalog", DiagnosticKind::AddResource);
     }
     bundle
 }
 
 fn format_message(
-    bundle: &FluentBundle<FluentResource>,
+    bundle: &FluentBundle<Arc<FluentResource>>,
     id: MessageId,
     args: &FluentArgs<'_>,
     locale: SupportedLocale,

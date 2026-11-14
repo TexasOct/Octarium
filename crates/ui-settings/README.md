@@ -82,7 +82,12 @@ and owned arguments through the client's existing `octarium_i18n::I18n` catalog
 reactively. Callers that have not installed the callback use the same MessageId
 catalog in English; the client must connect its window locale authority for
 live language switching. No custom caption enum or translated fallback table
-exists.
+exists. The standalone English formatter is lazy: constructing the panel does
+not construct a fallback catalog until its callback is actually used. It captures
+the optional diagnostic logger at that first use, then retains the formatter.
+Installing the window callback before use avoids that catalog altogether. Font
+pickers borrow the shared inventory when building items; their owned item labels,
+custom drafts, search and composition state remain independent.
 
 ## Open seams
 

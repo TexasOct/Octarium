@@ -8,6 +8,79 @@ use crate::{
 };
 
 #[test]
+fn catalogs_share_parsed_messages_but_keep_diagnostics_independent() {
+    let mut first = Catalog::new();
+    let second = Catalog::new();
+    for (left, right) in [
+        (&first.english, &second.english),
+        (&first.chinese, &second.chinese),
+    ] {
+        let left = left.get_message("locale-tooltip").unwrap();
+        let right = right.get_message("locale-tooltip").unwrap();
+        assert!(std::ptr::eq(left.value().unwrap(), right.value().unwrap()));
+    }
+    first.record_timezone_fallback(SupportedLocale::EnUs);
+    assert_eq!(first.diagnostics().len(), 1);
+    assert!(second.diagnostics().is_empty());
+}
+
+#[test]
+fn threads_share_parsed_resources_without_sharing_formatters_or_diagnostics() {
+    let run = |count: u64| {
+        std::thread::spawn(move || {
+            let mut catalog = Catalog::new();
+            let pattern = catalog
+                .english
+                .get_message("locale-tooltip")
+                .unwrap()
+                .value()
+                .unwrap() as *const _ as usize;
+            let rendered = catalog.tr(
+                SupportedLocale::EnUs,
+                MessageId::SessionOperationsCount,
+                &[("count", UiValue::Unsigned(count))],
+            );
+            catalog.record_timezone_fallback(SupportedLocale::EnUs);
+            catalog.record_timezone_fallback(SupportedLocale::EnUs);
+            (pattern, rendered, catalog.diagnostics().to_vec())
+        })
+    };
+    let first = run(1);
+    let second = run(2);
+    let (first_pattern, first_text, first_diagnostics) = first.join().unwrap();
+    let (second_pattern, second_text, second_diagnostics) = second.join().unwrap();
+    assert_eq!(first_pattern, second_pattern);
+    assert_eq!(first_text, "1 operation");
+    assert_eq!(second_text, "2 operations");
+    assert_eq!(first_diagnostics, second_diagnostics);
+    assert_eq!(
+        first_diagnostics.len(),
+        1,
+        "deduplication stays catalog-local"
+    );
+    assert!(Catalog::new().diagnostics().is_empty());
+}
+
+#[test]
+fn cached_parse_failures_are_reported_to_each_catalogs_own_diagnostics() {
+    use crate::{
+        catalog::{ParsedResource, bundle},
+        diagnostics::{DiagnosticKind, Diagnostics},
+    };
+    let malformed = ParsedResource::new("invalid = {\n");
+    assert!(malformed.parse_error);
+    let mut first = Diagnostics::with_logger(None);
+    let mut second = Diagnostics::with_logger(None);
+    let _ = bundle(SupportedLocale::EnUs, &malformed, &mut first);
+    let _ = bundle(SupportedLocale::EnUs, &malformed, &mut first);
+    assert!(second.entries().is_empty());
+    let _ = bundle(SupportedLocale::EnUs, &malformed, &mut second);
+    assert_eq!(first.entries(), second.entries());
+    assert_eq!(first.entries().len(), 1);
+    assert_eq!(first.entries()[0].kind, DiagnosticKind::Parse);
+}
+
+#[test]
 fn workspace_title_and_operation_counts_use_semantic_localized_copy() {
     let mut catalog = Catalog::new();
     for (locale, title, counts) in [

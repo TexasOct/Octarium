@@ -35,6 +35,16 @@ and the [Settings preference owner](../ui-settings/README.md) resolve and supply
 client locale preferences before presentation. Fluent formatting is separate from external
 message content and runtime selection policy.
 
+## Resource ownership
+
+Shipping English and Chinese `FluentResource` values are parsed once per process
+and shared as immutable `Arc`s. Each `Catalog` still owns its bundles, formatter
+memoizers and diagnostics; each `I18n` owns its locale. The cache does not merge
+mutable formatters or window locale authorities across threads. Parse-failure
+flags are replayed into each catalog’s own diagnostics, whose logger is captured
+at catalog construction. The two shipping resources live until process exit;
+custom test resources remain isolated.
+
 ## Tests and scoped checks
 
 | Entry | What to inspect |
