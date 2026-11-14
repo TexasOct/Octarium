@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+use octarium_sync::RwLockExt;
 use syntect::{
     highlighting::{Theme, ThemeSet},
     parsing::{
@@ -66,6 +67,42 @@ impl Snapshot {
             .and_then(|scope| self.syntaxes.find_syntax_by_scope(scope))
             .unwrap_or_else(|| self.syntaxes.find_syntax_plain_text())
     }
+
+    /// The canonical language ID for this accepted grammar allocation. Does no
+    /// I/O: the path and first line come from the owning file resource.
+    pub fn detect(&self, path: &Path, first_line: &str) -> String {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("jsx"))
+        {
+            return "source.jsx".into();
+        }
+        let syntaxes = &self.syntaxes;
+        // Preserve case-sensitive upstream extensions before Syntect's
+        // case-insensitive fallback: .c/.C and .m/.M name different languages.
+        // Search backwards so accepted external definitions retain precedence.
+        let by_extension = |extension: &str| {
+            syntaxes
+                .syntaxes()
+                .iter()
+                .rev()
+                .find(|syntax| syntax.file_extensions.iter().any(|ext| ext == extension))
+                .or_else(|| syntaxes.find_syntax_by_extension(extension))
+        };
+        let syntax = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(by_extension)
+            .or_else(|| {
+                path.extension()
+                    .and_then(|extension| extension.to_str())
+                    .and_then(by_extension)
+            })
+            .or_else(|| syntaxes.find_syntax_by_first_line(first_line))
+            .unwrap_or_else(|| syntaxes.find_syntax_plain_text());
+        syntax.scope.to_string()
+    }
     pub fn theme(&self, dark: bool, selected: Option<&str>) -> (Arc<Theme>, Option<String>) {
         let fallback = if dark {
             bundled::DARK_THEME
@@ -123,15 +160,11 @@ impl ResourceRegistry {
     }
 
     pub fn snapshot(&self) -> Arc<Snapshot> {
-        self.0
-            .read()
-            .expect("resource registry lock")
-            .snapshot
-            .clone()
+        self.0.read_or_recover().snapshot.clone()
     }
 
     pub fn status(&self) -> ResourceStatus {
-        let state = self.0.read().expect("resource registry lock");
+        let state = self.0.read_or_recover();
         ResourceStatus {
             syntax_revision: state.snapshot.syntax_revision,
             theme_revision: state.snapshot.theme_revision,
@@ -188,53 +221,13 @@ impl ResourceRegistry {
             .collect()
     }
 
-    /// The preview uses the same selected/fallback palette as retained editors.
-    pub fn theme_background(
-        &self,
-        dark: bool,
-        selected: Option<&str>,
-    ) -> Option<syntect::highlighting::Color> {
-        self.snapshot().theme(dark, selected).0.settings.background
-    }
-
     /// Does no I/O. The path is supplied by the existing canonical file owner.
     pub fn detect(&self, path: &Path, first_line: &str) -> String {
-        if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("jsx"))
-        {
-            return "source.jsx".into();
-        }
-        let snapshot = self.snapshot();
-        let syntaxes = &snapshot.syntaxes;
-        // Preserve case-sensitive upstream extensions before Syntect's
-        // case-insensitive fallback: .c/.C and .m/.M name different languages.
-        // Search backwards so accepted external definitions retain precedence.
-        let by_extension = |extension: &str| {
-            syntaxes
-                .syntaxes()
-                .iter()
-                .rev()
-                .find(|syntax| syntax.file_extensions.iter().any(|ext| ext == extension))
-                .or_else(|| syntaxes.find_syntax_by_extension(extension))
-        };
-        let syntax = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(by_extension)
-            .or_else(|| {
-                path.extension()
-                    .and_then(|extension| extension.to_str())
-                    .and_then(by_extension)
-            })
-            .or_else(|| syntaxes.find_syntax_by_first_line(first_line))
-            .unwrap_or_else(|| syntaxes.find_syntax_plain_text());
-        syntax.scope.to_string()
+        self.snapshot().detect(path, first_line)
     }
 
     pub fn prepare_reload(&self, directory: &Path, force: bool) -> ReloadCandidate {
-        let state = self.0.read().expect("resource registry lock");
+        let state = self.0.read_or_recover();
         let base = (
             state.snapshot.syntax_revision,
             state.snapshot.theme_revision,
@@ -285,7 +278,7 @@ impl ResourceRegistry {
     /// Reject candidates prepared against replaced resources. Each resource kind
     /// adopts independently; an invalid syntax cannot suppress a valid theme.
     pub fn accept(&self, candidate: ReloadCandidate) -> bool {
-        let mut state = self.0.write().expect("resource registry lock");
+        let mut state = self.0.write_or_recover();
         let old = state.snapshot.clone();
         if candidate.base != (old.syntax_revision, old.theme_revision) {
             return false;
