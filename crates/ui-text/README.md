@@ -1,7 +1,7 @@
 # ui-text — original-source text on NSH
 
 `octarium-ui-text` retains immutable source requests and prepares selectable native
-rich text. It inherits crates.io `nsh-core` and `nsh-base` `0.5.0` from the root
+rich text. It inherits crates.io `nsh-core` and `nsh-base` `0.5.1` from the root
 `[workspace.dependencies]`, sharing one dependency source with the client.
 Base's `highlight` feature supplies native syntax highlighting. There is no GPUI feature, compatibility renderer or
 plain-text replacement for Markdown.
@@ -25,6 +25,7 @@ TextDocument::new_fragment(key: impl Into<String>, source: SharedString, context
 TextDocument::key(&self) -> &str
 TextDocument::source(&self) -> &SharedString
 TextDocument::same_document(&self, other: &Self) -> bool
+TextDocument::has_terminal_controls(&self) -> bool
 TextDocument::copy_source(&self) // exact source; call from an NSH event/owner
 TextDocument::render_plain(&self) -> nsh_core::element::AnyElement
 TextDocument::render_terminal(&self) -> nsh_core::element::AnyElement
@@ -43,7 +44,12 @@ markdown::prepare(source: SharedString) -> markdown::PreparedMarkdown
 
 Retain `TextDocument` in caller-prepared payloads. Clones share `Rc` identity,
 source, and lazy ANSI/Markdown preparation. A new request remains a distinct
-identity even with equal key/source. The mounted NSH leaf owns selection; source
+identity even with equal key/source. `has_terminal_controls` uses the same lazy
+terminal projection as rendering, caching both positive and negative results;
+routing a retained document need not scan its source again. NSH 0.5.1 supports
+`SharedString::from(Arc<str>)`, so callers with immutable Arc-backed source need
+not allocate an intermediate String. None of this shares mounted selection or
+creates a global request cache. The mounted NSH leaf owns selection; source
 updates create a new immutable request. No transcript matching algorithm lives
 here. Native roots are keyed by the caller's document key; the caller still owns
 row identity and reactive replacement when payloads change. `native::reading`

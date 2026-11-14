@@ -65,6 +65,11 @@ impl TextDocument {
     pub fn copy_source(&self) {
         set_clipboard(self.0.source.to_string());
     }
+    /// Whether the safe terminal projection is needed. Shares the same lazy
+    /// preparation as rendering; callers need not rescan the source to route it.
+    pub fn has_terminal_controls(&self) -> bool {
+        self.terminal_projection().is_some()
+    }
     pub(crate) fn terminal_projection(&self) -> Option<&ansi::Projection> {
         self.0
             .terminal
