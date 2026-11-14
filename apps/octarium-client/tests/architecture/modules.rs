@@ -1,0 +1,266 @@
+use std::path::Path;
+
+use super::{
+    UI_CRATES,
+    scanner::{
+        code_only, has_sequence, is_test_module_file, masked_source, member_source,
+        production_rust_files, rust_files, source, tokens,
+    },
+};
+
+fn exposes_open_app(words: &[String]) -> bool {
+    exposes_public_entry(words, "open_app")
+}
+
+fn exposes_public_entry(words: &[String], name: &str) -> bool {
+    if has_sequence(words, &["pub", "fn", name]) {
+        return true;
+    }
+    words.windows(2).enumerate().any(|(index, window)| {
+        if window[0] != "pub" || window[1] != "use" {
+            return false;
+        }
+        let statement = &words[index + 2..];
+        let Some(end) = statement.iter().position(|word| word == ";") else {
+            return false;
+        };
+        statement[..end].iter().enumerate().any(|(index, word)| {
+            word == name && [";", ",", "}"].contains(&statement[index + 1].as_str())
+        })
+    })
+}
+
+// Implementation includes are forbidden. The scoped performance fixture and
+// the syntax crate's exact build-generated resource table are data exceptions.
+// More complex cfg expressions and out-of-line test modules need explicit review.
+fn production_include_free(input: &str) -> bool {
+    production_include_free_in(input, false)
+}
+
+fn production_include_free_in(input: &str, syntax_resource_owner: bool) -> bool {
+    let words = tokens(input);
+    let code = code_only(input);
+    let identifier_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut include_offsets = code.match_indices("include").filter_map(|(offset, _)| {
+        let before = offset.checked_sub(1).map(|i| code.as_bytes()[i]);
+        let after = code.as_bytes().get(offset + "include".len()).copied();
+        (!before.is_some_and(identifier_byte) && !after.is_some_and(identifier_byte))
+            .then_some(offset)
+    });
+    let mut test_scopes = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        if word == "{" {
+            let starts_test_module = index >= 9
+                && has_sequence(
+                    &words[index - 9..index - 2],
+                    &["#", "[", "cfg", "(", "test", ")", "]"],
+                )
+                && words[index - 2] == "mod";
+            test_scopes.push(starts_test_module || test_scopes.last().copied().unwrap_or(false));
+        } else if word == "}" {
+            test_scopes.pop();
+        } else if word == "include" {
+            let offset = include_offsets.next().expect("include token offset");
+            if words.get(index + 1).is_some_and(|next| next == "!") {
+                let end = code[offset..].find(';').map(|end| offset + end);
+                let allowed = end.is_some_and(|end| {
+                    let invocation = &input[offset..end];
+                    (test_scopes.last().copied().unwrap_or(false)
+                        && is_performance_fixture_include(invocation))
+                        || (syntax_resource_owner
+                            && is_generated_include(invocation, "OUT_DIR", "/bundled_syntax.rs"))
+                });
+                if !allowed {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn is_performance_fixture_include(invocation: &str) -> bool {
+    is_generated_include(
+        invocation,
+        "CARGO_MANIFEST_DIR",
+        "/tests/fixtures/session_performance_fixture.rs",
+    )
+}
+
+fn is_generated_include(invocation: &str, environment: &str, filename: &str) -> bool {
+    let comments_removed = masked_source(invocation, false);
+    let pieces: Vec<_> = comments_removed.split('"').collect();
+    let mut words = tokens(invocation);
+    words.retain(|word| word != ",");
+    pieces.len() == 5
+        && pieces[1] == environment
+        && pieces[3] == filename
+        && words == tokens("include!(concat!(env!()))")
+}
+
+// A module's name equals its file name, so production code declares `mod foo;`
+// beside `foo.rs`. `#[path]` remaps that identity and is reserved for test
+// modules (`#[cfg(test)]`, `tests/`, `*/tests.rs`).
+fn path_registrations_without_test_gate(input: &str) -> Vec<String> {
+    let code = masked_source(input, false);
+    let lines: Vec<&str> = code.lines().collect();
+    let mut ungated = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("#[path") {
+            continue;
+        }
+        let gated = lines[..index]
+            .iter()
+            .rev()
+            .map(|line| line.trim())
+            .take_while(|line| line.starts_with("#["))
+            .any(|line| line.contains("cfg(test)"));
+        if !gated {
+            ungated.push(format!("{}: {trimmed}", index + 1));
+        }
+    }
+    ungated
+}
+
+#[test]
+fn production_modules_are_declared_by_matching_file_names() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let files = production_rust_files(&workspace);
+    assert!(
+        files.len() > 100,
+        "expected production sources under crates/*/src and apps/*/src, found {}",
+        files.len()
+    );
+    let violations: Vec<String> = files
+        .iter()
+        .flat_map(|file| {
+            path_registrations_without_test_gate(&source(file))
+                .into_iter()
+                .map(move |line| format!("{}:{line}", file.display()))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "`#[path]` is reserved for test-only modules; move the file to match its module name instead:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn path_registration_guard_separates_production_from_test_modules() {
+    assert_eq!(
+        path_registrations_without_test_gate("#[path = \"owner.rs\"]\nmod stream_owner;"),
+        vec!["1: #[path = \"owner.rs\"]".to_string()]
+    );
+    assert!(
+        path_registrations_without_test_gate(
+            "#[cfg(test)]\n#[path = \"references/tests.rs\"]\nmod tests;"
+        )
+        .is_empty()
+    );
+    assert!(
+        path_registrations_without_test_gate("// #[path = \"owner.rs\"]\nmod owner;").is_empty()
+    );
+    assert_eq!(
+        path_registrations_without_test_gate(
+            "mod a;\n#[cfg(not(test))]\n#[path = \"b/c.rs\"]\nmod c;"
+        )
+        .len(),
+        1
+    );
+    assert!(
+        production_rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+            .iter()
+            .all(|path| !is_test_module_file(path))
+    );
+}
+
+#[test]
+fn production_include_guard_allows_only_the_scoped_performance_fixture() {
+    assert!(!production_include_free("include!(\"implementation.rs\");"));
+    assert!(!production_include_free(
+        "#[cfg(test)] mod tests {} include!(\"implementation.rs\");"
+    ));
+    assert!(production_include_free(
+        "#[cfg(test)] mod tests { include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/tests/fixtures/session_performance_fixture.rs\")); }"
+    ));
+    assert!(!production_include_free(
+        "#[cfg(test)] mod tests { include!(\"shard.rs\"); }"
+    ));
+    assert!(!production_include_free(
+        "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/tests/fixtures/session_performance_fixture.rs\"));"
+    ));
+    assert!(!production_include_free(
+        "#[cfg(test)] mod tests { include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/tests/fixtures/session_performance_fixture.rs\", \"extra.rs\")); }"
+    ));
+    assert!(!production_include_free(
+        "#[cfg(test)] mod tests { include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/tests/fixtures/session_performance_fixture.rs\")); } mod app { include!(\"shard.rs\"); }"
+    ));
+    assert!(production_include_free(
+        "// include!(\"implementation.rs\");\nmod app;"
+    ));
+    assert!(production_include_free(
+        "#[cfg (test)] mod tests { include /* fixture */ ! ( concat! ( env! (\"CARGO_MANIFEST_DIR\"),\n\"/tests/fixtures/session_performance_fixture.rs\", ) ); }"
+    ));
+}
+
+#[test]
+fn generated_syntax_table_exception_does_not_admit_implementation_shards() {
+    let manifest = "include!(concat!(env!(\"OUT_DIR\"), \"/bundled_syntax.rs\"));";
+    assert!(!production_include_free(manifest));
+    assert!(production_include_free_in(manifest, true));
+    for input in [
+        "include!(\"implementation.rs\");",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/implementation.rs\"));",
+        "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/bundled_syntax.rs\"));",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/bundled_syntax.rs\", \"/extra.rs\"));",
+    ] {
+        assert!(!production_include_free_in(input, true), "{input}");
+    }
+    assert!(!production_include_free_in(
+        &format!("{manifest}\ninclude!(\"implementation.rs\");"),
+        true
+    ));
+}
+
+#[test]
+fn public_open_app_guard_requires_a_public_entry() {
+    assert!(exposes_open_app(&tokens("pub fn open_app() {}")));
+    assert!(exposes_open_app(&tokens("pub use launch::open_app;")));
+    assert!(exposes_open_app(&tokens(
+        "pub use launch::start as open_app;"
+    )));
+    assert!(exposes_open_app(&tokens(
+        "pub /* entry point */ use launch::{open_app, Other};"
+    )));
+    assert!(exposes_open_app(&tokens(
+        "pub use launch::{start as open_app, Other};"
+    )));
+    assert!(!exposes_open_app(&tokens("fn open_app() {}")));
+    assert!(!exposes_open_app(&tokens("pub(crate) fn open_app() {}")));
+    assert!(!exposes_open_app(&tokens(
+        "pub use launch::open_app as start;"
+    )));
+    assert!(!exposes_open_app(&tokens("// pub fn open_app() {}")));
+    assert!(!exposes_open_app(&tokens("pub use open_app::Other;")));
+    assert!(!exposes_open_app(&tokens("pub use launch::open_app")));
+    assert!(!exposes_open_app(&tokens(
+        "pub(crate) use launch::open_app;"
+    )));
+}
+
+#[test]
+fn ui_uses_modules_without_implementation_includes() {
+    let syntax_resource_owner = member_source("octarium-ui-syntax", "bundled.rs");
+    for file in UI_CRATES
+        .iter()
+        .flat_map(|owner| rust_files(&member_source(owner, "")))
+    {
+        assert!(
+            production_include_free_in(&source(&file), file == syntax_resource_owner),
+            "{} must use Rust modules, not include! implementation shards",
+            file.display()
+        );
+    }
+}

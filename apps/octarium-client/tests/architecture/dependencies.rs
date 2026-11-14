@@ -1,0 +1,443 @@
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use super::{
+    RETIRED_UI_CRATES,
+    scanner::{
+        has_sequence, is_test_module_file, member_dir, member_source, rust_files, source, tokens,
+    },
+};
+
+fn service_dependencies_are_ui_neutral(input: &str) -> bool {
+    let words = tokens(input);
+    if words.iter().any(|word| {
+        [
+            "gpui",
+            "gpui_kit",
+            "gpui_component",
+            "gpui_base",
+            "gpui_pre",
+        ]
+        .contains(&word.as_str())
+    }) || has_sequence(&words, &["ui", ":", ":"])
+        || has_sequence(&words, &["mod", "ui"])
+    {
+        return false;
+    }
+    // Grouped and aliased imports can refer to UI without an `ui::` path.
+    !words.iter().enumerate().any(|(index, word)| {
+        word == "use"
+            && words[index + 1..]
+                .iter()
+                .take_while(|word| word.as_str() != ";")
+                .any(|word| word == "ui")
+    })
+}
+
+fn app_owns_wire_adaptation(input: &str) -> bool {
+    let words = tokens(input);
+    words.iter().any(|word| word == "octarium_wire")
+        || ["to_api", "from_api", "bootstrap"]
+            .iter()
+            .any(|method| has_sequence(&words, &[".", method, "("]))
+}
+
+#[test]
+fn app_wire_guard_rejects_raw_control_adaptation() {
+    for input in [
+        "control.registry()?.to_api()",
+        "control.bootstrap().service.to_api()",
+        "let bootstrap = control.bootstrap();",
+        "octarium_wire::WireWorkspaceDefinition::from(definition)",
+    ] {
+        assert!(app_owns_wire_adaptation(input), "guard missed {input}");
+    }
+    for input in [
+        "control.registry_snapshot()?",
+        "control.daemon_service_id()?",
+        "model.registry(&service.backend, &registry)",
+        "// control.bootstrap().service.to_api()",
+    ] {
+        assert!(!app_owns_wire_adaptation(input), "guard refused {input}");
+    }
+}
+
+#[test]
+fn app_coordination_uses_typed_ipc_without_owning_wire_adapters() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = rust_files(&root.join("nsh/runtime"));
+    paths.push(root.join("nsh/runtime.rs"));
+    paths.push(root.join("preferences.rs"));
+    for path in paths.into_iter().filter(|path| !is_test_module_file(path)) {
+        assert!(
+            !app_owns_wire_adaptation(&source(&path)),
+            "{} must use typed IPC contracts, not adapt Wire values",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn ipc_does_not_own_app_preference_documents_or_native_runtime() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = rust_files(&root.join("ipc"));
+    paths.push(root.join("ipc.rs"));
+    for path in paths.into_iter().filter(|path| {
+        !is_test_module_file(path) && path.file_name().is_none_or(|name| name != "fixtures.rs")
+    }) {
+        let words = tokens(&source(&path));
+        for forbidden in ["ClientPreferenceStore", "ClientStateV4", "nsh", "nsh_core"] {
+            assert!(
+                !words.iter().any(|word| word == forbidden),
+                "{} must not own App bootstrap or native runtime ({forbidden})",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn service_dependency_guard_checks_paths_and_imports_without_matching_prose() {
+    for input in [
+        "use gpui_kit::component::dock::DockAreaState;",
+        "use gpui_kit as kit;",
+        "type State = gpui_component::dock::PanelState;",
+        "use gpui_base::dock::PanelInfo;",
+        "use gpui_pre::Pixels;",
+        "use crate::ui::workspace::snapshot;",
+        "use crate::{domain, ui as views};",
+        "use super::super::{ui, domain};",
+        "fn capture() { crate::ui::capture(); }",
+        "mod ui;",
+    ] {
+        assert!(
+            !service_dependencies_are_ui_neutral(input),
+            "must reject UI dependency: {input}"
+        );
+    }
+    assert!(service_dependencies_are_ui_neutral(
+        "// GPUI bridge lives in gpui_kit and crate::ui.\nuse serde::{Deserialize, Serialize};\nlet label = \"gpui_kit::PanelState\";\nstruct UiStateV3 { dock: DockSnapshot }"
+    ));
+}
+
+#[test]
+fn workspace_and_persistence_contracts_have_no_ui_dependencies() {
+    for owner in ["workspaces", "persistence"] {
+        let directory = member_source("octarium-store", owner);
+        assert!(directory.is_dir(), "{} must exist", directory.display());
+        for file in rust_files(&directory) {
+            assert!(
+                service_dependencies_are_ui_neutral(&source(&file)),
+                "{} must use neutral snapshot data; GPUI adapters belong under ui",
+                file.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn retired_flat_ui_package_is_gone() {
+    // The legacy `octarium-ui` package was a re-export facade plus three
+    // capability owners. Each capability now lives with its real owner, so a
+    // reintroduced facade crate, dependency edge or feature gate is a
+    // regression rather than a build convenience.
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let legacy = workspace.join("crates/ui");
+    assert!(
+        !legacy.exists(),
+        "{} must stay retired; edit the owning crate instead",
+        legacy.display()
+    );
+    let root = fs::read_to_string(workspace.join("Cargo.toml")).unwrap();
+    assert!(
+        !root.lines().any(declares_flat_ui_package),
+        "the root workspace must not declare the retired octarium-ui package"
+    );
+    let mut manifests: Vec<PathBuf> = Vec::new();
+    for group in ["apps", "crates"] {
+        for entry in fs::read_dir(workspace.join(group)).unwrap().flatten() {
+            let manifest = entry.path().join("Cargo.toml");
+            if manifest.is_file() {
+                manifests.push(manifest);
+            }
+        }
+    }
+    assert!(!manifests.is_empty(), "workspace members must be readable");
+    for manifest in manifests {
+        let text = fs::read_to_string(&manifest).unwrap();
+        assert!(
+            !text.lines().any(declares_flat_ui_package),
+            "{} must not depend on the retired octarium-ui package",
+            manifest.display()
+        );
+        assert!(
+            !text
+                .split(|c: char| c.is_whitespace() || "[]\"',=(){}".contains(c))
+                .any(|token| token == "dep:octarium-ui"),
+            "{} must not gate a feature on the retired octarium-ui package",
+            manifest.display()
+        );
+    }
+}
+
+fn declares_flat_ui_package(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("octarium-ui")
+        .is_some_and(|rest| rest.starts_with(" =") || rest.starts_with(".workspace"))
+}
+
+// This is a declaration check, not a Cargo resolver. Keep it fail-closed for
+// aliases and multiline values: a manifest syntax expansion needs an explicit
+// test update, rather than silently hiding a new dependency edge.
+fn production_dependencies(manifest: &str) -> BTreeSet<String> {
+    let mut section = "";
+    let mut dependencies = BTreeSet::new();
+    for line in manifest.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            section = line.trim_start_matches('[').trim_end_matches(']');
+            assert!(
+                !section.contains("dependencies."),
+                "dependency subtables need reviewed parsing: {section}"
+            );
+            continue;
+        }
+        let production = section == "dependencies"
+            || section == "build-dependencies"
+            || section.ends_with(".dependencies")
+            || section.ends_with(".build-dependencies");
+        if !production {
+            continue;
+        }
+        let (key, value) = line.split_once('=').expect("dependency declaration");
+        assert!(
+            !value.contains("package") && !value.trim_end().ends_with(['{', ',']),
+            "aliased/multiline dependency needs reviewed parsing: {line}"
+        );
+        dependencies.insert(
+            key.trim()
+                .trim_matches('"')
+                .split('.')
+                .next()
+                .unwrap()
+                .into(),
+        );
+    }
+    dependencies
+}
+
+#[test]
+fn shared_production_paths_cannot_point_back_to_features() {
+    // Shared layers and the session owner may not acquire reverse or unreviewed
+    // production edges. Dev-only backend fixtures intentionally stay outside.
+    let owners: &[(&str, &[&str])] = &[
+        (
+            "octarium-ui-theme",
+            &["nsh-base", "nsh-core", "octarium-domain"],
+        ),
+        ("octarium-domain", &["serde", "serde_json"]),
+        // `nsh-base` only adapts the editor highlighter; `octarium-sync`
+        // supplies neutral lock-poison recovery for accepted registry snapshots.
+        (
+            "octarium-ui-syntax",
+            &["nsh-base", "octarium-sync", "syntect"],
+        ),
+        // Files owns tree/editor/Git and their views; Remote/Wire encoding stays
+        // in the client's IPC adapters. Sync supplies neutral lock-poison recovery
+        // for actor snapshots, jobs and request receipts.
+        (
+            "octarium-ui-files",
+            &[
+                "nsh-base",
+                "nsh-core",
+                "octarium-api",
+                "octarium-domain",
+                "octarium-i18n",
+                "octarium-store",
+                "octarium-sync",
+                "octarium-ui-syntax",
+                "octarium-ui-text",
+                "octarium-ui-theme",
+            ],
+        ),
+        // Terminal observes daemon PTYs through its own `pty` seam; Wire stays in
+        // the client's IPC adapter. NSH/AppKit edges are macOS-only, for `view`.
+        (
+            "octarium-ui-terminal",
+            &[
+                "alacritty_terminal",
+                "octarium-api",
+                "octarium-domain",
+                "octarium-logging",
+                // Runtime/readiness/mailbox locks share neutral recovery.
+                "octarium-sync",
+                "nsh-core",
+                "nsh-platform-macos",
+                "objc2",
+                "octarium-ui-theme",
+                "serde",
+                "serde_json",
+            ],
+        ),
+        // Settings uses API workspace identities to write through the store's
+        // one coordinator; it never reaches a daemon, wire or the client.
+        (
+            "octarium-ui-settings",
+            &[
+                "nsh-base",
+                "nsh-core",
+                "octarium-api",
+                "octarium-domain",
+                "octarium-i18n",
+                "octarium-store",
+                "octarium-ui-theme",
+            ],
+        ),
+        (
+            "octarium-ui-sessions",
+            &[
+                // Attachment worker: original image wire/clipboard encoding and
+                // PNG encoding of admitted pixels, not a second decoder policy.
+                "base64",
+                "image",
+                // Unix-only O_NOFOLLOW/O_NONBLOCK for race-safe local imports.
+                "libc",
+                "nsh-core",
+                "octarium-api",
+                "octarium-domain",
+                // Draft/acknowledgment queues share neutral recovery.
+                "octarium-sync",
+                "octarium-ui-message",
+                "octarium-ui-subagents",
+                // Shared bounded image admission, resident leases and preview;
+                // ui-text has no reverse Sessions dependency.
+                "octarium-ui-text",
+                "serde",
+                // Worker-owned UTF-8 attachment framing, also native protocol values.
+                "serde_json",
+                // macOS-only, for the composer host and views.
+                "nsh-base",
+                "nsh-platform-macos",
+                "octarium-i18n",
+                "octarium-ui-theme",
+            ],
+        ),
+        // Subagents emits exact intents; it never reaches back into Sessions.
+        (
+            "octarium-ui-subagents",
+            &[
+                "nsh-base",
+                "nsh-core",
+                "octarium-api",
+                "octarium-domain",
+                "octarium-i18n",
+                "octarium-ui-message",
+                "octarium-ui-theme",
+                "serde_json",
+            ],
+        ),
+        (
+            "octarium-ui-message",
+            &[
+                "base64",
+                "markdown",
+                "nsh-base",
+                "nsh-core",
+                "octarium-api",
+                "octarium-domain",
+                "octarium-i18n",
+                "octarium-ui-text",
+                "octarium-ui-theme",
+                "serde_json",
+            ],
+        ),
+    ];
+    for (owner, allowed) in owners {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates")
+            .join(member_dir(owner))
+            .join("Cargo.toml");
+        let manifest = fs::read_to_string(&path).unwrap();
+        let declared = production_dependencies(&manifest);
+        let allowed: BTreeSet<_> = allowed.iter().map(|name| name.to_string()).collect();
+        assert!(
+            declared.is_subset(&allowed),
+            "{} introduces a reverse or unreviewed production edge: {:?}",
+            path.display(),
+            declared.difference(&allowed).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn declaration_guard_includes_target_and_build_edges_but_excludes_dev_fixtures() {
+    let declarations = production_dependencies(
+        r#"
+[dependencies]
+octarium-ui.workspace = true
+[build-dependencies]
+octarium-domain.workspace = true
+[target.'cfg(unix)'.dependencies]
+octarium-ui-sessions.workspace = true
+[target.'cfg(windows)'.build-dependencies]
+octarium-ui-files.workspace = true
+[dev-dependencies]
+octarium-host.workspace = true
+[target.'cfg(unix)'.dev-dependencies]
+octarium-ui-terminal.workspace = true
+"#,
+    );
+    assert_eq!(
+        declarations,
+        BTreeSet::from([
+            "octarium-ui".into(),
+            "octarium-domain".into(),
+            "octarium-ui-sessions".into(),
+            "octarium-ui-files".into(),
+        ])
+    );
+    for hidden in [
+        "[dependencies]\nshared = { package = \"octarium-ui-sessions\", version = \"*\" }",
+        "[dependencies.shared]\npackage = \"octarium-ui-sessions\"",
+        "[dependencies]\nshared = {\npackage = \"octarium-ui-sessions\"\n}",
+    ] {
+        assert!(std::panic::catch_unwind(|| production_dependencies(hidden)).is_err());
+    }
+}
+
+#[test]
+fn retired_shallow_ui_crates_stay_gone() {
+    // App selection, shell layout and navigation values live with the client;
+    // shared NSH recipes live in ui-theme. A revived crate is a second owner.
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for retired in RETIRED_UI_CRATES {
+        let dir = workspace.join("crates").join(member_dir(retired));
+        assert!(!dir.exists(), "{} must stay retired", dir.display());
+    }
+    let mut manifests = vec![workspace.join("Cargo.toml")];
+    for group in ["apps", "crates"] {
+        for entry in fs::read_dir(workspace.join(group)).unwrap().flatten() {
+            let manifest = entry.path().join("Cargo.toml");
+            if manifest.is_file() {
+                manifests.push(manifest);
+            }
+        }
+    }
+    for manifest in manifests {
+        let text = fs::read_to_string(&manifest).unwrap();
+        for retired in RETIRED_UI_CRATES {
+            assert!(
+                !text
+                    .split(|c: char| c.is_whitespace() || "[]\"',=(){}:.".contains(c))
+                    .any(|token| token == *retired),
+                "{} must not reference retired {retired}",
+                manifest.display()
+            );
+        }
+    }
+}
