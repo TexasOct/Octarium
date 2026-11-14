@@ -112,8 +112,21 @@ pub fn encode<T: Serialize>(
     value: &T,
     limits: &Limits,
 ) -> Result<Vec<u8>, CodecError> {
-    let payload = serialize(value)?;
-    encode_payload(kind, channel, &payload, limits)
+    // Serialize behind the header instead of retaining a JSON buffer while
+    // copying it into a second allocation for the complete frame.
+    let mut frame = Vec::with_capacity(HEADER_BYTES + 128);
+    frame.resize(HEADER_BYTES, 0);
+    serde_json::to_writer(&mut frame, value).map_err(CodecError::Encode)?;
+    let payload_length = frame.len() - HEADER_BYTES;
+    let length = u32::try_from(payload_length).map_err(|_| CodecError::PayloadTooLong {
+        length: payload_length,
+    })?;
+    let header = FrameHeader::new(kind, channel, length);
+    header.check_length(limits)?;
+    frame[..HEADER_BYTES].copy_from_slice(&header.encode());
+    // Writer queues budget frame lengths. Do not retain geometric growth's
+    // spare capacity outside that budget while a slow peer holds the frame.
+    Ok(frame.into_boxed_slice().into_vec())
 }
 
 /// Serialize a payload without framing it.

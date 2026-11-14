@@ -3,14 +3,15 @@ use std::time::Instant;
 use octarium_protocol::{
     CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChannelId, ChunkAssembler, ChunkError, ChunkFrame,
     ChunkTarget, Epoch, FrameKind, Limits, MAX_CHUNKED_BYTES, RequestId, decode_payload,
-    deserialize, encode, negotiate, split,
+    deserialize, encode, negotiate, split_borrowed,
 };
 
 #[test]
 fn session_sized_objects_round_trip_without_raising_frame_limits() {
-    // The reported daemon snapshot was 35,511,094 serialized bytes. Exercise
-    // uploads, terminal results and subscription events through real frames.
-    let bytes = vec![b'x'; 35_511_094];
+    // The workspace that failed to open returned 67,586,235 serialized bytes,
+    // just beyond the former 64 MiB object ceiling. Exercise uploads, results
+    // and subscription events without retaining an owned copy of every chunk.
+    let bytes = vec![b'x'; 67_586_235];
     let limits = Limits::default();
     assert_eq!(limits.max_control_frame, 1 << 20);
     assert_eq!(limits.max_bulk_frame, 16 << 20);
@@ -20,7 +21,7 @@ fn session_sized_objects_round_trip_without_raising_frame_limits() {
         ChunkTarget::Result(request),
         ChunkTarget::Event(1),
     ] {
-        let chunks = split(target.clone(), 1, &bytes)
+        let chunks = split_borrowed(&target, 1, &bytes)
             .expect("a session snapshot larger than one bulk frame must still be chunkable");
         let mut assembler = ChunkAssembler::for_connection(4, CHUNK_REASSEMBLY_TIMEOUT, &limits);
         let mut completed = None;
@@ -37,6 +38,29 @@ fn session_sized_objects_round_trip_without_raising_frame_limits() {
         let completed = completed.expect("the complete session-sized object");
         assert_eq!(completed.target, target);
         assert_eq!(completed.bytes, bytes);
+    }
+}
+
+#[test]
+fn a_lower_offer_preserves_the_former_64_mib_ceiling_in_both_directions() {
+    let lower = Limits {
+        max_chunked_bytes: 64 << 20,
+        ..Limits::default()
+    };
+    for (client, server) in [(lower, Limits::default()), (Limits::default(), lower)] {
+        let agreed = negotiate(client, server).expect("negotiate the lower ceiling");
+        assert_eq!(agreed.max_chunked_bytes, 64 << 20);
+        assert_eq!(agreed.max_control_frame, 1 << 20);
+        assert_eq!(agreed.max_bulk_frame, 16 << 20);
+        let mut assembler = ChunkAssembler::for_connection(1, CHUNK_REASSEMBLY_TIMEOUT, &agreed);
+        assert_eq!(
+            assembler.push(first_chunk(1, 67_586_235), Instant::now()),
+            Err(ChunkError::Oversized {
+                total_bytes: 67_586_235,
+                limit: 64 << 20,
+            })
+        );
+        assert!(assembler.push(first_chunk(2, 1), Instant::now()).is_ok());
     }
 }
 
@@ -79,6 +103,20 @@ fn first_chunk(subscription: u64, total_bytes: u64) -> ChunkFrame {
 }
 
 #[test]
+fn objects_above_the_new_ceiling_are_rejected_before_reserving_memory() {
+    let mut assembler =
+        ChunkAssembler::for_connection(1, CHUNK_REASSEMBLY_TIMEOUT, &Limits::default());
+    assert_eq!(
+        assembler.push(first_chunk(1, MAX_CHUNKED_BYTES + 1), Instant::now()),
+        Err(ChunkError::Oversized {
+            total_bytes: MAX_CHUNKED_BYTES + 1,
+            limit: MAX_CHUNKED_BYTES,
+        })
+    );
+    assert!(assembler.push(first_chunk(2, 1), Instant::now()).is_ok());
+}
+
+#[test]
 fn aggregate_reservations_remain_bounded_for_large_objects() {
     let now = Instant::now();
     let mut assembler =
@@ -90,10 +128,18 @@ fn aggregate_reservations_remain_bounded_for_large_objects() {
             .expect("one maximum object")
             .is_none()
     );
+    // The production aggregate budget must stay at 96 MiB even though one
+    // object can now reserve 80 MiB of it.
+    let remaining = 96 * 1024 * 1024 - MAX_CHUNKED_BYTES;
     assert_eq!(
-        assembler.push(first_chunk(2, MAX_CHUNKED_BYTES), now),
+        assembler.push(first_chunk(2, remaining + 1), now),
         Err(ChunkError::Memory)
     );
+    assert!(
+        assembler.push(first_chunk(2, remaining), now).is_ok(),
+        "interleaved objects can fill, but not exceed, the aggregate budget"
+    );
+    assert!(assembler.discard_target(&ChunkTarget::Event(2)));
     assert_eq!(
         assembler.push(full, now),
         Err(ChunkError::OutOfOrder {

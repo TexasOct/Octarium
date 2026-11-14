@@ -28,8 +28,8 @@ mod wire_schema;
 
 pub use backend::{BackendInfo, Capabilities, LifetimePolicy, OPERATION_BACKEND_INFO};
 pub use chunk::{
-    CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkError, ChunkFrame, ChunkTarget,
-    MAX_CHUNKED_BYTES, Reassembled, split, validate_frame,
+    CHUNK_BYTES, CHUNK_REASSEMBLY_TIMEOUT, ChunkAssembler, ChunkError, ChunkFrame, ChunkFrameRef,
+    ChunkTarget, MAX_CHUNKED_BYTES, Reassembled, split, split_borrowed, validate_frame,
 };
 pub use codec::{
     CodecError, decode, decode_payload, deserialize, encode, encode_payload, serialize,

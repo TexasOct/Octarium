@@ -19,7 +19,9 @@ pub const CHUNK_BYTES: usize = 64 * 1024;
 
 /// Largest object this build will fragment or reassemble. This is independent
 /// of the per-frame bound: a session snapshot may span many bulk-sized frames.
-pub const MAX_CHUNKED_BYTES: u64 = 64 * 1024 * 1024;
+/// Workspace snapshots can exceed 64 MiB; leave 16 MiB of the unchanged
+/// aggregate reservation budget available for other interleaved objects.
+pub const MAX_CHUNKED_BYTES: u64 = 80 * 1024 * 1024;
 
 /// Most fragments one transfer may contain. `split` stays well below this.
 pub const MAX_CHUNKS: u32 = 4096;
@@ -154,42 +156,65 @@ pub fn validate_frame(frame: &ChunkFrame) -> Result<(), ChunkError> {
     Ok(())
 }
 
-/// One sender-side serialization helper. The returned frames are already
-/// ordered; callers enqueue them consecutively on the writer lane.
-pub fn split(
-    target: ChunkTarget,
+/// A sender-side view with exactly the same JSON shape as [`ChunkFrame`].
+/// The payload is borrowed so encoding a fragment needs no raw-byte copy.
+#[derive(Debug, Serialize)]
+pub struct ChunkFrameRef<'a> {
+    pub target: &'a ChunkTarget,
+    pub transfer: u64,
+    pub index: u32,
+    pub total: u32,
+    pub total_bytes: u64,
+    pub data: &'a [u8],
+}
+
+/// Validate one object, then yield ordered, borrowed fragments on demand.
+/// No fragment data is allocated, including when the iterator is dropped early.
+/// An empty object still produces one empty fragment, as in [`split`].
+pub fn split_borrowed<'a>(
+    target: &'a ChunkTarget,
     transfer: u64,
-    bytes: &[u8],
-) -> Result<Vec<ChunkFrame>, ChunkError> {
+    bytes: &'a [u8],
+) -> Result<impl ExactSizeIterator<Item = ChunkFrameRef<'a>> + std::iter::FusedIterator, ChunkError>
+{
     if bytes.len() as u64 > MAX_CHUNKED_BYTES {
         return Err(ChunkError::Oversized {
             total_bytes: bytes.len() as u64,
             limit: MAX_CHUNKED_BYTES,
         });
     }
-    if bytes.is_empty() {
-        return Ok(vec![ChunkFrame {
+    let total = bytes.len().div_ceil(CHUNK_BYTES).max(1) as u32;
+    Ok((0..total).map(move |index| {
+        let start = index as usize * CHUNK_BYTES;
+        let end = (start + CHUNK_BYTES).min(bytes.len());
+        ChunkFrameRef {
             target,
             transfer,
-            index: 0,
-            total: 1,
-            total_bytes: 0,
-            data: Vec::new(),
-        }]);
-    }
-    let total = bytes.len().div_ceil(CHUNK_BYTES) as u32;
-    let mut frames = Vec::with_capacity(total as usize);
-    for (index, data) in bytes.chunks(CHUNK_BYTES).enumerate() {
-        frames.push(ChunkFrame {
-            target: target.clone(),
-            transfer,
-            index: index as u32,
+            index,
             total,
             total_bytes: bytes.len() as u64,
-            data: data.to_vec(),
-        });
-    }
-    Ok(frames)
+            data: &bytes[start..end],
+        }
+    }))
+}
+
+/// Collect owned fragments. Streaming senders should use [`split_borrowed`]
+/// instead of retaining another complete copy of the serialized object.
+pub fn split(
+    target: ChunkTarget,
+    transfer: u64,
+    bytes: &[u8],
+) -> Result<Vec<ChunkFrame>, ChunkError> {
+    Ok(split_borrowed(&target, transfer, bytes)?
+        .map(|frame| ChunkFrame {
+            target: frame.target.clone(),
+            transfer: frame.transfer,
+            index: frame.index,
+            total: frame.total,
+            total_bytes: frame.total_bytes,
+            data: frame.data.to_vec(),
+        })
+        .collect())
 }
 
 #[derive(Debug)]
@@ -386,6 +411,8 @@ impl ChunkAssembler {
 
 #[cfg(test)]
 mod tests {
+    mod streaming;
+
     use super::*;
     use crate::handshake::Epoch;
 

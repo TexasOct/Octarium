@@ -20,7 +20,7 @@ use octarium_api::{ErrorCode, SubscriptionPoll, events::BackendEvent};
 use octarium_protocol::{
     CHUNK_REASSEMBLY_TIMEOUT, CancelRequest, ChannelId, ChunkAssembler, ChunkError, ChunkFrame,
     ChunkTarget, CodecError, FrameKind, Limits, OperationRequest, OperationResult, Outcome,
-    RequestId, decode_payload, deserialize, encode, encode_payload, serialize, split,
+    RequestId, decode_payload, deserialize, encode, encode_payload, serialize, split_borrowed,
 };
 use octarium_sync::PoisonExt;
 use octarium_transport::{Session, Transport, TransportError, UnixTransport};
@@ -71,6 +71,27 @@ struct Writer {
     next_transfer: Arc<AtomicU64>,
 }
 
+/// Keep the serialized object when it needs chunking instead of serializing
+/// the same full snapshot again after discovering the frame limit.
+enum PreparedPayload {
+    Frame(Vec<u8>),
+    Chunked(Vec<u8>),
+}
+
+/// Serialize large bootstrap replies without first cloning them into a JSON
+/// value. These private types preserve the public OperationResult wire shape.
+#[derive(serde::Serialize)]
+struct CompletedResult<T> {
+    id: RequestId,
+    outcome: CompletedOutcome<T>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum CompletedOutcome<T> {
+    Completed { body: T },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CloseReason {
     PeerStoppedReading,
@@ -104,26 +125,49 @@ impl Writer {
     /// Whether the original result was queued, rather than an Oversized
     /// replacement. Subscription ownership is committed only after this succeeds.
     fn deliver_result(&self, result: OperationResult) -> bool {
-        match encode(FrameKind::Result, self.channel, &result, &self.limits) {
-            Ok(frame) => {
+        let id = result.id.clone();
+        self.deliver_prepared_result(id, self.prepare_payload(FrameKind::Result, result))
+    }
+
+    fn deliver_completed<T: serde::Serialize>(&self, id: RequestId, body: T) -> bool {
+        let result = CompletedResult {
+            id: id.clone(),
+            outcome: CompletedOutcome::Completed { body },
+        };
+        match self.prepare_payload(FrameKind::Result, result) {
+            Err(CodecError::Encode(error)) => {
+                self.send_result(OperationResult::new(
+                    id,
+                    Outcome::failed(octarium_protocol::ErrorBody::new(
+                        "encode_failed",
+                        format!("the daemon could not encode its answer: {error}"),
+                    )),
+                ));
+                // Delivering a replacement failure does not commit ownership of
+                // the subscription whose snapshot could not be serialized.
+                false
+            }
+            prepared => self.deliver_prepared_result(id, prepared),
+        }
+    }
+
+    fn deliver_prepared_result(
+        &self,
+        id: RequestId,
+        prepared: std::result::Result<PreparedPayload, CodecError>,
+    ) -> bool {
+        match prepared {
+            Ok(PreparedPayload::Frame(frame)) => {
                 let sent = self.enqueue(frame, RESULT_DELIVERY_TIMEOUT);
                 if !sent {
                     self.close(CloseReason::PeerStoppedReading);
                 }
                 sent
             }
-            Err(CodecError::FrameTooLarge { .. }) => {
-                let bytes = match serialize(&result) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        eprintln!("serializing result for {}: {error}", result.id.sequence);
-                        self.close(CloseReason::SerializeResult);
-                        return false;
-                    }
-                };
-                if !self.send_chunked(ChunkTarget::Result(result.id.clone()), &bytes) {
+            Ok(PreparedPayload::Chunked(bytes)) => {
+                if !self.send_chunked(ChunkTarget::Result(id.clone()), &bytes) {
                     self.send_failed(
-                        result.id,
+                        id,
                         WireBackendError::new(
                             WireErrorCode::Oversized,
                             format!(
@@ -138,10 +182,38 @@ impl Writer {
                 true
             }
             Err(error) => {
-                eprintln!("encoding result for {}: {error}", result.id.sequence);
-                self.close(CloseReason::EncodeResult);
+                eprintln!("encoding result for {}: {error}", id.sequence);
+                self.close(if matches!(error, CodecError::Encode(_)) {
+                    CloseReason::SerializeResult
+                } else {
+                    CloseReason::EncodeResult
+                });
                 false
             }
+        }
+    }
+
+    /// Serialize once and release the owned wire snapshot before allocating a
+    /// complete frame or waiting for any chunk to enter the writer queue.
+    fn prepare_payload<T: serde::Serialize>(
+        &self,
+        kind: FrameKind,
+        payload: T,
+    ) -> std::result::Result<PreparedPayload, CodecError> {
+        let serialized = serialize(&payload);
+        drop(payload);
+        let bytes = serialized?;
+        match encode_payload(kind, self.channel, &bytes, &self.limits) {
+            Ok(frame) => Ok(PreparedPayload::Frame(frame)),
+            Err(CodecError::FrameTooLarge { .. }) => {
+                // A large snapshot can sit just over a Vec growth boundary.
+                // Do not retain up to twice its JSON length for every chunk
+                // and every queue wait throughout the transfer.
+                Ok(PreparedPayload::Chunked(
+                    bytes.into_boxed_slice().into_vec(),
+                ))
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -190,7 +262,7 @@ impl Writer {
             return false;
         }
         let transfer = self.next_transfer.fetch_add(1, Ordering::Relaxed);
-        let frames = match split(target, transfer, bytes) {
+        let frames = match split_borrowed(&target, transfer, bytes) {
             Ok(frames) => frames,
             Err(error) => {
                 eprintln!("cannot chunk a daemon payload: {error}");
@@ -236,19 +308,16 @@ impl Writer {
     /// Send one incremental event, fragmenting it when it exceeds the frame
     /// limit. A false result means the event was not queued and the caller must
     /// publish a resync barrier instead of silently losing it.
-    fn send_event(&self, event: &WireSubscriptionEvent) -> bool {
+    fn send_event(&self, event: WireSubscriptionEvent) -> bool {
         if self.closed.load(Ordering::Acquire) {
             return false;
         }
-        match encode(FrameKind::Event, self.channel, event, &self.limits) {
-            Ok(frame) => self.enqueue(frame, Duration::from_millis(20)),
-            Err(CodecError::FrameTooLarge { .. }) => match serialize(event) {
-                Ok(bytes) => self.send_chunked(ChunkTarget::Event(event.subscription), &bytes),
-                Err(error) => {
-                    eprintln!("serializing a daemon event: {error}");
-                    false
-                }
-            },
+        let subscription = event.subscription;
+        match self.prepare_payload(FrameKind::Event, event) {
+            Ok(PreparedPayload::Frame(frame)) => self.enqueue(frame, Duration::from_millis(20)),
+            Ok(PreparedPayload::Chunked(bytes)) => {
+                self.send_chunked(ChunkTarget::Event(subscription), &bytes)
+            }
             Err(error) => {
                 eprintln!("encoding a daemon event: {error}");
                 false
@@ -585,20 +654,23 @@ fn subscribe(
             encoded
         },
     };
+    // The wire DTO owns its data. Do not pin the original snapshot collection
+    // throughout serialization or a slow client's chunk/queue waits.
+    drop(subscribed.snapshot);
     let subscription_id = payload.subscription;
     // The backend subscription already retains events after the snapshot cursor.
     // Do not spawn/register its poller until the initial snapshot is deliverable:
     // otherwise an oversized reply leaks an unseen subscription and keeps
     // serializing/rejecting every subsequent session event.
-    if !writer.deliver_result(OperationResult::new(
+    if !writer.deliver_completed(
         id,
-        dispatch::completed(&WireSubscribeReply {
+        WireSubscribeReply {
             subscription: subscription_id,
             result: WireSubscribeResult::Snapshot {
                 snapshot: Box::new(snapshot),
             },
-        }),
-    )) {
+        },
+    ) {
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
@@ -728,7 +800,7 @@ fn poll_subscription(
                     revision,
                     event: body,
                 };
-                if writer.send_event(&wire) {
+                if writer.send_event(wire) {
                     last_delivered = revision;
                 } else {
                     lagged = true;
@@ -1148,6 +1220,8 @@ fn writer_loop(
 
 #[cfg(test)]
 mod tests {
+    mod payload;
+
     use std::{num::NonZeroUsize, sync::mpsc::RecvTimeoutError};
 
     use octarium_api::{

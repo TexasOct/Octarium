@@ -44,10 +44,16 @@ Accepted decisions that this crate implements are recorded in the
 - The payload-schema range travels in `Hello`/`Ready`; `WireSchemaRange` rejects
   inverted ranges and negotiates the highest common schema. A disjoint range is a
   structured `Refusal` before any operation frame.
-- Chunked objects have their own negotiated `max_chunked_bytes` limit (64 MiB),
-  independent of the unchanged 1 MiB control / 16 MiB bulk frame limits. If a peer
-  omits this additive field, its object ceiling defaults to the legacy 16 MiB.
-  Reassembly reservations are bounded to 96 MiB total per connection.
+- Chunked objects have their own negotiated `max_chunked_bytes` limit (80 MiB),
+  independent of the unchanged 1 MiB control / 16 MiB bulk frame limits. This
+  accommodates workspace snapshots above the former 64 MiB object ceiling
+  without truncating session content. If a peer omits this additive field, its
+  object ceiling defaults to the legacy 16 MiB. Reassembly reservations remain
+  bounded to 96 MiB total per connection, not 80 MiB per in-flight object.
+  Rebuild and upgrade client, daemon and supervisor together: older builds
+  validate offers against their own ceiling before negotiating the minimum,
+  so an older daemon can refuse the new 80 MiB offer. Rebuilding does not replace
+  a running daemon; stop it only after its current work is safe to stop.
 - Frames that belong to the connection itself (`Hello`, `Ready`, `Refuse`, `Ping`,
   `Pong`) travel on `ChannelId::CONTROL`; a stream lane refuses them. Output*
   frames also use channel 0, on a separate authenticated output connection.
