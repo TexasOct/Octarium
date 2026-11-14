@@ -770,6 +770,19 @@ fn poll_subscription(
                 thread::sleep(SUBSCRIPTION_POLL);
             }
             SubscriptionPoll::Event(event) => {
+                if lagged {
+                    // This revision will be represented by the client's
+                    // resnapshot. Release it without cloning a wire snapshot,
+                    // even when the barrier succeeds during this attempt.
+                    drop(event);
+                    if retry_resync(&writer, id, last_delivered, &mut resync_deadline) {
+                        lagged = false;
+                    }
+                    if writer.is_closed() {
+                        return;
+                    }
+                    continue;
+                }
                 let revision = event.cursor.revision;
                 let body = match wire_event(event.value) {
                     Ok(body) => body,
@@ -781,18 +794,6 @@ fn poll_subscription(
                     },
                 };
                 if !event_requested(&resources, &body) {
-                    continue;
-                }
-                if lagged {
-                    // While the barrier is not accepted, no ordinary event may
-                    // overtake it. The event will be represented by the
-                    // client's resnapshot instead.
-                    if retry_resync(&writer, id, last_delivered, &mut resync_deadline) {
-                        lagged = false;
-                    }
-                    if writer.is_closed() {
-                        return;
-                    }
                     continue;
                 }
                 let wire = WireSubscriptionEvent {
@@ -813,14 +814,13 @@ fn poll_subscription(
             }
             SubscriptionPoll::ResyncRequired { cursor } => {
                 let reason = "the daemon subscription lagged; caller must resnapshot";
-                if wait_for_resync(&writer, id, cursor.revision, reason, &stop) {
-                    last_delivered = last_delivered.max(cursor.revision);
-                    lagged = false;
-                    resync_deadline = None;
-                } else {
+                if !wait_for_resync(&writer, id, cursor.revision, reason, &stop) {
                     writer.close(CloseReason::SubscriptionLoss);
-                    return;
                 }
+                // Hub overflow is sticky: this subscription cannot deliver
+                // events again. One barrier hands recovery to the client's
+                // atomic resubscribe; dropping it releases the old listener.
+                return;
             }
             SubscriptionPoll::Closed => return,
         }
@@ -1221,6 +1221,7 @@ fn writer_loop(
 #[cfg(test)]
 mod tests {
     mod payload;
+    mod resync;
 
     use std::{num::NonZeroUsize, sync::mpsc::RecvTimeoutError};
 
