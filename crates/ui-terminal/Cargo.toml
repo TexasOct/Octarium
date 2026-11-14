@@ -21,6 +21,11 @@ octarium-ui-theme            = { workspace = true, default-features = false }
 serde.workspace              = true
 serde_json.workspace         = true
 
+[[test]]
+name = "window_reentry"
+path = "tests/window_reentry.rs"
+harness = false
+
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace   = true

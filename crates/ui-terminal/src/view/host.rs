@@ -37,6 +37,8 @@ use crate::{
 };
 
 /// Bounded command queue; a saturated queue rejects instead of blocking the UI.
+/// Ordinary input cannot consume the final slot: the original pointer release
+/// must be admitted behind a burst without bypassing ordering or IO receipts.
 const COMMAND_QUEUE: usize = 64;
 /// Daemon write limit for one accepted request.
 const WRITE_LIMIT: usize = 16 << 10;
@@ -91,6 +93,8 @@ impl Status {
 #[derive(Debug, Default)]
 struct Meta {
     custody_ready: bool,
+    /// Commands waiting for the serial worker (not the operation in flight).
+    queued: usize,
     source: (u64, u64),
     stroke: Option<protocol::StrokeReset>,
     native_stroke_ack: u64,
@@ -283,6 +287,7 @@ impl Host {
                             }
                             let cancelled = {
                                 let mut meta = admission_meta.lock_or_recover();
+                                meta.queued -= 1;
                                 admission.refresh_remote();
                                 meta.settle_stroke(&mut admission);
                                 admitted.epoch <= meta.cancel_through
@@ -498,10 +503,24 @@ impl Host {
         let Some(next) = meta.next_epoch.checked_add(1) else {
             return Err("Terminal admission epochs are exhausted".into());
         };
+        let release = matches!(
+            event.command,
+            Command::Mouse {
+                kind: protocol::MouseKind::Release,
+                ..
+            }
+        );
+        if !release && meta.queued >= COMMAND_QUEUE - 1 {
+            if resize {
+                meta.geometry_set(&event, GeometryState::NotAdmitted);
+            }
+            return Err("Terminal input queue is full. Input was not sent.".into());
+        }
         let sequence = event.sequence;
         let source = event.clone();
         match self.sender.try_send(Admitted { epoch: next, event }) {
             Ok(()) => {
+                meta.queued += 1;
                 if resize {
                     meta.geometry_set(&source, GeometryState::InFlight);
                 }
@@ -510,13 +529,6 @@ impl Host {
                 if resize {
                     meta.geometry_set(&source, GeometryState::NotAdmitted);
                 }
-                let release = matches!(
-                    source.command,
-                    Command::Mouse {
-                        kind: protocol::MouseKind::Release,
-                        ..
-                    }
-                );
                 drop(meta);
                 if release {
                     self.output.lock_or_recover().fail(
@@ -1021,6 +1033,8 @@ mod tests {
     use octarium_domain::workspace::{WorkspaceId, WorkspaceTerminalId};
 
     use super::*;
+
+    mod admission;
 
     #[test]
     fn unsupported_control_key_is_not_a_terminal_failure() {

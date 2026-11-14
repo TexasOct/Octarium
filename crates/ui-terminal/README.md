@@ -78,10 +78,20 @@ A process-local, revocable mailbox shares the latest immutable typed frame via
 remain complete snapshots, so an overtaken notification may resolve to a newer
 frame. Generation/mount checks, cell/text limits, input admission epochs,
 original receipts and pointer custody remain enforced. This removes transport
-copies, not the emulator history or the native full-grid paint cost; live-window
+copies, not the emulator history. Native paint still scans the complete bounded
+frame; the paint reductions below do not provide dirty-cell culling. Live-window
 memory and latency measurements are still required.
 
 ## Native presentation
+
+`view::native_host(emit)` exposes the existing retained AppKit grid to the
+client's experimental GPUI native-surface adapter; the default AppKit registry
+uses the same factory. Only the event sink and outer composition differ. Frame
+mailbox, input custody, IME and Dispose remain with this crate; the client owns
+placement/teardown. This is not a GPU terminal renderer and adds no GPUI
+dependency here. Outer NSH clipping and GPUI focus integration are not preserved
+by that experimental adapter; see the [client's validation limits](../../apps/octarium-client/README.md#experimental-gpui-fast-host-macos).
+The native clipping guarantees below describe the default AppKit host.
 
 `view::agent_icon(TerminalAgentKind) -> Svg` renders the existing official
 [agent artwork](resources/brand/README.md) at the shared control icon size.
@@ -96,6 +106,26 @@ light/dark appearance. Dynamic OSC color overrides remain distinct from defaults
 and win until reset; ANSI colors and truecolor cell ink are not recolored. Theme
 changes repaint an idle grid without incrementing its frame/input sequence, and
 also update the runtime's default-color query replies.
+
+`view::paint` streams consecutive, same-RGB, exactly adjacent background runs
+without a plan allocation. The native grid enables merging only for unrotated,
+backing-pixel-aligned cell geometry; fractional geometry falls back to the
+original rectangles. Wide/spacer overlaps and base/selection overlay order stay
+intact (even opaque overlapping fills can accumulate antialiased clip coverage).
+Glyph placement, shaping, clipping, cursor and IME geometry are unchanged.
+Undecorated cells no longer resolve decoration ink or call `setFill`.
+
+Each paint has two fixed 64-slot direct-mapped caches: resolved-RGB `NSColor`
+and font/foreground attribute dictionaries. One font is used for the entire
+paint; no text/glyph/raster is cached. Hash collisions replace entries only after
+an exact RGB check. All cache references drop at draw end, so theme, OSC palette,
+font and backing-scale changes cannot reuse stale resources across draws. These
+are cache-entry bounds, not an AppKit autorelease-pool or process memory cap.
+A synthetic 24×80 plain frame reduces cell-background fill/`setFill` calls from
+1,920 to 24, decoration `setFill` calls from 1,920 to zero, and glyph dictionary
+construction calls from 1,920 to one. These deterministic work counts are not
+native CPU, allocation-byte or retained-memory measurements. The AppKit host and
+current experimental GPUI native-surface adapter share these reductions.
 
 A shared 12pt content inset is used for paint, whole-cell PTY sizing, mouse
 hit-testing, captured drags and IME candidate placement. The retained Dock host
@@ -141,6 +171,38 @@ geometry retry requests a fresh resize rather than replaying the stale command.
   concrete runtime; that is a follow-up, not done in the 2026-11-11 move.
 - Native keyboard/IME, process-close confirmation focus and exact visual
   geometry remain live-window acceptance gates, not headless-test claims.
+
+### Saturated input and window-boundary regression (macOS)
+
+The 64-command input queue reserves its last slot for an **original native
+pointer release**; ordinary input is refused nonblocking once 63 commands are
+queued. A release keeps the same mount/generation/sequence/admission checks and
+FIFO position. It cannot bypass an outstanding IO receipt. Real IO failure still
+cancels queued input and requires the exact native stroke-reset ACK **and** real
+remote `Released` proof before Resume; no release is synthesized or replayed.
+
+```sh
+cargo test -p octarium-ui-terminal --test window_reentry --locked --offline
+# Small RED/GREEN input-only loop, without NSApplication/NSWindow:
+cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- release-reserve
+# Explicit characterization of ordinary saturation and retained error text:
+cargo test -p octarium-ui-terminal --test window_reentry --locked --offline -- queue-pressure
+```
+
+This `harness = false` fixture runs AppKit `MainThreadOnly` NSViews on the process
+main thread. It dispatches responder selectors into the real `native_host`, NSH
+Core/body, Host and controller, and records only an owned in-memory PTY. Its
+assertions run outside NSH's shielded callbacks. The default suite also creates
+owned never-shown windows and posts manual resign/become-key notifications, with
+application activation prohibited; it never activates windows or posts system
+input. Those notifications are **not** proof of a real OS application/window
+switch (nor of lost mouse-up). Both AppKit and the experimental GPUI bridge use
+the same native grid; the GPUI outer composition/focus boundary and actual
+Cmd-Tab/click/tab/pane re-entry still need independent live-window acceptance.
+Non-macOS builds explicitly skip this AppKit-only fixture. The optional
+`queue-pressure` characterization is not part of the default repair regression
+suite: it records the still-unfixed ordinary admission/stale-error behavior,
+without claiming that a real user's OS window switch caused it.
 
 ## Retained terminal integration (macOS)
 
@@ -315,4 +377,9 @@ unrelated receipts, no replay, composition and retired callbacks. The client
 close-presenter test mounts the public body/actions and global Dialog in a
 headless Core, retaining one native Modal node through Pending/Unknown until its
 actual successful receipt. These do not establish a real daemon PTY, native
-keyboard/IME, focus custody/return, accessibility, or AppKit painting.
+keyboard/IME, focus custody/return, accessibility, or live-window AppKit painting.
+Paint tests additionally compare the original background coverage with bounded
+runs (selection/inverse/wide/spacer, OSC/theme, scales/dirty boundaries), verify
+cache replacement/release and fixed-frame work budgets, and compare offscreen
+AppKit bitmap bytes at aligned/fractional geometry. The bitmap tests create no
+application or window and do not establish live host clipping or performance.

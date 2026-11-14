@@ -7,9 +7,7 @@ use std::{
 };
 
 use alacritty_terminal::term::{TermMode, cell::Flags};
-use nsh_platform_macos::{
-    ComponentContext, NativeComponent, objc2, objc2_app_kit, objc2_foundation,
-};
+use nsh_platform_macos::{NativeComponent, objc2, objc2_app_kit, objc2_foundation};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
@@ -26,8 +24,8 @@ use objc2_foundation::{
 };
 
 use super::{
-    EVENT, FRAME_PROP,
-    protocol::{self, Button, Command, Event, Frame, Ink, MouseKind, Selection, Shape},
+    EVENT, FRAME_PROP, paint,
+    protocol::{self, Button, Command, Event, Frame, MouseKind, Shape},
 };
 
 #[cfg(test)]
@@ -47,8 +45,18 @@ fn composition_selection(text: &str, selected: NSRange) -> Option<NSRange> {
     ))
 }
 
+type Emit = dyn Fn(&str, serde_json::Value);
+
+struct Events(Box<Emit>);
+
+impl Events {
+    fn emit(&self, name: &str, value: serde_json::Value) {
+        (self.0)(name, value);
+    }
+}
+
 struct State {
-    context: ComponentContext,
+    context: Events,
     frame: RefCell<Option<Arc<Frame>>>,
     sequence: Value<u64>,
     generation: Value<u64>,
@@ -749,24 +757,6 @@ impl Grid {
         }
     }
 
-    fn ink(&self, ink: Ink, foreground: bool, frame: &Frame) -> Retained<NSColor> {
-        let _ = foreground;
-        let rgb = match ink {
-            Ink::Rgb(rgb) => rgb,
-            Ink::Indexed(ix) => self
-                .ivars()
-                .theme
-                .get()
-                .color(usize::from(ix), &frame.overrides),
-            Ink::Named(ix) => self
-                .ivars()
-                .theme
-                .get()
-                .color(usize::from(ix), &frame.overrides),
-        };
-        adaptive(rgb)
-    }
-
     fn paint(&self) {
         NSGraphicsContext::saveGraphicsState_class();
         // The Dock's actual ancestor clips the retained subtree, including this
@@ -780,6 +770,9 @@ impl Grid {
         );
         let theme = self.ivars().theme.get();
         let (font, width, height) = self.metrics();
+        // Fixed-budget reuse lasts only for this draw: no text/glyph retention,
+        // and font, backing-scale, theme and OSC changes need no invalidation key.
+        let mut resources = PaintResources::default();
         if let Some(frame) = self.ivars().frame.borrow().as_ref() {
             // OSC overrides win; only emulator defaults follow the app theme.
             let background = theme.color(
@@ -790,7 +783,7 @@ impl Grid {
                 alacritty_terminal::vte::ansi::NamedColor::Cursor as usize,
                 &frame.overrides,
             );
-            adaptive(background).setFill();
+            resources.color(background).setFill();
             NSBezierPath::fillRect(self.bounds());
             let grid = NSRect::new(
                 NSPoint::new(content.x, content.y),
@@ -803,43 +796,27 @@ impl Grid {
             NSBezierPath::clipRect(grid);
             // Pass 1: every cell background, including wide-character spacers, so a
             // spacer can never paint over a glyph drawn by its leading wide cell.
-            for cell in &frame.cells {
-                let flags = Flags::from_bits_retain(cell.flags);
-                let row = i64::from(cell.line) + frame.offset as i64;
-                let point = NSPoint::new(
-                    content.x + f64::from(cell.column) * width,
-                    content.y + row as f64 * height,
+            let backing = self.convertRectToBacking(NSRect::new(
+                NSPoint::new(content.x, content.y),
+                NSSize::new(width, height),
+            ));
+            let coalesce = !self.isRotatedFromBase()
+                && paint::aligned(
+                    backing.origin.x,
+                    backing.origin.y,
+                    backing.size.width,
+                    backing.size.height,
                 );
-                let mut background = self.ink(cell.background, false, frame);
-                if flags.contains(Flags::INVERSE) {
-                    background = self.ink(cell.foreground, true, frame);
-                }
-                background.setFill();
+            for run in paint::backgrounds(frame, theme, coalesce) {
+                let row = i64::from(run.line) + frame.offset as i64;
+                resources.color(run.rgb).setFill();
                 NSBezierPath::fillRect(NSRect::new(
-                    point,
-                    NSSize::new(
-                        if flags.contains(Flags::WIDE_CHAR) {
-                            width * 2.0
-                        } else {
-                            width
-                        },
-                        height,
+                    NSPoint::new(
+                        content.x + f64::from(run.column) * width,
+                        content.y + row as f64 * height,
                     ),
+                    NSSize::new(f64::from(run.end - u32::from(run.column)) * width, height),
                 ));
-                if selected(frame.selection.as_ref(), cell.line, cell.column) {
-                    adaptive(theme.selection).setFill();
-                    NSBezierPath::fillRect(NSRect::new(
-                        point,
-                        NSSize::new(
-                            if flags.contains(Flags::WIDE_CHAR) {
-                                width * 2.0
-                            } else {
-                                width
-                            },
-                            height,
-                        ),
-                    ));
-                }
             }
             let block_cell = frame
                 .cells
@@ -852,7 +829,7 @@ impl Grid {
                 }) {
                     rect.size.width *= 2.0;
                 }
-                adaptive(cursor_color).setFill();
+                resources.color(cursor_color).setFill();
                 NSBezierPath::fillRect(rect);
             }
             // Pass 2: glyphs and their decorations in exact cell positions.
@@ -870,50 +847,41 @@ impl Grid {
                 );
                 let wide = flags.contains(Flags::WIDE_CHAR);
                 let cell_width = if wide { width * 2.0 } else { width };
-                let mut foreground = self.ink(cell.foreground, true, frame);
-                if flags.contains(Flags::INVERSE) {
-                    foreground = self.ink(cell.background, false, frame);
-                }
+                let mut foreground = paint::resolve(paint::foreground(cell), theme, frame);
                 if matches!(frame.cursor.shape, Shape::Block)
                     && cell.line == frame.cursor.line
                     && cell.column == frame.cursor.column
                 {
                     // Terminal raster data, not UI theme literals. Choose the
                     // higher-contrast extreme against the actual cursor fill.
-                    let luminance = cursor_color
-                        .iter()
-                        .map(|channel| {
-                            let value = f64::from(*channel) / 255.0;
-                            if value <= 0.04045 {
-                                value / 12.92
-                            } else {
-                                ((value + 0.055) / 1.055).powf(2.4)
-                            }
-                        })
-                        .collect::<Vec<_>>();
+                    let luminance = cursor_color.map(|channel| {
+                        let value = f64::from(channel) / 255.0;
+                        if value <= 0.04045 {
+                            value / 12.92
+                        } else {
+                            ((value + 0.055) / 1.055).powf(2.4)
+                        }
+                    });
                     let light =
                         luminance[0] * 0.2126 + luminance[1] * 0.7152 + luminance[2] * 0.0722;
-                    foreground = adaptive(if light > 0.179 { [0; 3] } else { [255; 3] });
+                    foreground = if light > 0.179 { [0; 3] } else { [255; 3] };
                 }
-                let attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> =
-                    NSDictionary::from_slices(
-                        &[unsafe { NSFontAttributeName }, unsafe {
-                            NSForegroundColorAttributeName
-                        }],
-                        &[font.as_ref(), foreground.as_ref()],
-                    );
+                let attributes = resources.attributes(foreground, &font);
                 NSGraphicsContext::saveGraphicsState_class();
                 NSBezierPath::clipRect(NSRect::new(point, NSSize::new(cell_width, height)));
                 // Combining scalars already travel inside the cell text, so a cell
                 // paints as one shaped string at its exact origin.
                 unsafe {
-                    let _: () = msg_send![&*NSString::from_str(&cell.text), drawAtPoint: point, withAttributes: &*attributes];
+                    let _: () = msg_send![&*NSString::from_str(&cell.text), drawAtPoint: point, withAttributes: &**attributes];
                 }
                 NSGraphicsContext::restoreGraphicsState_class();
+                if !paint::decorated(flags) {
+                    continue;
+                }
                 let ink = cell
                     .underline
-                    .map_or_else(|| foreground.clone(), |ink| self.ink(ink, true, frame));
-                ink.setFill();
+                    .map_or(foreground, |ink| paint::resolve(ink, theme, frame));
+                resources.color(ink).setFill();
                 // Each decoration is drawn as its own visible style.
                 if flags.intersects(Flags::ALL_UNDERLINES) {
                     let thickness = if flags.contains(Flags::DOUBLE_UNDERLINE) {
@@ -955,42 +923,35 @@ impl Grid {
                 }
             }
             let mut rect = self.cursor_rect();
-            let cursor = adaptive(cursor_color);
             match frame.cursor.shape {
                 Shape::Hidden => {}
                 Shape::Beam => {
-                    cursor.setFill();
+                    resources.color(cursor_color).setFill();
                     rect.size.width = 1.0;
                     NSBezierPath::fillRect(rect);
                 }
                 Shape::Underline => {
-                    cursor.setFill();
+                    resources.color(cursor_color).setFill();
                     rect.origin.y += height - 1.0;
                     rect.size.height = 1.0;
                     NSBezierPath::fillRect(rect);
                 }
                 Shape::Block => {} // Background already painted before glyphs.
                 Shape::HollowBlock => {
-                    cursor.setStroke();
+                    resources.color(cursor_color).setStroke();
                     NSBezierPath::bezierPathWithRect(rect).stroke();
                 }
             }
         } else {
-            adaptive(theme.background).setFill();
+            resources.color(theme.background).setFill();
             NSBezierPath::fillRect(self.bounds());
         }
         NSBezierPath::clipRect(content_rect);
         // Composition is local and never enters the emulator frame.
         if !self.ivars().marked.borrow().is_empty() {
-            let attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>> =
-                NSDictionary::from_slices(
-                    &[unsafe { NSFontAttributeName }, unsafe {
-                        NSForegroundColorAttributeName
-                    }],
-                    &[font.as_ref(), adaptive(theme.foreground).as_ref()],
-                );
+            let attributes = resources.attributes(theme.foreground, &font);
             unsafe {
-                let _: () = msg_send![&*NSString::from_str(&self.ivars().marked.borrow()), drawAtPoint: self.cursor_rect().origin, withAttributes: &*attributes];
+                let _: () = msg_send![&*NSString::from_str(&self.ivars().marked.borrow()), drawAtPoint: self.cursor_rect().origin, withAttributes: &**attributes];
             }
         }
         NSGraphicsContext::restoreGraphicsState_class();
@@ -1006,19 +967,32 @@ fn adaptive([r, g, b]: [u8; 3]) -> Retained<NSColor> {
     )
 }
 
-/// Block and linear selections hit different cells for the same endpoints.
-fn selected(selection: Option<&Selection>, line: i32, column: u16) -> bool {
-    let Some(selection) = selection else {
-        return false;
-    };
-    let column = usize::from(column);
-    if selection.block {
-        let rows = selection.start.0.min(selection.end.0)..=selection.start.0.max(selection.end.0);
-        let columns =
-            selection.start.1.min(selection.end.1)..=selection.start.1.max(selection.end.1);
-        rows.contains(&line) && columns.contains(&column)
-    } else {
-        (line, column) >= selection.start && (line, column) <= selection.end
+/// One font per paint, keyed only by already-resolved RGB; never by PTY text.
+#[derive(Default)]
+struct PaintResources {
+    colors: paint::Reuse<Retained<NSColor>>,
+    attributes: paint::Reuse<Retained<NSDictionary<NSAttributedStringKey, AnyObject>>>,
+}
+
+impl PaintResources {
+    fn color(&mut self, rgb: [u8; 3]) -> &NSColor {
+        self.colors.get_or_insert_with(rgb, || adaptive(rgb))
+    }
+
+    fn attributes(
+        &mut self,
+        rgb: [u8; 3],
+        font: &NSFont,
+    ) -> &Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+        self.attributes.get_or_insert_with(rgb, || {
+            let color = self.colors.get_or_insert_with(rgb, || adaptive(rgb));
+            NSDictionary::from_slices(
+                &[unsafe { NSFontAttributeName }, unsafe {
+                    NSForegroundColorAttributeName
+                }],
+                &[font.as_ref(), color.as_ref()],
+            )
+        })
     }
 }
 
@@ -1028,7 +1002,7 @@ pub(super) struct Terminal {
 }
 
 impl Terminal {
-    fn new(context: ComponentContext, mtm: MainThreadMarker) -> Self {
+    fn new(context: Events, mtm: MainThreadMarker) -> Self {
         let allocated = Grid::alloc(mtm).set_ivars(Rc::new(State {
             context,
             frame: RefCell::new(None),
@@ -1218,14 +1192,18 @@ impl Drop for Terminal {
     }
 }
 
+pub(super) fn native_host(
+    emit: impl Fn(&str, serde_json::Value) + 'static,
+) -> Box<dyn NativeComponent> {
+    Box::new(Terminal::new(
+        Events(Box::new(emit)),
+        MainThreadMarker::new().expect("native component on the main thread"),
+    ))
+}
+
 pub(super) fn register(components: &nsh_platform_macos::Components) {
     components.register(
         super::COMPONENT,
-        Rc::new(|context| {
-            Box::new(Terminal::new(
-                context,
-                MainThreadMarker::new().expect("native component on the main thread"),
-            ))
-        }),
+        Rc::new(|context| native_host(move |name, value| context.emit(name, value))),
     );
 }

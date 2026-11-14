@@ -18,6 +18,7 @@ mod brand;
 mod host;
 mod mailbox;
 mod page;
+mod paint;
 mod platform;
 mod presentation;
 mod protocol;
@@ -34,6 +35,14 @@ pub const FRAME_PROP: &str = "frame";
 pub const EVENT: &str = "terminal";
 pub fn register(components: &nsh_platform_macos::Components) {
     platform::register(components);
+}
+
+/// Build the retained grid for an alternate desktop host without changing the
+/// frame mailbox, input generations or PTY owner. The caller mounts its NSView.
+pub fn native_host(
+    emit: impl Fn(&str, serde_json::Value) + 'static,
+) -> Box<dyn nsh_platform_macos::NativeComponent> {
+    platform::native_host(emit)
 }
 /// The already resolved font; this leaf never edits preferences.
 #[derive(Clone, Debug, Default, PartialEq)]
