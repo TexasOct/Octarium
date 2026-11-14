@@ -5,6 +5,17 @@
 本页只写**当前**结论。逐轮检查点、失败计数和归档经过见各任务记录与
 [归档索引](../../.archive/README.md)，不在本页复述。
 
+## NSH 前端
+
+NSH 已接管默认入口，完整任务闭环与原生／多端验收仍开放。
+实际推进、最近验证边界和下一步见 [NSH 当前状态](11-06-nsh-ui-migration/current-status.md)；
+页面派生关系、稳定任务编号、owner 与验收项见
+[UI 开发清单](11-06-nsh-ui-migration/ui-development-backlog.md)，阶段门禁仍以
+[实施计划](11-06-nsh-ui-migration/implement.md)为准，不在本页复制完成度。
+代码文件的语法高亮属于常规源码视图；仅 Markdown 等具有独立渲染结果的文档提供
+源码／预览切换，见[文件呈现契约](../spec/ui/file-presentation-contract.md)。
+Markdown 专属切换已有实现；普通源码高亮和原生输入连续性仍需按当前 owner 与实际验收核对。
+
 ## 后端当前完成到哪里
 
 **本地后端 B1–B5 已由用户验收，「后端服务与 UI 能力拆分」已完成。
@@ -45,6 +56,15 @@
 [协议契约](11-10-quic-direct-remote/tasks/01-protocol-contract.md) 和
 [任务拆分](11-10-quic-direct-remote/tasks/00-index.md)。
 本机 Pi JSONL 子进程 RPC 不构成远程后端。
+
+## TTY 输出性能与跨平台接入
+
+[TTY 二进制输出流](11-14-tty-binary-stream/README.md)的Unix本地实现已替换生产PTY输出路径：
+独立二进制连接、有界inbox、按VT实际消费确认credit，input/resize仍走控制RPC。
+macOS本机真实daemon测试和工作区测试通过；Linux原生验证、性能验收尚未完成。
+Windows Named Pipe和remote QUIC adapter尚未实现；平台宿主与远程业务接入仍有独立前置。
+改动范围见[文件清单](11-14-tty-binary-stream/files.md)，分平台完成条件只以
+[门禁](11-14-tty-binary-stream/implement.md)为准；目前不宣称已修复刷屏导致的整个 client 卡顿。
 
 ## 历史检查点
 

@@ -1,14 +1,25 @@
 # 分阶段实施、验证与发布门禁
 
+状态：**当前**门禁。进展汇总见 [current-status.md](current-status.md)；下文阶段记录不表示本次重新验收。
+
 状态：P0-B 的 Backend 前置切片已实施并记录定向证据；NSH 已迁回现有 client 并接管默认
 `octarium-ui` 入口，GPUI 回退 executable 已移除。当前按用户最新要求直接替换 GPUI 强耦合实现，
 保留原 UI 业务／阅读行为并用 NSH 等价抽象接替；不长期维护两套产品，也不以删功能代替移植。
-用户已批准改用 crates.io NSH `0.4.0`，版本／默认 feature 定义集中在根
-`[workspace.dependencies]`，client 与 `ui-text` 统一继承；此前 git revision 的记录保留为历史证据。
+当前 workspace 使用 crates.io NSH `0.5.0`，版本／默认 feature 定义集中在根
+`[workspace.dependencies]`，client 与 `ui-text` 统一继承，精确解析以 lockfile 为准。
+此前 `0.4.0` 的批准、API 试验与 git revision 记录保留为历史证据，不据此选择当前 API。
 用户已澄清视觉参考为原计划的
 Modern preview（`docs/previews/modern.html`）；统一 tokens 与 native 配方已进入实现。
 已实现切片不代表完整 NSH／原生／多端验收通过，每项分别记录实现与验证证据。
 各阶段是依赖顺序，不是工期承诺；原生终端、材质与多端打包结果未知，不能按组件数估算完成比例。
+
+## 当前任务入口
+
+逐项开发跟踪见[UI 页面／组件／交互清单](ui-development-backlog.md)：包含页面树、当前挂载状态、
+具体缺口、owner、依赖、建议顺序与最小验收。该清单引用本页门禁，不另建阶段／发布标准。
+本页早期路径、试验和历史计数保留其原语境；继续开发以当前源码和有效契约为准。
+2026-11-12 文件模式澄清已采用：[常规高亮源码与可选文档预览](../../spec/ui/file-presentation-contract.md)。
+代码高亮不是富文本 Preview，当前普通输入＋通用切换的实现差距列为 UI-FIL-02／03／06。
 
 ## 1. 阶段与退出条件
 
@@ -33,7 +44,7 @@ Modern preview（`docs/previews/modern.html`）；统一 tokens 与 native 配�
 目标：减少“Backend 已持有业务状态，但后续推进或清理仍依赖某个 UI controller 存活”的流程。
 执行、启动／停止、真实队列调度、历史和设置校验已经由 Backend 所有，不重复迁移。
 业务状态归 `service`／`sessions`，daemon 提供认证连接身份与断线信号，`api`／`wire` 负责协议；
-不是把 `ui-sessions` 整体搬入 daemon 可执行程序。对应 [行为复用](behavior-reuse.md) T01／T02／T03／T10。
+不是把 `ui-sessions` 整体搬入 daemon 可执行程序。对应 [行为复用](design/behavior-reuse.md) T01／T02／T03／T10。
 
 | 顺序 | 切片／当前所有者 | Backend 边界与验收 | 进度 |
 | --- | --- | --- | --- |
@@ -68,7 +79,7 @@ B02 中 flush editor、选择草稿槽和合并文本／每个图片 occurrence 
 
 批准不是验收证据；以上持久化及 B05 功能仍须分别完成故障、重启与真实连接验证。
 
-实现与验证记录（B01–B05，含日期、证据与当时未完成项）见 [records.md](records.md)；
+实现与验证记录（B01–B05，含日期、证据与当时未完成项）见 [records.md](history/records.md)；
 本节只保留阶段范围、边界与退出条件。
 
 ### P1 — 高风险试验与响应式原型
@@ -77,11 +88,12 @@ NSH 固定版本，正式入口不启用 GPUI UI feature。早期隔离脚手架
 [`src/nsh.rs`](../../../apps/octarium-client/src/nsh.rs) 与
 [`src/nsh/`](../../../apps/octarium-client/src/nsh/README.md) 是当前实现 owner，
 不再保留 `octarium-ui-nsh` package、独立 workspace 或第二个应用。`crates/<crate>/` 扁平原则不变。
-默认 `octarium-ui` 启动 NSH；`octarium-ui-gpui` 只作为显式、临时回退，不自动启动。
-原生入口／文本／权限／transcript 的逐切片记录已移入 [records.md](records.md)，保留各切片交付时的
+默认 `octarium-ui` 启动 NSH；历史上的 `octarium-ui-gpui` 临时回退已移除，
+不再是当前可运行入口。
+原生入口／文本／权限／transcript 的逐切片记录已移入 [records.md](history/records.md)，保留各切片交付时的
 历史状态；其中独立 lockfile、attach-only、旧文件路径和 GPUI 默认入口的结论已由正式入口迁移取代。
 
-各 P1 切片的实现与验证记录见 [records.md](records.md)；下列门禁仍以实际证据为准。
+各 P1 切片的实现与验证记录见 [records.md](history/records.md)；下列门禁仍以实际证据为准。
 
 - [ ] 真实 Backend 会话：可变高虚拟 transcript、streamed Markdown／工具行、composer。
 - [ ] 输入／IME：中日文 composition、Enter／Shift+Enter、触屏 Return、硬件键盘、拒绝／busy。
@@ -89,7 +101,9 @@ NSH 固定版本，正式入口不启用 GPUI UI feature。早期隔离脚手架
   保留 draft、scroll anchor、selection、queue、文件 buffer 和 exact child target。
 - [ ] overlay：嵌套 modal／popover／sheet、焦点限制、topmost Esc／Back、恢复触发器与失效锚点。
 - [ ] Dock：unsaved close、取消／拒绝、同 key 替换后旧 close、unknown leaf／saved-slot restore。
-- [ ] 文件：source／preview、save-inflight-edit、冲突、canonical alias；不能只有静态 Editor demo。
+- [ ] 文件（UI-FIL-01～06）：代码／纯文本采用常规源码阅读／编辑，支持的代码直接高亮；
+  Markdown 才切换同一 buffer 的源码／渲染预览。验证 save-inflight-edit、冲突、canonical alias，
+  不能把只读 Code preview 冒充正常高亮编辑器，或只有静态 Editor demo。
 - [ ] 终端：独立原生 grid／IME／输入／resize 小试验，明确 renderer 路线和功能差距。
 - [ ] 材质：窗内背景与真实桌面穿透分开；macOS 原生宿主验证，GPUI 嵌入不计材质通过。
 - [ ] 手机连接至少一个受控开发机：网络断开／恢复、后台挂起、凭据／权限失败可理解。
@@ -101,8 +115,23 @@ NSH 固定版本，正式入口不启用 GPUI UI feature。早期隔离脚手架
 
 ### P2 — 中立策略与 tokens 提取
 
-首批抽象分离的实现与验证记录见 [records.md](records.md)。
+首批抽象分离的实现与验证记录见 [records.md](history/records.md)。
 
+- [ ] 按 [11-11 最简边界设计](design/client-ui-ownership-boundary.md) 收敛 client 与 UI crates：
+  client 仅装配／连接／IPC，feature 拥有 worker／状态／NSH view，删除浅层 crate 与重复 host／legacy owner。
+  2026-11-11 已完成第 1 步（四个浅层 crate 删除，共用配方进 `ui-theme::style`），以及第 3 步中的删除部分
+  （`SessionController` 去掉 host 泛型，legacy／`native_` 双路径合并为一个 `SessionHandle`，未挂载行为见
+  [账本](../../../.archive/nsh-client-ui-boundary/README.md)）。同日完成第 2 步：唯一行 DTO／投影／渲染器归
+  `ui-message`，子代理 reader／evidence／view 归 `ui-subagents`；随后 inspection 原始请求并入
+  `SessionController` 的同一 custody；composer 协议（native 请求／事件、binding、edit FIFO／EditAck、
+  completion 状态）已下沉到 `ui-sessions::composer`；随后 composer 状态（`Composer`）、视图与 macOS host
+  也已下沉，第 3 步完成（`SessionRow`、`SessionPort` 同归 `ui-sessions`）。同日完成第 4 步的结构切换：
+  Syntax service／highlighter 归 `ui-syntax`，Settings worker／custody／页面归 `ui-settings`（opener 由
+  client 注入），Files 树／editor／Git 与面板归 `ui-files`，Wire 编解码留 client IPC adapter，闲置
+  FilePolicy 删除；Settings 与 App 共用 coordinator scheduling 因 App 尚无写入者记为开放项。
+  随后第 5 步：Terminal controller/leaf 归 `ui-terminal`，经单一 `pty` seam 访问 PTY（通用
+  factory/runtime 宿主层未拆，开放）；第 6 步：会话 worker 逻辑下沉为 `ui-sessions` mailbox，
+  `ui-files` 编辑器接入 `ui-syntax`，契约与守卫同步。这些不替代下面的行为与运行门禁。
 - [ ] 按 T01–T10 逐项补纯测试，抽出 draft／input policy、panel identity／close、message projection、
   settings state 等；保留 feature 边界和单一所有者。
 - [ ] palette／语义 tokens／布局快照与 NSH 样式适配分开；迁移对应 renderer 时直接替换 GPUI 强耦合，
@@ -128,7 +157,8 @@ NSH 固定版本，正式入口不启用 GPUI UI feature。早期隔离脚手架
 
 ### P4 — 文件、子代理、设置与工作区恢复
 
-- [ ] C34–C52：文件树／Editor／preview、子代理列表／详情／steer、设置与持久化。
+- [ ] C34–C52 对照 UI-FIL／SUB／SET 逐项验收：文件树、正常高亮源码、Markdown 渲染预览、
+  子代理观察／独立子会话／steer、四类设置及资源接入与持久化；不把 syntax 归入富文本预览。
 - [ ] 桌面 Dock 的 tab／split／restore／close 与手机投影分开保存；未知 panel 无损往返。
 - [ ] 文件图片／相对链接／Mermaid／syntax resources 单列差距和验收；不重复认证历史未验项。
 - [ ] 终端按 T09 达到约定桌面等价；远程终端未交付时手机明确不开放而非假实现。
@@ -139,9 +169,11 @@ NSH 固定版本，正式入口不启用 GPUI UI feature。早期隔离脚手架
 
 ### P5 — Git 与其他条件能力
 
-- [ ] 按已有生产 Git 适配、Shell 挂载与 commit Dock 注册／打开路径逐项迁移验收，保留有效契约。
-- [ ] C59–C70 区分已接入与未开放能力：保留 stage／unstage，C64 提交动作仍禁用，commit 页恢复仍待证据；
-  不从 branch／worktree 列表推断 checkout／创建已交付，不新增未获授权的写操作。
+- [ ] 按 UI-GIT-01 验收当前 NSH 只读状态、历史和提交 diff；历史生产适配及 commit Dock 记录
+  只作为迁移输入，不能据此标当前入口已挂载。
+- [ ] C59–C70 与 UI-GIT-02 核对既有 stage／unstage 授权及待定写能力；当前 NSH 不挂载写动作，
+  C64 提交动作不因本计划解锁，commit 页恢复仍待证据。不从 branch／worktree 列表推断
+  checkout／创建已交付；新增写操作与范围变更须先批准。
 - [ ] 补各尺寸 diff、长历史／路径与选择复制；恢复完整真实功能测试后才关闭条件门禁。
 
 P5 可晚于首个手机会话版本；但不得让 UI 导航出现无功能承诺的入口。

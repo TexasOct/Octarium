@@ -1,5 +1,7 @@
 # NSH 能力、风险与平台证据
 
+> 状态：**历史**调查。下文的版本、源码路径、结论和测试数量限于原核对日期；当前 API 与进展从 [迁移入口](../README.md) 复核。
+
 核对日期：2026-11-06；NSH 0.4.0。本轮是文档／源码可行性分析，**没有构建 NSH 原型，
 没有手机、原生材质或新发布产物验收**。官方能力与 Octarium 已交付能力分开记录。
 
@@ -61,7 +63,7 @@ NSH 的 `backdrop_blur` 不等于第 3 项已经可用。
 不能沿用 GPUI 的 BehindWindow 调查结果，反过来认证 NSH。
 
 `glassEffect` 的系统 glass 路径只适用于 iOS 26+／macOS 26+，不是全端通用材质。
-本设计也不要求 Liquid Glass 折射。保留所选偏好和有效降级的模型见 [design.md](design.md)。
+本设计也不要求 Liquid Glass 折射。保留所选偏好和有效降级的模型见 [design.md](../design.md)。
 
 ## 4. 手机与 Web 的运行模型
 
@@ -93,7 +95,7 @@ SDK 示例以 TSX 为主，不据此推导任意 Rust root 的 Java 嵌入 API�
 开发工具／远程代码执行／插件或动态更新涉及平台政策，发布前按实际产品形态复核，
 不因选择纯 Rust 就宣称自动合规，也不预设一定被拒。
 
-本计划不替代既有[桌面发行规划](../../../packaging/macos-release.md)。
+本计划不替代既有[桌面发行规划](../../../../packaging/macos-release.md)。
 端的范围必须明确：手机可先提供会话／文件阅读子集，但不能用子集完成代表桌面所有功能已替代。
 
 ## 6. 来源与证据时效
@@ -111,4 +113,4 @@ SDK 示例以 TSX 为主，不据此推导任意 Rust root 的 Java 嵌入 API�
   本次本地核对根目录为 `/Users/texas/Workspace/nsh`，版本和提交见本计划入口。
 
 更新 NSH 版本、切换后端或修改 native host 后，重新核对 API／最低系统／打包／键盘与焦点行为。
-具体试验、失败时退路和证据模板见 [implement.md](implement.md)。
+具体试验、失败时退路和证据模板见 [implement.md](../implement.md)。

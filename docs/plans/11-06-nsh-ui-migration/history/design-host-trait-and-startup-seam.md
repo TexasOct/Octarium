@@ -1,7 +1,12 @@
 # 中性 seam 设计：ui-sessions host trait 与 startup 接缝
 
-状态：**设计草案（2026-11-09）**。结论基于 `reference/` 里的实测源码，不含实施。
-对应 [records.md](records.md) P6 节最后列出的两处"需要设计决定"的项。
+状态：**历史设计草案（2026-11-09／11-10），目标边界已被 2026-11-11 设计取代**。
+新目标见 [Client 与 UI crates：单一所有者与最简边界](../design/client-ui-ownership-boundary.md)：
+不再为多 renderer 保留 host 泛型，也不恢复未消费的通用 app/lifecycle 框架。
+截至 11-11，NSH 已通过 `SessionController<WorkerSessionHost>` 消费原控制器；
+下文旧阶段判断仅作历史推导，不能作为当前完成情况或继续添加 host 抽象的依据。
+startup／close／restore 的行为缺口仍在，新设计只改变其归属和实现路线，并未宣称交付。
+对应 [records.md](records.md) P6 的两处 seam；测试仍暂停，实施状态以当前源码和独立验证为准。
 
 ## 1. 结论
 
@@ -33,50 +38,54 @@
 关键点：签名已经是 `fn foo<C: AppContext>(&mut self, cx: &mut C)`。也就是说耦合的是
 **一个 trait**，不是 GPUI 运行时；替换对象是我们自己的同名小 trait，而不是重写逻辑。
 
-### 2.2 目标形态（静态派发，运行期零抽象）
+### 2.2 目标形态（静态派发，明确资源所有权）
 
-原则：seam 只做**编译期**替换。`SessionController` 泛型于宿主 trait，具体实现单态化后
-与手写调用等价；不用 `dyn`、不装箱、不在每次 notify/面板命令上做分配或引用计数。
+原则：`SessionController` 泛型于宿主 trait；回调静态派发，不为每次 notify／面板命令
+增加 `dyn` 或装箱。句柄必须保持同一资源身份；允许拥有资源的 `Clone` 实现，不再要求
+所有宿主都用 `Copy`。这允许 worker-local 引用计数及最后 owner 释放，不以全局 arena、
+泄漏或裸指针换取表面的零开销。不承诺未经测量的零分配／零引用计数。
 
 新增 `crates/ui-sessions/src/host.rs`（中立）：
 
 ```rust
-/// 宿主最小能力。关联类型而非 `Box<dyn …>`：实现只有一个，单态化后内联。
-pub trait SessionHost {
+/// Controller 提供真实资源值；宿主只接管保留，不伪造占位 session。
+pub trait OwnedSessionHost {
     type Resource: SessionResourceHandle;
     type Panel: SessionPanelPort;
 
-    fn notify(&self);
-    /// 泛型闭包参数：单态化，不分配。
-    fn create_resource(&self, init: impl FnOnce(&mut SessionResource)) -> Self::Resource;
-    fn create_panel(&self, init: impl FnOnce(&mut Self::Panel)) -> Self::Panel;
+    fn notify_sessions(&self);
+    fn retain_resource(&self, resource: SessionResource) -> Self::Resource;
+    fn retain_panel(&self, init: impl FnOnce(&mut Self::Panel)) -> Self::Panel;
 }
 
-/// 资源句柄。`Copy` 是硬要求：句柄本身应当是一条指针或一个索引，
-/// clone/传参不产生堆分配，也不增加引用计数（GPUI `Entity<T>` 本就是 `Copy`）。
-pub trait SessionResourceHandle: Copy {
+// 旧 SessionHost 的 create_resource(init) 接口通过 blanket adapter 保持兼容；
+// 新宿主只实现 OwnedSessionHost，不同时实现两者。适配器不创建第二个 controller。
+
+/// Clone 保留同一资源身份，不复制 SessionResource、不发命令或回调。
+/// 同步 read/update 在返回前释放借用，禁止保留闭包或重入已借用的 controller。
+pub trait SessionResourceHandle: Clone {
     fn read<R>(&self, f: impl FnOnce(&SessionResource) -> R) -> R;
     fn update<R>(&self, f: impl FnOnce(&mut SessionResource) -> R) -> R;
 }
 
-/// 面板端口：对应现有 5 个方法。同样泛型参数、`Copy` 句柄、无 `Vec` 之外的额外分配。
-pub trait SessionPanelPort: Copy {
-    fn show_command_failure(&self, message: &str);
+/// 面板端口：Clone 保留同一面板身份，不能制造新的命令 owner。
+/// 避免强引用环；session 移除后允许最后拥有者回收面板状态。
+pub trait SessionPanelPort: Clone {
+    fn show_command_failure(&self, detail: &str);
     fn prepare_queue_restoration(&self);
-    fn set_queue_cards(&self, cards: Vec<QueueCard>);
-    fn set_locale(&self, locale: &SupportedLocale);
-    fn finish_queue_action(&self, outcome: QueueActionOutcome);
+    fn set_queue_cards(&self, cards: Vec<QueueCard>, busy: bool);
+    fn set_locale(&self, locale: SupportedLocale);
+    fn finish_queue_action(&self);
 }
 ```
 
 约定与后果：
 
-- 三个 trait 都**不是** object-safe（泛型方法 / `Copy` 句柄）。这是有意的：它从语言层面
-  禁止把 seam 变成运行期插件层，也保证没有 vtable 调用。
-- `OwnedSession` 的字段从 `Entity<SessionResource>` / `Entity<SessionPanel>` 换成
-  `H::Resource` / `H::Panel`；两者都是 `Copy`，现有"先 clone 句柄、稍后使用"的写法零成本保留。
-- `cx.notify()` → `self.host.notify()`：`notify` 在实现里是 `#[inline]` 的单行转发，
-  单态化后与直接调用等价。
+- 这些 trait 不作为 object-safe 运行期插件使用；泛型回调和具体宿主保持静态派发。
+- `OwnedSession` 保存 `H::Resource`／`H::Panel`；取出跨 controller 可变借用使用的句柄时显式
+  clone，保留原身份与调用顺序。不 clone 整份 resource，也不假定 clone 没有引用计数成本。
+- `cx.notify()` → `self.host.notify_sessions()`：具体宿主静态派发；是否内联、分配和实际开销
+  需要测量，不从泛型形式或 `#[inline]` 属性直接推出。
 - 借用关系不变：`update` 拿 `&mut` 就地改，不做整份 clone、不做双缓冲。
 
 ### 2.3 迁移步骤（每步都保持可编译）
@@ -92,9 +101,10 @@ pub trait SessionPanelPort: Copy {
    `resource.rs` 已是纯数据，只需让 `update` 语义在 trait 侧表达；`OwnedSession` 字段类型切换。
 3. **面板端口化**：`controller/{projection,drafts,queue,lifecycle}.rs` 里的 5 个面板方法改为
    调 `H::Panel`；`panel.update(cx, …)` 全部删除。
-4. **控制器泛型化**：`SessionController` → `SessionController<H: SessionHost>`；
-   13 处 `cx.notify()` 换 `host.notify()`；`opening.rs` 的 `cx.new` 换
-   `host.create_resource/create_panel`。
+4. **控制器泛型化**：当前 `SessionController<H: OwnedSessionHost>` 已编译；
+   `notify_sessions` 保持原通知顺序。`opening.rs` 先用真实 summary 创建资源并设置
+   draft-loading，再 `retain_resource`／`retain_panel`，随后插入、加载与提交原 opening。
+   原 `SessionHost` 宿主由兼容适配承接；这不代表已有 NSH 宿主或所有权交接完成。
 5. **中立测试宿主**：`TestHost`（`ResourceHandle`/`Panel` 用 `Rc<RefCell<…>>` 实现），
    把 `controller/tests.rs`（492 行）与各子模块测试的 `VisualTestContext` 换掉。
    这一步是收益点：测试从"必须有 GPUI"变成"纯 Rust 断言"。
@@ -188,16 +198,19 @@ pub trait SessionPanelPort: Copy {
 原生验收项，而不是本轮清理目标。保留在 `tests/reference/` 并在此文档登记为"已被 NSH 原生
 验收取代，待新验收落地后删除"。
 
-## 4. 零开销约束（适用于两处 seam）
+## 4. 静态派发与生命周期约束
 
-交付目标是 NSH 客户端，seam 必须在最终产物里**编译成与手写等效的代码**。据此定四条硬约束：
+交付目标是 NSH 客户端。保留静态派发和就地更新，资源安全不能从属于未经验证的
+零开销声明。下列句柄所有权规则取代原草案的强制 Copy；其余性能试验是待验项，
+不因源码修改或生产编译通过而完成，也不授权在测试暂停期间执行。
 
 1. **静态派发**：控制器与启动路径都泛型于 trait；禁止 `dyn SessionHost`/`dyn SessionPanelPort`
    /`Box<dyn FnOnce>` 出现在每次 tick、每次通知、每次面板命令上。唯一的例外是参考实现里
    需要跨线程投递的任务体（`BackgroundTasks::spawn` 的实现内部可以装箱）。
-2. **句柄 `Copy`**：`SessionResourceHandle`/`SessionPanelPort` 必须是 `Copy`。GPUI 的
-   `Entity<T>` 满足；中立测试宿主用 `u32` arena 索引满足；这样"取句柄→传参→调用"都是寄存器操作，
-   没有 `Rc` 计数、没有堆分配。
+2. **身份不变的拥有型句柄**：`SessionResourceHandle`／`SessionPanelPort` 要求 `Clone`。
+   现有 `Copy` 实现仍兼容；拥有型实现可用 worker-local 引用计数，最后 owner 释放时回收。
+   禁止 clone 状态副本、派发命令或创建第二个业务 owner，禁止全局／泄漏／裸指针存储适配。
+   不把静态派发推导为未经验证的零引用计数／零分配；成本和生命周期须分别验证。
 3. **就地更新，不复制状态**：`update` 拿 `&mut`；禁止为了"中立"而先 clone 一份 `SessionResource`
    或把面板数据序列化后再交给渲染器。`set_queue_cards` 之类的整块数据用 move 传参。
 4. **可验证，而不是只写在文档里**：
@@ -205,7 +218,7 @@ pub trait SessionPanelPort: Copy {
      面板命令）断言分配次数为 0（或与迁移前基线相同），把"零开销"变成可回归的断言。
    - 用 `cargo asm -p octarium-ui-sessions --lib 'session_controller::tick'`（或等价
      `--emit=llvm-ir` 检查）确认 notify/面板命令处没有间接调用（`call *`）。
-   - 这两项进 [implement.md](implement.md) 的 P6 验收项，而不是只做一次人工检查。
+   - 这两项进 [implement.md](../implement.md) 的 P6 验收项，而不是只做一次人工检查。
 
 ## 5. 建议顺序与工作量
 

@@ -1,5 +1,7 @@
 # Six current NSH surface modules — bounded production integration
 
+> 状态：**历史**交接。标题中的 current、旧测试暂停及路径只指交接当时；当前入口见 [current-status.md](../../current-status.md)。
+
 ## Authority and final scope
 
 The user requested module-isolated concurrent surface completion in the current

@@ -1,10 +1,11 @@
 # 交互逻辑复用与所有权约束
 
-状态：NSH 中立客户端提取尚未执行；先实施 [P0-B Backend 职责收敛](./implement.md)。
+状态：**提案**。以下为实施前的行为复用与提取路线；当前 owner 和完成状态需按源码核对，不能把当时的“尚未执行”直接沿用到现在。
+阶段背景见 [P0-B Backend 职责收敛](../implement.md)。
 关闭准备、恢复消费权、权限 consumer 与客户端状态分别归属；Backend 前置切片完成不代表 T01–T10 提取完成。
 主工作树正在远程重构，实施前重新核对符号和测试。
 路径中的 `crates/`、`apps/` 均相对仓库根目录。
-[2026-11-08 回归证据](research/behavior-evidence-2026-11-08.md) 已将 T01–T10 绑定到实际通过的 22 项代表性测试，
+[2026-11-08 回归证据](../research/behavior-evidence-2026-11-08.md) 已将 T01–T10 绑定到实际通过的 22 项代表性测试，
 并列出原生／NSH 缺口；这不是完整覆盖率，也不改变下列待迁移约束。
 
 ## 1. 分层与复用位置
@@ -205,10 +206,10 @@ Shift bypass、resize 和 Unicode 宽度必须回归。shutdown request 不等�
 不是“从零补 RemoteBackend”，也不等于公网或浏览器链路已交付。
 
 复用客户端状态机和 wire 边界，验证移动／wasm 能用的依赖闭包。接续
-[远程 daemon server](../11-10-quic-direct-remote/tasks/05-daemon-server.md)、
-[首次 SSH 初始化](../11-10-quic-direct-remote/tasks/03-first-init-ssh.md)、
-[客户端 link/recovery](../11-10-quic-direct-remote/tasks/06-client-link.md)
-及[协议契约](../11-10-quic-direct-remote/tasks/01-protocol-contract.md)，不在 UI 层另建一套协议。
+[远程 daemon server](../../11-10-quic-direct-remote/tasks/05-daemon-server.md)、
+[首次 SSH 初始化](../../11-10-quic-direct-remote/tasks/03-first-init-ssh.md)、
+[客户端 link/recovery](../../11-10-quic-direct-remote/tasks/06-client-link.md)
+及[协议契约](../../11-10-quic-direct-remote/tasks/01-protocol-contract.md)，不在 UI 层另建一套协议。
 
 - 选择一个经过认证、加密且可撤销的网络 lane；Web 需要浏览器可用的 HTTPS／WebSocket 等适配，
   具体选择在远程计划中定稿。没有浏览器 transport 不能把 Unix 客户端直接编成网页。

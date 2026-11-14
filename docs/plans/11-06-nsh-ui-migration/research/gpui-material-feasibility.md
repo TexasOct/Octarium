@@ -1,5 +1,7 @@
 # Modern 风格预览的 GPUI 原生可行性
 
+> 状态：**历史**调查。下文的版本、源码路径、结论和测试数量限于原核对日期；当前 API 与进展从 [迁移入口](../README.md) 复核。
+
 调研日期：2026-11-04。状态：源码调查与建议，**未实施、未做原生窗口验收**。
 
 本轮只核对当时安装依赖、Octarium 源码与版本对应的 API；没有修改 Rust、依赖、
@@ -8,7 +10,7 @@
 2026-11-06 随旧样式计划合并搬入本目录，以下保留为 **GPUI 历史能力对照**，
 不再维护独立 GPUI 换肤实施队列，不代表 NSH 材质能力或原生验收通过。
 当前范围见[合并计划](../README.md)，NSH 的 WithinWindow／透明窗口差异见
-[NSH 能力说明](../nsh-feasibility.md)。
+[NSH 能力说明](nsh-feasibility.md)。
 
 ## 结论
 
@@ -79,10 +81,12 @@ Windows／Linux 的实际效果与降级必须另行验收。
 
 生产定位：
 
-- [`ui-shell/src/chrome.rs:121–140`](../../../../crates/ui-shell/reference/chrome.rs)：窗口 options。
-- [`ui-framework/src/window.rs:35–49`](../../../../crates/ui-framework/reference/window.rs)：安装标准 Root。
-- [`ui-shell/src/view.rs:772–781`](../../../../crates/ui-shell/reference/view.rs)：Shell 全尺寸画布。
-- [`ui-framework/src/dock/skin.rs:235–337`](../../../../crates/ui-framework/reference/dock/skin.rs)：split、tab、content 呈现入口。
+以下是调查当时的 GPUI 源码位置；仓库本地 `reference/` 已删除，仅保留路径文字，不恢复旧源码或悬空链接。
+
+- `crates/ui-shell/reference/chrome.rs:121–140`：窗口 options。
+- `crates/ui-framework/reference/window.rs:35–49`：安装标准 Root。
+- `crates/ui-shell/reference/view.rs:772–781`：Shell 全尺寸画布。
+- `crates/ui-framework/reference/dock/skin.rs:235–337`：split、tab、content 呈现入口。
 - [`ui-theme/src/lib.rs:273–284`](../../../../crates/ui-theme/src/lib.rs)：现有颜色角色映射。
 
 ## 4. macOS 材质限制

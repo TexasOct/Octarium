@@ -1,8 +1,10 @@
 # P0 交互回归证据 — 2026-11-08
 
+> 状态：**历史**调查。下文的版本、源码路径、结论和测试数量限于原核对日期；当前 API 与进展从 [迁移入口](../README.md) 复核。
+
 状态：当前 GPUI／领域／真实 Unix socket 的代表性回归种子 **22 项通过**。
 这不是 T01–T10 的完整覆盖率，不是 NSH 提取完成或原生／多端验收。
-与 [行为契约](../behavior-reuse.md)、[源码注册核对](source-registration-2026-11-08.md)
+与 [行为契约](../design/behavior-reuse.md)、[源码注册核对](source-registration-2026-11-08.md)
 和 [实施记录](../implement.md) 配合阅读；目录保持 `crates/<crate>/` 扁平原则。
 
 ## 1. 本次执行

@@ -1,5 +1,7 @@
 # 保留样式的 GPUI crate 移除可行性
 
+> 状态：**历史**调查。下文的版本、源码路径、结论和测试数量限于原核对日期；当前 API 与进展从 [迁移入口](../README.md) 复核。
+
 核对日期：2026-11-09；工作树 HEAD `d303aac` + 217 项已 staged 的迁移改动。
 本轮是源码／依赖图核对与三项受控实验，**没有实施删除，没有原生验收**。
 数值为核对时的行数计数，不替代门禁证据。
@@ -125,7 +127,7 @@ A 与 B 可以叠加：B 是 A 的过渡态，用 1–2 天换回绿色主门禁
 
 ## 6. 建议顺序
 
-执行进度只在 [records.md](../records.md) 的 P6 节记录，本节保留顺序本身。
+执行进度只在 [records.md](../history/records.md) 的 P6 节记录，本节保留顺序本身。
 
 1. **样式先落盘（不删任何东西）**：把 `palette.rs` 的预设色、`lib.rs` 的几何／字号／形状、
    `fonts.rs` 的 family 表转成中性常量（放进 `ui-theme` 的新模块或 `design` 的兄弟模块），
@@ -152,7 +154,7 @@ A 与 B 可以叠加：B 是 A 的过渡态，用 1–2 天换回绿色主门禁
 
 - **行为参考丢失**：`ui-sessions`（14.9k 生产行）与 `ui-app`（10.9k）承载最多未迁移行为，
   且 `docs/spec` 覆盖并不完整；先删等于把这些行为降级为"重新设计"。删除必须逐项对照
-  [behavior-reuse.md](../behavior-reuse.md) 与 [behavior-evidence-2026-11-08.md](behavior-evidence-2026-11-08.md)。
+  [behavior-reuse.md](../design/behavior-reuse.md) 与 [behavior-evidence-2026-11-08.md](behavior-evidence-2026-11-08.md)。
 - **测试净损失**：旧栈 90.7k 测试行对 NSH 4.8k。这些测试大多绑定 GPUI 宿主，无法 1:1 迁移，
   但其中控制器／策略类断言（draft、queue、close、revision）是可迁移的，应优先搬到中立
   owner 再删宿主。

@@ -1,8 +1,10 @@
 # NSH 迁移实施与验证记录
 
+> 状态：**历史**。逐轮记录保留当时结果；进展汇总见 [current-status.md](../current-status.md)，本页不认证当前构建。
+
 按日期记录的切片交付与验证证据。本文件是**历史证据**，不是门禁：阶段范围、退出条件与发布门禁
-在 [implement.md](implement.md)，样式契约在 [design.md](design.md)，行为与组件映射在
-[behavior-reuse.md](behavior-reuse.md)、[component-reuse.md](component-reuse.md)。
+在 [implement.md](../implement.md)，样式契约在 [design.md](../design.md)，行为与组件映射在
+[behavior-reuse.md](../design/behavior-reuse.md)、[component-reuse.md](../design/component-reuse.md)。
 
 新切片按同一格式追加（日期、改了什么、验证到什么、仍开放什么）；不要在此文件重述门禁，
 也不要把它当作当前编译／测试状态——那以实际命令回执为准。
@@ -37,11 +39,11 @@
   `cargo test --workspace --all-targets --locked --offline -- --test-threads=1` 未通过：
   daemon 的 `files::daemon_native_watch_reports_change_and_rejects_uncontained_directories`
   报 `native daemon watch timed out`；此前 `backend_events` 16 项全部通过。
-- 源码入口：[API owner](../../../crates/api/src/session_close.rs)、
-  [service custody](../../../crates/service/src/close_ownership.rs)、
-  [service tests](../../../crates/service/src/tests/close_ownership.rs)、
+- 源码入口：[API owner](../../../../crates/api/src/session_close.rs)、
+  [service custody](../../../../crates/service/src/close_ownership.rs)、
+  [service tests](../../../../crates/service/src/tests/close_ownership.rs)、
   `socket tests`。
-  [exact-release 契约](../../spec/workspace/workspace-switch-contract.md) 与 crate README／代码索引已同步。
+  [exact-release 契约](../../../spec/workspace/workspace-switch-contract.md) 与 crate README／代码索引已同步。
 
 B01 的定向语义已验证，工作区全绿与 NSH UI／原生平台验收仍未达到。
 
@@ -84,11 +86,11 @@ B01 的定向语义已验证，工作区全绿与 NSH UI／原生平台验收仍
   内层 Node 测试为 7 通过、5 失败，报 `observer did not publish expected native state`；
   没有干净基线对照，不能据此断言预存失败。原始日志：
   `/tmp/octarium-b03-validation/{fmt,check,clippy,test,test-complete}.log`。
-- 源码入口：[API pending request](../../../crates/api/src/permission_consumer.rs)、
-  [API custody](../../../crates/api/src/permission_decision.rs)、
-  [domain guards](../../../crates/domain/src/session/permission/consumer.rs)、
-  [client control lane](../../../apps/octarium-client/src/ipc/backend/permissions.rs)、
-  [service tests](../../../crates/service/src/permissions/tests.rs)、
+- 源码入口：[API pending request](../../../../crates/api/src/permission_consumer.rs)、
+  [API custody](../../../../crates/api/src/permission_decision.rs)、
+  [domain guards](../../../../crates/domain/src/session/permission/consumer.rs)、
+  [client control lane](../../../../apps/octarium-client/src/ipc/backend/permissions.rs)、
+  [service tests](../../../../crates/service/src/permissions/tests.rs)、
   `socket tests`。
 
 B03 定向语义已验证；B02 的持久导入证明与 B05 实现继续开放。B02／B05 产品决定已批准，
@@ -119,7 +121,7 @@ B03 定向语义已验证；B02 的持久导入证明与 B05 实现继续开放�
   原 terminal receipt 不变，不重发 prompt／clear。注册中 Drop 的 socket 帧顺序另有 client 回归。
 - 只读审查发现的 UI 同步注册阻塞已改异步并补回归；当前异步注册复审无确认问题。
   API／service／wire／client／daemon／ui-sessions README 与
-  [late recovery 契约](../../spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) 已同步。
+  [late recovery 契约](../../../spec/sessions/session-composer-transitions-contract.md#late-queue-recovery-custody) 已同步。
 - 当前 workspace check（all-targets／locked／offline）与 clippy（再加 all-features、`-D warnings`）
   通过。根 fmt check 报告 63 个本切片外文件差异；47 个本切片 Rust 文件定向 fmt check、
   `git diff --check` 通过，未批量修改其他工作。
@@ -142,11 +144,12 @@ B03 定向语义已验证；B02 的持久导入证明与 B05 实现继续开放�
   没有干净基线对照，不能宣称这些失败预存。B02 新增的 terminal bootstrap refusal 回归已修复并通过。
   wire 全库 31 项在此前补跑通过。日志目录：`/tmp/octarium-b02-validation/`，
   UI 最新日志为 `ui-library-after-async-permission.log`。整工作区门禁仍未绿。
-- 源码入口：[API consumer](../../../crates/api/src/queue_recovery.rs)、
-  [service custody](../../../crates/service/src/queue_recovery.rs)、
-  [ledger tests](../../../crates/service/src/queue_reconciliation/tests.rs)、
-  [client control lane](../../../apps/octarium-client/src/ipc/backend/recovery.rs)、
-  [UI integration](../../../crates/ui-sessions/src/controller/authority.rs)、
+- 源码入口：[API consumer](../../../../crates/api/src/queue_recovery.rs)、
+  [service custody](../../../../crates/service/src/queue_recovery.rs)、
+  [ledger tests](../../../../crates/service/src/queue_reconciliation/tests.rs)、
+  [client control lane](../../../../apps/octarium-client/src/ipc/backend/recovery.rs)、
+  当时的 UI integration `crates/ui-sessions/src/controller/authority.rs`（已迁移，当前路线见
+  [会话调用链](../../../code-index/flows.md#会话发送与观察)）、
   `socket tests`。
 
 B02-a 只保证 service 存活期的独占 claim 与重领，不是整个 B02 完成。
@@ -155,19 +158,19 @@ B02-a 只保证 service 存活期的独占 claim 与重领，不是整个 B02 �
 用户批准的同一客户端本地原子 draft/import receipt 已按下述 B02-b 接入；这不等于跨客户端 exactly-once。
 此前瞬态草稿契约不授权新增落盘，本轮以用户已批准的客户端本地持久化决定为界。
 generation 文件 draft store 仍不是 composer 草稿存储，不修改其格式、迁移或回滚路径。
-采集时的调查与决策边界见 [部分基线](research/baseline-2026-11-08.md#6-继续实施前需明确的行为)。
+采集时的调查与决策边界见 [部分基线](../research/baseline-2026-11-08.md#6-继续实施前需明确的行为)。
 
 ### B02-b 草稿接口归并记录（2026-11-08）
 
 - 删除无生产 UI 消费者的旧同步 session port／内存实现，以及 `LocalBackendHost` 的
   分配、导出、candidate 传递和只验证旧 Arc 身份的测试脚手架；保留真实 rebind／release／recovery 测试。
-- composer 只使用 [API 异步端口](../../../crates/api/src/session_drafts.rs)
+- composer 只使用 [API 异步端口](../../../../crates/api/src/session_drafts.rs)
   `SessionDraftPersistence`，由 client shell 注入
-  [SessionDraftStore](../../../crates/store/src/persistence/session_drafts.rs)。
+  [SessionDraftStore](../../../../crates/store/src/persistence/session_drafts.rs)。
   IO、revision CAS 与 payload／receipt 原子文档不归 execution Backend。
-- 原混合模块拆为 [共享 scope](../../../crates/store/src/persistence/draft_scope.rs) 与
-  [文件适配器](../../../crates/store/src/persistence/file_drafts.rs)；文件草稿继续复用
-  [DraftStore](../../../crates/store/src/persistence/drafts.rs)，不引入泛型统一存储或改变已有磁盘路径。
+- 原混合模块拆为 [共享 scope](../../../../crates/store/src/persistence/draft_scope.rs) 与
+  [文件适配器](../../../../crates/store/src/persistence/file_drafts.rs)；文件草稿继续复用
+  [DraftStore](../../../../crates/store/src/persistence/drafts.rs)，不引入泛型统一存储或改变已有磁盘路径。
 - 包级 `ck`／`ckt` 均通过；store 全库 226 项与 host 全库 110 项通过，覆盖 generation 迁移、
   回滚输入保留、重复启动、A→B→None→A、release／recovery，以及 durable store 的真实进程锁与 kill/restart。
   两种 draft adapter 都补充错误 workspace 的拒绝断言。日志在 `/tmp/octarium-draft-consolidation/`。
@@ -189,7 +192,7 @@ generation 文件 draft store 仍不是 composer 草稿存储，不修改其格�
 
 ### B04 评估与验证记录（2026-11-08）
 
-- 保留 [`input_policy::resolve`](../../../crates/ui-sessions/src/input_policy.rs) 作为纯客户端策略。
+- 当时保留 `input_policy::resolve`（`crates/ui-sessions/src/input_policy.rs`，旧路径）作为纯客户端策略。
   mode、draft slot 和本地阻塞状态是 UI 状态；capabilities 是 Backend 观察事实，不能凭未知值授权 queue。
   新增 Backend `sendable` projection 会重复组合这些事实，且不能替代最终命令的独立校验。
 - 暂不为尚不存在的第二个 UI consumer 预建中立 crate。NSH 实际接入需要相同策略时，再以同一纯函数／测试
@@ -223,11 +226,12 @@ generation 文件 draft store 仍不是 composer 草稿存储，不修改其格�
 - wire 新命令是 additive vocabulary，沿用 schema 6；旧 peer 对未知命令必须拒绝，不退回 split calls。
   唯一新增依赖边是 service 的 `octarium-agents/test-support` dev dependency，用于真实 registry／directory 组合测试；
   未升级依赖版本、改变 backend document version 或创建 NSH app。原生／多端／性能验收仍开放。
-- 源码：[发现 continuation](../../../crates/service/src/runtime_intent.rs)、
-  [发现 receipt](../../../crates/service/src/inspection.rs)、
-  [原子 registry](../../../crates/store/src/workspaces/api.rs)、
-  [service 创建测试](../../../crates/service/src/tests/agent_creation.rs)、
-  [真实 picker](../../../crates/ui-app/reference/app/tests/selected_controls/agent_selection.rs)、
+- 源码：[发现 continuation](../../../../crates/service/src/runtime_intent.rs)、
+  [发现 receipt](../../../../crates/service/src/inspection.rs)、
+  [原子 registry](../../../../crates/store/src/workspaces/api.rs)、
+  [service 创建测试](../../../../crates/service/src/tests/agent_creation.rs)、
+  当时的真实 picker `crates/ui-app/reference/app/tests/selected_controls/agent_selection.rs`
+  （GPUI 参考源码已移除，仅在 Git 历史中）、
   `socket 测试`。
 
 ## P1 — 高风险试验与响应式原型
@@ -580,7 +584,7 @@ generation 文件 draft store 仍不是 composer 草稿存储，不修改其格�
 
 ## P6 — GPUI 退场
 
-按 [gpui-removal-feasibility.md](research/gpui-removal-feasibility.md) 的建议顺序推进：先搬样式数据，
+按 [gpui-removal-feasibility.md](../research/gpui-removal-feasibility.md) 的建议顺序推进：先搬样式数据，
 再按 feature 删源码。本节只记录已执行的删除／搬迁与验证，不勾选 P6 门禁。
 
 ### 样式数据先行与首批死文件清理（2026-11-09）
@@ -1410,7 +1414,7 @@ Subagents 22 项分别通过。186/182 候选结果重叠，旧 173 项 UI 控�
 恢复中的主 UI/原生几何、IME、accessibility 与完整功能验收仍独立；LSP 对 state.rs 的
 6 项 Scope-field 报错与 Cargo 通过不一致，记录为工具诊断分歧而非伪称已清除。
 
-详见 [Files/Subagents 交接](files-subagents-handoff.md)。证据与完整候选源码归档到 Git
+详见 [Files/Subagents 交接](handoffs/files-subagents-handoff.md)。证据与完整候选源码归档到 Git
 common directory 的 `octarium-cleanup-archives/nsh-surfaces-20261110-034408/`；SHA-256
 验证与完成工作树清理以其中 cleanup receipt 为准。未完成终端候选保留；本批未 stage、
 commit 或 push，主树已有的外部暂存改动未被撤销。
@@ -1520,7 +1524,7 @@ scaffold 保留未验证，之后未修改/运行/修复测试，也未因自动
 报错与实际显式本地类型及 Cargo 通过不一致，保留为诊断分歧，不为缓存添加 dummy 字段。
 附件导入、补全安全接入、终端仍是独立后续任务，不把本批宣称完整 composer/native parity。
 
-详见 [并发生产接入交接](parallel-current-handoff.md)。证据、源码全量快照及原 REWORK
+详见 [并发生产接入交接](handoffs/parallel-current-handoff.md)。证据、源码全量快照及原 REWORK
 归档到 Git common directory 的
 `octarium-cleanup-archives/nsh-parallel-current-20261110-140125/`；SHA-256 验证和三个完成
 工作树/临时目录清理以 cleanup receipt 为准。未完成终端候选保留。外部 index/staged 改动
@@ -1560,7 +1564,7 @@ receipt、锚点恢复、实际权限/inspection结果、字体face/fallback和�
 
 并行root Cargo/lock/QUIC/local/transport/IPC改动分别归因并保留，在更新输入上重复同一生产
 检查通过，不要求全仓干净、不回滚外部源码或索引。详见
-[六模块交接](six-module-current-handoff.md)。完整源码/基线/timeout partial/REWORK/修复/日志
+[六模块交接](handoffs/six-module-current-handoff.md)。完整源码/基线/timeout partial/REWORK/修复/日志
 归档到Git common directory的
 `octarium-cleanup-archives/nsh-surfaces-modules-20261110-164547/`；SHA-256验证和六个完成
 工作树/临时目录清理以cleanup receipt为准，未完成终端候选保留。本批未stage、commit或push。
@@ -1598,7 +1602,7 @@ CommitDiff，typed row identity排除read generation，回调复验后捕获gene
 paths及47份critical完整输入在各窗口一致。最终独立复审
 3cc90019-22b1-41ca-8002-eb55a011c738对当前源码组合及生产交付ACCEPT；不批准外部业务语义。
 测试仍PAUSED，无测试／all-targets／workspace／native／真实Backend／Git运行验收。
-自动测试通知不是本批测试修复授权。详见[Composer／Git交接](composer-git-current-handoff.md)。
+自动测试通知不是本批测试修复授权。详见[Composer／Git交接](handoffs/composer-git-current-handoff.md)。
 
 完整源码／基线／被拒版本／补证／清理／生产日志／当前输入归档到Git common directory的
 `octarium-cleanup-archives/nsh-composer-git-current-20261110-214418/`；entry及payload SHA256
@@ -1609,5 +1613,270 @@ IME／focus／AX／实际字体／painted reveal／短窗geometry／真实provid
 
 
 
+
+
+
+### Client／UI 边界收敛：浅层 crate 删除与 Session 单一 owner（2026-11-11）
+
+按[最简边界设计](../design/client-ui-ownership-boundary.md) §8 第 1 步与第 3 步的删除部分执行。
+用户同时要求去掉 `native_` 模块前缀；对 legacy 层选择“删除，行为记入账本”，
+命名上选择“按 §5.2 合并为一个 handle”。
+
+- 删除 `ui-app`、`ui-shell`、`ui-workspace`、`ui-framework`。被生产代码使用的
+  selection、layout projection、navigation disclosure 改由 client App 持有；
+  `HostSlots` 改成具名字段。client 的 `ui/shell/style.rs` 移到 `ui-theme::style`。
+  源码守卫迁到 `apps/octarium-client/tests/ui_architecture.rs`，新增“已退休 crate 不得复活”。
+- `SessionController` 去掉 host 泛型。legacy retained-resource 层、`host.rs`、
+  `resource/`、`input_policy.rs` 与 `TypedSessionClient` 的命令一侧全部删除；
+  生产代码原本只调用 native 路径，这一层靠 `#[allow(dead_code)]` 掩盖。
+  `NativeDrafts/NativeQueue/NativeSessionActions` 合并为一个弱引用 `SessionHandle`，
+  模块改名为 `drafts/`、`queue/`、`actions/`、`custody.rs`、`workspace/client.rs`。
+  `ui-sessions` 的生产依赖只剩 `api` 与 `domain`。
+- 未挂载行为（opening/history、close、restore、queue-item 编辑、rename、
+  extension reply、input policy、inspection）及其原文件见
+  [行为账本](../../../../.archive/nsh-client-ui-boundary/README.md)；原文件和 SHA256SUMS
+  保存在 `.git/octarium-cleanup-archives/nsh-client-ui-boundary-20261111/`。
+
+验证：`cargo ck -p octarium-ui-sessions -p octarium-client` 通过（只有原有的
+`syntax.rs:455` 警告）；`ui-sessions` 单测 28/28；`ui_architecture` 守卫 24/24。
+`cargo ckt -p octarium-client` 仍有 7 个错误，开工前就有，原因相同：未暂存改动中已删除的
+`agent/picker/tests.rs`、`connection/support.rs`。没有运行原生窗口、真实 Backend、PTY、
+持久化或 workspace 全量验证。第 2、4–6 步，以及 client 中的 feature worker／view 下沉，仍未实施。
+
+### 边界收敛第 2 步：Message 与 Subagents 展示下沉（2026-11-11）
+
+用户要求“继续推进”。按设计 §8 第 2 步执行：
+
+- `ui-message` 新增 `rows`（唯一行 DTO 与 `rows::project`）、`transcripts`（父会话按 session
+  的投影器）和 `view`（唯一 `message_row` 渲染器，`RowStyle::{Session, Child}`）。
+- `ui-subagents` 新增 `reading`（子代理 `Reader`，改为产出共用 `TranscriptRow`）、`evidence`、
+  `view_model` 和 `view`（pane、details、子代理阅读区）。原来 client 中第二套
+  `ReadingRow/ReadingSection/ReadingKey` DTO、重复的行投影和第二个行渲染器全部删除。
+- client 删除 `controller/session/{transcript,subagents}.rs`、`child_inspection/reading.rs`、
+  `ui/sessions/message.rs` 与 `ui/subagents/`；`child_inspection.rs` 只剩原始请求 custody。
+  `ui/app.rs` 的 `subagents()` 从 `Model` 推导 `Source`，把 Inspect 接到 `Connection::inspect_child`。
+- `ui-subagents` 不依赖 `ui-sessions`，依赖守卫已加上这条约束。
+
+验证：`ui-message`、`ui-subagents` 编译通过，`ui-subagents` 单测 24/24；client 编译只剩
+一条未使用 import（已修）与原有警告。修复之后会话的 Bash 被权限拦截，修复后的编译、
+`ui_architecture` 守卫与 client 测试编译都没有重跑；LSP 诊断只显示原有的 6 个测试错误。
+用户随后报告已自行验证通过。
+详情和归档位置见[账本](../../../../.archive/nsh-client-ui-boundary/README.md#3-第-2-步message-与-subagents-展示下沉)。
+
+### 边界收敛第 3 步续：child inspection 并入 SessionController（2026-11-11）
+
+client 的 `ChildInspections` 原样移为 `ui-sessions` 的 `controller/inspections.rs`，成为
+`Custody` 的一个字段；`SessionHandle` 增加 inspect／feedback／view／poll 四个入口，
+withdraw 与 settled 由 `Custody` 统一处理。未终结的 inspection receipt 随 `inherit_custody`
+整体移交。client 删除 `controller/session.rs` 与 `session/child_inspection{.rs,/tests.rs}`。
+原本编译不过的 inspection 测试改用 crate 内 fixture 迁回，并新增一项 withdraw 测试。
+`ui-sessions` 新增依赖 `ui-subagents`（反向禁止），守卫同步。
+
+验证：本节 `cargo` 被权限拦截，没有编译或运行测试；只有 LSP 诊断与 hover 检查，未见新错误。
+需运行的命令见[账本 §4](../../../../.archive/nsh-client-ui-boundary/README.md#4-第-3-步续child-inspection-并入-sessioncontroller)。
+用户随后报告结果没有问题。
+
+### 边界收敛第 3 步续：composer 协议下沉（2026-11-11）
+
+按设计 §2 拆 `ui/state.rs` 的第一部分：`ui-sessions` 新增 `composer` 模块（`protocol`、
+`binding`、`edits`、`completion`），收纳原 client 的 native 协议类型、adoption binding、
+`LocalEdit` FIFO 与 14 个协调函数、`EditAck` 和 slash completion 状态。`binding.rs`、
+`completion/{menu,query}.rs` 用 `mv` 原样移动；`SessionHandle::edit` 换成 `apply_edit(EditAck)`。
+`native_editor` 别名删除，调用方直接导入。新增 4 项 edit FIFO 单测（原本没有）。
+响应式接线、composer 视图和 macOS host 仍在 client，等 `Connection` 会话意图通道的
+注入接口设计好后再迁。
+
+验证：`cargo` 仍被拦截，只做了 LSP 检查，未见新错误。需运行的命令见
+[账本 §5](../../../../.archive/nsh-client-ui-boundary/README.md#5-第-3-步续composer-协议下沉到-ui-sessions)。
+用户随后报告结果没有问题。
+
+### 边界收敛第 3 步续：SessionRow 与转发模块（2026-11-11）
+
+`SessionRow` 移到 `ui-sessions::row`；client 中 10 个只转发 `ui-sessions` 记录的
+controller 模块删除，调用方直接导入。剩余 composer 接线、视图和 host 的注入接口
+（`SessionPort` + `Composer`）草案写入设计 §5.5，未实施。LSP 未见本节引入的错误；
+同时发现 client `ipc/pty.rs`、`ipc/backend.rs` 因并行的 wire PTY 签名修改而编译失败，
+与本节无关、未改动。详见[账本 §6](../../../../.archive/nsh-client-ui-boundary/README.md#6-第-3-步续sessionrow-归-ui-sessions删除-client-转发模块)。
+用户随后报告 cargo 结果没有问题。
+
+### 边界收敛第 3 步续：SessionPort（2026-11-11）
+
+设计 §5.5 第一步：`ui-sessions` 定义 `SessionPort`（11 个只做准入的 composer 意图）；
+client `Connection` 的同名固有方法改写为该 trait 的实现，方法体不变；`ViewState` 新增
+指向同一 worker 的 `port`，composer 意图调用和权限视图的 `decide` 全部改走 `port`。
+App 的 take／focus／select／reconnect／stop 仍走 `Connection`。行为与顺序不变。
+验证：`cargo` 被拦截，仅 LSP 检查与 hover 确认，未见新错误。命令见
+[账本 §7](../../../../.archive/nsh-client-ui-boundary/README.md#7-第-3-步续sessionport设计-55-第一步)。
+用户随后报告结果符合预期。
+
+### 边界收敛第 3 步续：Composer 从 ViewState 拆出（2026-11-11）
+
+设计 §5.5 第二步：`ViewState` 的 composer 一半（19 个信号、2 个 memo、约 30 个方法）
+移为 `ui-sessions::composer::state::Composer<M>`；client `ViewState` 只剩页面、选择、
+发布的 model、新建会话导航和轮询，约 360 行。`Composer` 通过 `ComposerModel` 读取同一个
+`Signal<Model>`，保留原有 tracked／untracked 语义；组合结束的选择协调改为 App 注入回调。
+每帧顺序和 effect 注册顺序不变；`composition_target`（只写不读）删除。composer 视图改为
+`state.composer.…`。验证：`cargo` 被拦截，LSP 无诊断；IME／Bound／EditAck 时序需原生验证。
+详见[账本 §8](../../../../.archive/nsh-client-ui-boundary/README.md#8-第-3-步续composer-从-viewstate-拆出设计-55-第二步)。
+用户随后报告 cargo 结果符合预期；补了 `impl Default for Binding`（clippy），并删除
+`settings/syntax.rs` 中开工前就有的不可达分支。
+
+### 边界收敛第 3 步续：macOS composer host 移入 ui-sessions（2026-11-11）
+
+`native/host.rs` 原样移为 `ui-sessions::composer::macos`（仅 macOS 编译），client 的转发模块
+`native.rs` 删除，注册与挂载名直接引用 `macos::{register, NAME}`。`ui-sessions` 仅在 macOS 目标
+新增 `nsh-platform-macos`、`serde_json`。验证：`cargo` 被拦截，LSP 无诊断。composer 视图未移。
+详见[账本 §9](../../../../.archive/nsh-client-ui-boundary/README.md#9-第-3-步续macos-composer-host-移入-ui-sessions55-第三步的一半)。
+
+### 边界收敛第 3 步收尾：composer 视图移入 ui-sessions（2026-11-11）
+
+用户选择方案 A。panel、controls、selectors（原 `settings/session_controls.rs`）、permissions、
+queue、attachments、completion 七个视图原样移为 `ui-sessions::composer::view`（仅 macOS），
+参数从 `ViewState` 改为 `Composer<M>`。agent 选择器与 Model/Thinking 共用一个菜单组件，
+因此 App 注入 `AgentActions { disabled, create }` 两个行为，而不是另造元素；新建会话与
+跳转仍归 App。client 只剩 `conversation.rs` 挂载 `view::panel`。§5.5 完成。验证：`cargo` 被拦截，
+LSP 无诊断；需原生验证挂载、菜单、新建会话跳转与 Stop／Send。
+详见[账本 §10](../../../../.archive/nsh-client-ui-boundary/README.md#10-第-3-步收尾composer-视图移入-ui-sessions55-完成)。
+
+### 边界收敛第 4 步：Syntax、Settings、Files／Editor／Git 按功能切换（2026-11-11）
+
+第 5 步（Terminal）有并行修改，本步不碰 terminal 与 `ipc/{pty,backend}.rs`。
+Syntax service 与 NSH highlighter 移入 `ui-syntax::{service, editor}`（client 中本就无调用者）。
+Settings 的 worker、逐 category custody 与全部页面移入 `ui-settings::{preferences, selection, view}`；
+worker 不再自建连接，`Preferences::start(open)` 只接收 client `ipc/preferences.rs` 提供的 opener，
+coordinator 仍是唯一 writer。`agent_picker` 的创建会话导航按方案 A 留 App（`ui/state/agent.rs`），
+无调用者的触发器视图删除。Files 的目录 actor、editor、Git reader 与三个面板移入
+`ui-files::{browser, editor, git::reader, view}`；Wire 编解码剥离为 client 的
+`ipc/files/{tree,source}.rs` 与 `ipc/git/service.rs`，分别实现已有的 `WorkspaceService`/`DirectoryWatch`、
+新增的窄 `SourceFiles` 与已有的 `GitService`。视图经 `FilesModel` 读 App model，打开文件与准入由
+App 注入。闲置的 `ui-files::client::{FilePolicy, FilePolicyFactory}` 全族删除。
+未做：Settings 与 App 共用 coordinator scheduling（App 尚无写入者，记为开放项）。
+验证：`cargo` 被拦截，LSP 解析通过；需运行 scoped check／clippy／nextest 及原生验证。
+详见[账本 §11](../../../../.archive/nsh-client-ui-boundary/README.md#11-第-4-步syntaxsettingsfileseditorgit-按功能切换2026-11-11)。
+
+### 边界收敛第 5–6 步：会话 mailbox、Terminal 与 ui-syntax 接入（2026-11-11）
+
+会话 worker 逻辑（编辑 FIFO、EditAck、指令分发、水位、行投影）整对下沉为
+`ui-sessions::controller::mailbox::{SessionMailbox, SessionInbox}`，client `Connection` 不再实现
+`SessionPort`，`Business` 只剩 Files/Git pane 指令。Terminal 的 controller/runtime 与 leaf/AppKit 网格
+移入 `ui-terminal::{controller, view}`，经新增的 `pty::{Pty, PtyOpen}` 单一 seam 访问 PTY，Wire
+转换留 client `ipc/pty/terminal.rs`；通用 `TerminalFactory`/`TerminalRuntime` 宿主层未拆，记为开放项。
+`ui-files` 编辑器开始消费 `ui-syntax`：注册 NSH 高亮器并为 Code 预览检测语言，client 启动并注入
+`SyntaxService`。验证：`cargo` 被拦截，LSP 解析通过；需运行 scoped check／clippy／nextest 与原生验证。
+详见[账本 §12–§14](../../../../.archive/nsh-client-ui-boundary/README.md#12-第-6-步会话-worker-逻辑整对下沉为-mailbox2026-11-11)。
+
+### Modern 外壳框架 C01–C11（2026-11-11）
+
+用户选择先做外壳。改动：
+- `ui-theme::style` 新增 `icon(name)`（产品图标族经 NSH `svg(ImageSrc::svg_markup)` 绘制，
+  `currentColor` 跟随文字色，`dimension::ICON = 16`）、`icon_action(name)`（C03 方形图标命令）与
+  `label_action(name)`；`ui-theme` 的 `nsh-core` 显式开启 `svg` feature。守卫
+  `style_icon_names_have_product_drawings` 要求字面量图标名都有绘制。此前 NSH 视图没有任何图标。
+- 标题栏（C01/C02，`ui/shell/titlebar.rs`）：品牌区与侧栏同宽；桌面端侧栏收起/展开（布局新增
+  `navigation_collapsed`，不影响窄屏的导航页），窄屏为 Back；`项目 / 工作区` 弱化面包屑；
+  会话、编辑器、辅助面板开关为图标按钮；设置入口移到侧栏底部，侧栏隐藏时才出现在标题栏。
+- 侧栏（C04–C06）：项目行文件夹图标＋箭头，工作区行分支图标；选中＝正文色、半粗、悬停底与预留的
+  2px 强调色竖条（不位移）；底部为连接状态＋显式重连＋设置。原底部状态栏删除。
+- 辅助卡片（C09/C10，`ui/shell/inspector.rs`）：Files／子代理／Git 合为一张卡片，头部为分段选择；
+  `ui-files` 的 `files_panel`/`git_panel` 与 `ui-subagents` 的 `subagents_panel` 不再自带宽度、底色
+  和标题，只填充卡片（`view::Pane` 删除）；Git 工具行改为"只读"＋刷新图标。原标题栏四个
+  Files/Subagents/Git/Back 切换按钮由一个开关＋分段替代，Editor 内选 Files 仍走原 browse 标志。
+- 工作区容器（C07）只负责布局与 6pt 间隙。
+
+未做：侧栏搜索（产品无会话搜索功能，不放假入口）、平铺视图切换（预览新增）、工作区运行状态点
+（模型尚无按工作区的运行聚合）、窗口材质入口与主题切换（材质设置未产品化）、会话标签（C12，下一刀）。
+验证：`cargo` 被拦截；LSP 核实 `svg_markup`、`font_weight`、`border_l`、选中态样式可用且无新诊断。
+需原生检查：深浅色、900/1200/1600pt 宽度下标题栏对齐、侧栏收起、辅助卡片三段切换与 Editor 内 Files。
+
+### 外壳续：单一标题栏、空状态与添加项目（2026-11-12）
+
+根据用户运行截图（原生标题栏叠在产品标题栏上、空侧栏、会话区只有一行提示）：
+- 运行期 panic「a signal always holds a value」：`ViewState` 轮询在 `Signal::update` 闭包外写信号时
+  同步触发 effect，重入同一信号。轮询改为在 `batch` 中执行。
+- 单一标题栏（C01）：`titlebar` 调用 `desktop::set_title_bar(Hidden, WINDOW_HEADER)`，整行
+  `window_drag(true)`；左右内边距取 `max(gap, title_bar().left/right)`，品牌区宽度扣除交通灯占位；
+  读取 `title_bar()` 留在样式闭包内，全屏时随之归零。
+- 空状态（C11）：`ui-theme::style::empty_state(icon, title, detail)`。会话列表按「未连接／未选工作区／
+  无会话」三种原因显示，空时隐藏滚动区；侧栏在本连接的 registry 到达后才显示「No projects」，
+  未连接显示「Not connected」，加载中不显示。
+- 添加项目：侧栏标题右侧 `plus` 图标与空状态中的「Add project…」调用 `ViewState::add_project()`：
+  系统文件夹面板 → `Connection::add_project` → worker 依次 `validate_project`、`register_project`、
+  以项目名 `register_workspace`、刷新 registry。取消面板不做任何事，错误写入 `model.error`。
+  组合输入期间与未连接时禁用。
+
+未确认：`App` 根的 `p_safe_area()` 在隐藏标题栏后是否再加一次顶部 inset（若截图顶部多一条空白即是）；
+同目录重复添加的 daemon 回执文案。验证：Bash 被拦截，只做了 LSP 诊断，未见新错误。
+
+用户截图确认：单一标题栏、交通灯位置、添加项目与选中工作区均正常。守卫
+`style_icon_names_have_product_drawings` 原用 `'"'` 字符字面量，源码遮蔽器不识别字符字面量，
+把后续测试当成代码，误报 `{` 图标；改为 `'\u{22}'`。
+
+### 外壳续：新建会话与外壳文案 i18n（2026-11-12）
+
+- 新建会话：会话列表标题的 `plus` 与「还没有会话」空状态中的「创建会话」发送
+  `Command::CreateSession { workspace }`。worker 同时只持有一个原始请求，只发给当前观测、且与 App
+  当前 request 一致的工作区；回执关联到工作区才发布 `Model::created`，其他结果报告错误且不重放。
+  `Model::creation_settled` 是已处理提交的水位，App 据此结束等待；等到会话出现在列表中才经
+  `select_session` 打开。重连或切换工作区结束等待，原请求仍由 worker 收尾。
+- i18n：标题栏、侧栏、会话列表、辅助卡片分段、文件夹面板的全部文案与无障碍名改用 `MessageId`；
+  新增 15 个 key（`shell-not-connected` 等，中英两份）。`ui-files` Git 视图里的 "Read only"
+  与 worker 的状态文本（如 "Observing · 0 retained sessions"）仍是英文，前者交给 Git 页 agent。
+- 子页面派发：设置、编辑器、Git、子代理、终端五份计划及共同规则在
+  [dispatch/](../dispatch/README.md)，`dispatch.sh` 每页启动一个 pi agent。客户端集成文件与
+  会话标签（C12–C13）留主会话；i18n 每页有独立 block。
+
+验证：Bash 被拦截，只做了 LSP 诊断，未见新错误；未编译、未运行。
+
+后续：用户报告 step 1 只剩链接器警告 `__eh_frame section too large (max 16MB)`（未优化的 debug
+二进制）。新增 `apps/octarium-client/build.rs`，仅在 macOS 且 `PROFILE=debug` 时传
+`-Wl,-no_compact_unwind`：ld64 本就对这些函数退回 DWARF unwind，提前声明即消除警告；release／dist
+不受影响，也不改动其他 crate 的指纹。连接状态改为类型化的 `model::Status`，侧栏底部按当前语言
+渲染（新增 8 个 `status-*` key），观测中的会话数从模型实时读取，不再停留在选中工作区时的数量。
+
+### 第 2 波页面集成（2026-11-12）
+
+- 开工门禁确认八个第 1 波页面均不在 running，八份报告齐全。接入 Settings `set_copy`、
+  Git／Subagents 本地化 API 与 Editor 的 active-file／composition 投影；活动文件以完整 FilesScope
+  校验，避免工作区替换时读取旧 editor。设置仍隐藏、而不重建工作区子树。
+- 新增 `Page::Terminal`、标题栏入口与 retained terminal page。connection 只在真实 acquired workspace
+  上准备 controller／scope／实际 PTY opener；挂载不 Start，不伪造 daemon terminal id，切页／设置／
+  字体变化不重建 grid。撤回观察 dispose，不隐式 close 或 replay。
+- 外壳、session tabs／列表、sidebar／Back／创建会话复用单一 navigation guard。增加 Terminal
+  宽度投影与本地化 receipt 的客户端回归测试。未新增 catalog key、manifest 或公共主题配方。
+- 仍开放：terminal 页内的私有 native composition 无 shell observer API，预留 pin 尚未接通，不能
+  宣称终端 IME 外壳隔离完成；transcript projector 仍固定 EnUs，需要 ui-message owner 的 locale
+  更新 seam；跨 workspace／重连的 terminal identity／实际 daemon id 重附着也未实现。
+- 完整验证进行中，结果以 [集成报告](dispatch-waves-1-2/reports/integration.md) 补录的实际回执为准；
+  原生深浅色、900／1200／1600pt、窄窗、焦点／IME 与保留性均未据编译结果推定验收。
+
+### Modern 第 3–5 波 R5 集成检查点（2026-11-12，非最终交互／原生验收）
+
+- R5 在实际 dirty input 上接入 Settings 的 `sidebar/page/title`、`editor_body`／canonical
+  `editor_tab_label`、`terminal_body/actions/tab_state` 与 acquired workspace 的真实 PTY opener。
+  清理客户端旧 `Page` 导航、`editor_panel`／`terminal_page` 公共入口和无消费者文案；
+  终端关闭标签仅 detach，进程 Close 必须保留 feature confirmation。设置隐藏而不重建工作区。
+- 统一 composer/file/terminal composition admission；终端 confirmation 优先于 shell Escape。
+  文件使用 owner-liveness composition lease，旧 document retire 不得清新 document pin；终端先
+  标记 retired，再 best-effort `try_set(false)`、停止 host，不因已释放 pin 中断 retirement。
+  实际 `Owner.dispose` panic-hook 回归在 NSH 0.4 上先得 2 RED、修后 4 GREEN，0.5 上亦 GREEN。
+  NSH 内部 cleanup 会 catch panic，不能只以外层测试没有 unwind 当作已通过。
+- 用户升级 NSH 0.5 后，修复 `KeyOptions::pass_through=false` 和捕获实际 `WindowRef` 后的
+  `set(WindowAttributes)` 标题栏 API；仅为现有 `ui-syntax` 用途打开 root `nsh-base` 的
+  `editor` feature。官方 0.5 CLI 重新生成 `.nsh/rust/**`，generated lock 中 NSH crates
+  全为 registry 0.5.0；生成依赖补缓存未改 root manifest/lock。
+- Files 内容按另行批准的历史 GPUI navigator 参照：24.5pt 行、13/20pt 字体、14pt 图标与
+  每级 14pt 缩进，复用 Modern palette/shared recipe；7 个 core 原始 SVG 不重着色，未恢复
+  全量图标关联／GPUI renderer。Retina 2× mounted tests 验证半点几何与组合选中／焦点态。
+- 移除 debug `-no_compact_unwind` 后，`ui_architecture` 从真实 25 PASS + SIGABRT 恢复为
+  26/26 PASS；保留正常 debug linker `__eh_frame section too large` 警告，不以关掉 unwind
+  掩盖异常。富文本 H2／引用和输入区样式修正仍受 native selection／IME 实测门槛约束。
+- 本轮 NSH0.5 root fmt/check/clippy、workspace nextest 2419 PASS（11 skipped）、独立 i18n
+  21/21 与 ui_architecture 26/26 均通过；root wrapper 的最终回执、完整文件绑定和所有失败
+  历史原引用 `dispatch/reports/r-integration.md`（R5 报告当前缺失；保留引用身份，
+  不以其他批次报告替代，也不据此扩展本条验收结论）。官方 build、generated macOS test-host
+  和 UI／daemon／supervisor build 均成功，未启动 GUI，也不据 build 宣称视觉接受。
+- 父代理接管后续新授权交互：真正 pane-local 多会话 composer split、左右 drawer resize、
+  compact Settings 分类可重新打开、docked Inspector 与 narrow overlay 意图分离，随后重新
+  build／全矩阵／浏览器与实际 native multimodal acceptance。本检查点不关闭这些事项。
 
 

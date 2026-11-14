@@ -1,7 +1,12 @@
 # UI 组件复用与改造矩阵
 
-状态：实施前拆分；不是已兼容 API 清单。追踪编号沿用
-[C01–C70](../../previews/modern-components.md)，不据此重命名现有生产 API。
+状态：**提案**。保留实施前拆分，不是当前挂载状态或已兼容 API 清单。追踪编号沿用
+[C01–C70](../../../previews/modern-components.md)，不据此重命名现有生产 API。
+本表保留实施前的 owner／能力映射，不是当前挂载状态；当前任务以
+[页面／交互清单](../ui-development-backlog.md)为准。
+2026-11-12 文件模型澄清覆盖原通用 source／preview 假设：代码高亮属于常规源码面，
+只有 Markdown 等有独立渲染结果的文档提供切换，见
+[文件呈现契约](../../../spec/ui/file-presentation-contract.md)。
 
 ## 1. “复用”的四种含义
 
@@ -79,8 +84,8 @@ Desktop 文件适配器和 service／store；不得将文件写入权交给 rend
 | --- | --- | --- | --- |
 | C34 文件树 | A resource ID，B canonical／stale，C tree | Tree／虚拟列表；root generation、watch 可见门禁；T05 | 独立浏览页／暂时抽屉 |
 | C35 文件头 | B focused-save／dirty，C header | 与 canonical editor 相同 owner；路径可截断但可查全 | 返回／文件名／保存常显，次要项更多 |
-| C36 source／preview | B mode preference，C toggle | 一个 buffer，两种投影；不分叉草稿 | 明确模式切换，编辑显式进入 |
-| C37 源码与预览 | A 内容／资源，B mapping，C Editor／preview | Editor／TextView；Mermaid、本地图片、链接、语言资源须另验 | 阅读优先；unified diff；编辑大字和软键盘 |
+| C36 文档源码／渲染切换 | B mode preference，C 条件 toggle | 仅 Markdown 等有渲染结果的文档；一个 buffer，不分叉草稿；代码／纯文本不设冗余切换 | 阅读与编辑权限独立于预览模式 |
+| C37 常规源码与文档渲染 | A 内容／资源，B mapping，C 高亮 source／Markdown | 代码默认高亮阅读／编辑，不归入富文本预览；本地图片、链接、语言资源须另验，Mermaid renderer 不自动授权 | 源码阅读仍高亮；编辑显式进入；unified diff |
 | C38 子代理列表 | A full AgentIdentity，B hierarchy，C tree/list | 不按显示名合并；独立 steer draft；T06 | 列表进入详情，返回保留位置 |
 | C39 子代理详情头 | A facts，B exact target，C header | 操作指向当前真实 child，不从标题猜 target | 返回 + 身份／状态 + 必要动作 |
 | C40 事实区 | A usage／receipts，B source 语义，C summary | 无真实证据不推断成功、时长或进度 | 先摘要，详细元信息可折叠 |
@@ -119,7 +124,7 @@ Desktop persistence 适配与 store coordinator。
 ## 8. Git C59–C70（条件范围）
 
 当前生产已通过 DaemonGit → FilesSurface 接入、Shell 条件挂载与 `git-commit.v1` 注册／打开，
-不再将全部行标记 D。按 [当前源码核对](research/source-registration-2026-11-08.md#3-git-的生产组合证据)
+不再将全部行标记 D。按 [当前源码核对](../research/source-registration-2026-11-08.md#3-git-的生产组合证据)
 区分已有 A/B/C 与仍开放的能力；保留 stage／unstage，不新增提交、切分支或创建 worktree 权限。
 
 | ID／对象 | 可复用边界与 NSH 候选 | 响应式规则／门禁 |

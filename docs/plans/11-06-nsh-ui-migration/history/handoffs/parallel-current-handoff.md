@@ -1,5 +1,7 @@
 # Concurrent NSH integration: input, navigation and fonts
 
+> 状态：**历史**交接。标题中的 current、旧测试暂停及路径只指交接当时；当前入口见 [current-status.md](../../current-status.md)。
+
 ## Scope and current production owners
 
 Three isolated owners worked from one exact 1,890-file dirty-source snapshot,

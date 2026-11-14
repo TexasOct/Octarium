@@ -1,5 +1,7 @@
 # P0 当前源码注册核对 — 2026-11-08
 
+> 状态：**历史**调查。下文的版本、源码路径、结论和测试数量限于原核对日期；当前 API 与进展从 [迁移入口](../README.md) 复核。
+
 核对时间：2026-11-08 14:50 +08:00。范围为当前工作树的生产组合与调用路径，
 不是已发布版本、运行时功能验收或 NSH 实现证明。
 HEAD 仍为 `574fde94d235f35cedefd5d5cf044108dbb3fa27`，当时 `git status --porcelain`
@@ -19,7 +21,7 @@ HEAD 仍为 `574fde94d235f35cedefd5d5cf044108dbb3fa27`，当时 `git status --po
 
 ## 2. C01–C58 的当前角色与例外
 
-下表覆盖所有编号的生产角色；具体 NSH 复用策略仍见 [component-reuse.md](../component-reuse.md)。
+下表覆盖所有编号的生产角色；具体 NSH 复用策略仍见 [component-reuse.md](../design/component-reuse.md)。
 源码对应不等于逐项原生验收，未因此勾选整个 P0。
 
 | 编号 | 当前源码角色／边界 | 可追踪入口 |

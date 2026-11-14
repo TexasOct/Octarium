@@ -16,7 +16,7 @@ Git 和预览演示页不是本轮自动新增的主导航目的地。
 ## 2. 统一视觉角色
 
 共享取值唯一来源是 [`octarium_ui_theme::design`](../../../crates/ui-theme/src/design.rs)，
-无 GPUI／NSH 类型。NSH 通过 [`ui/style.rs`](../../../apps/octarium-client/src/nsh/ui/shell/style.rs)
+无 GPUI／NSH 类型。NSH 通过 [`ui-theme::style`](../../../crates/ui-theme/src/style.rs)
 安装原生主题与控件配方；feature 不散落 raw 颜色、圆角、透明度或断点。
 下列名称是设计角色，Rust API 的枚举与模块名称以源码为准；不再维护另一份可调数值表。
 
@@ -72,7 +72,7 @@ inset `#24282a`、accent `#9bbfe0`。这里只定义 palette 起点，不是可�
 与“有效模式”；不支持或原生验证失败时回退实底，但不伪称选项已生效。
 当前没有该偏好界面或持久化。手机初版不采用整屏高成本背景模糊。
 窗内背景截图和真实桌面穿透是两个验收项目；`cacheDisplay` 截图不证明桌面背景贡献，
-也不得仅用 NSH `backdrop_blur` 的存在推导原生透明窗口可用，见 [能力说明](nsh-feasibility.md)。
+也不得仅用 NSH `backdrop_blur` 的存在推导原生透明窗口可用，见 [能力说明](research/nsh-feasibility.md)。
 
 ### 当前实现范围
 
