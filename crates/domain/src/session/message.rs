@@ -33,6 +33,23 @@ impl ExtensionNotificationLevel {
     }
 }
 
+/// Adapter-validated informational request facts, not a reply capability or
+/// evidence that a historical request is still pending. No operation outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SupervisorNotice {
+    pub reason: SupervisorNoticeReason,
+    pub expects_reply: Option<bool>,
+    pub agent: String,
+    pub request_body: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupervisorNoticeReason {
+    Decision,
+    Interview,
+    Progress,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtensionRequest {
     pub id: String,
@@ -152,6 +169,22 @@ pub enum ContentBlock {
     Unknown(Value),
 }
 
+/// Producer-reported wall-clock instant at which the message was created,
+/// Unix epoch milliseconds. Distinct from local observation order and from the
+/// saved entry's append timestamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MessageTimestamp(u64);
+
+impl MessageTimestamp {
+    pub const fn from_millis(milliseconds: u64) -> Self {
+        Self(milliseconds)
+    }
+
+    pub const fn as_millis(self) -> u64 {
+        self.0
+    }
+}
+
 /// Producer-reported monotonic elapsed time for one operation, never an
 /// interval inferred from message timestamps or a whole-turn duration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +234,9 @@ pub struct MessageData {
     /// First appearance of sparse content slots within this message.
     pub block_sequences: std::collections::BTreeMap<usize, u64>,
     pub model_identity: Option<(String, Option<String>)>,
+    /// Source-reported creation instant; absent when the producer omitted it or
+    /// sent a value that is not a nonnegative safe integer.
+    pub reported_at: Option<MessageTimestamp>,
     pub reported_duration: Option<MessageDuration>,
     /// Adapter-normalized prompt context occupancy from this message's usage.
     pub context_tokens: Option<u64>,
@@ -225,6 +261,7 @@ pub struct MessageData {
     pub is_error: bool,
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
+    pub supervisor_notice: Option<SupervisorNotice>,
     pub custom_type: Option<String>,
     pub details: Option<Value>,
     pub raw: Value,
@@ -260,6 +297,7 @@ impl NormalizedMessage {
             observation_sequence: None,
             block_sequences: Default::default(),
             model_identity: None,
+            reported_at: None,
             reported_duration: None,
             context_tokens: None,
             compaction_boundary: None,
@@ -280,6 +318,7 @@ impl NormalizedMessage {
             is_error: false,
             stop_reason: None,
             error_message: None,
+            supervisor_notice: None,
             custom_type: None,
             details: None,
             raw,

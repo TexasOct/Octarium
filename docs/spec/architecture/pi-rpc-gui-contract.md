@@ -238,6 +238,7 @@ the adapter; generic fallback labels no longer hard-code Pi.
 
 - Decode every `get_entries` payload through `decode_history_batch`; UI code must not switch on raw entry `type` values.
 - Preserve entry `id`, `parentId`, timestamp, append order, and raw payload at the Pi boundary.
+- Preserve the message object's `timestamp` as the producer-reported creation instant (Unix milliseconds), distinct from the entry's append timestamp. A consumer may display it but must not derive elapsed work from it; absent or malformed values stay absent.
 - Apply full and cursor-based incremental responses through the same reducer. Choose Full/Incremental from the original request's cursor receipt, not a later current cursor. Deduplicate by stable entry ID and always replace `leafId` with the response value.
 - Hide persisted system messages, `usage`, extension `custom` state, labels, and `custom_message` values with `display: false` from the normal transcript. The validated `context_edit` shape with a nonblank target and explicit `replacement:null` becomes neutral hidden ContextMetadata: it affects future model context, never deletes raw transcript history. Other replacement shapes remain lossless Unknown until supported.
 - Render `model_change` and `thinking_level_change` as typed markers while updating current session state.

@@ -36,6 +36,15 @@ impl SentAt {
         value.parse::<Timestamp>().ok().map(Self)
     }
 
+    /// Producer-reported Unix epoch milliseconds. Values outside `i64` or the
+    /// representable timestamp range fail closed rather than wrapping.
+    pub fn from_millis(milliseconds: u64) -> Option<Self> {
+        i64::try_from(milliseconds)
+            .ok()
+            .and_then(|milliseconds| Timestamp::from_millisecond(milliseconds).ok())
+            .map(Self)
+    }
+
     /// User-local 24-hour time, without date, seconds or AM/PM. If the local
     /// timezone cannot be discovered, omit rather than silently display UTC.
     pub fn local_hhmm(self, zone: &impl TimeZoneSource) -> Option<String> {

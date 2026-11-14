@@ -96,14 +96,15 @@ pub use subagents::*;
 
 /// Lowest payload schema this build can decode.
 ///
-/// Schema 10 requires dedicated binary PTY output and transient attach results.
-/// Older peers cannot implement its consumed-credit contract.
-pub const MIN_WIRE_SCHEMA_VERSION: u32 = 10;
+/// Schema 11 carries the producer-reported message creation instant. Older
+/// peers would silently drop it, so the window starts here.
+pub const MIN_WIRE_SCHEMA_VERSION: u32 = 11;
 
 /// Highest payload schema this build can decode.
 ///
-/// Version 10 adds output attach capabilities and non-retained outcomes.
-pub const WIRE_SCHEMA_VERSION: u32 = 10;
+/// Version 11 adds [`WireNormalizedMessage::reported_at_ms`]; version 10 added
+/// output attach capabilities and non-retained outcomes.
+pub const WIRE_SCHEMA_VERSION: u32 = 11;
 
 /// Whether this build accepts `schema` as a payload schema.
 pub const fn schema_is_supported(schema: u32) -> bool {

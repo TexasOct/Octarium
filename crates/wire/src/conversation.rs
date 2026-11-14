@@ -768,6 +768,8 @@ pub struct WireNormalizedMessage {
     #[serde(with = "crate::numeric_map")]
     pub block_sequences: BTreeMap<usize, u64>,
     pub model_identity: Option<(String, Option<String>)>,
+    /// Producer-reported creation instant, Unix epoch milliseconds.
+    pub reported_at_ms: Option<u64>,
     pub reported_duration: Option<WireMessageDuration>,
     pub context_tokens: Option<u64>,
     pub compaction_boundary: Option<WireCompactionBoundary>,
@@ -810,6 +812,9 @@ impl From<&domain_message::NormalizedMessage> for WireNormalizedMessage {
             observation_sequence: value.observation_sequence,
             block_sequences: value.block_sequences.clone(),
             model_identity: value.model_identity.clone(),
+            reported_at_ms: value
+                .reported_at
+                .map(domain_message::MessageTimestamp::as_millis),
             reported_duration: value.reported_duration.as_ref().map(Into::into),
             context_tokens: value.context_tokens,
             compaction_boundary: value.compaction_boundary.as_ref().map(Into::into),
@@ -873,6 +878,9 @@ impl From<WireNormalizedMessage> for domain_message::NormalizedMessage {
         message.observation_sequence = value.observation_sequence;
         message.block_sequences = value.block_sequences;
         message.model_identity = value.model_identity;
+        message.reported_at = value
+            .reported_at_ms
+            .map(domain_message::MessageTimestamp::from_millis);
         message.reported_duration = value.reported_duration.map(Into::into);
         message.context_tokens = value.context_tokens;
         message.compaction_boundary = value.compaction_boundary.map(Into::into);
@@ -2238,6 +2246,9 @@ mod tests {
         message.reported_duration = Some(domain_message::MessageDuration::Response(
             std::time::Duration::from_millis(1_250),
         ));
+        message.reported_at = Some(domain_message::MessageTimestamp::from_millis(
+            1_794_644_039_383,
+        ));
         message
             .execution_ranges
             .insert(0, std::iter::once(0..2).collect());
@@ -2247,7 +2258,14 @@ mod tests {
             1_250
         );
         assert_eq!(wire.execution_ranges[&0][0].end, 2);
+        assert_eq!(wire.reported_at_ms, Some(1_794_644_039_383));
         let restored: domain_message::NormalizedMessage = wire.into();
+        assert_eq!(
+            restored
+                .reported_at
+                .map(domain_message::MessageTimestamp::as_millis),
+            Some(1_794_644_039_383)
+        );
         assert_eq!(restored.role, domain_message::MessageRole::Assistant);
         assert_eq!(restored.blocks.len(), 1);
     }

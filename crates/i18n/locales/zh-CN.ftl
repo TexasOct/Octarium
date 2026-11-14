@@ -971,3 +971,12 @@ session-queue-submit-hint = Enter 换行 · 点击“添加消息到队列”排
 session-queue-legacy-proof = 较早的导入记录归属不明确。取回的内容仍被保留，不会再次导入或确认。
 
 session-copy-reply = 复制回复
+
+session-supervisor-decision = 子代理请求决策
+session-supervisor-interview = 子代理请求访谈
+session-supervisor-progress = 子代理进度更新
+session-supervisor-reply-requested = 请求回复
+session-supervisor-request-body = 请求正文
+session-supervisor-original-message = 原始消息
+session-supervisor-details = 原始详情（JSON）
+session-supervisor-copy-section = 复制{ $section }

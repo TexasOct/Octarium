@@ -174,3 +174,18 @@ fn byte_rounding_count_plural_and_countdown() {
         "还剩 0 秒"
     );
 }
+
+#[test]
+fn sent_at_accepts_producer_epoch_milliseconds_and_fails_closed() {
+    use crate::format::SentAt;
+    let sent_at = SentAt::from_millis(1_794_644_039_383).expect("a representable epoch");
+    assert_eq!(sent_at.local_hhmm(&Utc).as_deref(), Some("08:13"));
+    assert_eq!(
+        SentAt::from_millis(0)
+            .expect("the epoch itself")
+            .local_hhmm(&Utc)
+            .as_deref(),
+        Some("00:00")
+    );
+    assert!(SentAt::from_millis(u64::MAX).is_none());
+}

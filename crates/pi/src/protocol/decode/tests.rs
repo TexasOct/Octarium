@@ -178,3 +178,30 @@ fn standard_session_info_event_distinguishes_clears_and_malformed_values() {
         );
     }
 }
+
+#[test]
+fn message_timestamp_is_decoded_as_reported_creation_instant() {
+    use octarium_domain::session::message::MessageTimestamp;
+    for (value, expected) in [
+        (Some(json!(0)), Some(0)),
+        (Some(json!(1_794_644_039_383u64)), Some(1_794_644_039_383)),
+        (Some(json!(u64::MAX)), Some(u64::MAX)),
+        (None, None),
+        (Some(Value::Null), None),
+        (Some(json!(-1)), None),
+        (Some(json!(1.5)), None),
+        (Some(json!("2")), None),
+        (Some(json!(true)), None),
+    ] {
+        let mut raw = json!({"role":"user","content":"hello"});
+        if let Some(value) = value {
+            raw["timestamp"] = value;
+        }
+        let message = normalize_message(raw.clone());
+        assert_eq!(
+            message.reported_at.map(MessageTimestamp::as_millis),
+            expected
+        );
+        assert_eq!(message.raw, raw);
+    }
+}

@@ -1007,3 +1007,12 @@ session-queue-submit-hint = Enter for a new line · Click Add message to queue t
 session-queue-legacy-proof = An older import record has ambiguous ownership. Returned work is retained; no additional import or acknowledgment.
 
 session-copy-reply = Copy reply
+
+session-supervisor-decision = Subagent decision request
+session-supervisor-interview = Subagent interview request
+session-supervisor-progress = Subagent progress update
+session-supervisor-reply-requested = Reply requested
+session-supervisor-request-body = Request body
+session-supervisor-original-message = Original message
+session-supervisor-details = Original details (JSON)
+session-supervisor-copy-section = Copy { $section }

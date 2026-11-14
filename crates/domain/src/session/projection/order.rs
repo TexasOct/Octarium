@@ -32,6 +32,11 @@ impl ConversationState {
         metadata.tool_call_id = message.tool_call_id.clone();
         metadata.tool_name = message.tool_name.clone();
         metadata.is_error = message.is_error;
+        metadata.supervisor_notice = message.supervisor_notice.clone();
+        metadata.details = message
+            .details
+            .clone()
+            .filter(|_| message.supervisor_notice.is_some());
         metadata
     }
 

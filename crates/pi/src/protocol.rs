@@ -8,6 +8,7 @@ mod event;
 mod extension;
 mod liveness;
 mod message;
+mod notice;
 mod response;
 mod rpc;
 mod settings;

@@ -83,9 +83,13 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
                 },
             );
     }
+    message.supervisor_notice = super::notice::supervisor_notice(&message.role, &message.raw);
     message.coverage = coverage;
     message.detached_custom = detached_custom;
     message.visibility = visibility;
+    message.reported_at = wire
+        .timestamp
+        .map(crate::domain::session::message::MessageTimestamp::from_millis);
     message.reported_duration = wire.duration_ms.and_then(|milliseconds| {
         use crate::domain::session::message::MessageDuration;
         let elapsed = std::time::Duration::from_millis(milliseconds);
@@ -106,6 +110,11 @@ pub fn normalize_message(raw: Value) -> NormalizedMessage {
         message.detached_tool = adapt_tool_result(&message.raw, message.tool_call_id.as_deref());
     }
     crate::tools::annotate(&mut message);
+    // Generic Pi annotation defaults to success; a validated informational
+    // supervisor request proves no lifecycle outcome, even when replayed.
+    if message.supervisor_notice.is_some() {
+        message.state = None;
+    }
     message
 }
 

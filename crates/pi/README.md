@@ -224,3 +224,11 @@ interpretation for reservation admission. Foreign opaque references remain
 unsupported, never fresh Pi launches. Generic Backend retains conflict claims,
 canonical aliases/inodes and cleanup. The explicit-stop outcome can suppress
 `Exited`; it is not proof that queue responses have physically drained.
+
+`protocol/notice.rs` recognizes only the exact native custom role/type
+`subagent_supervisor_request` with validated producer details. It supplies neutral
+supervisor notice facts without ToolResult, execution identity, reply authority
+or live pending/outcome inference. Unknown/malformed custom records and downgraded
+user/XML text remain unchanged. The native fixture and provenance are under
+`tests/fixtures/supervisor-request*`; the installed producer is 0.88.1 for this
+fixture, not a runtime version gate.

@@ -91,6 +91,9 @@ pub struct MessageWire {
     pub tool_name: Option<String>,
     #[serde(default, deserialize_with = "codec::optional_u64")]
     pub duration_ms: Option<u64>,
+    /// Producer-reported creation instant, Unix epoch milliseconds.
+    #[serde(default, deserialize_with = "codec::optional_u64")]
+    pub timestamp: Option<u64>,
     #[serde(default, deserialize_with = "codec::bool_false")]
     pub is_error: bool,
     #[serde(default, deserialize_with = "codec::optional_string")]

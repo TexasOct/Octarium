@@ -200,3 +200,8 @@ caption and images. They are client-local pending values; the session composer
 freezes their full, JSON-framed content into prompt text at Send. Generic image/text
 restore helpers leave these independent file lists untouched; the composer owns
 explicit file occurrence consumption and automatic queue-slot settlement.
+
+`MessageData::supervisor_notice` carries adapter-validated informational request
+reason, optional reply-requested fact, agent and exact body. This is not a tool,
+live pending state, success/failure outcome or capability to answer. Original
+message blocks/details/raw remain source-owned and unchanged.
