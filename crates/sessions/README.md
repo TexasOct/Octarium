@@ -15,7 +15,7 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 | [resource](src/resource.rs) | Retained conversation, presentation, generation, close and settings state |
 | [runtime](src/runtime.rs) | Neutral runtime vocabulary and the per-session execution host |
 | [service](src/service.rs) | Scheduling authority: starts, stops, queue custody, drains and maintenance |
-| [instrumentation](src/instrumentation.rs) | Session event specs, log contexts and the validated inventory |
+| [instrumentation alias](../telemetry/src/lib.rs) | Session event specs, log contexts and the validated inventory |
 | [agents](src/agents.rs) | `SessionAgentDirectory` seam the backend implements for catalogs and bindings |
 
 ## Module routes
@@ -26,7 +26,7 @@ Nothing here knows about GPUI, the desktop, or backend composition.
 | [observation](src/resource/observation.rs), [provenance](src/resource/provenance.rs), [workspace](src/resource/workspace.rs) | Typed presentation adoption, transcript invalidation and retained switch/close transitions | [Observer snapshots](../../docs/spec/workspace/workspace-dock-snapshot-contract.md), [workspace switching](../../docs/spec/workspace/workspace-switch-contract.md) |
 | [runtime host](src/runtime/host.rs) | Per-session accepted receipts, unsent prompts and reservations | [First prompt](../../docs/spec/sessions/first-prompt-delivery-contract.md), [queue control](../../docs/spec/sessions/queue-control-contract.md) |
 | [service](src/service.rs), [adapter](src/service/adapter.rs), [neutral vocabulary](src/runtime.rs) | Headless scheduling, exact-generation stops, enqueue wake/nonwaiting drain and the injectable `SessionRuntimeHost`; `RuntimeAdapter` is its compatibility name | [Runtime composition](../../docs/spec/architecture/runtime-dependency-composition-contract.md), [release](../../docs/spec/workspace/workspace-switch-contract.md) |
-| [instrumentation](src/instrumentation.rs) | Bounded, reviewable event fields for session start, dispatch and stop | [Logging policy](../../docs/spec/architecture/logging-contract.md) |
+| [instrumentation alias](../telemetry/src/lib.rs) | Bounded, reviewable event fields for session start, dispatch and stop | [Logging policy](../logging/README.md) |
 
 The native session startup budget is 60 seconds from admission, including worker
 scheduling, filesystem/SDK discovery and the adapter handshake. Adapter-specific
@@ -36,10 +36,10 @@ separate 10-second stop budget is unchanged.
 
 ## Rules
 
-`octarium-sessions` must not depend on `octarium-backend`, `octarium-ui-*` or the
-apps. The backend aliases the crate internally
-(`pub(crate) use octarium_sessions as sessions;`) and calls the crate paths
-directly; there is no public facade. The backend implements
+`octarium-sessions` must not depend back on its service/host consumers,
+`octarium-ui-*` or the apps. Consumers import the crate directly or alias it
+internally (`pub(crate) use octarium_sessions as sessions;`); the former
+monolithic `octarium-backend` package is retired. The service composition implements
 `agents::SessionAgentDirectory` and supplies it through
 `RuntimeService::with_agent_directory`, so catalog and binding policy stays in
 the backend while the session scheduler only sees the seam. Test-only hooks are
@@ -57,7 +57,7 @@ scheduler does not own project-preference persistence.
 | [settings tests](src/resource/settings/tests.rs), [provenance tests](src/resource/provenance/tests.rs) | Separate selection facts and transcript invalidation |
 | [host tests](src/runtime/host/tests.rs) | Accepted receipts, unsent prompts and queue receive custody |
 | [service tests](src/service/tests.rs), [cases](src/service/tests/) | Starts, exact stops, queue control, drains, readiness and controller polling |
-| [logging tests](src/service/tests/logging.rs), [instrumentation tests](src/instrumentation/tests.rs) | Session event inventory and paired log identity |
+| [logging tests](src/service/tests/logging.rs), [telemetry inventory tests](../telemetry/src/tests.rs) | Session event inventory and paired log identity |
 
 ## Checks
 

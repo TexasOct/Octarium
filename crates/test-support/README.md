@@ -21,7 +21,7 @@ helper with that consumer's test tree.
 | [backend](src/backend.rs) | Real local-service composition with injected adapters/spawners and a registered profile/catalog; ControlledBackend exposes admitted requests and caller-controlled completions | [Service](../service/README.md), [API admission/observers](../api/README.md) |
 | [pi](src/pi.rs) | Identity-only session-summary builder with an idle default; it does not execute Pi | [Domain session catalog](../domain/src/session/catalog.rs) |
 | [performance](src/performance.rs) | Test-side counters and render-duration sampling on sample drop | Consumer-owned performance assertions |
-| [replay fixture](src/fixtures/d-unknown-replay-recovery.json) | Shared unknown/replay/recovery JSON input used by typed client tests | [Sessions typed-client controls](../ui-sessions/src/controller/typed_client.rs) |
+| [replay fixture](src/fixtures/d-unknown-replay-recovery.json) | Shared unknown/replay/recovery JSON input | [Service queue-item controls](../service/src/tests/queue_items.rs) |
 
 Composition helpers construct the services; the caller retains its adapter spy,
 catalog producer, completion controls and execution loop. ControlledBackend is
@@ -33,9 +33,8 @@ tests. This library has no Pi dependency.
 
 | Entry | What to inspect |
 | --- | --- |
-| [Sessions manifest](../ui-sessions/Cargo.toml), [test import](../ui-sessions/src/lib.rs) | Dev-dependency exposes shared fixtures locally through the cfg(test) alias |
-| [Sessions controller tests](../ui-sessions/src/controller/tests.rs), [typed client tests](../ui-sessions/src/controller/typed_client/tests.rs) | Consumer-owned scheduling, original requests and fixture data assertions |
-| [Subagents manifest](../ui-subagents/Cargo.toml), [test import](../ui-subagents/src/lib.rs), [model tests](../ui-subagents/src/subagents/model/tests.rs) | ControlledBackend/session-summary consumers |
+| [Service queue-item tests](../service/src/tests/queue_items.rs) | Current consumer of the replay fixture; original queue-item/recovery behavior stays with its owner |
+| [Sessions README](../ui-sessions/README.md#tests), [Subagents README](../ui-subagents/README.md#tests-and-scoped-verification) | Current feature tests; the old controller/typed-client/host test modules are removed, so their filters are not runnable consumer coverage |
 | [Service test support](../service/src/test_support.rs) | Crate-local helpers remain with their owner rather than being exported here |
 
 This crate currently has no dedicated `tests/` integration target or declared
@@ -47,8 +46,7 @@ is command authority; the package-scoped forms are:
 cargo check -p octarium-test-support --all-targets --locked --offline
 cargo check -p octarium-test-support --all-targets --all-features --locked --offline
 cargo clippy -p octarium-test-support --all-targets --all-features --locked --offline -- -D warnings
-cargo test -p octarium-ui-sessions --lib controller::tests --locked --offline -- --test-threads=1
-cargo test -p octarium-ui-subagents --lib host::tests --locked --offline -- --test-threads=1
+cargo nextest run -p octarium-service --lib queue_items
 ```
 
 The first check preserves the headless default; the second is the all-features
@@ -57,7 +55,7 @@ compilation alone is not evidence that consumer behavior passed.
 
 ## Boundaries and evidence limits
 
-Consumers select this library through dev-dependencies and cfg(test) imports;
+Consumers select this library through dev-dependencies or their explicit test-support configuration;
 it must not depend back on feature consumers or enter their normal/build graphs.
 The existing Backend feature exposes narrowly scoped test observation; it is not
 permission to widen production APIs to relocate private helpers. Follow the

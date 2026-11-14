@@ -14,6 +14,7 @@ octarium-domain.workspace         = true
 octarium-logging.workspace        = true
 octarium-sessions.workspace       = true
 octarium-store.workspace          = true
+octarium-sync.workspace           = true
 octarium-telemetry.workspace      = true
 serde_json.workspace              = true
 

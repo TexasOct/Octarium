@@ -18,6 +18,7 @@ use octarium_sessions::{
     resource::SessionResource,
     service::{RoutedExecutionEvent, RuntimeService, WorkerSpawner},
 };
+use octarium_sync::PoisonExt;
 fn summary(id: &str) -> SessionSummary {
     SessionSummary {
         id: SessionId::new(id),
@@ -179,7 +180,7 @@ sys.stdout.flush()
     service
         .ensure_runtime(&input.id, Default::default())
         .unwrap();
-    while let Some(job) = { jobs.lock().unwrap().pop_front() } {
+    while let Some(job) = { jobs.lock_or_recover().pop_front() } {
         job();
     }
     service.drain(Duration::from_millis(50));
@@ -190,7 +191,7 @@ sys.stdout.flush()
     let mut applied = 0;
     let mut exited = false;
     while !exited {
-        while let Some(job) = { jobs.lock().unwrap().pop_front() } {
+        while let Some(job) = { jobs.lock_or_recover().pop_front() } {
             job();
         }
         service.drain(Duration::from_millis(50));
@@ -826,7 +827,7 @@ fn real_spawn_failure_keeps_safe_phase_and_does_not_claim_process_or_prompt_succ
     service
         .ensure_runtime(&input.id, Default::default())
         .unwrap();
-    while let Some(job) = { jobs.lock().unwrap().pop_front() } {
+    while let Some(job) = { jobs.lock_or_recover().pop_front() } {
         job();
     }
     for _ in 0..4 {

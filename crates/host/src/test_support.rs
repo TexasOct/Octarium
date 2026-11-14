@@ -12,6 +12,7 @@ use std::{
 };
 
 use octarium_api::WorkspaceKey;
+use octarium_sync::PoisonExt;
 
 use crate::{
     RuntimeDependencies,
@@ -67,7 +68,7 @@ impl octarium_agent_protocol::QueueCustody for Runtime {
     fn reserve(&mut self, id: &SessionId, generation: u64) -> bool {
         // events/held_history are owned queues, not projections of running;
         // stop does not erase them and poll drains original frames unchanged.
-        self.trace.lock().unwrap().running.get(id) == Some(&generation)
+        self.trace.lock_or_recover().running.get(id) == Some(&generation)
     }
     fn drained(&mut self, _: &SessionId, _: u64) -> bool {
         false // This fixture supplies no physical producer join/drain proof.
@@ -81,22 +82,18 @@ impl RuntimeAdapter for Runtime {
     }
     fn status(&self, id: &SessionId) -> RuntimeStatus {
         {
-            let mut trace = self.trace.lock().unwrap();
+            let mut trace = self.trace.lock_or_recover();
             if let Some(status) = trace.status_override {
                 trace.status_reads += 1;
                 return status;
             }
         }
-        self.trace
-            .lock()
-            .unwrap()
-            .running
-            .get(id)
-            .map_or(RuntimeStatus::NotRunning, |generation| {
-                RuntimeStatus::Running {
-                    generation: *generation,
-                }
-            })
+        self.trace.lock_or_recover().running.get(id).map_or(
+            RuntimeStatus::NotRunning,
+            |generation| RuntimeStatus::Running {
+                generation: *generation,
+            },
+        )
     }
     fn start(
         &mut self,
@@ -104,7 +101,7 @@ impl RuntimeAdapter for Runtime {
     ) -> Result<octarium_agent_protocol::AgentStartResult, octarium_agent_protocol::AgentStartError>
     {
         let mut native = native_identity(&request);
-        if let Some(path) = &self.trace.lock().unwrap().native_file {
+        if let Some(path) = &self.trace.lock_or_recover().native_file {
             native.locator = octarium_agent_protocol::NativeSessionRef::file(path);
         }
         let id = request.session;
@@ -113,7 +110,7 @@ impl RuntimeAdapter for Runtime {
             .storage_root
             .as_deref()
             .expect("fixture storage authority");
-        let mut trace = self.trace.lock().unwrap();
+        let mut trace = self.trace.lock_or_recover();
         trace
             .starts
             .push((id.clone(), root.to_owned(), sessions.to_owned()));
@@ -130,7 +127,7 @@ impl RuntimeAdapter for Runtime {
     ) -> Result<octarium_agent_protocol::Receipt, RuntimeCommandError> {
         let command = crate::pi::agent::commands::encode_intent(command)?;
 
-        let mut trace = self.trace.lock().unwrap();
+        let mut trace = self.trace.lock_or_recover();
         let request = format!("settled-{}", trace.commands.len() + 1);
         let kind = command["type"].as_str().unwrap().to_owned();
         trace.commands.push((id.clone(), request.clone(), command));
@@ -183,14 +180,17 @@ impl RuntimeAdapter for Runtime {
         Ok(())
     }
     fn stop(&mut self, id: &SessionId, timeout: Duration) -> RuntimeStopOutcome {
-        self.trace.lock().unwrap().stops.push((id.clone(), timeout));
+        self.trace
+            .lock_or_recover()
+            .stops
+            .push((id.clone(), timeout));
         if let Some(entered) = &self.stop_entered {
             entered.send(id.clone()).unwrap();
         }
         if let Some(gate) = &self.stop_gate {
             let _ = gate.recv_timeout(Duration::from_millis(600));
         }
-        let mut trace = self.trace.lock().unwrap();
+        let mut trace = self.trace.lock_or_recover();
         let generation = trace.running[id];
         match trace.stop_behavior {
             1 => RuntimeStopOutcome::Stopped {
@@ -219,7 +219,7 @@ impl RuntimeAdapter for Runtime {
     }
     fn poll(&mut self) -> Vec<crate::runtime::RuntimeEvent> {
         let events: Vec<crate::pi::process::RuntimeEvent> =
-            self.trace.lock().unwrap().events.drain(..).collect();
+            self.trace.lock_or_recover().events.drain(..).collect();
         events.into_iter().map(Into::into).collect()
     }
 }

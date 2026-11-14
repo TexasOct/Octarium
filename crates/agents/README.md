@@ -20,16 +20,15 @@ runtime, owns a PTY, writes a log record or knows about GPUI.
 
 | Source | Responsibility | Contract route |
 | --- | --- | --- |
-| [src/lib.rs](src/lib.rs) | Registration lookup, session→agent bindings, native identity adoption, project/session settings and storage overrides | [Backend agents](../backend/README.md) |
+| [src/lib.rs](src/lib.rs) | Registration lookup, session→agent bindings, native identity adoption, project/session settings and storage overrides | [Service admission](../service/README.md), [daemon registration](../../apps/octarium-daemon/src/agents.rs) |
 | [src/lib.rs](src/lib.rs) | Settings snapshot of a model catalog for a new project or session | [API snapshots](../api/src/snapshots.rs) |
-| [src/test_support.rs](src/test_support.rs) | Fakes that record launches, validations and catalog reads for owner-level tests | [Backend owner tests](../backend/src/agents_owner_tests.rs) |
+| [src/test_support.rs](src/test_support.rs) | Fakes that record launches, validations and catalog reads for owner-level tests | [Agent directory tests](src/tests.rs), [local owner tests](../host/src/tests.rs) |
 
 ## Rules
 
-`octarium-agents` must not depend on `octarium-backend`, `octarium-store` consumers or
-any client/UI crate: the backend aliases it (`pub(crate) use octarium_agents as
-agents;`) and keeps the `crate::agents` spelling, while other consumers import
-`octarium_agents` paths directly. Bindings are durable and go through the
+`octarium-agents` must not depend back on its service/host consumers or any
+client/UI crate. Consumers may alias it as `agents` or import `octarium_agents`
+paths directly; the former monolithic `octarium-backend` crate is retired. Bindings are durable and go through the
 workspace registry adapter passed in by the caller; this crate never opens a
 workspace, never persists state itself and never constructs a runtime.
 `bind_new_with_project_agent` validates the registered candidate, then delegates

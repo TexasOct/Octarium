@@ -20,6 +20,7 @@ use octarium_store::{
     persistence::{DraftStore, SplitStorePaths, UiMetadataStore},
     workspaces::WorkspaceRegistryAdapter,
 };
+use octarium_sync::PoisonExt;
 
 use super::*;
 
@@ -94,8 +95,7 @@ impl AgentCatalog for Fake {
     ) -> Result<Vec<SavedSession>, AgentCatalogError> {
         self.trace
             .discoveries
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .push((self.key.into(), storage.into()));
         Ok(self
             .saved
@@ -174,18 +174,16 @@ impl AgentRuntimeHost for Host {
         let native = self
             .trace
             .native
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .clone()
             .unwrap_or_else(|| native_identity(&request));
-        if let Some(before_ready) = self.trace.before_ready.lock().unwrap().take() {
+        if let Some(before_ready) = self.trace.before_ready.lock_or_recover().take() {
             before_ready();
         }
         self.running.insert(request.session.clone(), 1);
         self.trace
             .launches
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .push((self.key.into(), request));
         Ok(octarium_agent_protocol::AgentStartResult::new(1, native))
     }
@@ -217,8 +215,7 @@ impl SubagentObserver for Host {
     fn validate(&mut self, id: &SessionId, _: &SubagentAction) -> Result<(), AgentCommandError> {
         self.trace
             .validated
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .push((self.key.into(), id.clone()));
         Ok(())
     }

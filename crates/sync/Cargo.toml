@@ -1,0 +1,4 @@
+[package]
+edition.workspace = true
+name              = "octarium-sync"
+version.workspace = true

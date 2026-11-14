@@ -5,4 +5,5 @@ version.workspace = true
 
 [dependencies]
 octarium-domain.workspace = true
+octarium-sync.workspace   = true
 serde.workspace           = true

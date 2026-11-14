@@ -13,6 +13,7 @@ octarium-api.workspace            = true
 octarium-domain.workspace         = true
 octarium-logging.workspace        = true
 octarium-store.workspace          = true
+octarium-sync.workspace           = true
 serde_json.workspace              = true
 tempfile                          = { workspace = true, optional = true }
 

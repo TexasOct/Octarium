@@ -5,6 +5,8 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+use octarium_sync::PoisonExt;
+
 use crate::{
     BackendError, ErrorCode, ServiceId,
     identity::*,
@@ -34,6 +36,8 @@ pub enum BackendEvent {
     RegistryChanged(RegistrySnapshot),
     SessionChanged(Arc<SessionSnapshot>),
     SessionReleased(RuntimeLease),
+    /// Catalog membership removal, including a dormant session without a lease.
+    SessionRemoved(SessionKey),
     WorkspaceReleased(WorkspaceKey),
     Diagnostic {
         resource: ResourceKey,
@@ -79,10 +83,7 @@ impl<T> Subscription<T> {
     where
         F: Fn(&T) -> bool + Send + Sync + 'static,
     {
-        self.listener
-            .lock()
-            .expect("listener mutex poisoned")
-            .filter = Some(Arc::new(filter));
+        self.listener.lock_or_recover().filter = Some(Arc::new(filter));
     }
 }
 

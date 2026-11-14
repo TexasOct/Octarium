@@ -128,6 +128,7 @@ use octarium_api::{
     snapshots::{BackendSnapshot, RegistrySnapshot, SessionSnapshot},
 };
 use octarium_domain::workspace::{ProjectId, WorkspaceDefinition};
+use octarium_sync::PoisonExt;
 
 type CommandReceiver = RequestReceiver<Command, CommandResult>;
 type QueryReceiver = RequestReceiver<Query, QueryResult>;
@@ -233,7 +234,7 @@ impl ControlledBackend {
     }
 
     pub fn try_next(&self) -> Option<AdmittedRequest<Command, CommandResult>> {
-        let admitted = self.command_receiver.lock().unwrap().try_recv().ok()?;
+        let admitted = self.command_receiver.lock_or_recover().try_recv().ok()?;
         assert!(admitted.completion.begin_execution().unwrap());
         Some(admitted)
     }
@@ -255,7 +256,7 @@ impl ControlledBackend {
 
     fn answer_request_outcome(&self, request: &RequestId) -> Result<QueryResult, BackendError> {
         self.service.validate_request(request)?;
-        let originals = self.originals.lock().unwrap();
+        let originals = self.originals.lock_or_recover();
         let original = originals
             .get(request)
             .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "unknown original request"))?;
@@ -326,8 +327,7 @@ impl Backend for ControlledBackend {
     fn command(&self, command: Command) -> Result<RequestHandle<CommandResult>, BackendError> {
         let (handle, completion) = self.commands.admit(command)?;
         self.originals
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .insert(handle.id().clone(), completion);
         Ok(handle)
     }
@@ -336,7 +336,7 @@ impl Backend for ControlledBackend {
         if let Query::RequestOutcome { ref request } = query {
             let outcome = self.answer_request_outcome(request)?;
             let handle = self.queries.submit(query)?;
-            let admitted = self.query_receiver.lock().unwrap().try_recv().unwrap();
+            let admitted = self.query_receiver.lock_or_recover().try_recv().unwrap();
             assert!(admitted.completion.begin_execution().unwrap());
             admitted.completion.complete(Ok(outcome)).unwrap();
             return Ok(handle);
@@ -363,8 +363,7 @@ impl Backend for ControlledBackend {
     fn cancel(&self, request: &RequestId) -> Result<Cancellation, BackendError> {
         self.service.validate_request(request)?;
         self.originals
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .get(request)
             .ok_or_else(|| BackendError::new(ErrorCode::Unsupported, "unknown original request"))?
             .cancel()

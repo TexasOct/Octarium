@@ -8,6 +8,7 @@ use octarium_api::{
     Command, CommandResult, Query, QueryResult, RequestHandle, RequestPoll, ServiceId,
     WorkspaceKey, commands::ReleasePreparation, snapshots::ReleaseProgress,
 };
+use octarium_sync::PoisonExt;
 
 use super::*;
 
@@ -753,9 +754,7 @@ impl LocalBackendHost {
                 drop(source_facts);
                 #[cfg(test)]
                 drop(validation_hook);
-                *worker_finished_at
-                    .lock()
-                    .expect("validation completion clock") = Some(Instant::now());
+                *worker_finished_at.lock_or_recover() = Some(Instant::now());
             })
             .map_err(|e| error(e.to_string()))?;
         state.validation = Some(Validation {

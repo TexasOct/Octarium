@@ -14,3 +14,4 @@ octarium-domain.workspace         = true
 octarium-service.workspace        = true
 octarium-sessions                 = { workspace = true, features = ["runtime-test-support"] }
 octarium-store.workspace          = true
+octarium-sync.workspace           = true

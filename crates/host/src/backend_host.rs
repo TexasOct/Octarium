@@ -27,6 +27,7 @@ use std::{
 };
 
 use octarium_api::{Backend as _, BackendId};
+use octarium_sync::PoisonExt;
 
 use crate::{
     backend::{LocalBackend, LocalBackendConfig, try_allocate_service_id},
@@ -544,8 +545,7 @@ impl LocalBackendHost {
                     }
                 }
                 drop(worker);
-                *worker_finished_at.lock().expect("worker completion clock") =
-                    Some(std::time::Instant::now());
+                *worker_finished_at.lock_or_recover() = Some(std::time::Instant::now());
             })
             .map_err(|error| {
                 HostError::Backend(format!("backend worker failed to start: {error}"))

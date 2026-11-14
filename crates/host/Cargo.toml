@@ -21,6 +21,7 @@ octarium-paths.workspace          = true
 octarium-service.workspace        = true
 octarium-sessions.workspace       = true
 octarium-store.workspace          = true
+octarium-sync.workspace           = true
 octarium-telemetry.workspace      = true
 
 [dev-dependencies]

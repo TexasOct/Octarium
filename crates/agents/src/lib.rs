@@ -12,6 +12,7 @@ use octarium_agent_protocol::*;
 use octarium_api::{BackendError, ErrorCode, WorkspaceKey};
 use octarium_domain::{SessionId, workspace::ProjectId};
 use octarium_store::workspaces::WorkspaceRegistryAdapter;
+use octarium_sync::PoisonExt;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -133,7 +134,7 @@ impl AgentDirectory {
                 revision.expect("scoped launch authority"),
             )?;
         }
-        let mut bindings = self.native_bindings.lock().unwrap();
+        let mut bindings = self.native_bindings.lock_or_recover();
         if self.scope.is_none()
             && (bindings
                 .get(id)
@@ -200,7 +201,7 @@ impl AgentDirectory {
         id: &SessionId,
         requested: Option<&str>,
     ) -> Result<AgentKey, BackendError> {
-        let cached = self.bindings.lock().unwrap().get(id).cloned();
+        let cached = self.bindings.lock_or_recover().get(id).cloned();
         let durable = if let Some((registry, workspace)) = &self.scope {
             registry
                 .session_agent(&workspace.workspace, id, self.legacy.as_str())?
@@ -213,8 +214,7 @@ impl AgentDirectory {
             .is_none()
             .then(|| {
                 self.native_bindings
-                    .lock()
-                    .unwrap()
+                    .lock_or_recover()
                     .get(id)
                     .map(|(agent, _)| agent.clone())
             })
@@ -272,8 +272,7 @@ impl AgentDirectory {
         };
         self.registration(key.as_str())?;
         self.bindings
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .insert(id.clone(), key.clone());
         Ok(key)
     }
@@ -313,13 +312,12 @@ impl AgentDirectory {
         }
         // Identity and its agent are published atomically in the native map.
         // Prefer that pair over the provisional pre-start routing cache.
-        if let Some((agent, _)) = self.native_bindings.lock().unwrap().get(id) {
+        if let Some((agent, _)) = self.native_bindings.lock_or_recover().get(id) {
             return Ok(agent.clone());
         }
         Ok(self
             .bindings
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .get(id)
             .cloned()
             .unwrap_or_else(|| self.legacy.clone()))
@@ -961,7 +959,7 @@ impl AgentCatalog for DirectoryCatalog {
                         detail: "Native locator changed during discovery".into(),
                     });
                 }
-                let confirmed = self.0.native_bindings.lock().unwrap();
+                let confirmed = self.0.native_bindings.lock_or_recover();
                 let local = persisted
                     .map(|binding| binding.session_id)
                     .or_else(|| {
@@ -1016,7 +1014,7 @@ impl AgentCatalog for DirectoryCatalog {
             .0
             .scope
             .is_none()
-            .then(|| self.0.native_bindings.lock().unwrap());
+            .then(|| self.0.native_bindings.lock_or_recover());
         let locals = if let Some((registry, scope)) = &self.0.scope {
             registry
                 .admit_native_sessions(&scope.workspace, candidates.clone())
@@ -1068,14 +1066,12 @@ impl AgentCatalog for DirectoryCatalog {
             saved.summary.id = local.clone();
             self.0
                 .bindings
-                .lock()
-                .unwrap()
+                .lock_or_recover()
                 .insert(local.clone(), agent.clone());
             if !unscoped {
                 self.0
                     .native_bindings
-                    .lock()
-                    .unwrap()
+                    .lock_or_recover()
                     .insert(local, (agent, native));
             }
             accepted.push(saved);

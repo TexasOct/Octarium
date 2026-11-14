@@ -5,6 +5,7 @@ use std::{
 };
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use octarium_sync::PoisonExt;
 
 #[derive(Default)]
 struct Signals {
@@ -51,7 +52,7 @@ impl HistoryWatch {
         })();
         match registered {
             Ok(native) => watch.native = Some(native),
-            Err(error) => watch.signals.lock().unwrap().failure = Some(diagnostic(&error)),
+            Err(error) => watch.signals.lock_or_recover().failure = Some(diagnostic(&error)),
         }
         watch
     }
@@ -69,7 +70,7 @@ impl HistoryWatch {
     }
 
     pub(super) fn begin_read(&mut self) -> bool {
-        let mut signals = self.signals.lock().unwrap();
+        let mut signals = self.signals.lock_or_recover();
         if self.loading || !signals.dirty || signals.closed {
             return false;
         }
@@ -91,7 +92,7 @@ impl HistoryWatch {
     }
 
     pub(super) fn failure(&self) -> Option<String> {
-        self.signals.lock().unwrap().failure.clone()
+        self.signals.lock_or_recover().failure.clone()
     }
 }
 
@@ -103,7 +104,7 @@ fn diagnostic(error: &str) -> String {
 }
 
 fn signal(signals: &Mutex<Signals>, target: &Path, parent: &Path, event: notify::Result<Event>) {
-    let mut signals = signals.lock().unwrap();
+    let mut signals = signals.lock_or_recover();
     if signals.closed || signals.failure.is_some() {
         return;
     }
@@ -146,7 +147,7 @@ fn signal(signals: &Mutex<Signals>, target: &Path, parent: &Path, event: notify:
 
 impl Drop for HistoryWatch {
     fn drop(&mut self) {
-        self.signals.lock().unwrap().closed = true;
+        self.signals.lock_or_recover().closed = true;
         // Native Drop unsubscribes/stops the platform watcher. The callback's closed
         // latch also rejects a racing delivery while the native thread is shutting down.
         self.native.take();

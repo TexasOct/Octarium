@@ -2,6 +2,8 @@
 use std::{sync::Arc, thread};
 
 pub use octarium_agent_protocol::AgentRuntimeHost as RuntimeAdapter;
+#[cfg(any(test, feature = "test-support"))]
+use octarium_sync::PoisonExt;
 
 /// A unit of background work. Production runs it on its own OS thread; tests
 /// inject a queue so the worker path is deterministic.
@@ -26,7 +28,7 @@ impl WorkerSpawner {
     #[cfg(any(test, feature = "test-support"))]
     pub fn queued(queue: Arc<std::sync::Mutex<std::collections::VecDeque<WorkerJob>>>) -> Self {
         Self(Arc::new(move |job| {
-            queue.lock().expect("worker job queue").push_back(job);
+            queue.lock_or_recover().push_back(job);
         }))
     }
 
