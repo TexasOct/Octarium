@@ -27,7 +27,7 @@ with their adapters.
 | [hook](src/session/hook.rs) | Adapter-reported hook observations, exact opaque run identity and bounded retention metadata; separate from tool outcomes | [Hook research and boundary](../../docs/plans/10-29-agent-adapter/hook-observations.md) |
 | [activity](src/session/activity.rs), [subagents](src/session/subagents.rs), [observation](src/session/subagents/observation.rs) | Detached activity and producer-assigned subagent facts/identities without execution authority | [Subagent observation](../../docs/spec/sessions/subagent-observation-contract.md) |
 | [permission consumer](src/session/permission/consumer.rs) | Explicit responding epochs, shared guards and last-responder external-lease withdrawal; observation is not response authority | [Session decisions](../../docs/spec/sessions/session-composer-transitions-contract.md#capability-aware-input-and-session-decisions) |
-| [prompt](src/session/prompt.rs) | Neutral prompt images and draft-slot values; no native command or image encoding | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [first-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
+| [prompt](src/session/prompt.rs) | Neutral prompt images, client-local UTF-8 `PromptFile` values and draft-slot values; no native command or image encoding | [Composer transitions](../../docs/spec/sessions/session-composer-transitions-contract.md), [first-prompt delivery](../../docs/spec/sessions/first-prompt-delivery-contract.md) |
 | [presentation](src/session/presentation.rs), [provenance](src/session/provenance.rs) | Neutral composer/close values and transient transcript/stream correspondence | [Retained resource boundary](../../docs/spec/ui/ui-module-guidelines.md), [retained ownership](../../docs/spec/sessions/retained-runtime-owner-contract.md) |
 | [display](src/display.rs) | Display-only extraction of generated leading skill invocations | [Verbatim/display boundary](../../docs/spec/sessions/session-stream-controls-contract.md) |
 | [files](src/files.rs) | Neutral disk fingerprint and line-ending values used by service and draft owners | [File policy](../../docs/spec/architecture/pi-rpc-gui-contract.md) |
@@ -133,7 +133,7 @@ and tool identity. Replacement reuses canonical projection without advancing row
 order, cursor or leaf. Bounded pending replacements (4,096 IDs / 8 MiB) can arrive
 before bootstrap without creating rows; stale history reads cannot roll them back.
 Only the exact confirmed version retires pending evidence. See the
-[history-update controls](src/session/projection/tests/history_updates.rs).
+[history-update controls](src/session/projection/tests/history.rs).
 
 [Compaction projection](src/session/projection/compaction.rs) owns one neutral
 `TimelineItem::Compaction` from real start through outcome and committed summary.
@@ -175,7 +175,8 @@ Formatting and combined workspace gates stay in the root README.
 [Agent](../agent-protocol/README.md) owns shared session intents/operations and capabilities.
 [Pi](../pi/README.md) owns native command classification and prompt/image wire
 encoding, and decodes wire records and saved history before domain projection.
-[Backend](../backend/README.md) applies runtime ownership checks and owns real effects;
+[Service](../service/README.md) applies runtime ownership checks and owns real effects;
+[Host](../host/README.md) composes the local owner;
 [API](../api/README.md) carries typed observations. [i18n](../i18n/README.md) renders application copy
 from the locale identities here. Restore ports do not perform live filesystem
 resolution, and presentation values do not confer runtime release authority.
@@ -184,10 +185,18 @@ These neutral values support Backend state and UI client presentation. Their
 availability alone does not establish native acceptance. In particular,
 [legacy continuation](../../docs/spec/sessions/legacy-session-continuation-contract.md)
 is historical for the current typed seam; follow its successor contracts for
-current restoration and lifetime semantics. Implemented workspace retention is
-recorded in [current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里), with
-[application residents](../ui-app/src/app/navigation.rs) and
-[desktop retained selection](../../apps/octarium-desktop/src/app/startup/navigation.rs)
-as source routes. The [workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
-records the older proposal and stop-before-mount/rebind evidence; its pending-policy
-wording predates the implemented selection route.
+current restoration and lifetime semantics. Backend retention is recorded in
+[current B3 status](../../docs/plans/current-status.md#后端当前完成到哪里).
+The former GPUI resident/desktop selection sources have been removed; current
+client selection is in [NSH selection](../../apps/octarium-client/src/nsh/selection.rs)
+and [navigation](../../apps/octarium-client/src/nsh/ui/shell/navigation.rs).
+Those entrypoints do not prove complete resident/Dock migration. The
+[workspace-switch contract](../../docs/spec/workspace/workspace-switch-contract.md)
+retains the older proposal and stop-before-mount/rebind evidence; check current
+NSH mounting separately.
+
+`ConversationDrafts` retains per-slot text-file attachments independently of the
+caption and images. They are client-local pending values; the session composer
+freezes their full, JSON-framed content into prompt text at Send. Generic image/text
+restore helpers leave these independent file lists untouched; the composer owns
+explicit file occurrence consumption and automatic queue-slot settlement.

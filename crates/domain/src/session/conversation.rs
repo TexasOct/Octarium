@@ -247,6 +247,9 @@ pub struct ConversationDrafts {
     pub prompt_images: Vec<super::PromptImage>,
     pub steer_images: Vec<super::PromptImage>,
     pub follow_up_images: Vec<super::PromptImage>,
+    pub prompt_files: Vec<super::PromptFile>,
+    pub steer_files: Vec<super::PromptFile>,
+    pub follow_up_files: Vec<super::PromptFile>,
 }
 
 impl ConversationDrafts {
@@ -280,6 +283,22 @@ impl ConversationDrafts {
             super::DraftMode::Steer => &mut self.steer_images,
             super::DraftMode::FollowUp => &mut self.follow_up_images,
         } = images;
+    }
+
+    pub fn draft_files(&self, mode: super::DraftMode) -> &[super::PromptFile] {
+        match mode {
+            super::DraftMode::Prompt => &self.prompt_files,
+            super::DraftMode::Steer => &self.steer_files,
+            super::DraftMode::FollowUp => &self.follow_up_files,
+        }
+    }
+
+    pub fn set_draft_files(&mut self, mode: super::DraftMode, files: Vec<super::PromptFile>) {
+        *match mode {
+            super::DraftMode::Prompt => &mut self.prompt_files,
+            super::DraftMode::Steer => &mut self.steer_files,
+            super::DraftMode::FollowUp => &mut self.follow_up_files,
+        } = files;
     }
 
     /// Replace both halves only while the slot still belongs to this payload.

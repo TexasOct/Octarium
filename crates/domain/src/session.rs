@@ -18,4 +18,4 @@ pub mod subagents;
 pub mod tool;
 pub mod usage;
 
-pub use prompt::{DraftMode, PromptImage};
+pub use prompt::{DraftMode, PromptFile, PromptImage};

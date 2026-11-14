@@ -23,6 +23,22 @@ impl std::fmt::Debug for PromptImage {
     }
 }
 
+/// Client-local text-file attachment. Adapters receive its frozen, JSON-framed
+/// text at Send, never a local filesystem path or image-disguised bytes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PromptFile {
+    pub name: String,
+    pub text: Arc<str>,
+}
+impl std::fmt::Debug for PromptFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PromptFile")
+            .field("name", &self.name)
+            .field("bytes", &self.text.len())
+            .finish()
+    }
+}
+
 /// Selects a retained draft independently of the runtime's current state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftMode {
