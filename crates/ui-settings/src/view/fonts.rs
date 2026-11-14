@@ -1,0 +1,308 @@
+//! Searchable platform catalog plus explicit custom-family fallback.
+use nsh_base::{SelectItem, SelectValue, select};
+use nsh_core::{
+    element::{Composition, input},
+    prelude::*,
+};
+use octarium_domain::settings::fonts::{FontPreferences, FontTarget};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, space};
+
+use super::{
+    copy::{Copy, MessageId as T},
+    panel::{self, SettingsPanel},
+};
+
+pub(super) fn category(panel: SettingsPanel) -> impl IntoElement {
+    let copy = panel.copy;
+    view()
+        .flex_col()
+        .child(
+            text(move || copy.text(T::SettingsFontsHint))
+                .modern_type(style::typography::SETTINGS_INTRO)
+                .text_color(style::color(ColorRole::Muted))
+                .mb(px(dimension::SETTINGS_PARAGRAPH_GAP)),
+        )
+        .child(row(panel.clone(), FontTarget::Unified))
+        .child(row(panel.clone(), FontTarget::Ui))
+        .child(row(panel.clone(), FontTarget::Terminal))
+        .child(row(panel.clone(), FontTarget::File))
+        .child(
+            text(move || copy.text(T::SettingsFontEntryHint))
+                .modern_secondary()
+                .mt(px(space::LG)),
+        )
+        .child(panel::footer(panel, |f| f.fonts.clone(), T::SettingsFonts))
+}
+
+fn row(panel: SettingsPanel, target: FontTarget) -> impl IntoElement {
+    let feedback = panel.feedback;
+    let copy = panel.copy;
+    let composing = panel.composing;
+    let interaction_blocked = panel.interaction_blocked();
+    let search_composing = panel.search_composing;
+    let picker_open = panel.font_picker_open;
+    // Selection is permitted inside the popup; other page actions remain pinned.
+    let blocked = computed(move || composing.get() || search_composing.get());
+    let draft = signal(String::new());
+    let custom = signal(false);
+    let choose = panel.clone();
+    let inventory = panel.font_catalog;
+    let apply = panel.clone();
+    let family = panel.font_family(target);
+    let title = title(target);
+    let inherit = if target == FontTarget::Unified {
+        T::SettingsFontSystem
+    } else {
+        T::SettingsFontInherit
+    };
+    view()
+        .flex_col()
+        .modern_type(style::typography::SETTINGS_ROW)
+        .py(px(dimension::SETTINGS_FONT_ROW_INSET_Y))
+        .when(target != FontTarget::Unified, |s| {
+            s.border_t(px(dimension::BORDER))
+                .border_color(style::color(ColorRole::SoftBorder))
+        })
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(dimension::SETTINGS_ROW_GAP))
+                .child(
+                    view()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(dimension::CONTROL_HEIGHT * 4.0))
+                        .child(text(move || copy.text(title)))
+                        .child(
+                            text(move || {
+                                resolution(copy, &feedback.get().preferences.fonts, target)
+                            })
+                            .modern_secondary()
+                            .mt(px(space::XS)),
+                        ),
+                )
+                .child(
+                    select()
+                        .items(move || {
+                            let mut items = vec![
+                                SelectItem::new("inherit", copy.text(inherit)),
+                                SelectItem::new("custom", copy.text(T::SettingsFontEntry)),
+                            ];
+                            items.extend(
+                                inventory
+                                    .get()
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .map(|name| SelectItem::new(format!("family:{name}"), name)),
+                            );
+                            items
+                        })
+                        .value(move || {
+                            SelectValue::Controlled(
+                                feedback
+                                    .get()
+                                    .preferences
+                                    .fonts
+                                    .get(target)
+                                    .map(|name| SharedString::from(format!("family:{name}")))
+                                    .or_else(|| Some(SharedString::from("inherit"))),
+                            )
+                        })
+                        .searchable(true)
+                        .on_open_change(move |event: &nsh_base::SelectEvent| {
+                            if let nsh_base::SelectEvent::OpenChange(open, _) = event {
+                                picker_open.set(*open);
+                            }
+                        })
+                        .search_placeholder(move || {
+                            SharedString::from(copy.text(T::SettingsFontSearch))
+                        })
+                        .search_accessibility_label(move || {
+                            Some(copy.text(T::SettingsFontSearch).into())
+                        })
+                        .search_test_id(format!("font-search-{target:?}"))
+                        .accessibility_label(move || {
+                            Some(
+                                format!(
+                                    "{}: {}",
+                                    copy.text(title),
+                                    copy.text(T::SettingsFontSearch)
+                                )
+                                .into(),
+                            )
+                        })
+                        .disabled(move || blocked.get())
+                        .popup_style(|s| {
+                            s.w(px(dimension::SETTINGS_FONT_SELECT))
+                                .max_w(percentage(0.9))
+                                .bg(style::color(ColorRole::Overlay))
+                                .border(px(dimension::BORDER))
+                                .border_color(style::color(ColorRole::Border))
+                                .rounded(px(shape::CONTROL))
+                                .p(px(space::SM))
+                                .gap(px(space::SM))
+                        })
+                        .search_style(|s| s.modern_search_field())
+                        .search_class("focus:!border-[var(--ring)]")
+                        .list_style(|s| s.max_h(px(240.0)))
+                        .item_style(|s| {
+                            s.p(px(space::SM)).text_color(style::color(ColorRole::Body))
+                        })
+                        .item_class("focus:bg-[var(--hover)] selected:bg-[var(--selection)]")
+                        .empty(text(move || copy.text(T::SettingsSearchEmpty)).p(px(space::SM)))
+                        .on_change(move |value: &Option<SharedString>| {
+                            if blocked.get() {
+                                return;
+                            }
+                            match value.as_ref().map(AsRef::as_ref) {
+                                Some("custom") => custom.set(true),
+                                Some("inherit") => {
+                                    choose.choose_font(target, None);
+                                    custom.set(false);
+                                }
+                                Some(value) => {
+                                    if let Some(name) = value.strip_prefix("family:")
+                                        && inventory.with(|v| {
+                                            v.as_ref()
+                                                .is_ok_and(|names| names.iter().any(|n| n == name))
+                                        })
+                                    {
+                                        choose.choose_font(target, Some(name.to_owned()));
+                                        custom.set(false);
+                                    }
+                                }
+                                None => {}
+                            }
+                        })
+                        .trigger(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(space::SM))
+                                .w(px(dimension::SETTINGS_FONT_SELECT))
+                                .max_w(percentage(1.0))
+                                .px(px(dimension::SETTINGS_FONT_SELECT_INSET_X))
+                                .py(px(dimension::SETTINGS_FONT_SELECT_INSET_Y))
+                                .bg(style::color(ColorRole::Chrome))
+                                .border(px(dimension::BORDER))
+                                .border_color(style::color(ColorRole::Border))
+                                .rounded(px(shape::CONTROL))
+                                .child(
+                                    text(move || {
+                                        feedback
+                                            .get()
+                                            .preferences
+                                            .fonts
+                                            .get(target)
+                                            .map_or_else(|| copy.text(inherit), str::to_owned)
+                                    })
+                                    .min_w(px(0.0))
+                                    .flex_1()
+                                    .truncate(),
+                                )
+                                .child(style::icon("chevron-down")),
+                        ),
+                )
+                .child(
+                    input()
+                        .style_when(move || !custom.get(), |s| s.hidden())
+                        .label(move || copy.text(title))
+                        .placeholder(move || copy.text(T::SettingsFontEntry))
+                        .value(move || draft.get())
+                        .disabled(move || search_composing.get() || picker_open.get())
+                        .on_change(move |value: &str| draft.set(value.to_owned()))
+                        .on_composition_change(move |event: &Composition| {
+                            composing.set(event.composing)
+                        })
+                        .w(px(dimension::NAVIGATION))
+                        .max_w(percentage(1.0))
+                        .p(px(space::SM))
+                        .border(px(dimension::BORDER))
+                        .border_color(style::color(ColorRole::Border))
+                        .rounded(px(shape::INPUT))
+                        .focus(|s| s.border_color(style::color(ColorRole::Accent))),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .justify_end()
+                .gap(px(space::SM))
+                .mt(px(space::SM))
+                .style_when(move || !custom.get(), |s| s.hidden())
+                .child(
+                    style::label_action("check")
+                        .accessibility_label(move || {
+                            Some(copy.text(T::SessionSettingsApply).into())
+                        })
+                        .disabled(move || {
+                            interaction_blocked.get() || draft.get().trim().is_empty()
+                        })
+                        .on_press(move || {
+                            if !interaction_blocked.get() {
+                                apply.choose_font(target, Some(draft.get()));
+                                custom.set(false);
+                            }
+                        })
+                        .child(text(move || copy.text(T::SessionSettingsApply))),
+                )
+                .child(
+                    style::label_action("close")
+                        .accessibility_label(move || Some(copy.text(T::SessionCancel).into()))
+                        .disabled(move || interaction_blocked.get())
+                        .on_press(move || {
+                            if !interaction_blocked.get() {
+                                custom.set(false);
+                            }
+                        })
+                        .child(text(move || copy.text(T::SessionCancel))),
+                ),
+        )
+        .child(
+            text(move || {
+                if inventory.with(|v| v.as_ref().map_or(true, Vec::is_empty)) {
+                    copy.text(T::SettingsFontCatalogUnavailable)
+                } else {
+                    String::new()
+                }
+            })
+            .modern_secondary(),
+        )
+        .child(
+            text(move || copy.text(T::SettingsFontSample))
+                .font_family(move || family.get())
+                .mt(px(space::LG)),
+        )
+        .when(target == FontTarget::Terminal, |s| {
+            s.child(
+                text(move || copy.text(T::SettingsTerminalHint))
+                    .modern_secondary()
+                    .mt(px(space::XS)),
+            )
+        })
+}
+fn resolution(copy: Copy, fonts: &FontPreferences, target: FontTarget) -> String {
+    let requested = match fonts.get(target) {
+        Some(name) => copy.format(T::SettingsFontRequested, &[("name", name.into())]),
+        None if target == FontTarget::Unified => copy.text(T::SettingsFontSystem),
+        None => copy.text(T::SettingsFontInherit),
+    };
+    let resolved = fonts
+        .resolve(target)
+        .map_or_else(|| copy.text(T::SettingsFontSystem), |s| s.to_owned());
+    copy.format(
+        T::SettingsFontResolution,
+        &[("setting", requested), ("value", resolved)],
+    )
+}
+fn title(target: FontTarget) -> T {
+    match target {
+        FontTarget::Unified => T::SettingsFontUnified,
+        FontTarget::Ui => T::SettingsFontUi,
+        FontTarget::Terminal => T::SettingsFontTerminal,
+        FontTarget::File => T::SettingsFontFile,
+    }
+}

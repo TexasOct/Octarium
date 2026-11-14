@@ -1,0 +1,994 @@
+use std::{cell::RefCell, collections::HashMap, sync::mpsc, time::Instant};
+
+use nsh_base::button;
+use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, MountItem, NodeId, element::Root};
+use octarium_api::{BackendId, snapshots::RegistrySnapshot};
+use octarium_domain::settings::appearance::ThemePreset;
+use octarium_store::persistence::{ClientPreferenceStore, ClientPreferences};
+
+use super::*;
+
+thread_local! {
+    static SAVED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    static WORKER: RefCell<Option<Result<Preferences, String>>> = const { RefCell::new(None) };
+    static PANEL: RefCell<Option<SettingsPanel>> = const { RefCell::new(None) };
+    static STEP: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static SIBLING: RefCell<(usize, usize)> = const { RefCell::new((0, 0)) };
+    static SPLIT: RefCell<bool> = const { RefCell::new(false) };
+    static CARD_WIDTH: RefCell<f32> = const { RefCell::new(360.0) };
+}
+
+#[component]
+fn CardGeometry() -> impl IntoElement {
+    let panel = SettingsPanel::new(Err("test".into()));
+    view()
+        .w(px(CARD_WIDTH.with(|w| *w.borrow())))
+        .child(panel.option(AppearancePreference::Light, T::AppearanceLight))
+        .child(super::super::preset::category(panel))
+}
+
+#[test]
+fn appearance_card_children_fit_at_wide_and_narrow_widths() {
+    for width in [360.0, 120.0] {
+        CARD_WIDTH.with(|w| *w.borrow_mut() = width);
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(width), Points(600.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<CardGeometry>(|| ()));
+        let mut frames = HashMap::new();
+        let mut parents = HashMap::new();
+        let mut cards = HashMap::new();
+        for item in core.commit().unwrap().items {
+            match item {
+                MountItem::Frame { id, frame } => {
+                    frames.insert(id, frame);
+                }
+                MountItem::Insert { parent, child, .. } => {
+                    parents.insert(child, parent);
+                }
+                MountItem::ViewProps { id, props } => {
+                    if let Some(label) = props.accessibility.label
+                        && [
+                            "Light", "Teal", "Cyan", "Blue", "Indigo", "Violet", "Rose", "Amber",
+                            "Green",
+                        ]
+                        .contains(&label.as_ref())
+                    {
+                        cards.insert(id, label);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(cards.len(), 9);
+        for card in cards.keys() {
+            let frame = frames[card];
+            for (child, parent) in &parents {
+                if parent == card {
+                    let child = frames[child];
+                    assert!(
+                        child.origin.x.0 + child.size.width.0 <= frame.size.width.0 + 0.1,
+                        "width {width}: child {child:?} exceeds card {frame:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Sibling() -> impl IntoElement {
+    SIBLING.with(|counts| counts.borrow_mut().0 += 1);
+    cleanup(|| SIBLING.with(|counts| counts.borrow_mut().1 += 1));
+    text("Retained workspace sentinel")
+}
+
+#[component]
+fn Fixture() -> impl IntoElement {
+    let panel = SettingsPanel::new(WORKER.with(|slot| slot.borrow_mut().take().unwrap()));
+    PANEL.with(|slot| *slot.borrow_mut() = Some(panel.clone()));
+    let destination = if SPLIT.with(|split| *split.borrow()) {
+        let title = panel.title();
+        view()
+            .flex_row()
+            .child(panel.sidebar())
+            .child(panel.page())
+            .child(text(move || format!("{:?}", title.get())))
+            .into_element()
+    } else {
+        view()
+            .flex_row()
+            .child(panel.sidebar())
+            .child(panel.page())
+            .into_element()
+    };
+    view()
+        .child(panel.trigger())
+        .child(destination)
+        .child(sibling())
+        .child(
+            button()
+                .accessibility_label(Some("Fixture step".into()))
+                .on_press(|| {
+                    STEP.with(|slot| {
+                        let step = slot.borrow_mut().take();
+                        if let Some(step) = step {
+                            step();
+                        }
+                    });
+                })
+                .child(text("Fixture step")),
+        )
+}
+struct Ui {
+    core: Core<ApproxTextEngine>,
+    labels: HashMap<NodeId, String>,
+    texts: HashMap<NodeId, String>,
+    inputs: HashMap<NodeId, String>,
+    styles: HashMap<NodeId, nsh_core::ViewStyle>,
+    parents: HashMap<NodeId, NodeId>,
+}
+impl Ui {
+    fn new(worker: Result<Preferences, String>) -> Self {
+        Self::mount(worker, false)
+    }
+    fn split(worker: Result<Preferences, String>) -> Self {
+        Self::mount(worker, true)
+    }
+    fn mount(worker: Result<Preferences, String>, split: bool) -> Self {
+        SPLIT.with(|slot| *slot.borrow_mut() = split);
+        WORKER.with(|slot| *slot.borrow_mut() = Some(worker));
+        SAVED.with(|slot| slot.borrow_mut().clear());
+        SIBLING.with(|counts| *counts.borrow_mut() = (0, 0));
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(1000.0), Points(800.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<Fixture>(|| ()));
+        let mut ui = Self {
+            core,
+            labels: HashMap::new(),
+            texts: HashMap::new(),
+            inputs: HashMap::new(),
+            styles: HashMap::new(),
+            parents: HashMap::new(),
+        };
+        ui.commit();
+        ui
+    }
+    fn commit(&mut self) {
+        if let Some(batch) = self.core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = props.accessibility.label {
+                            self.labels.insert(id, label.to_string());
+                        }
+                    }
+                    MountItem::AccessibilityLabel {
+                        id,
+                        label: Some(label),
+                    } => {
+                        self.labels.insert(id, label.to_string());
+                    }
+                    MountItem::Text { id, text, .. } => {
+                        self.texts.insert(id, text.text.clone());
+                    }
+                    MountItem::InputValue { id, text, .. } => {
+                        self.inputs.insert(id, text);
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        self.styles.insert(id, *style);
+                    }
+                    MountItem::Insert { parent, child, .. } => {
+                        self.parents.insert(child, parent);
+                    }
+                    MountItem::Delete { id } => {
+                        self.labels.remove(&id);
+                        self.texts.remove(&id);
+                        self.inputs.remove(&id);
+                        self.styles.remove(&id);
+                        self.parents.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn target(&self, name: &str) -> NodeId {
+        let mut matches: Vec<NodeId> = self
+            .labels
+            .iter()
+            .filter(|(_, label)| label.as_str() == name)
+            .map(|(id, _)| *id)
+            .collect();
+        matches.sort_unstable();
+        let visible: Vec<NodeId> = matches
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.core
+                    .measure(*id)
+                    .is_some_and(|measurement| measurement.frame.size.height > Points(0.0))
+            })
+            .collect();
+        match visible.as_slice() {
+            [only] => *only,
+            _ => *matches.last().unwrap_or_else(|| panic!("{name}")),
+        }
+    }
+    fn press(&mut self, name: &str) {
+        assert!(self.core.component_event(
+            self.target(name),
+            EventKind::Press,
+            &EventPayload::None
+        ));
+        self.commit();
+    }
+    fn engine<R: 'static>(&mut self, f: impl FnOnce(SettingsPanel) -> R + 'static) -> R {
+        let result = Rc::new(RefCell::new(None));
+        let output = result.clone();
+        STEP.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                PANEL.with(|panel| {
+                    *output.borrow_mut() = Some(f(panel.borrow().as_ref().unwrap().clone()))
+                })
+            }))
+        });
+        self.press("Fixture step");
+        result.borrow_mut().take().unwrap()
+    }
+    fn poll_until(&mut self, ready: impl Fn(&Feedback) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let feedback = self.engine(|panel| {
+                if let Some(update) = panel.worker.as_ref().and_then(|worker| worker.take()) {
+                    if let Update::Saved {
+                        category: Category::Appearance,
+                        submission,
+                        ..
+                    } = &update
+                    {
+                        SAVED.with(|slot| slot.borrow_mut().push(*submission));
+                    }
+                    panel.apply(update);
+                }
+                panel.feedback.get()
+            });
+            if ready(&feedback) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "preference fixture timeout");
+            std::thread::yield_now();
+        }
+    }
+    fn has(&self, copy: &str) -> bool {
+        self.texts.values().any(|text| text.contains(copy))
+    }
+}
+fn store(path: &std::path::Path) -> ClientPreferenceStore {
+    ClientPreferenceStore::remote(
+        path,
+        BackendId::parse("mounted-appearance").unwrap(),
+        None,
+        || {
+            Ok(RegistrySnapshot {
+                projects: vec![],
+                workspaces: vec![],
+            })
+        },
+    )
+    .unwrap()
+}
+#[test]
+fn mounted_early_system_late_hydration_original_save_and_reopen_preserve_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("client-state-v4.json"));
+    store
+        .apply(&ClientPreferences::new(
+            AppearancePreference::Dark,
+            ThemePreset::Amber,
+            Some("en-US".into()),
+        ))
+        .unwrap();
+    let before = store.load_document().unwrap();
+    let worker_store = store.clone();
+    let (release, wait) = mpsc::channel();
+    let worker = Preferences::start(move || {
+        wait.recv().unwrap();
+        Ok(worker_store)
+    })
+    .unwrap();
+    let mut ui = Ui::new(Ok(worker));
+    ui.press("Settings");
+    ui.press("System");
+    assert!(ui.has("System ✓"));
+    assert!(ui.has("Loading Appearance preferences"));
+    release.send(()).unwrap();
+    ui.poll_until(|view| view.loaded && !view.appearance.unsaved);
+    assert!(ui.has("Appearance preferences persisted."));
+    let mut expected = before;
+    expected.appearance = AppearancePreference::System;
+    assert_eq!(store.load_document().unwrap(), expected);
+    ui.press("Return to workspace");
+    ui.press("Settings");
+    assert!(ui.engine(|panel| panel.open.get()));
+    SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
+}
+#[test]
+fn unified_save_retries_original_submission_without_early_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("client-state-v4.json");
+    let store = store(&path);
+    let original = std::fs::read(&path).unwrap();
+    let worker_store = store.clone();
+    let worker = Preferences::start(move || Ok(worker_store)).unwrap();
+    let mut ui = Ui::new(Ok(worker));
+    ui.poll_until(|view| view.loaded);
+    std::fs::write(&path, b"corrupt fixture").unwrap();
+    ui.press("Light");
+    ui.poll_until(|view| view.appearance.unsaved && view.appearance.error.is_some());
+    assert!(ui.has("Appearance preferences:"));
+    assert!(
+        !ui.labels
+            .values()
+            .any(|label| label.starts_with("Retry save"))
+    );
+    assert!(!ui.has("Retry save"));
+    assert_eq!(
+        ui.labels.values().filter(|label| *label == "Save").count(),
+        1
+    );
+    assert!(ui.engine(|panel| panel.feedback.get().can_save()));
+    let submission = SAVED.with(|slot| *slot.borrow().last().unwrap());
+    ui.engine(|panel| {
+        panel.apply(Update::Saved {
+            category: Category::Appearance,
+            revision: 0,
+            submission: 0,
+            result: Ok(()),
+        })
+    });
+    assert!(ui.engine(|panel| panel.feedback.get().appearance.unsaved));
+    std::fs::write(&path, original).unwrap();
+    ui.press("Save");
+    ui.poll_until(|view| {
+        view.loaded && !view.appearance.unsaved && view.appearance.error.is_none()
+    });
+    assert!(!ui.engine(|panel| panel.feedback.get().can_save()));
+    SAVED.with(|slot| assert_eq!(slot.borrow().as_slice(), &[submission, submission]));
+    assert_eq!(
+        store.load_document().unwrap().appearance,
+        AppearancePreference::Light
+    );
+}
+#[test]
+fn unified_save_recovers_unsaved_choices_from_hidden_categories() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("client-state-v4.json");
+    let store = store(&path);
+    let original = std::fs::read(&path).unwrap();
+    let worker_store = store.clone();
+    let worker = Preferences::start(move || Ok(worker_store)).unwrap();
+    let mut ui = Ui::new(Ok(worker));
+    ui.poll_until(|view| view.loaded);
+    std::fs::write(&path, b"corrupt fixture").unwrap();
+    ui.engine(|panel| {
+        panel.choose(AppearancePreference::Light);
+        panel.choose_preset(ThemePreset::Amber);
+        panel.choose_font(FontTarget::Unified, Some("Custom Family".into()));
+        panel.choose_locale(LocalePreference::System);
+        panel.choose_syntax_theme(false, Some("light-id".into()));
+        panel.choose_syntax_theme(true, Some("dark-id".into()));
+    });
+    ui.poll_until(|view| {
+        [
+            &view.appearance,
+            &view.preset,
+            &view.fonts,
+            &view.locale,
+            &view.syntax_light,
+            &view.syntax_dark,
+        ]
+        .into_iter()
+        .all(|category| category.unsaved && category.error.is_some())
+    });
+    std::fs::write(&path, original).unwrap();
+    ui.press("Settings");
+    ui.press("Fonts");
+    ui.press("Save");
+    ui.poll_until(|view| !view.can_save() && !view.fonts.flushing);
+    ui.poll_until(|view| {
+        [
+            &view.appearance,
+            &view.preset,
+            &view.fonts,
+            &view.locale,
+            &view.syntax_light,
+            &view.syntax_dark,
+        ]
+        .into_iter()
+        .all(|category| !category.unsaved && category.error.is_none())
+    });
+    let persisted = store.load_document().unwrap();
+    assert_eq!(persisted.appearance, AppearancePreference::Light);
+    assert_eq!(persisted.theme_preset, ThemePreset::Amber);
+    assert_eq!(persisted.fonts.unified.as_deref(), Some("Custom Family"));
+    assert_eq!(persisted.syntax_themes.light.as_deref(), Some("light-id"));
+    assert_eq!(persisted.syntax_themes.dark.as_deref(), Some("dark-id"));
+}
+
+#[test]
+fn refused_bootstrap_retains_explicit_choice_without_saving_defaults() {
+    let mut ui = Ui::new(Err("backend identity refused".into()));
+    ui.press("Dark");
+    let view = ui.engine(|panel| panel.feedback.get());
+    assert!(!view.loaded && view.appearance.unsaved);
+    assert!(ui.has("backend identity refused"));
+    assert!(ui.has("Dark ✓"));
+    ui.engine(|panel| panel.apply(Update::Loaded(SettingsPreferences::default())));
+    assert!(ui.engine(|panel| panel.feedback.get().surface.is_some()));
+}
+
+#[test]
+fn locale_gateway_is_absent_until_validated_hydration() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("preferences.json"));
+    store
+        .apply(&ClientPreferences::new(
+            AppearancePreference::Dark,
+            ThemePreset::Amber,
+            Some("en-US".into()),
+        ))
+        .unwrap();
+    let (release, wait) = mpsc::channel();
+    let worker = Preferences::start(move || {
+        wait.recv().unwrap();
+        Ok(store)
+    })
+    .unwrap();
+    let mut ui = Ui::new(Ok(worker));
+    assert_eq!(ui.engine(|panel| panel.locale_preference().get()), None);
+    ui.engine(|panel| panel.choose_locale(LocalePreference::System));
+    assert_eq!(ui.engine(|panel| panel.locale_preference().get()), None);
+    release.send(()).unwrap();
+    ui.poll_until(|view| view.loaded && !view.locale.unsaved);
+    assert_eq!(
+        ui.engine(|panel| panel.locale_preference().get()),
+        Some(LocalePreference::System)
+    );
+}
+
+#[test]
+fn categories_and_drafts_survive_narrow_list_detail_and_reopen() {
+    let mut ui = Ui::new(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Fonts");
+    let input = ui.target("Unified font");
+    assert!(ui.core.component_event(
+        input,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "Draft Family".into(),
+            count: 1
+        }
+    ));
+    ui.commit();
+    ui.press("Appearance");
+    ui.core
+        .set_viewport(nsh_core::Size::new(Points(480.0), Points(700.0)));
+    ui.commit();
+    // Modern keeps one retained sidebar/page tree; compact navigation is a
+    // shell overlay rather than the retired feature-local list/detail pager.
+    ui.press("Fonts");
+    assert!(ui.engine(|panel| panel.detail.get()));
+    assert_eq!(ui.target("Unified font"), input);
+    assert_eq!(
+        ui.inputs.get(&input).map(String::as_str),
+        Some("Draft Family")
+    );
+    ui.press("Return to workspace");
+    ui.press("Settings");
+    assert_eq!(ui.target("Unified font"), input);
+    assert_eq!(
+        ui.inputs.get(&input).map(String::as_str),
+        Some("Draft Family")
+    );
+    SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
+}
+
+#[test]
+fn font_page_uses_one_primary_selector_and_retains_custom_entry_on_request() {
+    let mut ui = Ui::new(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Fonts");
+    let retained_input = ui.target("Unified font");
+    assert!(
+        ui.core
+            .measure(retained_input)
+            .is_none_or(|measurement| measurement.frame.size.height == Points(0.0)),
+        "font rows should not expose a permanent custom-family input"
+    );
+    let picker = ui
+        .labels
+        .values()
+        .find(|s| s.starts_with("Unified font:"))
+        .unwrap()
+        .clone();
+    ui.press(&picker);
+    ui.press("System default");
+    assert_eq!(
+        ui.engine(|panel| panel
+            .feedback
+            .get()
+            .preferences
+            .fonts
+            .get(FontTarget::Unified)
+            .map(str::to_owned)),
+        None
+    );
+    ui.press(&picker);
+    ui.press("Enter a family name");
+    let input = ui.target("Unified font");
+    assert_eq!(
+        input, retained_input,
+        "custom entry must retain its native input"
+    );
+    assert!(
+        ui.core
+            .measure(input)
+            .is_some_and(|measurement| measurement.frame.size.height > Points(0.0))
+    );
+    assert!(ui.core.component_event(
+        input,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "Custom Family".into(),
+            count: 1
+        }
+    ));
+    ui.commit();
+    let apply = *ui
+        .labels
+        .iter()
+        .find(|(id, label)| {
+            label.as_str() == "Apply change"
+                && ui
+                    .core
+                    .measure(**id)
+                    .is_some_and(|measurement| measurement.frame.size.height > Points(0.0))
+        })
+        .expect("visible custom-family apply action")
+        .0;
+    assert!(
+        ui.core
+            .component_event(apply, EventKind::Press, &EventPayload::None)
+    );
+    ui.commit();
+    assert_eq!(
+        ui.engine(|panel| panel
+            .feedback
+            .get()
+            .preferences
+            .fonts
+            .get(FontTarget::Unified)
+            .map(str::to_owned)),
+        Some("Custom Family".into())
+    );
+}
+
+#[test]
+fn injected_font_catalog_is_searchable_without_mutating_saved_overrides() {
+    let mut ui = Ui::split(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Fonts");
+    ui.engine(|panel| {
+        panel.choose_font(FontTarget::Unified, Some("Unavailable Custom".into()));
+        panel.set_font_catalog(Ok(vec![
+            "Zeta Family".into(),
+            "Alpha Family".into(),
+            "alpha family".into(),
+            String::new(),
+        ]));
+        assert_eq!(
+            panel.font_catalog.get().unwrap(),
+            vec!["Alpha Family", "Zeta Family"]
+        );
+    });
+    let picker = ui
+        .labels
+        .values()
+        .find(|s| s.starts_with("Unified font:"))
+        .unwrap()
+        .clone();
+    ui.press(&picker);
+    assert!(ui.engine(|panel| panel.font_picker_open.get()));
+    ui.press("Appearance");
+    ui.press("Return to workspace");
+    assert_eq!(ui.engine(|panel| panel.page.get()), Page::Fonts);
+    assert!(ui.engine(|panel| panel.open.get()));
+    let search = ui.target("Search installed fonts");
+    let field = ui.core.measure(search).unwrap();
+    let popup = ui.core.measure(ui.parents[&search]).unwrap();
+    let inset = dimension::SETTINGS_SEARCH_INSET;
+    assert!(
+        field.frame.size.height.0 >= style::typography::SETTINGS_SEARCH.line_height + inset * 2.0,
+        "search field {field:?}, popup {popup:?}"
+    );
+    assert!(field.frame.origin.x.0 >= space::SM);
+    assert!(field.frame.origin.y.0 >= space::SM);
+    assert!(popup.frame.size.width.0 >= field.frame.size.width.0 + space::SM * 2.0);
+    let sidebar_search = ui.target("Find a settings category");
+    let sidebar_style = &ui.styles[&ui.parents[&sidebar_search]];
+    let field_style = &ui.styles[&search];
+    assert_eq!(field_style.background_color, sidebar_style.background_color);
+    assert_eq!(field_style.border_radius, sidebar_style.border_radius);
+    assert!(field_style.borders.is_visible());
+    assert!(ui.core.component_event(
+        search,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "missing family".into(),
+            count: 1
+        }
+    ));
+    ui.commit();
+    assert!(ui.has("No matching settings"));
+    assert_eq!(
+        ui.engine(|panel| panel
+            .feedback
+            .get()
+            .preferences
+            .fonts
+            .get(FontTarget::Unified)
+            .map(str::to_owned)),
+        Some("Unavailable Custom".into())
+    );
+    assert!(ui.core.component_event(
+        search,
+        EventKind::ChangeText,
+        &EventPayload::Text {
+            text: "Alpha".into(),
+            count: 2
+        }
+    ));
+    ui.commit();
+    assert!(ui.has("Alpha Family"));
+    ui.press("Alpha Family");
+    assert!(!ui.engine(|panel| panel.font_picker_open.get()));
+    assert_eq!(
+        ui.engine(|panel| panel
+            .feedback
+            .get()
+            .preferences
+            .fonts
+            .get(FontTarget::Unified)
+            .map(str::to_owned)),
+        Some("Alpha Family".into())
+    );
+    ui.engine(|panel| panel.set_font_catalog(Err("enumeration unavailable".into())));
+    assert_eq!(
+        ui.engine(|panel| panel
+            .feedback
+            .get()
+            .preferences
+            .fonts
+            .get(FontTarget::Unified)
+            .map(str::to_owned)),
+        Some("Alpha Family".into())
+    );
+}
+
+#[test]
+fn native_composition_blocks_navigation_and_done_until_composition_ends() {
+    use nsh_core::PayloadValue;
+    let mut ui = Ui::new(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Fonts");
+    let input = ui.target("Unified font");
+    assert!(ui.core.component_event(
+        input,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(true)),
+            ("text", PayloadValue::Str("拼".into())),
+        ])
+    ));
+    ui.commit();
+    assert!(ui.engine(|panel| panel.composing.get()));
+    // Direct event delivery is stricter than native hit testing: handlers also
+    // defend themselves while the native controls are disabled.
+    ui.press("Appearance");
+    ui.press("Return to workspace");
+    assert_eq!(ui.engine(|panel| panel.page.get()), Page::Fonts);
+    assert!(ui.engine(|panel| panel.open.get()));
+    assert!(ui.core.component_event(
+        input,
+        EventKind::CompositionChange,
+        &EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(false)),
+            ("text", PayloadValue::Str(String::new())),
+        ])
+    ));
+    ui.commit();
+    ui.press("Appearance");
+    assert_eq!(ui.engine(|panel| panel.page.get()), Page::Appearance);
+    ui.press("Return to workspace");
+    assert!(!ui.engine(|panel| panel.open.get()));
+}
+
+#[test]
+fn copy_callback_is_reactive_without_remounting_inputs() {
+    let mut ui = Ui::split(Err("offline fixture".into()));
+    let input = ui.target("Unified font");
+    let search = ui.target("Find a settings category");
+    let chinese = ui.engine(|panel| {
+        let chinese = signal(false);
+        panel.set_copy(Rc::new(move |id, args| {
+            use octarium_domain::settings::locale::SupportedLocale;
+            use octarium_i18n::{I18n, message::UiValue};
+            let locale = if chinese.get() {
+                SupportedLocale::ZhCn
+            } else {
+                SupportedLocale::EnUs
+            };
+            let args = args
+                .iter()
+                .map(|(key, value)| (*key, UiValue::Text(value.clone())))
+                .collect::<Vec<_>>();
+            I18n::new(locale).tr(id, &args)
+        }));
+        chinese
+    });
+    ui.press("Settings");
+    ui.engine(move |_| chinese.set(true));
+    assert!(ui.has("设置"));
+    assert_eq!(ui.target("统一字体"), input);
+    assert_eq!(ui.target("查找设置分类"), search);
+}
+
+#[test]
+fn split_navigation_search_and_resize_keep_one_input_and_workspace() {
+    let mut ui = Ui::split(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Fonts");
+    let input = ui.target("Unified font");
+    let search = ui.target("Find a settings category");
+    for (id, value) in [(input, "Draft Family"), (search, "  coDE  ")] {
+        assert!(ui.core.component_event(
+            id,
+            EventKind::ChangeText,
+            &EventPayload::Text {
+                text: value.into(),
+                count: 1
+            }
+        ));
+        ui.commit();
+    }
+    // The query filters localized category captions only. It never changes the
+    // current page or submits a preference, even if that page is not a match.
+    assert_eq!(ui.engine(|panel| panel.title().get()), T::SettingsFonts);
+    assert!(!ui.engine(|panel| panel.feedback.get().fonts.unsaved));
+    ui.press("Code highlighting");
+    assert_eq!(
+        ui.engine(|panel| panel.title().get()),
+        T::SettingsCodeHighlighting
+    );
+    ui.core
+        .set_viewport(nsh_core::Size::new(Points(500.0), Points(700.0)));
+    ui.commit();
+    ui.core
+        .set_viewport(nsh_core::Size::new(Points(1600.0), Points(900.0)));
+    ui.commit();
+    ui.press("Return to workspace");
+    ui.press("Settings");
+    assert_eq!(ui.target("Unified font"), input);
+    assert_eq!(
+        ui.inputs.get(&input).map(String::as_str),
+        Some("Draft Family")
+    );
+    assert_eq!(ui.target("Find a settings category"), search);
+    assert_eq!(ui.inputs.get(&search).map(String::as_str), Some("  coDE  "));
+    assert!(ui.has("SettingsCodeHighlighting"));
+    SIBLING.with(|counts| assert_eq!(*counts.borrow(), (1, 0)));
+}
+
+#[test]
+fn per_page_reset_uses_existing_custody_without_clearing_other_categories() {
+    let mut ui = Ui::split(Err("offline fixture".into()));
+    ui.engine(|panel| {
+        panel.choose(AppearancePreference::Dark);
+        panel.choose_preset(ThemePreset::Amber);
+        panel.choose_font(FontTarget::Unified, Some("Retained Font".into()));
+        panel.choose_locale(LocalePreference::Explicit(
+            octarium_domain::settings::locale::SupportedLocale::ZhCn,
+        ));
+        panel.choose_syntax_theme(false, Some("real-light-id".into()));
+        panel.choose_syntax_theme(true, Some("real-dark-id".into()));
+    });
+    ui.press("Reset this page");
+    let feedback = ui.engine(|panel| panel.feedback.get());
+    assert_eq!(
+        feedback.preferences.appearance,
+        AppearancePreference::default()
+    );
+    assert_eq!(feedback.preferences.theme_preset, ThemePreset::default());
+    assert_eq!(
+        feedback.preferences.fonts.get(FontTarget::Unified),
+        Some("Retained Font")
+    );
+    assert_eq!(
+        feedback.preferences.locale_override.as_deref(),
+        Some("zh-CN")
+    );
+    assert_eq!(
+        feedback.preferences.syntax.light.as_deref(),
+        Some("real-light-id")
+    );
+    assert!(feedback.appearance.unsaved && feedback.preset.unsaved);
+    ui.press("Code highlighting");
+    ui.press("Reset this page");
+    let feedback = ui.engine(|panel| panel.feedback.get());
+    assert_eq!(
+        feedback.preferences.syntax,
+        SyntaxThemePreferences::default()
+    );
+    assert!(feedback.syntax_light.unsaved && feedback.syntax_dark.unsaved);
+    assert_eq!(
+        feedback.preferences.fonts.get(FontTarget::Unified),
+        Some("Retained Font")
+    );
+    ui.press("Fonts");
+    ui.press("Reset this page");
+    assert_eq!(
+        ui.engine(|panel| panel.feedback.get().preferences.fonts),
+        octarium_domain::settings::fonts::FontPreferences::default()
+    );
+    ui.press("Language");
+    ui.press("Reset this page");
+    assert_eq!(
+        ui.engine(|panel| panel.feedback.get().preferences.locale_override),
+        None
+    );
+}
+
+#[test]
+fn search_marked_text_blocks_navigation_close_reset_and_titlebar_toggle() {
+    use nsh_core::PayloadValue;
+    let mut ui = Ui::split(Err("offline fixture".into()));
+    ui.press("Settings");
+    let search = ui.target("Find a settings category");
+    let composition = |composing| {
+        EventPayload::Map(vec![
+            ("composing", PayloadValue::Bool(composing)),
+            ("text", PayloadValue::Str(String::new())),
+        ])
+    };
+    assert!(
+        ui.core
+            .component_event(search, EventKind::CompositionChange, &composition(true))
+    );
+    ui.commit();
+    ui.press("Fonts");
+    ui.press("Reset this page");
+    ui.press("Dark");
+    ui.press("System default");
+    ui.press("Return to workspace");
+    ui.press("Settings");
+    ui.engine(|panel| panel.toggle_dark());
+    assert_eq!(
+        ui.engine(|panel| panel.title().get()),
+        T::SettingsAppearance
+    );
+    assert!(ui.engine(|panel| panel.open.get()));
+    assert!(!ui.engine(|panel| panel.feedback.get().appearance.unsaved));
+    assert!(!ui.engine(|panel| panel.feedback.get().locale.unsaved));
+    assert!(
+        ui.core
+            .component_event(search, EventKind::CompositionChange, &composition(false))
+    );
+    ui.commit();
+    ui.engine(|panel| panel.toggle_dark());
+    assert!(ui.engine(|panel| panel.is_dark().get()));
+    assert_eq!(
+        ui.engine(|panel| panel.feedback.get().preferences.appearance),
+        AppearancePreference::Dark
+    );
+    ui.engine(|panel| panel.toggle_dark());
+    assert!(!ui.engine(|panel| panel.is_dark().get()));
+    assert_eq!(
+        ui.engine(|panel| panel.feedback.get().preferences.appearance),
+        AppearancePreference::Light
+    );
+    ui.press("Return to workspace");
+    assert!(!ui.engine(|panel| panel.open.get()));
+}
+
+#[test]
+fn syntax_import_cancellation_and_owner_replacement_release_navigation_pin() {
+    use super::super::syntax::{SyntaxActions, SyntaxCatalogView, SyntaxOwner};
+    let mut ui = Ui::new(Err("offline fixture".into()));
+    ui.press("Settings");
+    ui.press("Code highlighting");
+    ui.engine(|panel| {
+        panel.attach_syntax_resources(
+            SyntaxCatalogView {
+                owner: SyntaxOwner(1),
+                themes: vec![],
+                syntax_revision: 1,
+                theme_revision: 1,
+                diagnostics: vec![],
+            },
+            SyntaxActions {
+                reload: Rc::new(|| Err("not started".into())),
+                import: Some(Rc::new(|| Box::pin(async { Ok(None) }))),
+            },
+        )
+    });
+    ui.press("Import resources");
+    ui.core.run_component_tasks();
+    ui.commit();
+    assert!(!ui.engine(|panel| panel.syntax_picker_open.get()));
+    assert!(!ui.has("not confirmed"));
+    ui.engine(|panel| {
+        let replacement = panel.clone();
+        panel.attach_syntax_resources(
+            SyntaxCatalogView {
+                owner: SyntaxOwner(1),
+                themes: vec![],
+                syntax_revision: 1,
+                theme_revision: 1,
+                diagnostics: vec![],
+            },
+            SyntaxActions {
+                reload: Rc::new(|| Err("not started".into())),
+                import: Some(Rc::new(move || {
+                    let panel = replacement.clone();
+                    Box::pin(async move {
+                        panel.attach_syntax_resources(
+                            SyntaxCatalogView {
+                                owner: SyntaxOwner(2),
+                                themes: vec![],
+                                syntax_revision: 1,
+                                theme_revision: 1,
+                                diagnostics: vec![],
+                            },
+                            SyntaxActions {
+                                reload: Rc::new(|| Err("not started".into())),
+                                import: None,
+                            },
+                        );
+                        Ok(Some(super::super::syntax::SyntaxRequest(1)))
+                    })
+                })),
+            },
+        );
+    });
+    ui.press("Import resources");
+    ui.core.run_component_tasks();
+    ui.commit();
+    assert!(!ui.engine(|panel| panel.syntax_picker_open.get()));
+    ui.press("Appearance");
+    assert_eq!(ui.engine(|panel| panel.page.get()), Page::Appearance);
+    ui.press("Code highlighting");
+    ui.engine(|panel| {
+        panel.actions.update(|actions| {
+            actions.as_mut().unwrap().import = Some(Rc::new(|| Box::pin(std::future::pending())));
+        });
+    });
+    ui.press("Import resources");
+    ui.core.run_component_tasks();
+    ui.commit();
+    assert!(ui.engine(|panel| panel.syntax_picker_open.get()));
+    ui.engine(|panel| {
+        panel
+            .actions
+            .update(|actions| actions.as_mut().unwrap().import = None)
+    });
+    ui.core.run_component_tasks();
+    ui.commit();
+    assert!(!ui.engine(|panel| panel.syntax_picker_open.get()));
+}

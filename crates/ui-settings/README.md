@@ -1,121 +1,135 @@
-# ui-settings — retained preference controls
+# ui-settings — the Settings feature
 
 [Surfaces](../../docs/code-index/surfaces/README.md) · [Code index](../../docs/code-index/README.md)
 
-`octarium-ui-settings` owns renderer-neutral preference selection and late-load
-merging. It emits typed preference changes; application composition owns native
-controls, live fan-out and writes. The current facade compiles only this state
-owner, not the historical GPUI settings dialog.
+`octarium-ui-settings` owns application preferences end to end: renderer-neutral
+selection and late-load merging, per-category save custody, the preference
+worker over the one `store::ClientPreferenceCoordinator` writer, and the
+Settings NSH page. The client only says how the store is reached (profile,
+namespace, import, remote registry) and fans the effective projection out.
 
-Read here for appearance, preset, fonts, language, syntax-theme/resource controls,
-scoped Reset, category navigation, dialog reopening or retained syntax previews.
+Read here for appearance, preset, fonts, language, syntax-theme controls,
+Retry/Flush feedback, early-choice versus late-hydration rules or the Settings
+page layout.
 
 - [Manifest](Cargo.toml)
-- [Facade](src/lib.rs): `SettingsState`, `SettingsPreferences`, `SettingsIntent`
-  and `PreferenceChange`.
-- [Settings dialog/UI contract](../../.archive/gpui-widget-kit/ui-module-guidelines-retired.md#settings-secondary-windows)
+- [Facade](src/lib.rs): `SettingsState`, `SettingsPreferences`, `SettingsIntent`,
+  `PreferenceChange`; modules `preferences`, `selection`, `view`
 - [Activated preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md)
-
-## Renderer-neutral interface and NSH consumer
-
-`SettingsState`, `SettingsPreferences`, `SettingsIntent` and `PreferenceChange`
-are always exported. A consumer starts with `SettingsState::default()`, reads
-`preferences()`, submits `select(intent)` and handles its optional typed change.
-`adopt(loaded)` overlays early explicit choices on a late validated snapshot,
-including System/inherit/reset choices; rejected selections leave the snapshot
-unchanged. `set_closing(true)` refuses selections, and `save_failed(error)` retains
-save feedback in `error`. Adoption and selection do not perform I/O, acknowledge
-durability or create a persistence writer.
-
-The current package has no renderer feature or GPUI dependency; its production
-closure contains the domain owner only. The former GPUI view code and tests were
-removed during reference cleanup; NSH owns the settings page. They are not
-compiled `SettingsPage`/`SettingsView` exports or a fallback product.
-
-The real NSH App consumes this same state through
-`apps/octarium-client/src/nsh/ui/settings/{selection,panel}.rs`, with worker
-coordination in `nsh/controller/preferences.rs` and the existing IPC
-preference-store bootstrap. The current appearance destination follows
-[Modern preview](../../docs/previews/modern.html), the highest visual authority,
-without replacing the retained workspace subtree.
-System/Light/Dark choices apply through NSH's native color-scheme API. Validated
-hydration merges early explicit choices, and only matching persisted revisions
-clear unsaved/error feedback. Store/coordinator ownership remains unchanged.
-Appearance-only patches preserve unrelated preferences and snapshots; failed
-writes may be retried by explicit Flush without creating a new writer. An
-unadmitted choice instead resubmits that exact current preference on an explicit
-Retry save; it cannot borrow an older admitted revision's success. This current
-production hookup has scoped compiler evidence only: the user paused test work,
-so new test scaffolding is retained unverified and is not a passing result.
-
-The current `ui/settings/fonts.rs` accepts Unified, Ui, File and Terminal family
-preferences, with per-target Apply/inherit and fonts-only Reset. Terminal is
-explicitly not mounted; there is no installed-font enumeration or actual-face
-acceptance claim. Requested `None` remains inheritance rather than a persisted
-resolved fallback, and early clear/reset survives late validated hydration. Font intents reuse neutral
-`SettingsState` and the same worker/coordinator's `schedule_fonts`. Appearance and
-font submission/revision feedback remain independent; explicit Flush retries the
-original admitted revision, while refused current choices require resubmission.
-Root UI resolves Ui, the retained file editor independently resolves File, and
-the existing native composer receives the raw resolved Ui family as a reactive
-string/null prop. Marked input defers font replacement; actual face/glyph fallback
-and native redraw remain unverified. No second store, schema or font owner exists.
-
-This consumer is a bounded appearance/per-area-font slice, not all categories.
-Source/Core/protocol/persistence fixtures do not prove native AppKit appearance,
-keyboard, focus, accessibility or a pre-close flush barrier. Cleanup remains
-best-effort off-thread finalization; those native and lifecycle gates stay open.
-The historical GPUI view routes were removed during reference cleanup; NSH owns
-the settings page.
 
 ## Module groups
 
 | Group / source | Responsibility | Contract route |
 | --- | --- | --- |
 | [state.rs](src/state.rs) | Preference snapshot/intents, pending explicit overrides, late adoption, closing refusal and save feedback | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [selection.rs](src/selection.rs) | `Selection`: one custody per persisted category (submission, admitted revision, durable watermark, outstanding Flush), so one category's write never clears another's | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [preferences.rs](src/preferences.rs) | `Preferences`: the worker. `start(open)` runs the injected store opener on its thread, publishes validated hydration once, then schedules each category on the one coordinator and routes receipts by category; bounded Flush receipts; best-effort finalization on Drop | [Preference persistence](../../docs/spec/workspace/client-preference-persistence-contract.md) |
+| [view.rs](src/view.rs), [view/](src/view/) | The Settings NSH page: `panel::SettingsPanel` (destination, trigger, appearance, category status, unified Save, read-only live projections) and the preset, fonts, locale and syntax-theme sections | [Modern preview](../../docs/previews/modern.html) |
 
-The removed GPUI page owned appearance tiles, fonts, locale and syntax preview.
-NSH owns those routes now; shared selector styling is owned by the NSH style
-adapter, not a shared component crate.
+## Rules that must not change
 
-## Follow a change
+- Early explicit choices, including System/inherit/reset, win over late
+  validated hydration; only still-dirty categories resubmit after it.
+- Only a matching persisted revision clears unsaved; a failure below the
+  category's durable watermark is stale. An admitted failed write retries by
+  Flush of the original revision; a refused choice resubmits its current value.
+- The worker never connects by itself: `Preferences::start` receives the opener
+  (`apps/octarium-client/src/ipc/preferences.rs::open_profile_preferences`).
+  The coordinator stays the only physical preference writer; no second schema,
+  store or writer exists.
+- The App does not keep a second selection policy: it reads `locale_preference`,
+  `font_family`, `resolved_ui_font_family` and `theme_preset`/`syntax_themes`
+  from the panel.
 
-Use [ui-theme](../ui-theme/README.md) for live theme/font resolution and
-[ui-syntax](../ui-syntax/README.md) for accepted resources, parsing and the
-preview adapter. Keep layout/style work aligned with [DESIGN.md](../../DESIGN.md),
-the [style contract](../../docs/spec/ui/ui-style-system.md) and the
-[design guides skill](../../.agents/skills/gpui-kit-design-guides/SKILL.md).
+## NSH full-window presentation
 
-For persistence scheduling, hydration generations, application close and shell
-errors, follow [ui-app](../ui-app/README.md),
-[ui-shell](../ui-shell/README.md) and [service](../service/README.md).
-Scheduling a preference update is not durable-save acknowledgment.
+`view/navigation.rs` owns four retained category pages: Appearance (including
+existing Theme & colors presets), Fonts, Code highlighting and Language.
+The additive integration projections are:
+
+- `SettingsPanel::sidebar(&self) -> impl IntoElement + use<>`: Settings title,
+  native search filtering localized category names only, Interface/Preferences
+  navigation groups and Return to workspace.
+- `SettingsPanel::page(&self) -> impl IntoElement + use<>`: one Modern card and
+  vertical scroll region; a centered, token-defined 720pt reading column with
+  responsive insets, category intro/groups/rows and Reset this page. Each reset
+  uses the existing category selection/custody path; it does not reset unrelated
+  preferences.
+- `SettingsPanel::title(&self) -> Memo<octarium_i18n::message::MessageId>`:
+  the current category's typed caption key for the shell titlebar.
+- `SettingsPanel::is_dark(&self) -> Memo<bool>` and `toggle_dark(&self)`: the
+  real effective appearance and an explicit opposite Light/Dark preference,
+  using the existing appearance worker. System follows NSH's ambient appearance.
+
+Mount sidebar/page once and change visibility; the workspace subtree must remain
+mounted too. The client now mounts these projections once and consumes the
+category title/effective appearance in its titlebar. The superseded `panel()`
+entry point and feature-local narrow list/detail pager are removed; the shell
+owns the retained navigation overlay at Modern's 560pt compact breakpoint.
+Hidden categories, filtering, resizing and
+close/reopen keep input identities and drafts. Native font and search marked
+text block category changes, close, page reset, titlebar appearance toggling
+and existing selection/Apply/resource actions. This is
+presentation state, not a second preference writer. Search never selects a page
+or submits preferences. No preview-only material, font-size, reading or shortcut
+settings are fabricated.
+
+`SettingsPanel::set_copy(&self, copy: view::copy::SettingsCopy)` adds a reactive
+localization seam without changing existing method signatures. Its callback is
+`Rc<dyn Fn(MessageId, &[(&'static str, String)]) -> String>`; route these IDs
+and owned arguments through the client's existing `octarium_i18n::I18n` catalog
+(`UiValue::Text` for each argument). The callback must read the active locale
+reactively. Callers that have not installed the callback use the same MessageId
+catalog in English; the client must connect its window locale authority for
+live language switching. No custom caption enum or translated fallback table
+exists.
+
+## Open seams
+
+- App workspace selection and Dock snapshots use `preferences::LocalStateHandle`
+  on the existing sole coordinator; layout restore is mounted. Scheduling
+  admission is not durable-save acknowledgement. Full-window exit coordination
+  remains open.
+- The client attaches its shared syntax worker through `attach_syntax_resources`,
+  `publish_syntax_operation` and `set_syntax_preview`. Light/dark choices use the
+  existing preference writer; the two code previews project accepted scopes with
+  the selected themes, including missing-ID fallback diagnostics. Native import
+  cancellation admits nothing and pins navigation only while the dialog is live.
+  Reload/import receipts come from the resource owner, independently of preference
+  persistence. `syntax_preview_active` lets the client release preview bindings
+  when the page closes or another category is selected. The native source editor
+  palette is a separate framework limitation, not established by these previews.
+- `SettingsPanel::set_font_catalog(Result<Vec<String>, String>)` accepts actual
+  platform family names independently of preferences. The client copies AppKit
+  `NSFontManager::availableFontFamilies` on the main thread and publishes owned
+  names on the NSH engine. Each font row has one primary searchable Select,
+  including System/inherit and an explicit custom-entry choice. Custom entry
+  reveals the retained native input and Apply/Cancel actions only on request;
+  hiding it does not discard its draft or recreate the input. Stored unavailable
+  names and System/inherit remain usable when enumeration fails. Catalog values
+  are prefixed separately from action values, so family names cannot collide
+  with System/inherit or custom-entry actions. All writes use the same preference
+  coordinator. The native Select owns search IME, so
+  page navigation/reset/close is conservatively pinned for the whole popup lifetime.
+- Terminal font preferences are bound to the mounted retained terminal leaf;
+  actual-face/native acceptance remains open. See [Terminal](../ui-terminal/README.md)
+  for its integration and open gates.
 
 ## Tests and scoped checks
 
-- [State tests](src/state/tests.rs) cover early explicit choices versus late
-  adoption, invalid values and closing admission.
-- The removed GPUI view tests are not retained. NSH settings tests live with the
-  NSH panel/controller, not in this crate.
-- Application tests remain the owner of real writer/hydration and cross-feature
-  retention; local state fixtures do not substitute for those paths.
-
-Use the [root README](../../README.md) as command authority:
-
 ```sh
-cargo ck -p octarium-ui-settings --locked --offline
-cargo ckt -p octarium-ui-settings --locked --offline
-cargo nextest run -p octarium-ui-settings --lib --locked --offline
-
-# Renderer-neutral production check and existing state controls:
-cargo ck -p octarium-ui-settings --no-default-features --lib --locked --offline
-cargo nextest run -p octarium-ui-settings --no-default-features --lib --locked --offline -E 'test(state::tests::)'
-
-# Normal/build graph only; dev/test dependencies are intentionally separate:
-cargo tree -p octarium-ui-settings --no-default-features --edges normal,build --locked --offline
+cargo ck -p octarium-ui-settings
+cargo ckt -p octarium-ui-settings
+cargo nextest run -p octarium-ui-settings --lib
+cargo clippy -p octarium-ui-settings --all-targets -- -D warnings
+cargo fmt -p octarium-ui-settings -- --check
 ```
 
-These are active implemented seams with bounded virtual-window evidence. The
-persistence and syntax contracts retain their own acceptance limits. Neither
-local controls nor older source-bound receipts establish current full-suite,
-OS picker, desktop appearance or accessibility acceptance.
+State tests cover early choices versus late adoption; worker tests cover
+hydration, category receipts, Flush and finalization over a real
+`ClientPreferenceStore` in a temporary directory; panel tests mount both the
+legacy destination and split projections on NSH's approximate text engine.
+They cover localized search, typed title, input identity/draft retention through
+resize and reopen, per-page reset isolation, marked-text guards and real
+appearance toggling. None establish native AppKit appearance,
+keyboard, focus, accessibility or a pre-close flush barrier.
