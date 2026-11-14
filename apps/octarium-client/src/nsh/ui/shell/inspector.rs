@@ -1,11 +1,11 @@
-//! The inspector card (Modern C09/C10): one auxiliary surface beside the
+//! The inspector region (Modern C09/C10): one auxiliary surface beside the
 //! principal destination. Files and Subagents are the primary header choices;
-//! Git remains available from the header's options menu. The card owns geometry and surface only;
+//! Git remains available from the header's options menu. It owns geometry and its leading divider;
 //! each segment's body is its feature's pane, and the choice is the layout's presentation
 //! state, never a resource owner. Closing is the titlebar toggle.
 use nsh_core::prelude::*;
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, ModernStyled, dimension};
+use octarium_ui_theme::style::{self, ColorRole, dimension};
 
 use crate::nsh::{
     ui::shell::{
@@ -15,7 +15,7 @@ use crate::nsh::{
     window::ViewState,
 };
 
-/// The card frame and its segmented header. The caller appends the three
+/// The region and its segmented header. The caller appends the three
 /// segment bodies as children; each hides itself unless its segment is shown.
 pub(crate) fn inspector(
     state: ViewState,
@@ -24,9 +24,7 @@ pub(crate) fn inspector(
 ) -> View {
     let open = layout.inspector_open();
     let overlay = layout.inspector_overlay;
-    let compact = layout.compact;
     let width = layout.inspector_width;
-    let gap = layout.gap;
     let handle = layout.drawer_handle(
         crate::nsh::ui::shell::layout::Drawer::Inspector,
         state.clone(),
@@ -45,21 +43,21 @@ pub(crate) fn inspector(
             }
         })
         .min_h(px(0.0))
-        .modern_card()
+        .bg(style::color(ColorRole::Pane))
+        .border_l(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .overflow_hidden()
         .style_when(
             move || overlay.get(),
             |s| {
                 s.absolute()
-                    .top(move || px(gap.get()))
-                    .bottom(move || px(gap.get()))
-                    .right(move || px(gap.get()))
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .right(px(0.0))
                     .z_index(2)
-                    .modern_overlay_card()
+                    .bg(style::color(ColorRole::Inset))
+                    .border_color(style::color(ColorRole::InputBorder))
             },
-        )
-        .style_when(
-            move || compact.get(),
-            |s| s.rounded(px(0.0)).border(px(0.0)),
         )
         .style_when(move || !open.get(), |s| s.hidden())
         .child(

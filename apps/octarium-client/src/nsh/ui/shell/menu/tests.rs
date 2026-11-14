@@ -15,6 +15,7 @@ pub(crate) struct MenuHarness {
     pub(crate) accessibility: HashMap<NodeId, Accessibility>,
     pub(crate) parents: HashMap<NodeId, NodeId>,
     pub(crate) styles: HashMap<NodeId, ViewStyle>,
+    pub(crate) frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
     pub(crate) images: HashSet<NodeId>,
     drawings: HashMap<NodeId, std::sync::Arc<nsh_core::canvas::Drawing>>,
     pub(crate) vertical_scrolls: HashSet<NodeId>,
@@ -40,6 +41,7 @@ impl MenuHarness {
             accessibility: Default::default(),
             parents: Default::default(),
             styles: Default::default(),
+            frames: Default::default(),
             images: Default::default(),
             drawings: Default::default(),
             vertical_scrolls: Default::default(),
@@ -116,12 +118,16 @@ impl MenuHarness {
                         self.accessibility.remove(&id);
                         self.parents.remove(&id);
                         self.styles.remove(&id);
+                        self.frames.remove(&id);
                         self.images.remove(&id);
                         self.drawings.remove(&id);
                         self.vertical_scrolls.remove(&id);
                     }
                     MountItem::ViewStyle { id, style } => {
                         self.styles.insert(id, *style);
+                    }
+                    MountItem::Frame { id, frame } => {
+                        self.frames.insert(id, frame);
                     }
                     MountItem::Keymap(keys) => self.keys = (*keys).clone(),
                     MountItem::Command {

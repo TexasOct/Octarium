@@ -2,7 +2,7 @@
 use nsh_base::resize_handle;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, prelude::*};
 use octarium_i18n::message::MessageId;
-use octarium_ui_theme::style::{self, dimension, shape};
+use octarium_ui_theme::style::{self, ColorRole, dimension};
 
 use crate::nsh::{
     ui::dock::tree::{Axis, Gesture, Projection, Rect},
@@ -47,24 +47,14 @@ pub(crate) fn rectangle(
     })
 }
 
-/// The retained terminal is a sibling of the Dock card, not its child. Reserve
-/// the card's stroke explicitly; only the lower corners belong to this body.
-/// Compact cards have neither border nor rounded corners.
-pub(crate) fn terminal_body_bounds(rect: Rect, compact: bool) -> (Rect, f32) {
-    let border = if compact { 0.0 } else { dimension::BORDER };
-    (
-        Rect {
-            x: rect.x + border,
-            y: rect.y + dimension::PANE_HEADER + border,
-            width: (rect.width - 2.0 * border).max(0.0),
-            height: (rect.height - dimension::PANE_HEADER - 2.0 * border).max(0.0),
-        },
-        if compact {
-            0.0
-        } else {
-            (shape::CARD - border).max(0.0)
-        },
-    )
+/// Native bodies fill square tiles; only the shared workspace frame clips corners.
+pub(crate) fn terminal_body_bounds(rect: Rect) -> Rect {
+    Rect {
+        x: rect.x,
+        y: rect.y + dimension::PANE_HEADER,
+        width: rect.width.max(0.0),
+        height: (rect.height - dimension::PANE_HEADER).max(0.0),
+    }
 }
 
 /// A single flat keyed list, shared by the App and the mounted regression.
@@ -150,7 +140,10 @@ pub(crate) fn handles(
                         nsh_core::element::on_key_with(
                             key,
                             nsh_core::element::KeyOptions {
-                                when: nsh_core::keymap::When::Always,
+                                // Native focus changes before the engine can
+                                // retire this binding on Blur. Never steal the
+                                // editor's caret/selection keys in that gap.
+                                when: nsh_core::keymap::When::NotEditing,
                                 repeat: true,
                                 pass_through: false,
                             },
@@ -166,6 +159,7 @@ pub(crate) fn handles(
                 .top(move || px(boundary.get().rect.y))
                 .w(move || px(boundary.get().rect.width))
                 .h(move || px(boundary.get().rect.height))
+                .bg(style::color(ColorRole::SoftBorder))
                 .z_index(4)
                 .focusable(true)
                 .disabled(move || blocked.get())
@@ -199,6 +193,8 @@ pub(crate) fn handles(
                     _ => {}
                 })
                 .child(
+                    // NSH's default band straddles this leading edge by 4pt;
+                    // only the stroke is thin, never the native drag target.
                     resize_handle()
                         .axis(match axis {
                             Axis::Horizontal => nsh_core::geometry::Axis::Horizontal,

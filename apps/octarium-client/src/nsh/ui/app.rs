@@ -181,7 +181,7 @@ pub fn App() -> impl IntoElement {
                     let navigation_visible = panel_layout.navigation_visible;
                     let navigation_width = panel_layout.navigation_width;
                     // Sidebar and WorkspaceArea are siblings. WorkspaceArea owns
-                    // only the two cards; responsive overlays restyle these same nodes.
+                    // the shared workspace frame; overlays restyle the same nodes.
                     view()
                         .relative()
                         .flex_row()
@@ -256,48 +256,50 @@ pub fn App() -> impl IntoElement {
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .min_h(px(0.0))
-                                .gap(move || px(gap.get()))
                                 .px(move || px(gap.get()))
                                 .py(move || px(gap.get()))
-                                .child({
-                                    workspace_tiles(
-                                        panel_state.clone(),
-                                        panel_layout.clone(),
-                                        native_ui_family,
-                                        file_family,
-                                        terminal_family,
-                                        copy,
-                                        syntax,
-                                    )
-                                })
                                 .child(
-                                    inspector::inspector(
-                                        panel_state.clone(),
-                                        panel_layout.clone(),
-                                        copy,
-                                    )
-                                    .style_when(
-                                        move || {
-                                            model.with(|m| {
-                                                matches!(
+                                    workspace_frame(compact)
+                                        .child({
+                                            workspace_tiles(
+                                                panel_state.clone(),
+                                                panel_layout.clone(),
+                                                native_ui_family,
+                                                file_family,
+                                                terminal_family,
+                                                copy,
+                                                syntax,
+                                            )
+                                        })
+                                        .child(
+                                            inspector::inspector(
+                                                panel_state.clone(),
+                                                panel_layout.clone(),
+                                                copy,
+                                            )
+                                            .style_when(
+                                                move || {
+                                                    model.with(|m| {
+                                                        matches!(
                                                     m.status,
                                                     crate::nsh::model::Status::OpeningWorkspace
                                                 )
-                                            })
-                                        },
-                                        |s| s.hidden(),
-                                    )
-                                    .child(files(panel_state.clone(), panel_layout.clone(), copy))
-                                    .child(subagents(
-                                        panel_state.clone(),
-                                        panel_layout.clone(),
-                                        copy,
-                                    ))
-                                    .child(git(
-                                        panel_state,
-                                        panel_layout,
-                                        copy,
-                                    )),
+                                                    })
+                                                },
+                                                |s| s.hidden(),
+                                            )
+                                            .child(files(
+                                                panel_state.clone(),
+                                                panel_layout.clone(),
+                                                copy,
+                                            ))
+                                            .child(subagents(
+                                                panel_state.clone(),
+                                                panel_layout.clone(),
+                                                copy,
+                                            ))
+                                            .child(git(panel_state, panel_layout, copy)),
+                                        ),
                                 ),
                         )
                 }),
@@ -359,6 +361,22 @@ fn workspace_landing(
         )
 }
 
+/// One border and unchanged outer radius for the tiles and docked inspector.
+/// All retained native bodies are descendants, so this clips their outer corners too.
+fn workspace_frame(compact: Memo<bool>) -> View {
+    view()
+        .relative()
+        .flex_row()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .modern_card()
+        .style_when(
+            move || compact.get(),
+            |s| s.rounded(px(0.0)).border(px(0.0)),
+        )
+}
+
 /// One permanent relative parent; splitting never reparents a native editor.
 fn workspace_tiles(
     state: ViewState,
@@ -371,7 +389,8 @@ fn workspace_tiles(
 ) -> impl IntoElement {
     use crate::nsh::ui::dock::projection as tiles;
     let size = signal((0.0, 0.0));
-    let gap = layout.gap;
+    // Internal seams reserve only the divider stroke, not the shell's outer inset.
+    let gap = computed(|| dimension::BORDER);
     let projection = tiles::projection(state.clone(), size, gap, dimension::SPLIT_PANE_MIN);
     let card_layout = layout.clone();
     let drag_root = element_ref();
@@ -398,7 +417,6 @@ fn workspace_tiles(
     root = root.child(terminal_hosts::retained(
         state.clone(),
         projection,
-        layout.clone(),
         terminal_family,
         copy,
     ));
@@ -487,7 +505,6 @@ fn pane_card(
         refs.insert(state.leaf_id(), focus);
     });
     focus.on_focus_in(move || activate.activate());
-    let compact = layout.compact;
     let layout = layout.for_pane(&state, &pane);
     view()
         .focusable(true)
@@ -497,11 +514,8 @@ fn pane_card(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .h_full()
-        .modern_card()
-        .style_when(
-            move || compact.get(),
-            |style| style.rounded(px(0.0)).border(px(0.0)),
-        )
+        .bg(style::color(ColorRole::Pane))
+        .overflow_hidden()
         .child(crate::nsh::ui::dock::tabs::tabs(
             state.clone(),
             layout.clone(),
@@ -602,3 +616,6 @@ fn git(
     let blocked = state.composition_blocked();
     git_panel_localized(state.model, admit, blocked, layout.git_visible, copy)
 }
+
+#[cfg(test)]
+mod tests;

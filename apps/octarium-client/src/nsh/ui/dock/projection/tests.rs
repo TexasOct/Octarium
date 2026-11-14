@@ -15,41 +15,26 @@ use nsh_core::{
 use crate::nsh::ui::dock::{pane::Pane, projection::*, tree::LeafId};
 
 #[test]
-fn terminal_body_preserves_dock_border_and_only_lower_rounding() {
+fn terminal_body_fills_square_tile_below_header_inside_shared_frame() {
     let rect = Rect {
         x: 17.0,
         y: 29.0,
         width: 800.0,
         height: 600.0,
     };
-    let (body, radius) = terminal_body_bounds(rect, false);
-    assert_eq!(body.x, rect.x + dimension::BORDER);
-    assert_eq!(body.y, rect.y + dimension::PANE_HEADER + dimension::BORDER);
-    assert_eq!(body.width, rect.width - 2.0 * dimension::BORDER);
-    assert_eq!(
-        body.height,
-        rect.height - dimension::PANE_HEADER - 2.0 * dimension::BORDER
-    );
-    assert_eq!(body.x + body.width, rect.x + rect.width - dimension::BORDER);
-    assert_eq!(
-        body.y + body.height,
-        rect.y + rect.height - dimension::BORDER
-    );
-    assert_eq!(radius, shape::CARD - dimension::BORDER);
-    let (compact, radius) = terminal_body_bounds(rect, true);
-    assert_eq!(compact.x, rect.x);
-    assert_eq!(compact.width, rect.width);
-    assert_eq!(compact.y + compact.height, rect.y + rect.height);
-    assert_eq!(radius, 0.0);
-    let (tiny, _) = terminal_body_bounds(
-        Rect {
-            width: 1.0,
-            height: 1.0,
-            ..rect
-        },
-        false,
-    );
-    assert_eq!((tiny.width, tiny.height), (0.0, 0.0));
+    let body = terminal_body_bounds(rect);
+    assert_eq!(body.x, rect.x);
+    assert_eq!(body.y, rect.y + dimension::PANE_HEADER);
+    assert_eq!(body.width, rect.width);
+    assert_eq!(body.height, rect.height - dimension::PANE_HEADER);
+    assert_eq!(body.x + body.width, rect.x + rect.width);
+    assert_eq!(body.y + body.height, rect.y + rect.height);
+    let tiny = terminal_body_bounds(Rect {
+        width: 1.0,
+        height: 1.0,
+        ..rect
+    });
+    assert_eq!((tiny.width, tiny.height), (1.0, 0.0));
 }
 
 type NativeInputs = Rc<RefCell<HashMap<LeafId, (ElementRef, Signal<String>)>>>;
@@ -84,8 +69,12 @@ fn Driver() -> impl IntoElement {
 fn TilesFixture() -> impl IntoElement {
     let state = ViewState::fixture_unavailable();
     let size = signal((1600.0, 1000.0));
-    let projection =
-        crate::nsh::ui::dock::projection::projection(state.clone(), size, computed(|| 8.0), 240.0);
+    let projection = crate::nsh::ui::dock::projection::projection(
+        state.clone(),
+        size,
+        computed(|| dimension::BORDER),
+        240.0,
+    );
     let inputs = Rc::new(RefCell::new(HashMap::new()));
     PROBE.with(|slot| {
         *slot.borrow_mut() = Some(Probe {
@@ -129,6 +118,105 @@ fn run<T: 'static>(core: &mut Core<ApproxTextEngine>, action: impl FnOnce() -> T
 fn probe() -> Probe {
     PROBE.with(|p| p.borrow().clone().unwrap())
 }
+#[component]
+fn HorizontalHandlesFixture() -> impl IntoElement {
+    keyboard_handles(Axis::Horizontal)
+}
+
+#[component]
+fn VerticalHandlesFixture() -> impl IntoElement {
+    keyboard_handles(Axis::Vertical)
+}
+
+fn keyboard_handles(axis: Axis) -> impl IntoElement {
+    use octarium_domain::settings::locale::SupportedLocale;
+    use octarium_i18n::I18n;
+
+    let state = ViewState::fixture_unavailable();
+    state.split_leaf(axis).unwrap();
+    let gap = computed(|| dimension::BORDER);
+    let projection = projection(state.clone(), signal((1600.0, 1000.0)), gap, 240.0);
+    let copy = signal_with(
+        Rc::new(RefCell::new(I18n::new(SupportedLocale::EnUs))),
+        SignalEquals::Never,
+    );
+    view()
+        .relative()
+        .w_full()
+        .h_full()
+        .child(handles(state, projection, gap, copy.read_only()))
+}
+
+#[test]
+fn splitter_arrows_yield_to_native_editor_before_focus_cleanup() {
+    use nsh_core::keymap::Keystroke;
+
+    for (root, arrows) in [
+        (Root::of::<HorizontalHandlesFixture>(), ["left", "right"]),
+        (Root::of::<VerticalHandlesFixture>(), ["up", "down"]),
+    ] {
+        let mut core = Core::new(ApproxTextEngine, Size::new(Points(1600.0), Points(1000.0)));
+        core.set_components(nsh_base::registry());
+        core.mount_root(&root);
+        let initial = core.commit().unwrap();
+        let grip = initial
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::ViewProps { id, props } if props.focusable == Some(true) => Some(*id),
+                _ => None,
+            })
+            .expect("mounted focusable splitter");
+        core.set_states(grip, nsh_core::tailwind::state::FOCUSED);
+        core.component_event(grip, EventKind::Focus, &EventPayload::None);
+        let focused = core.commit().unwrap();
+        let keys = focused
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::Keymap(keys) => Some(keys.clone()),
+                _ => None,
+            })
+            .expect("focused splitter installs arrow bindings");
+        for arrow in arrows {
+            let stroke = Keystroke::parse_with(arrow, true).unwrap();
+            for repeat in [false, true] {
+                assert!(
+                    keys.find(stroke, false, repeat).consumed(),
+                    "splitter owns {arrow}"
+                );
+                // AppKit already focused the NSTextView, but the engine has not
+                // delivered the old splitter's Blur/removed its keymap yet.
+                let editing = keys.find(stroke, true, repeat);
+                assert!(
+                    !editing.consumed() && editing.fired().is_none(),
+                    "native editor owns {arrow}; splitter must neither consume nor resize"
+                );
+            }
+            for modifier in ["shift", "alt", "cmd"] {
+                let stroke = Keystroke::parse_with(&format!("{modifier}+{arrow}"), true).unwrap();
+                assert!(
+                    !keys.find(stroke, true, false).consumed(),
+                    "native editor owns modified arrows"
+                );
+            }
+        }
+        core.set_states(grip, 0);
+        core.component_event(grip, EventKind::Blur, &EventPayload::None);
+        // NSH holds a lone Blur until the next frame to coalesce focus moves.
+        core.run_frame(nsh_core::time::now());
+        let mut keys = (*keys).clone();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                if let MountItem::Keymap(next) = item {
+                    keys = (*next).clone();
+                }
+            }
+        }
+        assert!(keys.is_empty(), "blur removes the splitter claim");
+    }
+}
+
 #[test]
 fn flat_native_inputs_keep_ids_drafts_and_window_owned_signals_through_topology_changes() {
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(1600.0), Points(1000.0)));
@@ -172,7 +260,7 @@ fn flat_native_inputs_keep_ids_drafts_and_window_owned_signals_through_topology_
             .state
             .topology
             .get()
-            .project(1600.0, 1000.0, 8.0, 240.0)
+            .project(1600.0, 1000.0, dimension::BORDER, 240.0)
             .boundaries[0]
             .id;
         probe

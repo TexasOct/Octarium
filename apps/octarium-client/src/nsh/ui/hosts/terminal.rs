@@ -11,7 +11,7 @@ use octarium_ui_terminal::{
     },
 };
 
-use crate::nsh::{ui::shell::layout::Layout, window::ViewState};
+use crate::nsh::window::ViewState;
 
 #[derive(Clone)]
 pub(crate) struct Projection {
@@ -27,7 +27,6 @@ pub(crate) struct Projection {
 pub(crate) fn retained(
     state: ViewState,
     geometry: Memo<crate::nsh::ui::dock::tree::Projection>,
-    layout: Layout,
     family: Memo<String>,
     copy: ReadSignal<Rc<std::cell::RefCell<octarium_i18n::I18n>>>,
 ) -> impl IntoElement {
@@ -99,7 +98,6 @@ pub(crate) fn retained(
                             == Some(&PaneItem::Terminal(request))
                     })
             });
-            let compact = layout.compact;
             let bounds = computed(move || {
                 let rect = owner
                     .get()
@@ -112,7 +110,7 @@ pub(crate) fn retained(
                         })
                     })
                     .unwrap_or_default();
-                tiles::terminal_body_bounds(rect, compact.get())
+                tiles::terminal_body_bounds(rect)
             });
             let register = state.clone();
             let observe = state.clone();
@@ -188,12 +186,10 @@ pub(crate) fn retained(
                 .element_ref(&focus)
                 .absolute()
                 .z_index(1)
-                .left(move || px(bounds.get().0.x))
-                .top(move || px(bounds.get().0.y))
-                .w(move || px(bounds.get().0.width))
-                .h(move || px(bounds.get().0.height))
-                .rounded_none()
-                .rounded_b(move || px(bounds.get().1))
+                .left(move || px(bounds.get().x))
+                .top(move || px(bounds.get().y))
+                .w(move || px(bounds.get().width))
+                .h(move || px(bounds.get().height))
                 .overflow_hidden()
                 .style_when(move || !visible.get(), |s| s.hidden())
                 .child(terminal_body(leaf, None, translations))
