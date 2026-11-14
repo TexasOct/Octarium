@@ -46,7 +46,8 @@ pub(crate) fn conversation(
     let short = layout.short;
     let available_height = signal(0.0_f32);
     let conversation_visible = layout.conversation_visible;
-    let model = host.as_ref().map_or(state.model, |host| host.model);
+    let model = state.model;
+    let host_model = host.as_ref().map(|host| host.model);
     let session_host = host.clone();
     let session = computed(move || {
         session_host
@@ -175,21 +176,24 @@ pub(crate) fn conversation(
     let transition =
         computed(move || conversation_transition(&transition_state, transition_host.as_ref()));
     let empty_reason = computed(move || {
-        model.with(|model| {
-            if model.selected.is_none() {
-                (
-                    MessageId::ShellNoWorkspace,
-                    MessageId::ShellNoWorkspaceDetail,
-                )
-            } else if model.sessions.is_empty() {
-                (MessageId::ShellNoSessions, MessageId::ShellNoSessionsDetail)
-            } else {
-                (
-                    MessageId::ShellChooseSession,
-                    MessageId::ShellChooseSessionDetail,
-                )
-            }
-        })
+        let (selected, empty) = if let Some(model) = host_model {
+            model.with(|model| (model.selected.is_some(), model.sessions.is_empty()))
+        } else {
+            model.with(|model| (model.selected.is_some(), model.sessions.is_empty()))
+        };
+        if !selected {
+            (
+                MessageId::ShellNoWorkspace,
+                MessageId::ShellNoWorkspaceDetail,
+            )
+        } else if empty {
+            (MessageId::ShellNoSessions, MessageId::ShellNoSessionsDetail)
+        } else {
+            (
+                MessageId::ShellChooseSession,
+                MessageId::ShellChooseSessionDetail,
+            )
+        }
     });
     let create = state.clone();
     let root = view()

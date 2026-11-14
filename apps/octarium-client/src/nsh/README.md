@@ -177,6 +177,14 @@ copies only family-name strings back to the settings catalog injection seam.
 The shell and retained resource owners use these seams rather than call
 structural `Tiling::retire` directly.
 
+Each retained session host uses
+[`hosts/model.rs`](window/session/hosts/model.rs) to borrow the published model,
+filter its exact workspace/key/incarnation, and clone only matching rows plus
+composer authority/error facts. It does not retain registry, Files/Git or other
+session payloads. Retirement stays reactive during row absence; the composer
+retains its original IME/edit/ACK custody and error bridge. This shared NSH path
+is used by AppKit and GPUI, not a platform-specific cache or generic virtualizer.
+
 - `ViewState::place_resource(ResourcePlacementId, LeafId) -> bool` admits an
   observed identity only into an open, unlocked dock with all composition pins
   clear. Retained hosts resolve rectangles from each resource's exact leaf in

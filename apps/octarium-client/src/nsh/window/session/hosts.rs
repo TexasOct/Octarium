@@ -1,6 +1,10 @@
 //! Window-owned session bodies. Placements move; native parents never do.
+
+mod model;
+
 use std::{cell::Cell, rc::Rc};
 
+use model::HostModel;
 use nsh_core::{
     element::reactive::{Owner, create_root},
     prelude::*,
@@ -30,8 +34,8 @@ pub(crate) struct HostId {
 #[derive(Clone)]
 pub(crate) struct SessionHost {
     pub(crate) id: HostId,
-    pub(crate) composer: Composer<Model>,
-    pub(crate) model: Signal<Model>,
+    pub(crate) composer: Composer<HostModel>,
+    pub(crate) model: Signal<HostModel>,
     owner: Owner,
     alive: Rc<Cell<bool>>,
     mounted: Rc<Cell<bool>>,
@@ -261,25 +265,18 @@ impl ViewState {
             let end_alive = alive.clone();
             let end_id = id.clone();
             let (owner, (model, composer, retired)) = create_root(|| {
-                let mut initial = self.model.get_untracked();
-                initial.sessions.retain(|row| {
-                    row.key == id.key
-                        && row.incarnation == id.incarnation
-                        && initial.selected.as_ref() == Some(&id.key.workspace)
-                });
+                let initial = self
+                    .model
+                    .with_untracked(|m| HostModel::project(m, &id, false));
                 let model = signal(initial);
                 let retired = signal(false);
                 let selected = signal(Some(id.key.clone())); // Immutable for this host.
                 let published = self.model;
                 let filter_id = id.clone();
                 effect(move || {
-                    let mut next = published.get();
-                    next.sessions.retain(|r| {
-                        !retired.get()
-                            && r.key == filter_id.key
-                            && r.incarnation == filter_id.incarnation
-                            && next.selected.as_ref() == Some(&filter_id.key.workspace)
-                    });
+                    // Observe retirement even while the published row is absent.
+                    let retired = retired.get();
+                    let next = published.with(|m| HostModel::project(m, &filter_id, retired));
                     model.set(next);
                 });
                 let error_model = self.model;
