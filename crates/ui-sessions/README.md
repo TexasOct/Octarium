@@ -35,11 +35,18 @@ the enum for state-dependent UI.
 | [composer/protocol.rs](src/composer/protocol.rs) | `EditorRequest`/`EditorEvent`/`EventKind`, completion key/policy and UTF-16 `Selection`: the plain-data contract with the retained platform editor |
 | [composer/binding.rs](src/composer/binding.rs) | One in-flight native transaction; only a correlated observed snapshot yields `Effects::adopted`, the sole Bound proof. Marked (IME) and quarantined mounts never adopt |
 | [composer/edits.rs](src/composer/edits.rs) | `LocalEdit` FIFO and `EditAck`: head-only submission, coalescing of unsent same-source edits, retirement only on an exact ACK once the observed row caught up, Adopted proofs only after every edit reached the worker |
-| [composer/completion.rs](src/composer/completion.rs) | Agent slash completion: UTF-16 query bounds, menu generations, advertised rows only, explicit Accept, insertion awaiting correlated adoption |
-| [composer/state.rs](src/composer/state.rs) | `Composer<M>`: the retained composer half split from the client `ViewState` — binding, edit FIFO, Adopted proofs, completion, composition pin, pending submissions — and the per-frame steps `submit_pending` → (app adopts model, `observe_watermarks`) → `retire_applied`. Reads the app model through `ComposerModel` on the same signal; page/selection/navigation stay with the app |
-| [composer/view.rs](src/composer/view.rs), [composer/view/](src/composer/view/) | macOS only: Modern presentation — `panel` keeps one retained native editor inside the reading-width, token-styled composer; its transparent toolbar contains advertised Model/Thinking controls (Thinking uses the brain icon), running-only `stop_action` and `send_action`, with the existing composition/adoption gates. The Agent selector and the app's jump-to-latest control use separate left/right content-sized floating chips above the surface: it sits outside the input, hangs over the end of the stream by one control height plus the surface's top inset, so rows scroll beneath it while the stream's final inset keeps the last row above it, and the input starts directly where the stream's viewport ends; Connect and Cancel-first permission cards remain in a separately bounded shelf; original queue/recovery receipts have a transparent, independently bounded status viewport. Attachment occurrences and slash completion keep their source keys, source fences and keyboard policy. The bilingual hint truthfully states Enter inserts a newline and Send requires an explicit click. Local presentation copy reads the existing locale signal; backend labels and receipts remain verbatim. All take `Composer<M>`; `AgentActions` remains the app's half of the agent selector, and `panel` also takes the app's `reading_action` element for that row. Native image/UTF-8 text-file acquisition and pending previews use the attachment worker; no context-usage indicator or queue-item actions are fabricated without backend capabilities |
+| [composer/completion.rs](src/composer/completion.rs) | Agent slash completion: UTF-16 query bounds, menu generations, advertised rows only, explicit Accept, insertion awaiting correlated adoption. Unchanged scope/catalog publications reuse filtered rows; keyboard selection changes keep mounted row owners while actions read the current menu claim |
+| [composer/state.rs](src/composer/state.rs) | `Composer<M>`: the retained composer half split from the client `ViewState` — binding, edit FIFO, Adopted proofs, completion, composition pin, pending submissions — and the per-frame steps `submit_pending` → (app adopts model, `observe_watermarks`) → `retire_applied`. Reads app-owned facts through `ComposerModel`, directly or from a narrow retained-host projection; page/selection/navigation stay with the app |
+| [composer/view.rs](src/composer/view.rs), [composer/view/](src/composer/view/) | macOS only: Modern presentation — `panel` keeps one retained native editor inside the reading-width, token-styled composer; its transparent toolbar contains advertised Model/Thinking controls (Thinking uses the brain icon), running-only `stop_action` and `send_action`, with the existing composition/adoption gates. The Agent selector and the app's jump-to-latest control use separate left/right content-sized floating chips above the surface: it sits outside the input, hangs over the end of the stream by one control height plus the surface's top inset, so rows scroll beneath it while the stream's final inset keeps the last row above it, and the input starts directly where the stream's viewport ends; Connect and Cancel-first permission cards remain in a separately bounded shelf; original queue/recovery receipts have a transparent, independently bounded status viewport. Attachment occurrences and slash completion keep their source keys, source fences and keyboard policy. Slash suggestions use a left-aligned selected-command preview above 32-point command/inline-description rows, a window-budgeted viewport capped at 320 points, and minimal selected-row reveal instead of jumping visible rows to the top; complete labels remain accessible even when visual text is truncated. The bilingual hint truthfully states Enter inserts a newline and Send requires an explicit click. Local presentation copy reads the existing locale signal; backend labels and receipts remain verbatim. All take `Composer<M>`; `AgentActions` remains the app's half of the agent selector, and `panel` also takes the app's `reading_action` element for that row. Native image/UTF-8 text-file acquisition and pending previews use the attachment worker; no context-usage indicator or queue-item actions are fabricated without backend capabilities |
 | [composer/macos.rs](src/composer/macos.rs) | macOS only: the retained NSTextView host (`NAME`, `register`) speaking `composer::protocol`; correlated readback, IME marked text, quarantine on failed readback, completion key claims |
 | [composer/port.rs](src/composer/port.rs) | `SessionPort`: the admission-only intents the composer submits (edit, EditAck drain, Bound, composing, send, stop, attachment import/removal, discovery, permission decision, new agent session, settings). `controller::mailbox::SessionMailbox` implements it |
+
+`composer::macos::native_host(emit)` exposes that same retained AppKit component
+to the client's experimental GPUI native-surface adapter; `register` uses it for
+the default AppKit host. Only the event sink differs. The client owns native
+placement/teardown, not proposal adoption, IME or edit/ACK semantics. This crate
+does not depend on GPUI; the adapter's clipping/focus limitations are documented
+in the [client README](../../apps/octarium-client/README.md#experimental-gpui-fast-host-macos).
 
 These are presentation-side state beside the native input, not worker state.
 The client keeps only the app half: page, selection, the published model,
@@ -68,16 +75,24 @@ remain visible; persistence and delivery errors keep their existing reporting.
 
 ## Modern native presentation boundary
 
-The retained plain-text host uses the shared 13.95pt font and a construction-only
-22.32pt minimum/maximum paragraph line height in both default and typing style.
-The native scroll view has 15pt horizontal and 7.5pt vertical text insets with
+The retained plain-text host uses the shared 13.95pt size. AppKit's actual font
+metrics size natural line fragments, caret and selection; the 22.32pt reading
+advance contributes only nonnegative paragraph line spacing, with no fixed
+minimum/maximum fragment height that could stretch the caret or clip fallback
+CJK/emoji. Explicit family names resolve without inheriting the system face's
+PostScript name. Default, existing-text and typing paragraph attributes update
+together only outside marked text/quarantine; presentation never sets selection
+or recreates the input. Typing refresh keeps the selected typing face rather
+than promoting the first glyph's fallback into the entire draft.
+The native scroll view retains 15pt horizontal and 7.5pt vertical insets with
 zero line-fragment padding; the same retained wrapper supplies the remaining
-6pt top inset. The original TextKit wrapped extent (including trailing empty
-lines) now drives auto-growth/shrink up to the shared 240pt ceiling and the
-measured pane budget. Height-only callbacks have no adoption or edit authority.
-Font-family updates keep the original marked/quarantined deferral and do not
-reset paragraph state. The retained input subclass only adds native paste
-routing and frame measurements; proposal/readback and IME custody remain intact.
+6pt top inset. TextKit's used/extra-line extent and actual font's one-line
+minimum drive auto-growth/shrink up to the shared 240pt ceiling and measured
+pane budget. The shared minimum is a COMPOSER-derived bootstrap only, replaced
+by native measurement (including on font/width changes). Height-only callbacks
+have no adoption or edit authority. The retained subclass still only adds
+native paste routing and frame measurements; proposal/readback and IME custody
+remain intact.
 `panel` receives app-owned font and optional focus callbacks together in
 `ComposerOptions`. They are the existing presentation handles: focus registration
 still targets the exact retained native editor, without remounting it or creating
@@ -172,7 +187,15 @@ in Git history. This does not close the unmounted behavior gaps above.
 
 ```sh
 cargo nextest run -p octarium-ui-sessions --lib
+# macOS only: harness=false keeps real offscreen AppKit on the process main thread
+cargo test -p octarium-ui-sessions --test composer_metrics
 ```
+
+`composer_metrics` exercises the actual retained native host in an unordered
+NSWindow: real font/line/glyph/caret/selection bounds and measurement events for
+Chinese/English, empty/trailing/blank lines, wrapping, emoji, family switches,
+UTF-16 selection and native marked-text font deferral. This is offscreen layout
+evidence, not physical keyboard/IME candidate, screenshot, focus/AX acceptance.
 
 Unit tests cover composer drafts, the local edit FIFO and ACK retirement,
 Stop/recovery, inspection reply adoption and withdrawal, and the

@@ -50,7 +50,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     let shelf_height = signal(0.0_f32);
     let attachment_height = signal(0.0_f32);
     let footer_height = signal(0.0_f32);
-    let completions = super::completion::panel(state.clone());
+    let completions = super::completion::panel(state.clone(), available_height);
     let completion_policy = state.clone();
     let proposal = state.clone();
     let events = state.clone();
@@ -88,7 +88,7 @@ pub fn panel<M: ComposerModel, R: IntoElement>(
     // The advertised tray keeps its own viewport and the actions never shrink.
     let textarea = computed(move || {
         textarea_height(
-            measurement.native_measure().map(|measure| measure.height),
+            measurement.native_measure(),
             available_height.get(),
             short.get(),
             shelf_height.get() + attachment_height.get() + footer_height.get(),
@@ -337,7 +337,7 @@ fn record_height(target: Signal<f32>, bounds: &Bounds<Points>) {
 }
 
 fn textarea_height(
-    native_content: Option<f32>,
+    native_content: Option<EditorMeasure>,
     available_height: f32,
     short: bool,
     measured_extras: f32,
@@ -360,15 +360,16 @@ fn textarea_height(
     } else {
         0.0
     };
-    let cap = budget.clamp(
-        dimension::COMPOSER_LINE_MIN,
-        dimension::COMPOSER_TEXTAREA_MAX,
-    );
-    native_content
-        .filter(|height| height.is_finite() && *height >= 0.0)
-        .map(|height| height + dimension::COMPOSER_NATIVE_TOP)
+    let measured = native_content.filter(|measure| measure.valid());
+    let minimum = measured
+        .map(|measure| measure.minimum_height + dimension::COMPOSER_NATIVE_TOP)
         .unwrap_or(dimension::COMPOSER_LINE_MIN)
-        .clamp(dimension::COMPOSER_LINE_MIN, cap)
+        .min(dimension::COMPOSER_TEXTAREA_MAX);
+    let cap = budget.clamp(minimum, dimension::COMPOSER_TEXTAREA_MAX);
+    measured
+        .map(|measure| measure.height + dimension::COMPOSER_NATIVE_TOP)
+        .unwrap_or(minimum)
+        .clamp(minimum, cap)
 }
 
 #[cfg(test)]

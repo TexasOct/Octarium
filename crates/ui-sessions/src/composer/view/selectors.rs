@@ -316,6 +316,28 @@ fn selector<M: ComposerModel>(
     let items_state = state.clone();
     let items_actions = actions;
     let status_state = state.clone();
+    let status = computed(move || {
+        let scope = scope.get();
+        let status = status_state
+            .current()
+            .get()
+            .map(|row| match scope.slot {
+                Slot::Agent => row.agent.status,
+                _ => row.session_settings.status,
+            })
+            .unwrap_or_default();
+        if !status.is_empty() {
+            status
+        } else if let Some(error) = scope.control.error {
+            error
+        } else if scope.control.loading {
+            tr(copy, MessageId::ComposerLoadingChoices, &[])
+        } else if !scope.control.enabled {
+            tr(copy, MessageId::CoreUnavailable, &[])
+        } else {
+            String::new()
+        }
+    });
     view()
         .min_w(px(0.0))
         .gap(px(space::XXS))
@@ -639,31 +661,15 @@ fn selector<M: ComposerModel>(
                 )),
         )
         .child(
-            text(move || {
-                let scope = scope.get();
-                let status = status_state
-                    .current()
-                    .get()
-                    .map(|row| match scope.slot {
-                        Slot::Agent => row.agent.status,
-                        _ => row.session_settings.status,
-                    })
-                    .unwrap_or_default();
-                if !status.is_empty() {
-                    status
-                } else if let Some(error) = scope.control.error {
-                    error
-                } else if scope.control.loading {
-                    tr(copy, MessageId::ComposerLoadingChoices, &[])
-                } else if !scope.control.enabled {
-                    tr(copy, MessageId::CoreUnavailable, &[])
-                } else {
-                    String::new()
-                }
-            })
-            .modern_type(typography::COMPOSER_HINT)
-            .text_color(style::color(ColorRole::Muted))
-            .style_when(move || scope.get().slot != Slot::Agent, |s| s.hidden()),
+            text(move || status.get())
+                .modern_type(typography::COMPOSER_HINT)
+                .text_color(style::color(ColorRole::Muted))
+                // An empty text node still has a line box. It must not enlarge
+                // the selector inside the fixed-height, centered reading chip.
+                .style_when(
+                    move || scope.get().slot != Slot::Agent || status.with(String::is_empty),
+                    |s| s.hidden(),
+                ),
         )
 }
 fn picker_menu(

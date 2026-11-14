@@ -59,6 +59,37 @@ fn menu() -> (Binding, Completion, Scope, CompletionView) {
 }
 
 #[test]
+fn unchanged_catalog_reuses_filtered_rows_and_selection_without_rediscovery() {
+    let (binding, mut completion, scope, view) = menu();
+    let policy = completion.policy(&binding).unwrap();
+    completion.key(&CompletionEvent {
+        key: CompletionKey::Down,
+        policy,
+    });
+    let current = completion.rows[1].command.as_ptr();
+    let selected = completion.selected_intent().unwrap();
+    for _ in 0..20 {
+        assert!(!completion.sync(Some(scope.clone()), &view));
+        assert_eq!(completion.rows[1].command.as_ptr(), current);
+        assert_eq!(completion.selected_intent(), Some(selected.clone()));
+    }
+    let mut replacement = view.clone();
+    Arc::make_mut(replacement.inventory.as_mut().unwrap()).version = Some(4);
+    Arc::make_mut(replacement.inventory.as_mut().unwrap()).commands =
+        vec![SessionCommand::from("hero")];
+    completion.sync(Some(scope), &replacement);
+    assert_eq!(
+        completion
+            .rows()
+            .iter()
+            .map(Intent::label)
+            .collect::<Vec<_>>(),
+        ["hero"]
+    );
+    assert!(completion.accept(&selected).is_none());
+}
+
+#[test]
 fn unicode_completion_requires_current_policy_and_exactly_one_correlated_insertion() {
     let (mut binding, mut completion, scope, view) = menu();
     let first = completion.rows()[0].clone();

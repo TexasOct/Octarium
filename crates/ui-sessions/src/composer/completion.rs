@@ -120,6 +120,10 @@ impl Completion {
         self.rows.clone()
     }
 
+    pub fn selected_intent(&self) -> Option<Intent> {
+        self.rows.get(self.selected).cloned()
+    }
+
     pub fn is_blocked(&self) -> bool {
         self.blocked
     }
@@ -186,7 +190,7 @@ impl Completion {
         self.scope = scope;
         self.query = query;
         self.inventory = view.inventory.clone();
-        self.rows.clear();
+        let previous_rows = std::mem::take(&mut self.rows);
         self.status = if self.query.is_some() {
             self.refusal.clone().unwrap_or_else(|| {
                 if self.discovery.is_some() && view.state == DiscoveryState::Idle {
@@ -228,21 +232,28 @@ impl Completion {
                     && (!original_unsettled || inventory.version.is_some())
             });
             if valid {
-                self.rows = inventory
-                    .commands
-                    .iter()
-                    .filter(|command| {
-                        !command.name.is_empty()
-                            && !command.name.starts_with('/')
-                            && !command.name.chars().any(char::is_whitespace)
-                            && command.name.starts_with(&query.prefix)
-                    })
-                    .map(|command| Intent {
-                        command: command.name.clone(),
-                        description: command.description.clone().unwrap_or_default(),
-                        menu: self.menu,
-                    })
-                    .collect();
+                // Frame publications often change unrelated session facts. Keep
+                // the advertised/filter result and selection without rescanning
+                // the catalog while this exact scope and inventory are unchanged.
+                self.rows = if !changed && !previous_rows.is_empty() {
+                    previous_rows
+                } else {
+                    inventory
+                        .commands
+                        .iter()
+                        .filter(|command| {
+                            !command.name.is_empty()
+                                && !command.name.starts_with('/')
+                                && !command.name.chars().any(char::is_whitespace)
+                                && command.name.starts_with(&query.prefix)
+                        })
+                        .map(|command| Intent {
+                            command: command.name.clone(),
+                            description: command.description.clone().unwrap_or_default(),
+                            menu: self.menu,
+                        })
+                        .collect()
+                };
                 if self.rows.is_empty() {
                     let empty = if inventory.commands.is_empty() {
                         "No advertised agent commands"

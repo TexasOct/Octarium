@@ -2,6 +2,17 @@
 use octarium_ui_theme::style::dimension;
 
 use super::{native_textarea_height, textarea_height};
+use crate::composer::protocol::EditorMeasure;
+
+fn measured(height: f32) -> Option<EditorMeasure> {
+    Some(EditorMeasure {
+        width: 400.0,
+        height,
+        minimum_height: 31.0,
+    })
+}
+
+mod agent;
 #[test]
 fn native_wrapper_preserves_total_budget_and_asymmetric_insets() {
     assert_eq!(
@@ -20,11 +31,11 @@ fn native_wrapper_preserves_total_budget_and_asymmetric_insets() {
     ] {
         for short in [false, true] {
             for extras in [0.0, 64.0, 180.0] {
-                let total = textarea_height(Some(100.0), height, short, extras);
+                let total = textarea_height(measured(100.0), height, short, extras);
                 let native = native_textarea_height(total);
                 assert!(native.is_finite() && native >= 0.0);
                 assert_eq!(native + dimension::COMPOSER_NATIVE_TOP, total);
-                assert!(native >= dimension::COMPOSER_LINE_MIN - dimension::COMPOSER_NATIVE_TOP);
+                assert!(native >= 31.0);
             }
         }
     }
@@ -33,20 +44,8 @@ fn native_wrapper_preserves_total_budget_and_asymmetric_insets() {
     assert_eq!(native_textarea_height(66.0), 60.0);
 }
 #[test]
-fn native_font_updates_keep_the_shared_size_and_paragraph_defaults() {
-    // Contract guard complements the real AppKit setString probe. Font-family
-    // changes remain in the original marked/quarantine-deferred setter.
-    let source = include_str!("../../macos.rs");
-    assert_eq!(source.matches("typography::COMPOSER.size").count(), 3);
-    assert!(source.contains("paragraph.setMinimumLineHeight(line_height)"));
-    assert!(source.contains("paragraph.setMaximumLineHeight(line_height)"));
-    assert!(source.contains("view.setDefaultParagraphStyle(Some(&paragraph))"));
-    assert!(!source.contains("systemFontOfSize(14.0)"));
-}
-
-#[test]
 fn measured_native_content_grows_shrinks_and_caps_without_fake_line_counts() {
-    let measure = |content| textarea_height(Some(content), 900.0, false, 15.0);
+    let measure = |content| textarea_height(measured(content), 900.0, false, 15.0);
     let small = measure(38.0);
     let wrapped = measure(118.0);
     let capped = measure(800.0);
@@ -58,12 +57,32 @@ fn measured_native_content_grows_shrinks_and_caps_without_fake_line_counts() {
         small,
         "deletion/unwrapping shrinks immediately"
     );
-    for invalid in [None, Some(f32::NAN), Some(-1.0)] {
+    for invalid in [None, measured(f32::NAN), measured(-1.0)] {
         assert_eq!(
             textarea_height(invalid, 900.0, false, 0.0),
             dimension::COMPOSER_LINE_MIN
         );
     }
+}
+
+#[test]
+fn actual_font_minimum_replaces_bootstrap_and_can_grow_then_shrink() {
+    let size = |minimum_height| {
+        textarea_height(
+            Some(EditorMeasure {
+                width: 400.0,
+                height: minimum_height,
+                minimum_height,
+            }),
+            0.0,
+            true,
+            180.0,
+        )
+    };
+    // Values observed from AppKit, including its 15pt symmetric inset.
+    assert_eq!(size(31.0), 37.0);
+    assert_eq!(size(35.0), 41.0);
+    assert_eq!(size(31.0), 37.0);
 }
 
 #[test]
@@ -84,19 +103,16 @@ fn explicit_send_hint_has_truthful_bilingual_copy() {
 #[test]
 fn short_textarea_reserves_measured_attachments_queue_and_keeps_one_native_line() {
     for height in [0.0, 64.0, 120.0, 180.0, 240.0, 400.0, 599.0] {
-        let bare = textarea_height(Some(900.0), height, true, 15.0);
-        let attachments = textarea_height(Some(900.0), height, true, 79.0);
-        let queue_and_attachments = textarea_height(Some(900.0), height, true, 179.0);
-        assert!((dimension::COMPOSER_LINE_MIN..=dimension::COMPOSER_TEXTAREA_MAX).contains(&bare));
+        let bare = textarea_height(measured(900.0), height, true, 15.0);
+        let attachments = textarea_height(measured(900.0), height, true, 79.0);
+        let queue_and_attachments = textarea_height(measured(900.0), height, true, 179.0);
+        assert!((37.0..=dimension::COMPOSER_TEXTAREA_MAX).contains(&bare));
         assert!(queue_and_attachments <= attachments && attachments <= bare);
-        assert!(bare <= textarea_height(Some(900.0), height, false, 15.0));
+        assert!(bare <= textarea_height(measured(900.0), height, false, 15.0));
     }
-    assert_eq!(
-        textarea_height(Some(900.0), 0.0, true, 100.0),
-        dimension::COMPOSER_LINE_MIN
-    );
+    assert_eq!(textarea_height(measured(900.0), 0.0, true, 100.0), 37.0);
     assert!(
-        textarea_height(Some(900.0), 599.0, true, 15.0)
-            > textarea_height(Some(900.0), 599.0, true, 79.0)
+        textarea_height(measured(900.0), 599.0, true, 15.0)
+            > textarea_height(measured(900.0), 599.0, true, 79.0)
     );
 }

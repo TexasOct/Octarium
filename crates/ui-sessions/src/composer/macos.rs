@@ -7,7 +7,7 @@ use std::{
 };
 
 use nsh_platform_macos::{
-    ComponentContext, Components, NativeComponent,
+    Components, NativeComponent,
     objc2::{
         DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
         rc::Retained,
@@ -37,9 +37,22 @@ use super::{
 /// The native component name views mount the composer host under.
 pub const NAME: &str = "octarium/session-composer";
 
+#[cfg(test)]
+mod tests;
+
+type Emit = dyn Fn(&str, serde_json::Value);
+
+struct Events(Box<Emit>);
+
+impl Events {
+    fn emit(&self, name: &str, value: serde_json::Value) {
+        (self.0)(name, value);
+    }
+}
+
 struct State {
     view: Retained<NSTextView>,
-    context: ComponentContext,
+    context: Events,
     adopted: RefCell<Option<Proposal>>,
     confirmed: RefCell<Option<EditorSnapshot>>,
     quarantine: RefCell<Option<String>>,
@@ -67,15 +80,34 @@ pub(super) fn measure_native(view: &NSTextView) -> Option<EditorMeasure> {
     layout.ensureLayoutForTextContainer(&container);
     let used = layout.usedRectForTextContainer(&container);
     let extra = layout.extraLineFragmentRect();
+    let font = typing_font(view)?;
+    let natural = layout.defaultLineHeightForFont(&font);
+    let insets = view.textContainerInset().height * 2.0;
+    // A fallback run can be taller than the chosen typing face. Keep one real
+    // fragment visible even at the short-screen floor. On non-final lines
+    // AppKit includes inter-line spacing in caret/selection bounds as well.
+    let glyphs = layout.numberOfGlyphs();
+    let mut minimum = natural.max(extra.size.height);
+    let mut index = 0;
+    while index < glyphs {
+        let mut range = NSRange::new(0, 0);
+        // SAFETY: ensureLayout above covers this valid glyph and output range.
+        let line =
+            unsafe { layout.lineFragmentUsedRectForGlyphAtIndex_effectiveRange(index, &mut range) };
+        if range.length == 0 {
+            break;
+        }
+        index = range.location + range.length;
+        minimum = minimum.max(line.size.height);
+    }
     let height = (used.origin.y + used.size.height)
         .max(extra.origin.y + extra.size.height)
-        .max(f64::from(
-            octarium_ui_theme::design::typography::COMPOSER.line_height,
-        ))
-        + view.textContainerInset().height * 2.0;
+        .max(minimum)
+        + insets;
     Some(EditorMeasure {
         width,
         height: height.ceil() as f32,
+        minimum_height: (minimum + insets).ceil() as f32,
     })
 }
 
@@ -323,17 +355,17 @@ impl State {
         let font = family
             .as_ref()
             .and_then(|family| {
-                let descriptor = system
-                    .fontDescriptor()
-                    .fontDescriptorWithFamily(&NSString::from_str(family));
-                NSFont::fontWithDescriptor_size(
-                    &descriptor,
+                // Do not carry the system descriptor's PostScript name into a
+                // different family: AppKit otherwise resolves it back to SF.
+                NSFont::fontWithName_size(
+                    &NSString::from_str(family),
                     f64::from(octarium_ui_theme::design::typography::COMPOSER.size),
                 )
             })
             .unwrap_or(system);
-        self.view.setFont(Some(&font));
-        self.refresh_typing_attributes();
+        // Same retained input, without text/selection setters. This entire
+        // presentation update remains deferred while marked or quarantined.
+        configure_font(&self.view, &font);
         self.publish_measure();
     }
 
@@ -341,7 +373,9 @@ impl State {
         if self.view.hasMarkedText() || self.quarantine.borrow().is_some() {
             return;
         }
-        let Some(font) = self.view.font() else { return };
+        let Some(font) = typing_font(&self.view) else {
+            return;
+        };
         let color = self.view.textColor().unwrap_or_else(NSColor::textColor);
         let paragraph = self
             .view
@@ -541,6 +575,53 @@ struct Host {
     reported_focus: bool,
 }
 
+/// Keep the chosen typing face, not the first glyph's CJK fallback returned by
+/// NSTextView.font(). Reading that fallback back into typing changes later Latin.
+fn typing_font(view: &NSTextView) -> Option<Retained<NSFont>> {
+    // SAFETY: these are AppKit's typed font attributes on our plain text view.
+    view.typingAttributes()
+        .objectForKey(unsafe { NSFontAttributeName })
+        .and_then(|value| value.downcast::<NSFont>().ok())
+        .or_else(|| view.font())
+}
+
+/// Natural fragments size AppKit's caret/selection; reading leading belongs
+/// between them, not in a fixed min/max fragment that stretches the caret.
+/// No maximum allows CJK/emoji fallback runs to retain their native metrics.
+fn configure_font(view: &NSTextView, font: &NSFont) {
+    view.setFont(Some(font));
+    let natural = unsafe { view.layoutManager() }
+        .expect("composer has a TextKit layout manager")
+        .defaultLineHeightForFont(font);
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setLineSpacing(
+        (f64::from(octarium_ui_theme::design::typography::COMPOSER.line_height) - natural).max(0.0),
+    );
+    view.setDefaultParagraphStyle(Some(&paragraph));
+    // SAFETY: our retained plain-text storage, paragraph-style key and value.
+    // Updating attributes changes layout only, not UTF-16 selection or bytes.
+    unsafe {
+        if let Some(storage) = view.textStorage() {
+            storage.addAttribute_value_range(
+                NSParagraphStyleAttributeName,
+                &paragraph,
+                NSRange::new(0, storage.length()),
+            );
+        }
+        let color = view.textColor().unwrap_or_else(NSColor::textColor);
+        let values: [&AnyObject; 3] = [font, &color, &paragraph];
+        let attributes = NSDictionary::from_slices(
+            &[
+                NSFontAttributeName,
+                NSForegroundColorAttributeName,
+                NSParagraphStyleAttributeName,
+            ],
+            &values,
+        );
+        view.setTypingAttributes(&attributes);
+    }
+}
+
 /// Construction-only style; never called as part of adoption or composition.
 pub(super) fn configure_text_view(view: &NSTextView) {
     view.setEditable(false);
@@ -549,21 +630,12 @@ pub(super) fn configure_text_view(view: &NSTextView) {
     view.setDrawsBackground(false);
     view.setTextColor(Some(&NSColor::textColor()));
     view.setInsertionPointColor(Some(&NSColor::textColor()));
-    view.setFont(Some(&NSFont::systemFontOfSize(f64::from(
-        octarium_ui_theme::design::typography::COMPOSER.size,
-    ))));
-    let paragraph = NSMutableParagraphStyle::new();
-    let line_height = f64::from(octarium_ui_theme::design::typography::COMPOSER.line_height);
-    paragraph.setMinimumLineHeight(line_height);
-    paragraph.setMaximumLineHeight(line_height);
-    view.setDefaultParagraphStyle(Some(&paragraph));
-    let value: &AnyObject = &paragraph;
-    // SAFETY: AppKit's paragraph-style key and NSParagraphStyle value are
-    // the exact attributed-text types. Plain setString retains these
-    // defaults; no proposal or marked-text path rewrites attributes.
-    let attributes =
-        NSDictionary::from_slices(&[unsafe { NSParagraphStyleAttributeName }], &[value]);
-    unsafe { view.setTypingAttributes(&attributes) };
+    configure_font(
+        view,
+        &NSFont::systemFontOfSize(f64::from(
+            octarium_ui_theme::design::typography::COMPOSER.size,
+        )),
+    );
     view.setTextContainerInset(NSSize::new(
         f64::from(octarium_ui_theme::design::dimension::COMPOSER_INSET_X),
         f64::from(octarium_ui_theme::design::dimension::COMPOSER_INSET_BOTTOM),
@@ -584,7 +656,7 @@ pub(super) fn configure_text_view(view: &NSTextView) {
 }
 
 impl Host {
-    fn new(context: ComponentContext, mtm: MainThreadMarker) -> Self {
+    fn new(context: Events, mtm: MainThreadMarker) -> Self {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 96.0));
         let scroller = ComposerScroll::alloc(mtm).set_ivars(RefCell::new(None));
         let scroller: Retained<ComposerScroll> =
@@ -685,16 +757,20 @@ impl NativeComponent for Host {
     }
 }
 
+/// Build the same retained editor for an alternate desktop host. The caller
+/// mounts its NSView and routes events to its own NSH component context.
+pub fn native_host(emit: impl Fn(&str, serde_json::Value) + 'static) -> Box<dyn NativeComponent> {
+    Box::new(Host::new(
+        Events(Box::new(emit)),
+        MainThreadMarker::new().expect("native component on main thread"),
+    ))
+}
+
 /// Register the retained composer host. The app calls this once from its
 /// native component registration.
 pub fn register(components: &Components) {
     components.register(
         NAME,
-        Rc::new(|context| {
-            Box::new(Host::new(
-                context,
-                MainThreadMarker::new().expect("native component on main thread"),
-            ))
-        }),
+        Rc::new(|context| native_host(move |name, value| context.emit(name, value))),
     );
 }

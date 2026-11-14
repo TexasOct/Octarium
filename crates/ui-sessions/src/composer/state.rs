@@ -2,8 +2,9 @@
 //! FIFO, Adopted proofs, completion, composition pin and pending submissions.
 //!
 //! The app owns page/selection/navigation and its published model; the
-//! composer reads that model through [`ComposerModel`] on the same signal, so
-//! tracked and untracked reads keep their original reactive behaviour. Intents
+//! composer reads app-owned facts through [`ComposerModel`], either directly or
+//! from a narrow retained-host projection. Tracked and untracked reads retain
+//! their original reactive behaviour. Intents
 //! leave only through [`SessionPort`].
 use std::{cell::Cell, rc::Rc};
 
@@ -31,7 +32,8 @@ use crate::{
 };
 
 /// The facts the composer reads from the app's published model, and the one
-/// place it reports a refusal. The app model is the only implementor.
+/// place it reports a refusal. The app supplies the published model or a
+/// source-fenced retained-host projection and bridges refusals back to the app.
 pub trait ComposerModel: Clone + 'static {
     /// The current connection request fence.
     fn request(&self) -> u64;
@@ -379,9 +381,11 @@ impl<M: ComposerModel> Composer<M> {
     pub fn session_settings_disabled(&self, intent: &SettingsSubmission) -> bool {
         self.permission_source().is_none()
             || self.settings_awaiting.get().is_some()
-            || self.current.get().is_none_or(|row| {
-                row.session_settings.target.as_ref() != Some(&intent.target)
-                    || !row.session_settings.advertised(&intent.input)
+            || self.current.with(|current| {
+                current.as_ref().is_none_or(|row| {
+                    row.session_settings.target.as_ref() != Some(&intent.target)
+                        || !row.session_settings.advertised(&intent.input)
+                })
             })
     }
 
@@ -405,14 +409,19 @@ impl<M: ComposerModel> Composer<M> {
     }
 
     fn desired_source(&self) -> Option<Source> {
-        self.current.get().map(|row| {
-            self.binding.with(|binding| {
-                binding.source(
-                    row.key,
-                    row.composer.slot,
-                    row.composer.binding,
-                    row.composer.restoration,
-                )
+        // Keep the tracked row read, but own only the source identity. Cloning
+        // the row here also copies settings, queue and attachment presentation
+        // data on every gate evaluation.
+        self.current.with(|current| {
+            current.as_ref().map(|row| {
+                self.binding.with(|binding| {
+                    binding.source(
+                        row.key.clone(),
+                        row.composer.slot,
+                        row.composer.binding,
+                        row.composer.restoration,
+                    )
+                })
             })
         })
     }
@@ -510,22 +519,30 @@ impl<M: ComposerModel> Composer<M> {
             return None;
         }
         let proposal = self.editor_proposal()?;
-        let current = self.current.get()?;
-        let adopted = self.adopted_row.get()?;
-        let valid = self.model.with(|model| {
-            model.connected()
-                && proposal.authority_request == model.request()
-                && model.workspace() == Some(&current.key.workspace)
-                && self.selected.get().as_ref() == Some(&current.key)
-        }) && proposal.source.key.as_ref() == Some(&current.key)
-            && proposal.source.slot == current.composer.slot
-            && proposal.source.binding == current.composer.binding
-            && proposal.source.restoration == current.composer.restoration
-            && adopted.key == current.key
-            && adopted.generation == current.generation
-            && adopted.incarnation == current.incarnation
-            && proposal.observed_context == Some((adopted.generation, adopted.incarnation))
-            && self.binding.with(|binding| binding.ready(&proposal.source));
+        let valid = self.current.with(|current| {
+            let Some(current) = current.as_ref() else {
+                return false;
+            };
+            self.adopted_row.with(|adopted| {
+                let Some(adopted) = adopted.as_ref() else {
+                    return false;
+                };
+                self.model.with(|model| {
+                    model.connected()
+                        && proposal.authority_request == model.request()
+                        && model.workspace() == Some(&current.key.workspace)
+                        && self.selected.get().as_ref() == Some(&current.key)
+                }) && proposal.source.key.as_ref() == Some(&current.key)
+                    && proposal.source.slot == current.composer.slot
+                    && proposal.source.binding == current.composer.binding
+                    && proposal.source.restoration == current.composer.restoration
+                    && adopted.key == current.key
+                    && adopted.generation == current.generation
+                    && adopted.incarnation == current.incarnation
+                    && proposal.observed_context == Some((adopted.generation, adopted.incarnation))
+                    && self.binding.with(|binding| binding.ready(&proposal.source))
+            })
+        });
         valid.then_some(proposal)
     }
 
@@ -690,6 +707,10 @@ impl<M: ComposerModel> Composer<M> {
         self.completion.with(Completion::rows)
     }
 
+    pub fn completion_selected_intent(&self) -> Option<Intent> {
+        self.completion.with(Completion::selected_intent)
+    }
+
     pub fn completion_selected(&self, intent: &Intent) -> bool {
         self.completion
             .with(|completion| completion.selected(intent))
@@ -812,12 +833,14 @@ impl<M: ComposerModel> Composer<M> {
         self.permission_source().is_none()
             || !self.edits.with(Vec::is_empty)
             || self.awaiting_queue.get().is_some()
-            || self.current.get().is_none_or(|row| {
-                !row.queue.permits(&QueueIntent {
-                    submission: 0,
-                    target: target.clone(),
-                    item: item.clone(),
-                    action,
+            || self.current.with(|current| {
+                current.as_ref().is_none_or(|row| {
+                    !row.queue.permits(&QueueIntent {
+                        submission: 0,
+                        target: target.clone(),
+                        item: item.clone(),
+                        action,
+                    })
                 })
             })
     }
@@ -854,7 +877,9 @@ impl<M: ComposerModel> Composer<M> {
         self.composing.get()
             || self.handoff_pending()
             || self.awaiting_stop.get().is_some()
-            || self.current.get().is_none_or(|row| !row.stop.enabled)
+            || self
+                .current
+                .with(|current| current.as_ref().is_none_or(|row| !row.stop.enabled))
     }
 
     pub fn stop_active_work(&self) {
@@ -888,10 +913,11 @@ impl<M: ComposerModel> Composer<M> {
     pub fn attachment_remove_disabled(&self) -> bool {
         self.permission_source()
             .is_none_or(|proposal| !proposal.request.editable)
-            || self
-                .current
-                .get()
-                .is_none_or(|row| !row.composer.removable || !row.composer.editable)
+            || self.current.with(|current| {
+                current
+                    .as_ref()
+                    .is_none_or(|row| !row.composer.removable || !row.composer.editable)
+            })
     }
 
     pub fn attachment_paste_current(&self, paste: &super::protocol::AttachmentPaste) -> bool {
@@ -944,11 +970,13 @@ impl<M: ComposerModel> Composer<M> {
             || source.source.slot != intent.slot
             || source.source.binding != intent.binding
             || source.source.restoration != intent.restoration
-            || self.current.get().is_none_or(|row| {
-                !row.composer
-                    .attachments
-                    .iter()
-                    .any(|attachment| attachment.occurrence == intent.occurrence)
+            || self.current.with(|current| {
+                current.as_ref().is_none_or(|row| {
+                    !row.composer
+                        .attachments
+                        .iter()
+                        .any(|attachment| attachment.occurrence == intent.occurrence)
+                })
             })
         {
             return Err(
@@ -966,7 +994,8 @@ impl<M: ComposerModel> Composer<M> {
             self.handoff_pending(),
             self.composing.get(),
             self.awaiting_submission.get().is_some(),
-            self.current.get().is_some_and(|row| row.composer.sendable),
+            self.current
+                .with(|current| current.as_ref().is_some_and(|row| row.composer.sendable)),
         )
     }
 

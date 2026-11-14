@@ -4,6 +4,8 @@ use octarium_domain::{SessionId, workspace::WorkspaceId};
 
 use super::*;
 
+mod narrow_reads;
+
 #[test]
 fn retained_panes_share_monotonic_worker_submission_ids() {
     let left = ComposerSequencer::default();
@@ -62,11 +64,36 @@ fn Fixture() -> impl IntoElement {
     view()
 }
 fn run(test: impl FnOnce() + 'static) {
-    TEST.with(|s| *s.borrow_mut() = Some(Box::new(test)));
+    // Core shields component callback panics. Preserve the result inside the
+    // callback and rethrow outside Core so failed assertions fail the Rust test.
+    let outcome = Rc::new(std::cell::RefCell::new(None));
+    let captured = outcome.clone();
+    TEST.with(|s| {
+        *s.borrow_mut() = Some(Box::new(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
+            *captured.borrow_mut() = Some(result);
+        }));
+    });
     let mut core = Core::new(ApproxTextEngine, Size::new(Points(400.), Points(300.)));
     core.set_components(nsh_base::registry());
     core.mount_root(&Root::new::<Fixture>(|| ()));
     core.commit();
+    let result = outcome.borrow_mut().take().expect("composer fixture ran");
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[test]
+fn mounted_fixture_propagates_assertion_failures_to_the_test_harness() {
+    let result = std::panic::catch_unwind(|| {
+        run(|| panic!("intentional composer fixture failure"));
+    });
+    let panic = result.expect_err("Core must not turn a failed fixture into a passing test");
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"intentional composer fixture failure")
+    );
 }
 fn make_composer() -> Composer<Model> {
     Composer::new(
@@ -297,8 +324,23 @@ fn retention_waits_for_scalar_watermarks_and_actual_native_adoption() {
             },
             marked: false,
         });
-        // Missing row requests a noneditable revocation. It too is real native
-        // custody until the exact second Adopted callback arrives.
+        // Adoption adds an immutable Bound proof. This fixture has no worker:
+        // until that exact proof is admitted, the editable transaction stays
+        // retained and a missing row cannot replace it with a revocation.
+        assert!(c.retention_pending());
+        assert!(c.editor_proposal().unwrap().request.editable);
+        assert_eq!(c.binding_acks.with(Vec::len), 1);
+        c.binding_acks.update(|acks| {
+            admit_binding_acks(acks, &[], |adopted| {
+                assert_eq!(adopted.source.key.as_ref(), Some(&key()));
+                assert!(adopted.request.editable);
+                Ok(())
+            })
+            .unwrap();
+        });
+        c.sync_editor();
+        // Missing row now requests a noneditable revocation. It too is real
+        // native custody until the exact second Adopted callback arrives.
         assert!(c.retention_pending());
         let p = c.editor_proposal().unwrap();
         assert!(!p.request.editable);
@@ -315,8 +357,21 @@ fn retention_waits_for_scalar_watermarks_and_actual_native_adoption() {
             marked: false,
         });
         assert!(
+            c.retention_pending(),
+            "revocation also retains its Bound proof"
+        );
+        assert_eq!(c.binding_acks.with(Vec::len), 1);
+        c.binding_acks.update(|acks| {
+            admit_binding_acks(acks, &[], |adopted| {
+                assert_eq!(adopted.source.key.as_ref(), Some(&key()));
+                assert!(!adopted.request.editable);
+                Ok(())
+            })
+            .unwrap();
+        });
+        assert!(
             !c.retention_pending(),
-            "stable adopted revocation is settled"
+            "stable adopted revocation and its exact Bound proof are settled"
         );
     });
 }
@@ -329,21 +384,31 @@ fn native_measurement_is_geometry_only_and_invalid_values_cannot_replace_it() {
         let measure = EditorMeasure {
             width: 420.0,
             height: 160.0,
+            minimum_height: 31.0,
         };
         c.editor_measure(measure);
         assert_eq!(c.native_measure(), Some(measure));
         c.editor_measure(EditorMeasure {
             width: f32::NAN,
             height: 100.0,
+            minimum_height: 31.0,
         });
         c.editor_measure(EditorMeasure {
             width: 0.0,
             height: 100.0,
+            minimum_height: 31.0,
         });
         c.editor_measure(EditorMeasure {
             width: 420.0,
             height: -1.0,
+            minimum_height: 31.0,
         });
+        for minimum_height in [f32::NAN, f32::INFINITY, -1.0, 0.0, 161.0] {
+            c.editor_measure(EditorMeasure {
+                minimum_height,
+                ..measure
+            });
+        }
         assert_eq!(c.native_measure(), Some(measure));
         assert_eq!(c.binding.get_untracked().proposal(), before);
         assert!(!c.retention_pending());
@@ -353,6 +418,7 @@ fn native_measurement_is_geometry_only_and_invalid_values_cannot_replace_it() {
         c.editor_measure(EditorMeasure {
             width: 240.0,
             height: 80.0,
+            minimum_height: 31.0,
         });
         assert_eq!(c.native_measure().unwrap().height, 80.0);
     });
@@ -425,7 +491,7 @@ fn mounted_measurements_resize_one_native_identity_and_jump_tracks_reading_right
                 nsh_core::EventKind::NativeEvent,
                 &nsh_core::EventPayload::Native {
                     name: "measure".into(),
-                    data: serde_json::json!({"width": width, "height": content}),
+                    data: serde_json::json!({"width": width, "height": content, "minimum_height": 31.0}),
                 }
             ));
         }

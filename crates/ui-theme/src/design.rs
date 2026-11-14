@@ -467,8 +467,10 @@ pub mod dimension {
     pub const PICKER_GROUP_INSET_X: f32 = 9.75;
     pub const PICKER_GROUP_INSET_BOTTOM: f32 = 3.0;
     pub const COMPLETION_BOTTOM: f32 = 9.75;
-    pub const COMPLETION_OPTION_INSET: f32 = 9.0;
-    pub const COMPLETION_OPTION_GAP: f32 = 9.0;
+    pub const COMPLETION_OPTION_INSET: f32 = 8.0;
+    pub const COMPLETION_OPTION_GAP: f32 = 8.0;
+    pub const COMPLETION_ROW_HEIGHT: f32 = 32.0;
+    pub const COMPLETION_MAX_HEIGHT: f32 = 320.0;
     pub const QUEUE_MAX: f32 = 150.0;
     pub const QUEUE_INSET_TOP: f32 = 2.25;
     pub const QUEUE_INSET_X: f32 = 9.0;
@@ -546,7 +548,9 @@ pub mod dimension {
     pub const NAVIGATION: f32 = 240.0;
     /// A readable native line plus the textarea's vertical inset. Long content
     /// remains scrollable rather than collapsing the input to zero height.
-    pub const COMPOSER_LINE_MIN: f32 = super::typography::BODY.line_height + super::space::SM * 2.0;
+    /// Bootstrap only, until the retained editor reports its font's native line.
+    pub const COMPOSER_LINE_MIN: f32 =
+        super::typography::COMPOSER.line_height + COMPOSER_INSET_TOP + COMPOSER_INSET_BOTTOM;
     pub const USER_MESSAGE_FRACTION: f32 = 0.84;
 
     /// Preview `clamp(12rem, 12.7vw, 17.5rem)` at the 15-point root;

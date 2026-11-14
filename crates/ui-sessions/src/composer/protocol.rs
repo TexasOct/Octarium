@@ -79,11 +79,18 @@ pub struct EditorMeasure {
     pub width: f32,
     /// Wrapped native text extent including both native vertical insets.
     pub height: f32,
+    /// One actual native line (typing face and laid-out fallback runs), with insets.
+    pub minimum_height: f32,
 }
 
 impl EditorMeasure {
     pub fn valid(self) -> bool {
-        self.width.is_finite() && self.width > 0.0 && self.height.is_finite() && self.height >= 0.0
+        self.width.is_finite()
+            && self.width > 0.0
+            && self.height.is_finite()
+            && self.minimum_height.is_finite()
+            && self.minimum_height > 0.0
+            && self.height >= self.minimum_height
     }
 }
 
