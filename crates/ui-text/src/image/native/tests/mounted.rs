@@ -27,6 +27,12 @@ fn Compact() -> impl IntoElement {
         .w_full()
         .flex_col()
         .child(
+            nsh_core::element::input()
+                .test_id("retained-viewer-input")
+                .default_value("unchanged draft")
+                .h(px(24.0)),
+        )
+        .child(
             button()
                 .accessibility_label(Some("remove tile".into()))
                 .on_press(move || shown.set(false)),
@@ -59,9 +65,11 @@ fn Broken() -> impl IntoElement {
 #[derive(Default)]
 struct Mounted {
     images: HashMap<NodeId, nsh_core::ImageSource>,
+    inputs: HashMap<NodeId, String>,
     frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
     parents: HashMap<NodeId, NodeId>,
     labels: HashMap<NodeId, String>,
+    descriptions: HashMap<NodeId, String>,
     focusable: HashMap<NodeId, bool>,
     texts: HashMap<NodeId, String>,
     modals: HashMap<NodeId, nsh_core::ModalConfig>,
@@ -83,6 +91,9 @@ impl Mounted {
                         } => {
                             self.images.insert(id, source);
                         }
+                        MountItem::InputValue { id, text, .. } => {
+                            self.inputs.insert(id, text);
+                        }
                         MountItem::Frame { id, frame } => {
                             self.frames.insert(id, frame);
                         }
@@ -95,6 +106,9 @@ impl Mounted {
                                 self.ids.insert(name.to_owned(), id);
                             }
                             self.focusable.insert(id, props.focus_stop(true));
+                            if let Some(description) = props.accessibility.description {
+                                self.descriptions.insert(id, description.to_string());
+                            }
                             if let Some(label) = props.accessibility.label {
                                 self.labels.insert(id, label.to_string());
                             }
@@ -121,8 +135,10 @@ impl Mounted {
                         MountItem::Delete { id } => {
                             self.ids.retain(|_, node| *node != id);
                             self.images.remove(&id);
+                            self.inputs.remove(&id);
                             self.frames.remove(&id);
                             self.labels.remove(&id);
+                            self.descriptions.remove(&id);
                             self.texts.remove(&id);
                             self.modals.remove(&id);
                         }

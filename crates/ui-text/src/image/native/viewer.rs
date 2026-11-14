@@ -6,6 +6,7 @@ use octarium_ui_theme::style::{
 use super::*;
 
 mod geometry;
+mod sizing;
 use geometry::Geometry;
 
 /// Mount directly in an open branch. Closing/removing that branch releases the
@@ -27,6 +28,21 @@ pub fn mount_viewer(
         }
     });
     let state = load(request, Resolution::Full);
+    let viewport = signal((0.0, 0.0));
+    let header_height = signal(sizing::HEADER_HEIGHT);
+    let footer_height = signal(sizing::FOOTER_HEIGHT);
+    let card_size = computed(move || {
+        let source = state.with(|s| {
+            s.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map(|r| (r.width, r.height))
+        });
+        sizing::card_size(
+            viewport.get(),
+            source,
+            header_height.get() + footer_height.get(),
+        )
+    });
     let geometry = signal(Geometry::default());
     let status = signal(NativeStatus::Loading);
     let ready = computed(move || state.with(|s| matches!(s, Some(Ok(_)))));
@@ -40,6 +56,20 @@ pub fn mount_viewer(
                 NativeStatus::Failed(error) => format!("{}: {error}", labels.get().unavailable),
             },
         })
+    });
+    // Preserve complete diagnostics even when a tiny source's canvas is too
+    // short for the visible overlay; this detail never participates in sizing.
+    let details = computed(move || {
+        let metadata = state.with(|s| match s {
+            Some(Ok(raster)) => raster.metadata.clone(),
+            _ => String::new(),
+        });
+        format!(
+            "{metadata}\n{}\n{} · {}",
+            diagnostic.get(),
+            labels.get().actual_size,
+            labels.get().controls_hint
+        )
     });
     let dragging = signal(false);
     let drag_origin = signal((0.0, 0.0));
@@ -86,6 +116,7 @@ pub fn mount_viewer(
         .key(key.into())
         .test_id("image-viewer")
         .label(move || title.get())
+        .accessibility_description(move || details.get())
         .close_on_escape(true)
         .close_on_backdrop_press(true)
         .close_on_swipe(false)
@@ -93,24 +124,28 @@ pub fn mount_viewer(
         .on_close({ let close = close.clone(); move || close() })
         .child(view().flex_1().relative().child(
             view().absolute().inset(px(0.0)).items_center().justify_center()
-                .child(view().test_id("image-viewer-card").flex_col()
+                .on_layout(move |bounds: &nsh_core::Bounds<Points>| {
+                    viewport.set((bounds.size.width.0, bounds.size.height.0));
+                })
+                .child(view().test_id("image-viewer-card").flex_col().flex_none()
                     .on_layout(move |_: &nsh_core::Bounds<Points>| {
                         // Move focus out of the retained composer only after the
                         // modal and its button have actually been inserted.
                         if !focused.replace(true) { close_button.focus(); }
                     })
-                    .w(percentage(0.94)).h(percentage(0.94))
-                    .max_w(px(1600.0)).max_h(px(1200.0))
+                    .w(move || px(card_size.get().0)).h(move || px(card_size.get().1))
                     .min_w(px(0.0)).min_h(px(0.0))
                     .bg(style::color(ColorRole::Pane))
                     .border(px(dimension::BORDER)).border_color(style::color(ColorRole::Border))
                     .rounded(px(shape::PANE)).overflow_hidden()
-                    .child(view().flex_none().flex_row().items_center().gap(px(space::SM))
+                    .child(view().test_id("image-viewer-header").flex_none().flex_row().items_center().gap(px(space::SM))
+                        .on_layout(move |bounds: &nsh_core::Bounds<Points>| header_height.set(bounds.size.height.0))
                         .px(px(space::MD)).py(px(space::XS))
                         .bg(style::color(ColorRole::Chrome))
                         .child(style::icon("image"))
                         .child(text(move || title.get()).modern_type(typography::UI)
-                            .text_color(style::color(ColorRole::Text)).flex_1().min_w(px(0.0)).number_of_lines(1u32))
+                            .text_color(style::color(ColorRole::Text)).flex_1().min_w(px(0.0)).number_of_lines(1u32)
+                            .tooltip(text(move || details.get()).modern_secondary().into_element()))
                         .child(style::icon_action("close").element_ref(&close_button)
                             .accessibility_label(move || Some(labels.get().close.into()))
                             .on_press(close)))
@@ -164,30 +199,33 @@ pub fn mount_viewer(
                             .style_when(move || diagnostic.get().is_empty(), |s| s.hidden())
                             .child(text(move || diagnostic.get()).modern_type(typography::UI)
                                 .text_color(style::color(ColorRole::Muted)).number_of_lines(4u32))))
-                    .child(view().flex_none().flex_col().gap(px(space::XS)).p(px(space::SM))
+                    .child(scroll().test_id("image-viewer-footer").horizontal().scrollbar(false).flex_none()
+                        .h(px(sizing::FOOTER_HEIGHT)).min_w(px(0.0))
+                        .on_layout(move |bounds: &nsh_core::Bounds<Points>| footer_height.set(bounds.size.height.0))
                         .bg(style::color(ColorRole::Chrome))
-                        .child(view().flex_row().flex_wrap().items_center().justify_center().gap(px(space::XS))
-                            .child(style::icon_action("minus").accessibility_label(move || Some(labels.get().zoom_out.into()))
-                                .disabled(move || !ready.get() || !geometry.get().can_zoom_out())
-                                .on_press(move || geometry.update(|g| g.zoom(0.8, g.center()))))
+                        .child(view().test_id("image-viewer-controls").flex_row().items_center().justify_center()
+                            .min_w(px(sizing::TOOLBAR_WIDTH)).w_full().gap(px(space::XS)).p(px(space::SM))
+                            .child(view().flex_none()
+                                .tooltip(text(move || labels.get().zoom_out).modern_secondary().into_element())
+                                .child(style::icon_action("minus")
+                                    .accessibility_label(move || Some(labels.get().zoom_out.into()))
+                                    .disabled(move || !ready.get() || !geometry.get().can_zoom_out())
+                                    .on_press(move || geometry.update(|g| g.zoom(0.8, g.center())))))
                             .child(text(move || format!("{:.0}%", geometry.get().scale() * 100.0))
-                                .modern_type(typography::UI).text_color(style::color(ColorRole::Text))
-                                .w(px(52.0)).text_center())
-                            .child(style::icon_action("plus").accessibility_label(move || Some(labels.get().zoom_in.into()))
-                                .disabled(move || !ready.get() || !geometry.get().can_zoom_in())
-                                .on_press(move || geometry.update(|g| g.zoom(1.25, g.center()))))
-                            .child(style::label_action("maximize").accessibility_label(move || Some(labels.get().fit.into()))
-                                .selected(move || geometry.get().is_fit()).disabled(move || !ready.get())
-                                .on_press(move || geometry.update(Geometry::fit))
-                                .child(text(move || labels.get().fit)))
-                            .child(style::label_action("image").accessibility_label(move || Some(labels.get().actual_size.into()))
-                                .disabled(move || !ready.get()).on_press(move || geometry.update(Geometry::actual))
-                                .child(text("100%"))))
-                        .child(text(move || state.with(|s| match s { Some(Ok(raster)) => raster.metadata.clone(), _ => String::new() }))
-                            .modern_type(typography::SECONDARY).text_color(style::color(ColorRole::Muted))
-                            .text_center().number_of_lines(1u32))
-                        .child(text(move || labels.get().controls_hint).modern_type(typography::SECONDARY)
-                            .text_color(style::color(ColorRole::Muted)).text_center().number_of_lines(2u32))))
+                                .test_id("image-viewer-scale").modern_type(typography::UI).text_color(style::color(ColorRole::Text))
+                                .flex_none().w(px(sizing::SCALE_WIDTH)).text_center())
+                            .child(view().flex_none()
+                                .tooltip(text(move || labels.get().zoom_in).modern_secondary().into_element())
+                                .child(style::icon_action("plus")
+                                    .accessibility_label(move || Some(labels.get().zoom_in.into()))
+                                    .disabled(move || !ready.get() || !geometry.get().can_zoom_in())
+                                    .on_press(move || geometry.update(|g| g.zoom(1.25, g.center())))))
+                            .child(view().flex_none()
+                                .tooltip(text(move || labels.get().fit).modern_secondary().into_element())
+                                .child(style::icon_action("maximize")
+                                    .accessibility_label(move || Some(labels.get().fit.into()))
+                                    .selected(move || geometry.get().is_fit()).disabled(move || !ready.get())
+                                    .on_press(move || geometry.update(Geometry::fit)))))))
         ))
         .into_element()
 }

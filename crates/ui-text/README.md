@@ -107,11 +107,20 @@ matched from clipboard contents.
   and the shared full-image viewer with loading/error fallback and Close/Escape.
   `mount_with_labels` localizes expanded triggers; `mount_viewer` mounts that modal
   directly for callers that already own an open branch, without a nested trigger.
-  The centered, bounded card uses the measured canvas for Fit (no upscaling),
-  100%, 5%–800% zoom (or smaller when required to fit), pointer-anchored wheel zoom,
-  clamped drag/arrow pan and +/−/0/1 shortcuts. Fit follows canvas resize; explicit
-  scale survives it. Toolbar controls wrap in narrow windows. Geometry changes do
-  not reload/redecode the raster. Modal bindings and full leases retire together;
+  The centered card is source-aspect-aware using admitted **oriented** pixel
+  dimensions, capped at 960×720 logical points and 80% of the measured modal
+  viewport on each axis. Wide screenshots get an image-height canvas, not a
+  fixed-height blank surface; tiny images are never upscaled by Fit. Only the
+  single-row − / current scale / + / Fit-icon toolbar sets a modest minimum
+  chrome width (bounded by the viewport, with horizontal scrolling at extreme
+  widths). File metadata and keyboard instructions live in the title tooltip
+  and modal accessibility description, not permanent footer rows; the redundant
+  100% button is removed, while `1` still selects actual size.
+  The measured canvas owns Fit, 5%–800% zoom (or smaller when required to fit),
+  pointer-anchored wheel zoom, clamped drag/arrow pan and +/−/0/1 shortcuts.
+  Fit follows canvas resize; explicit scale survives it. Current zoom never
+  resizes the card. Geometry changes do not reload/redecode the raster.
+  Modal bindings and full leases retire together;
   focus enters the close button after insertion and returns to the original trigger.
   Only admitted oriented pixels are reencoded to bounded PNG data URIs; original
   source bytes never bypass admission. `image::mount_compact(key, request, edge,
