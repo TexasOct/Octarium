@@ -1,4 +1,4 @@
-//! Toolkit-independent Modern visual contract.
+//! Modern visual contract: neutral palette/metrics plus NSH font weights.
 //!
 //! Values come from the migration design and `docs/previews/modern.html`, not
 //! framework defaults. RGB roles are opaque fallback colors; material alpha
@@ -32,13 +32,18 @@ pub enum ColorRole {
     SoftBorder,
     InputBorder,
     Accent,
+    AccentHover,
     OnAccent,
     Selection,
     SelectionBorder,
     Focus,
     Success,
+    SuccessSurface,
     Warning,
     Danger,
+    DangerSurface,
+    Overlay,
+    WindowEdge,
     UserMessage,
     UserMessageBorder,
     Composer,
@@ -62,13 +67,19 @@ pub const fn color(role: ColorRole) -> ColorPair {
         ColorRole::SoftBorder => (0xe6e3d9, 0x2a2f32),
         ColorRole::InputBorder => (0xc6c3b8, 0x555d61),
         ColorRole::Accent => (0x0a5ca8, 0x9bbfe0),
+        // CSS filter:brightness(1.08). NSH's native effect only darkens.
+        ColorRole::AccentHover => (0x0b63b5, 0xa7cef2),
         ColorRole::OnAccent => (0xffffff, 0x14232c),
         ColorRole::Selection => (0xe8eef4, 0x273b46),
         ColorRole::SelectionBorder => (0xa9c2d8, 0x4f6a7c),
         ColorRole::Focus => (0x0a5ca8, 0x9bbfe0),
         ColorRole::Success => (0x1f6a3a, 0x9bc79d),
+        ColorRole::SuccessSurface => (0xe7f1e8, 0x253b2b),
         ColorRole::Warning => (0x8a5a00, 0xe0b25a),
         ColorRole::Danger => (0xb03a30, 0xff9993),
+        ColorRole::DangerSurface => (0xfbe9e6, 0x462c2c),
+        ColorRole::Overlay => (0xfaf9f4, 0x1d2022),
+        ColorRole::WindowEdge => (0xcecbc0, 0x383e42),
         ColorRole::UserMessage => (0xf0ece1, 0x272b2e),
         ColorRole::UserMessageBorder => (0xe0dbcd, 0x3a4044),
         ColorRole::Composer => (0xfffefb, 0x1a1e20),
@@ -81,8 +92,6 @@ pub const fn color(role: ColorRole) -> ColorPair {
 /// fallback is supplied by the app-local native material, underneath all fills.
 pub mod material {
     pub const SHELL_TINT: f32 = 0.72;
-    pub const PANE_LIGHT: f32 = 0.94;
-    pub const PANE_DARK: f32 = 0.92;
 }
 
 pub mod space {
@@ -92,17 +101,36 @@ pub mod space {
     pub const MD: f32 = 12.0;
     pub const LG: f32 = 16.0;
     pub const XL: f32 = 24.0;
-    pub const XXL: f32 = 32.0;
-    /// Named Modern panel separation, not another general spacing step.
-    pub const PANE_GAP: f32 = 6.0;
 }
 
 pub mod shape {
     pub const CONTROL: f32 = 6.0;
     pub const INPUT: f32 = 10.0;
-    pub const MESSAGE: f32 = 10.0;
-    pub const PANE: f32 = 12.0;
-    pub const CODE: f32 = 4.0;
+    pub const CARD: f32 = 12.0;
+    pub const TAB: f32 = 6.0;
+    pub const COMPOSER: f32 = 13.5;
+    pub const MESSAGE: f32 = CARD;
+    pub const PANE: f32 = CARD;
+    pub const CODE: f32 = 8.0;
+    pub const TAB_CLOSE: f32 = 3.75;
+    pub const SEGMENTED: f32 = 5.625;
+    pub const COMPLETION: f32 = 6.75;
+    pub const COMPLETION_OPTION: f32 = 4.5;
+    pub const PICKER_SEARCH: f32 = 5.625;
+    /// Completion row highlight, distinct from the search field's radius.
+    pub const PICKER_OPTION: f32 = 5.25;
+}
+
+/// NSH's weight is a public `u16` newtype, so the preview's intermediate
+/// emphasis and brand weights do not need approximating to bold/semibold.
+pub mod weight {
+    use nsh_core::element::FontWeight;
+
+    pub const REGULAR: FontWeight = FontWeight::NORMAL;
+    pub const MEDIUM: FontWeight = FontWeight::MEDIUM;
+    pub const EMPHASIS: FontWeight = FontWeight(550);
+    pub const STRONG: FontWeight = FontWeight::SEMIBOLD;
+    pub const BRAND: FontWeight = FontWeight(650);
 }
 
 /// Logical point metrics; choose size and line height together.
@@ -116,6 +144,26 @@ pub struct TypeRole {
 pub mod typography {
     use super::TypeRole;
 
+    pub const PICKER_OPTION: TypeRole = TypeRole {
+        size: 12.9,
+        line_height: 15.0,
+    };
+    pub const PICKER_DETAIL: TypeRole = TypeRole {
+        size: 11.1,
+        line_height: 15.0,
+    };
+    pub const PICKER_SEARCH: TypeRole = TypeRole {
+        size: 12.6,
+        line_height: 15.0,
+    };
+    pub const PICKER_HINT: TypeRole = TypeRole {
+        size: 10.5,
+        line_height: 15.0,
+    };
+    pub const PICKER_GROUP: TypeRole = TypeRole {
+        size: 10.8,
+        line_height: 15.0,
+    };
     pub const UI: TypeRole = TypeRole {
         size: 13.0,
         line_height: 20.0,
@@ -128,58 +176,423 @@ pub mod typography {
         size: 15.0,
         line_height: 22.0,
     };
-    pub const TITLE: TypeRole = TypeRole {
-        size: 17.0,
-        line_height: 24.0,
-    };
     pub const BODY: TypeRole = TypeRole {
         size: 15.0,
         line_height: 27.75,
-    };
-    pub const COMPACT_BODY: TypeRole = TypeRole {
-        size: 16.0,
-        line_height: 29.6,
     };
     pub const CODE: TypeRole = TypeRole {
         size: 13.0,
         line_height: 20.0,
     };
+    /// CSS rem metrics resolve against the preview's default 15-point root.
+    pub const TAB: TypeRole = TypeRole {
+        size: 12.3,
+        line_height: 18.0,
+    };
+    pub const SEGMENTED: TypeRole = TypeRole {
+        size: 12.75,
+        line_height: 18.0,
+    };
+    pub const SIDEBAR_HEADING: TypeRole = TypeRole {
+        size: 10.5,
+        line_height: 15.0,
+    };
+    pub const KEYBOARD_HINT: TypeRole = TypeRole {
+        size: 11.7,
+        line_height: 18.0,
+    };
+    pub const BRAND: TypeRole = TypeRole {
+        size: 15.75,
+        line_height: 22.0,
+    };
+    pub const BREADCRUMB: TypeRole = TypeRole {
+        size: 12.6,
+        line_height: 18.0,
+    };
+    pub const WORKSPACE: TypeRole = TypeRole {
+        size: 13.05,
+        line_height: 17.6175,
+    };
+    pub const COMPOSER: TypeRole = TypeRole {
+        size: 13.95,
+        line_height: 22.32,
+    };
+    pub const COMPOSER_HINT: TypeRole = TypeRole {
+        size: 10.5,
+        line_height: 15.0,
+    };
+    pub const COMPOSER_PICKER: TypeRole = TypeRole {
+        size: 11.7,
+        line_height: 18.0,
+    };
+    pub const READING_H1: TypeRole = TypeRole {
+        size: 22.5,
+        line_height: 32.625,
+    };
+    pub const READING_H2: TypeRole = TypeRole {
+        size: 15.9,
+        line_height: 29.415,
+    };
+    pub const READING_H3: TypeRole = TypeRole {
+        size: 14.25,
+        line_height: 26.3625,
+    };
+    pub const PROJECT: TypeRole = TAB;
+    pub const SIDEBAR_FOOTER: TypeRole = TypeRole {
+        size: 13.2,
+        line_height: 18.0,
+    };
+    pub const TOOL: TypeRole = TypeRole {
+        size: 12.75,
+        line_height: 19.7625,
+    };
+    pub const TOOL_COMMAND: TypeRole = TypeRole {
+        size: 12.0,
+        line_height: 18.6,
+    };
+    pub const TOOL_META: TypeRole = TypeRole {
+        size: 10.95,
+        line_height: 16.9725,
+    };
+    pub const SETTINGS_SEARCH: TypeRole = TypeRole {
+        size: 12.3,
+        line_height: 18.0,
+    };
+    pub const COMPLETION: TypeRole = TypeRole {
+        size: 12.3,
+        line_height: 18.45,
+    };
+    pub const FILE_ROW: TypeRole = TAB;
+    /// Compact source-navigation labels, distinct from inspector chrome.
+    pub const FILE_TREE_FAMILY: &str = "monospace";
+    pub const FILE_TREE_LABEL: TypeRole = TypeRole {
+        size: 13.0,
+        line_height: 20.0,
+    };
+    pub const FILE_FOOTER: TypeRole = TypeRole {
+        size: 11.25,
+        line_height: 18.0,
+    };
+    pub const AGENT_TITLE: TypeRole = SEGMENTED;
+    pub const AGENT_META: TypeRole = FILE_FOOTER;
+    pub const AGENT_DETAIL: TypeRole = TypeRole {
+        size: 12.3,
+        line_height: 22.14,
+    };
+    pub const AGENT_DETAIL_HEADING: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 24.3,
+    };
+    pub const AGENT_FACT: TypeRole = TypeRole {
+        size: 11.7,
+        line_height: 18.0,
+    };
+    pub const AGENT_STEP: TypeRole = TypeRole {
+        size: 12.0,
+        line_height: 18.0,
+    };
+    pub const SETTINGS_TITLE: TypeRole = TypeRole {
+        size: 14.25,
+        line_height: 20.0,
+    };
+    pub const SETTINGS_NAV: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 20.0,
+    };
+    pub const SETTINGS_NAV_LABEL: TypeRole = TypeRole {
+        size: 10.95,
+        line_height: 16.0,
+    };
+    pub const SETTINGS_INTRO: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 24.3,
+    };
+    pub const SETTINGS_ROW: TypeRole = TypeRole {
+        size: 13.5,
+        line_height: 21.6,
+    };
+    pub const SETTINGS_NOTE: TypeRole = TypeRole {
+        size: 12.0,
+        line_height: 21.6,
+    };
+    pub const SIDEBAR_HEADING_TRACKING: f32 = 0.945;
+    pub const READING_H1_TRACKING: f32 = -0.495;
+    pub const READING_H2_TRACKING: f32 = -0.159;
+    pub const KEYBOARD_FAMILY: &str = "monospace";
 }
 
 pub mod dimension {
     pub const BORDER: f32 = 1.0;
     pub const FOCUS_RING: f32 = 2.0;
-    pub const CONTROL: f32 = 32.0;
-    pub const TOUCH_CONTROL: f32 = 48.0;
+    /// Height of a standard control (button, field, row action).
+    pub const CONTROL_HEIGHT: f32 = 32.0;
+    /// A product icon drawn inside controls and rows.
+    pub const ICON: f32 = 16.0;
+    pub const EMPTY_STATE_ICON: f32 = 24.0;
     pub const WINDOW_HEADER: f32 = 41.0;
+    pub const WINDOW_HEADER_COMPACT: f32 = 48.0;
     pub const PANE_HEADER: f32 = 38.0;
-    pub const READING_MAX: f32 = 760.0;
-    pub const READING_INSET: f32 = 24.0;
-    pub const COMPACT_INSET: f32 = 16.0;
+    pub const CARD_GAP: f32 = 6.0;
+    pub const READING: f32 = 780.0;
+    /// Compatibility spelling; not deprecated while downstream code migrates
+    /// under `-D warnings`. Both names now resolve to the Modern measure.
+    pub const READING_MAX: f32 = READING;
+    /// Horizontal inset of the reading measure: transcript text and the
+    /// composer surface share one left/right boundary.
+    pub const READING_INSET_X: f32 = 12.0;
+    pub const INSPECTOR_OVERLAY_WIDTH: f32 = 285.0;
+    pub const NAVIGATION_OVERLAY: f32 = 255.0;
+    /// User-resizable desktop drawers; the reading area absorbs window shrink.
+    pub const NAVIGATION_MIN: f32 = 180.0;
+    pub const NAVIGATION_MAX: f32 = 360.0;
+    pub const INSPECTOR_MIN: f32 = 210.0;
+    pub const INSPECTOR_MAX: f32 = 480.0;
+    pub const WORKSPACE_MIN: f32 = 320.0;
+    pub const RESIZE_HANDLE: f32 = 5.0;
+    pub const RESIZE_STEP: f32 = 10.0;
+    /// BSP boundary keyboard/accessibility step in proportional units.
+    pub const TILE_RATIO_STEP: f32 = 0.05;
+    pub const SPLIT_PANE_MIN: f32 = 360.0;
+    pub const TAB_MAX: f32 = 270.0;
+    pub const TAB_INSET_X: f32 = 9.75;
+    pub const TAB_INSET_Y: f32 = 5.25;
+    pub const TAB_GAP: f32 = 8.25;
+    pub const TAB_CLOSE_TARGET: f32 = 16.0;
+    pub const TAB_CLOSE_ICON: f32 = 11.25;
+    // Completion picker geometry: one option row and the field it sits in.
+    pub const PICKER_OPTION_GAP: f32 = 8.25;
+    pub const PICKER_OPTION_INSET_X: f32 = 9.75;
+    pub const PICKER_OPTION_INSET_Y: f32 = 8.25;
+    pub const PICKER_OPTION_MARK: f32 = 15.0;
+    /// Inset of a selectable card that is not a button or a picker row.
+    pub const SELECTABLE_CARD_INSET_X: f32 = 15.0;
+    pub const SELECTABLE_CARD_INSET_Y: f32 = 10.5;
+    pub const SEGMENTED_INSET_X: f32 = 7.5;
+    pub const SEGMENTED_INSET_Y: f32 = 4.5;
+    pub const SEGMENTED_GAP: f32 = 6.0;
+    pub const STATUS_DOT: f32 = 6.0;
+    pub const TAB_STATUS_DOT: f32 = 5.25;
+    pub const COMPOSER_ACTION: f32 = 30.0;
+    pub const COMPOSER_ACTION_ICON: f32 = 15.0;
+    pub const STOP_ICON: f32 = 13.5;
+    pub const COMPOSER_TEXTAREA: f32 = 66.0;
+    /// Content-driven native textarea ceiling, further limited by pane height.
+    pub const COMPOSER_TEXTAREA_MAX: f32 = 240.0;
+    /// Compact pending media tile; the tray adds its own focus/scroll inset.
+    pub const COMPOSER_ATTACHMENT_TILE: f32 = 64.0;
+    /// Sent transcript media: fixed square preview, wrapped by its message.
+    pub const TRANSCRIPT_MEDIA_TILE: f32 = 64.0;
+    // Safety budget for real, arbitrarily long backend failures (not a
+    // screenshot-specific fixed height). Text remains readable by scrolling.
+    pub const COMPOSER_INSET_TOP: f32 = 13.5;
+    pub const COMPOSER_INSET_X: f32 = 15.0;
+    pub const COMPOSER_INSET_BOTTOM: f32 = 7.5;
+    /// Native NSTextView has symmetric y insets. A retained NSH wrapper
+    /// supplies only this difference, keeping the total textarea budget.
+    pub const COMPOSER_NATIVE_TOP: f32 = COMPOSER_INSET_TOP - COMPOSER_INSET_BOTTOM;
+    /// The composer surface sits on the reading measure's inset, so the
+    /// messages above it keep the same left/right boundary.
+    pub const COMPOSER_WRAP_INSET_X: f32 = READING_INSET_X;
+    pub const COMPOSER_WRAP_INSET_TOP: f32 = 10.5;
+    pub const COMPOSER_WRAP_INSET_BOTTOM: f32 = 8.25;
+    pub const COMPOSER_TOOLBAR_GAP: f32 = 4.5;
+    pub const COMPOSER_TOOLBAR_INSET_TOP: f32 = 4.5;
+    pub const COMPOSER_TOOLBAR_INSET_X: f32 = 6.75;
+    pub const COMPOSER_TOOLBAR_INSET_BOTTOM: f32 = 6.75;
+    pub const USER_MESSAGE_INSET_X: f32 = 16.5;
+    pub const USER_MESSAGE_INSET_Y: f32 = 8.0;
+    pub const USER_MESSAGE_METADATA_HEIGHT: f32 = 24.0;
+    pub const USER_MESSAGE_METADATA_GAP: f32 = 4.5;
+    pub const WORKSPACE_ROW_MIN: f32 = 34.5;
+    pub const WORKSPACE_INDENT: f32 = 23.25;
+    pub const SELECTED_MARK: f32 = 2.0;
+    pub const SIDEBAR_HEADING_INSET_LEFT: f32 = 15.75;
+    pub const SIDEBAR_HEADING_INSET_RIGHT: f32 = 8.25;
+    pub const TITLE_ACTION_GAP: f32 = 2.25;
+    pub const TITLE_ACTION_INSET: f32 = 12.75;
+    // Page-local geometry from the Modern CSS. Consumers choose the relevant
+    // named role instead of adding another raw rem/point value in a feature.
+    pub const BRAND_INSET_X: f32 = 17.25;
+    pub const BREADCRUMB_INSET_LEFT: f32 = 9.0;
+    pub const BREADCRUMB_GAP: f32 = 8.25;
+    pub const PROJECT_LIST_INSET_X: f32 = 8.25;
+    pub const SIDEBAR_ROW_INSET_X: f32 = 8.25;
+    pub const SIDEBAR_ROW_INSET_Y: f32 = 6.75;
+    pub const SIDEBAR_ROW_GAP: f32 = 8.25;
+    pub const DISCLOSURE_ICON: f32 = 13.5;
+    pub const SIDEBAR_FOOTER_INSET_Y: f32 = 7.5;
+    pub const SIDEBAR_FOOTER_INSET_X: f32 = 8.25;
+    pub const SIDEBAR_FOOTER_BUTTON_INSET_X: f32 = 1.5;
+    pub const SIDEBAR_FOOTER_GAP: f32 = 10.5;
+    pub const TABS_GAP: f32 = 2.25;
+    pub const READING_HEADING_GAP: f32 = 30.0;
+    pub const READING_H1_AFTER: f32 = 13.5;
+    pub const READING_H2_AFTER: f32 = 12.75;
+    pub const READING_H2_MARK_WIDTH: f32 = 3.0;
+    pub const READING_H2_MARK_HEIGHT: f32 = 15.105;
+    pub const READING_H2_MARK_RADIUS: f32 = 2.0;
+    pub const READING_H2_MARK_GAP: f32 = 8.25;
+    pub const READING_QUOTE_MARGIN: f32 = 21.0;
+    pub const READING_QUOTE_INSET_Y: f32 = 2.25;
+    pub const READING_QUOTE_INSET_X: f32 = 15.0;
+    pub const READING_H3_AFTER: f32 = 9.0;
+    pub const TOOL_ROW_INSET_X: f32 = 7.5;
+    pub const TOOL_ROW_INSET_Y: f32 = 6.3;
+    pub const TOOL_ROW_GAP: f32 = 8.25;
+    pub const TOOL_ICON: f32 = 13.5;
+    /// Reserves a stable trailing elapsed-time column (including minute values).
+    pub const TOOL_DURATION_MIN: f32 = 54.0;
+    pub const ACTIVITY_ICON: f32 = 15.0;
+    pub const TOOL_ROW_MIN: f32 = 31.0;
+    pub const AGENT_STEP_ICON: f32 = 13.5;
+    pub const SETTINGS_MODE_PREVIEW: f32 = 69.0;
+    pub const COMPOSER_POPUP_MAX: f32 = 225.0;
+    pub const COMPOSER_POPUP_MAX_HEIGHT: f32 = 240.0;
+    pub const COMPOSER_POPUP_HEIGHT_FRACTION: f32 = 0.34;
+    pub const COMPOSER_POPUP_VIEWPORT_INSET: f32 = 22.5;
+    pub const COMPOSER_THINKING_POPUP: f32 = 165.0;
+    pub const COMPOSER_POPUP_INSET: f32 = 5.25;
+    pub const PICKER_SEARCH_MARGIN_X: f32 = 2.25;
+    pub const PICKER_SEARCH_MARGIN_TOP: f32 = 2.25;
+    pub const PICKER_SEARCH_MARGIN_BOTTOM: f32 = 3.75;
+    pub const PICKER_SEARCH_INSET_X: f32 = 9.0;
+    pub const PICKER_SEARCH_INSET_Y: f32 = 8.25;
+    pub const PICKER_SEARCH_GAP: f32 = 7.5;
+    pub const PICKER_SEARCH_ICON: f32 = 14.25;
+    pub const PICKER_HINT_MARGIN_TOP: f32 = 3.0;
+    pub const PICKER_HINT_INSET_TOP: f32 = 6.75;
+    pub const PICKER_HINT_INSET_X: f32 = 9.75;
+    pub const PICKER_HINT_INSET_BOTTOM: f32 = 3.0;
+    pub const PICKER_GROUP_INSET_TOP: f32 = 8.25;
+    pub const PICKER_GROUP_INSET_X: f32 = 9.75;
+    pub const PICKER_GROUP_INSET_BOTTOM: f32 = 3.0;
+    pub const COMPLETION_BOTTOM: f32 = 9.75;
+    pub const COMPLETION_OPTION_INSET: f32 = 9.0;
+    pub const COMPLETION_OPTION_GAP: f32 = 9.0;
+    pub const QUEUE_MAX: f32 = 150.0;
+    pub const QUEUE_INSET_TOP: f32 = 2.25;
+    pub const QUEUE_INSET_X: f32 = 9.0;
+    pub const QUEUE_INSET_BOTTOM: f32 = 8.25;
+    pub const COMPOSER_PICKER_MAX: f32 = 165.0;
+    pub const COMPOSER_PICKER_INSET_X: f32 = 6.75;
+    pub const COMPOSER_PICKER_INSET_Y: f32 = 5.25;
+    pub const COMPOSER_PICKER_GAP: f32 = 5.25;
+    pub const COMPOSER_PICKER_ICON: f32 = 12.0;
+    pub const COMPOSER_HINT_INSET_TOP: f32 = 5.25;
+    pub const COMPOSER_HINT_INSET_X: f32 = 8.25;
+    pub const COMPOSER_THINKING_ICON: f32 = 14.25;
+    pub const INSPECTOR_HEADER_INSET_X: f32 = 10.5;
+    pub const SEGMENTED_GROUP_GAP: f32 = 2.25;
+    pub const SEGMENTED_ICON: f32 = 15.0;
+    pub const INSPECTOR_TOOLBAR_GAP: f32 = 4.5;
+    pub const INSPECTOR_TOOLBAR_INSET_TOP: f32 = 8.25;
+    pub const INSPECTOR_TOOLBAR_INSET_X: f32 = 10.5;
+    pub const INSPECTOR_TOOLBAR_INSET_BOTTOM: f32 = 5.25;
+    pub const FILE_TREE_INSET_X: f32 = 12.75;
+    /// Compact Files-content geometry; the inspector shell stays Modern.
+    pub const FILE_TREE_ROW_HEIGHT: f32 = 24.5;
+    pub const FILE_TREE_ROW_INSET_X: f32 = 7.0;
+    pub const FILE_TREE_ROW_RADIUS: f32 = 5.25;
+    pub const FILE_TREE_ICON: f32 = 14.0;
+    pub const FILE_TREE_DEPTH: f32 = 14.0;
+    pub const FILE_TREE_GUIDE_WIDTH: f32 = 0.5;
+    pub const FILE_ROW_INSET: f32 = 9.0;
+    pub const FILE_ROW_GAP: f32 = 7.5;
+    pub const FILE_MODE_INSET_X: f32 = 15.0;
+    pub const FILE_MODE_INSET_Y: f32 = 3.0;
+    pub const FILE_MODE_GAP: f32 = 4.5;
+    pub const FILE_SOURCE_INSET_Y: f32 = 22.5;
+    pub const FILE_SOURCE_END: f32 = 30.0;
+    pub const FILE_FOOTER_INSET_X: f32 = 18.0;
+    pub const FILE_FOOTER_INSET_Y: f32 = 9.75;
+    pub const AGENT_LIST_INSET_X: f32 = 12.75;
+    pub const AGENT_ROW_INSET_X: f32 = 9.75;
+    pub const AGENT_ROW_INSET_Y: f32 = 13.5;
+    pub const AGENT_TITLE_GAP: f32 = 5.25;
+    pub const AGENT_DETAIL_GAP: f32 = 15.0;
+    pub const AGENT_DETAIL_INSET_X: f32 = 9.75;
+    pub const AGENT_DETAIL_INSET_Y: f32 = 15.0;
+    pub const AGENT_FACT_GAP: f32 = 12.0;
+    pub const AGENT_FACT_INSET_Y: f32 = 6.0;
+    pub const AGENT_STEP_GAP: f32 = 9.75;
+    pub const AGENT_STEP_INSET_Y: f32 = 6.75;
+    pub const SETTINGS_READING: f32 = 720.0;
+    pub const SETTINGS_INSET_X: f32 = 37.5;
+    pub const SETTINGS_INSET_Y: f32 = 45.0;
+    pub const SETTINGS_INSET_DENSE_X: f32 = 22.5;
+    pub const SETTINGS_INSET_DENSE_Y: f32 = 30.0;
+    pub const SETTINGS_INSET_COMPACT_X: f32 = 18.0;
+    pub const SETTINGS_INSET_COMPACT_Y: f32 = 22.5;
+    pub const SETTINGS_NAV_INSET_X: f32 = 10.5;
+    pub const SETTINGS_NAV_INSET_Y: f32 = 7.5;
+    pub const SETTINGS_NAV_ROW_INSET_X: f32 = 16.5;
+    pub const SETTINGS_NAV_ROW_INSET_Y: f32 = 11.25;
+    pub const SETTINGS_NAV_ROW_GAP: f32 = 3.75;
+    pub const SETTINGS_SEARCH_MARGIN_TOP: f32 = 5.25;
+    pub const SETTINGS_SEARCH_MARGIN_X: f32 = 13.5;
+    pub const SETTINGS_SEARCH_MARGIN_BOTTOM: f32 = 7.5;
+    pub const SETTINGS_SEARCH_INSET: f32 = 9.0;
+    pub const SETTINGS_SEARCH_GAP: f32 = 7.5;
+    pub const SETTINGS_GROUP_GAP: f32 = 37.5;
+    pub const SETTINGS_SECTION_GAP: f32 = 15.0;
+    pub const SETTINGS_PARAGRAPH_GAP: f32 = 30.0;
+    pub const SETTINGS_ROW_INSET_Y: f32 = 15.0;
+    pub const SETTINGS_ROW_GAP: f32 = 22.5;
+    pub const SETTINGS_FONT_ROW_INSET_Y: f32 = 18.0;
+    pub const SETTINGS_FONT_SELECT: f32 = 195.0;
+    pub const SETTINGS_FONT_SELECT_INSET_Y: f32 = 8.25;
+    pub const SETTINGS_FONT_SELECT_INSET_X: f32 = 11.25;
+    pub const SETTINGS_RESET_INSET_TOP: f32 = 18.0;
     pub const NAVIGATION: f32 = 240.0;
-    pub const MAIN_MIN: f32 = 480.0;
-    pub const AUXILIARY_MIN: f32 = 280.0;
-    pub const COMPOSER_MIN: f32 = 104.0;
-    pub const COMPOSER_SHORT_MIN: f32 = 64.0;
     /// A readable native line plus the textarea's vertical inset. Long content
     /// remains scrollable rather than collapsing the input to zero height.
     pub const COMPOSER_LINE_MIN: f32 = super::typography::BODY.line_height + super::space::SM * 2.0;
-    pub const PERMISSION_MAX: f32 = 246.0;
-    /// Virtual list estimates are not fixed row heights or frame measurements.
-    pub const NAVIGATION_ROW_ESTIMATE: f32 = 70.0;
-    pub const TRANSCRIPT_ROW_ESTIMATE: f32 = 160.0;
-    pub const PERMISSION_ROW_ESTIMATE: f32 = 210.0;
     pub const USER_MESSAGE_FRACTION: f32 = 0.84;
-    pub const COMPACT_USER_MESSAGE_FRACTION: f32 = 0.92;
+
+    /// Preview `clamp(12rem, 12.7vw, 17.5rem)` at the 15-point root;
+    /// the dense media query is inclusive. Unknown widths use its safe value.
+    pub fn navigation_width(window_width: f32) -> f32 {
+        if window_width > super::breakpoint::DENSE {
+            (window_width * 0.127).clamp(180.0, 262.5)
+        } else {
+            195.0
+        }
+    }
+
+    /// Preview `clamp(14rem, 16.4vw, 21rem)`, overridden at <=1250.
+    pub fn inspector_width(window_width: f32) -> f32 {
+        if window_width > super::breakpoint::DENSE {
+            (window_width * 0.164).clamp(210.0, 315.0)
+        } else {
+            225.0
+        }
+    }
+
+    /// Preview `clamp(1rem, 1.5vw, 1.9rem)`, overridden at <=1250.
+    pub fn pane_inset(window_width: f32) -> f32 {
+        if window_width > super::breakpoint::DENSE {
+            (window_width * 0.015).clamp(15.0, 28.5)
+        } else {
+            15.0
+        }
+    }
 }
 
 pub mod breakpoint {
+    pub const COMPACT: f32 = 560.0;
+    pub const INSPECTOR_OVERLAY: f32 = 1080.0;
+    pub const DENSE: f32 = 1250.0;
+    // Legacy layout callers keep compiling without deprecation warnings until
+    // the integration wave switches them to the four Modern breakpoints.
     pub const MEDIUM: f32 = 600.0;
-    pub const EXPANDED: f32 = 900.0;
-    pub const WIDE: f32 = 1200.0;
     pub const SHORT_HEIGHT: f32 = 600.0;
 }
 
 pub mod state {
     pub const DISABLED_OPACITY: f32 = 0.45;
+    pub const TAB_CLOSE_OPACITY: f32 = 0.6;
+    pub const SEND_PRESSED_BRIGHTNESS: f32 = 0.94;
 }
+
+#[cfg(test)]
+mod tests;

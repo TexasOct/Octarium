@@ -1,0 +1,473 @@
+use std::collections::HashMap;
+
+use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, element::Root};
+
+use super::*;
+
+#[component]
+fn CompositionPolicyFixture() -> impl IntoElement {
+    let composing = signal(false);
+    provide_context(CompositionVisualPolicy(computed(move || composing.get())));
+    let opacity = disabled_opacity();
+    view()
+        .child(text(move || format!("opacity:{}", opacity())))
+        .child(
+            nsh_base::button()
+                .accessibility_label("Start composition")
+                .on_press(move || composing.set(true)),
+        )
+}
+
+#[test]
+fn composition_policy_keeps_surroundings_readable_and_restores_disabled_opacity() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(600.0), Points(400.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<CompositionPolicyFixture>(|| ()));
+    let mut target = None;
+    let mut initial = false;
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::Text { text, .. } => initial |= text.text == "opacity:0.45",
+            MountItem::ViewProps { id, props }
+                if props.accessibility.label.as_deref() == Some("Start composition") =>
+            {
+                target = Some(id)
+            }
+            _ => {}
+        }
+    }
+    assert!(initial);
+    assert!(core.component_event(
+        target.unwrap(),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    assert!(
+        core.commit()
+            .unwrap()
+            .items
+            .into_iter()
+            .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == "opacity:1"))
+    );
+}
+
+#[component]
+fn StateFixture() -> impl IntoElement {
+    view()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .child(tab().selected(true).accessibility_label("Selected tab"))
+        .child(tab().accessibility_label("Idle tab"))
+        .child(files_tree_row().label("Idle file").child(text("file.rs")))
+        .child(
+            files_tree_row()
+                .accessibility_state(nsh_core::AccessibilityState {
+                    selected: true,
+                    ..Default::default()
+                })
+                .label("Selected file")
+                .child(text("active.rs")),
+        )
+        .child(
+            files_tree_row()
+                .disabled(true)
+                .label("Disabled file")
+                .child(text("blocked.rs")),
+        )
+        .child(
+            segmented_option("files")
+                .selected(true)
+                .accessibility_label("Selected segment"),
+        )
+        .child(segmented_option("files").accessibility_label("Idle segment"))
+        .child(
+            picker_option()
+                .checked(Some(true))
+                .role(Some(AccessibilityRole::MenuItemRadio))
+                .accessibility_label("Checked picker")
+                .child(text("Model")),
+        )
+        .child(
+            picker_option()
+                .accessibility_label("Idle picker")
+                .child(text("Action")),
+        )
+        .child(
+            picker_option()
+                .disabled(true)
+                .accessibility_label("Disabled picker")
+                .child(text("Unavailable")),
+        )
+        .child(
+            selectable_card()
+                .selected(true)
+                .accessibility_label("Selected card")
+                .child(text("Light")),
+        )
+        .child(
+            selectable_card()
+                .disabled(true)
+                .accessibility_label("Disabled card")
+                .child(text("Dark")),
+        )
+        .child(tab_close().accessibility_label("Close tab"))
+        .child(send_action().accessibility_label("Send"))
+        .child(
+            disclosure_action("sidebar")
+                .optional_label(Some("Disclosure".into()))
+                .accessibility_state(nsh_core::AccessibilityState {
+                    expanded: Some(true),
+                    ..Default::default()
+                }),
+        )
+}
+#[test]
+fn resolved_combined_states_keep_preview_surfaces_and_one_disclosure_host() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<StateFixture>(|| ()));
+    let mut labels = HashMap::<String, NodeId>::new();
+    let mut styles = HashMap::<NodeId, ViewStyle>::new();
+    let mut expanded = Vec::new();
+    {
+        let mut collect = |batch: nsh_core::MountBatch| {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewProps { id, props } => {
+                        if props.accessibility.state.expanded == Some(true) {
+                            expanded.push((id, props.accessibility.role, props.focusable));
+                        }
+                        if let Some(label) = props.accessibility.label {
+                            labels.insert(label.to_string(), id);
+                        }
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        styles.insert(id, *style);
+                    }
+                    _ => {}
+                }
+            }
+        };
+        collect(core.commit().unwrap());
+    }
+    assert_eq!(expanded.len(), 1);
+    assert_eq!(expanded[0].1, AccessibilityRole::Button);
+    assert_eq!(expanded[0].2, Some(true));
+    assert_eq!(
+        styles[&labels["Close tab"]].border_radius,
+        Points(shape::TAB_CLOSE)
+    );
+    assert_eq!(
+        styles[&labels["Idle segment"]].border_radius,
+        Points(shape::SEGMENTED)
+    );
+    let selected = styles[&labels["Selected tab"]].background_color;
+    let send = styles[&labels["Send"]].background_color;
+    assert_ne!(selected, nsh_core::Color::TRANSPARENT);
+    for label in [
+        "Selected tab",
+        "Idle tab",
+        "Selected segment",
+        "Idle segment",
+        "Send",
+    ] {
+        core.set_states(labels[label], nsh_core::tailwind::state::HOVERED);
+    }
+    for item in core.commit().unwrap().items {
+        if let MountItem::ViewStyle { id, style } = item {
+            styles.insert(id, *style);
+        }
+    }
+    for label in ["Selected tab", "Selected segment"] {
+        assert_eq!(styles[&labels[label]].background_color, selected);
+    }
+    for label in ["Idle tab", "Idle segment"] {
+        assert_eq!(
+            styles[&labels[label]].background_color,
+            nsh_core::Color::TRANSPARENT
+        );
+    }
+    assert_ne!(styles[&labels["Send"]].background_color, send);
+    core.set_states(labels["Idle tab"], nsh_core::tailwind::state::FOCUSED);
+    for item in core.commit().unwrap().items {
+        if let MountItem::ViewStyle { id, style } = item {
+            styles.insert(id, *style);
+        }
+    }
+    assert!(styles[&labels["Idle tab"]].outline.is_visible());
+}
+
+#[test]
+fn files_content_geometry_and_combined_states_preserve_selection_focus_and_disabled() {
+    use nsh_core::tailwind::state::{FOCUSED, HOVERED, PRESSED};
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(800.0), Points(700.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.mount_root(&Root::new::<StateFixture>(|| ()));
+    let mut labels = HashMap::new();
+    let mut styles = HashMap::new();
+    let mut frames = HashMap::new();
+    let mut type_checked = false;
+    core.set_environment(nsh_core::element::Environment {
+        pixel_ratio: 2.0,
+        ..Default::default()
+    });
+    for item in core.commit().unwrap().items {
+        match item {
+            MountItem::ViewProps { id, props } => {
+                if let Some(label) = props.accessibility.label {
+                    labels.insert(label.to_string(), id);
+                }
+            }
+            MountItem::ViewStyle { id, style } => {
+                styles.insert(id, *style);
+            }
+            MountItem::Frame { id, frame } => {
+                frames.insert(id, frame);
+            }
+            MountItem::Text { text, .. } if text.text == "file.rs" => {
+                assert_eq!(
+                    text.spans[0].style.font_size,
+                    Points(typography::FILE_TREE_LABEL.size)
+                );
+                assert_eq!(
+                    text.spans[0].style.font_family,
+                    Some(nsh_core::FontFamily::new(typography::FILE_TREE_FAMILY))
+                );
+                type_checked = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(type_checked);
+    for label in ["Idle file", "Selected file", "Disabled file"] {
+        assert_eq!(
+            frames[&labels[label]].size.height,
+            Points(dimension::FILE_TREE_ROW_HEIGHT)
+        );
+        assert_eq!(
+            styles[&labels[label]].border_radius,
+            Points(dimension::FILE_TREE_ROW_RADIUS)
+        );
+    }
+    let selected = styles[&labels["Selected file"]].background_color;
+    assert_ne!(selected, nsh_core::Color::TRANSPARENT);
+    for states in [HOVERED, HOVERED | PRESSED, HOVERED | PRESSED | FOCUSED] {
+        for label in ["Idle file", "Selected file", "Disabled file"] {
+            core.set_states(labels[label], states);
+        }
+        for item in core.commit().unwrap().items {
+            if let MountItem::ViewStyle { id, style } = item {
+                styles.insert(id, *style);
+            }
+        }
+        assert_eq!(styles[&labels["Selected file"]].background_color, selected);
+        assert!(styles[&labels["Disabled file"]].opacity < 1.0);
+        if states & FOCUSED != 0 {
+            assert!(styles[&labels["Selected file"]].outline.is_visible());
+        }
+    }
+}
+
+#[test]
+fn picker_and_card_recipes_resolve_real_combined_states_on_one_host() {
+    use nsh_core::tailwind::state::{FOCUSED, HOVERED, PRESSED};
+    for dark in [false, true] {
+        let size = nsh_core::Size::new(Points(800.0), Points(900.0));
+        let mut core = Core::new(ApproxTextEngine, size);
+        core.set_environment(nsh_core::element::Environment {
+            dark,
+            window: size,
+            ..Default::default()
+        });
+        core.set_appearance(if dark {
+            nsh_core::platform::Appearance::Dark
+        } else {
+            nsh_core::platform::Appearance::Light
+        });
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<StateFixture>(|| ()));
+        let mut labels = HashMap::new();
+        let mut styles = HashMap::new();
+        let mut roles = HashMap::new();
+        for item in core.commit().unwrap().items {
+            match item {
+                MountItem::ViewProps { id, props } => {
+                    if let Some(label) = props.accessibility.label {
+                        roles.insert(id, props.accessibility.role);
+                        labels.insert(label.to_string(), id);
+                    }
+                }
+                MountItem::ViewStyle { id, style } => {
+                    styles.insert(id, *style);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            roles[&labels["Checked picker"]],
+            AccessibilityRole::MenuItemRadio
+        );
+        assert_eq!(roles[&labels["Selected card"]], AccessibilityRole::Button);
+        let palette = |role| {
+            let pair = crate::design::color(role);
+            nsh_core::color::rgb(if dark { pair.dark } else { pair.light }).to_packed()
+        };
+        assert_eq!(
+            styles[&labels["Checked picker"]].background_color,
+            palette(ColorRole::Hover)
+        );
+        assert_eq!(
+            styles[&labels["Idle picker"]].background_color,
+            nsh_core::Color::TRANSPARENT
+        );
+        for (states, fill) in [
+            (HOVERED, ColorRole::Hover),
+            (HOVERED | PRESSED, ColorRole::Raised),
+            (FOCUSED, ColorRole::Raised),
+            (HOVERED | PRESSED | FOCUSED, ColorRole::Raised),
+        ] {
+            for label in [
+                "Checked picker",
+                "Idle picker",
+                "Disabled picker",
+                "Selected card",
+                "Disabled card",
+            ] {
+                core.set_states(labels[label], states);
+            }
+            for item in core.commit().unwrap().items {
+                if let MountItem::ViewStyle { id, style } = item {
+                    styles.insert(id, *style);
+                }
+            }
+            for label in ["Disabled picker", "Disabled card"] {
+                assert!(styles[&labels[label]].opacity < 1.0);
+            }
+            assert_eq!(
+                styles[&labels["Disabled picker"]].background_color,
+                nsh_core::Color::TRANSPARENT
+            );
+            assert!(!styles[&labels["Disabled picker"]].outline.is_visible());
+            assert_ne!(
+                styles[&labels["Selected card"]].background_color,
+                nsh_core::Color::TRANSPARENT
+            );
+            for label in ["Checked picker", "Idle picker"] {
+                assert!(!styles[&labels[label]].outline.is_visible());
+                assert_ne!(
+                    styles[&labels[label]].background_color,
+                    nsh_core::Color::TRANSPARENT
+                );
+                assert_eq!(styles[&labels[label]].background_color, palette(fill));
+            }
+            if states & FOCUSED != 0 {
+                assert!(styles[&labels["Selected card"]].outline.is_visible());
+            }
+        }
+    }
+}
+
+#[test]
+fn status_kinds_map_only_to_real_semantic_roles() {
+    assert_eq!(status_role(StatusDot::Running), ColorRole::Accent);
+    assert_eq!(status_role(StatusDot::Idle), ColorRole::Quiet);
+    assert_eq!(status_role(StatusDot::Danger), ColorRole::Danger);
+    assert_ne!(StatusDot::Running, StatusDot::Idle);
+}
+
+#[test]
+fn every_new_recipe_has_the_published_additive_signature() {
+    let _: fn() -> nsh_base::ButtonElement = tab;
+    let _: fn() -> nsh_base::ButtonElement = tab_close;
+    let _: fn(&str) -> nsh_base::ButtonElement = segmented_option;
+    let _: fn(StatusDot) -> View = status_dot;
+    let _: fn() -> nsh_base::ButtonElement = send_action;
+    let _: fn() -> nsh_base::ButtonElement = stop_action;
+    let _: fn(&str) -> Svg = icon;
+    let _: fn(&str) -> nsh_base::ButtonElement = icon_action;
+    let _: fn(&str) -> nsh_base::ButtonElement = label_action;
+    let _: fn() -> nsh_base::MenuItemElement = picker_option;
+    let _: fn() -> nsh_base::ButtonElement = selectable_card;
+    let _: fn(&str, &str, &str) -> View = empty_state;
+    let _: fn() -> View = row;
+    let _: fn() -> View = files_tree_row;
+    let _: fn(usize) -> View = files_tree_guides;
+    let _: fn() -> View = action;
+
+    // NSH text bindings need an entered reactive owner even when merely
+    // constructing declarations. No window, model or backend is started.
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = nsh_core::element::reactive::create_root(|| {
+        let _ = view().modern_card().into_element();
+        let _ = view().modern_overlay_card().into_element();
+        let _ = tab().into_element();
+        let _ = tab_close().into_element();
+        let _ = segmented_option("files").into_element();
+        let _ = status_dot(StatusDot::Running).into_element();
+        let _ = send_action().into_element();
+        let _ = stop_action().into_element();
+        let _ = sidebar_heading_text(String::from("caller-owned copy")).into_element();
+        let _ = kbd(SharedString::from("caller-owned binding")).into_element();
+    });
+    owner.dispose();
+}
+
+#[test]
+fn card_recipes_use_one_surface_border_and_silhouette() {
+    assert_eq!(
+        StyleRefinement::default().modern_card(),
+        StyleRefinement::default()
+            .min_w(px(0.0))
+            .bg(color(ColorRole::Pane))
+            .border(px(dimension::BORDER))
+            .border_color(color(ColorRole::Border))
+            .rounded(px(shape::CARD))
+            .overflow_hidden()
+    );
+    assert_eq!(
+        StyleRefinement::default().modern_overlay_card(),
+        StyleRefinement::default()
+            .min_w(px(0.0))
+            .bg(color(ColorRole::Inset))
+            .border(px(dimension::BORDER))
+            .border_color(color(ColorRole::InputBorder))
+            .rounded(px(shape::CARD))
+    );
+}
+
+#[test]
+fn focus_feedback_is_an_outline_not_a_layout_changing_border() {
+    assert_eq!(
+        focus_ring(StyleRefinement::default()),
+        StyleRefinement::default()
+            .outline(px(dimension::FOCUS_RING))
+            .outline_color(color(ColorRole::Focus))
+            .outline_offset(px(dimension::FOCUS_RING))
+    );
+}
+
+#[test]
+fn adapter_preserves_preview_colors_without_a_second_palette() {
+    for role in [
+        ColorRole::SuccessSurface,
+        ColorRole::DangerSurface,
+        ColorRole::Overlay,
+        ColorRole::WindowEdge,
+        ColorRole::Composer,
+        ColorRole::UserMessage,
+    ] {
+        let pair = crate::design::color(role);
+        assert_eq!(color(role), AdaptiveColor::rgb(pair.light, pair.dark));
+    }
+}

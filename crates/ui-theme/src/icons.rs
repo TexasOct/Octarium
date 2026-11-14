@@ -53,6 +53,7 @@ pub const DRAWINGS: &[(&str, &[u8])] = drawings![
     "chevron-up",
     "chevrons-up-down",
     "circle-check",
+    "circle-gauge",
     "circle-minus",
     "circle-x",
     "clock",
@@ -72,17 +73,20 @@ pub const DRAWINGS: &[(&str, &[u8])] = drawings![
     "folder-open",
     "git-branch",
     "globe",
+    "image",
     "import",
     "inbox",
     "info",
     "inspector",
     "layout-dashboard",
+    "list",
     "loader",
     "loader-circle",
     "maximize",
     "message-square",
     "minimize",
     "minus",
+    "moon",
     "palette",
     "panel-bottom",
     "panel-bottom-open",
@@ -109,6 +113,7 @@ pub const DRAWINGS: &[(&str, &[u8])] = drawings![
     "square-terminal",
     "star",
     "star-fill",
+    "sun",
     "terminal",
     "trash",
     "triangle-alert",
@@ -118,6 +123,7 @@ pub const DRAWINGS: &[(&str, &[u8])] = drawings![
     "window-maximize",
     "window-minimize",
     "window-restore",
+    "wrench",
 ];
 
 /// The family drawing for the asset path Kit asks for, if this family owns it.
@@ -156,6 +162,21 @@ mod tests {
         assert!(drawing("plus.svg").is_none());
         assert!(drawing("icons/plus.png").is_none());
         assert!(drawing("other/plus.svg").is_none());
+    }
+
+    #[test]
+    fn modern_foundation_icons_are_registered_and_close_is_reused() {
+        for name in [
+            "sun",
+            "moon",
+            "list",
+            "circle-gauge",
+            "image",
+            "close",
+            "wrench",
+        ] {
+            assert!(drawing(&format!("icons/{name}.svg")).is_some(), "{name}");
+        }
     }
 
     #[test]
