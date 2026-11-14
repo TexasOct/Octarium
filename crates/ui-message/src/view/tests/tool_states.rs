@@ -1,0 +1,528 @@
+//! Typed tool-state controls and the actual shared session/child renderer.
+use std::time::Duration;
+
+use nsh_core::{
+    ApproxTextEngine, Core, Keyframes, MountItem, NodeId, Points, ViewStyle, element::Root,
+};
+
+use super::*;
+use crate::{domain::ActivityState, locale, rows::ActivityVisual};
+
+fn tool(state: ActivityState) -> TranscriptRow {
+    let mut tool = row(2100, 1, "tool payload");
+    tool.presentation = RowPresentation::Inset;
+    tool.activity_visual = ActivityVisual::Tool;
+    tool.disclosure = true;
+    tool.title = "producer tool".into();
+    tool.summary = "actual command".into();
+    tool.activity_state = Some(state);
+    tool.status = SessionLocale::new(Default::default()).text(locale::activity_state(state));
+    tool.error = state == ActivityState::Failed;
+    tool.execution_duration = Some(Duration::from_millis(2300));
+    tool
+}
+
+#[test]
+fn terminal_tool_text_and_outcome_never_parse_localized_labels() {
+    use ActivityState::*;
+    for (state, icon, role) in [
+        (Succeeded, Some("circle-check"), ColorRole::Success),
+        (Failed, Some("circle-x"), ColorRole::Danger),
+        (Cancelled, Some("ban"), ColorRole::Muted),
+        (Interrupted, Some("circle-minus"), ColorRole::Warning),
+        (Queued, None, ColorRole::Quiet),
+        (Running, None, ColorRole::Quiet),
+        (WaitingForInput, None, ColorRole::Quiet),
+    ] {
+        let mut tool = tool(state);
+        tool.title = "completed Running 等待 failed".into();
+        let outcome = header::activity::outcome(&tool);
+        assert_eq!(outcome.map(|(name, _)| name), icon);
+        if icon.is_some() {
+            assert_eq!(outcome.unwrap().1, role);
+        }
+        assert_eq!(
+            header::activity::visible_status(&tool).is_empty(),
+            state == Succeeded
+        );
+        assert!(header::accessible_facts(&tool).contains(&tool.status));
+        assert!(header::accessible_facts(&tool).ends_with("2.3s"));
+    }
+    let mut unknown = tool(Succeeded);
+    unknown.activity_state = None;
+    assert_eq!(header::activity::outcome(&unknown), None);
+    unknown.error = true;
+    assert_eq!(
+        header::activity::outcome(&unknown),
+        Some(("circle-x", ColorRole::Danger))
+    );
+    assert!(!header::activity::visible_status(&unknown).is_empty());
+}
+
+#[component]
+fn ToolChain() -> impl IntoElement {
+    let mut group = tool(ActivityState::Running);
+    group.activity_visual = ActivityVisual::Group;
+    group.group = true;
+    group.sections.clear();
+    group.title = "tool chain".into();
+    group.summary.clear();
+    group.status = "1 operation".into();
+    group.activity_status = "Running".into();
+    group.execution_duration = None;
+    group.children = vec![tool(ActivityState::Running)];
+    // Keep the group's synthetic header distinct from its canonical child.
+    group.id = row(2100, 2, "").id;
+    let source = signal(group);
+    let visible = signal(true);
+    let current = computed(move || vec![source.get()]);
+    let disclosures = signal(HashMap::from([(source.get_untracked().id, true)]));
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("settle tools".into()))
+                .on_press(move || {
+                    source.update(|group| {
+                        group.activity_state = Some(ActivityState::Succeeded);
+                        group.activity_status = "Completed".into();
+                        group.children[0].activity_state = Some(ActivityState::Succeeded);
+                        group.children[0].status = "Completed".into();
+                    });
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("run tools".into()))
+                .on_press(move || {
+                    source.update(|group| {
+                        group.activity_state = Some(ActivityState::Running);
+                        group.activity_status = "Running".into();
+                        group.children[0].activity_state = Some(ActivityState::Running);
+                        group.children[0].status = "Running".into();
+                    });
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("queue tools".into()))
+                .on_press(move || {
+                    source.update(|group| {
+                        group.activity_state = Some(ActivityState::Queued);
+                        group.activity_status = "Queued".into();
+                        group.children[0].activity_state = Some(ActivityState::WaitingForInput);
+                        group.children[0].status = "Waiting for input".into();
+                    });
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("remove tools".into()))
+                .on_press(move || visible.set(false)),
+        )
+        .child(when(
+            move || visible.get(),
+            move || {
+                message_row(
+                    source.read_only(),
+                    disclosures,
+                    current,
+                    RowStyle::Child,
+                    copy.read_only(),
+                )
+            },
+        ))
+}
+
+#[derive(Default)]
+struct Mounted {
+    styles: HashMap<NodeId, ViewStyle>,
+    stroke_colors: HashMap<NodeId, nsh_core::Color>,
+    frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
+    parents: HashMap<NodeId, NodeId>,
+    labels: HashMap<String, NodeId>,
+    texts: HashMap<NodeId, String>,
+    text_colors: HashMap<NodeId, nsh_core::Color>,
+}
+impl Mounted {
+    fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::ViewStyle { id, style } => {
+                        self.styles.insert(id, *style);
+                    }
+                    MountItem::Frame { id, frame } => {
+                        self.frames.insert(id, frame);
+                    }
+                    MountItem::Insert { parent, child, .. } => {
+                        self.parents.insert(child, parent);
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = props.accessibility.label {
+                            self.labels.insert(label.to_string(), id);
+                        }
+                    }
+                    MountItem::AccessibilityLabel {
+                        id,
+                        label: Some(label),
+                    } => {
+                        self.labels.retain(|_, node| *node != id);
+                        self.labels.insert(label.to_string(), id);
+                    }
+                    MountItem::Canvas { id, drawing } => {
+                        for op in &drawing.ops {
+                            if let nsh_core::canvas::CanvasOp::StrokeStyle(
+                                nsh_core::canvas::Paint::Color(color),
+                            ) = op
+                            {
+                                self.stroke_colors.insert(id, *color);
+                            }
+                        }
+                    }
+                    MountItem::Text { id, text, .. } => {
+                        if let Some(span) = text.spans.first() {
+                            self.text_colors.insert(id, span.style.color);
+                        }
+                        self.texts.insert(id, text.text.to_string());
+                    }
+                    MountItem::Delete { id } => {
+                        self.styles.remove(&id);
+                        self.stroke_colors.remove(&id);
+                        self.frames.remove(&id);
+                        self.parents.remove(&id);
+                        self.texts.remove(&id);
+                        self.text_colors.remove(&id);
+                        self.labels.retain(|_, node| *node != id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn animations(&self, key: Keyframes) -> usize {
+        self.styles
+            .values()
+            .filter(|s| s.animation.as_ref().is_some_and(|a| a.keyframes == key))
+            .count()
+    }
+    fn origin(&self, mut id: NodeId) -> (f32, f32) {
+        let mut origin = (0.0, 0.0);
+        while let Some(frame) = self.frames.get(&id) {
+            origin.0 += frame.origin.x.0;
+            origin.1 += frame.origin.y.0;
+            let Some(parent) = self.parents.get(&id) else {
+                break;
+            };
+            id = *parent;
+        }
+        origin
+    }
+}
+
+#[test]
+fn mounted_group_and_child_animate_only_running_respect_live_reduce_motion_and_settle_in_order() {
+    for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(width), Points(800.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.set_content_culling(false);
+        let mut env = Environment {
+            window: nsh_core::Size::new(Points(width), Points(800.0)),
+            dark,
+            ..Default::default()
+        };
+        core.set_environment(env);
+        core.set_appearance(if dark {
+            nsh_core::platform::Appearance::Dark
+        } else {
+            nsh_core::platform::Appearance::Light
+        });
+        core.mount_root(&Root::new::<ToolChain>(|| ()));
+        let mut mounted = Mounted::default();
+        mounted.collect(&mut core);
+        assert_eq!(
+            mounted.animations(Keyframes::Spin),
+            2,
+            "group and child run"
+        );
+        assert_eq!(mounted.animations(Keyframes::Pulse), 2);
+        env.reduce_motion = true;
+        core.set_environment(env);
+        mounted.collect(&mut core);
+        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        assert_eq!(mounted.animations(Keyframes::Pulse), 0);
+        env.reduce_motion = false;
+        core.set_environment(env);
+        mounted.collect(&mut core);
+        assert_eq!(mounted.animations(Keyframes::Spin), 2);
+        let duration = *mounted
+            .texts
+            .iter()
+            .find(|(_, text)| text.as_str() == "2.3s")
+            .unwrap()
+            .0;
+        let duration_before = mounted.origin(duration);
+        core.component_event(
+            mounted.labels["settle tools"],
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        );
+        mounted.collect(&mut core);
+        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        assert_eq!(mounted.animations(Keyframes::Pulse), 0);
+        assert_eq!(
+            mounted.origin(duration),
+            duration_before,
+            "stable elapsed column"
+        );
+        assert!(
+            mounted
+                .labels
+                .keys()
+                .any(|label| label.contains("Completed") && label.contains("2.3s")),
+            "labels={:?}",
+            mounted.labels.keys().collect::<Vec<_>>()
+        );
+        assert!(mounted.labels.keys().any(
+            |label| label.contains("tool chain · 1 operation") && !label.contains("Completed")
+        ));
+        // Success is no longer permanent visible status text.
+        for (&id, text) in &mounted.texts {
+            if text == "Completed" {
+                assert_eq!(mounted.frames[&id].size.width.0, 0.0);
+            }
+        }
+        let success_pair = octarium_ui_theme::design::color(ColorRole::Success);
+        let success = if dark {
+            success_pair.dark
+        } else {
+            success_pair.light
+        };
+        let success_color = nsh_core::Color::rgba(
+            (success >> 16) as u8,
+            (success >> 8) as u8,
+            success as u8,
+            255,
+        );
+        let terminal = mounted
+            .stroke_colors
+            .iter()
+            .filter(|(_, color)| **color == success_color)
+            .map(|(&id, _)| id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            terminal.len(),
+            1,
+            "only child carries success outcome; width={width} dark={dark} expected={success_color:?} strokes={:?}",
+            mounted.stroke_colors
+        );
+        let (x, y) = mounted.origin(duration);
+        let child_outcome = terminal
+            .into_iter()
+            .max_by(|&a, &b| mounted.origin(a).1.total_cmp(&mounted.origin(b).1))
+            .unwrap();
+        assert!(
+            mounted.origin(child_outcome).0 >= x + mounted.frames[&duration].size.width.0,
+            "duration precedes outcome"
+        );
+        assert!((mounted.origin(child_outcome).1 - y).abs() < dimension::ACTIVITY_ICON);
+        core.component_event(
+            mounted.labels["queue tools"],
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        );
+        mounted.collect(&mut core);
+        assert_eq!(
+            mounted.animations(Keyframes::Spin),
+            0,
+            "Queued/Waiting never run"
+        );
+        assert_eq!(mounted.animations(Keyframes::Pulse), 0);
+        assert!(
+            mounted
+                .labels
+                .keys()
+                .any(|label| label.contains("Waiting for input"))
+        );
+        core.component_event(
+            mounted.labels["run tools"],
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        );
+        mounted.collect(&mut core);
+        assert_eq!(mounted.animations(Keyframes::Spin), 2);
+        core.component_event(
+            mounted.labels["remove tools"],
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        );
+        mounted.collect(&mut core);
+        assert_eq!(mounted.animations(Keyframes::Spin), 0);
+        assert_eq!(mounted.animations(Keyframes::Pulse), 0);
+    }
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct TerminalGroupProps {
+    variant: u32,
+    mixed: bool,
+}
+
+#[component]
+fn TerminalGroup(props: TerminalGroupProps, _: Scope<NoEvent>) -> impl IntoElement {
+    let mixed = props.mixed;
+    let state = match props.variant {
+        0 => ActivityState::Failed,
+        1 => ActivityState::Succeeded,
+        2 => ActivityState::Cancelled,
+        _ => ActivityState::Interrupted,
+    };
+    let mut group = tool(state);
+    group.id = row(2101, 10, "").id;
+    group.activity_visual = ActivityVisual::Group;
+    group.group = true;
+    group.sections.clear();
+    group.title = "terminal chain".into();
+    group.summary.clear();
+    group.status = "2 operations".into();
+    // Deliberately keep stale terminal copy to test the presentation/AX boundary.
+    group.activity_status = "terminal diagnostic".into();
+    group.execution_duration = None;
+    let mut second = tool(if mixed {
+        ActivityState::Succeeded
+    } else {
+        state
+    });
+    second.id = row(2101, 2, "").id;
+    group.children = vec![tool(state), second];
+    let source = signal(group);
+    let current = computed(move || vec![source.get()]);
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    message_row(
+        source.read_only(),
+        signal(HashMap::new()),
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    )
+}
+
+fn role_color(role: ColorRole, dark: bool) -> nsh_core::Color {
+    let pair = octarium_ui_theme::design::color(role);
+    let color = if dark { pair.dark } else { pair.light };
+    nsh_core::Color::rgba((color >> 16) as u8, (color >> 8) as u8, color as u8, 255)
+}
+
+#[test]
+fn mounted_collapsed_terminal_groups_are_neutral_and_expansion_preserves_child_outcomes() {
+    use ActivityState::*;
+    for dark in [false, true] {
+        for (state, mixed) in [
+            (Failed, false),
+            (Succeeded, false),
+            (Failed, true),
+            (Cancelled, false),
+            (Interrupted, false),
+        ] {
+            let mut core = Core::new(
+                ApproxTextEngine,
+                nsh_core::Size::new(Points(320.0), Points(800.0)),
+            );
+            core.set_components(nsh_base::registry());
+            core.set_content_culling(false);
+            core.set_environment(Environment {
+                dark,
+                ..Default::default()
+            });
+            core.set_appearance(if dark {
+                nsh_core::platform::Appearance::Dark
+            } else {
+                nsh_core::platform::Appearance::Light
+            });
+            core.mount_root(&Root::new::<TerminalGroup>(move || TerminalGroupProps {
+                variant: match state {
+                    Failed => 0,
+                    Succeeded => 1,
+                    Cancelled => 2,
+                    _ => 3,
+                },
+                mixed,
+            }));
+            let mut mounted = Mounted::default();
+            mounted.collect(&mut core);
+            let label = "Expand terminal chain · 2 operations";
+            let (&count, _) = mounted
+                .texts
+                .iter()
+                .find(|(id, text)| {
+                    text.as_str() == "2 operations" && mounted.frames[id].size.width.0 > 0.0
+                })
+                .unwrap();
+            assert_eq!(
+                mounted.text_colors[&count],
+                role_color(ColorRole::Quiet, dark)
+            );
+            let header = mounted
+                .labels
+                .iter()
+                .find(|(name, _)| name.contains("terminal chain"))
+                .unwrap();
+            assert!(!header.0.contains("terminal diagnostic"));
+            let header_id = *header.1;
+            let header_y = mounted.origin(header_id).1;
+            for (&id, color) in &mounted.stroke_colors {
+                if [ColorRole::Danger, ColorRole::Success, ColorRole::Warning]
+                    .iter()
+                    .any(|role| *color == role_color(*role, dark))
+                {
+                    assert!(
+                        mounted.frames[&id].size.height.0 == 0.0
+                            || mounted.origin(id).1 >= header_y + dimension::TOOL_ROW_MIN,
+                        "no group terminal outcome: {label}, {state:?}"
+                    );
+                }
+            }
+            assert_eq!(mounted.animations(Keyframes::Spin), 0);
+            core.component_event(
+                header_id,
+                nsh_core::EventKind::Press,
+                &nsh_core::EventPayload::None,
+            );
+            mounted.collect(&mut core);
+            let expected =
+                SessionLocale::new(Default::default()).text(locale::activity_state(state));
+            assert!(
+                mounted
+                    .labels
+                    .keys()
+                    .any(|name| name.contains("producer tool")
+                        && name.contains(&expected)
+                        && name.contains("2.3s"))
+            );
+            let child_role = match state {
+                Succeeded => ColorRole::Success,
+                Failed => ColorRole::Danger,
+                Interrupted => ColorRole::Warning,
+                _ => ColorRole::Muted,
+            };
+            assert!(
+                mounted
+                    .stroke_colors
+                    .iter()
+                    .any(|(&id, color)| *color == role_color(child_role, dark)
+                        && mounted.frames[&id].size.height.0 > 0.0)
+            );
+        }
+    }
+}

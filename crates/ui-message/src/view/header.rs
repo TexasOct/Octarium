@@ -1,0 +1,313 @@
+//! Quiet activity disclosures share one native press/AX owner. Reading children
+//! remain mounted independently of the group's expanded state.
+use nsh_core::prelude::*;
+use octarium_i18n::message::{MessageId, UiValue};
+use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, space, typography};
+
+use super::{Disclosures, ViewCopy};
+use crate::{
+    domain::ActivityState,
+    rows::{ActivityVisual, RowId, TranscriptRow, find_row},
+};
+
+pub(super) mod activity;
+
+pub(super) fn can_disclose(row: &TranscriptRow) -> bool {
+    row.group || row.disclosure || row.expandable
+}
+
+pub(super) fn toggle_current(
+    rows: &[TranscriptRow],
+    id: RowId,
+    states: &mut std::collections::HashMap<RowId, bool>,
+) {
+    // Revalidate the live capability as well as its source identity. A queued
+    // press cannot reopen a retired or no-longer-disclosable row.
+    if find_row(rows, id).is_some_and(can_disclose) {
+        let open = states.entry(id).or_insert(false);
+        *open = !*open;
+    }
+}
+
+pub(super) fn disclosure_state(open: bool) -> AccessibilityState {
+    AccessibilityState {
+        expanded: Some(open),
+        ..Default::default()
+    }
+}
+
+pub(super) fn accessible_facts(row: &TranscriptRow) -> String {
+    // Explicit AX labels replace native child discovery. Preserve every visible
+    // fact on the same disclosure host, including grouped operation counts.
+    let mut facts = [
+        row.title.as_str(),
+        row.summary.as_str(),
+        row.status.as_str(),
+        activity::visible_activity_status(row),
+    ]
+    .into_iter()
+    .filter(|value| !value.is_empty())
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    if let Some(elapsed) = row.execution_duration {
+        facts.push(crate::work_time::duration_text(elapsed));
+    }
+    facts.join(" · ")
+}
+
+pub(super) fn activity_icon(open: bool, hovered: bool) -> &'static str {
+    match (open, hovered) {
+        (true, _) => "chevron-down",
+        (false, true) => "chevron-right",
+        (false, false) => "list",
+    }
+}
+
+pub(super) fn visual_icon(visual: ActivityVisual, open: bool, hovered: bool) -> &'static str {
+    if open || hovered {
+        return activity_icon(open, hovered);
+    }
+    match visual {
+        ActivityVisual::Thinking => "brain",
+        ActivityVisual::Tool => "wrench",
+        ActivityVisual::Code => "code",
+        ActivityVisual::Group | ActivityVisual::Other => "list",
+    }
+}
+
+pub(super) fn header(
+    row: ReadSignal<TranscriptRow>,
+    disclosures: Disclosures,
+    current: Memo<Vec<TranscriptRow>>,
+    open: Memo<bool>,
+    disclosable: Memo<bool>,
+    copy: ViewCopy,
+) -> AnyElement {
+    let id = row.get_untracked().id;
+    let hovered = signal(false);
+    let group = computed(move || row.with(|row| row.group));
+    let running = computed(move || {
+        row.with(|row| {
+            matches!(
+                row.activity_visual,
+                ActivityVisual::Tool | ActivityVisual::Group
+            ) && row.activity_state == Some(ActivityState::Running)
+        })
+    });
+    let thinking =
+        computed(move || row.with(|row| row.activity_visual == ActivityVisual::Thinking));
+    let icon = computed(move || {
+        row.with(|row| visual_icon(row.activity_visual, open.get(), hovered.get()))
+    });
+    view()
+        .flex_col()
+        .min_w(px(0.0))
+        .w_full()
+        .style_when(move || row.with(|row| row.work_footer), |s| s.w(auto()))
+        .style_when(
+            move || {
+                row.with(|row| {
+                    row.title.is_empty() && row.status.is_empty() && row.work_started_at.is_none()
+                })
+            },
+            |s| s.hidden(),
+        )
+        .child(
+            // `row` already owns all five shared feedback skins. A single View
+            // carries press, focus, label and expanded (ButtonElement does not
+            // expose expanded in NSH 0.4). No selected-as-expanded substitute.
+            style::row()
+                .role(AccessibilityRole::Button)
+                .accessible(true)
+                .focusable(true)
+                .h(auto())
+                .min_h(px(dimension::TOOL_ROW_MIN))
+                .px(px(dimension::TOOL_ROW_INSET_X))
+                .py(px(dimension::TOOL_ROW_INSET_Y))
+                .gap(px(dimension::TOOL_ROW_GAP))
+                .modern_type(typography::TOOL)
+                .text_color(move || {
+                    style::color(if running.get() {
+                        ColorRole::Accent
+                    } else if open.get() || hovered.get() {
+                        ColorRole::Body
+                    } else {
+                        ColorRole::Muted
+                    })
+                })
+                .style_when(move || !disclosable.get(), |s| s.hidden())
+                .accessibility_state(move || disclosure_state(open.get()))
+                .optional_label(move || {
+                    Some(
+                        copy.with(|i18n| {
+                            i18n.borrow_mut().tr(
+                                if open.get() {
+                                    MessageId::SessionCollapseDetails
+                                } else {
+                                    MessageId::SessionExpandDetails
+                                },
+                                &[("title", UiValue::Text(row.with(accessible_facts)))],
+                            )
+                        })
+                        .into(),
+                    )
+                })
+                .on_mouse_enter(move |_: &MouseEvent| {
+                    hovered.set(true);
+                })
+                .on_mouse_leave(move |_: &MouseEvent| {
+                    hovered.set(false);
+                })
+                .on_press(move || {
+                    current.with_untracked(|rows| {
+                        disclosures.update(|states| toggle_current(rows, id, states));
+                    });
+                })
+                .child(
+                    view()
+                        .flex_none()
+                        .w(px(dimension::ACTIVITY_ICON))
+                        .h(px(dimension::ACTIVITY_ICON))
+                        .style_when(
+                            move || running.get() && !reduce_motion(),
+                            |s| s.animate_pulse(),
+                        )
+                        .text_color(move || {
+                            style::color(if running.get() {
+                                ColorRole::Accent
+                            } else if row.with(|row| row.error && !row.group) {
+                                ColorRole::Danger
+                            } else if thinking.get() {
+                                ColorRole::Muted
+                            } else {
+                                ColorRole::Quiet
+                            })
+                        })
+                        .child(each(
+                            move || vec![icon.get()],
+                            |name| *name,
+                            move |name, _| {
+                                style::icon(name.get_untracked())
+                                    .w(px(dimension::DISCLOSURE_ICON))
+                                    .h(px(dimension::DISCLOSURE_ICON))
+                                    .accessibility_elements_hidden(true)
+                            },
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(space::XS))
+                        .child(
+                            text(move || row.with(|row| row.title.clone()))
+                                .style_when(
+                                    move || group.get(),
+                                    // NSH text does not shrink by default;
+                                    // truncation alone cannot bound a long group
+                                    // title when the summary sibling is hidden.
+                                    |s| s.font_weight(FontWeight::MEDIUM).flex_1().min_w(px(0.0)),
+                                )
+                                .truncate(),
+                        )
+                        .child(
+                            text(move || row.with(|row| row.summary.clone()))
+                                .modern_type(typography::TOOL_COMMAND)
+                                .font_family("monospace")
+                                .style_when(
+                                    move || thinking.get(),
+                                    |s| {
+                                        s.font_family("system-ui")
+                                            .modern_type(typography::TOOL)
+                                            .text_color(style::color(ColorRole::Quiet))
+                                    },
+                                )
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .style_when(
+                                    move || group.get() || row.with(|row| row.summary.is_empty()),
+                                    |s| s.hidden(),
+                                ),
+                        ),
+                )
+                .child(activity::metadata(row, running)),
+        )
+        .child(
+            // Notices remain readable without inventing an action. Only an
+            // actual start instant authorizes the running indicator.
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(space::XS))
+                .style_when(move || disclosable.get(), |s| s.hidden())
+                .child(
+                    text(move || row.with(|row| row.title.clone()))
+                        .modern_secondary()
+                        .style_when(
+                            move || {
+                                row.with(|row| {
+                                    row.title.is_empty() || row.work_started_at.is_some()
+                                })
+                            },
+                            |s| s.hidden(),
+                        ),
+                )
+                .child(each(
+                    move || row.with(|row| row.work_started_at.into_iter().collect::<Vec<_>>()),
+                    |started| *started,
+                    move |started, _| working(started.get_untracked(), copy),
+                ))
+                .child(
+                    text(move || row.with(|row| row.status.clone()))
+                        .modern_type(typography::TOOL_META)
+                        .text_color(move || {
+                            style::color(if row.with(|row| row.error) {
+                                ColorRole::Danger
+                            } else {
+                                ColorRole::Muted
+                            })
+                        })
+                        .style_when(
+                            move || row.with(|row| row.status.is_empty()),
+                            |s| s.hidden(),
+                        ),
+                ),
+        )
+        .into_element()
+}
+
+fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
+    let elapsed = signal(started.elapsed());
+    // NSH cancels this owner-bound interval when this exact run retires. Late
+    // wakes recompute from the real start, never accumulate fictional ticks.
+    let _clock = set_interval(std::time::Duration::from_secs(1), move || {
+        elapsed.set(started.elapsed());
+    });
+    view()
+        .flex_row()
+        .items_center()
+        .w(auto())
+        .px(px(space::SM))
+        .py(px(space::XS))
+        .gap(px(space::XS))
+        .rounded_full()
+        .bg(style::color(ColorRole::Inset))
+        .border(px(dimension::BORDER))
+        .border_color(style::color(ColorRole::SoftBorder))
+        .modern_type(typography::TOOL_META)
+        .text_color(style::color(ColorRole::Muted))
+        .child(
+            style::icon("loader-circle")
+                .w(px(dimension::TOOL_ICON))
+                .h(px(dimension::TOOL_ICON))
+                .style_when(|| !reduce_motion(), |s| s.animate_spin())
+                .accessibility_elements_hidden(true),
+        )
+        .child(text(move || {
+            copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionWorking, &[]))
+        }))
+        .child(text(move || crate::work_time::duration_text(elapsed.get())))
+}

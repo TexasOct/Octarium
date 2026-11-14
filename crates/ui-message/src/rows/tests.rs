@@ -1,0 +1,329 @@
+use std::{sync::Arc, time::Duration};
+
+use octarium_domain::{ActivityState, settings::locale::SupportedLocale};
+use serde_json::json;
+
+use super::*;
+use crate::presentation::{DetailSection, InformationModel, SourceKey, SourceRef};
+
+#[test]
+fn activity_visual_uses_producer_kind_not_label_or_outcome() {
+    let locale = SessionLocale::new(SupportedLocale::ZhCn);
+    for (kind, expected) in [
+        (InformationKind::Thinking, ActivityVisual::Thinking),
+        (InformationKind::Tool, ActivityVisual::Tool),
+        (InformationKind::Terminal, ActivityVisual::Tool),
+        (InformationKind::ExecutionCode, ActivityVisual::Code),
+        (InformationKind::CodePreview, ActivityVisual::Code),
+        (InformationKind::Raw, ActivityVisual::Other),
+    ] {
+        for state in [
+            None,
+            Some(ActivityState::Succeeded),
+            Some(ActivityState::Failed),
+        ] {
+            let row = DisplayRow {
+                sent_at: None,
+                key: DisplayKey(1),
+                sources: Vec::new(),
+                body: DisplayBody::Information(InformationModel {
+                    kind: kind.clone(),
+                    // Deliberately misleading: styling must never parse this label.
+                    label: Some("Thinking terminal success".into()),
+                    summary: Default::default(),
+                    sections: Vec::new(),
+                    expandable: true,
+                    error: state == Some(ActivityState::Failed),
+                    state,
+                    timing: None,
+                    execution_duration: None,
+                }),
+            };
+            let projected = native_row(1, &row, &locale, None);
+            assert_eq!(projected.activity_visual, expected);
+            assert_eq!(projected.error, state == Some(ActivityState::Failed));
+        }
+    }
+}
+
+#[test]
+fn shared_reading_kind_preserves_language_raw_copy_and_source_keys_across_locales() {
+    let raw: Arc<str> = "let value = 42;".into();
+    let mut code = Content::text(raw.to_string());
+    code.read_output(true, Some("src/main.rs"));
+    let source = SourceRef {
+        key: SourceKey(7),
+        timeline_index: Some(0),
+        epoch: None,
+        block_index: 0,
+    };
+    let mut groups = ActivityGroups::default();
+    groups.rows.push(DisplayRow {
+        sent_at: None,
+        key: DisplayKey(4),
+        sources: vec![source.clone()],
+        body: DisplayBody::Information(InformationModel {
+            kind: InformationKind::Tool,
+            label: Some("producer tool name".into()),
+            summary: Default::default(),
+            sections: vec![
+                DetailSection {
+                    kind: SectionKind::Input,
+                    sources: vec![source.clone()],
+                    contents: vec![Content::json(&json!({"path": "src/main.rs"}))],
+                },
+                DetailSection {
+                    kind: SectionKind::Output,
+                    sources: vec![source.clone()],
+                    contents: vec![code],
+                },
+                DetailSection {
+                    kind: SectionKind::Source,
+                    sources: vec![source],
+                    contents: vec![Content::json(&json!({"producer": "Working"}))],
+                },
+            ],
+            expandable: true,
+            error: false,
+            state: Some(ActivityState::Succeeded),
+            timing: None,
+            execution_duration: Some(Duration::from_millis(4)),
+        }),
+    });
+    let namespace = next_namespace();
+    let english = project(
+        namespace,
+        &groups,
+        &SessionLocale::new(SupportedLocale::EnUs),
+        None,
+    );
+    let chinese = project(
+        namespace,
+        &groups,
+        &SessionLocale::new(SupportedLocale::ZhCn),
+        None,
+    );
+    assert_eq!(english[0].activity_visual, ActivityVisual::Tool);
+    assert_eq!(chinese[0].activity_visual, ActivityVisual::Tool);
+    assert_eq!(english[0].id, chinese[0].id);
+    assert_eq!(chinese[0].title, "producer tool name");
+    assert_eq!(chinese[0].sections[0].label, "输出");
+    assert_eq!(chinese[0].sections[1].label, "输入");
+    assert_eq!(english[0].sections.len(), 2);
+    assert_eq!(chinese[0].sections.len(), 2);
+    assert_eq!(english[0].sections[0].label, "Output");
+    assert_eq!(english[0].sections[1].label, "Input");
+    assert_eq!(chinese[0].activity_state, Some(ActivityState::Succeeded));
+    assert_eq!(
+        chinese[0].execution_duration,
+        Some(Duration::from_millis(4))
+    );
+    assert!(!chinese[0].status.contains("4ms"));
+    for (en, zh) in english[0].sections.iter().zip(&chinese[0].sections) {
+        assert_eq!(en.key, zh.key);
+        assert_eq!(en.text, zh.text);
+        assert_eq!(en.kind, zh.kind);
+        assert_eq!(en.formatted, zh.formatted);
+    }
+    let output = &chinese[0].sections[0];
+    assert_eq!(output.kind, ReadingKind::Code(Some("rs".into())));
+    assert_eq!(find_section(&chinese, output.key).unwrap().text, raw);
+    // Filtering preserves the producer section index used for Copy identity.
+    assert_eq!(output.key.2, 1);
+    assert!(
+        chinese[0]
+            .sections
+            .iter()
+            .all(|section| !section.text.contains("Working"))
+    );
+
+    let DisplayBody::Information(info) = &mut groups.rows[0].body else {
+        unreachable!()
+    };
+    info.sections
+        .retain(|section| section.kind == SectionKind::Source);
+    let source_only = project(
+        namespace,
+        &groups,
+        &SessionLocale::new(SupportedLocale::EnUs),
+        None,
+    );
+    assert!(source_only[0].sections.is_empty());
+    assert!(!source_only[0].expandable);
+
+    let DisplayBody::Information(info) = &mut groups.rows[0].body else {
+        unreachable!()
+    };
+    info.kind = InformationKind::Raw;
+    assert!(
+        project(
+            namespace,
+            &groups,
+            &SessionLocale::new(SupportedLocale::EnUs),
+            None
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn tool_duration_preserves_explicit_timing_provenance_without_inventing_a_clock() {
+    use crate::domain::session::activity::ActivityTiming;
+    for (timing, expected) in [
+        (None, None),
+        (
+            Some(ActivityTiming::Running {
+                started_at: Instant::now(),
+            }),
+            None,
+        ),
+        (
+            Some(ActivityTiming::Completed {
+                elapsed: Duration::from_millis(5),
+            }),
+            Some(Duration::from_millis(5)),
+        ),
+        (
+            Some(ActivityTiming::Reported {
+                elapsed: Duration::ZERO,
+            }),
+            Some(Duration::ZERO),
+        ),
+    ] {
+        let row = DisplayRow {
+            sent_at: None,
+            key: DisplayKey(1),
+            sources: Vec::new(),
+            body: DisplayBody::Information(InformationModel {
+                kind: InformationKind::Tool,
+                label: None,
+                summary: Default::default(),
+                sections: Vec::new(),
+                expandable: true,
+                error: false,
+                state: Some(ActivityState::Running),
+                timing,
+                execution_duration: None,
+            }),
+        };
+        assert_eq!(
+            native_row(1, &row, &SessionLocale::new(SupportedLocale::EnUs), None)
+                .execution_duration,
+            expected
+        );
+    }
+}
+
+#[test]
+fn typed_group_state_uses_all_descendants_without_inheriting_last_duration() {
+    use ActivityState::*;
+    let locale = SessionLocale::new(SupportedLocale::EnUs);
+    for (states, expected) in [
+        (vec![Some(Running), Some(Succeeded)], Some(Running)),
+        (vec![Some(Queued), Some(Succeeded)], Some(Queued)),
+        (
+            vec![Some(WaitingForInput), Some(Succeeded)],
+            Some(WaitingForInput),
+        ),
+        (vec![Some(Failed), Some(Running)], Some(Running)),
+        (vec![Some(Failed), Some(Succeeded)], Some(Failed)),
+        (vec![Some(Cancelled), Some(Succeeded)], Some(Cancelled)),
+        (vec![Some(Interrupted), Some(Succeeded)], Some(Interrupted)),
+        (vec![Some(Succeeded), Some(Succeeded)], Some(Succeeded)),
+        (vec![None, Some(Succeeded)], None),
+    ] {
+        let canonical = states
+            .iter()
+            .enumerate()
+            .map(|(index, state)| DisplayRow {
+                sent_at: None,
+                key: DisplayKey(index as u64 + 1),
+                sources: Vec::new(),
+                body: DisplayBody::Information(InformationModel {
+                    kind: InformationKind::Tool,
+                    label: Some("completed Running 等待".into()),
+                    summary: Default::default(),
+                    sections: Vec::new(),
+                    expandable: true,
+                    error: *state == Some(Failed),
+                    state: *state,
+                    timing: None,
+                    execution_duration: Some(Duration::from_secs(2)),
+                }),
+            })
+            .collect::<Vec<_>>();
+        let mut groups = ActivityGroups::default();
+        groups.rebuild(&canonical, |_| false);
+        let native = project(1, &groups, &locale, None);
+        assert_eq!(native.len(), 1);
+        assert!(native[0].group);
+        assert_eq!(native[0].activity_state, expected, "{states:?}");
+        assert_eq!(native[0].execution_duration, None);
+        assert!(native[0].status.contains("2 operations"));
+        assert_eq!(native[0].error, states.contains(&Some(Failed)));
+        let active = expected.filter(|state| matches!(state, Running | Queued | WaitingForInput));
+        assert_eq!(
+            native[0].activity_status,
+            active
+                .map(|state| locale.text(locale::activity_state(state)))
+                .unwrap_or_default()
+        );
+        assert_eq!(
+            native[0].accessibility_label,
+            format!("{} · 2 operations", native[0].title)
+        );
+        assert_eq!(
+            native[0]
+                .children
+                .iter()
+                .map(|r| r.activity_state)
+                .collect::<Vec<_>>(),
+            states
+        );
+        assert!(
+            native[0]
+                .children
+                .iter()
+                .all(|r| r.execution_duration == Some(Duration::from_secs(2)))
+        );
+    }
+}
+
+#[test]
+fn localized_work_rows_keep_elapsed_precision_real_start_and_row_identity() {
+    let mut groups = ActivityGroups::default();
+    groups.rows.extend([
+        DisplayRow {
+            sent_at: None,
+            key: DisplayKey(1),
+            sources: Vec::new(),
+            body: DisplayBody::WorkDuration(Duration::from_millis(4)),
+        },
+        DisplayRow {
+            sent_at: None,
+            key: DisplayKey(2),
+            sources: Vec::new(),
+            body: DisplayBody::LiveWorkTimer,
+        },
+    ]);
+    let namespace = next_namespace();
+    let started = Instant::now();
+    let english = project(
+        namespace,
+        &groups,
+        &SessionLocale::new(SupportedLocale::EnUs),
+        Some(started),
+    );
+    let chinese = project(
+        namespace,
+        &groups,
+        &SessionLocale::new(SupportedLocale::ZhCn),
+        Some(started),
+    );
+    assert_eq!(english[0].title, "Worked for 4ms");
+    assert_eq!(chinese[0].title, "工作了 4ms");
+    assert_eq!(chinese[1].title, "处理中");
+    assert_eq!(chinese[0].work_started_at, None);
+    assert_eq!(chinese[1].work_started_at, Some(started));
+    assert!(english.iter().zip(&chinese).all(|(en, zh)| en.id == zh.id));
+}

@@ -4,6 +4,7 @@ mod groups;
 mod hooks;
 mod live;
 mod order;
+mod sent_at;
 mod source_duration;
 mod stream_identity;
 mod thinking;
@@ -29,6 +30,7 @@ fn read<'a>(
 ) -> TranscriptRead<'a> {
     TranscriptRead {
         timeline,
+        history_entries: &[],
         timeline_sequences: &[],
         suspended_streams: &[],
         live_messages: &[],

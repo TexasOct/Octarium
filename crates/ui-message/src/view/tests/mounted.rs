@@ -1,0 +1,673 @@
+//! Headless NSH mounts of the production message renderer (not a layout mock).
+use nsh_core::{ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, element::Root};
+
+use super::*;
+
+#[component]
+fn ShortSession() -> impl IntoElement {
+    fixture(false, false)
+}
+#[component]
+fn LongSession() -> impl IntoElement {
+    fixture(true, false)
+}
+#[component]
+fn ShortChild() -> impl IntoElement {
+    fixture(false, true)
+}
+#[component]
+fn LongChild() -> impl IntoElement {
+    fixture(true, true)
+}
+
+fn fixture(multiline: bool, child: bool) -> impl IntoElement {
+    let raw = if multiline {
+        "first line\nsecond line"
+    } else {
+        "分析一下项目的内容"
+    };
+    fixture_row(row(991, 1, raw), child, false)
+}
+
+fn fixture_row(row: TranscriptRow, child: bool, stale: bool) -> AnyElement {
+    let source = signal(row);
+    let current = computed(move || {
+        let mut live = source.get();
+        if stale {
+            live.sections[0].text = "replacement".into();
+        }
+        vec![live]
+    });
+    let disclosures = signal(HashMap::new());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .child(message_row(
+            source.read_only(),
+            disclosures,
+            current,
+            if child {
+                RowStyle::Child
+            } else {
+                RowStyle::Session
+            },
+            copy.read_only(),
+        ))
+        .into_element()
+}
+
+#[component]
+fn Timestamp() -> impl IntoElement {
+    let mut row = row(992, 1, "timestamp source");
+    row.sent_at = octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z");
+    fixture_row(row, false, false)
+}
+#[component]
+fn StaleSource() -> impl IntoElement {
+    fixture_row(row(993, 1, "original source"), false, true)
+}
+#[component]
+fn Assistant() -> impl IntoElement {
+    let mut row = row(994, 1, "assistant source");
+    row.presentation = RowPresentation::Assistant;
+    fixture_row(row, false, false)
+}
+#[component]
+fn Tool() -> impl IntoElement {
+    let mut row = row(995, 1, "tool source");
+    row.presentation = RowPresentation::Inset;
+    row.sections[0].kind = ReadingKind::Terminal;
+    fixture_row(row, false, false)
+}
+
+#[derive(Default)]
+struct Mount {
+    frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
+    styles: HashMap<NodeId, ViewStyle>,
+    parents: HashMap<NodeId, NodeId>,
+    labels: HashMap<String, NodeId>,
+    texts: HashMap<String, NodeId>,
+    focusable: HashMap<NodeId, bool>,
+    reply_copy_nodes: std::collections::HashSet<NodeId>,
+}
+impl Mount {
+    fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::Frame { id, frame } => {
+                        self.frames.insert(id, frame);
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        self.styles.insert(id, *style);
+                    }
+                    MountItem::Insert { parent, child, .. } => {
+                        self.parents.insert(child, parent);
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        // Native Button installs on_press; NSH's documented default is
+                        // focusable=None => press targets are keyboard stops.
+                        self.focusable.insert(id, props.focus_stop(true));
+                        if let Some(label) = props.accessibility.label {
+                            if label.as_ref() == "Copy reply" {
+                                self.reply_copy_nodes.insert(id);
+                            }
+                            self.labels.insert(label.to_string(), id);
+                        }
+                    }
+                    MountItem::Text { id, text, .. } => {
+                        self.texts.insert(text.text.to_string(), id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn origin(&self, mut id: NodeId) -> (f32, f32) {
+        let mut origin = (0.0, 0.0);
+        while let Some(frame) = self.frames.get(&id) {
+            origin.0 += frame.origin.x.0;
+            origin.1 += frame.origin.y.0;
+            let Some(parent) = self.parents.get(&id) else {
+                break;
+            };
+            id = *parent;
+        }
+        origin
+    }
+}
+
+#[test]
+fn actual_timestamp_and_missing_time_keep_metadata_geometry() {
+    let mut frames = Vec::new();
+    for (root, expected) in [
+        (
+            Root::new::<Timestamp>(|| ()),
+            octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z")
+                .unwrap()
+                .local_hhmm(&octarium_i18n::format::SystemTimeZone),
+        ),
+        (Root::new::<ShortSession>(|| ()), None),
+    ] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(640.0), Points(500.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&root);
+        let mut mount = Mount::default();
+        mount.collect(&mut core);
+        if let Some(expected) = expected {
+            assert_eq!(expected.len(), 5);
+            let stamp = mount.texts[&expected];
+            let label = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
+            let copy = mount.labels[&label];
+            assert_eq!(
+                mount.parents[&stamp], mount.parents[&copy],
+                "timestamp next to external Copy"
+            );
+            assert!(
+                mount.origin(stamp).0 + mount.frames[&stamp].size.width.0 <= mount.origin(copy).0
+            );
+        } else {
+            assert!(
+                !mount
+                    .texts
+                    .keys()
+                    .any(|value| value.len() == 5 && value.as_bytes()[2] == b':')
+            );
+        }
+        let label = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
+        let metadata = mount.parents[&mount.labels[&label]];
+        frames.push(mount.frames[&metadata]);
+    }
+    assert_eq!(
+        frames[0], frames[1],
+        "missing time retains the external strip bounds"
+    );
+}
+
+#[test]
+fn actual_external_copy_rejects_stale_source_and_nonuser_actions_stay_inside() {
+    use nsh_core::clipboard::ClipboardBackend;
+    for (root, expected) in [
+        (Root::new::<StaleSource>(|| ()), "sentinel"),
+        (Root::new::<Assistant>(|| ()), "assistant source"),
+        (Root::new::<Tool>(|| ()), "tool source"),
+    ] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(640.0), Points(500.0)),
+        );
+        core.set_components(nsh_base::registry());
+        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::new(Some(
+            "sentinel".into(),
+        )));
+        core.set_clipboard(Some(clipboard.clone()));
+        core.mount_root(&root);
+        let mut mount = Mount::default();
+        mount.collect(&mut core);
+        let label = I18n::new(Default::default()).tr(
+            if expected == "assistant source" {
+                MessageId::SessionCopyReply
+            } else {
+                MessageId::SubagentsCopy
+            },
+            &[],
+        );
+        let copy = mount.labels[&label];
+        if expected != "sentinel" {
+            assert_eq!(
+                mount.styles[&copy].opacity, 1.0,
+                "nonuser action remains visible"
+            );
+            let (_, copy_y) = mount.origin(copy);
+            let (_, text_y) = mount.origin(mount.texts[expected]);
+            assert!(
+                copy_y >= text_y + mount.frames[&mount.texts[expected]].size.height.0,
+                "nonuser action owns a bottom slot, never a body-width right column"
+            );
+        }
+        assert!(core.component_event(
+            copy,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None
+        ));
+        mount.collect(&mut core);
+        assert_eq!(clipboard.text().as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn actual_user_bubble_has_symmetric_compact_text_insets_and_external_stable_copy() {
+    for multiline in [false, true] {
+        for child in [false, true] {
+            let mut core = Core::new(
+                ApproxTextEngine,
+                nsh_core::Size::new(Points(640.0), Points(500.0)),
+            );
+            core.set_components(nsh_base::registry());
+            let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+            core.set_clipboard(Some(clipboard.clone()));
+            let root = match (multiline, child) {
+                (false, false) => Root::new::<ShortSession>(|| ()),
+                (true, false) => Root::new::<LongSession>(|| ()),
+                (false, true) => Root::new::<ShortChild>(|| ()),
+                (true, true) => Root::new::<LongChild>(|| ()),
+            };
+            core.mount_root(&root);
+            let mut mount = Mount::default();
+            mount.collect(&mut core);
+            let raw = if multiline {
+                "first line\nsecond line"
+            } else {
+                "分析一下项目的内容"
+            };
+            let text_id = mount.texts[raw];
+            let rgb = octarium_ui_theme::design::color(ColorRole::UserMessage).light;
+            let color = nsh_core::Color::rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255);
+            let bubble = *mount
+                .styles
+                .iter()
+                .find(|(_, s)| s.background_color == color)
+                .expect("user bubble")
+                .0;
+            let (_, text_y) = mount.origin(text_id);
+            let (_, bubble_y) = mount.origin(bubble);
+            let top = text_y - bubble_y;
+            let bottom = bubble_y + mount.frames[&bubble].size.height.0
+                - text_y
+                - mount.frames[&text_id].size.height.0;
+            assert!(
+                (top - bottom).abs() < 0.1,
+                "real text gaps: top={top}, bottom={bottom}, multiline={multiline}"
+            );
+            assert!(top <= 10.0, "compact real inset, got {top}");
+            let copy_label = I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]);
+            let copy = mount.labels[&copy_label];
+            assert!(
+                mount.origin(copy).1 >= bubble_y + mount.frames[&bubble].size.height.0,
+                "Copy must be below/outside bubble"
+            );
+            assert_eq!(
+                mount.styles[&copy].opacity, 0.0,
+                "resting Copy is visually quiet"
+            );
+            assert!(
+                mount.focusable[&copy],
+                "real keyboard-focusable native action"
+            );
+            let before = mount.frames.clone();
+            // Walk from Copy through the permanently reserved metadata to its message group.
+            let metadata = mount.parents[&copy];
+            let area = mount.parents[&metadata];
+            assert!(mount.origin(metadata).1 >= bubble_y + mount.frames[&bubble].size.height.0);
+            assert!(mount.frames[&metadata].size.height.0 > 0.0);
+            core.set_states(area, nsh_core::tailwind::state::HOVERED);
+            mount.collect(&mut core);
+            assert_eq!(mount.styles[&copy].opacity, 1.0);
+            assert_eq!(mount.frames, before, "hover must not change geometry");
+            // The strip is within the same ancestor, so pointer movement
+            // onto metadata retains the group's hovered state.
+            core.set_states(metadata, nsh_core::tailwind::state::HOVERED);
+            mount.collect(&mut core);
+            assert_eq!(mount.styles[&copy].opacity, 1.0);
+            assert_eq!(mount.frames, before);
+            core.set_states(area, 0);
+            core.set_states(metadata, 0);
+            mount.collect(&mut core);
+            assert_eq!(
+                mount.styles[&copy].opacity, 0.0,
+                "leaving the whole area hides Copy"
+            );
+            core.set_input_modality(nsh_core::platform::InputModality::Keyboard);
+            core.set_states(copy, nsh_core::tailwind::state::FOCUSED);
+            mount.collect(&mut core);
+            assert_eq!(
+                mount.styles[&copy].opacity, 1.0,
+                "descendant focus reveals Copy"
+            );
+            assert_eq!(mount.frames, before, "focus must not change geometry");
+            assert!(
+                mount.styles[&copy].outline.is_visible(),
+                "native keyboard focus ring"
+            );
+            assert!(core.component_event(
+                copy,
+                nsh_core::EventKind::Press,
+                &nsh_core::EventPayload::None
+            ));
+            mount.collect(&mut core);
+            use nsh_core::clipboard::ClipboardBackend;
+            assert_eq!(
+                clipboard.text().as_deref(),
+                Some(raw),
+                "actual external action copies exact source"
+            );
+            eprintln!(
+                "child={child} multiline={multiline}: text gaps={top}/{bottom}; bubble height={}; metadata={}",
+                mount.frames[&bubble].size.height.0, mount.frames[&metadata].size.height.0
+            );
+        }
+    }
+}
+
+#[component]
+fn SharedEdges() -> impl IntoElement {
+    let mut assistant = row(
+        1800,
+        2,
+        &format!(
+            "## Shared heading\n\n{}\n\n> {}\n\n```rust\n{}\n```",
+            "long/path/without/spaces".repeat(80),
+            "quoted prose ".repeat(60),
+            "long_code_identifier_".repeat(90)
+        ),
+    );
+    assistant.presentation = RowPresentation::Assistant;
+    assistant.sections[0].kind = ReadingKind::Markdown;
+    let mut tool = row(1800, 3, &"tool_output_without_spaces_".repeat(120));
+    tool.presentation = RowPresentation::Inset;
+    tool.sections[0].kind = ReadingKind::Terminal;
+    let rows = signal(vec![row(1800, 1, "user"), assistant, tool]);
+    let current = computed(move || rows.get());
+    let disclosures = signal(HashMap::new());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .max_w(px(dimension::READING_MAX))
+        .mx(auto())
+        .px(px(dimension::READING_INSET_X))
+        .child(each(
+            move || rows.get(),
+            |row| row.id,
+            move |row, _| {
+                message_row(
+                    row,
+                    disclosures,
+                    current,
+                    RowStyle::Session,
+                    copy.read_only(),
+                )
+            },
+        ))
+}
+
+#[test]
+fn actual_long_markdown_code_and_tool_keep_the_user_right_boundary() {
+    for width in [320.0, 640.0, 1000.0] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(width), Points(2000.0)),
+        );
+        core.set_components(nsh_base::registry());
+        core.mount_root(&Root::new::<SharedEdges>(|| ()));
+        let mut mount = Mount::default();
+        mount.collect(&mut core);
+        let rgb = octarium_ui_theme::design::color(ColorRole::UserMessage).light;
+        let color = nsh_core::Color::rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255);
+        let bubble = *mount
+            .styles
+            .iter()
+            .find(|(_, style)| style.background_color == color)
+            .unwrap()
+            .0;
+        let right = mount.origin(bubble).0 + mount.frames[&bubble].size.width.0;
+        let expected =
+            (width + width.min(dimension::READING_MAX)) / 2.0 - dimension::READING_INSET_X;
+        assert!(
+            (right - expected).abs() < 0.2,
+            "user edge {right} != {expected}"
+        );
+        // Full-width assistant paragraph and terminal payload, not just their
+        // outer row: long content must not grow the reading column or lose a
+        // right-side action column from its usable measure.
+        for prefix in ["long/path/", "tool_output_"] {
+            let (&id, _) = mount
+                .texts
+                .iter()
+                .find_map(|(text, id)| text.starts_with(prefix).then_some((id, text)))
+                .unwrap();
+            let edge = mount.origin(id).0 + mount.frames[&id].size.width.0;
+            if prefix == "long/path/" {
+                assert!(
+                    (edge - right).abs() < 0.2,
+                    "assistant edge {edge} != user {right}; width={width}"
+                );
+            } else {
+                // Terminal frame has its intentional inset, but not a Copy column.
+                assert!(
+                    edge <= right
+                        && right - edge
+                            <= octarium_ui_theme::style::space::LG + dimension::BORDER + 0.2,
+                    "tool edge={edge}, reading={right}"
+                );
+            }
+        }
+        // Code text may exceed its local horizontal scroll viewport; the
+        // framed code block itself must stay inside the shared edge.
+        let inset_rgb = octarium_ui_theme::design::color(ColorRole::Inset).light;
+        let inset = nsh_core::Color::rgba(
+            (inset_rgb >> 16) as u8,
+            (inset_rgb >> 8) as u8,
+            inset_rgb as u8,
+            255,
+        );
+        for (&id, style) in &mount.styles {
+            if style.background_color == inset {
+                let edge = mount.origin(id).0 + mount.frames[&id].size.width.0;
+                assert!(
+                    edge <= right + 0.2,
+                    "local frame overflow: {edge} > {right}; width={width}"
+                );
+            }
+        }
+    }
+}
+
+#[component]
+fn MixedReply() -> impl IntoElement {
+    let mut first = row(1901, 2, "first fallback");
+    first.presentation = RowPresentation::Assistant;
+    let mut second = row(1901, 4, "second current");
+    second.presentation = RowPresentation::Assistant;
+    let rows = signal(vec![
+        row(1901, 1, "User A"),
+        first,
+        row(1901, 3, "User B"),
+        second,
+    ]);
+    let current = computed(move || rows.get());
+    let disclosures = signal(HashMap::new());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("append live footer".into()))
+                .on_press(move || {
+                    let mut footer = row(1901, 5, "");
+                    footer.presentation = RowPresentation::Notice;
+                    footer.sections.clear();
+                    footer.work_footer = true;
+                    footer.work_started_at = Some(std::time::Instant::now());
+                    rows.update(|rows| rows.push(footer));
+                }),
+        )
+        .child(each(
+            move || rows.get(),
+            |row| row.id,
+            move |row, _| {
+                message_row(
+                    row,
+                    disclosures,
+                    current,
+                    RowStyle::Session,
+                    copy.read_only(),
+                )
+            },
+        ))
+}
+
+#[test]
+fn mounted_later_live_footer_keeps_first_fallback_copy_and_copies_only_current_segment() {
+    use nsh_core::clipboard::ClipboardBackend;
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(390.0), Points(600.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    core.set_clipboard(Some(clipboard.clone()));
+    core.mount_root(&Root::new::<MixedReply>(|| ()));
+    let mut mount = Mount::default();
+    mount.collect(&mut core);
+    assert_eq!(mount.reply_copy_nodes.len(), 2);
+    let first = *mount
+        .reply_copy_nodes
+        .iter()
+        .min_by(|&&a, &&b| mount.origin(a).1.total_cmp(&mount.origin(b).1))
+        .unwrap();
+    assert!(core.component_event(
+        first,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    mount.collect(&mut core);
+    assert_eq!(clipboard.text().as_deref(), Some("first fallback"));
+    core.component_event(
+        mount.labels["append live footer"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
+    let mut current_copy = None;
+    let mut removed = std::collections::HashSet::new();
+    if let Some(batch) = core.commit() {
+        for item in batch.items {
+            match item {
+                MountItem::Remove { id } => {
+                    removed.insert(id);
+                }
+                MountItem::ViewProps { id, props }
+                    if props.accessibility.label.as_deref() == Some("Copy reply") =>
+                {
+                    current_copy = Some(id);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        !removed.contains(&first),
+        "unrelated live work never retires the prior fallback action"
+    );
+    core.component_event(
+        current_copy.expect("new footer owns current Copy"),
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
+    core.commit();
+    assert_eq!(clipboard.text().as_deref(), Some("second current"));
+    core.component_event(
+        first,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
+    core.commit();
+    assert_eq!(clipboard.text().as_deref(), Some("first fallback"));
+}
+
+#[component]
+fn WorkReply() -> impl IntoElement {
+    let mut commentary = row(1900, 1, "commentary 中文");
+    commentary.presentation = RowPresentation::Assistant;
+    let mut final_reply = row(1900, 2, "final reply");
+    final_reply.presentation = RowPresentation::Assistant;
+    let mut footer = row(1900, 3, "");
+    footer.presentation = RowPresentation::Notice;
+    footer.sections.clear();
+    footer.title = "Worked for 43.6s".into();
+    footer.work_footer = true;
+    let rows = signal(vec![commentary, final_reply, footer]);
+    let current = computed(move || rows.get());
+    let disclosures = signal(HashMap::new());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view().flex_col().w_full().child(each(
+        move || rows.get(),
+        |row| row.id,
+        move |row, _| {
+            message_row(
+                row,
+                disclosures,
+                current,
+                RowStyle::Session,
+                copy.read_only(),
+            )
+        },
+    ))
+}
+
+#[test]
+fn mounted_work_footer_owns_one_compact_accessible_copy_for_multiple_prose_rows() {
+    use nsh_core::clipboard::ClipboardBackend;
+    for width in [320.0, 900.0] {
+        let mut core = Core::new(
+            ApproxTextEngine,
+            nsh_core::Size::new(Points(width), Points(280.0)),
+        );
+        core.set_components(nsh_base::registry());
+        let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+        core.set_clipboard(Some(clipboard.clone()));
+        core.mount_root(&Root::new::<WorkReply>(|| ()));
+        let mut mount = Mount::default();
+        mount.collect(&mut core);
+        let copy_label = I18n::new(Default::default()).tr(MessageId::SessionCopyReply, &[]);
+        let copy = mount.labels[&copy_label];
+        assert_eq!(
+            mount.reply_copy_nodes.len(),
+            1,
+            "one native aggregate copy, not one per prose"
+        );
+        // Collecting labels into a map is insufficient to prove cardinality;
+        // the actual tree has only one native press root for the work aggregate.
+        let footer = mount.texts["Worked for 43.6s"];
+        let (copy_x, copy_y) = mount.origin(copy);
+        let (footer_x, footer_y) = mount.origin(footer);
+        assert!(copy_x >= footer_x + mount.frames[&footer].size.width.0);
+        assert!(
+            (copy_y + mount.frames[&copy].size.height.0 / 2.0
+                - footer_y
+                - mount.frames[&footer].size.height.0 / 2.0)
+                .abs()
+                < 0.2
+        );
+        assert!(mount.frames[&copy].size.width.0 >= 24.0 && mount.focusable[&copy]);
+        assert!(copy_x + mount.frames[&copy].size.width.0 <= width);
+        assert!(core.component_event(
+            copy,
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None
+        ));
+        mount.collect(&mut core);
+        assert_eq!(
+            clipboard.text().as_deref(),
+            Some("commentary 中文\n\nfinal reply")
+        );
+    }
+}

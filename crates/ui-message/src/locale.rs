@@ -23,6 +23,10 @@ impl SessionLocale {
         self.0.borrow_mut().set_locale(locale);
     }
 
+    pub fn locale(&self) -> SupportedLocale {
+        self.0.borrow().locale()
+    }
+
     pub fn text(&self, id: MessageId) -> String {
         self.tr(id, &[])
     }
@@ -89,13 +93,13 @@ pub fn hook_state(state: octarium_domain::session::hook::HookState, live: bool) 
 
 pub fn role(role: &MessageRole) -> Option<MessageId> {
     Some(match role {
-        MessageRole::System => MessageId::SessionMessageRoleSystem,
-        MessageRole::User => MessageId::SessionMessageRoleUser,
-        MessageRole::Assistant => MessageId::SessionMessageRoleAssistant,
-        MessageRole::ToolResult => MessageId::SessionMessageRoleToolResult,
-        MessageRole::BashExecution => MessageId::SessionMessageRoleBash,
-        MessageRole::BranchSummary => MessageId::SessionMessageRoleBranchSummary,
-        MessageRole::CompactionSummary => MessageId::SessionMessageRoleCompactionSummary,
+        MessageRole::System => MessageId::SessionRoleSystem,
+        MessageRole::User => MessageId::SessionRoleUser,
+        MessageRole::Assistant => MessageId::SessionRoleAssistant,
+        MessageRole::ToolResult => MessageId::SessionRoleToolResult,
+        MessageRole::BashExecution => MessageId::SessionRoleBash,
+        MessageRole::BranchSummary => MessageId::SessionRoleBranchSummary,
+        MessageRole::CompactionSummary => MessageId::SessionRoleCompactionSummary,
         MessageRole::Custom(_) | MessageRole::Unknown(_) => return None,
     })
 }
@@ -135,7 +139,7 @@ pub fn information(info: &crate::presentation::InformationModel, locale: &Sessio
         } else {
             MessageId::SessionCompactionTitle
         }),
-        K::Thinking => "Thinking".to_owned(),
+        K::Thinking => locale.text(MessageId::SessionThinking),
         K::Notice(Level::Info) => locale.text(MessageId::SessionNotificationInfo),
         K::Notice(Level::Warning) => locale.text(MessageId::SessionNotificationWarning),
         K::Notice(Level::Error) => locale.text(MessageId::SessionNotificationError),

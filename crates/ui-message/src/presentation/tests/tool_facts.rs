@@ -129,9 +129,32 @@ fn opaque_ordinary_and_empty_result_metadata_remains_inspectable_once() {
             |_, _| true,
         );
         assert_eq!(p.rows.len(), 1);
-        assert!(
-            matches!(&p.rows[0].body, DisplayBody::Information(info) if info.sections[0].contents[0].text.contains("opaque"))
-        );
+        let DisplayBody::Information(info) = &p.rows[0].body else {
+            panic!("information")
+        };
+        let opaque = info
+            .sections
+            .iter()
+            .filter(|section| {
+                section
+                    .contents
+                    .iter()
+                    .any(|content| content.text.contains("opaque"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(opaque.len(), 1, "source envelope retained exactly once");
+        if role == MessageRole::ToolResult {
+            assert_eq!(opaque[0].kind, SectionKind::Source);
+            assert!(
+                info.sections
+                    .iter()
+                    .filter(|section| section.kind == SectionKind::Output)
+                    .flat_map(|section| &section.contents)
+                    .all(|content| !content.text.contains("opaque"))
+            );
+        } else {
+            assert_eq!(info.kind, InformationKind::Raw);
+        }
     }
 }
 

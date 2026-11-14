@@ -132,6 +132,8 @@ impl LiveMessage {
 #[non_exhaustive]
 pub struct TranscriptRead<'a> {
     pub timeline: &'a [TimelineItem],
+    /// Authoritative entry metadata, joined only by an exact canonical entry ID.
+    pub history_entries: &'a [octarium_domain::session::history::EntryMeta],
     pub timeline_sequences: &'a [Option<u64>],
     pub suspended_streams: &'a [StreamingMessage],
     pub live_messages: &'a [LiveMessage],
@@ -155,6 +157,7 @@ impl<'a> TranscriptRead<'a> {
         let revision = &snapshot.transcript;
         Self {
             timeline: &conversation.timeline,
+            history_entries: &conversation.history_entries,
             timeline_sequences: &conversation.timeline_sequences,
             suspended_streams: &conversation.suspended_streams,
             live_messages: &[],
@@ -176,6 +179,7 @@ impl<'a> TranscriptRead<'a> {
         let conversation = &preview.conversation;
         Self {
             timeline: &conversation.timeline,
+            history_entries: &conversation.history_entries,
             timeline_sequences: &[],
             suspended_streams: &[],
             live_messages: &[],
@@ -209,6 +213,15 @@ impl<'a> TranscriptRead<'a> {
         self
     }
 
+    /// Carry canonical entry metadata without assigning time to unrelated live previews.
+    pub fn with_history_entries(
+        mut self,
+        entries: &'a [octarium_domain::session::history::EntryMeta],
+    ) -> Self {
+        self.history_entries = entries;
+        self
+    }
+
     /// Borrow an absolute live tail instead of the native single-message stream.
     /// Keys must remain stable within this transcript's retained identity.
     pub fn with_live_messages(mut self, messages: &'a [LiveMessage]) -> Self {
@@ -232,6 +245,7 @@ impl<'a> TranscriptRead<'a> {
     ) -> Self {
         Self {
             timeline,
+            history_entries: &[],
             timeline_sequences: &[],
             suspended_streams: &[],
             live_messages: &[],

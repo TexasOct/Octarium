@@ -198,10 +198,65 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DisplayRow {
+    /// Canonical user send instant; absent for uncorrelated/live/invalid metadata.
+    pub sent_at: Option<octarium_i18n::format::SentAt>,
     pub key: DisplayKey,
     pub sources: Vec<SourceRef>,
     pub body: DisplayBody,
 }
+// Index once per observation, not once per row. Duplicate IDs fail closed even
+// when their timestamps agree; no observation order can select an authority.
+fn canonical_send_times(
+    read: TranscriptRead<'_>,
+) -> HashMap<&str, Option<octarium_i18n::format::SentAt>> {
+    let mut times = HashMap::new();
+    for entry in read.history_entries {
+        let Some(id) = entry.id.as_deref().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        times
+            .entry(id)
+            .and_modify(|time| *time = None)
+            .or_insert_with(|| {
+                entry
+                    .timestamp
+                    .as_deref()
+                    .and_then(octarium_i18n::format::SentAt::parse)
+            });
+    }
+    times
+}
+
+// Only an exact, unique canonical entry ID authorizes a wall-clock timestamp.
+// Never infer a time from row position, a producer alias, or a live timer.
+fn user_sent_at(
+    row: &DisplayRow,
+    read: TranscriptRead<'_>,
+    times: &HashMap<&str, Option<octarium_i18n::format::SentAt>>,
+) -> Option<octarium_i18n::format::SentAt> {
+    if !matches!(
+        &row.body,
+        DisplayBody::Prose {
+            role: MessageRole::User,
+            ..
+        }
+    ) {
+        return None;
+    }
+    let mut ids = row.sources.iter().map(|source| {
+        let item = read.timeline.get(source.timeline_index?)?;
+        message(item)?
+            .source_entry_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+    });
+    let id = ids.next()??;
+    if ids.any(|other| other != Some(id)) {
+        return None;
+    }
+    times.get(id).copied().flatten()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Operation {
     Call(String),
@@ -522,6 +577,7 @@ impl Presentation {
             block_index,
         };
         let mut row = DisplayRow {
+            sent_at: None,
             key,
             sources: vec![source.clone()],
             body,
@@ -734,11 +790,6 @@ impl Presentation {
                 };
                 let mut contents = Content::blocks(&message.blocks, terminal);
                 let owns_payload = message.coverage.owns_payload();
-                // Distinct metadata remains inspectable source data, but this
-                // compatibility view does not format invisible secondary JSON.
-                if owns_payload {
-                    contents = vec![Content::json(&message.raw)];
-                }
                 if let Some(error) = message.failure_message()
                     && !contents
                         .iter()
@@ -773,7 +824,13 @@ impl Presentation {
                         .execution_duration
                         .map(|elapsed| ActivityTiming::Reported { elapsed });
                     info.error |= state == Some(ActivityState::Failed);
-                    if !owns_payload && !message.coverage.additional().is_empty() {
+                    if owns_payload {
+                        info.sections.push(DetailSection {
+                            kind: SectionKind::Source,
+                            sources: vec![],
+                            contents: vec![Content::json(&message.raw)],
+                        });
+                    } else if !message.coverage.additional().is_empty() {
                         info.sections.push(DetailSection {
                             kind: SectionKind::Source,
                             sources: vec![],
@@ -1817,6 +1874,7 @@ impl Presentation {
             },
             ..conversation
         };
+        let send_times = canonical_send_times(conversation);
         self.previous_rows = None;
         self.changed_rows = None;
         let previous_source_revision = self.source_revision.clone();
@@ -2158,6 +2216,13 @@ impl Presentation {
                 }
             }
             self.refresh_tool_states(conversation, &mut changed, refresh_stream_states);
+            for (index, row) in self.rows.iter_mut().enumerate() {
+                let sent_at = user_sent_at(row, conversation, &send_times);
+                if row.sent_at != sent_at {
+                    row.sent_at = sent_at;
+                    changed.push(index);
+                }
+            }
             changed.sort_unstable();
             changed.dedup();
             if !changed.is_empty() {
@@ -2186,6 +2251,7 @@ impl Presentation {
             atoms.push(Atom {
                 source_state: None,
                 row: DisplayRow {
+                    sent_at: None,
                     key: self.placeholder_key.unwrap(),
                     sources: vec![],
                     body: DisplayBody::Placeholder,
@@ -2392,10 +2458,14 @@ impl Presentation {
             // Append after placement so an older preview/tool cannot anchor it
             // ahead of a newly committed user message.
             rows.push(DisplayRow {
+                sent_at: None,
                 key,
                 sources: vec![],
                 body: DisplayBody::LiveWorkTimer,
             });
+        }
+        for row in &mut rows {
+            row.sent_at = user_sent_at(row, conversation, &send_times);
         }
         self.stream_display = rows
             .iter()
