@@ -13,7 +13,10 @@ use octarium_api::{
     BackendError, ErrorCode, QueueRecoveryKey, RequestHandle, SessionDraft,
     SessionDraftPersistence, SessionKey, identity::allocate_service_id, requests::RequestQueue,
 };
-use octarium_domain::{ConversationDrafts, session::PromptImage};
+use octarium_domain::{
+    ConversationDrafts,
+    session::{PromptFile, PromptImage},
+};
 use serde::{Deserialize, Serialize};
 
 use super::{DraftScope, hex_digest};
@@ -54,9 +57,7 @@ impl SessionDraftStore {
                     }
                     let result = match request.payload {
                         Operation::Load(key) => self.load(&key),
-                        Operation::Commit(key, revision, drafts, imported) => {
-                            self.commit(&key, revision, drafts, imported)
-                        }
+                        Operation::Commit(key, document) => self.commit_document(&key, *document),
                     };
                     let _ = request.completion.complete(result);
                 }
@@ -97,11 +98,13 @@ impl SessionDraftStore {
             ));
         }
         validate_receipts(key, &document.imported)?;
-        Ok(SessionDraft::new(
-            document.revision,
-            document.drafts.into(),
-            document.imported,
-        ))
+        validate_receipts(key, &document.receipt_imported)?;
+        validate_receipts(key, &document.claimed_imported)?;
+        Ok(
+            SessionDraft::new(document.revision, document.drafts.into(), document.imported)
+                .with_receipt_imports(document.receipt_imported)
+                .with_claimed_imports(document.claimed_imported),
+        )
     }
 
     /// Revision-fenced transaction. A repeated identical write is idempotent,
@@ -114,8 +117,21 @@ impl SessionDraftStore {
         drafts: ConversationDrafts,
         imported: Vec<QueueRecoveryKey>,
     ) -> Result<SessionDraft, BackendError> {
+        self.commit_document(key, SessionDraft::new(expected_revision, drafts, imported))
+    }
+
+    pub fn commit_document(
+        &self,
+        key: &SessionKey,
+        document: SessionDraft,
+    ) -> Result<SessionDraft, BackendError> {
+        let expected_revision = document.revision();
+        let drafts = document.drafts().clone();
+        let imported = document.imported().to_vec();
         self.validate_key(key)?;
         validate_receipts(key, &imported)?;
+        validate_receipts(key, document.receipt_imported())?;
+        validate_receipts(key, document.claimed_imported())?;
         let path = self.document_path(key);
         let directory = path.parent().expect("session namespace");
         private_directory(directory).map_err(|error| storage(ErrorCode::WriteFailed, error))?;
@@ -127,9 +143,23 @@ impl SessionDraftStore {
                 receipts.push(receipt);
             }
         }
+        let mut receipt_imported = previous.receipt_imported().to_vec();
+        for receipt in document.receipt_imported() {
+            if !receipt_imported.contains(receipt) {
+                receipt_imported.push(receipt.clone());
+            }
+        }
+        let mut claimed_imported = previous.claimed_imported().to_vec();
+        for receipt in document.claimed_imported() {
+            if !claimed_imported.contains(receipt) {
+                claimed_imported.push(receipt.clone());
+            }
+        }
         if previous.revision() != 0
             && previous.drafts() == &drafts
             && previous.imported() == receipts
+            && previous.receipt_imported() == receipt_imported
+            && previous.claimed_imported() == claimed_imported
         {
             // A previous rename may have committed while its directory fsync
             // failed. Confirm directory durability before exposing success.
@@ -151,6 +181,8 @@ impl SessionDraftStore {
             revision,
             drafts: Drafts::from(drafts.clone()),
             imported: receipts.clone(),
+            receipt_imported: receipt_imported.clone(),
+            claimed_imported: claimed_imported.clone(),
         };
         let bytes = serde_json::to_vec(&document)
             .map_err(|error| storage(ErrorCode::WriteFailed, error))?;
@@ -162,7 +194,9 @@ impl SessionDraftStore {
         }
         super::store::write_atomic(&path, &bytes)
             .map_err(|error| storage(ErrorCode::WriteFailed, error))?;
-        Ok(SessionDraft::new(revision, drafts, receipts))
+        Ok(SessionDraft::new(revision, drafts, receipts)
+            .with_receipt_imports(receipt_imported)
+            .with_claimed_imports(claimed_imported))
     }
 
     fn validate_key(&self, key: &SessionKey) -> Result<(), BackendError> {
@@ -199,9 +233,16 @@ fn validate_receipts(key: &SessionKey, receipts: &[QueueRecoveryKey]) -> Result<
 struct Worker(RequestQueue<Operation, SessionDraft>);
 enum Operation {
     Load(SessionKey),
-    Commit(SessionKey, u64, ConversationDrafts, Vec<QueueRecoveryKey>),
+    Commit(SessionKey, Box<SessionDraft>),
 }
 impl SessionDraftPersistence for Worker {
+    fn commit_document(
+        &self,
+        key: SessionKey,
+        document: SessionDraft,
+    ) -> Result<RequestHandle<SessionDraft>, BackendError> {
+        self.0.submit(Operation::Commit(key, Box::new(document)))
+    }
     fn load(&self, key: SessionKey) -> Result<RequestHandle<SessionDraft>, BackendError> {
         self.0.submit(Operation::Load(key))
     }
@@ -212,8 +253,7 @@ impl SessionDraftPersistence for Worker {
         drafts: ConversationDrafts,
         imported: Vec<QueueRecoveryKey>,
     ) -> Result<RequestHandle<SessionDraft>, BackendError> {
-        self.0
-            .submit(Operation::Commit(key, revision, drafts, imported))
+        self.commit_document(key, SessionDraft::new(revision, drafts, imported))
     }
 }
 
@@ -225,6 +265,10 @@ struct Document {
     revision: u64,
     drafts: Drafts,
     imported: Vec<QueueRecoveryKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    receipt_imported: Vec<QueueRecoveryKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    claimed_imported: Vec<QueueRecoveryKey>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -235,6 +279,34 @@ struct Drafts {
     prompt_images: Vec<Image>,
     steer_images: Vec<Image>,
     follow_up_images: Vec<Image>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prompt_files: Vec<TextFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steer_files: Vec<TextFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    follow_up_files: Vec<TextFile>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextFile {
+    name: String,
+    text: String,
+}
+impl From<PromptFile> for TextFile {
+    fn from(file: PromptFile) -> Self {
+        Self {
+            name: file.name,
+            text: file.text.to_string(),
+        }
+    }
+}
+impl From<TextFile> for PromptFile {
+    fn from(file: TextFile) -> Self {
+        Self {
+            name: file.name,
+            text: file.text.into(),
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -270,6 +342,9 @@ impl From<ConversationDrafts> for Drafts {
             prompt_images: d.prompt_images.into_iter().map(Into::into).collect(),
             steer_images: d.steer_images.into_iter().map(Into::into).collect(),
             follow_up_images: d.follow_up_images.into_iter().map(Into::into).collect(),
+            prompt_files: d.prompt_files.into_iter().map(Into::into).collect(),
+            steer_files: d.steer_files.into_iter().map(Into::into).collect(),
+            follow_up_files: d.follow_up_files.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -282,6 +357,9 @@ impl From<Drafts> for ConversationDrafts {
             prompt_images: d.prompt_images.into_iter().map(Into::into).collect(),
             steer_images: d.steer_images.into_iter().map(Into::into).collect(),
             follow_up_images: d.follow_up_images.into_iter().map(Into::into).collect(),
+            prompt_files: d.prompt_files.into_iter().map(Into::into).collect(),
+            steer_files: d.steer_files.into_iter().map(Into::into).collect(),
+            follow_up_files: d.follow_up_files.into_iter().map(Into::into).collect(),
         }
     }
 }

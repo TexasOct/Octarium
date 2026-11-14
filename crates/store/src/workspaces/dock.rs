@@ -99,6 +99,9 @@ pub struct WorkspaceSnapshot {
     pub workspace_id: WorkspaceId,
     pub workspace_root: PathBuf,
     pub dock: DockSnapshot,
+    /// Device-local NSH desktop topology; legacy dock remains migration input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_layout: Option<super::layout::DesktopLayout>,
     #[serde(default)]
     pub navigator_mode: NavigatorMode,
     pub navigator_width: f32,
@@ -127,6 +130,7 @@ impl WorkspaceSnapshot {
             workspace_id,
             workspace_root: root.to_path_buf(),
             dock: empty_dock_state(),
+            desktop_layout: None,
             navigator_mode: NavigatorMode::Sessions,
             navigator_width: 280.0,
             navigator_visible: true,
@@ -355,6 +359,11 @@ fn validate_snapshot(
     resolver: Option<&dyn WorkspaceRestoreResolver>,
     session_available: impl Fn(&SessionId) -> bool,
 ) -> Result<Vec<RestoredTabDescriptor>, WorkspaceRestoreError> {
+    if let Some(layout) = &snapshot.desktop_layout {
+        layout
+            .validate()
+            .map_err(WorkspaceRestoreError::InvalidContainer)?;
+    }
     if snapshot.dock.version != Some(DOCK_STATE_VERSION) {
         return Err(WorkspaceRestoreError::UnsupportedDockVersion(
             snapshot.dock.version,
@@ -517,9 +526,13 @@ fn validate_node<F: Fn(&SessionId) -> bool>(
     if depth > MAX_LAYOUT_DEPTH {
         return Err(WorkspaceRestoreError::LayoutTooDeep);
     }
-    context.node_count += 1;
-    if context.node_count > MAX_LAYOUT_NODES {
-        return Err(WorkspaceRestoreError::TooManyLayoutNodes);
+    // Count layout containers, not terminal tabs: terminal count is unrestricted.
+    // Resource payloads and non-terminal tab counts are validated separately.
+    if !matches!(node.info, PanelSnapshotInfo::Panel(_)) {
+        context.node_count += 1;
+        if context.node_count > MAX_LAYOUT_NODES {
+            return Err(WorkspaceRestoreError::TooManyLayoutNodes);
+        }
     }
     match &node.info {
         PanelSnapshotInfo::Stack { sizes, axis } => {
@@ -571,12 +584,20 @@ fn validate_node<F: Fn(&SessionId) -> bool>(
             {
                 return Err(WorkspaceRestoreError::InvalidLeaf);
             }
-            context.panel_count += 1;
-            if context.panel_count > MAX_OPEN_TABS {
-                return Err(WorkspaceRestoreError::TooManyTabs);
-            }
             let decoded = decode_panel_payload(value)
                 .map_err(|error| WorkspaceRestoreError::InvalidPanelPayload(error.to_string()))?;
+            if !matches!(
+                &decoded,
+                DecodedPanelPayload::Known(
+                    WorkspacePanelPayload::Terminal(_)
+                        | WorkspacePanelPayload::ManagedTerminal { .. }
+                )
+            ) {
+                context.panel_count += 1;
+                if context.panel_count > MAX_OPEN_TABS {
+                    return Err(WorkspaceRestoreError::TooManyTabs);
+                }
+            }
             match decoded {
                 DecodedPanelPayload::Known(payload) => {
                     if node.panel_name != payload.panel_name() {

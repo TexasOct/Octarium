@@ -86,6 +86,46 @@ impl WorkspaceRestoreResolver for FakeResolver {
     }
 }
 
+#[test]
+fn terminal_panels_do_not_consume_the_non_terminal_tab_budget() {
+    use octarium_domain::workspace::{
+        TerminalAgentKind, TerminalAgentRestore, WorkspaceTerminalId,
+    };
+    let directory = tempdir().unwrap();
+    let resolver = resolver(&directory);
+    let panels = (0..MAX_OPEN_TABS + 1)
+        .map(|i| {
+            encode_panel_snapshot(&if i % 2 == 0 {
+                WorkspacePanelPayload::Terminal(WorkspaceTerminalId::new())
+            } else {
+                WorkspacePanelPayload::ManagedTerminal {
+                    id: WorkspaceTerminalId::new(),
+                    restore: TerminalAgentRestore::new(TerminalAgentKind::Pi),
+                }
+            })
+        })
+        .collect();
+    WorkspaceSnapshotAdapter::validate_for_restore(&snapshot(&resolver, panels), &resolver, |_| {
+        true
+    })
+    .unwrap();
+    let panels = (0..MAX_OPEN_TABS + 1)
+        .map(|i| {
+            encode_panel_snapshot(&WorkspacePanelPayload::File(
+                WorkspaceFileId::new(format!("{i}.rs")).unwrap(),
+            ))
+        })
+        .collect();
+    assert!(
+        WorkspaceSnapshotAdapter::validate_for_restore(
+            &snapshot(&resolver, panels),
+            &resolver,
+            |_| true
+        )
+        .is_err()
+    );
+}
+
 fn resolver(directory: &TempDir) -> FakeResolver {
     FakeResolver::new(directory.path())
 }

@@ -92,6 +92,7 @@ fn rich_v3(root: &Path) -> (UiStateV3, WorkspaceId, ProjectId) {
         workspace_id: workspace.clone(),
         workspace_root: root.canonicalize().unwrap(),
         dock: crate::workspaces::dock::empty_dock_state(),
+        desktop_layout: None,
         navigator_mode: Default::default(),
         navigator_width: 321.5,
         navigator_visible: false,

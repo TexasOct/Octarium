@@ -352,6 +352,11 @@ impl ClientPreferenceStore {
         }
     }
 
+    /// Backend namespace validated by this writer's bootstrap.
+    pub fn backend_id(&self) -> Result<octarium_api::BackendId, ClientPreferenceError> {
+        Ok(self.read_backend()?.backend_id)
+    }
+
     pub fn generation(&self) -> &str {
         &self.generation
     }

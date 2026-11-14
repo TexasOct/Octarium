@@ -17,6 +17,7 @@ use octarium_api::{
     identity::{FileKey, WorkspaceKey},
 };
 use octarium_domain::workspace::WorkspaceFileId;
+use octarium_sync::PoisonExt;
 
 use super::service::{FileOperationError, PreviewState, WorkspaceError, WorkspaceService};
 
@@ -67,15 +68,14 @@ impl FileServiceAdapter {
 
     fn generation_of(&self, file: &WorkspaceFileId) -> u64 {
         self.generations
-            .lock()
-            .expect("file generation mutex")
+            .lock_or_recover()
             .get(file)
             .copied()
             .unwrap_or(0)
     }
 
     fn bump_generation(&self, file: &WorkspaceFileId) -> u64 {
-        let mut generations = self.generations.lock().expect("file generation mutex");
+        let mut generations = self.generations.lock_or_recover();
         let next = generations.get(file).copied().unwrap_or(0) + 1;
         generations.insert(file.clone(), next);
         next

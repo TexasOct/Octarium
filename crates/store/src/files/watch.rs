@@ -9,6 +9,7 @@ use std::{
 };
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
+use octarium_sync::PoisonExt;
 
 use super::WorkspaceService;
 
@@ -75,7 +76,7 @@ impl StructureWatch {
     pub fn set_directories(&mut self, directories: Vec<PathBuf>) {
         let mut desired: BTreeSet<_> = directories.into_iter().collect();
         desired.insert(PathBuf::new());
-        let mut state = self.shared.0.lock().unwrap();
+        let mut state = self.shared.0.lock_or_recover();
         if !state.stopped && state.desired != desired {
             state.desired = desired;
             state.scope_pending = true;
@@ -86,7 +87,7 @@ impl StructureWatch {
     /// remains ready and wakes the new consumer without a polling timer.
     pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         let ready = {
-            let mut state = self.shared.0.lock().unwrap();
+            let mut state = self.shared.0.lock_or_recover();
             if state.stopped {
                 return;
             }
@@ -99,19 +100,19 @@ impl StructureWatch {
     }
     /// Memory-only. No event list grows beyond MAX_DIRS, even for a stalled UI.
     pub fn take_changes(&mut self) -> Option<StructureChanges> {
-        self.shared.0.lock().unwrap().ready.take()
+        self.shared.0.lock_or_recover().ready.take()
     }
 }
 impl Drop for StructureWatch {
     fn drop(&mut self) {
-        let mut state = self.shared.0.lock().unwrap();
+        let mut state = self.shared.0.lock_or_recover();
         state.stopped = true;
         state.wake = None;
         self.shared.1.notify_one();
     }
 }
 fn signal(shared: &Shared, root: &Path, event: notify::Result<Event>) {
-    let mut state = shared.0.lock().unwrap();
+    let mut state = shared.0.lock_or_recover();
     if state.stopped {
         return;
     }
@@ -166,7 +167,7 @@ fn signal(shared: &Shared, root: &Path, event: notify::Result<Event>) {
     shared.1.notify_one();
 }
 fn stopped(shared: &Shared) -> bool {
-    shared.0.lock().unwrap().stopped
+    shared.0.lock_or_recover().stopped
 }
 fn native_recursive() -> bool {
     matches!(
@@ -263,7 +264,7 @@ fn registration_missing(error: &notify::Error) -> bool {
         || matches!(&error.kind, notify::ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::NotFound)
 }
 fn publish(shared: &Shared, dirs: BTreeSet<PathBuf>, all: bool, failure: Option<String>) {
-    let mut state = shared.0.lock().unwrap();
+    let mut state = shared.0.lock_or_recover();
     if state.stopped {
         return;
     }
@@ -284,7 +285,7 @@ fn publish(shared: &Shared, dirs: BTreeSet<PathBuf>, all: bool, failure: Option<
 struct WorkerExit(Shared);
 impl Drop for WorkerExit {
     fn drop(&mut self) {
-        self.0.0.lock().unwrap().exited = true;
+        self.0.0.lock_or_recover().exited = true;
     }
 }
 fn run(service: WorkspaceService, shared: Shared) {
@@ -307,7 +308,7 @@ fn run(service: WorkspaceService, shared: Shared) {
             let mut native =
                 notify::recommended_watcher(move |event| signal(&callback, &root, event))
                     .map_err(|error| error.to_string())?;
-            let desired = shared.0.lock().unwrap().desired.clone();
+            let desired = shared.0.lock_or_recover().desired.clone();
             register_scope(
                 &service,
                 &mut native,
@@ -319,7 +320,7 @@ fn run(service: WorkspaceService, shared: Shared) {
             // Registration-before-reconciliation closes the initial scan race.
             publish(&shared, BTreeSet::new(), true, None);
             loop {
-                let mut state = shared.0.lock().unwrap();
+                let mut state = shared.0.lock_or_recover();
                 while !state.pending && !state.scope_pending && !state.stopped {
                     state = shared.1.wait(state).unwrap();
                 }
@@ -411,7 +412,7 @@ fn run(service: WorkspaceService, shared: Shared) {
                 );
                 publish(&shared, BTreeSet::new(), true, Some(failure));
                 if attempt < 3 {
-                    let state = shared.0.lock().unwrap();
+                    let state = shared.0.lock_or_recover();
                     if state.stopped {
                         return;
                     }

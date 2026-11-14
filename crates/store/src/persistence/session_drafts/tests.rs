@@ -48,6 +48,14 @@ fn payload() -> ConversationDrafts {
         prompt_images: vec![image.clone(), image.clone()],
         steer_images: vec![image],
         follow_up_images: Vec::new(),
+        prompt_files: vec![
+            PromptFile {
+                name: "same.txt".into(),
+                text: "exact \n中文".into()
+            };
+            2
+        ],
+        ..Default::default()
     }
 }
 
@@ -284,4 +292,93 @@ fn child_commit_then_wait() {
     loop {
         std::thread::park();
     }
+}
+
+#[test]
+fn old_document_without_file_fields_hydrates_empty_files_and_upgrade_saves_in_same_namespace() {
+    let directory = tempdir().unwrap();
+    let (store, key, receipt) = fixture(directory.path());
+    let old = ConversationDrafts {
+        prompt: "old caption".into(),
+        ..Default::default()
+    };
+    store
+        .commit(&key, 0, old.clone(), vec![receipt.clone()])
+        .unwrap();
+    let path = store.document_path(&key);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for name in ["prompt_files", "steer_files", "follow_up_files"] {
+        document["drafts"].as_object_mut().unwrap().remove(name);
+    }
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert_eq!(store.load(&key).unwrap().drafts(), &old);
+    let new = payload();
+    let saved = store.commit(&key, 1, new.clone(), vec![]).unwrap();
+    assert_eq!(saved.revision(), 2);
+    let (reopened, _, _) = fixture(directory.path());
+    assert_eq!(reopened.load(&key).unwrap().drafts(), &new);
+    assert_eq!(reopened.load(&key).unwrap().imported(), &[receipt]);
+}
+
+#[test]
+fn explicit_receipt_and_claim_proofs_survive_legacy_writes_reload_and_validate_full_scope() {
+    let directory = tempdir().unwrap();
+    let (store, key, receipt) = fixture(directory.path());
+    let first = store
+        .commit_document(
+            &key,
+            SessionDraft::new(0, payload(), vec![]).with_receipt_imports(vec![receipt.clone()]),
+        )
+        .unwrap();
+    assert!(first.imported().is_empty());
+    assert!(first.claimed_imported().is_empty());
+    let second = store
+        .commit_document(
+            &key,
+            SessionDraft::new(1, payload(), vec![receipt.clone()])
+                .with_claimed_imports(vec![receipt.clone()]),
+        )
+        .unwrap();
+    assert_eq!(second.receipt_imported(), std::slice::from_ref(&receipt));
+    assert_eq!(second.claimed_imported(), std::slice::from_ref(&receipt));
+    // Older callers still preserve both new namespaces when clearing payload.
+    let cleared = store
+        .commit(&key, 2, ConversationDrafts::default(), vec![])
+        .unwrap();
+    let (reopened, _, _) = fixture(directory.path());
+    assert_eq!(reopened.load(&key).unwrap(), cleared);
+    assert_eq!(cleared.receipt_imported(), std::slice::from_ref(&receipt));
+    assert_eq!(cleared.claimed_imported(), std::slice::from_ref(&receipt));
+    let mut foreign = receipt.clone();
+    foreign.lease.session.session = SessionId::new("other");
+    assert_eq!(
+        reopened
+            .commit_document(
+                &key,
+                SessionDraft::new(3, payload(), vec![]).with_receipt_imports(vec![foreign.clone()])
+            )
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        reopened
+            .commit_document(
+                &key,
+                SessionDraft::new(3, payload(), vec![]).with_claimed_imports(vec![foreign])
+            )
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+    // Both additive fields can be absent in an old document; no invented origin.
+    let path = reopened.document_path(&key);
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("receipt_imported");
+    json.as_object_mut().unwrap().remove("claimed_imported");
+    fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    let old = reopened.load(&key).unwrap();
+    assert_eq!(old.imported(), &[receipt]);
+    assert!(old.receipt_imported().is_empty() && old.claimed_imported().is_empty());
 }

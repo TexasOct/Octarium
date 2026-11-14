@@ -95,7 +95,7 @@ Compatibility tests belong under the UI snapshot adapter so neutral workspace te
 
 Retain workspace/persistence validation tests and recursive UI restore tests for unavailable placeholders, active indexes, asynchronous saved-slot replacement, live snapshot capture, and unchanged mounted layout after invalid input.
 
-`crates/ui-framework/tests/ui_architecture.rs` scans backend workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
+`apps/octarium-client/tests/architecture.rs` scans backend workspace and persistence sources, including tests, for GPUI and UI dependencies. It also tests the scanner against ordinary, grouped, aliased, and qualified imports. The lexical check complements compilation and behavior tests.
 
 Run the workspace formatting, all-target compilation, strict Clippy and all-target tests in [Directory Structure](../architecture/directory-structure.md) after changing this boundary.
 
@@ -364,6 +364,19 @@ native mouse reporting, alternate-screen and input modes even when startup
 sequences are no longer retained. Continuing parsers never reapply it, and its
 synthetic bytes do not advance stream cursors. The daemon does not retain a
 rendered screen or an unbounded control-string payload.
+
+Production Unix output uses an independently authenticated binary connection
+on the same listener. `pty.output.attach` binds a one-redemption grant to the
+original business origin and live workspace authority; it does not grant a new
+lease. The parser consumes nonblocking output, then asynchronously returns
+cumulative parsed credit (256 KiB maximum), excluding buffered synchronized
+bytes and synthetic prelude. Receipt/dequeue is not consumption. Gap changes
+generation and resets the parser; EOF flushes sync and settles the ordered
+input/reply writer barrier before exit publication. Changed metadata can arrive
+after byte EOF without polling. Scope/control invalidation clears queued data
+before cleanup; a new acquire cannot revive old handles. Detach never means
+process close. Diagnostic `pty.read` remains available, not a silent fallback.
+Windows Named Pipe and remote QUIC require separate adapter/platform evidence.
 
 `ui::terminal::TerminalUiState` owns panels by `(WorkspaceId, WorkspaceTerminalId)`.
 A selected Dock mounts those retained entities. Replacing the Dock,

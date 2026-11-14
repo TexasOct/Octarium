@@ -50,7 +50,7 @@ session binding does not mutate the default. See
 [atomic registry tests](src/workspaces/api/tests.rs) and the composed
 [service tests](../service/src/tests/agent_creation.rs).
 
-Composer documents atomically replace all three text/image slots plus imported
+Composer documents atomically replace all three text/image/UTF-8 file slots plus imported
 queue-transfer receipts in a private client-local namespace. The bounded worker
 performs IO off the caller; accepted commits survive observer/port destruction.
 Revision CAS uses a stable process lock, and an identical transaction can retry
@@ -69,3 +69,19 @@ cargo ck -p octarium-store
 cargo ckt -p octarium-store
 cargo nextest run -p octarium-store --lib
 ```
+
+Composer documents keep text-file attachments in the existing session-drafts-v1
+namespace, with additive default-empty `prompt_files`, `steer_files` and
+`follow_up_files` fields. Missing fields hydrate old documents unchanged; empty
+fields are omitted. A document containing files requires the new reader (older
+strict readers refuse unknown fields rather than dropping payload). File contents,
+duplicate order and queue-import proofs participate in the same CAS/immutable
+transaction and durable receipt; no second draft store is introduced.
+
+Queue imports additionally retain `receipt_imported` (canonical direct item/Stop
+receipt) and `claimed_imported` (late claim) proof namespaces, each default-empty
+and omitted when empty. The legacy `imported` list is retained without inventing
+an origin. `SessionDraftPersistence::commit_document` atomically commits the
+complete document and fails closed on unsupported custom ports. Older ordinary
+payload commits preserve both proof sets; old strict readers refuse nonempty
+new fields rather than dropping them. No wire schema or second store is added.

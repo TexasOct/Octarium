@@ -20,6 +20,7 @@ use octarium_domain::{
     SessionId,
     workspace::{ProjectId, ProjectMetadata, WorkspaceDefinition, WorkspaceId},
 };
+use octarium_sync::PoisonExt;
 
 use crate::persistence::{
     BackendStateError, BackendStateV1, DraftStore, MigrationError, MigrationOutcome,
@@ -452,7 +453,7 @@ impl WorkspaceRegistryAdapter {
         release: std::sync::mpsc::Receiver<()>,
         watchdog: std::time::Duration,
     ) {
-        let _guard = self.state.lock().unwrap();
+        let _guard = self.state.lock_or_recover();
         ready.send(()).unwrap();
         let _ = release.recv_timeout(watchdog);
     }
@@ -531,7 +532,7 @@ impl WorkspaceRegistryAdapter {
     /// reporting persistence completion. It performs a real synced write, not
     /// a fabricated success.
     pub fn flush(&self) -> Result<u64, BackendError> {
-        let mut guard = self.state.lock().expect("registry state");
+        let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
             .lock()
@@ -566,7 +567,7 @@ impl WorkspaceRegistryAdapter {
     }
 
     pub fn snapshot(&self) -> RegistrySnapshot {
-        let state = self.state.lock().expect("registry state");
+        let state = self.state.lock_or_recover();
         RegistrySnapshot {
             projects: state.state.projects.values().cloned().collect(),
             workspaces: state.state.workspaces.values().cloned().collect(),
@@ -652,7 +653,7 @@ impl WorkspaceRegistryAdapter {
 
     /// Resolve a registered workspace definition and its owning project.
     pub fn registered(&self, id: &WorkspaceId) -> Option<(WorkspaceDefinition, ProjectMetadata)> {
-        let state = self.state.lock().expect("registry state");
+        let state = self.state.lock_or_recover();
         let definition = state.state.workspaces.get(id)?.clone();
         let project = state.state.projects.get(&definition.project_id)?.clone();
         Some((definition, project))
@@ -1085,7 +1086,7 @@ impl WorkspaceRegistryAdapter {
         &self,
         change: impl FnOnce(&mut BackendStateV1) -> Result<CommandResult, BackendStateError>,
     ) -> Result<CommandResult, BackendError> {
-        let mut guard = self.state.lock().expect("registry state");
+        let mut guard = self.state.lock_or_recover();
         let AdapterState { generation, state } = &mut *guard;
         let _write_guard = crate::persistence::SPLIT_STORE_WRITE_LOCK
             .lock()
