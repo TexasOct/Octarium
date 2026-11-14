@@ -30,6 +30,11 @@ diagnostics, binding fences, or the highlighter NSH editors use.
 | [service.rs](src/service.rs) | `SyntaxService`: the one owner of the accepted registry and every parser checkpoint, on its own worker. `SyntaxBinding` carries one source and publishes only for the newest attempted edit revision, its incarnation, canonical language and accepted grammar allocation/revision; source and binding leases bound admission; resource receipts become `Unknown` on abnormal worker exit | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 | [editor.rs](src/editor.rs) | NSH `EditorHighlighter` over a binding: submits the editor's exact text, reports accepted scopes as NSH token kinds, one clear-token state machine for every "no current scopes" state; never parses on the engine thread. `register` re-registers only on a grammar-generation change | [Source/revision binding](../../docs/spec/ui/syntax-resource-binding-contract.md) |
 
+Bundled resources start with accepted empty imported-source fingerprints. A
+missing or empty resource directory therefore does not rebuild the same bundled
+syntax/theme allocations during bootstrap. Discovery, real source changes,
+validation failures and recovery still use the normal reload path.
+
 Both were moved from the client (`nsh/controller/syntax.rs`, `nsh/ui/syntax.rs`)
 on 2026-11-11 without behaviour changes. Consumers: the client App starts one
 `SyntaxService` over its `syntax-resources` directory and injects it into the

@@ -153,8 +153,10 @@ impl ResourceRegistry {
                 syntax_revision: 1,
                 theme_revision: 1,
             }),
-            syntax_sources: None,
-            theme_sources: None,
+            // Bundled resources were already built from this empty user-source
+            // baseline. A missing/empty import directory is not a new revision.
+            syntax_sources: Some(Sources::new()),
+            theme_sources: Some(Sources::new()),
             diagnostics: Vec::new(),
         }))))
     }

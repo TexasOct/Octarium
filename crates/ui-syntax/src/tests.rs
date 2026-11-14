@@ -193,6 +193,33 @@ fn reload(registry: &ResourceRegistry, directory: &Path) {
 }
 
 #[test]
+fn bundled_missing_and_empty_directory_reloads_preserve_resources() {
+    let registry = ResourceRegistry::bundled().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let initial = registry.status();
+    let identity = registry.accepted_resource_identity();
+    for path in [
+        directory.path().join("missing"),
+        directory.path().to_owned(),
+        directory.path().to_owned(),
+    ] {
+        reload(&registry, &path);
+        assert_eq!(registry.status(), initial);
+        assert_eq!(registry.accepted_resource_identity(), identity);
+    }
+    // An unreadable directory candidate is diagnostic-only and must not change
+    // the accepted baseline or cause a duplicate build when it recovers.
+    let not_directory = directory.path().join("not-a-directory");
+    std::fs::write(&not_directory, "fixture").unwrap();
+    reload(&registry, &not_directory);
+    assert!(!registry.status().diagnostics.is_empty());
+    assert_eq!(registry.accepted_resource_identity(), identity);
+    reload(&registry, directory.path());
+    assert_eq!(registry.status(), initial);
+    assert_eq!(registry.accepted_resource_identity(), identity);
+}
+
+#[test]
 fn runtime_unknown_import_updates_rules_independently_and_recovers_dependencies() {
     let registry = ResourceRegistry::bundled().unwrap();
     let user = tempfile::tempdir().unwrap();
