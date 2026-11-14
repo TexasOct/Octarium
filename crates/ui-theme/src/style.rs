@@ -537,7 +537,8 @@ pub fn tab() -> nsh_base::ButtonElement {
         .role(AccessibilityRole::Tab)
         .min_w(px(0.0))
         .max_w(px(dimension::TAB_MAX))
-        .px(px(dimension::TAB_INSET_X))
+        .pl(px(dimension::TAB_INSET_X))
+        .pr(px(dimension::TAB_CLOSE_INSET))
         .py(px(dimension::TAB_INSET_Y))
         .gap(px(dimension::TAB_GAP))
         .rounded(px(shape::TAB))
@@ -557,7 +558,7 @@ pub fn tab() -> nsh_base::ButtonElement {
         })
 }
 
-/// The compact close target for file/terminal tabs. Caller provides a localized
+/// The compact sibling close target for pane tabs. Caller provides a localized
 /// accessible name and the real close/confirmation command.
 pub fn tab_close() -> nsh_base::ButtonElement {
     quiet_button()

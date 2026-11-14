@@ -103,6 +103,16 @@ impl Worker {
                 )
             })
             .collect();
+        self.model.session_tabs = snapshot
+            .sessions
+            .iter()
+            .map(|session| {
+                (
+                    session.key.clone(),
+                    crate::nsh::tab_activity::NativeTab::from_snapshot(session),
+                )
+            })
+            .collect();
         observation.published_cursor = Some(snapshot.cursor.clone());
         Ok(true)
     }

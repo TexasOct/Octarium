@@ -5,6 +5,8 @@ mod runtime;
 #[cfg(target_os = "macos")]
 mod selection;
 #[cfg(target_os = "macos")]
+mod tab_activity;
+#[cfg(target_os = "macos")]
 mod ui;
 #[cfg(target_os = "macos")]
 mod window;

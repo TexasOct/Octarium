@@ -22,6 +22,21 @@ fn space_steps_stay_on_the_base_grid() {
 }
 
 #[test]
+fn tab_spacing_keeps_marks_and_title_uniform_with_independent_close_insets() {
+    assert_eq!(dimension::TAB_INSET_X, space::SM);
+    assert_eq!(dimension::TAB_GAP, space::XS);
+    assert_eq!(dimension::TAB_MARK_GAP, dimension::TAB_GAP);
+    assert_eq!(dimension::TAB_CLOSE_INSET, space::XS);
+    assert_eq!(dimension::TAB_STATUS_DOT, space::XS);
+    assert_eq!(dimension::TAB_STATUS_SLOT, space::SM);
+    const {
+        assert!(dimension::TAB_STATUS_DOT < dimension::TAB_STATUS_SLOT);
+        assert!(dimension::TAB_STATUS_SLOT < dimension::ICON);
+    }
+    assert_eq!(dimension::TAB_CLOSE_TARGET, 20.0);
+}
+
+#[test]
 fn dense_query_includes_1250_and_invalid_widths_stay_usable() {
     for width in [
         f32::NEG_INFINITY,

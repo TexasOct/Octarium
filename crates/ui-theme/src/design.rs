@@ -354,10 +354,16 @@ pub mod dimension {
     pub const TILE_RATIO_STEP: f32 = 0.05;
     pub const SPLIT_PANE_MIN: f32 = 360.0;
     pub const TAB_MAX: f32 = 270.0;
-    pub const TAB_INSET_X: f32 = 9.75;
+    pub const TAB_INSET_X: f32 = 8.0;
     pub const TAB_INSET_Y: f32 = 5.25;
-    pub const TAB_GAP: f32 = 8.25;
-    pub const TAB_CLOSE_TARGET: f32 = 16.0;
+    /// One content rhythm from activity/terminal through product mark to title.
+    pub const TAB_GAP: f32 = 4.0;
+    pub const TAB_MARK_GAP: f32 = TAB_GAP;
+    /// Reserve the entire activity halo; it must not invade the brand gap.
+    pub const TAB_STATUS_SLOT: f32 = 8.0;
+    /// Air on either side of the sibling close target, inside the tab surface.
+    pub const TAB_CLOSE_INSET: f32 = 4.0;
+    pub const TAB_CLOSE_TARGET: f32 = 20.0;
     pub const TAB_CLOSE_ICON: f32 = 11.25;
     // Completion picker geometry: one option row and the field it sits in.
     pub const PICKER_OPTION_GAP: f32 = 8.25;
@@ -371,7 +377,7 @@ pub mod dimension {
     pub const SEGMENTED_INSET_Y: f32 = 4.5;
     pub const SEGMENTED_GAP: f32 = 6.0;
     pub const STATUS_DOT: f32 = 6.0;
-    pub const TAB_STATUS_DOT: f32 = 5.25;
+    pub const TAB_STATUS_DOT: f32 = 4.0;
     pub const COMPOSER_ACTION: f32 = 30.0;
     pub const COMPOSER_ACTION_ICON: f32 = 15.0;
     pub const STOP_ICON: f32 = 13.5;

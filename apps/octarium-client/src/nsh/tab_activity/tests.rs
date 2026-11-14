@@ -1,0 +1,291 @@
+use std::time::Duration;
+
+use octarium_api::{BackendId, SessionKey, snapshots::SettingsSnapshot};
+use octarium_domain::{
+    ConversationSnapshot, ConversationState, SessionId, SessionSummary,
+    session::{
+        message::{ContentBlock, NormalizedMessage},
+        provenance::TranscriptSnapshot,
+    },
+    workspace::{WorkspaceId, WorkspaceTerminalId},
+};
+
+use super::*;
+
+fn key(name: &str) -> TabKey {
+    let workspace = WorkspaceKey {
+        backend: BackendId::parse("tab-activity").unwrap(),
+        workspace: WorkspaceId::parse("workspace").unwrap(),
+    };
+    (
+        workspace.clone(),
+        PaneItem::Session(SessionKey {
+            workspace,
+            session: SessionId::new(name),
+        }),
+    )
+}
+fn service() -> ServiceId {
+    ServiceId {
+        backend: key("a").0.backend,
+        epoch: 1,
+    }
+}
+fn observation(active: bool, outcome: Option<Outcome>, receipt: Option<&str>) -> Observation {
+    Observation {
+        scope: Scope::Native(service(), Some(1)),
+        active,
+        waiting: false,
+        outcome,
+        receipt: receipt.map(str::to_owned),
+        initially_unread: false,
+    }
+}
+fn terminal() -> TerminalAgentSnapshot {
+    TerminalAgentSnapshot::starting(
+        TerminalAgentRunId::new(service(), WorkspaceTerminalId::new(), 1),
+        key("a").0,
+        TerminalAgentKind::Pi,
+    )
+}
+fn snapshot() -> SessionSnapshot {
+    let PaneItem::Session(key) = key("a").1 else {
+        unreachable!()
+    };
+    SessionSnapshot {
+        summary: SessionSummary {
+            id: key.session.clone(),
+            session_file: None,
+            workspace_root: Default::default(),
+            name: None,
+            name_display: None,
+            first_message: None,
+            last_activity: 0,
+            runtime_state: RuntimeState::Idle,
+            unread_activity: false,
+        },
+        key,
+        opening: None,
+        generation: None,
+        input_capabilities: None,
+        permissions: Vec::new(),
+        permission_timeout: None,
+        commands: None,
+        transition_prepared: false,
+        extension_request_version: None,
+        editor_text: None,
+        revision: 1,
+        transcript: TranscriptSnapshot::default(),
+        conversation: ConversationSnapshot::from(&ConversationState::default()),
+        settings: SettingsSnapshot::default(),
+        runtime: RuntimeState::Idle,
+        queue: Vec::new(),
+        queue_state: None,
+    }
+}
+fn answer(snapshot: &mut SessionSnapshot) {
+    snapshot.conversation.phase = ConversationPhase::Settled;
+    snapshot.conversation.timeline = vec![
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("done".into())],
+            serde_json::Value::Null,
+        )),
+        TimelineItem::WorkDuration(Duration::from_nanos(123456789)),
+    ];
+    snapshot.conversation.timeline_sequences = vec![Some(1), Some(2)];
+}
+
+#[test]
+fn success_persists_until_read_and_duplicate_publications_do_not_relight() {
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    ledger.observe(key.clone(), observation(true, None, None), false);
+    assert!(ledger.indicator(&key).active);
+    let done = observation(false, Some(Outcome::Success), Some("turn-1"));
+    ledger.observe(key.clone(), done.clone(), false);
+    assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
+    assert!(ledger.indicator(&key).flash);
+    ledger.expire(ledger.sequence);
+    assert!(!ledger.indicator(&key).flash);
+    assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
+    ledger.read(&key);
+    ledger.observe(key.clone(), done, false);
+    assert_eq!(ledger.indicator(&key), Indicator::default());
+}
+#[test]
+fn only_reading_the_exact_tab_clears_its_result() {
+    let mut ledger = Ledger::default();
+    for name in ["a", "b"] {
+        ledger.observe(key(name), observation(true, None, None), false);
+        ledger.observe(
+            key(name),
+            observation(false, Some(Outcome::Error), None),
+            false,
+        );
+    }
+    ledger.read(&key("a"));
+    assert_eq!(ledger.indicator(&key("a")).unread, None);
+    assert_eq!(ledger.indicator(&key("b")).unread, Some(Outcome::Error));
+    ledger.expire(ledger.sequence);
+    assert_eq!(ledger.indicator(&key("b")).unread, Some(Outcome::Error));
+}
+#[test]
+fn read_completion_does_not_reappear_after_wait_or_history_gap() {
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    ledger.observe(
+        key.clone(),
+        observation(false, Some(Outcome::Success), Some("turn-1")),
+        true,
+    );
+    ledger.observe(key.clone(), observation(false, None, None), false);
+    ledger.observe(
+        key.clone(),
+        observation(false, Some(Outcome::Success), Some("turn-1")),
+        false,
+    );
+    assert_eq!(ledger.indicator(&key).unread, None);
+    ledger.observe(
+        key.clone(),
+        observation(false, Some(Outcome::Success), Some("turn-2")),
+        false,
+    );
+    assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
+}
+#[test]
+fn later_work_preserves_unread_and_old_timer_cannot_end_new_completion_flash() {
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    ledger.observe(key.clone(), observation(true, None, None), false);
+    ledger.observe(
+        key.clone(),
+        observation(false, Some(Outcome::Success), Some("turn-1")),
+        false,
+    );
+    let old = ledger.sequence;
+    ledger.observe(key.clone(), observation(true, None, None), false);
+    assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
+    ledger.observe(
+        key.clone(),
+        observation(false, Some(Outcome::Success), Some("turn-2")),
+        false,
+    );
+    ledger.expire(old);
+    assert!(ledger.indicator(&key).flash);
+    ledger.close(&key);
+    assert_eq!(ledger.indicator(&key), Indicator::default());
+}
+#[test]
+fn incarnation_replacement_does_not_inherit_unread() {
+    let key = key("a");
+    let mut ledger = Ledger::default();
+    ledger.observe(key.clone(), observation(true, None, None), false);
+    ledger.observe(
+        key.clone(),
+        observation(false, Some(Outcome::Error), None),
+        false,
+    );
+    let mut next = observation(false, None, None);
+    next.scope = Scope::Native(service(), Some(2));
+    ledger.observe(key.clone(), next, false);
+    assert_eq!(ledger.indicator(&key), Indicator::default());
+}
+#[test]
+fn native_brand_uses_session_agent_not_project_default() {
+    let mut snapshot = snapshot();
+    snapshot.settings.project_agent = Some("pi".into());
+    for (agent, expected) in [
+        ("pi", Some(TerminalAgentKind::Pi)),
+        ("codex", Some(TerminalAgentKind::Codex)),
+        ("codex-acp", Some(TerminalAgentKind::Codex)),
+        ("future", None),
+    ] {
+        snapshot.settings.agent = Some(agent.into());
+        assert_eq!(NativeTab::from_snapshot(&snapshot).agent, expected);
+    }
+}
+#[test]
+fn native_live_pi_completion_needs_no_message_id_and_survives_history_replay() {
+    let mut snapshot = snapshot();
+    assert!(
+        NativeTab::from_snapshot(&snapshot).completion.is_none(),
+        "idle is not completion"
+    );
+    answer(&mut snapshot);
+    let facts = NativeTab::from_snapshot(&snapshot);
+    assert_eq!(
+        facts.completion,
+        Some(("work:123456789".into(), Outcome::Success))
+    );
+    snapshot.summary.name = Some("renamed".into());
+    snapshot.revision += 1;
+    snapshot.conversation.timeline_sequences = vec![None, None];
+    assert_eq!(
+        NativeTab::from_snapshot(&snapshot).completion,
+        facts.completion
+    );
+    snapshot.conversation.phase = ConversationPhase::Streaming;
+    assert!(NativeTab::from_snapshot(&snapshot).completion.is_none());
+}
+#[test]
+fn abort_and_wait_are_not_success_and_failed_settlement_is_error() {
+    let mut snapshot = snapshot();
+    answer(&mut snapshot);
+    snapshot.runtime = RuntimeState::WaitingForInput;
+    assert!(NativeTab::from_snapshot(&snapshot).completion.is_none());
+    snapshot.runtime = RuntimeState::Idle;
+    snapshot.conversation.phase = ConversationPhase::Failed;
+    assert_eq!(
+        NativeTab::from_snapshot(&snapshot).completion.unwrap().1,
+        Outcome::Error
+    );
+    let TimelineItem::Message(message) = &mut snapshot.conversation.timeline[0] else {
+        unreachable!()
+    };
+    message.stop_reason = Some("aborted".into());
+    assert!(NativeTab::from_snapshot(&snapshot).completion.is_none());
+}
+#[test]
+fn terminal_wait_unknown_and_interrupt_never_imply_success() {
+    let mut agent = terminal();
+    assert!(Observation::terminal(&agent).active);
+    agent.lifecycle = L::Alive;
+    for turn in [T::Unknown, T::InProgress, T::Interrupted] {
+        agent.last_turn = turn;
+        agent.work = W::WaitingForPermission;
+        let observed = Observation::terminal(&agent);
+        assert!(!observed.active);
+        assert!(observed.waiting);
+        assert_eq!(observed.outcome, None);
+    }
+    agent.last_turn = T::Ended;
+    agent.work = W::Ready;
+    assert_eq!(
+        Observation::terminal(&agent).outcome,
+        Some(Outcome::Success)
+    );
+    agent.lifecycle = L::Exited;
+    agent.exit_code = Some(1);
+    assert_eq!(Observation::terminal(&agent).outcome, Some(Outcome::Error));
+}
+#[test]
+fn terminal_read_does_not_relight_on_rename_or_revision() {
+    let mut ledger = Ledger::default();
+    let key = key("a");
+    let mut agent = terminal();
+    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    agent.lifecycle = L::Alive;
+    agent.work = W::Ready;
+    agent.last_turn = T::Ended;
+    ledger.observe(key.clone(), Observation::terminal(&agent), true);
+    agent.revision += 1;
+    agent.session_name = Some("renamed".into());
+    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    assert_eq!(ledger.indicator(&key).unread, None);
+    agent.work = W::Working;
+    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    agent.work = W::Ready;
+    ledger.observe(key.clone(), Observation::terminal(&agent), false);
+    assert_eq!(ledger.indicator(&key).unread, Some(Outcome::Success));
+}

@@ -129,6 +129,7 @@ fn terminal(state: &ViewState) {
             crate::nsh::ui::hosts::terminal::Projection {
                 request: 10,
                 state: computed(|| TerminalTabState::NotStarted),
+                agent_kind: None,
                 agent: computed(|| None),
                 actions: TerminalActions {
                     can_launch: no,

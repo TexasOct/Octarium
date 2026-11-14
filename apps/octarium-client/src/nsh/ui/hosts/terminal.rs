@@ -7,8 +7,7 @@ use octarium_ui_terminal::{
     controller::TerminalReceiptKind,
     view::{
         TerminalActions, TerminalFont, TerminalLeaf, TerminalPageText, TerminalTabState,
-        terminal_actions, terminal_agent, terminal_body, terminal_input_recovery,
-        terminal_tab_state,
+        terminal_actions, terminal_body, terminal_input_recovery, terminal_tab_state,
     },
 };
 
@@ -19,6 +18,7 @@ pub(crate) struct Projection {
     pub(crate) request: u64,
     pub(crate) actions: TerminalActions,
     pub(crate) state: Memo<TerminalTabState>,
+    pub(crate) agent_kind: Option<octarium_api::terminal_agents::TerminalAgentKind>,
     pub(crate) agent:
         Memo<Option<std::sync::Arc<octarium_api::terminal_agents::TerminalAgentSnapshot>>>,
 }
@@ -118,6 +118,21 @@ pub(crate) fn retained(
             let observe = state.clone();
             let workspace = binding.scope.workspace().clone();
             let observed_workspace = workspace.clone();
+            let agent_kind = binding
+                .agent_intent
+                .as_ref()
+                .and_then(|intent| intent.kind());
+            let controller = binding.controller.clone();
+            let agent = signal(controller.latest().and_then(|view| view.agent.clone()));
+            // The body helper hides metadata outside Running. Tabs must also
+            // observe failed/exited outcomes; a busy latest() is not a reset.
+            set_interval(Duration::from_millis(16), move || {
+                if let Some(view) = controller.latest()
+                    && agent.get_untracked() != view.agent
+                {
+                    agent.set(view.agent.clone());
+                }
+            });
             let leaf = TerminalLeaf::new(binding.controller, binding.scope, binding.opener)
                 .with_focus(octarium_ui_terminal::view::TerminalFocus {
                     register: Rc::new(move |element| {
@@ -157,7 +172,8 @@ pub(crate) fn retained(
                         request,
                         actions,
                         state: tab_state,
-                        agent: terminal_agent(leaf.clone(), None),
+                        agent_kind,
+                        agent: computed(move || agent.get()),
                     },
                 );
             });

@@ -8,6 +8,7 @@ use octarium_ui_theme::style::{self, ColorRole, ModernStyled, dimension, shape, 
 
 use crate::nsh::{
     model::Model,
+    tab_activity::{Indicator, Outcome},
     ui::{
         dock::{
             pane::{Pane, PaneItem},
@@ -71,6 +72,8 @@ struct TabRow {
     scope: MenuScope,
     title: String,
     status: String,
+    agent: Option<octarium_api::terminal_agents::TerminalAgentKind>,
+    indicator: Indicator,
     dirty: bool,
 }
 
@@ -85,6 +88,7 @@ pub(crate) fn tabs(
     let selected = pane.selected();
     let connection = state.connection.clone();
     let terminal_projection = state.terminal_projection;
+    let activity = state.tab_activity;
     let file_label = octarium_ui_files::view::editor::editor_tab_label(Rc::new(move || {
         let workspace = model.with_untracked(|model| model.selected.clone())?;
         connection.as_ref()?.editor(&workspace)
@@ -136,12 +140,22 @@ pub(crate) fn tabs(
                             matches!(item, PaneItem::File(_))
                                 && matches!(item, PaneItem::File(file) if model.active_file.as_ref() == Some(file))
                         });
+                        let agent = match item {
+                            PaneItem::Session(key) => model.session_tabs.get(key).and_then(|facts| facts.agent),
+                            PaneItem::Terminal(id) => terminal_projection.with(|p| p.get(id).and_then(|p| p.agent.get().map(|a| a.kind).or(p.agent_kind))),
+                            PaneItem::File(_) => None,
+                        };
+                        let indicator = model.selected.as_ref().map_or(Indicator::default(), |workspace| {
+                            activity.with(|ledger| ledger.indicator(&(workspace.clone(), item.clone())))
+                        });
                         TabRow {
                             item: item.clone(),
                             identity,
                             scope: MenuScope::capture(model),
                             title: label.as_ref().map_or(title, |label| label.name.clone()),
                             status: label.as_ref().map_or(status, |label| label.directory.clone()),
+                            agent,
+                            indicator,
                             dirty: label.is_some_and(|label| label.dirty),
                         }
                     })
@@ -205,6 +219,7 @@ pub(crate) fn tabs(
                                 .items_center()
                                 .flex_shrink_0()
                                 .max_w(px(dimension::TAB_MAX))
+                                .pr(px(dimension::TAB_CLOSE_INSET))
                                 .rounded(px(shape::TAB))
                                 .style_when(
                                     move || selected.get().as_ref() == Some(&row.get().item),
@@ -227,24 +242,7 @@ pub(crate) fn tabs(
                                                 select.select(row.get_untracked().item);
                                             }
                                         })
-                                        .child(dynamic(move || match row.get().item {
-                                            PaneItem::Session(_) => style::status_dot(
-                                                if row.get().status == "crashed" {
-                                                    style::StatusDot::Danger
-                                                } else if row.get().status == "running" {
-                                                    style::StatusDot::Running
-                                                } else {
-                                                    style::StatusDot::Idle
-                                                },
-                                            )
-                                            .into_element(),
-                                            PaneItem::File(_) => {
-                                                style::icon("file-text").into_element()
-                                            }
-                                            PaneItem::Terminal(_) => {
-                                                style::icon("terminal").into_element()
-                                            }
-                                        }))
+                                        .child(marks::leading(row))
                                         .child(when(
                                             move || row.get().dirty,
                                             || {
@@ -488,19 +486,9 @@ fn agent_label(
     agent: &octarium_api::terminal_agents::TerminalAgentSnapshot,
 ) -> (String, String) {
     use octarium_api::terminal_agents::{
-        TerminalAgentCoverage as C, TerminalAgentKind as K, TerminalAgentLifecycle as L,
-        TerminalAgentWork as W,
+        TerminalAgentCoverage as C, TerminalAgentLifecycle as L, TerminalAgentWork as W,
     };
-    let product = match agent.kind {
-        K::ClaudeCode => "Claude Code",
-        K::Codex => "Codex",
-        K::OpenCode => "OpenCode",
-        K::Pi => "Pi",
-    };
-    let title = agent
-        .session_name
-        .as_ref()
-        .map_or_else(|| product.to_owned(), |name| format!("{product} · {name}"));
+    let title = agent.session_name.clone().unwrap_or_default();
     let work = match agent.lifecycle {
         L::Starting => MessageId::TerminalAgentStarting,
         L::Stopping => MessageId::TerminalAgentStopping,
@@ -530,7 +518,15 @@ fn agent_label(
         || tr(copy, work),
         |c| format!("{} · {}", tr(copy, work), tr(copy, c)),
     );
-    (title, status)
+    use octarium_api::terminal_agents::TerminalAgentTurn as T;
+    let turn = match agent.last_turn {
+        T::Unknown => MessageId::TerminalAgentTurnUnknown,
+        T::InProgress => MessageId::TerminalAgentTurnInProgress,
+        T::Ended => MessageId::TerminalAgentTurnEnded,
+        T::Failed => MessageId::TerminalAgentTurnFailed,
+        T::Interrupted => MessageId::TerminalAgentTurnInterrupted,
+    };
+    (title, format!("{status} · {}", tr(copy, turn)))
 }
 
 fn terminal_state(state: octarium_ui_terminal::view::TerminalTabState) -> MessageId {
@@ -562,9 +558,18 @@ fn tab_title(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -
     }
 }
 fn tab_label(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -> String {
-    match row.item {
+    let label = match row.item {
         PaneItem::Session(_) => {
-            session_label(copy, MessageId::SessionsOpen, &row.title, Some(&row.status))
+            let title = session_title(copy, &row.title);
+            copy.with(|i18n| {
+                i18n.borrow_mut().tr(
+                    MessageId::SessionsOpen,
+                    &[
+                        ("title", UiValue::Text(title)),
+                        ("state", UiValue::Text(row.status.clone())),
+                    ],
+                )
+            })
         }
         PaneItem::File(_) => copy.with(|i18n| {
             i18n.borrow_mut().tr(
@@ -584,6 +589,19 @@ fn tab_label(copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>, row: &TabRow) -
             )
         }),
         PaneItem::Terminal(_) => format!("{} · {}", tab_title(copy, row), row.status),
+    };
+    if let Some(outcome) = row.indicator.unread {
+        let result = match outcome {
+            Outcome::Success => MessageId::TerminalAgentTurnEnded,
+            Outcome::Error => MessageId::TerminalAgentTurnFailed,
+        };
+        format!(
+            "{label} · {} · {}",
+            tr(copy, result),
+            tr(copy, MessageId::SessionUnreadActivity)
+        )
+    } else {
+        label
     }
 }
 pub(super) fn session_title(
@@ -596,37 +614,6 @@ pub(super) fn session_title(
         title.to_owned()
     }
 }
-pub(super) fn session_status(
-    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
-    state: &str,
-) -> String {
-    tr(copy, status(state).1)
-}
-pub(super) fn session_label(
-    copy: ReadSignal<Rc<RefCell<octarium_i18n::I18n>>>,
-    id: MessageId,
-    title: &str,
-    state: Option<&str>,
-) -> String {
-    let mut args = vec![("title", UiValue::Text(session_title(copy, title)))];
-    if let Some(state) = state {
-        args.push(("state", UiValue::Text(session_status(copy, state))));
-    }
-    copy.with(|i18n| i18n.borrow_mut().tr(id, &args))
-}
-pub(super) fn status(state: &str) -> (&'static str, MessageId) {
-    match state {
-        "idle" => ("message-square", MessageId::SessionRuntimeIdle),
-        "starting" => ("loader", MessageId::SessionRuntimeStarting),
-        "ready" => ("check", MessageId::SessionRuntimeReady),
-        "running" => ("loader", MessageId::SessionRuntimeRunning),
-        "waiting" => ("clock", MessageId::SessionRuntimeWaiting),
-        "retrying" => ("loader", MessageId::SessionRuntimeRetrying),
-        "compacting" => ("loader", MessageId::SessionRuntimeCompacting),
-        "stopping" => ("pause", MessageId::SessionRuntimeStopping),
-        "crashed" => ("triangle-alert", MessageId::SessionRuntimeCrashed),
-        _ => ("message-square", MessageId::SessionsStatusUnknown),
-    }
-}
+mod marks;
 #[cfg(test)]
 mod tests;

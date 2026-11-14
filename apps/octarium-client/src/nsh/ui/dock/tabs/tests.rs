@@ -4,6 +4,7 @@ use octarium_i18n::I18n;
 
 use super::*;
 
+mod activity;
 mod geometry;
 
 fn key(name: &str) -> SessionKey {
@@ -97,21 +98,82 @@ fn shell_catalog_block_formats_in_both_locales_without_fallback() {
 }
 
 #[test]
-fn every_known_status_has_localized_copy_and_an_icon() {
-    for value in [
-        "idle",
-        "starting",
-        "ready",
-        "running",
-        "waiting",
-        "retrying",
-        "compacting",
-        "stopping",
-        "crashed",
-    ] {
-        let (icon, id) = status(value);
-        assert!(!icon.is_empty());
-        assert_ne!(id, MessageId::SessionsStatusUnknown);
+fn terminal_agent_titles_show_session_names_without_textual_product_prefixes() {
+    use nsh_core::element::reactive::{Runtime, create_root};
+    use octarium_api::terminal_agents::{
+        TerminalAgentKind, TerminalAgentRunId, TerminalAgentSnapshot,
+    };
+    use octarium_domain::{settings::locale::SupportedLocale, workspace::WorkspaceTerminalId};
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = create_root(|| {
+        for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+            let copy = signal_with(
+                Rc::new(RefCell::new(I18n::new(locale))),
+                SignalEquals::Never,
+            );
+            for kind in [
+                TerminalAgentKind::Pi,
+                TerminalAgentKind::Codex,
+                TerminalAgentKind::ClaudeCode,
+                TerminalAgentKind::OpenCode,
+            ] {
+                let workspace = key("terminal").workspace;
+                let mut agent = TerminalAgentSnapshot::starting(
+                    TerminalAgentRunId::new(
+                        ServiceId {
+                            backend: workspace.backend.clone(),
+                            epoch: 1,
+                        },
+                        WorkspaceTerminalId::new(),
+                        1,
+                    ),
+                    workspace,
+                    kind,
+                );
+                for name in [Some("分析当前的 daemon 的占用"), Some("Pi project"), None] {
+                    agent.session_name = name.map(str::to_owned);
+                    let (title, status) = agent_label(copy.read_only(), &agent);
+                    assert_eq!(title, name.unwrap_or_default());
+                    let row = TabRow {
+                        item: PaneItem::Terminal(1),
+                        identity: None,
+                        scope: MenuScope::capture(&Model::connecting(1)),
+                        title,
+                        status,
+                        agent: Some(kind),
+                        indicator: Indicator::default(),
+                        dirty: false,
+                    };
+                    let expected = name
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| tr(copy.read_only(), MessageId::TerminalTitle));
+                    assert_eq!(tab_title(copy.read_only(), &row), expected);
+                    assert!(
+                        tab_label(copy.read_only(), &row).starts_with(&format!("{expected} · "))
+                    );
+                }
+                assert!(copy.with(|copy| copy.borrow().diagnostics().is_empty()));
+            }
+        }
+    });
+    owner.dispose();
+}
+
+#[test]
+fn result_status_copy_is_localized_without_fallback() {
+    use octarium_domain::settings::locale::SupportedLocale;
+    for locale in [SupportedLocale::EnUs, SupportedLocale::ZhCn] {
+        let mut i18n = I18n::new(locale);
+        for id in [
+            MessageId::SessionUnreadActivity,
+            MessageId::TerminalAgentTurnEnded,
+            MessageId::TerminalAgentTurnFailed,
+            MessageId::TerminalAgentTurnInterrupted,
+        ] {
+            assert_ne!(i18n.tr(id, &[]), id.key());
+        }
+        assert!(i18n.diagnostics().is_empty());
     }
-    assert_eq!(status("future-state").1, MessageId::SessionsStatusUnknown);
 }

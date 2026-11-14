@@ -19,6 +19,7 @@ mod lifecycle;
 mod pane;
 mod persistence;
 pub(crate) mod session;
+mod tab_activity;
 mod workspace;
 use session::{agent, hosts as session_hosts, reconcile_selection};
 
@@ -55,6 +56,8 @@ type LayoutCheckpoint = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
 #[derive(Clone)]
 pub(crate) struct ViewState {
     pub(crate) model: Signal<Model>,
+    pub(crate) tab_activity: Signal<crate::nsh::tab_activity::Ledger>,
+    pub(crate) tab_foreground: Signal<bool>,
     pub(crate) selected: Signal<Option<SessionKey>>,
     /// Presentation pin only; the Pane derives its selected Session from `selected`.
     pub(crate) session_surface: Signal<bool>,

@@ -265,6 +265,7 @@ fn TerminalFixture() -> impl IntoElement {
                 request: 712,
                 actions: actions.clone(),
                 state: terminal_tab_state(leaf.clone(), None, terminal_copy.clone()),
+                agent_kind: None,
                 agent: octarium_ui_terminal::view::terminal_agent(leaf.clone(), None),
             },
         );

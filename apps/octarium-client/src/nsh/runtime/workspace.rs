@@ -146,6 +146,7 @@ impl Worker {
         self.model.service = None;
         self.model.selected = Some(key.clone());
         self.model.sessions.clear();
+        self.model.session_tabs.clear();
         self.model.error = None;
         self.model.status = Status::OpeningWorkspace;
         self.publish();
@@ -203,6 +204,16 @@ impl Worker {
                     .collect()
             })
             .unwrap_or_default();
+        self.model.session_tabs = self
+            .snapshots
+            .values()
+            .map(|session| {
+                (
+                    session.key.clone(),
+                    crate::nsh::tab_activity::NativeTab::from_snapshot(session),
+                )
+            })
+            .collect();
         self.model.status = Status::Observing;
         self.files_incarnation = self
             .files_incarnation

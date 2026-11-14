@@ -45,7 +45,9 @@ impl ViewState {
         computed(move || state.navigation_blocked())
     }
     pub(crate) fn new() -> Self {
-        Self::with_connection(|| Connection::start(crate::nsh::ui::profile()))
+        let state = Self::with_connection(|| Connection::start(crate::nsh::ui::profile()));
+        state.observe_tab_foreground();
+        state
     }
     fn with_connection(start: impl FnOnce() -> std::io::Result<Connection>) -> Self {
         let model = signal(Model::connecting(1));
@@ -80,6 +82,8 @@ impl ViewState {
         cleanup(move || leaf_owner.dispose());
         let state = Self {
             model,
+            tab_activity: signal(Default::default()),
+            tab_foreground: signal(true),
             selected,
             session_surface,
             file_composing,
@@ -121,6 +125,7 @@ impl ViewState {
             sequencer,
         };
         state.leaves.set(vec![state.leaf()]);
+        state.observe_tab_activity();
         let pins = state.terminal_pins;
         let composing = state.terminal_composing;
         effect(move || composing.set(pins.with(|pins| pins.iter().any(|(_, pin)| pin.get()))));

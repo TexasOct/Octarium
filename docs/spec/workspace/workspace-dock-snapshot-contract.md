@@ -429,19 +429,40 @@ that allows renderer texture sorting to change their order. Same-window native
 pixel equivalence and synthetic timing are separate evidence from interactive
 frame rate.
 
-Managed terminal agents show their neutral observed state in a badge at the
-bottom-right of the product mark in the Dock title, not in a terminal footer.
-Reuse session tabs' activity-dot presentation, semantic colors and synchronized
-reduced-motion-aware pulse; terminal features retain lifecycle/work/coverage/turn
-interpretation. Starting/working pulse blue, stopping pulses warning, waits are
-static warning and failures are static error. Normal idle/clean exit stays quiet;
-unknown uses a muted dot, or warning for disconnected/unsupported observation.
-The full localized status remains in the icon/dot tooltip and accessible label,
-including coverage and last-turn details. Neither the badge nor state changes
-consume viewport height or require PTY output. Preserve the native session name
-and product-name fallback, ordinary shell titles and generic transport-error
-feedback. Title-only GPUI tests establish refresh and layout, not complete
-production Dock or native compositor acceptance.
+Agent tabs in NSH show the session owner's product mark; managed terminal tabs
+show the terminal glyph followed by the product mark. Terminal agent titles show
+only the native session name, without a textual product prefix; unnamed sessions
+use the localized terminal title. Preserve authored brand fills. Native tabs have no permanent idle dot: activity appears before the mark
+only while working, briefly after successful completion, or for an unread result.
+Keep tab spacing in the shared theme: the status/terminal-to-product gap and the
+product-to-title gap share one compact content spacing token. Reserve the full activity halo inside its status slot
+so it never overlaps the product mark or the tab inset. The sibling close target
+has its own trailing inset inside the tab surface; keep the header height and
+single-line title unchanged.
+
+Managed terminals pulse their terminal glyph instead of the product mark.
+Starting/working/stopping use the theme accent with a reduced-motion-aware pulse;
+terminal input/permission waits remain static warning.
+
+A successful completion briefly pulses the accent while an independent, steady
+success marker remains until the user reads that tab. Failures retain a steady
+danger marker by the same rule. Reading means selecting the exact tab in the
+active pane in a focused, visible foreground window with available content, not
+merely showing it in an inactive split or a background window. Read receipts belong to
+the window and survive header remounts, pane moves and workspace switches; new
+service/incarnation/run identities cannot inherit old results. Idle/clean process
+exit, unknown/interrupted work, translated labels and generic snapshot revisions
+are not completion evidence. Terminal turn transitions are observed best-effort:
+metadata-only revisions cannot re-raise a read result.
+
+Native completion uses settled conversation outcome and retained measured work
+boundaries, not optional producer message IDs or rendered duration text. Keep
+localized state, unread outcome, coverage and last-turn details in the accessible
+label. Do not expose the full title or status as a hover tooltip; long titles stay
+on one ellipsized line. Decorations consume no viewport height and require no PTY
+output. Preserve native session names, ordinary shell titles, close/drag behavior
+and generic transport-error feedback. Mounted NSH
+tests establish state and layout, not native compositor/animation acceptance.
 
 A shell that reports exit claims the same owner close request as its title
 control; keep the tab and its settlement retained until physical cleanup

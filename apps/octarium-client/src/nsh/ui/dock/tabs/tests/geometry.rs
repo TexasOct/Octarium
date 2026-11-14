@@ -192,6 +192,8 @@ fn fixed_panel_menus_expand_to_natural_height_without_scrolling() {
 
 #[test]
 fn long_production_tab_has_one_tail_ellipsized_line_and_full_accessible_names() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _clock = clock.enter();
     let size = Size::new(Points(620.0), Points(120.0));
     let mut core = Core::new(ApproxTextEngine, size);
     core.set_environment(nsh_core::element::Environment {
@@ -266,9 +268,54 @@ fn long_production_tab_has_one_tail_ellipsized_line_and_full_accessible_names() 
         "TAB_MAX bounds the complete tab plus its sibling close, not the title button alone"
     );
     assert!(close.frame.size.width.0 >= dimension::TAB_CLOSE_TARGET - 0.5);
+    assert!((tab.page.x.0 - composite.page.x.0).abs() <= 0.5);
+    assert!(
+        (close.page.x.0 - tab.page.x.0 - tab.frame.size.width.0).abs() <= 0.5,
+        "sibling close must not accumulate a second inter-button gap"
+    );
+    assert!(
+        (composite.page.x.0 + composite.frame.size.width.0
+            - close.page.x.0
+            - close.frame.size.width.0
+            - dimension::TAB_CLOSE_INSET)
+            .abs()
+            <= 0.5,
+        "sibling close has an explicit right inset inside the selected surface"
+    );
+    for control in [&tab, &close] {
+        assert!(
+            (control.page.y.0 + control.frame.size.height.0 / 2.0
+                - composite.page.y.0
+                - composite.frame.size.height.0 / 2.0)
+                .abs()
+                <= 0.5,
+            "tab and close share a vertical center"
+        );
+    }
     assert!(
         close.page.x.0 + close.frame.size.width.0
             <= composite.page.x.0 + composite.frame.size.width.0 + 0.5,
         "close remains fully inside the complete tab"
     );
+
+    // Hovering either the composite or its tab button must not unfold the
+    // complete conversation title over adjacent panes. AX keeps the full name.
+    for target in [parents[&close_id], tab_id.unwrap()] {
+        core.component_event(
+            target,
+            nsh_core::EventKind::MouseEnter,
+            &nsh_core::EventPayload::Mouse(nsh_core::MouseEvent::default()),
+        );
+        clock.advance_to(nsh_core::time::now() + std::time::Duration::from_secs(1));
+        for _ in 0..16 {
+            core.run_component_tasks();
+            if let Some(batch) = core.commit() {
+                assert!(
+                    !batch.items.iter().any(|item| matches!(item,
+                        MountItem::Text { text, .. } if text.text.contains(LONG_TITLE))),
+                    "hover must not mount a duplicate full-title tooltip"
+                );
+            }
+        }
+    }
 }

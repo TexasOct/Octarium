@@ -79,6 +79,8 @@ pub(crate) struct Model {
     pub(crate) files_composing: bool,
     pub(crate) git: GitView,
     pub(crate) sessions: Vec<SessionRow>,
+    pub(crate) session_tabs:
+        std::collections::HashMap<octarium_api::SessionKey, super::tab_activity::NativeTab>,
     /// The App submission whose CreateSession request is still open.
     pub(crate) creating: Option<u64>,
     /// The latest created session and the submission that asked for it.
@@ -106,6 +108,7 @@ impl Model {
             files_composing: false,
             git: Default::default(),
             sessions: Vec::new(),
+            session_tabs: Default::default(),
             creating: None,
             created: None,
             creation_settled: 0,
