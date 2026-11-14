@@ -190,6 +190,62 @@ fn workflow_designation_is_source_owned_exact_and_refuses_ambiguity() {
 }
 
 #[test]
+fn namespaced_workflow_code_has_the_same_live_and_canonical_designation() {
+    let source = "说明\n\n```js workflow\nawait run('你好');\n```\n";
+    for name in ["subagent", "functions.subagent"] {
+        for workflow in [json!(true), json!("true")] {
+            let blocks = json!([
+                {"type":"text", "text":source},
+                {"type":"toolCall", "id":"flow", "name":name,
+                 "arguments":{"workflow":workflow}}
+            ]);
+            let message = crate::protocol::normalize_message(json!({
+                "role":"assistant", "content":blocks
+            }));
+            assert_eq!(message.execution_ranges.len(), 1, "{name}");
+            assert_eq!(
+                message.tool_presentations["flow"].execution_sources,
+                ["await run('你好');"],
+                "canonical {name}"
+            );
+            let mut state = ConversationState::default();
+            apply_wire(
+                &mut state,
+                json!({"type":"message_start", "message":{
+                "role":"assistant", "content":[{"type":"text", "text":source}]}}),
+            );
+            apply_wire(
+                &mut state,
+                json!({"type":"message_update", "assistantMessageEvent":{
+                "type":"toolcall_start", "contentIndex":1,
+                "partial":{"role":"assistant", "content":blocks}}}),
+            );
+            assert_eq!(
+                state.streaming.as_ref().unwrap().tool_presentations["flow"].execution_sources,
+                message.tool_presentations["flow"].execution_sources,
+                "live {name}"
+            );
+        }
+    }
+    // A malformed/mixed workflow request cannot designate a neighboring example.
+    for arguments in [
+        json!({"workflow":false}),
+        json!({"workflow":true,"action":"status"}),
+    ] {
+        let message = crate::protocol::normalize_message(json!({"role":"assistant", "content":[
+            {"type":"text", "text":source},
+            {"type":"toolCall", "id":"flow", "name":"functions.subagent", "arguments":arguments}
+        ]}));
+        assert!(message.execution_ranges.is_empty());
+        assert!(
+            message.tool_presentations["flow"]
+                .execution_sources
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn child_tool_evidence_uses_the_same_typed_output_and_invocation_facts() {
     use octarium_domain::session::subagents::InspectionMessage;
     let mut start: InspectionMessage = serde_json::from_value(json!({"role":"assistant","kind":"toolCall","text":"",

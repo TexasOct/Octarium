@@ -37,6 +37,7 @@ const CATEGORIES: &[(ToolCategory, &[&str])] = &[
             "ctx_execute",
             "ctx_execute_file",
             "ctx_batch_execute",
+            "codemode",
         ],
     ),
     (
@@ -128,8 +129,7 @@ pub(crate) fn presentation(name: &str, arguments: &Value, buffer: &str) -> ToolP
     if category == ToolCategory::Execute {
         facts.command = arguments["command"].as_str().map(Into::into);
     }
-    let workflow = name == "subagent" && arguments["workflow"] == true;
-    if category == ToolCategory::Execute || workflow {
+    if category == ToolCategory::Execute {
         facts.execution_sources = ["code", "command", "script", "input"]
             .iter()
             .filter_map(|key| arguments[*key].as_str())
@@ -208,10 +208,12 @@ pub fn annotate(message: &mut NormalizedMessage) {
         message.result_presentation = Some(facts);
     }
     message.execution_ranges.clear();
-    if message.role == MessageRole::Assistant
-        && let Some((index, range)) = workflow_range(&message.blocks)
-    {
-        message.execution_ranges.insert(index, vec![range]);
+    if message.role == MessageRole::Assistant {
+        let mut facts = std::mem::take(&mut message.tool_presentations);
+        if let Some((index, range)) = designate_workflow(&message.blocks, &mut facts) {
+            message.execution_ranges.insert(index, vec![range]);
+        }
+        message.tool_presentations = facts;
     }
 }
 
@@ -311,11 +313,57 @@ pub(crate) fn delta(raw: &Value, mut delta: MessageDelta) -> MessageDelta {
     {
         facts.insert(id.clone(), presentation(name, arguments, argument_buffer));
     }
+    if let Some(blocks) = partial.and_then(|partial| partial["content"].as_array()) {
+        let blocks = blocks
+            .iter()
+            .cloned()
+            .map(crate::protocol::normalize_block)
+            .collect::<Vec<_>>();
+        designate_workflow(&blocks, &mut facts);
+    }
     if facts.is_empty() {
         delta
     } else {
         MessageDelta::Batch(vec![delta, MessageDelta::ToolPresentations(facts)])
     }
+}
+
+/// Share the source-owned workflow correspondence between canonical messages
+/// and cumulative public partials. The call identity is validated by the same
+/// unique-invocation rule as the range; syntax alone never supplies evidence.
+fn designate_workflow(
+    blocks: &[ContentBlock],
+    facts: &mut std::collections::BTreeMap<String, ToolPresentation>,
+) -> Option<(usize, std::ops::Range<usize>)> {
+    let (index, range) = workflow_range(blocks)?;
+    let id = blocks.iter().find_map(|block| match block {
+        ContentBlock::ToolCall {
+            id,
+            name,
+            arguments,
+            ..
+        } if name.rsplit('.').next() == Some("subagent")
+            && (arguments["workflow"] == true || arguments["workflow"] == "true") =>
+        {
+            Some(id)
+        }
+        _ => None,
+    })?;
+    let ContentBlock::Text(source) = &blocks[index] else {
+        return None;
+    };
+    let fence = source[range.clone()].trim_end();
+    let start = fence.find('\n')? + 1;
+    let end = fence.rfind('\n')?;
+    if start >= end {
+        return None;
+    }
+    let body = fence[start..end].trim();
+    if body.is_empty() {
+        return None;
+    }
+    facts.get_mut(id)?.execution_sources.push(body.to_owned());
+    Some((index, range))
 }
 
 /// Pi-subagents reply-level source designation, not execution or success.
@@ -328,7 +376,7 @@ fn workflow_range(blocks: &[ContentBlock]) -> Option<(usize, std::ops::Range<usi
                 name,
                 arguments,
                 ..
-            } if name == "subagent"
+            } if name.rsplit('.').next() == Some("subagent")
                 && (arguments["workflow"] == true || arguments["workflow"] == "true") =>
             {
                 Some((id, arguments))
