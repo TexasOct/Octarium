@@ -37,9 +37,13 @@ fn row(namespace: u64, source: u64, raw: &str) -> TranscriptRow {
     .remove(0)
 }
 
+mod compact_items;
+mod documents;
 mod media;
 mod mounted;
+mod stream_code;
 mod tool_states;
+mod work_clock;
 
 #[test]
 fn disclosure_accessible_name_keeps_real_command_status_duration_and_count() {
@@ -124,7 +128,7 @@ fn modern_reading_projection_preserves_inline_links_anchors_alerts_and_nested_bl
     assert!(source.contains(".selectable(true)"));
     assert!(source.contains("TextViewLinks::Report"));
     assert!(source.contains(".code_block_actions(Vec::new())"));
-    assert!(source.contains(".render_custom(render_custom)"));
+    assert!(source.contains("render_custom_in_context(node, compact)"));
 }
 
 #[test]

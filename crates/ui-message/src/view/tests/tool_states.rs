@@ -16,6 +16,7 @@ fn tool(state: ActivityState) -> TranscriptRow {
     tool.title = "producer tool".into();
     tool.summary = "actual command".into();
     tool.activity_state = Some(state);
+    tool.status_is_activity = true;
     tool.status = SessionLocale::new(Default::default()).text(locale::activity_state(state));
     tool.error = state == ActivityState::Failed;
     tool.execution_duration = Some(Duration::from_millis(2300));
@@ -43,7 +44,7 @@ fn terminal_tool_text_and_outcome_never_parse_localized_labels() {
         }
         assert_eq!(
             header::activity::visible_status(&tool).is_empty(),
-            state == Succeeded
+            matches!(state, Succeeded | Failed)
         );
         assert!(header::accessible_facts(&tool).contains(&tool.status));
         assert!(header::accessible_facts(&tool).ends_with("2.3s"));
@@ -139,6 +140,23 @@ fn ToolChain() -> impl IntoElement {
         ))
 }
 
+#[component]
+fn RunningTool() -> impl IntoElement {
+    let source = signal(tool(ActivityState::Running));
+    let current = computed(move || vec![source.get()]);
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    message_row(
+        source.read_only(),
+        signal(HashMap::new()),
+        current,
+        RowStyle::Session,
+        copy.read_only(),
+    )
+}
+
 #[derive(Default)]
 struct Mounted {
     styles: HashMap<NodeId, ViewStyle>,
@@ -211,6 +229,15 @@ impl Mounted {
             .filter(|s| s.animation.as_ref().is_some_and(|a| a.keyframes == key))
             .count()
     }
+    fn is_descendant(&self, mut id: NodeId, ancestor: NodeId) -> bool {
+        while let Some(&parent) = self.parents.get(&id) {
+            if parent == ancestor {
+                return true;
+            }
+            id = parent;
+        }
+        false
+    }
     fn origin(&self, mut id: NodeId) -> (f32, f32) {
         let mut origin = (0.0, 0.0);
         while let Some(frame) = self.frames.get(&id) {
@@ -226,7 +253,7 @@ impl Mounted {
 }
 
 #[test]
-fn mounted_group_and_child_animate_only_running_respect_live_reduce_motion_and_settle_in_order() {
+fn mounted_group_keeps_leading_pulse_count_and_only_child_has_running_metadata() {
     for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)] {
         let mut core = Core::new(
             ApproxTextEngine,
@@ -248,21 +275,53 @@ fn mounted_group_and_child_animate_only_running_respect_live_reduce_motion_and_s
         core.mount_root(&Root::new::<ToolChain>(|| ()));
         let mut mounted = Mounted::default();
         mounted.collect(&mut core);
-        assert_eq!(
-            mounted.animations(Keyframes::Spin),
-            2,
-            "group and child run"
-        );
+        assert_eq!(mounted.animations(Keyframes::Spin), 1, "only child spins");
         assert_eq!(mounted.animations(Keyframes::Pulse), 2);
+        let group_header = mounted.labels["Collapse tool chain · 1 operation · Running"];
+        let running_status = SessionLocale::new(Default::default())
+            .text(locale::activity_state(ActivityState::Running));
+        let child_header = mounted.labels
+            [&format!("Expand producer tool · actual command · {running_status} · 2.3s")];
+        let assert_running_metadata = |mounted: &Mounted| {
+            for header in [group_header, child_header] {
+                let visible_statuses = mounted
+                    .texts
+                    .iter()
+                    .filter(|(id, text)| {
+                        (text.as_str() == running_status || text.as_str() == "Running")
+                            && mounted.is_descendant(**id, header)
+                            && mounted.frames[id].size.width.0 > 0.0
+                    })
+                    .count();
+                assert_eq!(visible_statuses, usize::from(header == child_header));
+            }
+            for (&id, style) in &mounted.styles {
+                if style
+                    .animation
+                    .as_ref()
+                    .is_some_and(|a| a.keyframes == Keyframes::Spin)
+                {
+                    assert!(mounted.is_descendant(id, child_header), "only child spins");
+                    assert!(mounted.frames[&id].size.width.0 > 0.0);
+                }
+            }
+            assert!(mounted.texts.iter().any(|(&id, text)| {
+                text == "1 operation"
+                    && mounted.is_descendant(id, group_header)
+                    && mounted.frames[&id].size.width.0 > 0.0
+            }));
+        };
+        assert_running_metadata(&mounted);
         env.reduce_motion = true;
         core.set_environment(env);
         mounted.collect(&mut core);
         assert_eq!(mounted.animations(Keyframes::Spin), 0);
         assert_eq!(mounted.animations(Keyframes::Pulse), 0);
+        assert_running_metadata(&mounted);
         env.reduce_motion = false;
         core.set_environment(env);
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 2);
+        assert_eq!(mounted.animations(Keyframes::Spin), 1);
         let duration = *mounted
             .texts
             .iter()
@@ -358,7 +417,8 @@ fn mounted_group_and_child_animate_only_running_respect_live_reduce_motion_and_s
             &nsh_core::EventPayload::None,
         );
         mounted.collect(&mut core);
-        assert_eq!(mounted.animations(Keyframes::Spin), 2);
+        assert_eq!(mounted.animations(Keyframes::Spin), 1);
+        assert_running_metadata(&mounted);
         core.component_event(
             mounted.labels["remove tools"],
             nsh_core::EventKind::Press,
@@ -368,6 +428,29 @@ fn mounted_group_and_child_animate_only_running_respect_live_reduce_motion_and_s
         assert_eq!(mounted.animations(Keyframes::Spin), 0);
         assert_eq!(mounted.animations(Keyframes::Pulse), 0);
     }
+}
+
+#[test]
+fn mounted_standalone_running_tool_keeps_status_and_spinner() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(800.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.mount_root(&Root::new::<RunningTool>(|| ()));
+    let mut mounted = Mounted::default();
+    mounted.collect(&mut core);
+    let running_status =
+        SessionLocale::new(Default::default()).text(locale::activity_state(ActivityState::Running));
+    let header =
+        mounted.labels[&format!("Expand producer tool · actual command · {running_status} · 2.3s")];
+    assert_eq!(mounted.animations(Keyframes::Spin), 1);
+    assert!(mounted.texts.iter().any(|(&id, text)| {
+        text == &running_status
+            && mounted.is_descendant(id, header)
+            && mounted.frames[&id].size.width.0 > 0.0
+    }));
 }
 
 #[derive(Clone, PartialEq, Props)]

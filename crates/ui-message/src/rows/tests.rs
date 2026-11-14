@@ -6,6 +6,9 @@ use serde_json::json;
 use super::*;
 use crate::presentation::{DetailSection, InformationModel, SourceKey, SourceRef};
 
+mod occurrences;
+mod sharing;
+
 #[test]
 fn activity_visual_uses_producer_kind_not_label_or_outcome() {
     let locale = SessionLocale::new(SupportedLocale::ZhCn);
@@ -326,4 +329,88 @@ fn localized_work_rows_keep_elapsed_precision_real_start_and_row_identity() {
     assert_eq!(chinese[0].work_started_at, None);
     assert_eq!(chinese[1].work_started_at, Some(started));
     assert!(english.iter().zip(&chinese).all(|(en, zh)| en.id == zh.id));
+}
+
+#[test]
+fn compact_information_eligibility_keeps_typed_semantics_out_of_execution_groups() {
+    use crate::domain::{
+        DiagnosticOrigin,
+        session::{hook::HookState, message::ExtensionNotificationLevel},
+    };
+    for (kind, compact) in [
+        (
+            InformationKind::Notice(ExtensionNotificationLevel::Info),
+            true,
+        ),
+        (
+            InformationKind::Notice(ExtensionNotificationLevel::Error),
+            true,
+        ),
+        (
+            InformationKind::Diagnostic(DiagnosticOrigin::ModelDiscovery),
+            true,
+        ),
+        (InformationKind::MessageError, true),
+        (InformationKind::Compaction, true),
+        (
+            InformationKind::Hook {
+                state: HookState::Failed,
+                live: true,
+            },
+            true,
+        ),
+        (InformationKind::HookRetention { omitted: 2 }, true),
+        (
+            InformationKind::Message(MessageRole::CompactionSummary),
+            true,
+        ),
+        (InformationKind::Message(MessageRole::System), false),
+        (
+            InformationKind::Message(MessageRole::Custom("Info failed Tool".into())),
+            false,
+        ),
+        (InformationKind::Image, false),
+    ] {
+        let original = DisplayRow {
+            sent_at: None,
+            key: DisplayKey(1),
+            sources: Vec::new(),
+            body: DisplayBody::Information(InformationModel {
+                kind: kind.clone(),
+                label: Some("misleading Tool success".into()),
+                summary: Default::default(),
+                sections: Vec::new(),
+                expandable: false,
+                error: false,
+                state: None,
+                timing: None,
+                execution_duration: None,
+            }),
+        };
+        let native = native_row(
+            1,
+            &original,
+            &SessionLocale::new(SupportedLocale::EnUs),
+            None,
+        );
+        assert_eq!(native.compact_info, compact, "{kind:?}");
+        assert_eq!(
+            native.activity_visual,
+            ActivityVisual::Other,
+            "not an execution kind"
+        );
+        if compact
+            || matches!(
+                kind,
+                InformationKind::Message(MessageRole::System | MessageRole::Custom(_))
+            )
+        {
+            let mut groups = ActivityGroups::default();
+            groups.rebuild(&[original], |_| false);
+            assert!(
+                groups.headers.is_empty(),
+                "{kind:?} has no synthetic operation count/fold"
+            );
+        }
+    }
 }

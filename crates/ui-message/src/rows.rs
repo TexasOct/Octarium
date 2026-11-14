@@ -99,14 +99,50 @@ pub enum RowPresentation {
 pub enum ActivityVisual {
     #[default]
     Other,
+    Notice,
     Tool,
     Thinking,
     Code,
     Group,
 }
 
+/// Cloning a row (including at an NSH `each` boundary) retains one immutable
+/// record; it never recursively clones its sections, strings or child tree.
+#[derive(Clone, Debug)]
+pub struct TranscriptRow(Arc<RowRecord>);
+
+impl std::ops::Deref for TranscriptRow {
+    type Target = RowRecord;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl PartialEq for TranscriptRow {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_record(other) || self.0 == other.0
+    }
+}
+
+impl TranscriptRow {
+    /// Allocation identity of the immutable record, not native view identity.
+    pub fn same_record(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+// Test fixtures may edit a private copy. Production consumers only borrow the
+// immutable record, so a shared row cannot silently mutate behind an item signal.
+#[cfg(test)]
+impl std::ops::DerefMut for TranscriptRow {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct TranscriptRow {
+pub struct RowRecord {
     pub id: RowId,
     pub presentation: RowPresentation,
     pub activity_visual: ActivityVisual,
@@ -114,6 +150,10 @@ pub struct TranscriptRow {
     /// Localized diagnostics/counts retained for accessibility, even when a
     /// terminal tool outcome replaces the visible status text.
     pub status: String,
+    /// Distinguishes projected activity-state copy from arbitrary diagnostics.
+    pub(crate) status_is_activity: bool,
+    /// Explicit informational kinds, not ordinary system/custom prose.
+    pub(crate) compact_info: bool,
     pub activity_state: Option<ActivityState>,
     /// Localized active group state, separate from its neutral operation count.
     pub activity_status: String,
@@ -126,7 +166,7 @@ pub struct TranscriptRow {
     pub accessibility_label: String,
     pub error: bool,
     pub sections: Vec<Section>,
-    /// Authoritative send instant, formatted only at the local-time UI boundary.
+    /// Authoritative producer send/result instant, formatted only at the local-time UI boundary.
     pub sent_at: Option<octarium_i18n::format::SentAt>,
     /// Real start of the live work timer; `None` for every other row.
     pub work_started_at: Option<Instant>,
@@ -153,12 +193,15 @@ pub fn project(
         .map(|row| {
             let mut native = native_row(namespace, row, locale, started);
             if let Some(group) = groups.headers.get(&row.key) {
+                let native = Arc::get_mut(&mut native.0).expect("newly projected row");
                 native.title = group.label(locale);
                 native.status = group.operations_label(locale);
                 native.summary.clear();
                 native.sections.clear();
                 native.group = true;
                 native.activity_visual = ActivityVisual::Group;
+                native.compact_info = false;
+                native.status_is_activity = false;
                 native.disclosure = true;
                 native.expandable = true;
                 native.children = group
@@ -192,6 +235,55 @@ pub fn project(
         .collect()
 }
 
+/// Full authoritative projection with structural sharing of equal records.
+///
+/// This is deliberately not a delta projector: every field (including typed
+/// tool facts, locale strings, timestamps and image allocation identity) still
+/// comes from `project`. Reconciliation only retains a previous allocation when
+/// the entire value is equal. Reparented survivors keep their record, but native
+/// owner/disclosure policy continues to use `RowId`, never pointer identity.
+/// Projection and reconciliation are O(N + payload comparison), with O(N)
+/// temporary metadata. View-list/row clones are O(top-level rows)/O(1), not
+/// recursive DTO clones. This does not virtualize reactive or native owners.
+pub fn project_reusing(
+    namespace: u64,
+    groups: &ActivityGroups,
+    locale: &SessionLocale,
+    started: Option<Instant>,
+    previous: &[TranscriptRow],
+) -> Vec<TranscriptRow> {
+    fn index<'a>(
+        rows: &'a [TranscriptRow],
+        previous: &mut std::collections::HashMap<RowId, &'a TranscriptRow>,
+    ) {
+        for row in rows {
+            previous.insert(row.id, row);
+            index(&row.children, previous);
+        }
+    }
+    fn retain(
+        row: &mut TranscriptRow,
+        previous: &std::collections::HashMap<RowId, &TranscriptRow>,
+    ) {
+        let record = Arc::get_mut(&mut row.0).expect("newly projected row");
+        for child in &mut record.children {
+            retain(child, previous);
+        }
+        if let Some(old) = previous.get(&row.id)
+            && *old == row
+        {
+            *row = (*old).clone();
+        }
+    }
+    let mut old = std::collections::HashMap::new();
+    index(previous, &mut old);
+    let mut projected = project(namespace, groups, locale, started);
+    for row in &mut projected {
+        retain(row, &old);
+    }
+    projected
+}
+
 // Provider envelopes remain in Presentation for source fidelity, not in the
 // user's reading surface. Classify by producer-owned kinds, never JSON keys.
 fn user_visible(row: &DisplayRow) -> bool {
@@ -204,12 +296,14 @@ fn native_row(
     locale: &SessionLocale,
     started: Option<Instant>,
 ) -> TranscriptRow {
-    let mut native = TranscriptRow {
+    let mut native = RowRecord {
         id: RowId(namespace, row.key),
         presentation: RowPresentation::Notice,
         activity_visual: ActivityVisual::Other,
         title: String::new(),
         status: String::new(),
+        status_is_activity: false,
+        compact_info: false,
         activity_state: None,
         activity_status: String::new(),
         execution_duration: None,
@@ -270,9 +364,21 @@ fn native_row(
             }
         }
         DisplayBody::Information(info) => {
+            native.compact_info = matches!(
+                info.kind,
+                InformationKind::Notice(_)
+                    | InformationKind::SupervisorNotice(_)
+                    | InformationKind::Diagnostic(_)
+                    | InformationKind::MessageError
+                    | InformationKind::Compaction
+                    | InformationKind::Hook { .. }
+                    | InformationKind::HookRetention { .. }
+                    | InformationKind::Message(MessageRole::CompactionSummary)
+            );
             native.activity_visual = match info.kind {
                 InformationKind::Tool | InformationKind::Terminal => ActivityVisual::Tool,
                 InformationKind::Thinking => ActivityVisual::Thinking,
+                InformationKind::SupervisorNotice(_) => ActivityVisual::Notice,
                 InformationKind::ExecutionCode | InformationKind::CodePreview => {
                     ActivityVisual::Code
                 }
@@ -289,7 +395,7 @@ fn native_row(
                 .clone()
                 .filter(|label| !label.is_empty())
                 .unwrap_or_else(|| {
-                    if native.disclosure || matches!(info.kind, InformationKind::MessageError) {
+                    if native.disclosure || native.compact_info {
                         locale::information(info, locale)
                     } else {
                         String::new()
@@ -303,6 +409,16 @@ fn native_row(
             if !native.disclosure {
                 native.summary.clear();
             }
+            if let InformationKind::SupervisorNotice(notice) = &info.kind {
+                let agent = crate::tool_summary::bounded(&notice.agent);
+                native.summary = format!("{agent} · {}", native.summary);
+                if notice.expects_reply == Some(true) {
+                    native.summary.push_str(&format!(
+                        " · {}",
+                        locale.text(MessageId::SessionSupervisorReplyRequested)
+                    ));
+                }
+            }
             native.status = match &info.kind {
                 InformationKind::Hook { state, live } => {
                     locale.text(locale::hook_state(*state, *live))
@@ -313,7 +429,11 @@ fn native_row(
                     .unwrap_or_default(),
             };
             native.activity_state = info.state;
-            if native.activity_visual == ActivityVisual::Tool {
+            native.status_is_activity = matches!(
+                native.activity_visual,
+                ActivityVisual::Tool | ActivityVisual::Thinking
+            );
+            if native.status_is_activity {
                 native.execution_duration = info.execution_duration.or(match info.timing {
                     Some(
                         crate::domain::session::activity::ActivityTiming::Completed { elapsed }
@@ -367,11 +487,19 @@ fn native_row(
                             .map(|s| s.key.0),
                         section_index,
                         content_index,
-                        section.kind,
+                        (&info.kind, section.kind),
                         content,
                         locale,
                     );
-                    if !native.disclosure {
+                    if matches!(info.kind, InformationKind::SupervisorNotice(_)) {
+                        section.kind = ReadingKind::Plain;
+                        section.formatted = None;
+                        section.label = locale.text(match section_index {
+                            0 => MessageId::SessionSupervisorRequestBody,
+                            1 => MessageId::SessionSupervisorOriginalMessage,
+                            _ => MessageId::SessionSupervisorDetails,
+                        });
+                    } else if !native.disclosure {
                         section.label.clear();
                     }
                     native.sections.push(section);
@@ -398,7 +526,7 @@ fn native_row(
             native.title = locale.text(MessageId::SessionPhaseStreaming);
         }
     }
-    native
+    TranscriptRow(Arc::new(native))
 }
 
 fn native_content(
@@ -406,10 +534,11 @@ fn native_content(
     source: Option<u64>,
     section: usize,
     index: usize,
-    kind: SectionKind,
+    context: (&InformationKind, SectionKind),
     content: &Content,
     locale: &SessionLocale,
 ) -> Section {
+    let (information, kind) = context;
     let (text_kind, presentation) = match content.kind {
         ContentKind::Code | ContentKind::Json | ContentKind::IncompleteJson => (
             ReadingKind::Code(content.language().map(str::to_owned)),
@@ -417,6 +546,12 @@ fn native_content(
         ),
         ContentKind::Terminal => (ReadingKind::Terminal, SectionPresentation::Code),
         ContentKind::Thinking => (ReadingKind::Plain, SectionPresentation::Inset),
+        // Tool text/logs have no rich-Markdown provenance. A literal native
+        // code document preserves every character/line and local scrolling;
+        // typed JSON/code and safe terminal/ANSI keep their earlier paths.
+        ContentKind::Text if information.is_tool() => {
+            (ReadingKind::Code(None), SectionPresentation::Code)
+        }
         ContentKind::Text if content.markdown => (ReadingKind::Markdown, SectionPresentation::Body),
         _ => (ReadingKind::Plain, SectionPresentation::Body),
     };

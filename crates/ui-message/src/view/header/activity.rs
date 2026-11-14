@@ -9,7 +9,10 @@ use crate::{
 
 pub(in crate::view) fn outcome(row: &TranscriptRow) -> Option<(&'static str, ColorRole)> {
     use ActivityState::*;
-    if row.activity_visual != ActivityVisual::Tool {
+    if !matches!(
+        row.activity_visual,
+        ActivityVisual::Tool | ActivityVisual::Thinking
+    ) {
         return None;
     }
     if matches!(
@@ -31,9 +34,15 @@ pub(in crate::view) fn outcome(row: &TranscriptRow) -> Option<(&'static str, Col
 }
 
 pub(in crate::view) fn visible_status(row: &TranscriptRow) -> &str {
-    if row.activity_visual == ActivityVisual::Tool
-        && row.activity_state == Some(ActivityState::Succeeded)
-        && !row.error
+    if row.status_is_activity
+        && matches!(
+            row.activity_visual,
+            ActivityVisual::Tool | ActivityVisual::Thinking
+        )
+        && matches!(
+            row.activity_state,
+            Some(ActivityState::Succeeded | ActivityState::Failed)
+        )
     {
         ""
     } else {
@@ -55,6 +64,11 @@ pub(super) fn visible_activity_status(row: &TranscriptRow) -> &str {
 }
 
 pub(super) fn metadata(row: ReadSignal<TranscriptRow>, running: Memo<bool>) -> AnyElement {
+    // Group activity is already expressed by the leading disclosure. Keep its
+    // factual count, but no duplicate Running label or trailing spinner.
+    let tool_running = computed(move || {
+        running.get() && row.with(|row| row.activity_visual == ActivityVisual::Tool)
+    });
     view()
         .flex_row()
         .items_center()
@@ -71,6 +85,26 @@ pub(super) fn metadata(row: ReadSignal<TranscriptRow>, running: Memo<bool>) -> A
             )
         })
         .child(
+            text(move || {
+                row.with(|row| {
+                    row.sent_at
+                        .and_then(|sent_at| {
+                            sent_at.local_hhmm(&octarium_i18n::format::SystemTimeZone)
+                        })
+                        .unwrap_or_default()
+                })
+            })
+            .tabular_nums()
+            .style_when(
+                move || {
+                    row.with(|row| {
+                        row.activity_visual != ActivityVisual::Tool || row.sent_at.is_none()
+                    })
+                },
+                |s| s.hidden(),
+            ),
+        )
+        .child(
             text(move || row.with(|row| visible_status(row).to_owned())).style_when(
                 move || row.with(|row| visible_status(row).is_empty()),
                 |s| s.hidden(),
@@ -81,6 +115,8 @@ pub(super) fn metadata(row: ReadSignal<TranscriptRow>, running: Memo<bool>) -> A
                 move || {
                     row.with(|row| {
                         visible_activity_status(row).is_empty()
+                            || (row.activity_visual == ActivityVisual::Group
+                                && row.activity_state == Some(ActivityState::Running))
                             || (row.activity_state == Some(ActivityState::Succeeded) && !row.error)
                     })
                 },
@@ -99,7 +135,14 @@ pub(super) fn metadata(row: ReadSignal<TranscriptRow>, running: Memo<bool>) -> A
             .text_right()
             .tabular_nums()
             .style_when(
-                move || row.with(|row| row.activity_visual != ActivityVisual::Tool),
+                move || {
+                    row.with(|row| {
+                        !matches!(
+                            row.activity_visual,
+                            ActivityVisual::Tool | ActivityVisual::Thinking
+                        )
+                    })
+                },
                 |s| s.hidden(),
             ),
         )
@@ -115,9 +158,9 @@ pub(super) fn metadata(row: ReadSignal<TranscriptRow>, running: Memo<bool>) -> A
                         .w_full()
                         .h_full()
                         .text_color(style::color(ColorRole::Accent))
-                        .style_when(move || !running.get(), |s| s.hidden())
+                        .style_when(move || !tool_running.get(), |s| s.hidden())
                         .style_when(
-                            move || running.get() && !reduce_motion(),
+                            move || tool_running.get() && !reduce_motion(),
                             |s| s.animate_spin(),
                         )
                         .accessibility_elements_hidden(true),
@@ -149,7 +192,7 @@ pub(super) fn metadata(row: ReadSignal<TranscriptRow>, running: Memo<bool>) -> A
                         row.with(|row| {
                             !matches!(
                                 row.activity_visual,
-                                ActivityVisual::Tool | ActivityVisual::Group
+                                ActivityVisual::Tool | ActivityVisual::Thinking
                             )
                         })
                     },

@@ -2,6 +2,21 @@
 use super::*;
 use crate::input::LiveMessage;
 
+// Aggregated results share one source key across several sparse blocks. Keep
+// the earliest known observation; a later/unknown block is not a new row start.
+fn earliest_sources(
+    sources: impl IntoIterator<Item = (SourceKey, Option<u64>)>,
+) -> HashMap<SourceKey, Option<u64>> {
+    let mut order = HashMap::new();
+    for (key, sequence) in sources {
+        let earliest = order.entry(key).or_insert(sequence);
+        if let Some(sequence) = sequence {
+            *earliest = Some(earliest.map_or(sequence, |old: u64| old.min(sequence)));
+        }
+    }
+    order
+}
+
 impl Presentation {
     pub(super) fn native_previews(read: TranscriptRead<'_>) -> Vec<LiveMessage> {
         if !read.live_messages.is_empty() {
@@ -71,28 +86,68 @@ impl Presentation {
         messages
     }
 
+    /// The anonymous single-slot path still has reducer-owned chronology. It
+    /// must not lose that evidence just because it has no producer message ID.
+    pub(super) fn native_stream_order(
+        &self,
+        read: TranscriptRead<'_>,
+    ) -> HashMap<SourceKey, Option<u64>> {
+        if !read.live_messages.is_empty() || read.streaming_hidden {
+            return HashMap::new();
+        }
+        let Some(epoch) = read.active.or(read.retained) else {
+            return HashMap::new();
+        };
+        let Some(metadata) = read.streaming.and_then(|draft| draft.message.as_ref()) else {
+            return HashMap::new();
+        };
+        if self.stream_epoch != Some((epoch.epoch, epoch.generation))
+            || metadata.producer_message_id != epoch.producer_message_id
+            || metadata.role != epoch.role
+            || metadata.tool_call_id != epoch.tool_call_id
+            || metadata.tool_name != epoch.tool_name
+        {
+            return HashMap::new();
+        }
+        earliest_sources(
+            self.stream
+                .iter()
+                .flat_map(|atom| &atom.row.sources)
+                .filter(|source| {
+                    source.timeline_index.is_none() && source.epoch == Some(epoch.epoch)
+                })
+                .map(|source| {
+                    (
+                        source.key,
+                        metadata
+                            .block_sequences
+                            .get(&source.block_index)
+                            .copied()
+                            .or(metadata.observation_sequence),
+                    )
+                }),
+        )
+    }
+
     pub(super) fn place_observed_rows(
         &mut self,
         rows: &mut Vec<DisplayRow>,
         read: TranscriptRead<'_>,
     ) {
-        let live = self
-            .live
-            .iter()
-            .flat_map(|(live, atoms)| {
-                atoms.iter().flat_map(move |atom| {
-                    atom.row.sources.iter().map(move |source| {
-                        let sequence = live
-                            .message
-                            .block_sequences
-                            .get(&source.block_index)
-                            .copied()
-                            .or(live.message.observation_sequence);
-                        (source.key, sequence)
-                    })
+        let native = self.native_stream_order(read);
+        let live = earliest_sources(self.live.iter().flat_map(|(live, atoms)| {
+            atoms.iter().flat_map(move |atom| {
+                atom.row.sources.iter().map(move |source| {
+                    let sequence = live
+                        .message
+                        .block_sequences
+                        .get(&source.block_index)
+                        .copied()
+                        .or(live.message.observation_sequence);
+                    (source.key, sequence)
                 })
             })
-            .collect::<HashMap<_, _>>();
+        }));
         let tool_positions = self.tool_rows.iter().filter_map(|(index, id, _, _)| {
             let row = rows.get(*index)?;
             let DisplayBody::Information(info) = &row.body else { return None };
@@ -131,7 +186,10 @@ impl Presentation {
                                         read.timeline_sequences.get(index).copied().flatten()
                                     })
                             } else {
-                                live.get(&source.key).copied().flatten()
+                                live.get(&source.key)
+                                    .or_else(|| native.get(&source.key))
+                                    .copied()
+                                    .flatten()
                             }
                         })
                         .min()

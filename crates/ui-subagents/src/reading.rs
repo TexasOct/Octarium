@@ -57,26 +57,40 @@ pub struct ChildReading {
 pub struct Reader {
     namespace: u64,
     locale: SessionLocale,
+    /// Locale of this reader's projection, independent of a shared formatter's
+    /// current locale. Every sibling must invalidate after the owner switches.
+    applied_locale: SupportedLocale,
     conversation: ChildConversation,
     presentation: Presentation,
     groups: ActivityGroups,
     reading: Option<Arc<ChildReading>>,
+    #[cfg(test)]
+    row_projections: usize,
 }
 
 impl Default for Reader {
     fn default() -> Self {
-        Self {
-            namespace: rows::next_namespace(),
-            locale: SessionLocale::new(SupportedLocale::EnUs),
-            conversation: ChildConversation::default(),
-            presentation: Presentation::default(),
-            groups: ActivityGroups::default(),
-            reading: None,
-        }
+        Self::with_locale(SessionLocale::new(SupportedLocale::EnUs))
     }
 }
 
 impl Reader {
+    /// Share the reading owner's formatter without sharing mutable replay or
+    /// source custody between original inspection requests.
+    pub fn with_locale(locale: SessionLocale) -> Self {
+        Self {
+            namespace: rows::next_namespace(),
+            applied_locale: locale.locale(),
+            locale,
+            conversation: ChildConversation::default(),
+            presentation: Presentation::default(),
+            groups: ActivityGroups::default(),
+            reading: None,
+            #[cfg(test)]
+            row_projections: 0,
+        }
+    }
+
     pub fn reading(&self) -> Option<Arc<ChildReading>> {
         self.reading.clone()
     }
@@ -84,14 +98,17 @@ impl Reader {
     /// Retained rows carry projected strings, so a locale switch reprojects the
     /// reading in place and keeps its status, refresh note and disclosure keys.
     pub fn set_locale(&mut self, locale: SupportedLocale) -> bool {
-        if self.locale.locale() == locale {
+        if self.applied_locale == locale && self.locale.locale() == locale {
             return false;
         }
         self.locale.set_locale(locale);
-        if let Some(reading) = self.reading.clone() {
-            let rows = rows::project(self.namespace, &self.groups, &self.locale, None);
+        self.applied_locale = locale;
+        if let Some(reading) = self.reading.clone()
+            && !matches!(reading.status, ReadingStatus::Unavailable(_))
+        {
+            let rows = self.project_rows();
             self.reading = Some(Arc::new(ChildReading {
-                rows: Arc::new(rows),
+                rows,
                 ..reading.as_ref().clone()
             }));
         }
@@ -137,10 +154,13 @@ impl Reader {
     /// `Unavailable`) is not republished, and a live-only revision never replays
     /// canonical history.
     pub fn adopt(&mut self, inspection: &ObservationInspection) -> bool {
+        // Another reader can share the formatter and switch its locale. Keep
+        // this reader's projected strings coherent even for identical evidence.
+        let locale_changed = self.set_locale(self.locale.locale());
         let child = child_identity(&inspection.reply.target);
         self.conversation.update(inspection);
-        let canonical = self.conversation.canonical().to_owned();
-        let live = self.conversation.live().to_owned();
+        let canonical = self.conversation.canonical();
+        let live = self.conversation.live();
         let reading = match self.conversation.gap() {
             Some(gap) => ChildReading {
                 rows: Arc::new(Vec::new()),
@@ -158,11 +178,11 @@ impl Reader {
                     &state.activities,
                     TranscriptRevision::Child {
                         identity: &child,
-                        evidence: &canonical,
+                        evidence: canonical,
                     },
                     TranscriptRevision::Child {
                         identity: &child,
-                        evidence: &live,
+                        evidence: live,
                     },
                     None,
                     None,
@@ -171,11 +191,20 @@ impl Reader {
                 )
                 .with_live_messages(&tail)
                 .with_history_entries(&state.history_entries);
-                self.presentation.update_read(read, |_, _| true);
-                // Shared grouping owns the secondary action chains; group and
-                // payload disclosure stay separate rows.
-                self.groups.rebuild(&self.presentation.rows, |_| false);
-                let rows = rows::project(self.namespace, &self.groups, &self.locale, None);
+                let changed = self.presentation.update_read(read, |_, _| true);
+                let reusable = self
+                    .reading
+                    .as_ref()
+                    .filter(|reading| !matches!(reading.status, ReadingStatus::Unavailable(_)));
+                let rows = if !changed && let Some(reading) = reusable {
+                    reading.rows.clone()
+                } else {
+                    // Shared grouping owns the secondary action chains; group
+                    // and payload disclosure stay separate rows. An unavailable
+                    // reading has empty rows, not a reusable projected baseline.
+                    self.groups.rebuild(&self.presentation.rows, |_| false);
+                    self.project_rows()
+                };
                 let status = match self.conversation.kind() {
                     Some(ChildReadingKind::Canonical) => ReadingStatus::Canonical {
                         ancestry: self.conversation.ancestry(),
@@ -189,17 +218,40 @@ impl Reader {
                     ),
                 };
                 ChildReading {
-                    rows: Arc::new(rows),
+                    rows,
                     status,
                     last_good: false,
                 }
             }
         };
-        if self.reading.as_deref() == Some(&reading) {
-            return false;
+        if self.reading.as_ref().is_some_and(|previous| {
+            previous.status == reading.status
+                && previous.last_good == reading.last_good
+                && (Arc::ptr_eq(&previous.rows, &reading.rows) || previous.rows == reading.rows)
+        }) {
+            return locale_changed;
         }
         self.reading = Some(Arc::new(reading));
         true
+    }
+
+    fn project_rows(&mut self) -> Arc<Vec<TranscriptRow>> {
+        #[cfg(test)]
+        {
+            self.row_projections += 1;
+        }
+        let previous = self
+            .reading
+            .as_ref()
+            .map(|reading| reading.rows.as_slice())
+            .unwrap_or(&[]);
+        Arc::new(rows::project_reusing(
+            self.namespace,
+            &self.groups,
+            &self.locale,
+            None,
+            previous,
+        ))
     }
 }
 

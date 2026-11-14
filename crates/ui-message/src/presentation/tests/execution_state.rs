@@ -20,7 +20,7 @@ fn state(presentation: &Presentation, kind: InformationKind) -> Option<ActivityS
 }
 
 #[test]
-fn derived_stream_preview_refreshes_state_without_text_or_identity_changes() {
+fn ordinary_stream_fence_never_becomes_activity_when_source_state_changes() {
     let activities = BTreeMap::new();
     let epoch = StreamEpoch {
         epoch: 1,
@@ -53,7 +53,12 @@ fn derived_stream_preview_refreshes_state_without_text_or_identity_changes() {
         input.active = Some(&epoch);
         input.stream = TranscriptRevision::Canonical(revision as u64);
         presentation.update_read(input, |_, _| true);
-        assert_eq!(state(&presentation, InformationKind::CodePreview), supplied);
+        assert_eq!(presentation.rows.len(), 1);
+        assert!(matches!(
+            &presentation.rows[0].body,
+            DisplayBody::Prose { role: MessageRole::Assistant, blocks }
+                if blocks[0].text.as_deref() == Some("```sh\nprintf fixture\n```")
+        ));
         let current: Vec<_> = presentation
             .rows
             .iter()

@@ -3023,6 +3023,7 @@ dependencies = [
  "octarium-api",
  "octarium-domain",
  "octarium-i18n",
+ "octarium-pi",
  "octarium-ui-text",
  "octarium-ui-theme",
  "serde_json",

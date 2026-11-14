@@ -6,6 +6,7 @@ mod live;
 mod order;
 mod sent_at;
 mod source_duration;
+mod stream_code;
 mod stream_identity;
 mod thinking;
 mod tool_facts;

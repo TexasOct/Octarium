@@ -38,28 +38,3 @@ pub(super) fn summary(source: &str) -> String {
             .trim(),
     )
 }
-
-/// Draft-only preview; AST ranges are not execution designations.
-pub(super) fn preview_ranges(text: &str) -> Vec<Range<usize>> {
-    let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
-        return Vec::new();
-    };
-    root.children()
-        .into_iter()
-        .flatten()
-        .filter_map(|node| {
-            if !matches!(node, markdown::mdast::Node::Code(_)) {
-                return None;
-            }
-            let position = node.position()?;
-            let start = position.start.offset;
-            let source = text[start..].trim_start_matches(' ');
-            if !source.starts_with("```") && !source.starts_with("~~~") {
-                return None;
-            }
-            let end = position.end.offset;
-            let whitespace = text[end..].len() - text[end..].trim_start().len();
-            Some(start..end + whitespace)
-        })
-        .collect()
-}

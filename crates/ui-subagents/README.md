@@ -17,6 +17,19 @@ intents to the request owner.
 | [view_model.rs](src/view_model.rs) | `SubagentsView` projected from one snapshot; `InspectionScope`/`InspectionIntent`/`InspectionView` records |
 | [view.rs](src/view.rs), [view/](src/view/) | The NSH pane (scoped rows and disclosure), details (Inspect/Refresh, evidence) and child reading via the shared `message_row` in its child style |
 
+The retained child reader still evaluates canonical/live presentation and status
+on each adoption. An unchanged presentation reuses the existing rows Arc rather
+than rebuilding groups and rows; unavailable recovery and locale/content/tool
+changes retain their full invalidation paths. This is projection reuse, not
+virtualization or permission to bypass inspection source fences.
+
+`Reader::with_locale` accepts its owner’s shared `SessionLocale`; mutable replay,
+namespace and coherent baselines remain reader-local. Each reader records the
+locale used for its projected rows separately, so changing a shared formatter
+still invalidates every retained projection. An unavailable reading keeps empty
+rows across locale changes. New inspection readers and refresh placeholders
+inherit the custody owner’s current locale, including before its first request.
+
 The caller supplies `view::Source` (exact request/runtime/service/session/
 incarnation scope plus observed facts), a composition freeze and an `Inspect`
 callback. Inspect only emits an exact `InspectionIntent`; the original request,
@@ -82,7 +95,13 @@ Protocol normalization and complete child-history capture belong to the
 [service child history](../service/src/child_history.rs), not to this view.
 
 Canonical child reading uses the shared [Message](../ui-message/README.md)
-projection and keeps live rows separate from committed ancestry. Bounded returned
+projection and keeps live rows separate from committed ancestry. Unchanged
+presentation reads reuse the previous outer rows Arc only when a usable reading
+exists; unavailable recovery and locale/tool/metadata changes keep their full
+invalidation path. Changed projections now reconcile immutable shared row records
+against the prior usable rows using the shared message owner, rather than
+introducing a child-specific matcher. This does not demand-gate inspections or
+make child reading a second non-message scroll consumer. Bounded returned
 evidence is not fabricated into a parent session or presented as a complete child
 conversation. Observation or view lifetime never grants start/stop authority.
 The [subagent contract](../../docs/spec/sessions/subagent-observation-contract.md)

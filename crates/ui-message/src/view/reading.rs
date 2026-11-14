@@ -88,6 +88,53 @@ pub(super) fn modern_styles() -> TextViewStyles {
     }
 }
 
+/// Technical group payloads share their row's single inset. This is local to
+/// that reading participant, never a global Markdown/code typography override.
+pub(super) fn styles_in_context(compact: bool) -> TextViewStyles {
+    let mut styles = modern_styles();
+    if compact {
+        let base = StyleRefinement::default;
+        styles.root = part(
+            base()
+                .w_full()
+                .min_w(px(0.0))
+                .modern_type(typography::TOOL_COMMAND)
+                .text_color(style::color(ColorRole::Body))
+                .gap(px(space::XS)),
+        );
+        let heading = || part(base().modern_type(typography::TOOL).m(px(0.0)));
+        styles.heading1 = heading();
+        styles.heading2 = heading();
+        styles.heading3 = heading();
+        styles.heading4 = heading();
+        styles.heading5 = heading();
+        styles.heading6 = heading();
+        // The native code block binds its theme fill; a bound transparent
+        // override wins too (a static transparent part would not clear it).
+        styles.code = part(
+            base()
+                .modern_type(typography::TOOL_COMMAND)
+                .bg(|| AdaptiveColor::TRANSPARENT),
+        );
+        styles.code_block = part(
+            base()
+                .w_full()
+                .min_w(px(0.0))
+                .bg(|| AdaptiveColor::TRANSPARENT)
+                .border(px(0.0))
+                .rounded(px(0.0)),
+        );
+        // Leave code_block_scroll untouched: long code still scrolls locally.
+        styles.code_block_code = part(
+            base()
+                .modern_type(typography::TOOL_COMMAND)
+                .text_color(style::color(ColorRole::Body))
+                .p(px(0.0)),
+        );
+    }
+    styles
+}
+
 const MODERN_H2: &str = "octarium-modern-h2";
 const MODERN_QUOTE: &str = "octarium-modern-quote";
 
@@ -137,7 +184,7 @@ pub(super) fn project(mut document: Document) -> Document {
     document
 }
 
-pub(super) fn render_custom(node: &CustomNode) -> AnyElement {
+pub(super) fn render_custom_in_context(node: &CustomNode, compact: Memo<bool>) -> AnyElement {
     // PreparedMarkdown's public adapter preserves its Report-only safe URL
     // policy. Nested TextViews explicitly inherit selection, recursion,
     // Modern parts and the disabled unsupported Copy actions.
@@ -156,8 +203,17 @@ pub(super) fn render_custom(node: &CustomNode) -> AnyElement {
         .selectable(true)
         .links(nsh_base::text_view::TextViewLinks::Report)
         .code_block_actions(Vec::new())
-        .render_custom(render_custom)
-        .styles(nested_styles(&node.name))
+        .render_custom(move |node: &CustomNode| render_custom_in_context(node, compact))
+        .styles({
+            let name = node.name.clone();
+            move || {
+                if compact.get() {
+                    styles_in_context(true)
+                } else {
+                    nested_styles(&name)
+                }
+            }
+        })
         .flex_1()
         .min_w(px(0.0));
     match node.name.as_str() {
@@ -169,6 +225,7 @@ pub(super) fn render_custom(node: &CustomNode) -> AnyElement {
             .gap(px(dimension::READING_H2_MARK_GAP))
             .mt(px(dimension::READING_HEADING_GAP))
             .mb(px(dimension::READING_H2_AFTER))
+            .style_when(move || compact.get(), |s| s.my(px(space::XXS)))
             .role(nsh_core::AccessibilityRole::Header)
             .child(
                 view()
@@ -183,7 +240,8 @@ pub(super) fn render_custom(node: &CustomNode) -> AnyElement {
                 content
                     .modern_type(typography::READING_H2)
                     .font_weight(weight::STRONG)
-                    .letter_spacing(px(typography::READING_H2_TRACKING)),
+                    .letter_spacing(px(typography::READING_H2_TRACKING))
+                    .style_when(move || compact.get(), |s| s.modern_type(typography::TOOL)),
             )
             .into_element(),
         MODERN_QUOTE => view()
@@ -196,6 +254,10 @@ pub(super) fn render_custom(node: &CustomNode) -> AnyElement {
             .border_l(px(space::XXS))
             .border_l_color(style::color(ColorRole::SelectionBorder))
             .text_color(style::color(ColorRole::Muted))
+            .style_when(
+                move || compact.get(),
+                |s| s.my(px(space::XXS)).pl(px(space::SM)),
+            )
             .child(content)
             .into_element(),
         _ => content.into_element(),

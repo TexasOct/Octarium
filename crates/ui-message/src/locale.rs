@@ -147,6 +147,14 @@ pub fn information(info: &crate::presentation::InformationModel, locale: &Sessio
             MessageId::SessionNotificationUnknown,
             &[("level", UiValue::Text(level.clone()))],
         ),
+        K::SupervisorNotice(notice) => {
+            use octarium_domain::session::message::SupervisorNoticeReason as R;
+            locale.text(match notice.reason {
+                R::Decision => MessageId::SessionSupervisorDecision,
+                R::Interview => MessageId::SessionSupervisorInterview,
+                R::Progress => MessageId::SessionSupervisorProgress,
+            })
+        }
         K::Diagnostic(_) => locale.text(MessageId::SessionDiagnostic),
         K::MessageError => locale.text(MessageId::SessionMessageError),
         K::Marker(_) => info.label.clone().unwrap_or_default(),

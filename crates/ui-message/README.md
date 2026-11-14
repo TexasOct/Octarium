@@ -30,11 +30,34 @@ Both produce `rows::TranscriptRow` and render through the same renderer:
 signal for both session and child views. Recursive children use the same locale
 and rendering tree. Sections carry `octarium_ui_text::native::ReadingKind`
 directly, including code language hints. There is one row DTO,
-one projection and one renderer. The client reading column
+one projection and one renderer. `TranscriptRow` is a cheap immutable
+`Arc<RowRecord>` handle: reading fields through `Deref` is unchanged, while cloning
+a row or the Vec passed to NSH `each` no longer recursively copies its section
+and child containers. There is no production `DerefMut`; callers create rows
+through projection rather than editing a published snapshot. `same_record` reports
+shared allocation identity only, never source/native-view authority. The client reading column
 only mounts the rows; it owns the scroll, follow/pause and composer layout.
 [ui-text](../ui-text/README.md) supplies native rich text, selection and image
 reading. Mounted NSH views own focus, disclosure, measurement and scrolling;
 source correspondence does not move into those views.
+
+Parent and child retained owners use `rows::project_reusing`: it runs the complete
+reference `rows::project` and then shares equal old records by exact `RowId`,
+bottom-up. Full value equality includes typed tool facts, timestamps, source keys,
+locale strings, Markdown context and image allocation identity. This is not a
+delta projector: rebuild/projection and payload comparison remain O(N + payload),
+with O(N) transient reconciliation metadata and newly projected records. It avoids
+retaining duplicate unchanged records and recursively cloning them at view-list
+boundaries, but does not bound mounted rows, native views, text bytes or history.
+`ActivityGroups::refresh` is not enabled by this change.
+
+Section text requests are owner-local and retained while displayed source and
+complete Markdown context remain equal. Labels, typed state and layout kind have
+separate reactive branches; they do not throw away unchanged lazy preparation.
+Source/context changes create new immutable requests. Arc-backed source passes
+directly into NSH `SharedString`; Source Copy joins/materializes exact raw text
+only after activation-time source revalidation. No process-global text cache or
+truncated source is introduced.
 
 ## Production projection contract
 
@@ -65,8 +88,19 @@ client mailbox.
   message's Markdown definition context and source correspondence. Neither
   reading a fence nor selecting source executes anything.
 - User prose remains plain text. Assistant prose may be rich Markdown; literal
-  JSON remains literal. Exact original payloads remain separate from readable
-  JSON or other rendered representations.
+  JSON remains literal. Ordinary code fences, including unfinished cumulative
+  stream snapshots, remain in that Markdown document through canonical history:
+  syntax alone never creates a CodePreview, Input disclosure or operation count.
+  Only adapter-designated `execution_ranges` or exact neighboring invocation
+  `execution_sources` promote corresponding slices to ExecutionCode. A unique
+  matching real invocation absorbs that designated slice into its own Input
+  sections instead of adding a second operation. Intervening authored prose,
+  missing facts or ambiguous/reused call identities keep the slices separate;
+  revoking designation restores prose. The code display omits fence markers but
+  section Copy retains the exact original source. Typed tools, results and Bash
+  activities retain their factual disclosures and state.
+  Exact original payloads remain separate from readable JSON or other rendered
+  representations.
 
 `ActivityGroups` retains source grouping, original semantic action labels,
 operation counts and logical `ReadingAnchor` identity. The NSH adapter consumes
@@ -93,14 +127,19 @@ role. User bubbles use the exact message surface/border and compact symmetric
 inset tokens; child readings retain their existing full-width policy. Both user
 styles reserve a fixed-height metadata strip outside/below the bubble. Its single message-level
 native Copy control reveals on the whole message area's hover or focus-within,
-without reflow; timestamps remain quiet and visible only when authoritative.
+without reflow; authoritative user timestamps share that same hover/focus-within
+visibility, retaining their metadata space while hidden. Tool header timestamps
+and execution durations keep their independent technical metadata policy.
 `TranscriptRead` borrows canonical `history_entries` from snapshots/previews and
-the child reader. Presentation joins only a unique exact `source_entry_id` to
-`EntryMeta.id`; absent/ambiguous/invalid metadata and unrelated live previews
-carry no time. Typed `SentAt` crosses the shared DTO and formats as user-local
-24-hour `HH:mm` at the view boundary, omitting on timezone discovery failure.
-No elapsed timer, current time, raw payload or session update substitutes for a
-send instant. Assistant prose now has one compact Copy reply at the work footer, rather than
+the child reader. Presentation prefers the unique producer-reported
+`message.timestamp` across a row's contributing sources. User rows fall back to
+a unique exact `source_entry_id` joined to `EntryMeta.id`; tool-result rows show
+only the producer instant. Absent/ambiguous/invalid metadata and unrelated live
+previews carry no time. Typed `SentAt` crosses the shared DTO and formats as
+user-local 24-hour `HH:mm` at the view boundary, omitting on timezone discovery
+failure. The user strip places it before the Copy action; the tool header shows
+it in its trailing metadata. No elapsed timer, current time, raw payload or
+session update substitutes for a send instant. Assistant prose now has one compact Copy reply at the work footer, rather than
 one per section. Typed WorkDuration/LiveWorkTimer presentation identifies that
 footer; no localized-text parsing or transcript/domain matching change is used.
 The readable aggregate preserves source section order with paragraph separators,
@@ -130,8 +169,36 @@ File tiles are NOT supported: canonical ContentBlock has no File DTO. Composer
 pending UTF-8 file tiles are separate; text framing such as `Attached UTF-8 files
 (JSON):` stays literal/selectable/copyable and never becomes attachment provenance.
 
-Activity/tool rows are quiet
-transparent disclosures, not nested cards: their single shared-recipe press root
+Activity/tool rows are quiet disclosures: collapsed items and group containers
+stay transparent. Only expanded technical children inside an activity group join
+the existing header and payload in one low-contrast Inset / SoftBorder surface
+with the existing code radius; inner code/terminal frames are removed. The header
+keeps Inset while content uses Pane, with alternating Chrome payload regions.
+Each nonempty block has a compact 8pt horizontal / 4pt vertical inset and a single
+SoftBorder separator, not another framed card. This makes body/Input/Output
+regions distinct beyond hairlines alone in both themes. The last region follows
+the existing bottom radius without clipping focus. Empty blocks and filtered
+Source metadata add no phantom divider or action. Their
+payloads (plain, ANSI and rich) use TOOL_COMMAND 12pt / 18.6pt, compact 8pt side
+insets and 2–4pt gaps; Input/Output labels keep SECONDARY. Ordinary prose,
+standalone tools and ordinary Markdown code keep their existing typography.
+Group ancestry is private recursive view context, not `RowStyle::Child`.
+Typed Notice (including Info/Warning/Error), Diagnostic, MessageError,
+Compaction, Hook/HookRetention and CompactionSummary use the same compact
+reading recipe even outside groups. Notice/Diagnostic/MessageError remain
+visible without a new fold or operation count; Compaction/Hook keep their
+existing independent disclosure. These do not classify by title or translated
+text, nor turn ordinary system/custom prose, markers or images into execution
+cards. Source Copy and diagnostic content remain complete.
+Typed Tool/Terminal text, logs and raw text outputs use a literal native code
+participant (no Markdown language/AST), preserving headings/list/fence/link/table
+characters, original newlines and blank lines. There is no explicit rich-tool
+Markdown provenance in the current DTO, so `Content.markdown` heuristics cannot
+authorize rich tool output. Typed JSON/code retain syntax hints/highlighting;
+terminal/ANSI retains its safe literal projection. Ordinary assistant prose still
+uses Markdown and user prose remains Plain. Copy keeps original bytes and source
+identity independently of display formatting or syntax.
+Their single shared-recipe press root
 owns the real expanded accessibility state, fixed icon column and trailing
 factual status/count. Collapse hides, rather than disposes, the retained sections
 and independently opened children. A queued disclosure revalidates both RowId
@@ -144,13 +211,19 @@ an indented, transparent child chain. Open/hover titles gain reading contrast;
 errors retain their factual status rather than implying success from an icon.
 Tool disclosures use the product Lucide wrench (unrelated terminal UI is unchanged).
 Typed activity state and elapsed duration cross the row DTO independently of labels.
-Only actual Running tool descendants activate a group's Accent pulse/spinner;
-Queued and Waiting remain static with their diagnostics. Native animations are
-removed on settlement and live Reduce Motion changes, retaining static Running
-text/icon/color. Terminal tool metadata reads elapsed duration, then a semantic
-outcome icon; successful status text is omitted visually but remains in the
-localized disclosure AX name. Individual tool failure, cancellation and
-interruption diagnostics stay visible. Group summaries/counts remain neutral:
+Only actual Running tool descendants activate a group's leading Accent pulse;
+the group has no trailing Running label or spinner, retaining its operation count
+and localized active state in the disclosure AX name. Child and standalone tools
+keep their Running label/spinner. Queued and Waiting remain static with their
+diagnostics. Native animations are removed on settlement and live Reduce Motion
+changes, retaining the corresponding static state text/icon/color. Terminal tool
+metadata reads elapsed duration, then a semantic outcome icon. Tool and Thinking
+share typed success/failure outcome icons; redundant Succeeded/Failed state
+words are omitted visually but remain in the localized disclosure AX name.
+Thinking duration is carried separately rather than embedded in that state
+text, so removing the word never removes elapsed evidence. Actual error detail
+sections, untyped/custom diagnostics, cancellation and interruption diagnostics
+stay readable; Running/Queued/Waiting behavior is unchanged. Group summaries/counts remain neutral:
 no terminal success/failure/cancellation/interruption text, outcome glyphs or
 outcome tint, including their disclosure AX name. Typed aggregate state and
 source error facts remain intact; active Running/Queued/Waiting status is retained,
@@ -173,8 +246,18 @@ exact typography still need the live-window gate; inline-code padding cannot be
 inferred from a text-span style alone.
 Only `work_started_at: Some(Instant)` mounts the work-footer elapsed clock
 and its spinner (separate from the typed tool Running indicators). The
-owner-bound interval recomputes from that original instant and retires with the
-run; absent start evidence never fabricates a clock or running state. Projection
+owner-bound 100ms interval recomputes from that original monotonic instant and
+retires with the run; late wakes catch up rather than accumulating ticks. The
+primary-tinted badge uses tabular digits with a reserved duration width. Its
+spinner stays under the active-work owner across content updates and respects
+reduced motion. Wire snapshots reconstruct an Instant from elapsed milliseconds;
+that sample is not an identity and must not remount the badge. The first adopted
+sample remains the local monotonic origin until work ends or its source retires;
+absent start evidence never fabricates a clock or running state.
+The manual-clock mounted regression also runs NSH's native keyframe state machine
+through repeated publications and insertion before the footer to check continuous
+linear spin phase, not only unchanged node IDs. Physical display-link behavior
+still requires live-window acceptance. Projection
 copy lacking typed locale metadata remains an explicit integration limitation,
 not English-string guessing inside the view.
 
@@ -195,6 +278,18 @@ renderer with short/multiline session/child text, measured symmetric insets,
 external metadata bounds, hover/focus stability, exact test-clipboard Copy,
 stale-source rejection, timestamp placement and unchanged nonuser actions.
 Fixed-zone formatter tests cover cross-midnight and DST without mutating host TZ.
+[Grouped-item mounted controls](src/view/tests/compact_items.rs) cover 320/760pt,
+light/dark, both reading styles, one header/payload surface, actual computed
+plain/ANSI/rich typography, retained disclosure/payload/Copy owners across
+collapse and resize, local code scrolling and full raw/stale-source Copy.
+Additional typed-row mounts cover informational eligibility, small semantic
+labels, block divider counts, empty/source-only payloads, canonical Notice
+projection through ActivityGroups, and Tool/Thinking outcome icons, AX state,
+duration and retained diagnostic details. These are production DTO/renderer
+checks rather than source-string assertions. Canonical ToolResult controls also
+compare actual header/Output/Input computed fills, continuous bounded regions,
+full literal Markdown-like payloads, JSON/ANSI, ordinary assistant Markdown,
+exact/stale Copy and retained nodes/local scrolling across collapse and resize.
 These headless approximate-text checks are not native paint or OS clipboard proof.
 
 Original Source Copy is distinct from native visible-text selection. Selection,
@@ -230,3 +325,16 @@ The original stream behavior contracts remain in
 [UI module guidelines](../../docs/spec/ui/ui-module-guidelines.md),
 [stream controls](../../docs/spec/sessions/session-stream-controls-contract.md)
 and [Markdown rendering](../../docs/spec/ui/markdown-rendering-contract.md).
+
+Native adapter-typed supervisor notices reuse the compact Inset disclosure with
+localized decision/interview/progress titles, bounded agent/body summary and an
+optional factual “Reply requested” label (not live Waiting). They start collapsed
+and never join activity groups or operation counts. Request body, original
+message and serialized complete details JSON are separately labelled literal
+sources with scoped Copy actions, including Child readings; raw source/key
+revalidation rejects stale Copy. No reply/execute button is fabricated. Generic
+Custom/System, user text/XML and assistant Markdown retain their existing policy.
+The native producer fixture runs through Pi saved/live decoding, domain replay,
+Presentation, ActivityGroups, rows and mounted 320/760 light/dark Session/Child
+controls in `view/tests/compact_items/supervisor_notice.rs`. These headless checks
+cover semantic Press/focus, not OS keyboard routing, native AX or clipboard receipt.

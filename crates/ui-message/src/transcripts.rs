@@ -70,9 +70,8 @@ impl Transcripts {
         if self.locale.locale() == locale {
             return false;
         }
-        self.locale = SessionLocale::new(locale);
+        self.locale.set_locale(locale);
         for projector in self.projectors.values_mut() {
-            projector.locale = SessionLocale::new(locale);
             projector.dirty = true;
         }
         true
@@ -115,13 +114,17 @@ impl Transcripts {
             projector
                 .groups
                 .rebuild(&projector.presentation.rows, |_| false);
-            projector.rows = Arc::new(rows::project(
+            projector.rows = Arc::new(rows::project_reusing(
                 projector.namespace,
                 &projector.groups,
                 &projector.locale,
                 snapshot.conversation.work_started_at,
+                &projector.rows,
             ));
         }
         projector.rows.clone()
     }
 }
+
+#[cfg(test)]
+mod tests;

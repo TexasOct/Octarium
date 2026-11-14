@@ -17,3 +17,6 @@ octarium-i18n.workspace     = true
 octarium-ui-text            = { workspace = true, default-features = false }
 octarium-ui-theme.workspace = true
 serde_json.workspace        = true
+
+[dev-dependencies]
+octarium-pi.workspace = true

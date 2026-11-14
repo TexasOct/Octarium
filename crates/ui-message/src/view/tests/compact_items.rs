@@ -1,0 +1,1397 @@
+//! Actual mounted computed text/layout, disclosure ownership and raw Copy.
+mod supervisor_notice;
+use std::collections::HashSet;
+
+use nsh_core::{
+    ApproxTextEngine, Core, MountItem, NodeId, Points, ViewStyle, clipboard::ClipboardBackend,
+    element::Root,
+};
+
+use super::*;
+
+#[derive(Clone, PartialEq, Props)]
+struct CompactItemsProps {
+    child: bool,
+}
+
+fn raw_output() -> String {
+    format!("{}\nlast output 中文", "unbroken_output_".repeat(120))
+}
+
+fn technical(source: u64, visual: ActivityVisual, kind: ReadingKind, raw: &str) -> TranscriptRow {
+    let mut r = row(408, source, raw);
+    r.presentation = RowPresentation::Inset;
+    r.activity_visual = visual;
+    r.title = format!("item {source}");
+    r.disclosure = true;
+    r.sections[0].kind = kind;
+    r.sections[0].label = "Output".into();
+    r
+}
+
+#[component]
+fn CompactItems(props: CompactItemsProps, _: Scope<NoEvent>) -> impl IntoElement {
+    nsh_core::element::set_tokens(style::tokens());
+    let mut tool = technical(2, ActivityVisual::Tool, ReadingKind::Plain, &raw_output());
+    tool.error = true;
+    tool.activity_state = Some(crate::domain::ActivityState::Failed);
+    tool.status = "failure diagnostic".into();
+    let mut input = tool.sections[0].clone();
+    input.key.2 = 1;
+    input.label = "Input".into();
+    input.kind = ReadingKind::Code(Some("json".into()));
+    input.text = "{\"input\":42}".into();
+    input.formatted = Some("{\n  \"input\": 42\n}".into());
+    tool.sections.push(input);
+    let thinking = technical(
+        3,
+        ActivityVisual::Thinking,
+        ReadingKind::Markdown,
+        "thinking paragraph\n\n> quoted thought\n\n## thought heading",
+    );
+    let code = technical(
+        4,
+        ActivityVisual::Code,
+        ReadingKind::Code(None),
+        &format!("code_start_{}\ncode_end", "identifier_".repeat(120)),
+    );
+    let ansi = technical(
+        5,
+        ActivityVisual::Tool,
+        ReadingKind::Terminal,
+        "\u{1b}[31mANSI failure\u{1b}[0m\nlast terminal line",
+    );
+    let mut prose = row(408, 6, "ordinary group prose");
+    prose.presentation = RowPresentation::Assistant;
+    prose.sections[0].kind = ReadingKind::Markdown;
+    let mut group = row(408, 1, "");
+    group.presentation = RowPresentation::Inset;
+    group.activity_visual = ActivityVisual::Group;
+    group.group = true;
+    group.title = "chain".into();
+    group.status = "4 operations".into();
+    group.sections.clear();
+    group.children = vec![tool, thinking, code, ansi, prose];
+    let source = signal(group);
+    let stale = signal(false);
+    let current = computed(move || {
+        let mut live = source.get();
+        if stale.get() {
+            live.children[0].sections[0].text = "replacement".into();
+        }
+        vec![live]
+    });
+    let disclosures = signal(HashMap::new());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .w_full()
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("invalidate source".into()))
+                .on_press(move || stale.set(true)),
+        )
+        .child(message_row(
+            source.read_only(),
+            disclosures,
+            current,
+            if props.child {
+                RowStyle::Child
+            } else {
+                RowStyle::Session
+            },
+            copy.read_only(),
+        ))
+}
+
+#[derive(Default)]
+struct Mounted {
+    frames: HashMap<NodeId, nsh_core::Bounds<Points>>,
+    styles: HashMap<NodeId, ViewStyle>,
+    parents: HashMap<NodeId, NodeId>,
+    labels: HashMap<String, NodeId>,
+    texts: HashMap<NodeId, std::sync::Arc<nsh_core::AttributedText>>,
+    expanded: HashMap<NodeId, Option<bool>>,
+    focusable: HashMap<NodeId, bool>,
+    selectable: HashSet<NodeId>,
+    retired: HashSet<NodeId>,
+    scrolls: HashSet<NodeId>,
+    copy_nodes: HashSet<NodeId>,
+    stroke_colors: HashMap<NodeId, nsh_core::Color>,
+}
+impl Mounted {
+    fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::Frame { id, frame } => {
+                        self.frames.insert(id, frame);
+                    }
+                    MountItem::ViewStyle { id, style } => {
+                        self.styles.insert(id, *style);
+                    }
+                    MountItem::Insert { parent, child, .. } => {
+                        self.parents.insert(child, parent);
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        self.focusable.insert(id, props.focus_stop(true));
+                        if props.selectable_view {
+                            self.selectable.insert(id);
+                        }
+                        self.expanded.insert(id, props.accessibility.state.expanded);
+                        if let Some(label) = props.accessibility.label {
+                            self.label(id, label.to_string());
+                        }
+                    }
+                    MountItem::AccessibilityLabel {
+                        id,
+                        label: Some(label),
+                    } => self.label(id, label.to_string()),
+                    MountItem::Text { id, text, .. } => {
+                        self.texts.insert(id, text);
+                    }
+                    MountItem::ScrollConfig {
+                        id,
+                        horizontal: true,
+                        ..
+                    } => {
+                        self.scrolls.insert(id);
+                    }
+                    MountItem::Canvas { id, drawing } => {
+                        for op in &drawing.ops {
+                            if let nsh_core::canvas::CanvasOp::StrokeStyle(
+                                nsh_core::canvas::Paint::Color(color),
+                            ) = op
+                            {
+                                self.stroke_colors.insert(id, *color);
+                            }
+                        }
+                    }
+                    MountItem::Delete { id } | MountItem::Remove { id } => {
+                        self.retired.insert(id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn label(&mut self, id: NodeId, label: String) {
+        if label == I18n::new(Default::default()).tr(MessageId::SubagentsCopy, &[]) {
+            self.copy_nodes.insert(id);
+        }
+        self.labels.retain(|_, node| *node != id);
+        self.labels.insert(label, id);
+    }
+    fn header(&self, title: &str) -> NodeId {
+        *self
+            .labels
+            .iter()
+            .find(|(label, _)| label.contains(title))
+            .unwrap()
+            .1
+    }
+    fn text(&self, prefix: &str) -> NodeId {
+        *self
+            .texts
+            .iter()
+            .filter(|(_, text)| text.text.starts_with(prefix))
+            .max_by_key(|(id, text)| {
+                text.is_selectable()
+                    || self.selectable.contains(id)
+                    || self.selectable.iter().any(|&area| self.within(**id, area))
+            })
+            .unwrap()
+            .0
+    }
+    fn within(&self, mut id: NodeId, ancestor: NodeId) -> bool {
+        while let Some(&parent) = self.parents.get(&id) {
+            if parent == ancestor {
+                return true;
+            }
+            id = parent;
+        }
+        false
+    }
+    fn origin(&self, mut id: NodeId) -> (f32, f32) {
+        let mut p = (0.0, 0.0);
+        while let Some(frame) = self.frames.get(&id) {
+            p.0 += frame.origin.x.0;
+            p.1 += frame.origin.y.0;
+            let Some(parent) = self.parents.get(&id) else {
+                break;
+            };
+            id = *parent;
+        }
+        p
+    }
+    fn surface(&self, header: NodeId) -> NodeId {
+        self.parents[&self.parents[&self.parents[&header]]]
+    }
+    fn copies(&self, surface: NodeId) -> Vec<NodeId> {
+        self.copy_nodes
+            .iter()
+            .copied()
+            .filter(|&id| self.within(id, surface))
+            .collect()
+    }
+}
+fn press(core: &mut Core<ApproxTextEngine>, m: &mut Mounted, id: NodeId) {
+    assert!(core.component_event(
+        id,
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None
+    ));
+    m.collect(core);
+}
+fn color(role: ColorRole, dark: bool) -> nsh_core::Color {
+    let p = octarium_ui_theme::design::color(role);
+    let v = if dark { p.dark } else { p.light };
+    nsh_core::Color::rgba((v >> 16) as u8, (v >> 8) as u8, v as u8, 255)
+}
+fn assert_type(m: &Mounted, prefix: &str, role: style::TypeRole) -> NodeId {
+    let id = m.text(prefix);
+    let text = &m.texts[&id];
+    assert!(
+        text.is_selectable()
+            || m.selectable.contains(&id)
+            || m.selectable.iter().any(|&area| m.within(id, area)),
+        "{prefix} remains selectable"
+    );
+    for span in &text.spans {
+        assert_eq!(span.style.font_size.0, role.size, "computed size: {prefix}");
+        assert_eq!(
+            span.style.line_height.0, role.line_height,
+            "computed line: {prefix}"
+        );
+    }
+    id
+}
+
+#[test]
+fn grouped_expanded_items_share_one_compact_surface_and_retain_owners_and_full_copy() {
+    for child in [false, true] {
+        for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)] {
+            let mut core = Core::new(
+                ApproxTextEngine,
+                nsh_core::Size::new(Points(width), Points(6000.0)),
+            );
+            core.set_components(nsh_base::registry());
+            core.set_content_culling(false);
+            core.set_environment(Environment {
+                dark,
+                ..Default::default()
+            });
+            core.set_appearance(if dark {
+                nsh_core::platform::Appearance::Dark
+            } else {
+                nsh_core::platform::Appearance::Light
+            });
+            let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::new(Some(
+                "sentinel".into(),
+            )));
+            core.set_clipboard(Some(clipboard.clone()));
+            core.mount_root(&Root::new::<CompactItems>(move || CompactItemsProps {
+                child,
+            }));
+            let mut m = Mounted::default();
+            m.collect(&mut core);
+            let group = m.header("chain");
+            let group_surface = m.surface(group);
+            assert!(
+                m.styles
+                    .get(&group_surface)
+                    .is_none_or(|s| s.background_color.is_transparent())
+            );
+            press(&mut core, &mut m, group);
+            let headers = (2..=5)
+                .map(|n| m.header(&format!("item {n}")))
+                .collect::<Vec<_>>();
+            for &header in &headers {
+                assert_eq!(
+                    m.expanded[&header],
+                    Some(false),
+                    "opening group does not open children"
+                );
+                let surface = m.surface(header);
+                assert!(
+                    m.styles
+                        .get(&surface)
+                        .is_none_or(|s| s.background_color.is_transparent())
+                );
+                press(&mut core, &mut m, header);
+                assert_eq!(m.expanded[&header], Some(true));
+                assert!(m.focusable[&header]);
+                let s = &m.styles[&surface];
+                assert_eq!(s.background_color, color(ColorRole::Inset, dark));
+                assert_eq!(
+                    s.borders.uniform(),
+                    Some((
+                        Points(dimension::BORDER),
+                        color(ColorRole::SoftBorder, dark)
+                    ))
+                );
+                assert_eq!(s.border_radius.0, style::shape::CODE);
+                assert_eq!(
+                    divider_count(&m, surface),
+                    if header == headers[0] { 2 } else { 1 },
+                    "one header/body divider plus one between payload blocks"
+                );
+                assert!(!s.overflow_hidden, "focus ring must not be clipped");
+                assert!(
+                    m.origin(surface).0 + m.frames[&surface].size.width.0 <= width + 0.2,
+                    "expanded surface stays inside reading edge"
+                );
+                for (&id, nested) in &m.styles {
+                    if m.within(id, surface) {
+                        assert!(
+                            nested.background_color != color(ColorRole::Inset, dark),
+                            "no nested inset: node={id}, header={header}"
+                        );
+                        assert!(
+                            !nested.borders.is_visible() || nested.borders.uniform().is_none(),
+                            "no nested frame {id}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                m.labels.keys().any(|s| s.contains("failure diagnostic")),
+                "failure facts stay in AX"
+            );
+            let diagnostic = *m
+                .texts
+                .iter()
+                .find(|(id, text)| {
+                    text.text.starts_with("failure diagnostic") && m.within(**id, headers[0])
+                })
+                .unwrap()
+                .0;
+            assert!(
+                m.frames[&diagnostic].size.width.0 > 0.0,
+                "failure stays visible"
+            );
+            let mut retained = HashSet::from([group, group_surface]);
+            for prefix in [
+                "unbroken_output_",
+                "{\n",
+                "thinking paragraph",
+                "quoted thought",
+                "code_start_",
+                "ANSI failure",
+            ] {
+                let id = assert_type(&m, prefix, typography::TOOL_COMMAND);
+                retained.insert(id);
+            }
+            retained.insert(assert_type(&m, "thought heading", typography::TOOL));
+            assert_type(&m, "ordinary group prose", typography::BODY);
+            let output = m.text("unbroken_output_");
+            assert_eq!(m.texts[&output].text.to_string(), raw_output());
+            let surface = m.surface(headers[0]);
+            let output_x = m.origin(output).0;
+            assert!((output_x - m.origin(surface).0 - dimension::BORDER - space::SM).abs() < 0.2);
+            assert!(
+                m.origin(output).1 >= m.origin(headers[0]).1 + m.frames[&headers[0]].size.height.0
+            );
+            let output_label = *m
+                .texts
+                .iter()
+                .find(|(id, text)| text.text == "Output" && m.within(**id, surface))
+                .unwrap()
+                .0;
+            for span in &m.texts[&output_label].spans {
+                assert_eq!(span.style.font_size.0, typography::SECONDARY.size);
+                assert_eq!(span.style.line_height.0, typography::SECONDARY.line_height);
+            }
+            let label_surface = m.surface(headers[0]);
+            assert!(m.within(output_label, label_surface));
+            assert!(
+                m.origin(m.text("Input")).1 > m.origin(output).1,
+                "Output remains before Input"
+            );
+            let code = m.text("code_start_");
+            assert!(
+                m.scrolls.iter().any(|&id| m.within(code, id)),
+                "code still has local scroll owner"
+            );
+            let code_scroll = *m.scrolls.iter().find(|&&id| m.within(code, id)).unwrap();
+            assert!(m.origin(code_scroll).0 + m.frames[&code_scroll].size.width.0 <= width + 0.2);
+            retained.insert(code_scroll);
+            let copies = m.copies(surface);
+            assert_eq!(copies.len(), if child { 0 } else { 2 });
+            if !child {
+                let copy = *copies
+                    .iter()
+                    .min_by(|&&a, &&b| m.origin(a).1.total_cmp(&m.origin(b).1))
+                    .unwrap();
+                retained.insert(copy);
+                press(&mut core, &mut m, copy);
+                assert_eq!(clipboard.text().as_deref(), Some(raw_output().as_str()));
+                let input_copy = *copies.iter().find(|&&id| id != copy).unwrap();
+                press(&mut core, &mut m, input_copy);
+                assert_eq!(
+                    clipboard.text().as_deref(),
+                    Some("{\"input\":42}"),
+                    "copy raw JSON, not readable projection"
+                );
+                let terminal_copy = m.copies(m.surface(headers[3]))[0];
+                press(&mut core, &mut m, terminal_copy);
+                assert_eq!(
+                    clipboard.text().as_deref(),
+                    Some("\u{1b}[31mANSI failure\u{1b}[0m\nlast terminal line"),
+                    "ANSI source is copied intact, not only visible text"
+                );
+            }
+            for &header in &headers {
+                retained.insert(header);
+                retained.insert(m.surface(header));
+            }
+            m.retired.clear();
+            press(&mut core, &mut m, headers[0]);
+            assert!(m.styles[&surface].background_color.is_transparent());
+            assert_eq!(
+                m.expanded[&headers[1]],
+                Some(true),
+                "independent child expansion"
+            );
+            press(&mut core, &mut m, headers[0]);
+            press(&mut core, &mut m, group);
+            press(&mut core, &mut m, group);
+            core.set_viewport(nsh_core::Size::new(
+                Points(if width == 320.0 { 760.0 } else { 320.0 }),
+                Points(6000.0),
+            ));
+            m.collect(&mut core);
+            assert!(
+                retained.is_disjoint(&m.retired),
+                "no payload/disclosure/copy remount on collapse or resize"
+            );
+            for &header in &headers {
+                assert_eq!(m.expanded[&header], Some(true));
+            }
+            for &header in &headers {
+                let surface = m.surface(header);
+                assert!(
+                    m.origin(surface).0 + m.frames[&surface].size.width.0
+                        <= if width == 320.0 { 760.2 } else { 320.2 }
+                );
+            }
+            core.set_input_modality(nsh_core::platform::InputModality::Keyboard);
+            core.set_states(headers[0], nsh_core::tailwind::state::FOCUSED);
+            m.collect(&mut core);
+            assert!(m.styles[&headers[0]].outline.is_visible());
+            if !child {
+                let copy = *copies
+                    .iter()
+                    .min_by(|&&a, &&b| m.origin(a).1.total_cmp(&m.origin(b).1))
+                    .unwrap();
+                press(&mut core, &mut m, copy);
+                assert_eq!(
+                    clipboard.text().as_deref(),
+                    Some(raw_output().as_str()),
+                    "full copy after resize"
+                );
+                let invalidate = m.labels["invalidate source"];
+                press(&mut core, &mut m, invalidate);
+                clipboard.set_text(Some("stale sentinel".into()));
+                press(&mut core, &mut m, copy);
+                assert_eq!(
+                    clipboard.text().as_deref(),
+                    Some("stale sentinel"),
+                    "stale copy performs no write"
+                );
+            }
+            eprintln!(
+                "compact-items child={child} width={width} dark={dark}: same inset/border, computed 12/18.6, retained {} owners",
+                retained.len()
+            );
+        }
+    }
+}
+
+#[component]
+fn UngroupedItems() -> impl IntoElement {
+    nsh_core::element::set_tokens(style::tokens());
+    let mut prose = row(409, 2, "standalone prose\n\n```text\nordinary fence\n```");
+    prose.presentation = RowPresentation::Assistant;
+    prose.sections[0].kind = ReadingKind::Markdown;
+    let rows = signal(vec![
+        technical(
+            1,
+            ActivityVisual::Tool,
+            ReadingKind::Plain,
+            "standalone payload",
+        ),
+        prose,
+    ]);
+    let current = computed(move || rows.get());
+    let disclosures = signal(HashMap::new());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view().flex_col().w_full().child(each(
+        move || rows.get(),
+        |r| r.id,
+        move |row, _| message_row(row, disclosures, current, RowStyle::Child, copy.read_only()),
+    ))
+}
+
+#[test]
+fn auxiliary_style_alone_does_not_compact_standalone_tools_or_ordinary_markdown() {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(1000.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.set_environment(Environment {
+        dark: false,
+        ..Default::default()
+    });
+    core.set_appearance(nsh_core::platform::Appearance::Light);
+    core.mount_root(&Root::new::<UngroupedItems>(|| ()));
+    let mut m = Mounted::default();
+    m.collect(&mut core);
+    let header = m.header("item 1");
+    press(&mut core, &mut m, header);
+    let surface = m.surface(header);
+    assert!(
+        m.styles
+            .get(&surface)
+            .is_none_or(|s| s.background_color.is_transparent())
+    );
+    assert_type(&m, "standalone payload", typography::BODY);
+    assert_type(&m, "standalone prose", typography::BODY);
+    let code = assert_type(&m, "ordinary fence", typography::CODE);
+    assert!(m.scrolls.iter().any(|&id| m.within(code, id)));
+    assert!(
+        m.styles.iter().any(|(&id, style)| m.within(code, id)
+            && style.background_color == color(ColorRole::Inset, false)
+            && style.border_radius.0 == style::shape::CODE
+            && style.borders.is_visible()),
+        "ordinary fences retain their own frame"
+    );
+}
+
+fn typed_display_item(
+    kind: crate::presentation::InformationKind,
+    state: Option<crate::domain::ActivityState>,
+    key: u64,
+) -> crate::presentation::DisplayRow {
+    use crate::{
+        content::Content,
+        presentation::{
+            DetailSection, DisplayBody, DisplayKey, InformationModel, SectionKind, SourceKey,
+            SourceRef,
+        },
+    };
+    let expandable = kind.supports_disclosure();
+    let source = SourceRef {
+        key: SourceKey(key),
+        timeline_index: Some(0),
+        epoch: None,
+        block_index: 0,
+    };
+    crate::presentation::DisplayRow {
+        sent_at: None,
+        key: DisplayKey(key),
+        sources: vec![source.clone()],
+        body: DisplayBody::Information(InformationModel {
+            kind,
+            label: None,
+            summary: Default::default(),
+            sections: vec![
+                DetailSection {
+                    kind: SectionKind::Detail,
+                    sources: vec![source.clone()],
+                    contents: vec![Content::text("")],
+                },
+                DetailSection {
+                    kind: SectionKind::Input,
+                    sources: vec![source.clone()],
+                    contents: vec![Content::json(&serde_json::json!({"input":42}))],
+                },
+                DetailSection {
+                    kind: SectionKind::Output,
+                    sources: vec![source.clone()],
+                    contents: vec![Content::text(format!(
+                        "complete detail {}\nlast detail 中文",
+                        "retained_output_".repeat(90)
+                    ))],
+                },
+                DetailSection {
+                    kind: SectionKind::Source,
+                    sources: vec![source],
+                    contents: vec![Content::text("private source envelope")],
+                },
+            ],
+            expandable,
+            error: state == Some(crate::domain::ActivityState::Failed),
+            state,
+            timing: None,
+            execution_duration: Some(std::time::Duration::from_millis(2300)),
+        }),
+    }
+}
+fn info_kind(variant: u32) -> crate::presentation::InformationKind {
+    use crate::{
+        domain::{
+            DiagnosticOrigin,
+            session::{
+                hook::HookState,
+                message::{ExtensionNotificationLevel as Level, MessageRole},
+            },
+        },
+        presentation::InformationKind as K,
+    };
+    match variant {
+        0 => K::Notice(Level::Info),
+        1 => K::Notice(Level::Warning),
+        2 => K::Notice(Level::Error),
+        3 => K::Diagnostic(DiagnosticOrigin::Unspecified),
+        4 => K::MessageError,
+        5 => K::Compaction,
+        6 => K::Hook {
+            state: HookState::Failed,
+            live: true,
+        },
+        7 => K::Message(MessageRole::CompactionSummary),
+        _ => K::HookRetention { omitted: 3 },
+    }
+}
+#[derive(Clone, PartialEq, Props)]
+struct TypedItemProps {
+    variant: u32,
+    child: bool,
+    outcome: bool,
+    failed: bool,
+}
+#[component]
+fn TypedItem(props: TypedItemProps, _: Scope<NoEvent>) -> impl IntoElement {
+    use crate::{domain::ActivityState, presentation::InformationKind as K};
+    nsh_core::element::set_tokens(style::tokens());
+    let kind = if props.outcome {
+        if props.variant == 0 {
+            K::Tool
+        } else {
+            K::Thinking
+        }
+    } else {
+        info_kind(props.variant)
+    };
+    let mut groups = ActivityGroups::default();
+    let mut item = typed_display_item(
+        kind,
+        props.outcome.then_some(if props.failed {
+            ActivityState::Failed
+        } else {
+            ActivityState::Succeeded
+        }),
+        1,
+    );
+    if props.variant >= 9 {
+        let crate::presentation::DisplayBody::Information(info) = &mut item.body else {
+            unreachable!()
+        };
+        info.sections.retain(|s| {
+            if props.variant == 9 {
+                s.kind == crate::presentation::SectionKind::Source
+            } else {
+                s.kind == crate::presentation::SectionKind::Detail
+            }
+        });
+    }
+    groups.rows.push(item);
+    let rows = signal(rows::project(
+        421,
+        &groups,
+        &SessionLocale::new(Default::default()),
+        None,
+    ));
+    let stale = signal(false);
+    let current = computed(move || {
+        let mut live = rows.get();
+        if stale.get() {
+            for section in &mut live[0].sections {
+                section.text = "updated source".into();
+            }
+        }
+        live
+    });
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    let disclosures = signal(HashMap::new());
+    view()
+        .flex_col()
+        .w_full()
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("invalidate typed source".into()))
+                .on_press(move || stale.set(true)),
+        )
+        .child(each(
+            move || rows.get(),
+            |r| r.id,
+            move |r, _| {
+                message_row(
+                    r,
+                    disclosures,
+                    current,
+                    if props.child {
+                        RowStyle::Child
+                    } else {
+                        RowStyle::Session
+                    },
+                    copy.read_only(),
+                )
+            },
+        ))
+}
+fn mounted_typed(
+    props: TypedItemProps,
+    width: f32,
+    dark: bool,
+) -> (
+    Core<ApproxTextEngine>,
+    Mounted,
+    std::sync::Arc<nsh_core::clipboard::MemoryClipboard>,
+) {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(width), Points(5000.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.set_environment(Environment {
+        dark,
+        ..Default::default()
+    });
+    core.set_appearance(if dark {
+        nsh_core::platform::Appearance::Dark
+    } else {
+        nsh_core::platform::Appearance::Light
+    });
+    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    core.set_clipboard(Some(clipboard.clone()));
+    core.mount_root(&Root::new::<TypedItem>(move || props.clone()));
+    let mut m = Mounted::default();
+    m.collect(&mut core);
+    (core, m, clipboard)
+}
+fn divider_count(m: &Mounted, surface: NodeId) -> usize {
+    m.styles
+        .iter()
+        .filter(|(id, s)| {
+            m.within(**id, surface)
+                && s.borders.widths.top.0 == dimension::BORDER
+                && s.borders.widths.right.0 == 0.0
+                && s.borders.widths.bottom.0 == 0.0
+                && s.borders.widths.left.0 == 0.0
+                && m.frames[id].size.width.0 > 0.0
+        })
+        .count()
+}
+
+#[test]
+fn typed_information_is_compact_without_new_disclosure_and_keeps_sections_and_copy() {
+    for variant in 0..=8 {
+        for child in [false, true] {
+            for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)] {
+                let props = TypedItemProps {
+                    variant,
+                    child,
+                    outcome: false,
+                    failed: false,
+                };
+                let (mut core, mut m, clipboard) = mounted_typed(props, width, dark);
+                let mut groups = ActivityGroups::default();
+                groups
+                    .rows
+                    .push(typed_display_item(info_kind(variant), None, 1));
+                let expected =
+                    rows::project(421, &groups, &SessionLocale::new(Default::default()), None)
+                        .remove(0);
+                let detail = if expected.disclosure {
+                    let header = m.header(&expected.title);
+                    press(&mut core, &mut m, header);
+                    m.text("complete detail")
+                } else {
+                    m.text("complete detail")
+                };
+                assert_eq!(
+                    expected.disclosure,
+                    matches!(variant, 5..=7),
+                    "no new auto-fold on Notice/Diagnostic"
+                );
+                for span in &m.texts[&detail].spans {
+                    assert_eq!(
+                        span.style.font_size.0,
+                        typography::TOOL_COMMAND.size,
+                        "Info variant {variant}"
+                    );
+                    assert_eq!(
+                        span.style.line_height.0,
+                        typography::TOOL_COMMAND.line_height
+                    );
+                }
+                let surface = *m
+                    .styles
+                    .iter()
+                    .find(|(id, s)| {
+                        m.within(detail, **id)
+                            && s.background_color == color(ColorRole::Inset, dark)
+                            && s.borders
+                                .uniform()
+                                .is_some_and(|(w, _)| w.0 == dimension::BORDER)
+                    })
+                    .unwrap()
+                    .0;
+                assert_eq!(
+                    divider_count(&m, surface),
+                    2,
+                    "empty and Source blocks produce no phantom divider"
+                );
+                for (&id, nested) in &m.styles {
+                    if m.within(id, surface) {
+                        assert!(
+                            !nested.borders.is_visible() || nested.borders.uniform().is_none(),
+                            "Info has no nested thick frame"
+                        );
+                        assert_ne!(
+                            nested.background_color,
+                            color(ColorRole::Inset, dark),
+                            "Info shares one outer surface"
+                        );
+                    }
+                }
+                assert!(m.origin(surface).0 + m.frames[&surface].size.width.0 <= width + 0.2);
+                let output = expected
+                    .sections
+                    .iter()
+                    .find(|s| s.text.starts_with("complete detail"))
+                    .unwrap();
+                let visible = if output.kind == ReadingKind::Markdown {
+                    octarium_ui_text::markdown::prepare(output.text.to_string().into())
+                        .document()
+                        .plain_text()
+                } else {
+                    output.text.to_string()
+                };
+                assert_eq!(
+                    m.texts[&detail].text, visible,
+                    "complete prepared reading, not a bounded preview"
+                );
+                assert!(
+                    !m.texts
+                        .values()
+                        .any(|t| t.text.contains("private source envelope"))
+                );
+                assert!(
+                    m.labels.keys().all(|l| !l.contains("operation")),
+                    "information is not an execution count"
+                );
+                let copies = m
+                    .copies(surface)
+                    .into_iter()
+                    .filter(|id| m.frames[id].size.width.0 > 0.0)
+                    .collect::<Vec<_>>();
+                assert_eq!(copies.len(), if child { 0 } else { 2 });
+                if !child {
+                    for &copy in &copies {
+                        press(&mut core, &mut m, copy);
+                        assert!(
+                            expected
+                                .sections
+                                .iter()
+                                .any(|s| Some(s.text.as_ref()) == clipboard.text().as_deref())
+                        );
+                    }
+                    let invalidate = m.labels["invalidate typed source"];
+                    press(&mut core, &mut m, invalidate);
+                    clipboard.set_text(Some("sentinel".into()));
+                    press(&mut core, &mut m, copies[0]);
+                    assert_eq!(clipboard.text().as_deref(), Some("sentinel"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn typed_tool_and_thinking_terminal_icons_replace_only_redundant_state_and_keep_duration_and_details()
+ {
+    use crate::domain::ActivityState;
+    for variant in [0, 1] {
+        for failed in [false, true] {
+            for child in [false, true] {
+                for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)]
+                {
+                    let (mut core, mut m, _) = mounted_typed(
+                        TypedItemProps {
+                            variant,
+                            child,
+                            outcome: true,
+                            failed,
+                        },
+                        width,
+                        dark,
+                    );
+                    let state = if failed {
+                        ActivityState::Failed
+                    } else {
+                        ActivityState::Succeeded
+                    };
+                    let status = SessionLocale::new(Default::default())
+                        .text(crate::locale::activity_state(state));
+                    let header = *m
+                        .labels
+                        .iter()
+                        .find(|(label, _)| label.starts_with("Expand ") && label.contains(&status))
+                        .unwrap()
+                        .1;
+                    assert!(
+                        m.labels
+                            .keys()
+                            .any(|l| l.contains(&status) && l.contains("2.3s")),
+                        "AX retains typed state AND duration"
+                    );
+                    assert!(
+                        !m.texts.iter().any(|(id, t)| m.within(*id, header)
+                            && t.text == status
+                            && m.frames[id].size.width.0 > 0.0),
+                        "no redundant terminal state word"
+                    );
+                    let duration = *m
+                        .texts
+                        .iter()
+                        .find(|(id, t)| m.within(**id, header) && t.text == "2.3s")
+                        .unwrap()
+                        .0;
+                    assert!(
+                        m.frames[&duration].size.width.0 > 0.0,
+                        "Thinking duration must not disappear with status"
+                    );
+                    assert!(
+                        m.stroke_colors.iter().any(|(&id, c)| m.within(id, header)
+                            && *c
+                                == color(
+                                    if failed {
+                                        ColorRole::Danger
+                                    } else {
+                                        ColorRole::Success
+                                    },
+                                    dark
+                                )
+                            && m.frames[&id].size.width.0 > 0.0),
+                        "same typed outcome icon as Tool"
+                    );
+                    press(&mut core, &mut m, header);
+                    let detail = m.text("complete detail");
+                    assert!(
+                        m.frames[&detail].size.height.0 > 0.0,
+                        "error/source detail stays readable"
+                    );
+                    assert!(
+                        m.origin(detail).1 < m.origin(m.text("Input")).1,
+                        "terminal output stays before input for Tool and Thinking"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_information_empty_and_source_only_have_no_phantom_blocks_or_actions() {
+    for variant in [9, 10] {
+        let (_, m, _) = mounted_typed(
+            TypedItemProps {
+                variant,
+                child: false,
+                outcome: false,
+                failed: false,
+            },
+            320.0,
+            false,
+        );
+        let surface = *m
+            .styles
+            .iter()
+            .find(|(_, s)| {
+                s.background_color == color(ColorRole::Inset, false)
+                    && s.borders
+                        .uniform()
+                        .is_some_and(|(w, _)| w.0 == dimension::BORDER)
+            })
+            .unwrap()
+            .0;
+        assert_eq!(divider_count(&m, surface), 0);
+        assert!(m.copies(surface).is_empty());
+        assert!(
+            !m.texts
+                .values()
+                .any(|t| t.text.contains("private source envelope"))
+        );
+    }
+}
+
+#[component]
+fn CanonicalNotice() -> impl IntoElement {
+    use crate::{
+        domain::{ConversationPhase, TimelineItem, session::message::ExtensionNotificationLevel},
+        presentation::Presentation,
+        transcript_input::{TranscriptRead, TranscriptRevision},
+    };
+    nsh_core::element::set_tokens(style::tokens());
+    let timeline = [TimelineItem::Notification {
+        message: raw_output(),
+        level: ExtensionNotificationLevel::Info,
+    }];
+    let activities = std::collections::BTreeMap::new();
+    let mut p = Presentation::default();
+    p.update_read(
+        TranscriptRead {
+            timeline: &timeline,
+            history_entries: &[],
+            timeline_sequences: &[],
+            suspended_streams: &[],
+            live_messages: &[],
+            streaming: None,
+            streaming_hidden: false,
+            phase: &ConversationPhase::Settled,
+            activities: &activities,
+            tool_timings: None,
+            sources: TranscriptRevision::Canonical(0),
+            stream: TranscriptRevision::NoStream,
+            active: None,
+            retained: None,
+            completed: &[],
+            work_started_at: None,
+        },
+        |_, _| true,
+    );
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&p.rows, |_| false);
+    let rows = signal(rows::project(
+        422,
+        &groups,
+        &SessionLocale::new(Default::default()),
+        None,
+    ));
+    let current = computed(move || rows.get());
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    let disclosures = signal(HashMap::new());
+    view().flex_col().w_full().child(each(
+        move || rows.get(),
+        |r| r.id,
+        move |r, _| message_row(r, disclosures, current, RowStyle::Session, copy.read_only()),
+    ))
+}
+#[test]
+fn canonical_info_notice_stays_visible_compact_and_copies_full_original_without_execution_disclosure()
+ {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(3000.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.set_appearance(nsh_core::platform::Appearance::Light);
+    let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+    core.set_clipboard(Some(clipboard.clone()));
+    core.mount_root(&Root::new::<CanonicalNotice>(|| ()));
+    let mut m = Mounted::default();
+    m.collect(&mut core);
+    let payload = assert_type(&m, "unbroken_output_", typography::TOOL_COMMAND);
+    assert!(
+        m.frames[&payload].size.height.0 > 0.0,
+        "canonical notice must stay visible"
+    );
+    assert!(
+        m.expanded
+            .iter()
+            .all(|(id, value)| value.is_none() || m.frames[id].size.width.0 == 0.0),
+        "Notice never acquires execution disclosure"
+    );
+    let copy = *m.copy_nodes.iter().next().unwrap();
+    press(&mut core, &mut m, copy);
+    assert_eq!(clipboard.text().as_deref(), Some(raw_output().as_str()));
+}
+
+fn ordinary_role_source(custom: bool) -> String {
+    format!(
+        "{} payload {} 完整全文",
+        if custom { "custom" } else { "system" },
+        "ordinary source ".repeat(90)
+    )
+}
+
+/// Exercise exactly the canonical projection path, including neighboring real
+/// activities. Ordinary messages must split, not inflate or join, those chains.
+fn canonical_ordinary_roles() -> Vec<TranscriptRow> {
+    use crate::{
+        domain::{
+            ConversationPhase, TimelineItem,
+            session::message::{ContentBlock, NormalizedMessage},
+        },
+        presentation::Presentation,
+        transcript_input::{TranscriptRead, TranscriptRevision},
+    };
+    let tool = |id: &str| {
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::ToolCall {
+                id: id.into(),
+                name: "actual tool".into(),
+                arguments: serde_json::json!({}),
+                argument_buffer: String::new(),
+            }],
+            serde_json::json!({}),
+        ))
+    };
+    let thinking = || {
+        TimelineItem::Message(NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Thinking("actual thought".into())],
+            serde_json::json!({}),
+        ))
+    };
+    let ordinary = |custom| {
+        TimelineItem::Message(NormalizedMessage::new(
+            if custom {
+                MessageRole::Custom("Info Tool Thinking failed".into())
+            } else {
+                MessageRole::System
+            },
+            vec![ContentBlock::Text(ordinary_role_source(custom))],
+            serde_json::json!({}),
+        ))
+    };
+    let timeline = [
+        tool("before"),
+        thinking(),
+        ordinary(false),
+        tool("between"),
+        ordinary(true),
+        thinking(),
+    ];
+    let activities = std::collections::BTreeMap::new();
+    let mut p = Presentation::default();
+    p.update_read(
+        TranscriptRead::new(
+            &timeline,
+            None,
+            false,
+            &ConversationPhase::Settled,
+            &activities,
+            TranscriptRevision::Canonical(0),
+            TranscriptRevision::NoStream,
+            None,
+            None,
+            &[],
+            None,
+        ),
+        |_, _| true,
+    );
+    let mut groups = ActivityGroups::default();
+    groups.rebuild(&p.rows, |_| false);
+    rows::project(423, &groups, &SessionLocale::new(Default::default()), None)
+}
+
+#[derive(Clone, PartialEq, Props)]
+struct OrdinaryRolesProps {
+    child: bool,
+}
+#[component]
+fn OrdinaryRoles(props: OrdinaryRolesProps, _: Scope<NoEvent>) -> impl IntoElement {
+    nsh_core::element::set_tokens(style::tokens());
+    let source = signal(canonical_ordinary_roles());
+    let stale = signal(false);
+    let current = computed(move || {
+        let mut live = source.get();
+        if stale.get() {
+            for row in &mut live {
+                for section in &mut row.sections {
+                    if section.text.starts_with("system payload")
+                        || section.text.starts_with("custom payload")
+                    {
+                        section.text = "replacement source".into();
+                    }
+                }
+            }
+        }
+        live
+    });
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    let disclosures = signal(HashMap::new());
+    view()
+        .flex_col()
+        .w_full()
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("invalidate ordinary sources".into()))
+                .on_press(move || stale.set(true)),
+        )
+        .child(each(
+            move || source.get(),
+            |r| r.id,
+            move |r, _| {
+                message_row(
+                    r,
+                    disclosures,
+                    current,
+                    if props.child {
+                        RowStyle::Child
+                    } else {
+                        RowStyle::Session
+                    },
+                    copy.read_only(),
+                )
+            },
+        ))
+}
+
+#[test]
+fn canonical_system_custom_are_readable_without_fold_and_keep_exact_stale_safe_copy() {
+    for child in [false, true] {
+        for (width, dark) in [(320.0, false), (760.0, false), (320.0, true), (760.0, true)] {
+            let mut core = Core::new(
+                ApproxTextEngine,
+                nsh_core::Size::new(Points(width), Points(6000.0)),
+            );
+            core.set_components(nsh_base::registry());
+            core.set_content_culling(false);
+            core.set_environment(Environment {
+                dark,
+                ..Default::default()
+            });
+            core.set_appearance(if dark {
+                nsh_core::platform::Appearance::Dark
+            } else {
+                nsh_core::platform::Appearance::Light
+            });
+            let clipboard = std::sync::Arc::new(nsh_core::clipboard::MemoryClipboard::default());
+            core.set_clipboard(Some(clipboard.clone()));
+            core.mount_root(&Root::new::<OrdinaryRoles>(move || OrdinaryRolesProps {
+                child,
+            }));
+            let mut m = Mounted::default();
+            m.collect(&mut core);
+            let mut copies = Vec::new();
+            for custom in [false, true] {
+                let prefix = if custom {
+                    "custom payload"
+                } else {
+                    "system payload"
+                };
+                let payload = assert_type(&m, prefix, typography::BODY);
+                assert!(
+                    m.frames[&payload].size.height.0 > 0.0 && m.frames[&payload].size.width.0 > 0.0,
+                    "{prefix} is readable by default, without expanding an execution group"
+                );
+                assert_eq!(
+                    m.texts[&payload].text,
+                    ordinary_role_source(custom),
+                    "full original prose, not summary"
+                );
+                assert!(m.origin(payload).0 + m.frames[&payload].size.width.0 <= width + 0.2);
+                assert!(
+                    !m.expanded
+                        .iter()
+                        .any(|(&id, expanded)| expanded.is_some() && m.within(payload, id)),
+                    "ordinary prose has no disclosure ancestor"
+                );
+                assert!(
+                    !m.styles.iter().any(|(&id, style)| m.within(payload, id)
+                        && style.background_color == color(ColorRole::Inset, dark)),
+                    "ordinary prose is not a compact execution card"
+                );
+                if !child {
+                    let mut ancestor = payload;
+                    let copy = loop {
+                        ancestor = m.parents[&ancestor];
+                        let candidates = m.copies(ancestor);
+                        if candidates.len() == 1 {
+                            break candidates[0];
+                        }
+                    };
+                    press(&mut core, &mut m, copy);
+                    assert_eq!(
+                        clipboard.text().as_deref(),
+                        Some(ordinary_role_source(custom).as_str())
+                    );
+                    copies.push(copy);
+                }
+            }
+            if child {
+                assert!(m.copy_nodes.is_empty(), "existing auxiliary no-Copy policy");
+            }
+            let projected = canonical_ordinary_roles();
+            let groups = projected.iter().filter(|r| r.group).collect::<Vec<_>>();
+            assert_eq!(
+                groups.iter().map(|r| r.children.len()).collect::<Vec<_>>(),
+                [2, 1, 1],
+                "ordinary messages divide real Tool/Thinking chains without joining their counts"
+            );
+            assert_eq!(projected.len(), 5);
+            let expected_visuals = [
+                vec![ActivityVisual::Tool, ActivityVisual::Thinking],
+                vec![ActivityVisual::Tool],
+                vec![ActivityVisual::Thinking],
+            ];
+            for (group, expected) in groups.iter().zip(expected_visuals) {
+                assert_eq!(
+                    group
+                        .children
+                        .iter()
+                        .map(|r| r.activity_visual)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                let header = m.header(&header::accessible_facts(group));
+                assert_eq!(
+                    m.expanded[&header],
+                    Some(false),
+                    "real activities keep their own fold"
+                );
+                assert!(
+                    m.texts.iter().any(|(&id, text)| m.within(id, header)
+                        && text.text == group.status
+                        && m.frames[&id].size.width.0 > 0.0),
+                    "true operation count stays visible"
+                );
+            }
+            for ordinary in projected.iter().filter(|r| !r.group) {
+                assert!(!ordinary.disclosure && !ordinary.expandable && !ordinary.compact_info);
+                assert!(ordinary.status.is_empty() && ordinary.title.is_empty());
+                assert_eq!(ordinary.sections.len(), 1);
+            }
+            if !child {
+                let invalidate = m.labels["invalidate ordinary sources"];
+                press(&mut core, &mut m, invalidate);
+                for copy in copies {
+                    clipboard.set_text(Some("stale sentinel".into()));
+                    press(&mut core, &mut m, copy);
+                    assert_eq!(
+                        clipboard.text().as_deref(),
+                        Some("stale sentinel"),
+                        "stale original callbacks reject changed content"
+                    );
+                }
+            }
+        }
+    }
+}
+
+mod literal_output;

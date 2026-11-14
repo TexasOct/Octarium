@@ -1,4 +1,4 @@
-use octarium_domain::session::history::EntryMeta;
+use octarium_domain::session::{history::EntryMeta, message::MessageTimestamp};
 use octarium_i18n::format::SentAt;
 
 use super::*;
@@ -99,4 +99,70 @@ fn absent_canonical_id_and_nonuser_never_borrow_nearby_send_time() {
         );
         assert!(presentation.rows.iter().all(|row| row.sent_at.is_none()));
     }
+}
+
+#[test]
+fn producer_message_time_precedes_entry_append_time() {
+    let mut user = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("hello".into())],
+        json!({}),
+    );
+    user.source_entry_id = Some("user-entry".into());
+    user.reported_at = Some(MessageTimestamp::from_millis(1_794_644_039_383));
+    let timeline = vec![TimelineItem::Message(user)];
+    let activities = BTreeMap::new();
+    let entries = vec![EntryMeta::new(
+        Some("user-entry".into()),
+        None,
+        Some("2026-11-14T08:14:02.000Z".into()),
+        json!({}),
+    )];
+    let mut presentation = Presentation::default();
+    presentation.update_read(
+        read(&timeline, &activities).with_history_entries(&entries),
+        |_, _| true,
+    );
+    assert_eq!(
+        presentation.rows[0].sent_at,
+        SentAt::from_millis(1_794_644_039_383)
+    );
+}
+
+#[test]
+fn tool_result_row_uses_the_producer_instant_not_its_call_or_entry() {
+    let mut call = NormalizedMessage::new(
+        MessageRole::Assistant,
+        vec![ContentBlock::ToolCall {
+            id: "call-1".into(),
+            name: "bash".into(),
+            arguments: json!({}),
+            argument_buffer: String::new(),
+        }],
+        json!({}),
+    );
+    call.reported_at = Some(MessageTimestamp::from_millis(1_794_644_030_000));
+    let mut result = NormalizedMessage::new(
+        MessageRole::ToolResult,
+        vec![ContentBlock::Text("ok".into())],
+        json!({}),
+    );
+    result.tool_call_id = Some("call-1".into());
+    result.tool_name = Some("bash".into());
+    result.reported_at = Some(MessageTimestamp::from_millis(1_794_644_040_000));
+    let timeline = vec![TimelineItem::Message(call), TimelineItem::Message(result)];
+    let activities = BTreeMap::new();
+    let mut presentation = Presentation::default();
+    presentation.update_read(read(&timeline, &activities), |_, _| true);
+    let row = presentation
+        .rows
+        .iter()
+        .find(|row| {
+            matches!(
+                &row.body,
+                DisplayBody::Information(info) if info.kind == InformationKind::Tool
+            )
+        })
+        .expect("a tool row");
+    assert_eq!(row.sent_at, SentAt::from_millis(1_794_644_040_000));
 }

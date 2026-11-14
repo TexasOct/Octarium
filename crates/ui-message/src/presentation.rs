@@ -90,6 +90,7 @@ pub enum InformationKind {
     },
     Terminal,
     Notice(crate::domain::session::message::ExtensionNotificationLevel),
+    SupervisorNotice(crate::domain::session::message::SupervisorNotice),
     /// A failure record with its typed origin. The origin, not the message
     /// text, decides whether the row can offer a retry.
     Diagnostic(crate::domain::DiagnosticOrigin),
@@ -112,6 +113,7 @@ impl InformationKind {
             || matches!(
                 self,
                 Self::Thinking
+                    | Self::SupervisorNotice(_)
                     | Self::Compaction
                     | Self::Hook { .. }
                     | Self::ExecutionCode
@@ -198,7 +200,9 @@ pub(crate) fn prose_blocks(blocks: &[ContentBlock]) -> Vec<ProseBlock> {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DisplayRow {
-    /// Canonical user send instant; absent for uncorrelated/live/invalid metadata.
+    /// Producer-reported send/result instant, or the canonical user entry's
+    /// append instant when the producer omitted one; absent when no source
+    /// authorizes a wall-clock time.
     pub sent_at: Option<octarium_i18n::format::SentAt>,
     pub key: DisplayKey,
     pub sources: Vec<SourceRef>,
@@ -227,20 +231,48 @@ fn canonical_send_times(
     times
 }
 
-// Only an exact, unique canonical entry ID authorizes a wall-clock timestamp.
-// Never infer a time from row position, a producer alias, or a live timer.
-fn user_sent_at(
+// A producer-reported instant is authoritative only when every contributing
+// source of the expected role agrees. The canonical entry append instant is a
+// user-only fallback; never infer a time from row position or a live timer.
+fn reported_sent_at(
     row: &DisplayRow,
     read: TranscriptRead<'_>,
     times: &HashMap<&str, Option<octarium_i18n::format::SentAt>>,
 ) -> Option<octarium_i18n::format::SentAt> {
-    if !matches!(
+    let is_user = matches!(
         &row.body,
         DisplayBody::Prose {
             role: MessageRole::User,
             ..
         }
-    ) {
+    );
+    let is_tool_result = matches!(
+        &row.body,
+        DisplayBody::Information(info) if info.kind == InformationKind::Tool
+    );
+    if !is_user && !is_tool_result {
+        return None;
+    }
+    let expected_role = if is_user {
+        MessageRole::User
+    } else {
+        MessageRole::ToolResult
+    };
+    let mut instants = row.sources.iter().filter_map(|source| {
+        let item = read.timeline.get(source.timeline_index?)?;
+        let message = message(item)?;
+        (message.role == expected_role)
+            .then_some(message.reported_at)
+            .flatten()
+    });
+    if let Some(instant) = instants.next() {
+        if instants.all(|other| Some(other) == Some(instant)) {
+            if let Some(sent_at) = octarium_i18n::format::SentAt::from_millis(instant.as_millis()) {
+                return Some(sent_at);
+            }
+        }
+    }
+    if is_tool_result {
         return None;
     }
     let mut ids = row.sources.iter().map(|source| {
@@ -350,6 +382,7 @@ pub struct Presentation {
     stream_topology: Vec<(Operation, BlockIdentity, DisplayKey, bool)>,
     stream_call_ids: Vec<String>,
     projected_observation_order: Vec<(String, Option<u64>, std::collections::BTreeMap<usize, u64>)>,
+    projected_native_stream_order: HashMap<SourceKey, Option<u64>>,
     projected_placeholder: bool,
     pending_pairs: Vec<(DisplayRow, DisplayRow)>,
     call_counts: HashMap<String, usize>,
@@ -379,7 +412,12 @@ fn message(item: &TimelineItem) -> Option<&NormalizedMessage> {
 fn message_content(message: &NormalizedMessage) -> impl std::fmt::Debug + PartialEq + '_ {
     (
         (
-            (&message.role, message.state, message.annotation),
+            (
+                &message.role,
+                message.state,
+                message.annotation,
+                &message.supervisor_notice,
+            ),
             &message.visibility,
             &message.blocks,
             &message.tool_call_id,
@@ -775,6 +813,40 @@ impl Presentation {
         if let Some(message) = message(item) {
             if message.visibility == MessageVisibility::Hidden {
                 return vec![];
+            }
+            if let Some(notice) = &message.supervisor_notice {
+                let mut body = Self::info(
+                    InformationKind::SupervisorNotice(notice.clone()),
+                    None,
+                    tool_summary::bounded(&notice.request_body),
+                    vec![Content::text(notice.request_body.clone())],
+                    SectionKind::Detail,
+                    true,
+                );
+                if let DisplayBody::Information(info) = &mut body {
+                    // Original delivered content, including reply guidance, is a
+                    // separate exact Copy source, never Markdown or an action.
+                    info.sections.push(DetailSection {
+                        kind: SectionKind::Detail,
+                        sources: vec![],
+                        contents: Content::blocks(&message.blocks, false),
+                    });
+                    if let Some(details) = &message.details {
+                        info.sections.push(DetailSection {
+                            kind: SectionKind::Detail,
+                            sources: vec![],
+                            contents: vec![Content::text(details.to_string())],
+                        });
+                    }
+                }
+                return vec![self.atom(
+                    Some(index),
+                    None,
+                    0,
+                    body,
+                    Operation::Annotation,
+                    BlockIdentity::Unknown,
+                )];
             }
             if matches!(
                 message.role,
@@ -1731,18 +1803,31 @@ impl Presentation {
             let role = semantics
                 .map(|s| s.role.clone())
                 .unwrap_or(MessageRole::Assistant);
-            if matches!(role, MessageRole::ToolResult | MessageRole::BashExecution) {
-                let active = semantics.unwrap();
-                let mut message = NormalizedMessage::new(
-                    role,
-                    stream.blocks.values().cloned().collect(),
-                    serde_json::Value::Null,
-                );
-                message.tool_call_id = active.tool_call_id.clone();
-                message.tool_name = active.tool_name.clone();
-                message.is_error = active.is_error;
-                message.state = stream.state;
-                message.result_presentation = stream.result_presentation.clone();
+            let notice = stream
+                .message
+                .as_ref()
+                .filter(|message| message.supervisor_notice.is_some());
+            if notice.is_some()
+                || matches!(role, MessageRole::ToolResult | MessageRole::BashExecution)
+            {
+                let mut message = if let Some(notice) = notice {
+                    let mut message = notice.clone();
+                    message.blocks = stream.blocks.values().cloned().collect();
+                    message
+                } else {
+                    let active = semantics.unwrap();
+                    let mut message = NormalizedMessage::new(
+                        role,
+                        stream.blocks.values().cloned().collect(),
+                        serde_json::Value::Null,
+                    );
+                    message.tool_call_id = active.tool_call_id.clone();
+                    message.tool_name = active.tool_name.clone();
+                    message.is_error = active.is_error;
+                    message.result_presentation = stream.result_presentation.clone();
+                    message
+                };
+                message.state = if notice.is_some() { None } else { stream.state };
                 let mut atom = self.item(&TimelineItem::Message(message), 0).remove(0);
                 let previous = (self.stream_epoch == epoch)
                     .then(|| old.first())
@@ -1775,7 +1860,7 @@ impl Presentation {
                     });
                 }
                 if let DisplayBody::Information(info) = &mut atom.row.body {
-                    info.state = stream.state;
+                    info.state = if notice.is_some() { None } else { stream.state };
                     for section in &mut info.sections {
                         section.sources = atom.row.sources.clone();
                     }
@@ -2097,9 +2182,11 @@ impl Presentation {
                 )
             })
             .collect::<Vec<_>>();
+        let native_stream_order = self.native_stream_order(conversation);
         // Text/argument token updates alter only the cached tail. Matching and
         // committed payloads are untouched until operation topology changes.
-        if !committed_fold_changed
+        if !stream.iter().any(|atom| matches!(&atom.row.body, DisplayBody::Information(info) if info.kind == InformationKind::ExecutionCode))
+            && !committed_fold_changed
             && self.projected_sources == self.source_revision
             && previous_source_revision == self.source_revision
             && topology == self.stream_topology
@@ -2107,6 +2194,7 @@ impl Presentation {
             && placeholder == self.projected_placeholder
             && work_timer == self.projected_work_timer
             && observation_order == self.projected_observation_order
+            && native_stream_order == self.projected_native_stream_order
             && conversation.activities.iter().all(|(id, activity)| {
                 self.observed_tool_identities
                     .get(id)
@@ -2217,7 +2305,7 @@ impl Presentation {
             }
             self.refresh_tool_states(conversation, &mut changed, refresh_stream_states);
             for (index, row) in self.rows.iter_mut().enumerate() {
-                let sent_at = user_sent_at(row, conversation, &send_times);
+                let sent_at = reported_sent_at(row, conversation, &send_times);
                 if row.sent_at != sent_at {
                     row.sent_at = sent_at;
                     changed.push(index);
@@ -2330,7 +2418,71 @@ impl Presentation {
                     .push((atoms[call[0]].row.clone(), atoms[result[0]].row.clone()));
             }
         }
-        let consumed: HashSet<_> = pairs.values().copied().collect();
+        // Exact adapter invocation facts, not Markdown syntax, may place a
+        // designated code slice inside its unique real call. Ambiguous/reused
+        // identities and intervening authored prose remain separate.
+        let mut execution_inputs: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (index, code) in atoms.iter().enumerate() {
+            let DisplayBody::Information(info) = &code.row.body else {
+                continue;
+            };
+            if info.kind != InformationKind::ExecutionCode {
+                continue;
+            }
+            let Some(source) = info.sections.first().and_then(|s| s.contents.first()) else {
+                continue;
+            };
+            let candidates = atoms
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .take_while(|(_, a)| {
+                    !matches!(
+                        a.row.body,
+                        DisplayBody::Prose { .. }
+                            | DisplayBody::WorkDuration(_)
+                            | DisplayBody::LiveWorkTimer
+                    )
+                })
+                .filter_map(|(call_index, atom)| {
+                    let Operation::Call(id) = &atom.operation else {
+                        return None;
+                    };
+                    let DisplayBody::Information(call) = &atom.row.body else {
+                        return None;
+                    };
+                    let mut evidence = Vec::new();
+                    for metadata in conversation
+                        .timeline
+                        .iter()
+                        .filter_map(message)
+                        .chain(self.live.iter().map(|(live, _)| &live.message))
+                    {
+                        if let Some(facts) = metadata.tool_presentations.get(id) {
+                            evidence.extend(facts.execution_sources.iter().cloned());
+                        }
+                    }
+                    if let Some(facts) = conversation
+                        .streaming
+                        .and_then(|s| s.tool_presentations.get(id))
+                    {
+                        evidence.extend(facts.execution_sources.iter().cloned());
+                    }
+                    let unique = self.call_counts.get(id).copied().unwrap_or_default()
+                        + stream_calls.get(id.as_str()).copied().unwrap_or_default()
+                        == 1;
+                    (unique
+                        && call.kind.is_tool()
+                        && !execution::ranges(&source.text, &evidence).is_empty())
+                    .then_some(call_index)
+                })
+                .collect::<Vec<_>>();
+            if let [call] = candidates.as_slice() {
+                execution_inputs.entry(*call).or_default().push(index);
+            }
+        }
+        let mut consumed: HashSet<_> = pairs.values().copied().collect();
+        consumed.extend(execution_inputs.values().flatten().copied());
         let activity_keys: HashSet<_> = self
             .activity_calls
             .values()
@@ -2344,6 +2496,24 @@ impl Presentation {
                 continue;
             }
             let mut row = atom.row.clone();
+            if let Some(inputs) = execution_inputs.get(&i) {
+                for index in inputs {
+                    row.sources.extend(atoms[*index].row.sources.clone());
+                    if let (DisplayBody::Information(call), DisplayBody::Information(code)) =
+                        (&mut row.body, &atoms[*index].row.body)
+                    {
+                        call.sections
+                            .extend(code.sections.iter().cloned().map(|mut section| {
+                                section.contents = section
+                                    .contents
+                                    .iter()
+                                    .map(|content| Content::execution(&content.text))
+                                    .collect();
+                                section
+                            }));
+                    }
+                }
+            }
             if let Some(result) = pairs.get(&i) {
                 row.sources.extend(atoms[*result].row.sources.clone());
                 if let (DisplayBody::Information(input), DisplayBody::Information(output)) =
@@ -2465,7 +2635,7 @@ impl Presentation {
             });
         }
         for row in &mut rows {
-            row.sent_at = user_sent_at(row, conversation, &send_times);
+            row.sent_at = reported_sent_at(row, conversation, &send_times);
         }
         self.stream_display = rows
             .iter()
@@ -2481,6 +2651,7 @@ impl Presentation {
         self.stream_topology = topology;
         self.stream_call_ids = stream_call_ids;
         self.projected_observation_order = observation_order;
+        self.projected_native_stream_order = native_stream_order;
         self.projected_placeholder = placeholder;
         self.projected_work_timer = work_timer;
         // State is an observation of the existing activity owner. It neither
@@ -2646,10 +2817,8 @@ impl Presentation {
                     }
                 }
             }
-            let designated = ranges.clone();
-            if source.timeline_index.is_none() {
-                ranges.extend(execution::preview_ranges(text));
-            }
+            // A Markdown fence (including an unfinished stream) is prose unless
+            // adapter ranges or exact invocation evidence designate this slice.
             ranges.sort_by_key(|range| range.start);
             let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
             for range in ranges {
@@ -2706,18 +2875,10 @@ impl Presentation {
                 for source in &mut child.row.sources {
                     source.key = source_key;
                 }
-                let kind = if designated
-                    .iter()
-                    .any(|proven| proven.start <= range.start && proven.end >= range.end)
-                {
-                    InformationKind::ExecutionCode
-                } else {
-                    InformationKind::CodePreview
-                };
                 let slice = &text[range];
                 child.row.body = if code {
                     let mut body = Self::info(
-                        kind,
+                        InformationKind::ExecutionCode,
                         None,
                         execution::summary(slice),
                         vec![Content::text(slice.to_owned())],

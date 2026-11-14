@@ -38,7 +38,16 @@ pub(super) fn sections(
                             move || section.with(|s| s.image.is_some()),
                             move || image(section, true, copy),
                         )
-                        .otherwise(move || section_body(section, current, style_kind, copy, true)),
+                        .otherwise(move || {
+                            section_body(
+                                section,
+                                current,
+                                style_kind,
+                                copy,
+                                true,
+                                computed(|| false),
+                            )
+                        }),
                     )
             },
         ))

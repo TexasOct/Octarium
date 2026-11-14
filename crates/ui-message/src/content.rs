@@ -101,6 +101,26 @@ impl Content {
     pub(crate) fn text(text: impl Into<String>) -> Self {
         Self::new(ContentKind::Text, SharedString::from(text.into()))
     }
+    /// Adapter-designated fenced input: render only the code, retain the exact
+    /// fenced source for section Copy and source revalidation.
+    pub(crate) fn execution(source: &str) -> Self {
+        let mut content = Self::new(ContentKind::Code, source.into());
+        if let Some((opening, rest)) = source.split_once('\n') {
+            let marker = opening.chars().next().unwrap_or('`');
+            let hint = opening.trim_start_matches(marker).trim();
+            content.language = hint
+                .split_whitespace()
+                .next()
+                .filter(|s| !s.is_empty())
+                .map(SharedString::from);
+            if let Some((body, closing)) = rest.trim_end().rsplit_once('\n')
+                && closing.chars().all(|c| c == marker)
+            {
+                content.formatted = Some(body.into());
+            }
+        }
+        content
+    }
     pub(crate) fn terminal(text: impl Into<String>) -> Self {
         Self::new(ContentKind::Terminal, SharedString::from(text.into()))
     }

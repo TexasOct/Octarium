@@ -102,6 +102,95 @@ fn inherited_baseline_is_not_received_current_and_retired_reply_cannot_rebuild_r
 }
 
 #[test]
+fn locale_before_first_submit_is_inherited_by_new_and_refresh_readers() {
+    use crate::controller::workspace::client::tests::CommandBackend;
+    let backend = CommandBackend::new(4);
+    let handle: BackendHandle = backend.clone();
+    let mut snapshot =
+        crate::controller::drafts::composer::test_snapshot(&backend.session("parent"));
+    let observation = &mut snapshot.conversation.subagent_observation;
+    observation.connected = true;
+    observation.snapshot = Some(serde_json::from_value(json!({
+        "kind":"octarium.subagents.snapshot","version":1,"ownerSessionUuid":"owner","epoch":"epoch","revision":1,
+        "coverage":{"complete":true,"modes":[],"limitations":[]},
+        "roots":[{"identity":{"ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node"},
+            "kind":"agent","label":"child","state":"running","children":[]}],
+        "activeExecutions":1,"omitted":{"roots":0,"nodes":0,"history":0}
+    })).unwrap());
+    let target = serde_json::from_value(json!({
+        "ownerSessionUuid":"owner","providerId":"pi-subagents","runId":"run","nodeId":"node","epoch":"epoch"
+    })).unwrap();
+    let scope = InspectionScope::capture(3, &backend.service, &snapshot).unwrap();
+    let mut owner = Inspections::default();
+    owner.set_locale(SupportedLocale::ZhCn);
+    owner
+        .submit(
+            &handle,
+            3,
+            &snapshot,
+            InspectionIntent {
+                scope: scope.clone(),
+                target,
+                generation: 0,
+            },
+        )
+        .unwrap();
+    assert!(
+        !owner.originals[0].reader.set_locale(SupportedLocale::ZhCn),
+        "a reader born after locale application must already be localized"
+    );
+    let request = owner.originals[0].request.clone();
+    let admitted = backend.try_next().unwrap();
+    admitted
+        .completion
+        .complete(Ok(CommandResult::ObservationInspectionDispatched {
+            lease: scope.lease.clone(),
+            request: request.clone(),
+        }))
+        .unwrap();
+    assert!(owner.tick());
+    let reply = serde_json::from_value(json!({
+        "kind":"octarium.subagents.inspect-reply","version":1,"requestId":request.request_id,"revision":1,
+        "target":request.target,
+        "fields":{"task":"absent","transcript":"available","output":"absent"},
+        "truncated":{"task":false,"messages":0,"finalOutput":false,"transcript":false},
+        "stream":{"attempt":"attempt","sequence":1,"sessionId":"child","messages":[]}
+    })).unwrap();
+    snapshot
+        .conversation
+        .subagent_observation
+        .inspections
+        .push_back(ObservationInspection {
+            reply,
+            history: None,
+            source: "correlated fixture".into(),
+        });
+    let snapshots = HashMap::from([(snapshot.key.clone(), Arc::new(snapshot.clone()))]);
+    owner.reconcile(3, Some(&backend.service), &snapshots);
+    assert!(owner.originals[0].received_current);
+    let before = owner.originals[0].reader.reading().unwrap();
+    owner
+        .submit(
+            &handle,
+            3,
+            &snapshot,
+            InspectionIntent {
+                scope,
+                target: request.target,
+                generation: owner.generation,
+            },
+        )
+        .unwrap();
+    assert!(owner.originals[0].reading_retired);
+    assert!(owner.originals[0].reader.reading().is_none());
+    assert!(!owner.originals[0].reader.set_locale(SupportedLocale::ZhCn));
+    assert!(!owner.originals[1].reader.set_locale(SupportedLocale::ZhCn));
+    let carried = owner.originals[1].reader.reading().unwrap();
+    assert!(carried.last_good);
+    assert!(Arc::ptr_eq(&before.rows, &carried.rows));
+}
+
+#[test]
 fn withdrawal_revokes_adoption_but_keeps_unsettled_originals() {
     let (service, snapshot) = fixture();
     let scope = InspectionScope::capture(3, &service, &snapshot).unwrap();

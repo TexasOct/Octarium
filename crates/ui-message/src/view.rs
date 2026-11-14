@@ -51,11 +51,31 @@ pub fn message_row(
     style_kind: RowStyle,
     copy: ViewCopy,
 ) -> AnyElement {
+    row_in_context(
+        row,
+        disclosures,
+        current,
+        style_kind,
+        copy,
+        computed(|| false),
+    )
+}
+
+/// Group ancestry is independent of the session/auxiliary reading style. Keep
+/// it reactive through recursion without replacing keyed child owners on open.
+fn row_in_context(
+    row: ReadSignal<TranscriptRow>,
+    disclosures: Disclosures,
+    current: Memo<Vec<TranscriptRow>>,
+    style_kind: RowStyle,
+    copy: ViewCopy,
+    grouped: Memo<bool>,
+) -> AnyElement {
     when(
         move || row.with(|row| row.presentation == RowPresentation::User),
         move || user_message(row, current, style_kind, copy),
     )
-    .otherwise(move || standard_message(row, disclosures, current, style_kind, copy))
+    .otherwise(move || standard_message(row, disclosures, current, style_kind, copy, grouped))
     .into_element()
 }
 
@@ -65,20 +85,81 @@ fn standard_message(
     current: Memo<Vec<TranscriptRow>>,
     style_kind: RowStyle,
     copy: ViewCopy,
+    grouped: Memo<bool>,
 ) -> AnyElement {
     let id = row.get_untracked().id;
     let open =
         computed(move || disclosures.with(|states| states.get(&id).copied().unwrap_or(false)));
     let disclosable = computed(move || row.with(header::can_disclose));
+    let compact = computed(move || {
+        row.with(|row| {
+            !row.group
+                && (row.compact_info
+                    || (grouped.get()
+                        && header::can_disclose(row)
+                        && matches!(
+                            row.activity_visual,
+                            ActivityVisual::Tool | ActivityVisual::Thinking | ActivityVisual::Code
+                        )))
+        })
+    });
+    let child_grouped = computed(move || grouped.get() || row.with(|row| row.group));
     let sections = each(
-        move || row.with(|row| row.sections.clone()),
+        move || {
+            row.with(|row| {
+                row.sections
+                    .iter()
+                    .filter(|s| !compact.get() || has_section_content(s))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        },
         |section| section.key,
-        move |section, _| section_body(section, current, style_kind, copy, false),
+        move |section, _| {
+            let position = computed(move || {
+                row.with(|row| {
+                    row.sections
+                        .iter()
+                        .filter(|s| has_section_content(s))
+                        .position(|s| s.key == section.with(|s| s.key))
+                        .unwrap_or(0)
+                })
+            });
+            let divider = computed(move || compact.get() && position.get() > 0);
+            view()
+                .flex_col()
+                .w_full()
+                .min_w(px(0.0))
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.px(px(space::SM))
+                            .py(px(space::XS))
+                            .rounded(px(style::shape::CODE))
+                    },
+                )
+                .style_when(
+                    move || compact.get() && position.get() % 2 == 1,
+                    |s| s.bg(style::color(ColorRole::Chrome)),
+                )
+                .style_when(
+                    move || divider.get(),
+                    |s| {
+                        s.border_t(px(dimension::BORDER))
+                            .border_color(style::color(ColorRole::SoftBorder))
+                    },
+                )
+                .child(section_body(
+                    section, current, style_kind, copy, false, compact,
+                ))
+        },
     );
     let children = each(
         move || row.with(|row| row.children.clone()),
         |child| child.id,
-        move |child, _| message_row(child, disclosures, current, style_kind, copy),
+        move |child, _| {
+            row_in_context(child, disclosures, current, style_kind, copy, child_grouped)
+        },
     );
     view()
         .flex_col()
@@ -87,6 +168,18 @@ fn standard_message(
         .modern_type(typography::BODY)
         .text_color(style::color(ColorRole::Body))
         .gap(px(space::XS))
+        // One surface owns header AND payload. Collapsed items and the group
+        // chain stay transparent; no clipping that would cut the focus ring.
+        .style_when(
+            move || compact.get() && (!disclosable.get() || open.get()),
+            |s| {
+                s.modern_inset()
+                    .rounded(px(style::shape::CODE))
+                    .border(px(dimension::BORDER))
+                    .border_color(style::color(ColorRole::SoftBorder))
+                    .gap(px(0.0))
+            },
+        )
         .child(
             view()
                 .flex_row()
@@ -116,11 +209,40 @@ fn standard_message(
                 .min_w(px(0.0))
                 .w_full()
                 .gap(px(space::XS))
+                .style_when(
+                    move || compact.get(),
+                    |s| {
+                        s.modern_type(typography::TOOL_COMMAND)
+                            .gap(px(0.0))
+                            .bg(style::color(ColorRole::Pane))
+                            .rounded_b(px(style::shape::CODE))
+                            .border_t(px(dimension::BORDER))
+                            .border_color(style::color(ColorRole::SoftBorder))
+                    },
+                )
                 .style_when(move || disclosable.get() && !open.get(), |s| s.hidden())
+                .style_when(
+                    move || {
+                        compact.get()
+                            && row.with(|row| {
+                                !row.sections.iter().any(has_section_content)
+                                    && row.summary.is_empty()
+                            })
+                    },
+                    |s| s.hidden(),
+                )
                 .child(
                     text(move || row.with(|row| row.summary.clone()))
                         .modern_type(typography::BODY)
                         .text_color(style::color(ColorRole::Body))
+                        .style_when(
+                            move || compact.get(),
+                            |s| {
+                                s.modern_type(typography::TOOL_COMMAND)
+                                    .px(px(space::SM))
+                                    .py(px(space::XS))
+                            },
+                        )
                         .style_when(
                             move || {
                                 row.with(|row| row.summary.is_empty() || !row.sections.is_empty())
@@ -133,6 +255,7 @@ fn standard_message(
                         .flex_col()
                         .min_w(px(0.0))
                         .w_full()
+                        .style_when(move || compact.get(), |s| s.gap(px(0.0)))
                         .style_when(
                             move || row.with(|row| row.activity_visual == ActivityVisual::Thinking),
                             |s| s.text_color(style::color(ColorRole::Muted)),
@@ -187,12 +310,6 @@ fn user_message(
         |source| source.clone(),
         move |source, _| {
             let (id, sources) = source.get_untracked();
-            let raw = sources
-                .iter()
-                .map(|(_, text)| text.as_ref())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let original = TextDocument::new(format!("user-source-{id:?}"), raw.into());
             style::icon_action("copy")
                 .w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
                 .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
@@ -212,7 +329,14 @@ fn user_message(
                                 && user_copy_sources(row) == sources
                         })
                     }) {
-                        original.copy_source();
+                        // Source joining/allocation is demand work, not a cost
+                        // for every mounted (or collapsed) Copy affordance.
+                        let raw = sources
+                            .iter()
+                            .map(|(_, text)| text.as_ref())
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        TextDocument::new(format!("user-source-{id:?}"), raw.into()).copy_source();
                     }
                 })
         },
@@ -257,6 +381,9 @@ fn user_message(
                 .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
                 .flex_shrink(0.0)
                 .gap(px(space::XS))
+                .opacity(0.0)
+                .group_hover_named("user-message", |s| s.opacity(1.0))
+                .group_focus_within_named("user-message", |s| s.opacity(1.0))
                 .child(
                     text(move || {
                         row.with(|row| {
@@ -290,28 +417,13 @@ fn section_body(
     style_kind: RowStyle,
     copy: ViewCopy,
     user: bool,
+    compact: Memo<bool>,
 ) -> AnyElement {
     let key = section.get_untracked().key;
     let document_key = format!("section-{key:?}");
-    let display_key = document_key.clone();
-    let document = computed(move || {
-        section.with(|section| {
-            let source = section
-                .formatted
-                .as_ref()
-                .unwrap_or(&section.text)
-                .to_string();
-            if let Some(context) = &section.markdown_context {
-                let context =
-                    TextDocument::new(format!("{display_key}-context"), context.to_string().into());
-                TextDocument::new_fragment(display_key.clone(), source.into(), &context)
-            } else {
-                TextDocument::new(display_key.clone(), source.into())
-            }
-        })
-    });
+    let document = section_document(section);
     let kind = computed(move || section.with(|section| section.kind.clone()));
-    let reading = reading_without_copy_actions(format!("reading-{key:?}"), document, kind);
+    let reading = reading_without_copy_actions(format!("reading-{key:?}"), document, kind, compact);
     let images = media::image(section, false, copy);
     view()
         .flex_col()
@@ -319,18 +431,23 @@ fn section_body(
         .min_w(px(0.0))
         .gap(px(space::XS))
         .relative()
+        .style_when(
+            move || compact.get(),
+            |s| s.modern_type(typography::TOOL_COMMAND).gap(px(space::XXS)),
+        )
         // Technical source actions own a natural bottom row, never a column
         // taken from the body. Assistant prose uses the one work/reply footer.
         // Rich code owns its own single inset. ANSI/terminal payloads use
         // native plain text, so their section supplies that same frame once.
         .style_when(
             move || {
-                section.with(|section| {
-                    native_payload_frame(
-                        &section.kind,
-                        octarium_ui_text::ansi::project(&section.text).is_some(),
-                    )
-                })
+                !compact.get()
+                    && section.with(|section| {
+                        native_payload_frame(
+                            &section.kind,
+                            octarium_ui_text::ansi::project(&section.text).is_some(),
+                        )
+                    })
             },
             |s| {
                 s.modern_inset()
@@ -341,7 +458,10 @@ fn section_body(
             },
         )
         .style_when(
-            move || section.with(|section| section.presentation == SectionPresentation::Inset),
+            move || {
+                !compact.get()
+                    && section.with(|section| section.presentation == SectionPresentation::Inset)
+            },
             |s| s.pl(px(space::SM)),
         )
         .child(
@@ -358,7 +478,11 @@ fn section_body(
         .child(each(
             move || {
                 if user
-                    || style_kind == RowStyle::Child
+                    || (style_kind == RowStyle::Child
+                        && !current.with(|rows| {
+                            crate::rows::find_row(rows, key.0)
+                                .is_some_and(|row| row.activity_visual == ActivityVisual::Notice)
+                        }))
                     || current.with(|rows| {
                         crate::rows::find_row(rows, key.0)
                             .is_some_and(|row| row.presentation == RowPresentation::Assistant)
@@ -374,22 +498,83 @@ fn section_body(
                 // Only the action owner changes on raw replacement. Its
                 // callback never reads the section's mutable item signal.
                 let (key, raw) = source.get_untracked();
-                let original = TextDocument::new(document_key.clone(), raw.to_string().into());
+                let document_key = document_key.clone();
                 style::icon_action("copy")
+                    .style_when(
+                        move || compact.get(),
+                        |s| {
+                            s.w(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                                .h(px(dimension::USER_MESSAGE_METADATA_HEIGHT))
+                        },
+                    )
                     .accessibility_label(move || {
                         Some(
-                            copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[]))
-                                .into(),
+                            copy.with(|i18n| {
+                                let notice = current.with(|rows| {
+                                    crate::rows::find_row(rows, key.0).is_some_and(|row| {
+                                        row.activity_visual == ActivityVisual::Notice
+                                    })
+                                });
+                                if notice {
+                                    i18n.borrow_mut().tr(
+                                        MessageId::SessionSupervisorCopySection,
+                                        &[(
+                                            "section",
+                                            octarium_i18n::message::UiValue::Text(
+                                                section.with(|s| s.label.clone()),
+                                            ),
+                                        )],
+                                    )
+                                } else {
+                                    i18n.borrow_mut().tr(MessageId::SubagentsCopy, &[])
+                                }
+                            })
+                            .into(),
                         )
                     })
                     .on_press(move || {
                         if current.with_untracked(|rows| copy_source_is_current(rows, key, &raw)) {
-                            original.copy_source();
+                            TextDocument::new(document_key.clone(), raw.clone().into())
+                                .copy_source();
                         }
                     })
             },
         ))
         .into_element()
+}
+
+/// Only source/context changes invalidate lazy ANSI/Markdown preparation.
+/// Labels, tool state, image occurrences and layout kinds remain reactive in
+/// their own branches without replacing the immutable text request. NSH 0.5.1
+/// computed equality is the boundary; this is owner-local, not a global cache.
+fn section_document(section: ReadSignal<Section>) -> Memo<TextDocument> {
+    let key = section.get_untracked().key;
+    let display_key = format!("section-{key:?}");
+    let source = computed(move || {
+        section.with(|section| section.formatted.as_ref().unwrap_or(&section.text).clone())
+    });
+    let context = computed(move || section.with(|section| section.markdown_context.clone()));
+    let context_key = format!("{display_key}-context");
+    let context = computed(move || {
+        context.with(|context| {
+            context
+                .as_ref()
+                .map(|source| TextDocument::new(context_key.clone(), source.clone().into()))
+        })
+    });
+    computed(move || {
+        context.with(|context| {
+            if let Some(context) = context {
+                TextDocument::new_fragment(display_key.clone(), source.get().into(), context)
+            } else {
+                TextDocument::new(display_key.clone(), source.get().into())
+            }
+        })
+    })
+}
+
+fn has_section_content(section: &Section) -> bool {
+    !section.text.is_empty() || section.image.is_some()
 }
 
 fn copy_source_is_current(rows: &[TranscriptRow], key: crate::rows::SectionKey, raw: &str) -> bool {
@@ -409,11 +594,11 @@ fn reading_without_copy_actions(
     key: String,
     document: Memo<TextDocument>,
     kind: Memo<ReadingKind>,
+    compact: Memo<bool>,
 ) -> AnyElement {
     let plain = computed(move || {
         matches!(kind.get(), ReadingKind::Plain | ReadingKind::Terminal)
-            || document
-                .with(|document| octarium_ui_text::ansi::project(document.source()).is_some())
+            || document.with(TextDocument::has_terminal_controls)
     });
     let rich_key = key.clone();
     when(plain, move || {
@@ -429,9 +614,9 @@ fn reading_without_copy_actions(
     .otherwise(move || {
         use nsh_base::text_view::{Block, CodeBlock, Document};
 
-        document
-            .get_untracked()
-            .prepared_markdown()
+        // Code participants never parse their source as Markdown, even for
+        // the initial builder value. The live property below owns the document.
+        octarium_ui_text::markdown::prepare("".into())
             .render(&rich_key, None)
             .document(move || {
                 Some(document.with(|document| match kind.get() {
@@ -444,8 +629,10 @@ fn reading_without_copy_actions(
             // Overrides PreparedMarkdown::render's default built-in Copy too,
             // including fenced blocks nested in Markdown lists/quotes.
             .code_block_actions(Vec::new())
-            .render_custom(reading::render_custom)
-            .styles(reading::modern_styles())
+            .render_custom(move |node: &nsh_base::text_view::CustomNode| {
+                reading::render_custom_in_context(node, compact)
+            })
+            .styles(move || reading::styles_in_context(compact.get()))
     })
     .into_element()
 }

@@ -21,6 +21,7 @@ use octarium_domain::{
     },
     settings::locale::SupportedLocale,
 };
+use octarium_ui_message::locale::SessionLocale;
 use octarium_ui_subagents::{
     evidence::{self, ChildEvidence},
     reading::Reader,
@@ -52,18 +53,30 @@ struct Original {
     observed_revision: Option<u64>,
 }
 
-#[derive(Default)]
 pub(super) struct Inspections {
     originals: Vec<Original>,
     generation: u64,
     errors: HashMap<SessionKey, (InspectionIntent, String)>,
+    locale: SessionLocale,
+}
+
+impl Default for Inspections {
+    fn default() -> Self {
+        Self {
+            originals: Vec::new(),
+            generation: 0,
+            errors: HashMap::new(),
+            locale: SessionLocale::new(SupportedLocale::default()),
+        }
+    }
 }
 
 impl Inspections {
     /// Retained child readings carry projected strings; a locale switch
     /// reprojects them in place so the panel translates with the rest of the UI.
     pub(super) fn set_locale(&mut self, locale: SupportedLocale) -> bool {
-        let mut changed = false;
+        let mut changed = self.locale.locale() != locale;
+        self.locale.set_locale(locale);
         for original in &mut self.originals {
             changed |= original.reader.set_locale(locale);
         }
@@ -187,17 +200,21 @@ impl Inspections {
         // reading-retired so it never re-projects or rebuilds a hidden reading, and
         // it never shares the mutable reader, so a late reply of the old request
         // cannot overwrite the current reading.
+        let locale = self.locale.clone();
         let (previous_evidence, previous_adopted, reader) =
             match self.originals.iter_mut().rev().find(|original| {
                 original.scope == intent.scope && original.request.target == intent.target
             }) {
                 Some(original) => {
-                    let mut reader = std::mem::take(&mut original.reader);
+                    let mut reader = std::mem::replace(
+                        &mut original.reader,
+                        Reader::with_locale(locale.clone()),
+                    );
                     reader.mark_refreshing();
                     original.reading_retired = true;
                     (original.evidence.clone(), original.adopted.clone(), reader)
                 }
-                None => (None, None, Reader::default()),
+                None => (None, None, Reader::with_locale(locale)),
             };
         let result = backend.command(Command::InspectSubagentObservation {
             lease: intent.scope.lease.clone(),

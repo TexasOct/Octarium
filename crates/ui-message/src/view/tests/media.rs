@@ -543,7 +543,7 @@ fn mounted_user_messages_have_one_exact_source_copy_across_sections_media_locale
         mounted.collect(&mut core);
         let expected = fixture()
             .sections
-            .into_iter()
+            .iter()
             .filter(|s| {
                 if s.image.is_some() {
                     s.key.3 <= images as usize

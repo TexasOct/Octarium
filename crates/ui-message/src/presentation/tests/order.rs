@@ -1,4 +1,5 @@
 //! Live receive order is independent of canonical completion order.
+mod aggregate;
 use octarium_domain::session::{
     event::SessionEvent, message::MessageDelta, projection::ConversationState,
 };
@@ -538,5 +539,114 @@ fn same_topology_with_new_local_order_repositions_rows() {
             .map(|row| row.key)
             .collect::<Vec<_>>(),
         vec![keys[1], keys[0]]
+    );
+}
+
+#[test]
+fn anonymous_native_preview_keeps_reducer_order_across_opaque_source_metadata() {
+    use octarium_domain::session::{message::PayloadCoverage, provenance::StreamEpoch};
+    let mut state = ConversationState::default();
+    let mut user = NormalizedMessage::new(
+        MessageRole::User,
+        vec![ContentBlock::Text("request".into())],
+        json!({"opaque":"user"}),
+    );
+    user.coverage = PayloadCoverage::normalized(vec![json!({"timestamp":1})]);
+    state.apply(SessionEvent::MessageStart {
+        message: user.clone(),
+    });
+    state.apply(SessionEvent::MessageEnd { message: user });
+    state.apply(SessionEvent::MessageStart {
+        message: NormalizedMessage::new(
+            MessageRole::Assistant,
+            vec![ContentBlock::Text("response".into())],
+            json!({"opaque":"reply"}),
+        ),
+    });
+    let epoch = StreamEpoch {
+        epoch: 7,
+        generation: Some(1),
+        producer_message_id: None,
+        role: MessageRole::Assistant,
+        tool_call_id: None,
+        tool_name: None,
+        is_error: false,
+    };
+    let prose = |p: &Presentation| {
+        p.rows
+            .iter()
+            .filter_map(|row| match &row.body {
+                DisplayBody::Prose { blocks, .. } => Some(
+                    blocks
+                        .iter()
+                        .filter_map(|b| b.text.as_deref())
+                        .collect::<String>(),
+                ),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut p = Presentation::default();
+    let mut input = observed(&state, 1);
+    input.active = Some(&epoch);
+    p.update_read(input, |_, _| true);
+    assert_eq!(prose(&p), ["request", "response"]);
+    let keys = p.rows.iter().map(|r| r.key).collect::<Vec<_>>();
+    // No content/topology/revision change: reducer-owned order alone invalidates.
+    state
+        .streaming
+        .as_mut()
+        .unwrap()
+        .message
+        .as_mut()
+        .unwrap()
+        .block_sequences
+        .insert(0, 0);
+    let mut input = observed(&state, 1);
+    input.active = Some(&epoch);
+    assert!(p.update_read(input, |_, _| true));
+    assert_eq!(prose(&p), ["response", "request"]);
+    assert!(p.rows.iter().all(|r| keys.contains(&r.key)));
+    // Missing sequence does not invent order; it retains legacy anchored placement.
+    state
+        .streaming
+        .as_mut()
+        .unwrap()
+        .message
+        .as_mut()
+        .unwrap()
+        .observation_sequence = None;
+    state
+        .streaming
+        .as_mut()
+        .unwrap()
+        .message
+        .as_mut()
+        .unwrap()
+        .block_sequences
+        .clear();
+    let mut input = observed(&state, 1);
+    input.active = Some(&epoch);
+    p.update_read(input, |_, _| true);
+    assert_eq!(prose(&p), ["response", "request"]);
+    // A foreign epoch cannot borrow the current draft's sequence.
+    state
+        .streaming
+        .as_mut()
+        .unwrap()
+        .message
+        .as_mut()
+        .unwrap()
+        .block_sequences
+        .insert(0, 100);
+    let foreign = StreamEpoch {
+        epoch: 8,
+        ..epoch.clone()
+    };
+    let mut input = observed(&state, 1);
+    input.active = Some(&foreign);
+    assert_eq!(
+        p.native_stream_order(input),
+        std::collections::HashMap::new()
     );
 }

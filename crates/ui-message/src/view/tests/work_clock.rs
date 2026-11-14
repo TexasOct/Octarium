@@ -1,0 +1,261 @@
+//! The real processing footer under a deterministic monotonic NSH clock.
+use nsh_core::{ApproxTextEngine, Core, Keyframes, MountItem, NodeId, Points, element::Root};
+
+use super::*;
+
+#[component]
+fn ClockFooter() -> impl IntoElement {
+    let mut footer = row(2901, 1, "");
+    footer.sections.clear();
+    footer.presentation = RowPresentation::Assistant;
+    footer.work_footer = true;
+    footer.title = "Processing".into();
+    footer.work_started_at = Some(nsh_core::time::now() - std::time::Duration::from_secs(14));
+    let source = signal(footer);
+    let prefix = signal(false);
+    let current = computed(move || {
+        let mut rows = vec![];
+        if prefix.get() {
+            rows.push(row(2901, 2, "streaming response"));
+        }
+        rows.push(source.get());
+        rows
+    });
+    let copy = signal_with(
+        std::rc::Rc::new(std::cell::RefCell::new(I18n::new(Default::default()))),
+        SignalEquals::Never,
+    );
+    view()
+        .flex_col()
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("publish same work".into()))
+                .on_press(move || source.update(|r| r.summary.push('.'))),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("decoded snapshot".into()))
+                .on_press(move || {
+                    source.update(|r| {
+                        r.work_started_at = r
+                            .work_started_at
+                            .map(|s| s + std::time::Duration::from_millis(1));
+                    })
+                }),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("insert before footer".into()))
+                .on_press(move || prefix.set(true)),
+        )
+        .child(
+            nsh_base::button()
+                .accessibility_label(Some("finish work".into()))
+                .on_press(move || {
+                    source.update(|r| {
+                        r.work_started_at = None;
+                        r.title = "Finished".into();
+                    })
+                }),
+        )
+        .child(each(
+            move || current.get(),
+            |r| r.id,
+            move |r, _| {
+                message_row(
+                    r,
+                    signal(HashMap::new()),
+                    current,
+                    RowStyle::Session,
+                    copy.read_only(),
+                )
+            },
+        ))
+}
+
+#[derive(Default)]
+struct Mounted {
+    texts: HashMap<NodeId, String>,
+    labels: HashMap<String, NodeId>,
+    spinners: std::collections::HashSet<NodeId>,
+    removed: std::collections::HashSet<NodeId>,
+    styles: HashMap<NodeId, nsh_core::ViewStyle>,
+    motions: HashMap<NodeId, nsh_core::transition::Live>,
+    colors: Vec<nsh_core::Color>,
+}
+impl Mounted {
+    fn collect(&mut self, core: &mut Core<ApproxTextEngine>) {
+        core.run_component_tasks();
+        if let Some(batch) = core.commit() {
+            for item in batch.items {
+                match item {
+                    MountItem::Text { id, text, .. } => {
+                        self.colors
+                            .extend(text.spans.iter().map(|span| span.style.color));
+                        self.texts.insert(id, text.text.to_string());
+                    }
+                    MountItem::ViewProps { id, props } => {
+                        if let Some(label) = props.accessibility.label {
+                            self.labels.insert(label.to_string(), id);
+                        }
+                    }
+                    MountItem::ViewStyle { id, mut style } => {
+                        if style
+                            .animation
+                            .is_some_and(|a| a.keyframes == Keyframes::Spin)
+                        {
+                            self.spinners.insert(id);
+                        }
+                        let old = self.styles.get(&id).cloned().unwrap_or_default();
+                        if let Some(restyle) =
+                            nsh_core::transition::restyle(&old, &mut style, false)
+                        {
+                            self.motions.entry(id).or_default().restyle(restyle);
+                        }
+                        self.styles.insert(id, *style);
+                    }
+                    MountItem::Remove { id } => {
+                        self.removed.insert(id);
+                        self.texts.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn live_work_clock_advances_in_tenths_without_recreating_its_spinner() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _guard = clock.enter();
+    let initial = clock.now();
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(760.0), Points(800.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_content_culling(false);
+    core.mount_root(&Root::new::<ClockFooter>(|| ()));
+    let mut mounted = Mounted::default();
+    mounted.collect(&mut core);
+    core.run_component_tasks();
+    assert_eq!(
+        core.next_task_timer(),
+        Some(initial + std::time::Duration::from_millis(100))
+    );
+    assert_eq!(mounted.spinners.len(), 1);
+    let spinner = *mounted.spinners.iter().next().unwrap();
+    let mut frame = nsh_core::Bounds::default();
+    let mut spinner_style = Box::new(mounted.styles[&spinner].clone());
+    mounted
+        .motions
+        .get_mut(&spinner)
+        .unwrap()
+        .step(0.0, &mut frame, &mut spinner_style);
+    let elapsed_node = *mounted
+        .texts
+        .iter()
+        .find(|(_, text)| text.as_str() == "14.0s")
+        .expect("initial elapsed")
+        .0;
+    for step in 1..=15 {
+        clock.advance_to(initial + std::time::Duration::from_millis(step * 100));
+        mounted.collect(&mut core);
+        assert_eq!(
+            mounted.texts[&elapsed_node],
+            format!("{}.{}s", 14 + step / 10, step % 10),
+            "tick {step}"
+        );
+        core.component_event(
+            mounted.labels["publish same work"],
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        );
+        mounted.collect(&mut core);
+        assert_eq!(
+            mounted.spinners.len(),
+            1,
+            "same work must keep animation owner"
+        );
+        core.component_event(
+            mounted.labels["decoded snapshot"],
+            nsh_core::EventKind::Press,
+            &nsh_core::EventPayload::None,
+        );
+        mounted.collect(&mut core);
+        assert_eq!(
+            mounted.spinners.len(),
+            1,
+            "wire elapsed time reconstructs an instant, not a new work identity"
+        );
+        if step == 5 {
+            core.component_event(
+                mounted.labels["insert before footer"],
+                nsh_core::EventKind::Press,
+                &nsh_core::EventPayload::None,
+            );
+            mounted.collect(&mut core);
+        }
+        assert!(!mounted.removed.contains(&spinner));
+        let motion = mounted.motions.get_mut(&spinner).unwrap();
+        motion.step(step as f64 * 100.0, &mut frame, &mut spinner_style);
+        let degrees = motion
+            .extra()
+            .map_or(0.0, |extra| extra.rotate.to_degrees());
+        assert!(
+            (degrees - (step % 10) as f32 * 36.0).abs() < 0.1,
+            "continuous linear phase: {degrees}"
+        );
+    }
+    // Delayed event loops catch up to real time, not a count of timer callbacks.
+    clock.advance_to(initial + std::time::Duration::from_millis(4750));
+    mounted.collect(&mut core);
+    assert_eq!(mounted.texts[&elapsed_node], "18.7s");
+    core.component_event(
+        mounted.labels["finish work"],
+        nsh_core::EventKind::Press,
+        &nsh_core::EventPayload::None,
+    );
+    mounted.collect(&mut core);
+    core.run_component_tasks();
+    assert_eq!(
+        core.next_task_timer(),
+        None,
+        "finished work retires its clock"
+    );
+}
+
+#[test]
+fn reduced_motion_keeps_a_primary_colored_readable_clock_without_spin() {
+    let clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let _guard = clock.enter();
+    let mut core = Core::new(
+        ApproxTextEngine,
+        nsh_core::Size::new(Points(320.0), Points(800.0)),
+    );
+    core.set_components(nsh_base::registry());
+    core.set_environment(Environment {
+        reduce_motion: true,
+        ..Default::default()
+    });
+    core.mount_root(&Root::new::<ClockFooter>(|| ()));
+    let mut m = Mounted::default();
+    m.collect(&mut core);
+    core.run_component_tasks();
+    assert!(m.spinners.is_empty());
+    let primary = octarium_ui_theme::design::color(ColorRole::Accent).light;
+    let primary = nsh_core::Color::rgba(
+        (primary >> 16) as u8,
+        (primary >> 8) as u8,
+        primary as u8,
+        255,
+    );
+    assert!(
+        m.colors.contains(&primary),
+        "processing text uses the theme primary"
+    );
+    clock.advance_to(clock.now() + std::time::Duration::from_millis(100));
+    m.collect(&mut core);
+    assert!(m.texts.values().any(|s| s == "14.1s"));
+}

@@ -67,6 +67,12 @@ fn Timestamp() -> impl IntoElement {
     fixture_row(row, false, false)
 }
 #[component]
+fn TimestampChild() -> impl IntoElement {
+    let mut row = row(992, 1, "timestamp source");
+    row.sent_at = octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z");
+    fixture_row(row, true, false)
+}
+#[component]
 fn StaleSource() -> impl IntoElement {
     fixture_row(row(993, 1, "original source"), false, true)
 }
@@ -151,6 +157,12 @@ fn actual_timestamp_and_missing_time_keep_metadata_geometry() {
                 .unwrap()
                 .local_hhmm(&octarium_i18n::format::SystemTimeZone),
         ),
+        (
+            Root::new::<TimestampChild>(|| ()),
+            octarium_i18n::format::SentAt::parse("2025-03-09T09:59:00Z")
+                .unwrap()
+                .local_hhmm(&octarium_i18n::format::SystemTimeZone),
+        ),
         (Root::new::<ShortSession>(|| ()), None),
     ] {
         let mut core = Core::new(
@@ -173,6 +185,38 @@ fn actual_timestamp_and_missing_time_keep_metadata_geometry() {
             assert!(
                 mount.origin(stamp).0 + mount.frames[&stamp].size.width.0 <= mount.origin(copy).0
             );
+            let metadata = mount.parents[&copy];
+            let area = mount.parents[&metadata];
+            let before = mount.frames.clone();
+            let assert_opacity = |mount: &Mount, expected, stage| {
+                assert_eq!(
+                    mount.styles[&metadata].opacity, expected,
+                    "timestamp metadata follows Copy at {stage}"
+                );
+                assert_eq!(mount.styles[&copy].opacity, expected);
+                assert_eq!(mount.frames, before, "metadata keeps its reserved layout");
+            };
+            assert_opacity(&mount, 0.0, "rest");
+            core.set_states(area, nsh_core::tailwind::state::HOVERED);
+            mount.collect(&mut core);
+            assert_opacity(&mount, 1.0, "hover message");
+            core.set_states(metadata, nsh_core::tailwind::state::HOVERED);
+            mount.collect(&mut core);
+            assert_opacity(&mount, 1.0, "hover metadata");
+            core.set_states(area, 0);
+            core.set_states(metadata, 0);
+            mount.collect(&mut core);
+            assert_opacity(&mount, 0.0, "leave");
+            core.set_input_modality(nsh_core::platform::InputModality::Keyboard);
+            core.set_states(copy, nsh_core::tailwind::state::FOCUSED);
+            mount.collect(&mut core);
+            assert_opacity(&mount, 1.0, "keyboard focus");
+            assert!(mount.focusable[&copy] && mount.styles[&copy].outline.is_visible());
+            core.set_states(copy, 0);
+            // NSH coalesces blur/focus reports until the next display frame.
+            core.run_frame(std::time::Instant::now());
+            mount.collect(&mut core);
+            assert_opacity(&mount, 0.0, "blur");
         } else {
             assert!(
                 !mount
@@ -186,7 +230,7 @@ fn actual_timestamp_and_missing_time_keep_metadata_geometry() {
         frames.push(mount.frames[&metadata]);
     }
     assert_eq!(
-        frames[0], frames[1],
+        frames[0], frames[2],
         "missing time retains the external strip bounds"
     );
 }

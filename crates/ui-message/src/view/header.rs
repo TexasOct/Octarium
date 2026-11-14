@@ -49,6 +49,14 @@ pub(super) fn accessible_facts(row: &TranscriptRow) -> String {
     .filter(|value| !value.is_empty())
     .map(str::to_owned)
     .collect::<Vec<_>>();
+    if row.activity_visual == ActivityVisual::Tool {
+        if let Some(time) = row
+            .sent_at
+            .and_then(|sent_at| sent_at.local_hhmm(&octarium_i18n::format::SystemTimeZone))
+        {
+            facts.push(time);
+        }
+    }
     if let Some(elapsed) = row.execution_duration {
         facts.push(crate::work_time::duration_text(elapsed));
     }
@@ -71,7 +79,7 @@ pub(super) fn visual_icon(visual: ActivityVisual, open: bool, hovered: bool) -> 
         ActivityVisual::Thinking => "brain",
         ActivityVisual::Tool => "wrench",
         ActivityVisual::Code => "code",
-        ActivityVisual::Group | ActivityVisual::Other => "list",
+        ActivityVisual::Group | ActivityVisual::Other | ActivityVisual::Notice => "list",
     }
 }
 
@@ -96,6 +104,7 @@ pub(super) fn header(
     });
     let thinking =
         computed(move || row.with(|row| row.activity_visual == ActivityVisual::Thinking));
+    let notice = computed(move || row.with(|row| row.activity_visual == ActivityVisual::Notice));
     let icon = computed(move || {
         row.with(|row| visual_icon(row.activity_visual, open.get(), hovered.get()))
     });
@@ -201,8 +210,13 @@ pub(super) fn header(
                         .flex_1()
                         .min_w(px(0.0))
                         .gap(px(space::XS))
+                        .style_when(
+                            move || notice.get(),
+                            |s| s.flex_col().items_start().gap(px(space::XXS)),
+                        )
                         .child(
                             text(move || row.with(|row| row.title.clone()))
+                                .style_when(move || notice.get(), |s| s.w_full().min_w(px(0.0)))
                                 .style_when(
                                     move || group.get(),
                                     // NSH text does not shrink by default;
@@ -217,7 +231,7 @@ pub(super) fn header(
                                 .modern_type(typography::TOOL_COMMAND)
                                 .font_family("monospace")
                                 .style_when(
-                                    move || thinking.get(),
+                                    move || thinking.get() || notice.get(),
                                     |s| {
                                         s.font_family("system-ui")
                                             .modern_type(typography::TOOL)
@@ -227,6 +241,7 @@ pub(super) fn header(
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .truncate()
+                                .style_when(move || notice.get(), |s| s.flex_none().w_full())
                                 .style_when(
                                     move || group.get() || row.with(|row| row.summary.is_empty()),
                                     |s| s.hidden(),
@@ -247,6 +262,10 @@ pub(super) fn header(
                     text(move || row.with(|row| row.title.clone()))
                         .modern_secondary()
                         .style_when(
+                            move || row.with(|row| row.compact_info),
+                            |s| s.px(px(space::SM)).py(px(space::XS)),
+                        )
+                        .style_when(
                             move || {
                                 row.with(|row| {
                                     row.title.is_empty() || row.work_started_at.is_some()
@@ -257,7 +276,11 @@ pub(super) fn header(
                 )
                 .child(each(
                     move || row.with(|row| row.work_started_at.into_iter().collect::<Vec<_>>()),
-                    |started| *started,
+                    // Wire elapsed milliseconds reconstruct a slightly different
+                    // local Instant on each decode. It is a clock sample, not
+                    // an identity: keep this run's owner until Some becomes None
+                    // (or the containing source row retires).
+                    |_| (),
                     move |started, _| working(started.get_untracked(), copy),
                 ))
                 .child(
@@ -280,11 +303,12 @@ pub(super) fn header(
 }
 
 fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
-    let elapsed = signal(started.elapsed());
-    // NSH cancels this owner-bound interval when this exact run retires. Late
-    // wakes recompute from the real start, never accumulate fictional ticks.
-    let _clock = set_interval(std::time::Duration::from_secs(1), move || {
-        elapsed.set(started.elapsed());
+    let elapsed = signal(nsh_core::time::now().saturating_duration_since(started));
+    // Match the visible tenths, not whole-second jumps. This owner is keyed by
+    // the enclosing active-work lifetime, independent of decoded clock jitter.
+    // Late wakes catch up from monotonic time; they never count missed ticks.
+    let _clock = set_interval(std::time::Duration::from_millis(100), move || {
+        elapsed.set(nsh_core::time::now().saturating_duration_since(started));
     });
     view()
         .flex_row()
@@ -294,11 +318,11 @@ fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
         .py(px(space::XS))
         .gap(px(space::XS))
         .rounded_full()
-        .bg(style::color(ColorRole::Inset))
+        .bg(move || style::color(ColorRole::Accent).opacity(0.10))
         .border(px(dimension::BORDER))
-        .border_color(style::color(ColorRole::SoftBorder))
+        .border_color(move || style::color(ColorRole::Accent).opacity(0.20))
         .modern_type(typography::TOOL_META)
-        .text_color(style::color(ColorRole::Muted))
+        .text_color(style::color(ColorRole::Accent))
         .child(
             style::icon("loader-circle")
                 .w(px(dimension::TOOL_ICON))
@@ -309,5 +333,10 @@ fn working(started: std::time::Instant, copy: ViewCopy) -> impl IntoElement {
         .child(text(move || {
             copy.with(|i18n| i18n.borrow_mut().tr(MessageId::SessionWorking, &[]))
         }))
-        .child(text(move || crate::work_time::duration_text(elapsed.get())))
+        .child(
+            text(move || crate::work_time::duration_text(elapsed.get()))
+                .tabular_nums()
+                .min_w(px(dimension::TOOL_DURATION_MIN))
+                .text_right(),
+        )
 }
