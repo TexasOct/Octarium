@@ -1,10 +1,16 @@
 # ui-text — original-source text on NSH
 
 `octarium-ui-text` retains immutable source requests and prepares selectable native
-rich text. It inherits crates.io `nsh-core` and `nsh-base` `0.4.0` from the root
+rich text. It inherits crates.io `nsh-core` and `nsh-base` `0.5.0` from the root
 `[workspace.dependencies]`, sharing one dependency source with the client.
 Base's `highlight` feature supplies native syntax highlighting. There is no GPUI feature, compatibility renderer or
 plain-text replacement for Markdown.
+
+These are rendering primitives, not file-mode definitions. A code block may use
+a native rich `Document` internally without making an ordinary code file a
+“rich text preview.” Files uses normal highlighted source reading/editing;
+Source/Preview is only for distinct rendered documents such as Markdown. See the
+[file-presentation contract](../../docs/spec/ui/file-presentation-contract.md).
 
 ## Public rendering API
 
@@ -22,7 +28,6 @@ TextDocument::same_document(&self, other: &Self) -> bool
 TextDocument::copy_source(&self) // exact source; call from an NSH event/owner
 TextDocument::render_plain(&self) -> nsh_core::element::AnyElement
 TextDocument::render_terminal(&self) -> nsh_core::element::AnyElement
-TextDocument::render_code(&self, language: Option<&str>) -> nsh_core::element::AnyElement
 TextDocument::render_markdown(&self, host: Option<markdown::FileOpenHost>)
     -> nsh_core::element::AnyElement
 TextDocument::prepared_markdown(&self) -> &markdown::PreparedMarkdown
@@ -60,7 +65,7 @@ matched from clipboard contents.
   links and fenced/indented code through NSH's parser and default `text_view`.
   Direct code uses a native `Document` code block. Both expose the built-in Copy
   code action. Ancestors may provide NSH's `CodeHighlighter` for custom coloring;
-  this crate does not depend on GPUI `ui-syntax`.
+  this crate does not depend on `ui-syntax`.
 - Existing whole-document typed definitions, first-target/title semantics,
   canonical-reference compensation, HTML-literal projection, entity/escape
   mapping, code container suffix mapping and source-copy decisions remain in
@@ -93,10 +98,25 @@ matched from clipboard contents.
   Exactly two decoder permits span thumbnail and full preparation; independent
   128 MiB resident RGBA pools use RAII reservations. Synchronous preparation is
   background-only. `image::mount(key, ImageRequest)` mounts native thumbnails
-  and an explicit full-image modal with loading/error fallback and Close/Escape.
+  and the shared full-image viewer with loading/error fallback and Close/Escape.
+  `mount_with_labels` localizes expanded triggers; `mount_viewer` mounts that modal
+  directly for callers that already own an open branch, without a nested trigger.
+  The centered, bounded card uses the measured canvas for Fit (no upscaling),
+  100%, 5%–800% zoom (or smaller when required to fit), pointer-anchored wheel zoom,
+  clamped drag/arrow pan and +/−/0/1 shortcuts. Fit follows canvas resize; explicit
+  scale survives it. Toolbar controls wrap in narrow windows. Geometry changes do
+  not reload/redecode the raster. Modal bindings and full leases retire together;
+  focus enters the close button after insertion and returns to the original trigger.
   Only admitted oriented pixels are reencoded to bounded PNG data URIs; original
-  source bytes never bypass admission. Native caches, encoded transport and codec
-  scratch are not claimed to fit inside resident RGBA budgets.
+  source bytes never bypass admission. `image::mount_compact(key, request, edge,
+  labels)` is an explicit fixed-square presentation over that same owner-scoped
+  loader and native listener lease, not a second decoder. `ImageLabels` is supplied
+  reactively by the caller's typed locale catalog; compact loading/failure text is
+  bounded while the full diagnostic stays in its native button AX name. It opens
+  the same full-resolution modal, names it, and restores the exact trigger on
+  Close/Escape. No metadata card or original data URI is mounted in a compact tile.
+  Native caches, encoded transport and codec scratch are not claimed to fit inside
+  resident RGBA budgets.
 
 ## Explicit remaining gaps — not parity claims
 
@@ -107,9 +127,9 @@ SelectAll do not automatically serialize original Markdown/ANSI controls.
 Exact immutable payload Copy is available through `TextDocument::copy_source`;
 callers must retain their Source Copy command/control. Original mapped range
 algorithms remain callable, but are not falsely attached to native selection.
-`markdown::table_copy::copy_text(source, range, plain)` preserves old known
-serializer-envelope decisions; NSH already copies plain text, so those GPUI
-serializer corrections are **not** applied to its clipboard.
+The old `markdown::table_copy` range serializer is gone: NSH copies plain text,
+so the GPUI serializer-envelope corrections it carried were never applied to the
+clipboard and the module had no remaining caller.
 
 The old custom GPUI painter, selection registration/list coverage bridge,
 indexed viewport metrics, mask painting instrumentation and chunk measurements

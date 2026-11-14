@@ -8,6 +8,9 @@ use nsh_core::prelude::*;
 
 use super::{Decoded, DecoderPermit, ImageRequest, Resolution, decode_admitted, metadata};
 
+mod viewer;
+pub use viewer::mount_viewer;
+
 struct NativeRaster {
     uri: SharedString,
     width: u32,
@@ -59,11 +62,64 @@ fn encode(decoded: Decoded) -> Result<NativeRaster, String> {
     })
 }
 
+/// Caller-localized labels for image triggers and the shared viewer. Keeping these
+/// at the boundary avoids coupling this rendering primitive to an app catalog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageLabels {
+    pub open: String,
+    pub preview: String,
+    pub close: String,
+    pub loading: String,
+    pub unavailable: String,
+    pub zoom_in: String,
+    pub zoom_out: String,
+    pub fit: String,
+    pub actual_size: String,
+    pub controls_hint: String,
+}
+
+impl Default for ImageLabels {
+    fn default() -> Self {
+        Self {
+            open: "Open full image".into(),
+            preview: "Image preview".into(),
+            close: "Close image".into(),
+            loading: "Loading image…".into(),
+            unavailable: "Image unavailable".into(),
+            zoom_in: "Zoom in".into(),
+            zoom_out: "Zoom out".into(),
+            fit: "Fit".into(),
+            actual_size: "Actual size (100%)".into(),
+            controls_hint:
+                "Scroll to zoom · Drag to pan · + / − zoom · 0 fit · 1 actual size · Esc close"
+                    .into(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum NativeStatus {
+    Loading,
+    Ready,
+    Failed(String),
+}
+
 /// Build once inside a mounted NSH owner. `key` must be the stable attachment/
 /// message identity; mount a new owner when replacing the immutable request.
 /// The thumbnail button opens a native modal containing the full static image.
 /// Neither source MIME nor source bytes are passed to native `image` directly.
 pub fn mount(key: impl Into<String>, request: ImageRequest) -> AnyElement {
+    mount_with_labels(key, request, ImageLabels::default)
+}
+
+/// The expanded thumbnail presentation with caller-localized viewer controls.
+pub fn mount_with_labels(
+    key: impl Into<String>,
+    request: ImageRequest,
+    labels: impl IntoReactive<ImageLabels>,
+) -> AnyElement {
+    let labels = labels.into_reactive();
+    let labels = computed(move || labels.get());
     let key = key.into();
     let open = signal(false);
     let trigger = element_ref();
@@ -78,8 +134,8 @@ pub fn mount(key: impl Into<String>, request: ImageRequest) -> AnyElement {
             action()
                 .element_ref(&trigger)
                 .on_press(move || open.set(true))
-                .child(raster(request, Resolution::Thumbnail))
-                .child(text("Open full image").text_color(move || theme().primary)),
+                .child(raster(request, Resolution::Thumbnail, labels))
+                .child(text(move || labels.get().open).text_color(move || theme().primary)),
         )
         .child(when(
             move || open.get(),
@@ -88,28 +144,127 @@ pub fn mount(key: impl Into<String>, request: ImageRequest) -> AnyElement {
                     open.set(false);
                     trigger.focus();
                 };
-                dialog()
-                    .key(viewer_key.clone())
-                    .close_on_escape(true)
-                    .on_cancel(close)
-                    .on_close(close)
-                    .child(
-                        view()
-                            .flex_1()
-                            .p_4()
-                            .gap_3()
-                            .bg(move || theme().background)
-                            .child(
-                                text(viewer_request.label().to_owned())
-                                    .text_color(move || theme().foreground),
-                            )
-                            .child(action().on_press(close).child(text("Close image")))
-                            .child(
-                                scroll()
-                                    .flex_1()
-                                    .child(raster(viewer_request.clone(), Resolution::Full)),
-                            ),
+                mount_viewer(viewer_key.clone(), viewer_request.clone(), labels, close)
+            },
+        ))
+        .into_element()
+}
+
+/// A fixed square trigger using the SAME admitted thumbnail/full-image pipeline
+/// as `mount`. The caller supplies its semantic layout dimension; no source bytes
+/// or source data URI are given to NSH. Each occurrence needs its own owner/key.
+pub fn mount_compact(
+    key: impl Into<String>,
+    request: ImageRequest,
+    edge: f32,
+    labels: impl IntoReactive<ImageLabels>,
+) -> AnyElement {
+    assert!(edge.is_finite() && edge > 0.0);
+    let labels = labels.into_reactive();
+    let labels = computed(move || labels.get());
+    let key = key.into();
+    let open = signal(false);
+    let trigger = element_ref();
+    let name = request.label().to_owned();
+    let viewer_request = request.clone();
+    let thumb = load(request, Resolution::Thumbnail);
+    let native_status = signal(NativeStatus::Loading);
+    let diagnostic = move || {
+        thumb.with(|result| match result {
+            None => labels.get().loading,
+            Some(Err(error)) => format!("{}: {error}", labels.get().unavailable),
+            Some(Ok(_)) => match native_status.get() {
+                NativeStatus::Loading => labels.get().loading,
+                NativeStatus::Ready => String::new(),
+                NativeStatus::Failed(error) => format!("{}: {error}", labels.get().unavailable),
+            },
+        })
+    };
+    let display_name = computed(move || {
+        if name.is_empty() {
+            labels.get().preview
+        } else {
+            name.clone()
+        }
+    });
+    view()
+        .key(key.clone())
+        .w(px(edge))
+        .h(px(edge))
+        .flex_shrink(0.0)
+        .child(
+            action()
+                .key(format!("{key}-trigger"))
+                .element_ref(&trigger)
+                .on_press(move || open.set(true))
+                .w_full()
+                .h_full()
+                .p_0()
+                .min_w(px(0.0))
+                .accessibility_label(move || {
+                    Some(
+                        format!(
+                            "{} · {} · {}",
+                            labels.get().open,
+                            display_name.get(),
+                            diagnostic()
+                        )
+                        .into(),
                     )
+                })
+                .child(
+                    view()
+                        .w_full()
+                        .h_full()
+                        .min_w(px(0.0))
+                        .relative()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .rounded(move || theme().radius)
+                        .child(dynamic(move || {
+                            thumb.with(|result| match result {
+                                // The button's 1pt border is outside its image
+                                // content; keep Contain inside that exact inset.
+                                Some(Ok(raster)) => {
+                                    native_image(raster, (edge - 2.0).max(0.0), native_status)
+                                }
+                                _ => text(diagnostic())
+                                    .text_sm()
+                                    .number_of_lines(3u32)
+                                    .into_element(),
+                            })
+                        }))
+                        .child(
+                            text(diagnostic)
+                                .absolute()
+                                .w_full()
+                                .text_sm()
+                                .number_of_lines(3u32)
+                                .text_color(move || theme().destructive)
+                                .style_when(
+                                    move || {
+                                        thumb.with(|result| !matches!(result, Some(Ok(_))))
+                                            || matches!(native_status.get(), NativeStatus::Ready)
+                                    },
+                                    |s| s.hidden(),
+                                ),
+                        ),
+                ),
+        )
+        .child(when(
+            move || open.get(),
+            move || {
+                let close = move || {
+                    open.set(false);
+                    trigger.focus();
+                };
+                mount_viewer(
+                    format!("{key}-viewer"),
+                    viewer_request.clone(),
+                    labels,
+                    close,
+                )
             },
         ))
         .into_element()
@@ -133,17 +288,13 @@ fn action() -> nsh_base::ButtonElement {
 #[cfg(test)]
 mod tests;
 
-fn raster(request: ImageRequest, resolution: Resolution) -> AnyElement {
+fn load(
+    request: ImageRequest,
+    resolution: Resolution,
+) -> Signal<Option<Result<Arc<NativeRaster>, String>>> {
     let state = signal_with(
         None::<Result<Arc<NativeRaster>, String>>,
         SignalEquals::Never,
-    );
-    let status = signal(String::from("Loading image…"));
-    let fallback = format!(
-        "{} · {} · {} encoded bytes",
-        request.label(),
-        request.mime(),
-        request.bytes().len()
     );
     // The effect and its task belong to this branch's owner. Closing the modal
     // or unmounting the row cancels a pending 50 ms permit wait and drops source.
@@ -181,45 +332,62 @@ fn raster(request: ImageRequest, resolution: Resolution) -> AnyElement {
             }
         });
     });
+    state
+}
+
+fn native_image(raster: &Arc<NativeRaster>, edge: f32, status: Signal<NativeStatus>) -> AnyElement {
+    // The listener owns a separate Arc lease, even if the reactive state retires.
+    let lease = raster.clone();
+    let scale = (edge / raster.width.max(raster.height) as f32).min(1.);
+    image(raster.uri.clone())
+        .w(px(raster.width as f32 * scale))
+        .h(px(raster.height as f32 * scale))
+        .object_fit(ResizeMode::Contain)
+        .on_load(
+            move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
+                let _ = &lease;
+                status.set(NativeStatus::Ready);
+            },
+        )
+        .on_error(move |error: &str| status.set(NativeStatus::Failed(error.to_owned())))
+        .into_element()
+}
+
+fn raster(request: ImageRequest, resolution: Resolution, labels: Memo<ImageLabels>) -> AnyElement {
+    let status = signal(NativeStatus::Loading);
+    let fallback = format!(
+        "{} · {} · {} encoded bytes",
+        request.label(),
+        request.mime(),
+        request.bytes().len()
+    );
+    let state = load(request, resolution);
     view()
         .gap_2()
         .child(dynamic(move || {
             state.with(|result| match result {
-                None => text("Loading image…").into_element(),
-                Some(Err(error)) => text(format!("Image unavailable: {error}"))
+                None => text(move || labels.get().loading).into_element(),
+                Some(Err(error)) => text(format!("{}: {error}", labels.get().unavailable))
                     .text_color(move || theme().destructive)
                     .into_element(),
                 Some(Ok(raster)) => {
-                    // Capture the lease in the mounted image event listener, not
-                    // a global asset cache or the transcript's source DTO.
-                    let lease = raster.clone();
                     let edge = if matches!(resolution, Resolution::Thumbnail) {
                         512.
                     } else {
                         1024.
                     };
-                    let scale = (edge / raster.width.max(raster.height) as f32).min(1.);
-                    image(raster.uri.clone())
-                        .w(px(raster.width as f32 * scale))
-                        .h(px(raster.height as f32 * scale))
-                        .object_fit(ResizeMode::Contain)
-                        .on_load(
-                            move |_: &nsh_core::Size<nsh_core::geometry::DevicePixels>| {
-                                let _ = &lease;
-                                status.set(String::new());
-                            },
-                        )
-                        .on_error(move |error: &str| {
-                            status.set(format!("Native image unavailable: {error}"));
-                        })
-                        .into_element()
+                    native_image(raster, edge, status)
                 }
             })
         }))
         .child(text(move || {
             state.with(|result| match result {
                 Some(Err(_)) => String::new(),
-                _ => status.get(),
+                _ => match status.get() {
+                    NativeStatus::Loading => labels.get().loading,
+                    NativeStatus::Ready => String::new(),
+                    NativeStatus::Failed(error) => format!("{}: {error}", labels.get().unavailable),
+                },
             })
         }))
         .child(

@@ -6,7 +6,6 @@ mod file_targets;
 mod html_literals;
 mod native;
 mod references;
-pub mod table_copy;
 mod updates;
 pub use anchors::{decode_fragment, destinations};
 pub use file_targets::{FileOpenHost, FileOpenSink, FileTarget, parse_file_target};

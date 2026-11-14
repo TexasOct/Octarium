@@ -78,25 +78,6 @@ impl TextDocument {
     pub fn render_terminal(&self) -> AnyElement {
         self.render_plain()
     }
-    /// Native code block, with the built-in Copy code action and highlighter.
-    /// An ancestor can supply NSH's CodeHighlighter to override syntax colors.
-    pub fn render_code(&self, language: Option<&str>) -> AnyElement {
-        use nsh_base::text_view::{Block, CodeBlock, Document, TextViewCodeAction, text_view};
-        if self.terminal_projection().is_some() {
-            return self.render_terminal();
-        }
-        text_view()
-            .key(self.0.key.clone())
-            .document(Some(Document::new(vec![Block::CodeBlock(CodeBlock::new(
-                language.map(str::to_owned),
-                self.0.source.to_string(),
-            ))])))
-            .selectable(true)
-            .code_block_actions(vec![
-                TextViewCodeAction::new("copy").with_label("Copy code"),
-            ])
-            .into_element()
-    }
     /// Prepared rich Markdown using native NSH default typography/theme.
     /// File/anchor routing is opt-in through the host; unsafe targets are copied.
     pub fn render_markdown(&self, file_host: Option<markdown::FileOpenHost>) -> AnyElement {

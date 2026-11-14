@@ -16,3 +16,8 @@ image = { version = "=0.25.10", default-features = false, features = [
 markdown.workspace = true
 nsh-base = { workspace = true, features = ["highlight"] }
 nsh-core.workspace = true
+octarium-sync.workspace = true
+octarium-ui-theme.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

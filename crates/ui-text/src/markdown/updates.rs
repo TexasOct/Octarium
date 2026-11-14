@@ -1,5 +1,6 @@
 //! Retained cumulative source and exact document-definition freshness.
 use nsh_core::element::SharedString;
+use octarium_sync::PoisonExt;
 
 use super::{Definitions, document_plan};
 
@@ -51,7 +52,7 @@ impl DocumentUpdates {
         if changed {
             let (next, chunks) = document_plan(&source);
             self.chunks = chunks;
-            let mut current = self.definitions.lock().expect("document definitions lock");
+            let mut current = self.definitions.lock_or_recover();
             if *current != next {
                 *current = next;
                 self.definition_revision = self.definition_revision.wrapping_add(1);
