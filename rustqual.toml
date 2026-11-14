@@ -1,0 +1,102 @@
+# rustqual 配置 —— Octarium
+#
+# 用法：
+#   rustqual . --no-fail                                  # 本地查看
+#   rustqual . --compare rustqual-baseline.json --fail-on-regression
+#   rustqual . --save-baseline rustqual-baseline.json     # 刷新基线
+#
+# 说明：阈值按本项目实际形态校准，不追求"零 finding"。
+# 目标是在改动时抓住新增的复杂度/重复/职责膨胀，而不是复述既有欠账。
+# 既有欠账冻结在 rustqual-baseline.json 里。
+
+# 不排除测试目录：test_quality 维度需要扫描 #[test] 才能判断覆盖关系，
+# 测试代码的噪声改用下方 [tests] 阈值单独放宽。
+
+[complexity]
+enabled = true
+# Rust 的 match 分派天然抬高圈复杂度，10 会产生大量噪声。
+max_cognitive  = 20
+max_cyclomatic = 15
+# Option/Result 嵌套 + 两层 match 很常见，4 过紧。
+max_nesting_depth = 5
+# 本项目 60 行以上的函数多为一次性搬移/投影逻辑，100 行以下尚可读。
+include_nesting_penalty = true
+max_function_lines      = 100
+# 保留：UI 度量常量以外的魔数（超时、缓冲区、协议字段）值得命名。
+allowed_magic_numbers = ["0", "1", "-1", "2", "0.0", "1.0"]
+detect_magic_numbers  = true
+# 保留：46 处生产 unsafe 需要可见，并在改动时复核。
+detect_unsafe = true
+# 保留：裸 unwrap/panic/todo! 是真实风险点。
+# 注意 allow_expect = true 会连"有文档的 expect"一起放行，
+# 本项目 .lock().expect("... poisoned") 已有说明文字，仍保持关闭，
+# 由基线承担既有部分。
+allow_expect          = false
+detect_error_handling = true
+
+[duplicates]
+enabled = true
+# 片段重复在 3 行/30 token 时会撞上大量样板，提高到有语义的粒度。
+ignore_trait_impls   = true
+min_lines            = 6
+min_statements       = 4
+min_tokens           = 40
+similarity_threshold = 0.9
+# 保留：283 条里有 181 条是 testonly，按 DRY-002 规则应标 // qual:test_helper，
+# 这是待清理项，不是配置噪声。
+detect_dead_code = true
+# 保留：ui-theme 的未引用令牌是真信号（393 个 pub const 中 79 个零引用）。
+detect_dead_types       = true
+detect_repeated_matches = true
+detect_wildcard_imports = true
+
+[boilerplate]
+enabled        = true
+suggest_crates = true
+
+[srp]
+enabled         = true
+lcom4_threshold = 2
+max_fan_out     = 10
+max_fields      = 16
+max_methods     = 25
+smell_threshold = 0.6
+weights         = [0.4, 0.25, 0.15, 0.2]
+# 默认 300 行对 Rust 模块过紧（impl 块 + 类型定义很容易到 500 行）。
+# 800 只放行真正过大的模块：catalog.rs 2155 / files/service.rs 1803 /
+# session.rs 1731 / ipc/backend.rs 1019 仍会报。
+file_length              = 800
+max_independent_clusters = 2
+max_parameters           = 6
+min_cluster_statements   = 5
+
+[coupling]
+check_sdp       = true
+enabled         = true
+max_fan_in      = 15
+max_fan_out     = 12
+max_instability = 0.8
+
+[test_quality]
+enabled = true
+
+# 测试代码专用阈值（只影响测试文件，不影响生产判定）。
+# 表驱动测试与 fixture 天然长：放宽到 150 行 / 2500 行文件。
+[tests]
+file_length        = 2500
+max_function_lines = 150
+
+[suppression]
+pin_headroom = 0.10
+
+# 权重保持工具默认值：quality_score = 1 - active_dims * (1 - Σ score_i * w_i)，
+# 七个维度全开意味着"缺口放大 7 倍"，该分数只能看趋势，
+# 门禁请用 --compare 的逐维度回归，不要用 --min-quality-score 卡绝对值。
+[weights]
+architecture = 0.10
+complexity   = 0.18
+coupling     = 0.09
+dry          = 0.13
+iosp         = 0.22
+srp          = 0.18
+test_quality = 0.10
